@@ -124,6 +124,43 @@ fn release_fence_cuts_after_replay() {
     assert_eq!(pred.release(), ReleaseFence::Clear);
 }
 
+/// Review M4 (steps 3-4) — release, then G again while the release's acknowledgement is in
+/// flight. An older echo that needs a correction replays the release (input 3) and then the new
+/// fire (input 5) in order: the fence `Sent(3)` cuts only what came before input 3, never the
+/// rope input 5 hooked, which the server keeps.
+#[test]
+fn an_older_release_fence_never_cuts_a_newer_catch_after_replay() {
+    let world = hall();
+    let mut pred = OwnPrediction::new();
+    let (mut body, server) = hooked(&mut pred, &world, 2);
+    // G lets go: input 3 carries the release.
+    body.cut_rope();
+    pred.let_go();
+    step_and_record(&mut pred, &mut body, &world, &input(3, false, true));
+    assert!(!pred.sent_edges(Some(3), false, true));
+    assert_eq!(pred.release(), ReleaseFence::Sent(3));
+    step_and_record(&mut pred, &mut body, &world, &input(4, false, false));
+    // G again: input 5 fires.
+    step_and_record(&mut pred, &mut body, &world, &input(5, true, false));
+    let caught = body.rope.expect("hooked again");
+    step_and_record(&mut pred, &mut body, &world, &input(6, false, false));
+    // An echo of input 1 (built before the release), nudged so it corrects.
+    let r = reconcile(&mut pred, 1, server.pos + Vec3::new(0.01, 0.0, 0.0), &echo_of(&server, 0, 0), &mut body, &world);
+    assert!(!matches!(r, Reconciled::Agreed), "{r:?}");
+    assert_eq!(pred.release(), ReleaseFence::Sent(3), "not yet acknowledged");
+    assert_eq!(body.rope.map(|r| r.cell), Some(caught.cell), "the newer catch survives the replay");
+    // Control: with no fire after the release, the same echo leaves no rope.
+    let mut pred = OwnPrediction::new();
+    let (mut body, server) = hooked(&mut pred, &world, 2);
+    body.cut_rope();
+    pred.let_go();
+    step_and_record(&mut pred, &mut body, &world, &input(3, false, true));
+    pred.sent_edges(Some(3), false, true);
+    step_and_record(&mut pred, &mut body, &world, &input(4, false, false));
+    reconcile(&mut pred, 1, server.pos + Vec3::new(0.01, 0.0, 0.0), &echo_of(&server, 0, 0), &mut body, &world);
+    assert!(body.rope.is_none(), "control: the release holds through the replay");
+}
+
 // ── §3.2 the body epoch fence ─────────────────────────────────────────────────────────
 
 /// Plan §3.2 — a new body epoch snaps to the echo and drops what the inputs authored before it
