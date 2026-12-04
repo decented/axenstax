@@ -2393,8 +2393,10 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   `SavedAuthorship::neutralise` does (and refused for a split-screen seat, as there). An invalid row is a warned drop,
   never a refusal.
 - **Identity in the Great Works (field 69, `works`, Tier 3 S9-2; Spec W §4.4, Spec 02).** A Work row names a person
-  only by a `WorkKey`: `Npub` (checked as a bech32 npub at every decode), `Home` (the host's own seat, never written as
-  a seat index) or `Someone`; no name and no runtime key. Socket setters are `Person(key)`, `Hand` or `Washed`.
+  only by a `WorkKey`: `Npub` (checked as a bech32 npub at every decode), `Home` (one shared credit for every local
+  seat of this machine that has no verified persona of its own: one participant, never a seat index, bound to an npub
+  by `home_as` once a verified persona acts there) or `Someone` (a home credit carried through a handover); no name and
+  no runtime key. Socket setters are `Person(key)`, `Hand` or `Washed`.
 
   | Boundary | Person setter | deeds, thanks, Ribbons | `home_as`, starter | `laid`, `planted`, `grown` | Work, progress, sizes, days, raisings |
   |---|---|---|---|---|---|

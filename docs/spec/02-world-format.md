@@ -2846,16 +2846,29 @@ against the slice before allocating.
         encoded size of the worst non-refusable row, every `Option` set, every key an npub, 8 sockets, 256 deeds, 4
         raisings; pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`) plus its refusable rows
         in their worst form (a `Home` counted as an npub, which a later bind makes it); finished, the whole row in that
-        form. The table keeps `8 + Σ bound ≤ MAX_WORKS_BYTES`. A pick needs room for its whole bound ("This world has
+        form with `home_as` counted as bound (a raised Work's home credit can still bind, and that write never asks;
+        S9-2 fix round, `a_raised_work_keeps_room_to_bind_its_home_credit`). The table keeps
+        `8 + Σ bound ≤ MAX_WORKS_BYTES` and at most 1,024 Works (`MAX_WORKS`, plan v2), whatever their size. A pick needs room for its whole bound ("This world has
         no room to record another Work."); a refusable append (a `laid` key, a `planted` or `grown` entry, a thanks, a
         Ribbon) needs room for its entry ("This plaque has no room for more." or, for a figure, not recorded); every
-        other write draws on the row's own reservation and never asks. So no legal sequence of writes makes a field the
-        next load drops (`no_write_sequence_takes_field_69_past_its_cap`, 10,000 seeded sequences).
-      - *Intake.* Every intake measures the blob first (`works::save::over_cap`), then decodes it under the cap with no
-        trailing bytes (`bounded::decode`), then checks it (`works::state::validate`: caps, npubs, cells inside the world,
-        a known Work, stage and step, `home_as` an npub, sizes and deed kinds, one row per Work of a Place's incarnation,
-        and the whole field's bounds within the cap). A field that fails starts empty with one warning; the rest of the
-        world opens.
+        other write draws on the row's own reservation and never asks. Every pick and write is also held to the reader's
+        own row rule (`works::state::check_row`, which `validate` reads too): a write the next load would discard (a
+        second row for one Work of a Place's incarnation, a key that is not an npub, a cell outside the world, an
+        unknown Work, stage, step, size or deed, a row moved onto another Work's identity, a 1,025th Work) is refused
+        and changes nothing (`the_table_refuses_a_write_the_reader_would_discard`). So no legal sequence of writes
+        makes a field the next load drops (`no_write_sequence_takes_field_69_past_its_cap`, 10,000 seeded sequences).
+      - *Intake.* The blob's declared length is measured before anything copies it (S9-2 fix round). The native reader
+        (every open, the autosave, an archive member, owner's or imported) skips a field past the cap unread and opens
+        the rest of the world (`TailReader::works`; its exact-body check allows for the skipped bytes), and the blob's
+        own decoder refuses a length past the cap before it copies a byte (`works::state::blob`), so the handover's
+        exact checkpoint reader refuses such a member whole
+        (`an_over_cap_works_length_is_measured_before_the_blob_is_copied`). A keeping world then decodes the field
+        under the cap with no trailing bytes (`bounded::decode`) and checks it (`works::state::validate`: at most 1,024
+        Works, and each row by `check_row`: caps, npubs, cells inside the world, a known Work, stage and step,
+        `home_as` an npub, sizes and deed kinds; then one row per Work of a Place's incarnation, and the whole field's
+        bounds within the cap). A field that fails starts empty with one warning; the rest of the world opens. A
+        sleeping world (a `--no-lend` host) does not decode the field: it checks only the cap and carries an in-cap
+        field back byte for byte, readable or not, as it does field 65; the next keeping open checks it.
       - *Writers.* `try_build_world_save` (the folder save, the autosave and the web builder), the dedicated server's
         `encode_world_dat`, the tolerant decode and its size table, and the test literals; all through `write_atomic`.
       - *Restore order.* `works::save::restore_rows` right after the Places (reads no block); `works::save::reconcile`
@@ -2868,7 +2881,8 @@ against the slice before allocating.
         deeds, thanks, Ribbons, `home_as`, the starter and the working figures go; the Work, its progress, sizes, days,
         hands, filled sockets and raisings stay. An export also writes a Ribbon block as AIR and drops its meta; the
         owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` into `Someone` and drops `home_as`
-        and the figures; the receiver refuses a copy that still holds one, and drops a field past the cap at intake. A
+        and the figures; the receiver refuses a copy that still holds one, or a field past the cap or that does not read
+        (no source sends either: `neutralise` drops a field it cannot read). A
         sleeping world (a `--no-lend` host) writes back what it loaded; a joined client's world writes none. The field
         is in the live digest and rides the Keep checkpoint's `world.dat`.
     - **Layout revision 16 and the Gas Works (format 84, Tier 3 S8a, 2026-12-03).** Block id 388, `GAS_WORKS`

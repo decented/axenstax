@@ -348,8 +348,9 @@ fn refusable_worst(w: &SavedWork) -> u64 {
 
 /// What a row holds against the cap (plan §S9-2, B9): its encoded size now plus everything it can still grow
 /// by without asking. A Work under way: [`ROW_RESERVE`] plus its refusable rows in their worst form. A finished
-/// Work: the whole row in its worst form (only a `bind_home` can still grow it without asking; thanks and
-/// Ribbons ask). Never less than the row's encoded size.
+/// Work: the whole row in its worst form, with `home_as` bound (only a `bind_home` can still grow it without
+/// asking, and an unbound one still can: S9-2 fix round, review M1; thanks and Ribbons ask). Never less than the
+/// row's encoded size, and a bind never moves it.
 pub fn bound(w: &SavedWork) -> u64 {
     if w.under_way() {
         ROW_RESERVE + refusable_worst(w)
@@ -357,6 +358,9 @@ pub fn bound(w: &SavedWork) -> u64 {
         let mut worst = w.clone();
         for k in worst.keys_mut() {
             *k = worst_key(k);
+        }
+        if worst.home_as.is_none() {
+            worst.home_as = Some(WorkKey::Npub(WORST_NPUB.to_string()));
         }
         len(&worst)
     }

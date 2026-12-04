@@ -330,8 +330,10 @@ hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figu
 shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
 (`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
 (setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
-blocks as AIR), after which the plaque reads "Raised by the people of this place."; a handover's copy keeps npubs and
-makes `Home` into `Someone`. Garlands are Ribbons. The design text below is kept as written.
+blocks as AIR); a handover's copy keeps npubs and makes `Home` into `Someone`. Not built in S9-2: the plaque view (a
+washed Work is meant to read "Raised by the people of this place.", S9-8) and garlands, which have no saved field at
+all (owner call 3: a runtime set for the session, S9-8). Opening a washed world restores its rows and shows nothing
+of them yet. The design text below is kept as written.
 
 `WorldSave` field 67 (as designed), `works: Option<SavedWorks>`:
 
