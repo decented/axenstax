@@ -1214,13 +1214,20 @@ as an installable npm dependency.
 - **What leaves the host.** Only the canonical unmarked copy of a body the host's keep has checked: no mark, no
   marker, no typed text, lineage rebuilt from its own design hash. Nothing is saved for a read or an offer.
 - **Memory.** The host bounds a read by its read bucket, one read per seat, a 2 MiB host total by projection, a
-  two-chunk credit window per seat and, where the transport reports its queue, a 256 KiB headroom. A joiner that
-  stops acking stalls only its own read until the 30 s deadline; it is not disconnected. The client bounds what it
-  allocates by the head's checked length (1 MiB) before any chunk, and inflates under the same bound.
-- **WebSocket outbound bound.** A WebSocket connection whose queued outbound bytes pass 8 MiB is closed "connection
-  too slow", for all traffic, as QUIC has been since review S2 (owner call O7, default taken).
-- **Not covered.** Fray (the in-process mesh transport) does not report its queue, so its pacing is the window
-  alone; a `HostHandle::queued_bytes` accessor in the fray crate is later hardening and an owner call.
+  two-chunk credit window per seat and, where the transport reports its queue, a 256 KiB headroom. The window is
+  the connection's, not the read's: the client acks every chunk on receipt, and chunks of a read that ended
+  unacked still count until they are acked, so Plan chunks never hold more than `PLAN_WINDOW_BYTES` (32 KiB) of
+  a link's queue unacked (plus a head or refusal frame of under 100 bytes). A joiner that stops acking stalls only
+  its own reads. The client bounds what it allocates by the head's checked length (1 MiB) before any chunk, and
+  inflates under the same bound.
+- **No new disconnect.** Plan bodies add no disconnect rule to any transport. WebSocket counts its queue (for the
+  Plan pacing only) and closes nothing on it; QUIC keeps its existing 8 MiB rule for all traffic. Its outbound
+  count is held by each frame, so a frame dropped anywhere (a failed writer, a closed queue) gives its charge back.
+- **Not covered.** Fray (the in-process mesh transport) keeps its link queue private and closes a link past its own
+  8 MiB cutoff. Plan adds at most the window above to a Fray link's queue, so it cannot by itself push an
+  otherwise healthy link past that cutoff, but a link already near it can be pushed over by a Plan frame, as by
+  any other frame. A `HostHandle::queued_bytes` accessor in the fray crate (so the 256 KiB headroom could hold
+  there too) is later hardening and an owner call.
 
 ### 9.1 Authentication Methods
 

@@ -60,7 +60,8 @@ When you have joined a game on another computer, the plaque's window is a small 
 - **The host decides the cost.** The line first shows the game's best guess, then the host's own answer. A copy costs 1 Blueprint Paper, or nothing where the host's world makes it free.
 - **Press Take a copy** (or **A**). The button says "Taking a copy..." while the Plan comes over from the host. Your game checks it, stores it on your computer, and asks the host for it; the host takes the paper and the Plan lands in your bag.
 - **A joined copy carries no maker's mark.** It has the same design, so it builds the same thing, but it does not name the Plans it came after.
-- If anything changed on the host while you were looking (another build over the plaque, the cost, or the host's list of Plans it will not hand out), you are shown "This changed while you were looking. Look again." and nothing is taken.
+- If the host's side changed in a way that matters while you were looking (a different Plan behind the plaque, a copy that now costs paper, or the host deciding not to hand this Plan out), you are shown "This changed while you were looking. Look again." and nothing is taken. A change that leaves the same copy at the same or a lower cost (the same design built again, or a copy that became free) does not stop you.
+- A paid copy checks your paper as soon as the host names the cost: with no Blueprint Paper you are told "You need Blueprint Paper" before the Plan comes over.
 - If the host is slow, you may see "Try again in a moment." Press again.
 
 **Who cannot, yet:** a player in the stricter inventory mode (the host's setting), the second and later players in split-screen on the joining computer, a game hosted with `--no-lend`, and the browser, which does not join games.

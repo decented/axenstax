@@ -326,7 +326,9 @@ the wire; Spec 05 §16.13 the window.
   it streams and at the take. It does not follow a handover: a promoted world reads its recipient's own list (O6,
   default kept; carrying it is a new handover member kind).
 - **Nothing durable for a read** (O3). The body is held in memory and checked there; it is written to the player's
-  Plan store only just before the take is sent, and a body file a refused or unanswered take wrote is removed.
+  Plan store only just before the take is sent. An accepted copy marks its file held; a body file a refused or
+  abandoned take wrote is removed, under the store's lock, only if no accepted copy in any copy of the game marked
+  it held.
 - **The folio** gains an unmarked entry for an accepted joined copy, only under the press's sign-in (O2).
 - **Limits** are in §10.
 
@@ -1375,12 +1377,20 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
   until the host's quote arrives; the button is never disabled for want of paper, so a stale guess cannot stop a free
   copy. A read stops "Try again in a moment." after 10 s with no chunk or 30 s with no checked body, and the host's offer
   lives 30 s after the last chunk, so a seat whose window is busy that long is asked to look again. A refused take is
-  unnumbered and can be dropped when a joiner receives more than its cap in one poll; the copy record then clears
-  itself after 60 s. An accepted answer that arrives after that is applied, and its Plan is found only if its body file
-  is still on the computer. The Fray transport reports no queue, so a Fray joiner is paced by the window alone; an
-  accessor in the fray crate is later hardening and an owner call. A WebSocket joiner whose outbound queue passes 8 MiB
-  is disconnected "connection too slow", as a QUIC one is. No join proves who is hosting yet, so the joiner trusts the
-  host it joined for the body, as for everything else it is sent.
+  unnumbered and can be dropped when a joiner receives more than its cap in one poll; the copy record then lapses
+  after 60 s (the window is free again) but still answers a late accepted outcome: the paper is taken at its event
+  and the Plan granted from the record's body. The Fray transport keeps its queue private, so a Fray joiner is paced
+  by the two-chunk window alone: Plan adds at most 32 KiB of unacked chunks to the link, and cannot by itself push an
+  otherwise healthy link past Fray's own 8 MiB cutoff (an accessor in the fray crate is later hardening and an owner
+  call). No transport gained a disconnect rule for Plan bodies: a slow WebSocket joiner is paced, not disconnected.
+  No join proves who is hosting yet, so the joiner trusts the host it joined for the body, as for everything else it
+  is sent.
+- **Open Plans (S6b-1): an anonymous copy passes another host's refusal (O8).** A joined copy is the canonical
+  unmarked copy, its lineage rebuilt from its own design hash. A design whose mark or ancestor one host refuses can
+  therefore arrive at another host as an anonymous copy from a host that allowed it, and that host's refused list
+  (which matches marks and ancestors) does not catch it. It has lost its maker's mark and its ancestor credit on the
+  way. A refused list matches marks and lineage only (§3.6), so this is S11's stated limit, not a gap the copy
+  opens.
 - **Open Plans (S6a): old builds.** A build finished before this update has no Plan to copy, except a village building
   and a player's own build of an unchanged shipped Plan (not one a Builder was commissioned to make; and an old plaque
   whose record is exactly a shipped Plan's is given that Plan even if what was built there was empty).
