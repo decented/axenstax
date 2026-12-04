@@ -131,6 +131,10 @@ impl HostedServer {
         self.handover_check()?;
         // The cut must follow the real ordered request stream, its delayed
         // older edits, retained terminal results and actual personal apply.
+        // Tier 3 S6b-1 fix round 2: a waiting Plan ack is no gameplay; it is applied and taken out first.
+        for i in 0..self.inbound.len() {
+            self.absorb_plan_acks(i);
+        }
         for (i, sp) in self.server.players.iter().enumerate() {
             if !sp.server_simulated || !sp.is_in_world() {
                 continue;
@@ -258,6 +262,7 @@ impl HostedServer {
         }
         self.inbound[slot].fill_from(&*self.transports[slot])
             .map_err(|_| "the recipient's connection overflowed")?;
+        self.absorb_plan_acks(slot);
         self.handover_fill_guests(slot);
         if self.handover.as_ref().is_some_and(|link| !link.overflowed.is_empty())
             || !self.deferred_overflow.is_empty()
@@ -310,6 +315,7 @@ impl HostedServer {
                 }
                 return Err("the recipient's connection overflowed");
             }
+            self.absorb_plan_acks(slot);
             let frames = self.inbound[slot]
                 .extract(|p| matches!(protocol::deserialize_header(p), Some((PacketType::Handover, _))));
             out.extend(frames.into_iter().map(|mut p| {
@@ -344,6 +350,7 @@ impl HostedServer {
         self.inbound[seat.slot]
             .fill_from(&*self.transports[seat.slot])
             .map_err(|_| "current Personal control overflowed")?;
+        self.absorb_plan_acks(seat.slot);
         // Inspect without removing/reordering anything. A late ordinary
         // request cannot be overtaken by an Applied. Handover controls wait
         // for the existing session pump before any current capture proceeds.

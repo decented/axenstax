@@ -344,6 +344,27 @@ impl HostedServer {
         }
     }
 
+    /// Fix round 2 (recheck) — a Plan ack or cancel waiting in slot `i`'s inbound queue is taken out and applied now.
+    /// The handover freeze calls this wherever it reads or checks a seat's queue: a late ack (the recipient acks a
+    /// chunk queued before the freeze, even after dropping its read) is no gameplay, so it never blocks the
+    /// precommit or the settlement, and its credit still comes back.
+    pub(super) fn absorb_plan_acks(&mut self, i: usize) {
+        use crate::plan_body_wire::PlanBodyCancel;
+        let Some(queue) = self.inbound.get_mut(i) else { return };
+        let taken = queue.extract(|p| {
+            matches!(protocol::deserialize_header(p), Some((PacketType::PlanBody, payload))
+                if protocol::safe_deserialize::<PlanBodyAck>(payload).is_ok() || protocol::safe_deserialize::<PlanBodyCancel>(payload).is_ok())
+        });
+        for p in taken {
+            let Some((_, payload)) = protocol::deserialize_header(&p) else { continue };
+            if let Ok(ack) = protocol::safe_deserialize::<PlanBodyAck>(payload) {
+                self.handle_plan_body_ack(i, &ack);
+            } else if let Ok(cancel) = protocol::safe_deserialize::<PlanBodyCancel>(payload) {
+                self.handle_plan_body_cancel(i, cancel.seq);
+            }
+        }
+    }
+
     /// Fix round 2 — slot `i` stopped its read `seq` itself (stub).
     pub(super) fn handle_plan_body_cancel(&mut self, i: usize, seq: u32) {
         let _ = (i, seq);
