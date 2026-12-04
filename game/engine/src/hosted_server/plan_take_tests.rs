@@ -404,7 +404,7 @@ fn a_binding_retired_by_the_sweep_between_read_and_take_answers_look_again() {
     hs.server.world.architect_plaques.insert(cell, row);
     hs.server.world.plan_keep.bind_raw(cell, binding);
     assert!(hs.server.world.plan_keep.binding(cell).is_some());
-    run(&mut hs, &mut [&mut a], 2);
+    assert!(crate::plan_keep::sweep(&mut hs.server.world) >= 1, "the machine step's sweep");
     assert_eq!(hs.server.world.plan_keep.binding(cell), None, "the sweep retired it");
     assert_eq!(take(&mut hs, &mut a, 944, q, cell), LOOK_AGAIN);
     assert_eq!(held(&hs, slot), (1, 0));
@@ -412,37 +412,28 @@ fn a_binding_retired_by_the_sweep_between_read_and_take_answers_look_again() {
 
 // ── Strict ──────────────────────────────────────────────────────────────────────────────────────
 
-/// A typed `PlanCopy` from a Strict seat (an honest client sends none) is refused as a world fact, `NotHere`;
-/// the seat stays.
+/// A typed `PlanCopy` from a Strict seat (an honest client sends none) is refused as a world fact, `NotHere`,
+/// with no correction; the seat stays.
 #[test]
 fn a_strict_seats_typed_take_is_refused_and_the_seat_stays() {
     use crate::action_identity::ActionFate;
-    use crate::joiner_actions::{Asked, Pending};
-    let mut s = super::super::c3d_client_edit_tests::joined("plan-take-strict", &[], false);
-    let pending = Pending { kind: Asked::Cast, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
-    let mut packet = protocol::ItemActionPacket {
-        seq: 0,
+    use crate::action_wire::ActionIntent;
+    let mut r = super::super::c3d_strict_tests::strict_rig("plan-take-strict");
+    let action = r.next();
+    let req = protocol::ItemActionPacket {
+        seq: action.seq as u32,
         action: protocol::ItemAction::PlanCopy { read_seq: 1, cell: [40, 80, 42], marker: [7; 32], free: false, hotbar_slot: 0 },
-        events_applied: 0,
+        events_applied: action.events_applied,
         hand: crate::hands::Hand::Main,
     };
-    // As `strict_requests::route_item` reserves a typed item action (a modified client: an honest one sends no take).
-    let recipe = crate::strict_requests::ItemRecipe { slot: 0, digest: s.ui.digest(&s.inv, &s.armour, &None) };
-    let recipe = bincode::serialize(&recipe).unwrap().into_boxed_slice();
-    packet.seq = s.actions.record(pending, s.rc.next_input_seq());
-    packet.events_applied = s.rc.applied_window_boundary();
-    let seq = packet.seq;
-    let header = s.rc.reserve_action(crate::action_wire::ActionIntent::Item(packet), recipe, Box::new([])).expect("reserved");
-    s.rc.send_reserved_action(header).expect("sent");
-    for _ in 0..3 {
-        s.pump();
-    }
-    assert_eq!(super::super::c3d_places_tests::fate(&s, header), Some(ActionFate::Refused));
-    let heard = s.rc.pending_outcomes.iter().find_map(|o| match o {
-        RequestOutcome::Item(out) if out.seq == seq => Some((out.accepted, ItemNote::from_wire(out.note))),
-        _ => None,
-    });
-    assert!(heard.is_none_or(|h| h == (false, ItemNote::NotHere)), "{heard:?}");
-    assert!(s.rc.player_index().is_some() && !s.hs.server.players[s.i].awaiting_join, "the seat stays");
-    s.assert_honest("a refused Strict take changed nothing");
+    r.send(action, ActionIntent::Item(req));
+    r.hs.tick();
+    let row = r.row(action).expect("a terminal result");
+    assert_eq!(row.fate, ActionFate::Refused);
+    assert_eq!(r.sp().strict_refusals.world_fact, 1, "a world-fact refusal, nothing corrected");
+    assert!(!r.hs.disconnected[r.i] && r.sp().connected, "the seat stays");
+    let (outs, _) = super::super::c3d_strict_tests::outcomes(&r.client);
+    let out = outs.iter().find(|o| o.seq == action.seq as u32).expect("the outcome");
+    assert_eq!((out.accepted, ItemNote::from_wire(out.note)), (false, ItemNote::NotHere));
 }
+

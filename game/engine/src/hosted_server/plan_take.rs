@@ -33,9 +33,6 @@ impl HostedServer {
         free: bool,
         hotbar_slot: u8,
     ) {
-        if std::hint::black_box(true) {
-            return self.refuse_item_action(i, seq, ItemNote::LookAgain); // RED stub
-        }
         match self.judge_plan_copy(i, read_seq, cell, marker, free) {
             Ok(free_now) => self.pay_and_grant_plan_copy(i, seq, marker, free_now, hotbar_slot),
             Err(note) => self.refuse_item_action(i, seq, note),

@@ -89,9 +89,12 @@ impl ActionIntent {
     /// `"sleep"` bracket). A Q-drop is NOT here: the client takes the item
     /// from its hand when it reserves the drop, so every drop refusal is
     /// corrected (`strict_drop.rs`).
+    ///
+    /// Tier 3 S6b-1 — a Plan copy too: a Strict client sends none (O1), so a typed one predicted nothing and is
+    /// refused as a world fact (`strict_item::serve_strict_plan_copy`).
     pub fn predicts_nothing(&self) -> bool {
         matches!(self, ActionIntent::Attack(_) | ActionIntent::Interact(_) | ActionIntent::Device { .. } | ActionIntent::Pack(_) | ActionIntent::Quest(_))
-            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }))
+            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. }))
     }
 }
 
