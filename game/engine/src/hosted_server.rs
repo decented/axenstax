@@ -8121,6 +8121,8 @@ impl HostedServer {
             attachment_changes: Vec::new(),
             // Per client — stamped in the loop below (D2c-1).
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let block_changes = std::mem::take(&mut self.pending_block_changes);
         // C3c-3b — the face attachments that changed this tick, whoever

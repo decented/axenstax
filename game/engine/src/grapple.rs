@@ -83,6 +83,16 @@ pub fn column_loaded(world: &World, x: i32, z: i32) -> bool {
     world.column_holds_blocks(cx, cz) && !world.is_column_evicted(cx, cz)
 }
 
+/// The wire cell domain (S8g-2 plan §8.4): each horizontal coordinate within `MAX_COORD + 1` of
+/// the origin (a body is held within `MAX_COORD`, `GameServer::hold_bodies_in_range`, and a cell
+/// it touches is at most one past that), and `y` in the world's chunk range. Every rope a server
+/// holds, and so every rope on the wire, has its cell here.
+pub fn cell_in_domain(cell: IVec3) -> bool {
+    let limit = crate::commands::builtins::tp::MAX_COORD as i32 + 1;
+    let top = (crate::world::MAX_CHUNK_Y + 1) * crate::chunk::CHUNK_SIZE as i32;
+    (-limit..=limit).contains(&cell.x) && (-limit..=limit).contains(&cell.z) && (0..top).contains(&cell.y)
+}
+
 /// Fire the hook from the eye along `look` (plan §2). The ray passes air, water, smoke, torches,
 /// flowers, crops, rails and every other non-solid block, and stops at the first cell whose block
 /// id is solid (metadata ignored: a door hooks open or shut). Entities are never tested. A cell in

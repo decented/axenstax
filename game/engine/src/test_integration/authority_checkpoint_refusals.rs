@@ -218,3 +218,22 @@ fn a_refusal_leaves_the_world_able_to_restore() {
     assert_invalid_config(&h, &config, &bytes, "wrong key");
     restore(&h, &bytes).expect("the real one still restores");
 }
+
+/// Tier 3 S8g-2 (plan §2, §9, m1) — a GENUINE image of the previous schema is refused as an
+/// unsupported version, before anything else in it is read. The bytes were captured at
+/// journey-spec 29419b04 (schema 7, protocol 110, save format 84), in a commit of their own
+/// before the bump, from this module's own fixture (two signed-in joiners, 20 ticks): never
+/// edited to look old.
+#[test]
+fn previous_schema_fixture_refused() {
+    let bytes: &[u8] = include_bytes!("checkpoint_fixtures/previous_schema.bin");
+    assert_eq!(&bytes[..CHECKPOINT_MAGIC.len()], CHECKPOINT_MAGIC, "a real checkpoint");
+    let at = CHECKPOINT_MAGIC.len();
+    let previous = u16::from_le_bytes([bytes[at], bytes[at + 1]]);
+    assert_eq!(previous + 1, SCHEMA, "the schema just before this build's");
+    let (_root, h, _) = saved("keep-previous-schema");
+    match restore(&h, bytes).err() {
+        Some(RestoreError::UnsupportedVersion(why)) => assert!(why.contains(&format!("schema {previous}")), "{why}"),
+        other => panic!("expected UnsupportedVersion, got {other:?}"),
+    }
+}

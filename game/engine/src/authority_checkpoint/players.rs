@@ -465,8 +465,10 @@ const INPUT_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8 + 2 + 1 + 4;
 /// never set on an input built from a packet (`PlayerIntent::from_input_packet`).
 /// Append-only: a new flag takes the next bit, so an old checkpoint's inputs (the
 /// bit clear) read as before. Bit 11 is a spyglass look (pt1124 review 4 item 7);
-/// bit 12 is a raised shield (review 4 item 6).
-fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 13] {
+/// bit 12 is a raised shield (review 4 item 6). Bits 13 and 14 are the grappling
+/// hook's fire and let-go edges (Tier 3 S8g-2, schema 8), so a restored queued
+/// input steps exactly as it would have.
+fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 15] {
     [
         i.sprint,
         i.sneak,
@@ -481,6 +483,8 @@ fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 13] {
         i.cursor_captured,
         i.sighting,
         i.guarding,
+        i.grapple_fire,
+        i.grapple_release,
     ]
 }
 
@@ -537,6 +541,8 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
         cursor_captured: on(10),
         sighting: on(11),
         guarding: on(12),
+        grapple_fire: false,
+        grapple_release: false,
         hotbar_select,
         scroll_delta,
         ..Default::default()
@@ -653,6 +659,49 @@ fn read_seat(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malformed>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tier 3 S8g-2 (plan §13 step 1) — the grappling hook's two edges, in all four
+    /// combinations, survive the wire (an `InputPacket` through bincode and
+    /// `from_input_packet`, `QueuedInput::from_packet`) and the checkpoint (bits 13 and 14
+    /// of the flag mask), each exactly, with no byte added.
+    #[test]
+    fn input_bits_all_four_combinations_wire_and_checkpoint() {
+        let encode = |q: &QueuedInput| {
+            let mut w = Writer::uncapped();
+            write_input(&mut w, q);
+            w.into_bytes()
+        };
+        let mut lengths = Vec::new();
+        for (fire, release) in [(false, false), (true, false), (false, true), (true, true)] {
+            let pkt = crate::protocol::InputPacket {
+                tick: 7,
+                yaw: 0.5,
+                pitch: -0.25,
+                health: 20.0,
+                move_forward: 1.0,
+                grapple_fire: fire,
+                grapple_release: release,
+                ..Default::default()
+            };
+            let wire: crate::protocol::InputPacket = crate::protocol::safe_deserialize(&bincode::serialize(&pkt).unwrap()).unwrap();
+            let queued = QueuedInput::from_packet(&wire);
+            assert_eq!((queued.intent.grapple_fire, queued.intent.grapple_release), (fire, release), "the wire");
+            let bytes = encode(&queued);
+            lengths.push(bytes.len());
+            let flags_at = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8;
+            let flags = u16::from_le_bytes([bytes[flags_at], bytes[flags_at + 1]]);
+            assert_eq!((flags & (1 << 13) != 0, flags & (1 << 14) != 0), (fire, release), "bits 13 and 14");
+            let back = read_input(&mut Reader::new(&bytes)).unwrap();
+            assert_eq!((back.intent.grapple_fire, back.intent.grapple_release), (fire, release), "the checkpoint");
+            assert_eq!((back.seq, back.intent.move_forward), (7, 1.0), "and the rest of the input");
+        }
+        assert!(lengths.windows(2).all(|w| w[0] == w[1]), "the edges add no bytes");
+        // A bit past 14 is still an unknown flag.
+        let mut bytes = encode(&QueuedInput::default());
+        let flags_at = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8;
+        bytes[flags_at + 1] |= 0x80;
+        assert!(read_input(&mut Reader::new(&bytes)).is_err(), "bit 15 is refused");
+    }
 
     /// pt1124 review 4 item 7 — a queued input's spyglass look survives the
     /// checkpoint, so its restored step walks at sneak speed and does not sprint. The

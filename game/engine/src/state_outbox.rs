@@ -896,6 +896,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         }
     }
 

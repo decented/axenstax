@@ -24496,6 +24496,9 @@ impl super::GameState {
         // Phase 1: Collect raw packets from transport (borrows hosted_server or remote_client)
         let mut host_packets: Vec<Vec<u8>> = Vec::new();
         let mut client_state: Option<crate::protocol::StateUpdatePacket> = None;
+        // Tier 3 S8g-2 — what that update's own body said, and the peer rope word.
+        let mut client_own_body = crate::rope_wire::OwnBodyIntake::Absent;
+        let mut client_peer_ropes = crate::rope_wire::PeerIntake::Unchanged;
         let mut client_chunks: Vec<(usize, crate::chunk_intake::StreamItem)> = Vec::new();
         let mut client_undecodable = 0u32;
         let mut my_idx: u32 = 0;
@@ -24532,6 +24535,8 @@ impl super::GameState {
             client_chunks = std::mem::take(&mut client.chunk_queue);
             client_undecodable = std::mem::take(&mut client.undecodable_chunks);
             client_state = client.latest_state.take();
+            client_own_body = std::mem::take(&mut client.latest_own_body);
+            client_peer_ropes = std::mem::take(&mut client.pending_peer_ropes);
             pending_mode = client.pending_play_mode.take();
             pending_difficulty = client.pending_difficulty.take();
             pending_pack = client.pending_resource_pack.take();
@@ -24609,7 +24614,11 @@ impl super::GameState {
         for packet in &host_packets {
             if let Some((ptype, payload)) = crate::protocol::deserialize_header(packet)
                 && ptype == crate::protocol::PacketType::StateUpdate
-                    && let Ok(state) = crate::protocol::safe_deserialize::<crate::protocol::StateUpdatePacket>(payload) {
+                    && let Ok(mut state) = crate::protocol::safe_deserialize::<crate::protocol::StateUpdatePacket>(payload) {
+                        // Tier 3 S8g-2 — the one rope intake, as a joiner's (plan §8.2): a host's
+                        // own seats get no own body; the peer list draws its joiners' ropes.
+                        let (_, peers) = crate::rope_wire::intake(&mut state, &mut self.host_rope_log);
+                        self.peer_ropes.apply(peers);
                         // Reserve state (Spec 16) — read before consuming
                         // state.players so the move below doesn't conflict.
                         self.reserve = crate::reserve::ReserveState {
@@ -24693,6 +24702,8 @@ impl super::GameState {
         // acknowledgement lets records go.
         self.undo_refused_uses(&pending_refused_uses);
 
+        // Tier 3 S8g-2 — the peer ropes the joined updates named, newest word last.
+        self.peer_ropes.apply(client_peer_ropes);
         // Client: apply state update
         if let Some(state) = client_state {
             // Reserve state (Spec 16) — same source field as the host path,
@@ -24771,7 +24782,9 @@ impl super::GameState {
             if let Some(slot) = self.players.first_mut() {
                 slot.mirror_mount = if joined { state.own_riding } else { None };
             }
-            if let Some(server_pos) = own_server_pos
+            // Tier 3 S8g-2 (plan §8.2) — an update whose own body is out of range is not
+            // reconciled at all (never the position-only path, which an absent body keeps).
+            if let Some(server_pos) = own_server_pos.filter(|_| client_own_body.reconciles())
                 && let Some(slot) = self.players.first_mut()
             {
                 if slot.mirror_mount.is_some() {
@@ -26729,6 +26742,11 @@ impl super::GameState {
             // v103 (pt1124) — the spyglass look the tick latched on this input's
             // intent: the server slows the body by it and relays the raised pose.
             spyglass_raised: self.net_local_intent.sighting,
+            // v111 (Tier 3 S8g-2) — the rope edges this input's step made. A joined seat makes
+            // none yet (it refuses the press until the client half, S8g-2 step 3); a host's own
+            // seat's are its own and the server does not step it.
+            grapple_fire: self.net_local_intent.grapple_fire,
+            grapple_release: self.net_local_intent.grapple_release,
         };
 
         // Serialize once, send to whichever transport is active
