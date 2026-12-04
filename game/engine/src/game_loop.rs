@@ -24368,6 +24368,11 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         let mut pending_chat: Vec<crate::protocol::ChatDeliverPacket> = Vec::new();
         if let Some(ref mut client) = self.remote_client {
+            // Tier 3 S6b-1 fix round 2: what seat 0's window holds, so a Plan read's head is judged as it arrives.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.players.first() {
+                client.plan_read_mut().set_window(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+            }
             client.poll();
             // Tier 3 S6b-1 (B5) — a Plan read lives only while seat 0's window is open at its plaque.
             // Fix round (B4-B9 review): and only in the window opening it was made in.

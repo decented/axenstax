@@ -365,9 +365,25 @@ impl HostedServer {
         }
     }
 
-    /// Fix round 2 — slot `i` stopped its read `seq` itself (stub).
+    /// Fix round 2 (recheck) — slot `i` stopped its read `seq` itself: whatever of it is queued, prepared, sending,
+    /// offered or held is dropped without a word. Chunks already sent stay owed until acked. A cancel of any
+    /// other read does nothing.
     pub(super) fn handle_plan_body_cancel(&mut self, i: usize, seq: u32) {
-        let _ = (i, seq);
+        let Some(who) = self.plan_who(i) else { return };
+        self.plan_bodies.fifo.retain(|r| !(r.slot == i && r.seq == seq));
+        if self.plan_bodies.staged.as_ref().is_some_and(|p| p.read.slot == i && p.read.seq == seq) {
+            self.plan_bodies.staged = None;
+        }
+        let Some(seat) = self.plan_bodies.seats.get_mut(&i).filter(|s| s.attach_gen == who.attach_gen) else { return };
+        if seat.send.as_ref().is_some_and(|s| s.seq == seq) {
+            seat.send = None;
+        }
+        if seat.offer.is_some_and(|o| o.read_seq == seq) {
+            seat.offer = None;
+        }
+        if seat.held.is_some_and(|(s, _)| s == seq) {
+            seat.held = None;
+        }
     }
 
     /// §4.1 preparation of the front read: `Ok` the prepared read, `Err(None)` dropped without a word (its

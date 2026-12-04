@@ -110,6 +110,10 @@ pub struct PlanReadClient {
     stopped: Option<([i32; 3], ReadStop)>,
     /// The host's last quote, by cell: it wins over the window's own guess until the window closes.
     quote: Option<([i32; 3], Quote)>,
+    /// What the window held at the last frame, `(paper, room)` (fix round 2): a head is judged on arrival.
+    window: Option<(bool, bool)>,
+    /// Reads this client stopped itself, for the host to stop sending (fix round 2).
+    cancels: Vec<u32>,
 }
 
 impl PlanReadClient {
@@ -122,6 +126,9 @@ impl PlanReadClient {
 
     /// [`Self::open`] in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`).
     pub fn open_in(&mut self, cell: [i32; 3], now: u64, generation: u64, opening: u64) -> PlanBodyRequest {
+        if let Some(old) = self.open.take() {
+            self.cancels.push(old.seq);
+        }
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let seq = self.next_seq;
         self.verified = None;
@@ -132,14 +139,20 @@ impl PlanReadClient {
 
     /// Drop the open read and any verified body (nothing stored, nothing sent); the window's quote goes too.
     pub fn cancel(&mut self) {
-        self.open = None;
+        if let Some(open) = self.open.take() {
+            self.cancels.push(open.seq);
+        }
         self.verified = None;
         self.stopped = None;
         self.quote = None;
     }
 
+    /// The open read stops with `why`; unless the host itself refused it, the host is told (a cancel).
     fn stop(&mut self, why: ReadStop) {
         if let Some(open) = self.open.take() {
+            if !matches!(why, ReadStop::Refused(_)) {
+                self.cancels.push(open.seq);
+            }
             self.stopped = Some((open.cell, why));
         }
     }
@@ -171,6 +184,10 @@ impl PlanReadClient {
                 let quote = Quote { marker, free };
                 open.quote = Some(quote);
                 self.quote = Some((cell, quote));
+                // Fix round 2 (recheck): judged now, before any chunk of the same poll is taken.
+                if let Some((paper, room)) = self.window {
+                    self.check_head(paper, room);
+                }
                 None
             }
             PlanBodyReply::Chunk { seq, index, bytes } => {
@@ -221,7 +238,9 @@ impl PlanReadClient {
                 return self.cancel();
             }
             if generation != at {
-                self.open = None;
+                if let Some(open) = self.open.take() {
+                    self.cancels.push(open.seq);
+                }
                 self.verified = None;
                 self.stopped = Some((cell, ReadStop::LookAgain));
                 return;
@@ -254,15 +273,14 @@ impl PlanReadClient {
         }
     }
 
-    /// Each frame, before the poll (fix round 2): what the window holds, so a head is judged the moment it arrives
-    /// (stub).
+    /// Each frame, before the poll (fix round 2): what the window holds, so a head is judged the moment it arrives.
     pub fn set_window(&mut self, has_paper: bool, has_room: bool) {
-        let _ = (has_paper, has_room);
+        self.window = Some((has_paper, has_room));
     }
 
-    /// The reads this client stopped itself since the last call: the caller tells the host (stub).
+    /// The reads this client stopped itself since the last call: the caller tells the host.
     pub fn take_cancels(&mut self) -> Vec<u32> {
-        Vec::new()
+        std::mem::take(&mut self.cancels)
     }
 
     /// The plaque an open read is reading.

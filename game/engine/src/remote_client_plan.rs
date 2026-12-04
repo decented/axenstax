@@ -24,6 +24,7 @@ impl RemoteClient {
             return false;
         }
         let req = self.plan_read.open_in(cell, self.tick, generation, opening);
+        self.send_plan_cancels();
         self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &req));
         true
     }
@@ -39,6 +40,19 @@ impl RemoteClient {
     pub(crate) fn plan_read_frame_at(&mut self, window: Option<[i32; 3]>, generation: u64) {
         let window = if self.plan_read_live() { window } else { None };
         self.plan_read.frame(self.tick, window, generation);
+        self.send_plan_cancels();
+    }
+
+    /// Tell the host of every read this client stopped itself (fix round 2): it stops sending them. Dropped
+    /// unsent when the link is not live (a new connection starts afresh).
+    fn send_plan_cancels(&mut self) {
+        let live = self.plan_read_live();
+        for seq in self.plan_read.take_cancels() {
+            if live {
+                let cancel = crate::plan_body_wire::PlanBodyCancel { seq };
+                self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &cancel));
+            }
+        }
     }
 
     fn plan_read_live(&self) -> bool {
