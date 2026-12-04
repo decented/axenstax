@@ -16,6 +16,8 @@ use crate::places::state::{Cell, PlaceKey};
 
 /// The whole field's encoded size, at most (the blob's `rows`).
 pub const MAX_WORKS_BYTES: u64 = 1024 * 1024;
+/// Works in a field, at most, whatever their size (plan v2: `MAX_PLACES`, places/state.rs).
+pub const MAX_WORKS: usize = 1024;
 /// A Work's Keystone sockets (one row each), at most.
 pub const MAX_SOCKET_ROWS: usize = super::def::MAX_SOCKETS;
 /// Persons in the `laid` tally, at most (a working figure).
@@ -415,46 +417,56 @@ fn in_height(y: i32) -> bool {
     (0..crate::world::WORLD_HEIGHT).contains(&y)
 }
 
-/// Why a decoded field is not one this build keeps, or `Ok` (plan §S9-2, Decode): every row within its
-/// caps; every `Npub` a valid npub; every cell inside the world's height; the definition known, the stage
-/// and step inside it; `home_as` an `Npub` or nothing; sizes, deed kinds and raisings known; one row per
-/// Work of a Place's incarnation; and the whole field, with every Work's reservation, within the cap (a
-/// field no legal sequence of writes can make).
+/// Why one row is not one this build keeps, or `Ok`: every row within its cap; every `Npub` a valid npub (so
+/// 63 bytes, as [`ROW_RESERVE`] assumes); every cell inside the world's height; the definition known, the stage
+/// and step inside it; `home_as` an `Npub` or nothing; sizes, deed kinds and raisings known. The one rule both
+/// the reader ([`validate`]) and every write of the table in play (`super::table`) hold a row to, so no write
+/// makes a row the next load discards (S9-2 fix round, review M2).
+pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
+    if !w.within_caps() {
+        return Err("a row past its cap");
+    }
+    if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if !is_npub(n))) {
+        return Err("a key that is not an npub");
+    }
+    if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
+        return Err("a home credit bound to no persona");
+    }
+    let Some(def) = super::def::work(w.id) else { return Err("an unknown Work") };
+    let Some(stage) = def.stages.get(usize::from(w.stage)) else { return Err("an unknown stage") };
+    if usize::from(w.step) > stage.steps.len() {
+        return Err("an unknown step");
+    }
+    let cells = std::iter::once(w.stone.1)
+        .chain(w.stage_anchor.map(|c| c.1))
+        .chain(w.planted.iter().map(|(c, _)| c.1))
+        .chain(w.ribbons.iter().map(|(c, _)| c.1))
+        .chain(w.grown.iter().map(|g| i32::from(g.2)));
+    if !cells.into_iter().all(in_height) {
+        return Err("a cell outside the world");
+    }
+    if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
+        return Err("a size that does not match the finish");
+    }
+    if w.deeds.iter().any(|d| d.0 > MAX_DEED_KIND) || w.raisings.iter().any(|r| r.1 == 0 || r.1 > SIZE_FULL) {
+        return Err("an unknown deed or raising");
+    }
+    Ok(())
+}
+
+/// Why a decoded field is not one this build keeps, or `Ok` (plan §S9-2, Decode): at most [`MAX_WORKS`] rows;
+/// every row by [`check_row`]; one row per Work of a Place's incarnation; and the whole field, with every Work's
+/// reservation, within the cap (a field no legal sequence of writes can make).
 pub fn validate(saved: &SavedWorks) -> Result<(), String> {
+    if saved.works.len() > MAX_WORKS {
+        return Err(format!("more than {MAX_WORKS} Works"));
+    }
     let mut seen = std::collections::BTreeSet::new();
     let mut committed = TABLE_OVERHEAD;
     for (i, w) in saved.works.iter().enumerate() {
-        let bad = |why: &str| Err(format!("row {i}: {why}"));
-        if !w.within_caps() {
-            return bad("a row past its cap");
-        }
-        if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if !is_npub(n))) {
-            return bad("a key that is not an npub");
-        }
-        if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
-            return bad("a home credit bound to no persona");
-        }
-        let Some(def) = super::def::work(w.id) else { return bad("an unknown Work") };
-        let Some(stage) = def.stages.get(usize::from(w.stage)) else { return bad("an unknown stage") };
-        if usize::from(w.step) > stage.steps.len() {
-            return bad("an unknown step");
-        }
-        let cells = std::iter::once(w.stone.1)
-            .chain(w.stage_anchor.map(|c| c.1))
-            .chain(w.planted.iter().map(|(c, _)| c.1))
-            .chain(w.ribbons.iter().map(|(c, _)| c.1))
-            .chain(w.grown.iter().map(|g| i32::from(g.2)));
-        if !cells.into_iter().all(in_height) {
-            return bad("a cell outside the world");
-        }
-        if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
-            return bad("a size that does not match the finish");
-        }
-        if w.deeds.iter().any(|d| d.0 > MAX_DEED_KIND) || w.raisings.iter().any(|r| r.1 == 0 || r.1 > SIZE_FULL) {
-            return bad("an unknown deed or raising");
-        }
+        check_row(w).map_err(|why| format!("row {i}: {why}"))?;
         if !seen.insert((w.place, w.incarnation, w.id)) {
-            return bad("a Work twice in one Place");
+            return Err(format!("row {i}: a Work twice in one Place"));
         }
         committed = committed.saturating_add(bound(w));
     }

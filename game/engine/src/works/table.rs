@@ -22,9 +22,16 @@ pub const NO_ROOM_FOR_A_WORK: &str = "This world has no room to record another W
 /// The refusal of a refusable append (a thanks, a Ribbon) that does not fit.
 pub const NO_ROOM_AT_THE_PLAQUE: &str = "This plaque has no room for more.";
 
-/// A write the cap has no room for.
+/// Why a pick or a write was not made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NoRoom;
+pub enum Refused {
+    /// The cap has no room for it (bytes or, for a pick, the [`state::MAX_WORKS`] count).
+    NoRoom,
+    /// The row it would make is one the reader discards (`state::check_row`, a Work twice, a row moved onto
+    /// another Work's identity). No gameplay caller makes one; refused rather than saved and lost (review M2).
+    Invalid(&'static str),
+}
+pub use Refused::NoRoom;
 
 #[derive(Clone, Debug)]
 struct Row {
@@ -113,10 +120,19 @@ impl Works {
         self.rows.get(at).map(|r| &r.work)
     }
 
-    /// Record a Work just chosen, with its whole reservation; refused when the field has no room for both.
-    pub fn pick(&mut self, work: SavedWork) -> Result<usize, NoRoom> {
+    /// Record a Work just chosen, with its whole reservation; refused when the field has no room for both or
+    /// for one more Work, or when the reader would discard the row (`state::check_row`, the same Work of the same
+    /// Place's incarnation twice).
+    pub fn pick(&mut self, work: SavedWork) -> Result<usize, Refused> {
+        state::check_row(&work).map_err(Refused::Invalid)?;
+        if self.find(work.place, work.incarnation, work.id).is_some() {
+            return Err(Refused::Invalid("a Work twice in one Place"));
+        }
+        if self.rows.len() >= state::MAX_WORKS {
+            return Err(NoRoom);
+        }
         let row = self.row(work);
-        if !row.work.within_caps() || self.committed.saturating_add(row.bound) > MAX_WORKS_BYTES {
+        if self.committed.saturating_add(row.bound) > MAX_WORKS_BYTES {
             return Err(NoRoom);
         }
         self.encoded += row.bytes;
@@ -125,44 +141,52 @@ impl Works {
         Ok(self.rows.len() - 1)
     }
 
-    /// Apply `edit` to row `at` as a copy, and keep it when it is within its caps and `fits(old, new bound)`.
-    fn write(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork), fits: impl FnOnce(u64, u64, u64) -> bool) -> bool {
-        let Some(old) = self.rows.get(at) else { return false };
+    /// Apply `edit` to row `at` as a copy, and keep it when the reader would keep it (`state::check_row`, the
+    /// same Work of the same Place's incarnation) and `fits(old, new bound)`.
+    fn write(
+        &mut self,
+        at: usize,
+        edit: impl FnOnce(&mut SavedWork),
+        fits: impl FnOnce(u64, u64, u64) -> bool,
+    ) -> Result<(), Refused> {
+        let Some(old) = self.rows.get(at) else { return Err(Refused::Invalid("no such row")) };
         let (mut work, old_bytes, old_bound) = (old.work.clone(), old.bytes, old.bound);
+        let identity = (work.place, work.incarnation, work.id);
         edit(&mut work);
-        if !work.within_caps() {
-            return false;
+        if (work.place, work.incarnation, work.id) != identity {
+            return Err(Refused::Invalid("a row moved onto another Work"));
         }
+        state::check_row(&work).map_err(Refused::Invalid)?;
         let (bytes, bound) = (state::encoded(&work), state::bound(&work));
         let committed = self.committed - old_bound + bound;
         if !fits(old_bound, bound, committed) {
-            return false;
+            return Err(NoRoom);
         }
         self.encoded = self.encoded - old_bytes + bytes;
         self.committed = committed;
         let rev = self.fresh_rev();
         self.rows[at] = Row { work, rev, bytes, bound };
-        true
+        Ok(())
     }
 
-    /// A refusable append (or any write that may grow what the row holds): made only when it fits.
-    pub fn append(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> Result<(), NoRoom> {
-        if self.write(at, edit, |_, _, committed| committed <= MAX_WORKS_BYTES) {
-            Ok(())
-        } else {
-            Err(NoRoom)
-        }
+    /// A refusable append (or any write that may grow what the row holds): made only when it fits and the
+    /// reader would keep it.
+    pub fn append(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> Result<(), Refused> {
+        self.write(at, edit, |_, _, committed| committed <= MAX_WORKS_BYTES)
     }
 
     /// Non-refusable growth: drawn on the row's own reservation, never asked. A write that would take the
-    /// field past the cap anyway (an append made through here, or a cap broken) is not made and is logged:
-    /// no legal sequence reaches it (`no_write_sequence_takes_field_69_past_its_cap`).
+    /// field past the cap anyway (an append made through here, or a cap broken), or that makes a row the reader
+    /// would discard (a key that is not an npub, review M2), is not made and is logged: no legal sequence reaches
+    /// it (`no_write_sequence_takes_field_69_past_its_cap`, `the_table_refuses_a_write_the_reader_would_discard`).
     pub fn grow(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> bool {
-        let made = self.write(at, edit, |old, new, committed| new <= old || committed <= MAX_WORKS_BYTES);
-        if !made {
-            log::error!("works: a write that should have fit its reservation was not recorded");
+        match self.write(at, edit, |old, new, committed| new <= old || committed <= MAX_WORKS_BYTES) {
+            Ok(()) => true,
+            Err(e) => {
+                log::error!("works: a write that should have fit its reservation was not recorded ({e:?})");
+                false
+            }
         }
-        made
     }
 
     /// Remove row `at` (a cancelled Work, a reconcile), releasing everything it held.
