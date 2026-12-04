@@ -386,3 +386,29 @@ fn ordered_park_a_late_plan_ack_never_blocks_the_precommit() {
     assert!(p.hs.handover_park_precommit().is_ok(), "a late Plan ack is no recipient work");
     assert_eq!(p.hs.handover_test_inbound_packets(p.seat.slot).count(), 0, "and it was absorbed");
 }
+
+/// Tier 3 S6b-1 fix round 3 (recheck major) — a read request and its cancel, both queued before the freeze, keep
+/// their order: the cancel is never absorbed from behind the request it cancels (it would find no read yet and do
+/// nothing, and an abort would then serve the cancelled request). Both stay, request first.
+#[test]
+fn ordered_park_a_cancel_behind_its_read_request_keeps_its_place() {
+    let mut p = pair("park-plan-cancel");
+    awaiting(&mut p);
+    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0] };
+    let cancel = crate::plan_body_wire::PlanBodyCancel { seq: 1 };
+    p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &request));
+    p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &cancel));
+    queued_actual_park(&mut p);
+    p.src.pump(&mut p.hs, p.live, now()).unwrap();
+    assert_eq!(p.src.stage(), SourceStage::Frozen);
+    let _ = p.hs.handover_park_precommit();
+    let plan: Vec<usize> = p
+        .hs
+        .handover_test_inbound_packets(p.seat.slot)
+        .filter_map(|q| match protocol::deserialize_header(q) {
+            Some((PacketType::PlanBody, payload)) => Some(payload.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plan, vec![16, 4], "the request (16 bytes) and then its cancel (4 bytes) both wait, in order");
+}
