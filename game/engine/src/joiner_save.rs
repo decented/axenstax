@@ -504,7 +504,7 @@ impl JoinerSave {
         fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
             crate::bounded::decode(bytes, MAX_JOINER_SAVE_BYTES, crate::bounded::Trailing::Reject).map_err(|e| e.to_string())
         }
-        let saved = match bytes.first() {
+        let mut saved = match bytes.first() {
             Some(&VERSION) => decode::<JoinerSave>(bytes)?,
             Some(&VERSION_V5) => {
                 let old: JoinerSaveV5 = decode(bytes)?;
@@ -539,7 +539,20 @@ impl JoinerSave {
             if !personal.binding.persists() { return Err("Persisted guest progression is not admissible".into()); }
             personal.record()?;
         }
+        saved.drop_never_items();
         Ok(saved)
+    }
+
+    /// Tier 3 S9-2 fix round (review minor) — a Work Plaque or a Ribbon the reader drops (in a slot, the off-hand
+    /// or an owed entry) is dropped from the record itself, so a record written again from it (the bootstrap of a
+    /// mutable personal record from a received seed, any later save) never writes one back.
+    fn drop_never_items(&mut self) {
+        for slot in self.slots.iter_mut().chain(std::iter::once(&mut self.offhand)) {
+            if crate::works::scrub::is_never_item_slot(slot) {
+                *slot = Slot::capture(None);
+            }
+        }
+        self.owed.retain(|e| !crate::works::scrub::is_never_saved(&e.item));
     }
 
     fn from_v5(old: JoinerSaveV5) -> Result<Self, String> {
