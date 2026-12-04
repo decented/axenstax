@@ -518,17 +518,18 @@ impl HostedServer {
     }
 
     /// §4.5 — the handover freeze: every read, send and offer is dropped, each told `NotNow` once (if its queue
-    /// has room; the client's own timeout covers one that has not). Nothing of this follows the world.
+    /// has room; the client's own timeout covers one that has not). Nothing of this follows the world. Each
+    /// connection's last read number and read bucket stay (Codex review of B1 to B3, fix 2): a handover that is
+    /// aborted resumes the same connections, which may not reuse a read number or start with a full bucket.
     pub(super) fn freeze_plan_bodies(&mut self) {
-        let bodies = std::mem::take(&mut self.plan_bodies);
-        let mut told: Vec<(usize, u32)> = bodies.fifo.iter().map(|r| (r.slot, r.seq)).collect();
-        told.extend(bodies.staged.iter().map(|p| (p.read.slot, p.read.seq)));
-        for (&i, seat) in &bodies.seats {
-            told.extend(seat.send.as_ref().map(|s| (i, s.seq)));
-            told.extend(seat.offer.as_ref().map(|o| (i, o.read_seq)));
+        let bodies = &mut self.plan_bodies;
+        let mut told: Vec<(usize, u32)> = bodies.fifo.drain(..).map(|r| (r.slot, r.seq)).collect();
+        told.extend(bodies.staged.take().map(|p| (p.read.slot, p.read.seq)));
+        for (&i, seat) in bodies.seats.iter_mut() {
+            told.extend(seat.send.take().map(|s| (i, s.seq)));
+            told.extend(seat.offer.take().map(|o| (i, o.read_seq)));
+            seat.held = None;
         }
-        // The refused list's last good copy stays with the host.
-        self.plan_bodies.refused = bodies.refused;
         for (i, seq) in told {
             let pkt = protocol::serialize_packet(PacketType::PlanBody, &PlanBodyReply::None { seq, why: NoBody::NotNow.to_wire() });
             if self.plan_frame_fits(i, pkt.len()) {
