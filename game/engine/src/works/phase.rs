@@ -29,7 +29,7 @@ pub const fn is_step_tick(tick_counter: u64) -> bool {
 /// Should the works phase run on this world at all (the caller adds the beat and its `SimSystem::Works` gate)?
 /// A world with a pace, not Creative, and Works awake (not `--no-lend`).
 pub fn runs_here(world: &World) -> bool {
-    world.pace != 0 && !world.places.creative
+    world.pace != 0 && !world.places.creative && !super::pick::asleep()
 }
 
 /// One run of the works phase on `world`, the authority's. Call it on [`is_step_tick`] ticks only, where
@@ -45,6 +45,6 @@ pub fn run(world: &mut World, _tick_counter: u64) {
         .filter(|&c| crate::places_phase::column_loaded(world, c) && world.get_block(c.0, c.1, c.2) != crate::block::WORK_STONE)
         .collect();
     for c in gone {
-        let _ = c;
+        super::pick::stone_cleared(world, c);
     }
 }

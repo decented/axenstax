@@ -7630,7 +7630,7 @@ impl HostedServer {
             // edit as against a local seat's break ("The work is too far along to abandon.").
             if current == crate::block::WORK_STONE
                 && bc.new_block != crate::block::WORK_STONE
-                && false
+                && crate::works::pick::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
             {
                 return Err(EditRefusal::Protected);
             }

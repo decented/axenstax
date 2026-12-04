@@ -102,7 +102,7 @@ pub struct Request {
 /// index.
 pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Request) -> Result<usize, PickRefusal> {
     let Request { id, stone, ref owner, tick, day } = *req;
-    if false {
+    if asleep() {
         return Err(PickRefusal::Asleep);
     }
     let def = super::def::work(id).ok_or(PickRefusal::Unknown)?;
@@ -111,7 +111,7 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
     }
     let site = site::check(world, registry, def, stone, &actor.standing).map_err(PickRefusal::Site)?;
     let mut row = SavedWork::chosen(id, site.place, site.incarnation, stone, tick, day);
-    row.home_as = None.or(match &actor.key {
+    row.home_as = owner.clone().or(match &actor.key {
         WorkKey::Npub(n) => Some(n.clone()),
         _ => None,
     })
@@ -134,7 +134,7 @@ pub fn commit_local(world: &mut World, registry: &BlockRegistry, seat: usize, ho
         return Err(PickRefusal::LookAgain);
     }
     persona_bound::commit_at(seat, holder.stamp, "works::pick", |persona| {
-        if false {
+        if !holder.sees(world) {
             return Err(PickRefusal::LookAgain);
         }
         let Ok(seat8) = u8::try_from(seat) else { return Err(PickRefusal::LookAgain) };
@@ -146,7 +146,7 @@ pub fn commit_local(world: &mut World, registry: &BlockRegistry, seat: usize, ho
 
 /// Can the Work be abandoned (its stone broken): still in its first stage, no Build step finished.
 pub fn cancellable(w: &SavedWork) -> bool {
-    w.step == 0 && w.under_way()
+    w.stage == 0 && w.step == 0 && w.under_way()
 }
 
 /// Why the stone at `cell` may not be broken, if it may not: its Work is past its first stage.

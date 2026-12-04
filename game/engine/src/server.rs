@@ -2493,12 +2493,6 @@ impl GameServer {
         // Server-driven player physics for remote (server_simulated) players
         // — Task 1d. Local players skip this branch and continue to have
         // their position set directly from InputPacket by hosted_server.rs.
-        if crate::works::phase::is_step_tick(self.tick_counter)
-            && crate::works::phase::runs_here(&self.world)
-            && self.runs(SimSystem::Works)
-        {
-            crate::works::phase::run(&mut self.world, self.tick_counter);
-        }
         self.tick_player_physics();
         #[cfg(test)]
         crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
@@ -2610,6 +2604,12 @@ impl GameServer {
         // Tier 3 S9-3 — the works phase, every 20 ticks in a world with a pace, right after the Places phase
         // and before the mobs (plan §S9-3): on a dedicated server, a Keep's world, and inside a lending host's
         // window. Asleep in a `--no-lend` process.
+        if crate::works::phase::is_step_tick(self.tick_counter)
+            && crate::works::phase::runs_here(&self.world)
+            && self.runs(SimSystem::Works)
+        {
+            crate::works::phase::run(&mut self.world, self.tick_counter);
+        }
 
         // D4 slice 3 — the mob simulation (`sim_mobs`), phases 1-7 here and
         // 8-9 at the entity-physics step below: the ONE implementation a

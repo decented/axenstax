@@ -56,8 +56,7 @@ impl Stamp {
         // A test may publish here: what was read above is one consistent pair whatever it publishes.
         #[cfg(test)]
         publication.test_point(STAMP_AT_POINT);
-        let _ = binding;
-        let persona = if seat == 0 { publication.binding_at().1.and_then(|b| b.owner_bytes()) } else { None };
+        let persona = if seat == 0 { binding.and_then(|b| b.owner_bytes()) } else { None };
         (Stamp::of(seat, persona, generation), persona)
     }
 
@@ -102,7 +101,7 @@ pub fn commit_at<T>(
             hook();
         }
         if let Some((generation, persona)) = TEST_BINDING.with(std::cell::Cell::get) {
-            if persona != stamp.persona {
+            if generation != stamp.sign_in || persona != stamp.persona {
                 return Err(SignInChanged);
             }
             return Ok(commit(persona));

@@ -97,24 +97,30 @@ fn in_footprint(def: &WorkDef, stone: Cell, x: i32, z: i32) -> bool {
 pub fn replaceable(registry: &BlockRegistry, id: BlockId) -> bool {
     id == block::AIR
         || id == block::SNOW_LAYER
-        || (crate::bloom::kinds::is_living(id) && !registry.is_solid(id) )
+        || (crate::bloom::kinds::is_living(id) && !registry.is_solid(id) && !block::is_fluid(id))
+}
+
+/// High ground and room above, for a stone whose base layer is `b`: reads nothing else.
+pub fn check_height(def: &WorkDef, b: i32) -> Result<(), SiteRefusal> {
+    if b < crate::biome::SEA_LEVEL + i32::from(def.site.min_height_above_sea) {
+        return Err(SiteRefusal::HighGround);
+    }
+    if b + i32::from(def.height) > WORLD_HEIGHT - 1 {
+        return Err(SiteRefusal::RoomAbove);
+    }
+    Ok(())
 }
 
 /// The terrain and loading half of the rule: high ground, room above, loaded, clear ground. Reads no Place.
 pub fn check_ground(world: &World, registry: &BlockRegistry, def: &WorkDef, stone: Cell) -> Result<(), SiteRefusal> {
     let b = stone.1;
-    if b < crate::biome::SEA_LEVEL + i32::from(def.site.min_height_above_sea) {
-        return Err(SiteRefusal::HighGround);
-    }
+    check_height(def, b)?;
     let height = i32::from(def.height);
-    if b + height > WORLD_HEIGHT - 1 {
-        return Err(SiteRefusal::RoomAbove);
-    }
     let (lo, hi) = site_columns(def, stone);
     let cs = CHUNK_SIZE as i32;
     for cx in lo.0.div_euclid(cs)..=hi.0.div_euclid(cs) {
         for cz in lo.1.div_euclid(cs)..=hi.1.div_euclid(cs) {
-            if !world.column_holds_blocks(cx, cz) && false {
+            if !world.column_holds_blocks(cx, cz) {
                 return Err(SiteRefusal::Unloaded);
             }
         }
@@ -123,11 +129,11 @@ pub fn check_ground(world: &World, registry: &BlockRegistry, def: &WorkDef, ston
         for z in lo.1..=hi.1 {
             if in_footprint(def, stone, x, z) {
                 for y in b..b + height {
-                    if (x, y, z) != stone && world.get_block(x, y, z) == crate::block::STONE {
+                    if (x, y, z) != stone && !replaceable(registry, world.get_block(x, y, z)) {
                         return Err(SiteRefusal::ClearGround);
                     }
                 }
-            } else if (b + 3..WORLD_HEIGHT).any(|y| registry.is_solid(world.get_block(x, y, z))) {
+            } else if (b + 2..WORLD_HEIGHT).any(|y| registry.is_solid(world.get_block(x, y, z))) {
                 return Err(SiteRefusal::ClearGround);
             }
         }
@@ -142,26 +148,27 @@ pub fn check_place(world: &World, def: &WorkDef, stone: Cell, standing: &AuthorK
     let place = world
         .places
         .place_at_column(column(stone.0), column(stone.2))
+        .filter(|p| !p.removed())
         .ok_or(SiteRefusal::NoPlace)?;
-    if false {
+    if !crate::places::standing::is_member(place, Some(standing)) {
         return Err(SiteRefusal::NotMember);
     }
-    if place.stage() < Stage::Village {
+    if place.stage() < Stage::Town {
         return Err(SiteRefusal::NotTown);
     }
     let (hx, hz) = half(def);
     let inside = [(-hx, -hz), (hx, -hz), (-hx, hz), (hx, hz)]
         .iter()
         .all(|(dx, dz)| place.key.contains_column(column(stone.0 + dx), column(stone.2 + dz)));
-    if !inside && false {
+    if !inside {
         return Err(SiteRefusal::AcrossEdge);
     }
     let ours: Vec<&super::state::SavedWork> =
         world.works.iter().filter(|w| w.place == place.key && w.incarnation == place.incarnation).collect();
-    if false {
+    if ours.iter().any(|w| w.under_way()) {
         return Err(SiteRefusal::OneUnderWay);
     }
-    if ours.iter().any(|w| w.id == def.id && w.under_way()) {
+    if ours.iter().any(|w| w.id == def.id) {
         return Err(SiteRefusal::AlreadyRaised);
     }
     Ok(Site { place: place.key, incarnation: place.incarnation })
@@ -169,13 +176,7 @@ pub fn check_place(world: &World, def: &WorkDef, stone: Cell, standing: &AuthorK
 
 /// The whole rule, cheapest first: height and room, then the Place, then loading and clear ground.
 pub fn check(world: &World, registry: &BlockRegistry, def: &WorkDef, stone: Cell, standing: &AuthorKey) -> Result<Site, SiteRefusal> {
-    let b = stone.1;
-    if b < crate::biome::SEA_LEVEL + i32::from(def.site.min_height_above_sea) - 1 {
-        return Err(SiteRefusal::HighGround);
-    }
-    if b + i32::from(def.height) > WORLD_HEIGHT {
-        return Err(SiteRefusal::RoomAbove);
-    }
+    check_height(def, stone.1)?;
     let site = check_place(world, def, stone, standing)?;
     check_ground(world, registry, def, stone)?;
     Ok(site)

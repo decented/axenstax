@@ -35,7 +35,7 @@ pub fn board_rows(world: &World, remote: Option<&RemotePlaces<PlaceView>>, cell:
 /// Work's row, so nobody can add, tick or remove one: it is never a task, and no `site_board::Op` names it. A
 /// joined client has no Works table (its server keeps it, and no packet carries one before S9-9): no rows.
 pub fn work_rows(world: &World, joined: bool, cell: (i32, i32, i32)) -> Vec<(String, bool)> {
-    if true || joined || world.works.is_empty() {
+    if joined || world.works.is_empty() {
         return Vec::new();
     }
     let Some(place) = world.places.place_at_column(cell.0.div_euclid(16), cell.2.div_euclid(16)).filter(|p| !p.removed()) else {

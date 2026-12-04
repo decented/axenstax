@@ -217,6 +217,44 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
   ("The work is too far along to abandon.").
+- **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window (a local seat only:
+  standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat is told "Great Works are raised on the
+  host's own screen for now." until S9-9. Before a Work is chosen the window lists each Work with its stages and a
+  "Choose" button, enabled when the site passes, else disabled with the line that says why, and the two-sizes
+  statement (§3.5); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
+  marked, and "Build the <stage>" (disabled until S9-4). The site rule (`works/site.rs`), for a stone at cell `s`
+  with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
+  outside it (456 columns), checked in this order, the first failure shown:
+  - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
+  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above.");
+  - the place: the stone's column is in a standing Place ("A Great Work is begun in a place."), the seat is one of
+    its people ("Only people of this place can choose a Great Work."), the Place is a Town ("A Great Work is begun
+    when the place is a Town."), the whole footprint is inside it ("The whole site must stand inside the place."), no
+    Work of this Place (this incarnation) is under way ("This place is already raising a Great Work.") and this Work
+    was never chosen in it ("This place has raised this Work already.");
+  - loaded: every chunk column under the footprint and the ring holds blocks (else "Walk closer so the whole site is
+    in view.");
+  - clear ground: every footprint cell in `b ..= b + 39` except `s` is air, a snow layer or a living plant that is
+    neither solid nor a fluid (never water), and every ring column's topmost solid block is at `y <= b + 1` (else "It
+    needs clear ground round it.").
+  The check and the insert are one call on one borrow (`works::pick::pick`), with the field-69 reservation: a full
+  table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
+  (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
+  Open it again.", and a stone whose Work changed since then refuses "This stone has changed. Open it again." A
+  window closes when its seat's sign-in changes, the world changes or is left, the seat dies, the stone goes or a
+  Work's row at it goes, or the stone is out of reach. Cancelling: a break of the stone while the Work is in stage 0
+  with no step finished removes the row (`set_block`'s hook, so every path that clears the stone takes it); after
+  that a local seat's break is refused with the line above and a joiner's edit is refused `Protected`. A path that
+  is never refused (`/we`) still clears the stone and the Work goes with it; a stone gone by a path that does not
+  go through `set_block` (a received or restored chunk) is swept by the works phase. The Site Board row is drawn
+  from field 69 (`site_board_client::work_rows`): a disabled checkbox under the board's jobs, ticked once the Work
+  is raised, never a task, so no op reaches it; a joined client keeps no Works and draws none until S9-9. The
+  works phase (`SimSystem::Works`, index 30, lent owner Server) runs every 20 ticks wherever a world has a pace and
+  is not Creative: on the authority after the Places phase and before the mobs, standalone after the
+  falling-blocks and machines block and before bloom; so on every path falling blocks, machines, player physics and
+  the Places phase run before it and the mobs after it. In S9-3 it only sweeps rows whose stone is gone. In a
+  `--no-lend` process Works are asleep: no phase, no pick, and the window says only "Great Works can't be raised
+  while this world is hosted this way."; field 69 saves back what it loaded.
 
 ### 3.4 The four kinds of step (W9)
 | Step | What it asks | How the authority knows |
@@ -250,6 +288,17 @@ replaced that with two sizes.)
   window states both before the Work is begun, in plain words, with no pressure to wait.
 - A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
+- **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its verified
+  persona (seat 0 signed in) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
+  persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
+  signed in as the owner and seat 1 are one participant; `Someone` (a carried home credit) is nobody. A pick sets
+  `home_as` to the world owner's npub on an owned world, else to the picking persona when seat 0 is signed in, else
+  leaves it unbound; an unbound `home_as` is bound by the first verified persona acting at a **local** seat
+  (`acting`, never a joiner), once: every `Home` in the row's deeds, thanks, `laid`, `planted` and `grown` becomes
+  that npub (`rewrite_home`), a deed both held collapses to one, and two tallies merge capped. The "Chose it" deed
+  is recorded once, for the participant. The persona is read with its sign-in generation in one read
+  (`persona_bound::Stamp::at`) and the commit re-checks that binding (`persona_bound::commit_at`), so a sign-in
+  between the window's check and the write refuses the pick.
 
 ### 3.6 Raising day
 When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present

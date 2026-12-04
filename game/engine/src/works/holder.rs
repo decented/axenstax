@@ -81,10 +81,10 @@ impl Holder {
     /// seat alive. A Work chosen at the stone since the opening keeps the window (it is drawn as it stands; a pick
     /// from it is refused by [`Holder::sees`]).
     pub fn holds(&self, world: &World, seat: usize, visit: u64, dead: bool) -> bool {
-        if dead || visit != self.visit {
+        if dead || visit != self.visit || Stamp::at(seat).0 != self.stamp {
             return false;
         }
-        if false {
+        if world.get_block(self.stone.0, self.stone.1, self.stone.2) != crate::block::WORK_STONE {
             return false;
         }
         match self.work {

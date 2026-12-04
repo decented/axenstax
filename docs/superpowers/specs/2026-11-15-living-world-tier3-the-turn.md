@@ -1505,6 +1505,8 @@ A successful respawn consumes the choice and stamps the anti-loop clock only for
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec. Until S8b or S9 reads it, `air` at Town
 is a flag only: S8a makes Town reachable (two working Gas Works) but nothing yet acts on it.
+**The Great Work acts at Town (Tier 3 S9-3).** A Great Work can be chosen only in a Place at Town, by one of its
+people, at a local seat (companion spec §3.3). The blimp does not read `air` yet.
 
 ### 6.5 Guests and the freedoms
 A guest has the first three freedoms in full (J15). `crews` and `air` are for people of the place (§7).
@@ -2396,7 +2398,9 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   only by a `WorkKey`: `Npub` (checked as a bech32 npub at every decode), `Home` (one shared credit for every local
   seat of this machine that has no verified persona of its own: one participant, never a seat index, bound to an npub
   by `home_as` once a verified persona acts there: S9-2 builds the saved form and the rewrite, `rewrite_home`; the
-  participant rule and the action hook that bind it are wired in S9-3, so nothing binds `Home` yet) or `Someone` (a home credit carried through a handover); no name and
+  participant rule and the binding are wired in S9-3: a pick on an owned world binds it to the owner's npub, and on an
+  unowned world the first verified persona to pick or act at a local seat binds it, once, never a joiner; companion
+  spec §3.5) or `Someone` (a home credit carried through a handover); no name and
   no runtime key. Socket setters are `Person(key)`, `Hand` or `Washed`.
 
   | Boundary | Person setter | deeds, thanks, Ribbons | `home_as`, starter | `laid`, `planted`, `grown` | Work, progress, sizes, days, raisings |
@@ -3116,6 +3120,9 @@ mill fed player-built logs, a free rubber log tapped, cooled and broken); machin
 and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
+- **Great Works under `--no-lend` (S9-3, owner call 2).** A `--no-lend` process raises no Great Work: no works
+  phase, no pick, and the Cornerstone's window says only "Great Works can't be raised while this world is hosted this
+  way." Field 69 is written back as it was loaded.
 - **Machine timing across a restore (S8a, inherited).** A reopen, a live-handover restore or an autosave may shift a
   powered machine's next output (a Gas Works charge, a Bloomery ingot, a mill beat) later, never earlier, and an output
   is never lost or doubled, its timer never reset and its working window never restarted. A machine powered by an

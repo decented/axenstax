@@ -22,7 +22,7 @@ use super::table::Works;
 /// home credit.
 pub fn local(seat: usize, persona: Option<[u8; 32]>) -> WorkKey {
     match persona {
-        Some(key) => WorkKey::Npub(npub_of(&key)),
+        Some(key) if seat == 0 => WorkKey::Npub(npub_of(&key)),
         _ => WorkKey::Home,
     }
 }
@@ -46,7 +46,7 @@ pub fn owner_npub(owner_hex: Option<&str>) -> Option<String> {
 pub fn participant(work: &SavedWork, raw: &WorkKey) -> Option<WorkKey> {
     match raw {
         WorkKey::Npub(_) => Some(raw.clone()),
-        WorkKey::Home => Some(WorkKey::Home),
+        WorkKey::Home => Some(work.home_as.clone().unwrap_or(WorkKey::Home)),
         WorkKey::Someone => None,
     }
 }
@@ -57,13 +57,13 @@ pub fn participant(work: &SavedWork, raw: &WorkKey) -> Option<WorkKey> {
 /// to [`super::state::LAID_CAP`]. Nothing when `npub` is not a well-formed npub, when the row is already bound
 /// (`home_as` never changes) or when there is no such row. `true` when it bound.
 pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
-    if !super::state::is_npub(npub) || works.get(at).is_none() {
+    if !super::state::is_npub(npub) || works.get(at).is_none_or(|w| w.home_as.is_some()) {
         return false;
     }
     works.grow(at, |w| {
         w.rewrite_home(npub);
         let mut seen = std::collections::BTreeSet::new();
-        seen.insert(0u8);
+        w.deeds.retain(|d| seen.insert(d.clone()));
         let mut laid: Vec<(WorkKey, u8)> = Vec::with_capacity(w.laid.len());
         for (k, n) in w.laid.drain(..) {
             match laid.iter_mut().find(|(seen, _)| *seen == k) {
@@ -79,7 +79,7 @@ pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
 /// persona acting at a LOCAL seat binds an unbound home credit to itself first ([`bind_home`]); a joiner never
 /// binds it. Returns the participant the action counts as (`None` for `Someone`, or for no row).
 pub fn acting(works: &mut Works, at: usize, raw: &WorkKey, local_seat: bool) -> Option<WorkKey> {
-    if (local_seat || true)
+    if local_seat
         && let WorkKey::Npub(n) = raw
         && works.get(at).is_some_and(|w| w.home_as.is_none())
     {

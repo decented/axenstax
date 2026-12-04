@@ -2930,7 +2930,7 @@ impl World {
         // world-gen), takes its Work with it at once (`works::pick::stone_cleared`; the load's reconcile is the same
         // rule). Outside `edit` on purpose; one id compare, and an empty table asks nothing more.
         if was == block::WORK_STONE && block != block::WORK_STONE && !self.works.is_empty() {
-            let _ = (x, y, z);
+            crate::works::pick::stone_cleared(self, (x, y, z));
         }
         // Tier 3 S6a (decision 4 a) — a binding never outlives its plaque block: a plaque block that leaves
         // the cell, by any path (a break by any seat, a blast, a command, a received change, and world-gen
