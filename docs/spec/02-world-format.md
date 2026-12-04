@@ -2841,7 +2841,11 @@ against the slice before allocating.
         `Hand` or `Washed`), the working figures `laid` (≤ 64 keys, each ≤ 32), `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
         `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
-        person. Final in S9-2: later S9 steps fill these fields without changing the encoding.
+        person. Final in S9-2: later S9 steps fill these fields without changing the encoding. Field 69 is new in S9-2,
+        so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round
+        (at or before c108dfc3) can fail today's check and start empty: the fix round's 75-byte home-bind room on a
+        finished Work, or its 1,024-Work cap, can take a field that fitted the old bound past the new one. Accepted as a
+        development-branch limit; the world still opens.
       - *Cap and reservation.* `MAX_WORKS_BYTES` = 1 MiB of rows. Each row holds a bound: under way, `ROW_RESERVE` (the
         encoded size of the worst non-refusable row, every `Option` set, every key an npub, 8 sockets, 256 deeds, 4
         raisings; pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`) plus its refusable rows
@@ -2850,8 +2854,11 @@ against the slice before allocating.
         S9-2 fix round, `a_raised_work_keeps_room_to_bind_its_home_credit`). The table keeps
         `8 + Σ bound ≤ MAX_WORKS_BYTES` and at most 1,024 Works (`MAX_WORKS`, plan v2), whatever their size. A pick needs room for its whole bound ("This world has
         no room to record another Work."); a refusable append (a `laid` key, a `planted` or `grown` entry, a thanks, a
-        Ribbon) needs room for its entry ("This plaque has no room for more." or, for a figure, not recorded); every
-        other write draws on the row's own reservation and never asks. Every pick and write is also held to the reader's
+        Ribbon) needs room for its entry ("This plaque has no room for more." or, for a figure, not recorded); the
+        other writes covered today draw on the row's own reservation and never ask: on a Work under way a setter, the
+        anchor and starter, a deed, a raising and the finish; on a finished Work only the home credit's bind. A second
+        raising of a finished Work (another `(day, size)` pair, or a `Hand` setter replaced by an npub; deferred out of
+        S9, plan call 7) is not covered by the finished bound and will need its own admission or reservation rule. Every pick and write is also held to the reader's
         own row rule (`works::state::check_row`, which `validate` reads too): a write the next load would discard (a
         second row for one Work of a Place's incarnation, a key that is not an npub, a cell outside the world, an
         unknown Work, stage, step, size or deed, a row moved onto another Work's identity, a 1,025th Work) is refused
