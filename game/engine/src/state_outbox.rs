@@ -663,11 +663,12 @@ impl ClientOutbox {
         );
         // Tier 3 S8g-2 (plan §8.3, §10) — the peer rope list rides the tick's FIRST packet only
         // (absent from a later one means unchanged), so every later packet keeps the base size
-        // it had before the list existed. The list's bytes are not charged to the tick budget:
-        // a budgeted (remote) client's first packet gets the room its deltas had without it, so
-        // its backlog drains as much as before (the packet itself stays under
-        // `STATE_UPDATE_MAX_BYTES`). The unbudgeted loopback fills each packet to that cap, so
-        // there the list moves deltas into a later packet of the same tick.
+        // it had before the list existed. The list's bytes are charged like any other: a remote
+        // client's tick stays inside `CLIENT_TICK_BUDGET_BYTES` (`state_budget`), so on a busy
+        // tick the list displaces up to its own size of deltas, which go next tick; the tick
+        // still spends its whole budget. The unbudgeted loopback fills each packet to
+        // `STATE_UPDATE_MAX_BYTES`, so there the list moves deltas into a later packet of the
+        // same tick.
         let later_template;
         let later: &StateUpdatePacket = if template.player_ropes.is_some() {
             later_template = StateUpdatePacket { player_ropes: None, ..template.clone() };
@@ -677,7 +678,6 @@ impl ClientOutbox {
         };
         let base = 1 + wire_size(later);
         let first_base = 1 + wire_size(template);
-        let list_bytes = first_base - base;
         let budget = self.tick_budget.unwrap_or(usize::MAX);
         let mut spent = 0usize;
         let mut out: Vec<Vec<u8>> = Vec::new();
@@ -749,8 +749,8 @@ impl ClientOutbox {
                 continue;
             }
             let first = out.is_empty();
-            let (tpl, base_now, list_now) = if first { (template, first_base, list_bytes) } else { (later, base, 0) };
-            let room = STATE_UPDATE_MAX_BYTES.min(budget.saturating_sub(spent).saturating_add(list_now));
+            let (tpl, base_now) = if first { (template, first_base) } else { (later, base) };
+            let room = STATE_UPDATE_MAX_BYTES.min(budget.saturating_sub(spent));
             if !first && room <= base {
                 break;
             }
@@ -773,7 +773,7 @@ impl ClientOutbox {
             // would crowd it, and everything behind it, out tick after tick).
             let update_limit = match self.queue.front() {
                 Some(Entry { size: chunk, delta: Delta::Chunk { .. }, .. }) => {
-                    room.min(budget.saturating_sub(spent.saturating_add(*chunk)).saturating_add(list_now)).max(size)
+                    room.min(budget.saturating_sub(spent.saturating_add(*chunk))).max(size)
                 }
                 _ => room,
             };
@@ -790,7 +790,7 @@ impl ClientOutbox {
             }
             let bytes = protocol::serialize_packet(protocol::PacketType::StateUpdate, &pkt);
             debug_assert_eq!(bytes.len(), size, "measured size is the real size");
-            spent += bytes.len() - list_now;
+            spent += bytes.len();
             out.push(bytes);
             if matches!(self.queue.front(), Some(Entry { delta: Delta::Chunk { .. } | Delta::Recovery(_) | Delta::Receipt(_) | Delta::PackResult { .. }, .. })) {
                 continue;
@@ -1691,10 +1691,11 @@ mod tests {
     /// Tier 3 S8g-2 (plan §10) — 256 roster rows and 256 peer ropes beside a full reliable queue
     /// of block changes and entity updates: the list rides the first packet only, which stays
     /// under `STATE_UPDATE_MAX_BYTES`; every later packet keeps the old base size (no list).
-    /// A remote client's tick is byte for byte what it was without the list (the first carries
-    /// the same deltas, so the backlog drains exactly as much). The host's loopback is
-    /// unbudgeted and fills each packet to the cap, so there the list moves deltas from the first
-    /// packet into later ones; the tick still drains at least as many block changes as before.
+    /// A remote client's tick stays inside `CLIENT_TICK_BUDGET_BYTES` and still spends about the
+    /// bytes it spent before (the list displaces deltas, it does not shrink the tick), and the
+    /// backlog keeps draining. The host's loopback is unbudgeted and fills each packet to the
+    /// cap, so there the list moves deltas into later packets and the tick drains at least as
+    /// many block changes as before.
     #[test]
     fn max_population_snapshot_with_busy_outbox() {
         let roster: Vec<protocol::PlayerState> = (0..256u32)
@@ -1753,12 +1754,13 @@ mod tests {
                 }
                 drained_old += blocks(&old);
                 drained_new += blocks(&new);
-                assert!(drained_new >= drained_old, "tick {tick}: the backlog drains at least as before: {drained_new} < {drained_old}");
                 if remote {
-                    assert_eq!(new.len(), old.len(), "tick {tick}: as many packets");
-                    assert_eq!(new[0].len(), old[0].len() + 8 + 256 * 17, "tick {tick}: the list's 4,360 bytes, in the first only");
-                    assert_eq!(protocol::serialize_packet(protocol::PacketType::StateUpdate, &first), old[0], "tick {tick}: the same deltas");
-                    assert_eq!(new[1..], old[1..], "tick {tick}: later packets unchanged, byte for byte");
+                    let (sent_old, sent_new): (usize, usize) = (old.iter().map(Vec::len).sum(), new.iter().map(Vec::len).sum());
+                    assert!(sent_new <= CLIENT_TICK_BUDGET_BYTES, "tick {tick}: {sent_new} bytes is over the tick budget");
+                    assert!(sent_new + 512 >= sent_old, "tick {tick}: the tick spends what it spent before: {sent_new} < {sent_old}");
+                    assert!(blocks(&old) == 0 || blocks(&new) > 0, "tick {tick}: the backlog keeps draining beside the list");
+                } else {
+                    assert!(drained_new >= drained_old, "tick {tick}: the backlog drains at least as before: {drained_new} < {drained_old}");
                 }
             }
         }

@@ -117,6 +117,8 @@ pub fn fire(eye: Vec3, look: Vec3, foot: Vec3, world: &World, registry: &BlockRe
 
 /// Step 2: does the anchor still hold? Its column must be loaded and its cell solid. This samples
 /// the world each step (it is not an episode), so a break and a re-place in one tick keeps the rope.
+// Read by the tests only since S8g-2 (the step reads `anchor_kept`).
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn anchor_holds(rope: &Rope, world: &World, registry: &BlockRegistry) -> bool {
     anchor_state(rope, world, registry) == AnchorState::Holds
 }

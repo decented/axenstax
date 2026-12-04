@@ -99,6 +99,8 @@ impl PeerRopeView {
     }
 
     /// The ropes the last valid list named.
+    // Read by the tests; the draw reads `lines`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn entries(&self) -> &[PeerRope] {
         &self.entries
     }

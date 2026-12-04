@@ -242,6 +242,8 @@ impl OwnPrediction {
     }
 
     /// The release fence (tests and the send path).
+    // Read by the tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn release(&self) -> ReleaseFence {
         self.release
     }
@@ -365,6 +367,8 @@ impl OwnPrediction {
     /// doc). Fall bookkeeping (`fall_distance`, `pending_landing`) is left
     /// alone: health is still this client's, and a replayed landing must not
     /// hurt twice. Position only (no `own_body` echo): [`Self::reconcile_with`].
+    // Read by the tests; the game loop reads `reconcile_with`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn reconcile(
         &mut self,
         acked: u64,
