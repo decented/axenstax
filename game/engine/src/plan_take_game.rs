@@ -16,7 +16,7 @@ impl crate::GameState {
         }
         let Some(rc) = self.remote_client.as_mut() else { return };
         let now = rc.next_input_seq();
-        self.plan_takes.frame(now);
+        self.plan_takes.frame(now, rc.connection_serial());
         let edits_unsent = !self.pending_block_changes.is_empty() || rc.has_carry_over() || rc.has_queued_requests();
         let ready = rc.is_connected() && !rc.is_parked() && rc.personal_ready() && !rc.pack_request_pending() && !edits_unsent;
         let (generation, binding) = crate::signet::native_signer::binding_at();

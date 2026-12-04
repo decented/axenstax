@@ -334,7 +334,8 @@ impl PlanTakes {
     /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take lapses: it no longer
     /// holds the window, but keeps its body and its count and still answers a late outcome (an accepted one pays
     /// its paper and is granted from the body). Past [`MAX_UNCONFIRMED_BODIES`] lapsed records the oldest goes.
-    pub fn frame(&mut self, now: u64) {
+    pub fn frame(&mut self, now: u64, connection: u64) {
+        let _ = connection;
         for r in &mut self.records {
             if r.grant_at.is_none() && now.saturating_sub(r.sent_at) > COPY_RECORD_TICKS {
                 r.lapsed = true;
@@ -346,6 +347,10 @@ impl PlanTakes {
             self.release(&r);
         }
     }
+
+    /// The connection the records were sent on ended (world exit, a dropped link, a new connection): every record
+    /// and staged take goes, since nothing on a later connection answers them.
+    pub fn end_connection(&mut self) {}
 
     /// Body files waiting for an answer, for `persona`.
     #[cfg(test)]

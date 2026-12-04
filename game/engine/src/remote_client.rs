@@ -552,6 +552,10 @@ pub struct RemoteClient {
     /// connection: a new one starts with no read. Native only.
     #[cfg(not(target_arch = "wasm32"))]
     plan_read: crate::plan_copy_client::PlanReadClient,
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — this connection's number in this process: a joined Plan copy's
+    /// record belongs to the connection it was sent on (`plan_take_client`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    connection_serial: u64,
     pub state: ConnectionState,
     /// The sequence number (`InputPacket.tick`) the NEXT input goes out with:
     /// 1, 2, 3… per connection. The ONE input counter of a joined session —
@@ -1063,6 +1067,8 @@ impl RemoteClient {
             hearth_replies_seen: 0,
             #[cfg(not(target_arch = "wasm32"))]
             plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
@@ -1166,6 +1172,8 @@ impl RemoteClient {
             hearth_replies_seen: 0,
             #[cfg(not(target_arch = "wasm32"))]
             plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),

@@ -322,9 +322,9 @@ fn a_refusal_dropped_at_the_receive_cap_is_cleared_by_the_records_own_time() {
     t.a.j.take_in();
     assert!(!t.a.j.rc.pending_outcomes.iter().any(|o| matches!(o, RequestOutcome::Item(out) if out.seq == seq)), "the refusal was dropped at the cap");
     let sent = t.a.j.rc.next_input_seq();
-    t.takes.frame(sent + COPY_RECORD_TICKS / 2);
+    t.takes.frame(sent + COPY_RECORD_TICKS / 2, t.a.j.rc.connection_serial());
     assert!(t.takes.busy(), "the record waits a while");
-    t.takes.frame(sent + COPY_RECORD_TICKS + 2);
+    t.takes.frame(sent + COPY_RECORD_TICKS + 2, t.a.j.rc.connection_serial());
     assert!(!t.takes.busy(), "then lets the window go by itself");
     // Fix round (B4-B9 review): a lapsed record keeps its body file and its count, since an accepted answer
     // may still come late and its Plan is found on a rejoin by that file.
@@ -343,7 +343,7 @@ fn a_take_accepted_after_the_records_time_still_pays_and_is_granted_from_its_bod
     let gate = t.gate(&P, None, true);
     let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
     let sent = t.a.j.rc.next_input_seq();
-    t.takes.frame(sent + COPY_RECORD_TICKS + 2);
+    t.takes.frame(sent + COPY_RECORD_TICKS + 2, t.a.j.rc.connection_serial());
     assert!(!t.takes.busy(), "past its time the record no longer holds the window");
     run(&mut t.hs, &mut [&mut t.a], 1);
     let out = outcome(&t.a, seq);
@@ -429,4 +429,32 @@ fn unconfirmed_bodies_are_capped_per_persona() {
         u.takes.note_unconfirmed_for_test(Some(persona), [k as u8 + 1; 32]);
     }
     assert!(matches!(u.gate(&P, None, true), Gate::Send { .. }));
+}
+
+/// Fix round (B4-B9 review) — a record ends with its connection: an accepted take still waiting for its grant
+/// when the link goes (world exit, or a new connection seen at the frame) is dropped, so a later connection's
+/// grant at the same event number is never taken for it, and the window is free for another take.
+#[test]
+fn a_records_connection_ending_drops_it_and_its_grant_is_never_awaited_again() {
+    static P: Publication = Publication::new();
+    let root = crate::save::worlds_root();
+    for (tag, by_frame) in [("take-exit", false), ("take-new-link", true)] {
+        let mut t = ready(tag, &P, 1);
+        let conn = t.a.j.rc.connection_serial();
+        t.takes.frame(0, conn);
+        let gate = t.gate(&P, None, true);
+        let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+        run(&mut t.hs, &mut [&mut t.a], 1);
+        let out = outcome(&t.a, seq);
+        assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { .. }));
+        assert!(t.takes.busy(), "{tag}: waiting for its grant");
+        if by_frame {
+            t.takes.frame(1, conn + 1_000);
+        } else {
+            t.takes.end_connection();
+        }
+        assert!(!t.takes.busy(), "{tag}: gone with its connection");
+        let grant = t.a.grants.lock().unwrap().drain(..).find(|g| g.window_event == out.window_event + 1).expect("the grant");
+        assert_eq!(t.takes.on_grant(&grant), GrantFate::NotOurs, "{tag}: another connection's grant is its own");
+    }
 }

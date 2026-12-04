@@ -3,6 +3,12 @@
 
 use super::*;
 
+/// The next connection number (fix round, B4-B9 review).
+pub(super) fn next_connection_serial() -> u64 {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl RemoteClient {
     /// Open a read of the plaque at `cell` (any earlier read goes). `false`, and nothing sent, unless joined and
     /// neither parked nor draining for a handover.
@@ -40,6 +46,11 @@ impl RemoteClient {
 
     fn plan_read_live(&self) -> bool {
         self.is_connected() && !self.parked && self.handover_drain.is_none()
+    }
+
+    /// This connection's number in this process (fix round, B4-B9 review): a copy record names it.
+    pub fn connection_serial(&self) -> u64 {
+        self.connection_serial
     }
 
     /// This connection's read.
