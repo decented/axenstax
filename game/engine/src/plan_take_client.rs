@@ -158,8 +158,9 @@ impl PlanTakes {
             return Gate::Wait;
         }
         let Some(v) = read.verified() else { return Gate::Wait };
+        // Fix round 3: a body let go without its take tells the host (a cancel), so its offer goes too.
         let stop = |read: &mut PlanReadClient, words: &'static str| {
-            read.take_verified();
+            read.abandon_verified();
             Gate::Stop(words)
         };
         // Fix round (B4-B9 review): only in the window opening the read was made in. A window shut since (an

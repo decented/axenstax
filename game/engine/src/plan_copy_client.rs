@@ -129,9 +129,9 @@ impl PlanReadClient {
         if let Some(old) = self.open.take() {
             self.cancels.push(old.seq);
         }
+        self.abandon_verified();
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let seq = self.next_seq;
-        self.verified = None;
         self.stopped = None;
         self.open = Some(OpenRead { seq, cell, generation, opening, started: now, heard: now, quote: None, phase: Phase::AwaitHead });
         PlanBodyRequest { seq, cell }
@@ -142,7 +142,7 @@ impl PlanReadClient {
         if let Some(open) = self.open.take() {
             self.cancels.push(open.seq);
         }
-        self.verified = None;
+        self.abandon_verified();
         self.stopped = None;
         self.quote = None;
     }
@@ -225,7 +225,11 @@ impl PlanReadClient {
             Some(body) => {
                 self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, generation: open.generation, at: now, opening: open.opening })
             }
-            None => self.stopped = Some((open.cell, ReadStop::NotKept)),
+            None => {
+                // Fix round 3: the host made an offer for it; tell it to go.
+                self.cancels.push(open.seq);
+                self.stopped = Some((open.cell, ReadStop::NotKept));
+            }
         }
     }
 
@@ -241,7 +245,7 @@ impl PlanReadClient {
                 if let Some(open) = self.open.take() {
                     self.cancels.push(open.seq);
                 }
-                self.verified = None;
+                self.abandon_verified();
                 self.stopped = Some((cell, ReadStop::LookAgain));
                 return;
             }
@@ -293,9 +297,11 @@ impl PlanReadClient {
         self.verified.as_ref()
     }
 
-    /// The take gate let the checked body go without sending its take.
+    /// The checked body goes without its take (fix round 3): the host is told, so its offer goes too.
     pub fn abandon_verified(&mut self) {
-        self.verified = None;
+        if let Some(v) = self.verified.take() {
+            self.cancels.push(v.seq);
+        }
     }
 
     /// Hand the checked body to the take (B6).
