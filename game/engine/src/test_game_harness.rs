@@ -2678,6 +2678,20 @@ mod tests {
     }
 
     /// One right-click through the REAL click arms (one frame).
+    /// Whether a carried item's icon (`craft_ui::paint_carried_item`: a 38.4-point square, 48 x 0.8) is
+    /// painted centred on `anchor`: the shapes that lie inside that square together span most of it and are
+    /// centred on it. Measured by bounds, not by one shape's kind, so it holds whether the icon is the
+    /// inventory art (one image mesh over the square) or a drawn icon (the Plan's rects, inset).
+    fn carried_icon_at(shapes: &[egui::epaint::ClippedShape], anchor: egui::Pos2) -> bool {
+        let square = egui::Rect::from_center_size(anchor, egui::vec2(38.4, 38.4));
+        let inside = shapes
+            .iter()
+            .map(|s| s.shape.visual_bounding_rect())
+            .filter(|r| r.is_positive() && square.expand(0.5).contains_rect(*r))
+            .reduce(|a, b| a.union(b));
+        inside.is_some_and(|u| (u.center() - anchor).length() < 0.1 && u.width() >= 38.4 * 0.5 && u.height() >= 38.4 * 0.5)
+    }
+
     fn right_click(hg: &mut HeadlessGame) {
         hg.state.players[0].place_cooldown = 0;
         hg.state.input.cursor_captured = true;
@@ -3996,10 +4010,16 @@ mod tests {
             .filter(|a| matches!(crate::action_wire::ActionPacket::decode(&a.intent).map(|p| p.intent), Ok(crate::action_wire::ActionIntent::ToggleBlock { cell, .. }) if cell == bottom))
             .map(|a| a.sent)
             .collect::<Vec<_>>();
-        hg.state.last_tick = std::time::Instant::now();
+        // The click frame runs no tick, by construction: the tick clock is set
+        // an hour ahead (a frame adds `now - last_tick`, which saturates at
+        // zero), so however long the frame's work before its tick loop takes,
+        // nothing is accumulated. Reset straight after.
+        hg.state.last_tick = std::time::Instant::now() + std::time::Duration::from_secs(3600);
         hg.state.tick_accumulator = std::time::Duration::ZERO;
         let toast_before = toast_text(&hg);
         right_click(&mut hg);
+        hg.state.last_tick = std::time::Instant::now();
+        hg.state.tick_accumulator = std::time::Duration::ZERO;
         assert!(!hg.state.pending_block_changes.is_empty(), "the placement was still waiting at the click");
         for c in [bottom, top] {
             assert!(crate::block_shape::is_open(hg.state.world.meta_at(c[0], c[1], c[2])), "the door opens on the clicker's screen at once ({c:?})");
@@ -4826,10 +4846,7 @@ mod tests {
         }).filter(|text| *text == plan.name).count();
         assert_eq!(texts(&hg.state.renderer.egui.last_shapes), 1, "first refusal frame paints its unique carried name once");
         let centre = egui::pos2(668.0, 388.0);
-        assert!(hg.state.renderer.egui.last_shapes.iter().any(|s| match &s.shape {
-            egui::Shape::Rect(r) => (r.rect.center() - centre).length() < 0.1 && (r.rect.width() - 38.4).abs() < 0.1,
-            _ => false,
-        }), "the actual carried icon uses the pointer-free viewport anchor");
+        assert!(carried_icon_at(&hg.state.renderer.egui.last_shapes, centre), "the actual carried icon uses the pointer-free viewport anchor");
         hg.state.players[0].crafting_ui.open = true;
         hg.state.players[0].crafting_ui.book_open = true;
         hg.frames(1);
@@ -4986,10 +5003,7 @@ mod tests {
             crate::craft_ui::paint_carried_item(&ctx, &viewport, 1, Some(&stack), None, controller, &hg.state.registry, &hg.state.renderer.egui);
             let output = ctx.end_pass();
             assert!(output.shapes.iter().all(|s| s.clip_rect == clip));
-            assert!(output.shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Rect(r) => (r.rect.center() - egui::pos2(988.0, 388.0)).length() < 0.1 && (r.rect.width() - 38.4).abs() < 0.1,
-                _ => false,
-            }), "foreign pointer or missing controller uses its own viewport fallback");
+            assert!(carried_icon_at(&output.shapes, egui::pos2(988.0, 388.0)), "foreign pointer or missing controller uses its own viewport fallback");
         }
         hg.state.players[0].crafting_ui.cursor_item = Some(stack);
         hg.state.players[0].combat.dead = true;
