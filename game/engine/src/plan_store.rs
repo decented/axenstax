@@ -148,6 +148,53 @@ pub(crate) fn sweep_unheld(marker: [u8; 32]) -> bool {
     }
 }
 
+/// Tier 3 S6b-1 fix round 2 — a take's "sent" pin: the body file it names may be paid for (stub).
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct SentPin {
+    pub marker: [u8; 32],
+    name: String,
+}
+
+/// At most this many "sent" pins at once (fix round 2): past it the oldest pin's body is held for good.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const MAX_SENT_PINS: usize = 8;
+
+/// Pin `body` as sent (stub: fix round 2 builds it).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn pin_sent(body: &PlanData) -> Result<SentPin, String> {
+    let _ = body;
+    Err("not built".into())
+}
+
+/// A Plan naming `marker` was found in a bag (stub).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn settle_present(marker: [u8; 32]) {
+    let _ = marker;
+}
+
+/// Is `marker`'s body marked held?
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn is_held(marker: [u8; 32]) -> bool {
+    held_path(marker).is_file()
+}
+
+/// How many "sent" pins name `marker` (all markers when `None`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sent_pins(marker: Option<[u8; 32]>) -> usize {
+    let prefix = marker.map(|m| format!("{}.sent.", hex::encode(m)));
+    std::fs::read_dir(root())
+        .map(|d| {
+            d.flatten()
+                .filter(|e| {
+                    let name = e.file_name().to_string_lossy().into_owned();
+                    name.contains(".sent.") && prefix.as_ref().is_none_or(|p| name.starts_with(p))
+                })
+                .count()
+        })
+        .unwrap_or(0)
+}
+
 /// Is the body file for `marker` on disk now (a file of that name, checked or not)?
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn file_present(marker: [u8; 32]) -> bool {

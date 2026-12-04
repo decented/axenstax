@@ -513,3 +513,141 @@ fn a_damaged_body_file_is_written_again() {
     assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote), "the damaged file is not trusted");
     assert_eq!(crate::plan_store::resolve(marker).map(|b| crate::plan::marker(&b)), Some(marker));
 }
+
+/// Fix round 2 (recheck) — a design of its own for take `k` (a different second block, so a different copy).
+fn design(k: usize) -> PlanData {
+    let mut p = typed_plan(3);
+    let blocks = [crate::block::DIRT, crate::block::SAND, crate::block::COBBLESTONE, crate::block::GRAVEL, crate::block::GLASS, crate::block::OAK_LOG];
+    p.cells[1].block_id = blocks[k % blocks.len()];
+    p
+}
+
+/// Fix round 2 (recheck, blocker) — a take that was SENT and not answered is an uncertain commit: the host may
+/// have taken the paper and granted the Plan. When its connection ends (a dropped link or world exit) before the
+/// answer is applied, its body file stays on this computer, so the Plan the host saved is found on a rejoin.
+#[test]
+fn a_sent_take_whose_connection_ends_unanswered_keeps_its_body() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-uncertain", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    assert!(outcome(&t.a, seq).accepted, "the host committed it");
+    // The link goes before the client applies the answer.
+    t.takes.end_connection();
+    assert!(crate::plan_store::on_disk(marker), "the possibly paid body stays");
+    assert_eq!(crate::plan_store::resolve(marker).map(|b| crate::plan::marker(&b)), Some(marker), "and resolves on a rejoin");
+    // The Plan in the bag on the rejoin settles it: held for good, no longer pinned as sent.
+    crate::plan_store::settle_present(marker);
+    assert!(crate::plan_store::is_held(marker));
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0);
+}
+
+/// Fix round 2 (recheck) — lapsed takes never lock out the next one: after several takes whose answers never
+/// came (each lapsed, its body kept since it may be paid for), another take still goes, and no body of theirs
+/// was removed.
+#[test]
+fn lapsed_takes_never_lock_out_another_and_keep_their_bodies() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-lapsed-many", &P, 6);
+    let mut markers = Vec::new();
+    let mut at = 0;
+    for k in 0..5 {
+        if k > 0 {
+            plaque(&mut t.hs, t.cell, &design(k));
+            verify(&mut t.hs, &mut t.a, t.cell, P.generation(), t.slot.plaque_opening);
+        }
+        markers.push(t.marker());
+        let gate = t.gate(&P, None, true);
+        assert!(matches!(gate, Gate::Send), "take {k} goes: {gate:?}");
+        let _ = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+        at += COPY_RECORD_TICKS + 2;
+        t.takes.frame(t.a.j.rc.next_input_seq() + at, t.a.j.rc.connection_serial());
+        assert!(!t.takes.busy(), "take {k} lapsed");
+    }
+    for m in markers {
+        assert!(crate::plan_store::on_disk(m), "a lapsed take's body is never removed");
+    }
+}
+
+/// Fix round 2 (recheck) — a body file whose folder sync failed is never trusted: the next take of it syncs the
+/// folder again before it goes (here that sync fails too, so nothing goes).
+#[cfg(unix)]
+#[test]
+fn a_failed_folder_sync_is_retried_before_a_take_goes() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-sync-retry", &P, 1);
+    std::fs::create_dir_all(crate::plan_store::root_for_test()).unwrap();
+    let fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+    let gate = t.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NotSaved.words()), "{gate:?}");
+    drop(fault);
+    let cell = t.cell;
+    verify(&mut t.hs, &mut t.a, cell, P.generation(), t.slot.plaque_opening);
+    let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+    let gate = t.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NotSaved.words()), "the sync is tried again: {gate:?}");
+    assert!(!t.takes.busy());
+}
+
+/// Fix round 2 (recheck) — a file already there whose folder sync never succeeded: `ensure_stored` syncs the
+/// folder on every call, so a failed sync is an error, never `Already`.
+#[cfg(unix)]
+#[test]
+fn ensure_stored_syncs_the_folder_even_for_a_file_already_there() {
+    let _g = crate::save::WorldsRootGuard::new("take-already-sync");
+    let body = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&design(1)));
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote));
+    let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+    assert!(crate::plan_store::ensure_stored(&body).is_err(), "Already only once the folder is synced");
+}
+
+/// Fix round 2 (recheck) — an accepted take whose held mark could not be written keeps its body pinned (counted,
+/// never confirmed) and the mark is written again at a later frame, even after the connection ended.
+#[cfg(unix)]
+#[test]
+fn an_accepted_takes_failed_hold_mark_is_retried() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-hold-retry", &P, 1);
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    let root = crate::save::worlds_root();
+    {
+        let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+        assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { .. }));
+    }
+    assert!(!crate::plan_store::is_held(marker), "the mark failed");
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 1, "so the body stays pinned");
+    t.takes.end_connection();
+    t.takes.frame(1, t.a.j.rc.connection_serial());
+    assert!(crate::plan_store::is_held(marker), "the mark is written again");
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "and the pin goes once it is");
+}
+
+/// Fix round 2 (recheck) — sent pins are bounded: past the bound the oldest pin's body is kept for good (held),
+/// never removed, so the count of pins stays bounded and nothing possibly paid for is lost.
+#[test]
+fn sent_pins_are_bounded_by_keeping_the_oldest_for_good() {
+    let _g = crate::save::WorldsRootGuard::new("take-pin-bound");
+    let bodies: Vec<PlanData> = (0..12)
+        .map(|k| {
+            let mut p = design(k);
+            p.cells[0].block_id = [crate::block::STONE, crate::block::DIRT][k / 6];
+            crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&p))
+        })
+        .collect();
+    for b in &bodies {
+        crate::plan_store::pin_sent(b).expect("pinned");
+    }
+    assert!(crate::plan_store::sent_pins(None) <= crate::plan_store::MAX_SENT_PINS, "bounded: {}", crate::plan_store::sent_pins(None));
+    for b in &bodies {
+        let m = crate::plan::marker(b);
+        assert!(crate::plan_store::on_disk(m), "nothing removed");
+        assert!(crate::plan_store::is_held(m) || crate::plan_store::sent_pins(Some(m)) == 1, "each pinned or held");
+    }
+    assert!(crate::plan_store::is_held(crate::plan::marker(&bodies[0])), "the oldest is kept for good");
+}
