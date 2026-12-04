@@ -346,3 +346,22 @@ fn an_ack_and_a_read_are_told_apart_by_their_length() {
     let (_, payload) = protocol::deserialize_header(&read).unwrap();
     assert!(protocol::safe_deserialize::<PlanBodyAck>(payload).is_err());
 }
+
+/// Fix round 2 (recheck) — acks are cumulative: a lost ack of the oldest chunk owed does not stall the seat for
+/// the life of its connection; an ack of a later chunk owed gives back the credit of every chunk up to it. An ack
+/// naming a chunk that is not owed still gives back nothing.
+#[test]
+fn a_lost_oldest_ack_is_covered_by_a_later_one() {
+    let (_g, mut hs, mut a, cell, _) = setup("win-cumulative", &typed_plan(BIG));
+    a.acks(false);
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 5);
+    assert_eq!(chunk_ids(&a.take()), vec![0, 1], "a whole window");
+    a.ack_as(seq, 7);
+    run(&mut hs, &mut [&mut a], 2);
+    assert!(chunk_ids(&a.take()).is_empty(), "an ack of a chunk not owed gives nothing back");
+    // The ack of chunk 0 is lost; chunk 1's comes.
+    a.ack_as(seq, 1);
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(chunk_ids(&a.take()), vec![2, 3], "the later ack covered the lost one: a whole window again");
+}
