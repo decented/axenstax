@@ -10,18 +10,15 @@ pub(super) fn next_connection_serial() -> u64 {
 }
 
 impl RemoteClient {
-    /// Open a read of the plaque at `cell` (any earlier read goes). `false`, and nothing sent, unless joined and
-    /// neither parked nor draining for a handover.
-    pub fn open_plan_read(&mut self, cell: [i32; 3]) -> bool {
-        self.open_plan_read_at(cell, crate::signet::native_signer::generation())
-    }
-
-    /// [`Self::open_plan_read`] under the sign-in generation `generation` (read by the caller).
+    /// [`Self::open_plan_read_in`] outside any window opening. Tests only.
+    #[cfg(test)]
     pub(crate) fn open_plan_read_at(&mut self, cell: [i32; 3], generation: u64) -> bool {
         self.open_plan_read_in(cell, generation, 0)
     }
 
-    /// [`Self::open_plan_read_at`] in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`).
+    /// Open a read of the plaque at `cell` (any earlier read goes) under the sign-in generation `generation` (read
+    /// by the caller), in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`). `false`, and nothing
+    /// sent, unless joined and neither parked nor draining for a handover.
     pub(crate) fn open_plan_read_in(&mut self, cell: [i32; 3], generation: u64, opening: u64) -> bool {
         if !self.plan_read_live() {
             return false;

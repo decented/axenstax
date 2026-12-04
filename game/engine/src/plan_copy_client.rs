@@ -114,6 +114,8 @@ pub struct PlanReadClient {
 
 impl PlanReadClient {
     /// Open a read of the plaque at `cell` (any read or verified body before it goes). The request to send.
+    /// Tests only: the game opens in the window's opening (`open_in`).
+    #[cfg(test)]
     pub fn open(&mut self, cell: [i32; 3], now: u64, generation: u64) -> PlanBodyRequest {
         self.open_in(cell, now, generation, 0)
     }
