@@ -8572,14 +8572,11 @@ impl super::GameState {
                 // §5.3). Replace when armour is server-side (Phase C).
                 slot.player.sprint_boots_mult = 1.0;
             }
-            let fired;
-            let intent = if grapple_fire {
-                fired = PlayerIntent { grapple_fire: true, ..intent.clone() };
-                &fired
-            } else {
-                intent
-            };
-            slot.player.tick(intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            // Tier 3 S8g-2 (plan §6.2, s3-4 review M1) — the step this seat's body takes: the
+            // fire it made, and on a joined client's seat 0 an anchor whose column has not
+            // streamed in held (the server judges it), as the replay of the same input does.
+            let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
+            slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
             if grapple_fire && slot.player.rope.is_some() {
                 slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
             }

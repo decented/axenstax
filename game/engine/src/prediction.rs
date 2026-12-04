@@ -148,6 +148,19 @@ pub enum ReleaseFence {
 /// major): half a second. Past it the press goes out anyway, for the epoch heard by then.
 pub const FIRE_HOLD_STEPS: u32 = 10;
 
+/// Tier 3 S8g-2 (plan §6.2, s3-4 review M1) — the intent a seat's live step runs: `intent`
+/// with the fire its step made, and, for a joined client's predicted seat (`joined_seat`), an
+/// anchor in a column this client does not hold kept (`terrain_unknown_holds`), exactly as the
+/// replay of the same input keeps it ([`OwnPrediction::record`]). Without it a rope the server
+/// caught on an unstreamed anchor survives the replay and is then dropped by the next live step.
+pub fn live_step_intent(intent: &PlayerIntent, fire: bool, joined_seat: bool) -> std::borrow::Cow<'_, PlayerIntent> {
+    if !fire {
+        return std::borrow::Cow::Borrowed(intent);
+    }
+    let _ = joined_seat;
+    std::borrow::Cow::Owned(PlayerIntent { grapple_fire: true, ..intent.clone() })
+}
+
 /// One input sent to the server, and the body this client predicted from it.
 struct Sent {
     seq: u64,

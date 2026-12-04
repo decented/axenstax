@@ -35,7 +35,8 @@ fn walk_input(seq: u64) -> InputPacket {
 /// The live step a joined seat takes, then the record (`network_send_input`).
 fn step_and_record(pred: &mut OwnPrediction, body: &mut Player, world: &World, pkt: &InputPacket) {
     let mut intent = PlayerIntent::from_input_packet(pkt);
-    intent.terrain_unknown_holds = true;
+    intent.grapple_fire = false;
+    let intent = live_step_intent(&intent, pkt.grapple_fire, true);
     let mut cam = crate::camera::Camera::new(body.pos, 1.0);
     cam.yaw = pkt.yaw;
     cam.pitch = pkt.pitch;
@@ -318,6 +319,35 @@ fn chunk_arrival_without_fresh_ack_with_inputs_in_flight_keeps_the_server_catch(
     world.set_block(20, 70, 0, block::STONE);
     assert_eq!(reconcile(&mut pred, 1, server.pos, &echo, &mut body, &world), Reconciled::Agreed);
     assert!(body.rope.is_some());
+}
+
+/// Review M1 (steps 3-4) — after the replay holds a server catch on an anchor this client does
+/// not hold, the NEXT live step (`live_step_intent`, as `game_loop` builds it) holds it too. An
+/// authority's step (not a joined seat) lets it go: the control.
+#[test]
+fn the_next_live_joined_step_keeps_a_server_catch_on_an_unstreamed_anchor() {
+    let world = hall();
+    let mut pred = OwnPrediction::new();
+    let mut body = standing();
+    body.pos.y = 66.0;
+    body.on_ground = false;
+    pred.hear_epoch(&echo_of(&body, 0, 0));
+    for seq in 1..=3 {
+        step_and_record(&mut pred, &mut body, &world, &input(seq, false, false));
+    }
+    let mut server = Player::new(Vec3::new(0.5, 66.0, 0.5));
+    let mut rope = Rope { cell: IVec3::new(20, 70, 0), face: 3, length: 1.0, taut: false };
+    rope.length = (rope.anchor() - (server.pos + crate::grapple::HAND)).length() + 0.5;
+    server.rope = Some(rope);
+    reconcile(&mut pred, 1, server.pos, &echo_of(&server, 0, 0), &mut body, &world);
+    assert!(body.rope.is_some(), "held through the replay");
+    let mut authority = copy(&body);
+    let cam = crate::camera::Camera::new(body.pos, 1.0);
+    let idle = PlayerIntent::default();
+    body.tick(&live_step_intent(&idle, false, true), &cam, &world, &BlockRegistry::new(), PlayMode::Survival);
+    assert_eq!(body.rope.map(|r| r.cell), Some(rope.cell), "the next live joined step keeps it");
+    authority.tick(&live_step_intent(&idle, false, false), &cam, &world, &BlockRegistry::new(), PlayMode::Survival);
+    assert!(authority.rope.is_none(), "control: a step that is not a joined seat's lets it go");
 }
 
 // ── §7 client half ────────────────────────────────────────────────────────────────────

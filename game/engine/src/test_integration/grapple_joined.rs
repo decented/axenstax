@@ -157,9 +157,8 @@ impl Joiner {
             self.body.cut_rope();
             self.pred.let_go();
         }
-        let mut intent = moves;
-        intent.grapple_fire = fire;
-        intent.terrain_unknown_holds = true;
+        // The live step's intent, as `game_loop` builds it (seat 0 of a joined client).
+        let intent = crate::prediction::live_step_intent(&moves, fire, true).into_owned();
         let mut cam = crate::camera::Camera::new(self.body.pos, 1.0);
         cam.yaw = self.yaw;
         cam.pitch = self.pitch;
@@ -248,6 +247,49 @@ fn start(tag: &str) -> HostedServer {
 }
 
 const ARENA: glam::IVec3 = glam::IVec3::new(40, 80, 40);
+
+/// Review M1 (steps 3-4) — the server catches the joiner on an anchor in a column this client
+/// has not streamed in (its own ray stops there as a miss). The echo brings the rope, the replay
+/// holds it, and so does every live step after: the live step builds its intent the way the
+/// replay does (`prediction::live_step_intent`), so the body never drops the server's rope and
+/// the echoes agree from then on.
+#[test]
+fn the_live_step_after_a_server_catch_on_an_unstreamed_anchor_keeps_the_rope() {
+    let mut hs = start("unstreamed");
+    let mut j = Joiner::join(&mut hs, ARENA, 1);
+    // The server's world: the arena's wall gone, another at z = 50 (chunk column (2, 3)).
+    for x in 32..=48 {
+        for y in 80..=88 {
+            hs.server.world.set_block(x, y, WALL_Z, block::AIR);
+        }
+    }
+    for x in 36..=44 {
+        for y in 80..=88 {
+            hs.server.world.set_block(x, y, 50, block::STONE);
+        }
+    }
+    // This client holds column (2, 2) only: its floor, no wall.
+    let mut world = World::new();
+    for x in 32..=47 {
+        for z in 32..=47 {
+            world.set_block(x, 79, z, block::STONE);
+        }
+    }
+    assert!(!crate::grapple::column_loaded(&world, 40, 50), "the anchor's column is not here");
+    j.world = world;
+    j.press();
+    j.step(&mut hs, PlayerIntent::default());
+    assert!(j.body.rope.is_none(), "this client's own ray stops at the unstreamed column: a miss");
+    let caught = j.server_rope(&hs).expect("the server's ray hooks the wall at z = 50");
+    assert_eq!(caught.cell.z, 50);
+    for n in 0..12 {
+        j.step(&mut hs, PlayerIntent::default());
+        if n >= 2 {
+            assert_eq!(j.body.rope, Some(caught), "step {n}: the live step keeps the server's catch");
+        }
+    }
+    assert!(j.corrections() <= 2, "the catch corrects once, then the echoes agree: {:?}", j.outcomes);
+}
 
 /// G hooks the wall on both copies, and the echo agrees with the prediction.
 #[test]
