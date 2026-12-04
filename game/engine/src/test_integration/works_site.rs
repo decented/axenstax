@@ -308,6 +308,36 @@ fn a_same_frame_close_and_reopen_is_a_new_holder() {
 
 // ── The participant rule (New 1) ─────────────────────────────────────────────────────────────
 
+/// Fix round (review blocker) — through a real `Publication`: seat 0 signed in from the offline cache picks on an
+/// unowned world as the home credit (no `home_as`, "Chose it" for Home), exactly as `commit_local` does inside
+/// `commit_at`; the same key proven by a challenge binds `home_as` and is named in the deed.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn an_unproven_sign_in_binds_no_home_and_chooses_as_the_home_credit() {
+    use crate::signet::native_signer::{Binding, Provenance, Publication};
+    static P: Publication = Publication::new();
+    let keys = nostr::Keys::generate();
+    let (hex_a, a) = (keys.public_key().to_hex(), keys.public_key().to_bytes());
+    let s = stone_at(BASE);
+    let mut pick_under = |provenance| {
+        P.publish(Binding { owner: hex_a.clone(), session: None, provenance });
+        let (stamp, _) = Stamp::at_on(&P, 0);
+        let mut w = site_world(s);
+        let at = persona_bound::commit_at_on(&P, stamp, "works::pick", |persona| {
+            let actor = Actor { key: keys::local(0, persona), standing: AuthorKey::Local(0) };
+            pick::pick(&mut w, &BlockRegistry::new(), &actor, &req(s, None))
+        })
+        .expect("the sign-in held")
+        .expect("picked");
+        let row = w.works.get(at).unwrap().clone();
+        (row.home_as, chose(&w, at))
+    };
+    assert_eq!(pick_under(Provenance::OfflineCache), (None, vec![WorkKey::Home]), "a cached identity is nobody here");
+    assert_eq!(pick_under(Provenance::Open), (None, vec![WorkKey::Home]), "nor is an unproven pasted pairing");
+    let proven = WorkKey::Npub(npub(a));
+    assert_eq!(pick_under(Provenance::Challenged), (Some(proven.clone()), vec![proven]), "a proven one binds Home");
+}
+
 #[test]
 fn home_is_the_owner_persona_on_an_owned_world() {
     let s = stone_at(BASE);

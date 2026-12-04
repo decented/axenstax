@@ -56,7 +56,7 @@ impl Stamp {
         // A test may publish here: what was read above is one consistent pair whatever it publishes.
         #[cfg(test)]
         publication.test_point(STAMP_AT_POINT);
-        let persona = if seat == 0 { binding.and_then(|b| b.owner_bytes()) } else { None };
+        let persona = if seat == 0 { proven_persona(binding.as_ref()) } else { None };
         (Stamp::of(seat, persona, generation), persona)
     }
 
@@ -115,14 +115,7 @@ pub fn commit_at<T>(
     }
     #[cfg(not(target_arch = "wasm32"))]
     {
-        let checked = crate::signet::native_signer::commit_if_current(what, stamp.sign_in, |binding| {
-            let persona = binding.and_then(|b| b.owner_bytes());
-            (persona == stamp.persona).then(|| commit(persona))
-        });
-        match checked {
-            Ok(Some(t)) => Ok(t),
-            _ => Err(SignInChanged),
-        }
+        commit_at_on(&crate::signet::native_signer::NATIVE_OWNER, stamp, what, commit)
     }
     #[cfg(target_arch = "wasm32")]
     {
@@ -131,6 +124,36 @@ pub fn commit_at<T>(
             return Err(SignInChanged);
         }
         Ok(commit(None))
+    }
+}
+
+/// Tier 3 S9-3 fix round (review blocker) — the persona a published binding names, for anything written into
+/// field 69: its key only when the signer proved it in this process (`Provenance::proven`: a live QR pairing or a
+/// challenge answered). An offline cached identity (`Provenance::OfflineCache`, published at startup with no
+/// signer asked) and a pasted pairing on a machine with no admin (`Provenance::Open`) are no persona here: the
+/// seat plays as the home credit, so neither can bind `home_as` or be named in a deed.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn proven_persona(binding: Option<&crate::signet::native_signer::Binding>) -> Option<[u8; 32]> {
+    binding.and_then(crate::signet::native_signer::Binding::owner_bytes)
+}
+
+/// [`commit_at`] for seat 0 on `publication`: `commit` runs inside `Publication::commit_if_current` under the
+/// stamp's generation, handed the persona the binding checked there proves ([`proven_persona`]); a binding whose
+/// proven persona is not the stamp's is refused.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn commit_at_on<T>(
+    publication: &crate::signet::native_signer::Publication,
+    stamp: Stamp,
+    what: &'static str,
+    commit: impl FnOnce(Option<[u8; 32]>) -> T,
+) -> Result<T, SignInChanged> {
+    let checked = publication.commit_if_current(what, stamp.sign_in, |binding| {
+        let persona = proven_persona(binding);
+        (persona == stamp.persona).then(|| commit(persona))
+    });
+    match checked {
+        Ok(Some(t)) => Ok(t),
+        _ => Err(SignInChanged),
     }
 }
 
@@ -259,6 +282,37 @@ mod tests {
         assert_eq!((now, persona), (Stamp::of(0, Some(b), gen_a + 1), Some(b)), "then B under B's");
         assert_ne!(stamp, now);
         assert_eq!(Stamp::at_on(&P, 1), (Stamp::of(1, None, 0), None), "seat 1 has no persona");
+    }
+
+    /// Tier 3 S9-3 fix round (review blocker) — through a real `Publication`: an offline cached identity is no
+    /// persona at seat 0 (its stamp and its commit both hand `None`, so it plays as the home credit); the same key
+    /// proven by a challenge is the persona; a pasted open pairing is none either.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn only_a_proven_binding_is_a_persona_to_the_stamp_and_the_commit() {
+        use crate::signet::native_signer::{Binding, Provenance, Publication};
+        static P: Publication = Publication::new();
+        let keys = nostr::Keys::generate();
+        let (hex_a, a) = (keys.public_key().to_hex(), keys.public_key().to_bytes());
+        let bind = |provenance| Binding { owner: hex_a.clone(), session: None, provenance };
+        for unproven in [Provenance::OfflineCache, Provenance::Open] {
+            P.publish(bind(unproven));
+            let (stamp, persona) = Stamp::at_on(&P, 0);
+            assert_eq!(persona, None, "{unproven:?}: no persona");
+            assert_eq!(stamp, Stamp::of(0, None, P.generation()));
+            assert_eq!(commit_at_on(&P, stamp, "t", |p| p), Ok(None), "{unproven:?}: the commit is handed none");
+        }
+        for proven in [Provenance::Challenged, Provenance::LiveQr] {
+            P.publish(bind(proven));
+            let (stamp, persona) = Stamp::at_on(&P, 0);
+            assert_eq!(persona, Some(a), "{proven:?}: the persona");
+            assert_eq!(commit_at_on(&P, stamp, "t", |p| p), Ok(Some(a)));
+        }
+        // A stamp taken under the cached identity does not commit once the same key is proven (a new generation).
+        P.publish(bind(Provenance::OfflineCache));
+        let (cached, _) = Stamp::at_on(&P, 0);
+        P.publish(bind(Provenance::Challenged));
+        assert_eq!(commit_at_on(&P, cached, "t", |p| p), Err(SignInChanged));
     }
 
     /// A seat-0 commit runs under the stamp's sign-in and hands the closure that binding's persona; a changed one is
