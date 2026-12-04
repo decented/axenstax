@@ -129,7 +129,8 @@ pub fn chunk_len(len: u32, index: u16) -> Option<usize> {
     (start < len).then(|| (len - start).min(CHUNK))
 }
 
-/// The server's split of a deflated body into its chunks, in order.
+/// A deflated body split into its chunks, in order (the server cuts each chunk as it sends it; tests read them whole).
+#[cfg(test)]
 pub fn chunks_of(blob: &[u8]) -> impl Iterator<Item = &[u8]> {
     blob.chunks(CHUNK)
 }

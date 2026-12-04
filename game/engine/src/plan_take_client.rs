@@ -38,6 +38,8 @@ pub const COPY_RECORD_TICKS: u64 = 1_200;
 
 /// What the frame's look at a waiting take decided.
 #[derive(Debug)]
+// `Send` carries the verified body's pending record; a Gate lives for one frame's look and is never stored.
+#[allow(clippy::large_enum_variant)]
 pub enum Gate {
     /// Nothing verified, or not ready yet.
     Wait,
@@ -160,10 +162,8 @@ impl PlanTakes {
             }
             return Gate::Wait;
         }
-        if paid {
-            if !ledger.can_spend(&slot.inventory, &slot.crafting_ui, &slot.offhand, &paper, 1) {
-                return Gate::Wait;
-            }
+        if paid && !ledger.can_spend(&slot.inventory, &slot.crafting_ui, &slot.offhand, &paper, 1) {
+            return Gate::Wait;
         }
         if slot.inventory.free_slot_count() == 0 {
             return stop(read, CopyRefusal::NoRoom.words());
@@ -228,10 +228,10 @@ impl PlanTakes {
         if !r.wrote {
             return;
         }
-        if crate::plan_store::forget_written(r.marker) {
-            if let Some(at) = self.unconfirmed.iter().position(|e| *e == (r.persona, r.marker)) {
-                self.unconfirmed.remove(at);
-            }
+        if crate::plan_store::forget_written(r.marker)
+            && let Some(at) = self.unconfirmed.iter().position(|e| *e == (r.persona, r.marker))
+        {
+            self.unconfirmed.remove(at);
         }
     }
 
@@ -296,7 +296,8 @@ impl PlanTakes {
         }
     }
 
-    /// Body files waiting for an answer, for `persona` (tests and the window).
+    /// Body files waiting for an answer, for `persona`.
+    #[cfg(test)]
     pub fn unconfirmed(&self, persona: Option<[u8; 32]>) -> usize {
         self.unconfirmed_for(persona)
     }

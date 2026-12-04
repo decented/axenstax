@@ -354,8 +354,8 @@ pub fn canonical_copy(kept: &PlanData) -> PlanData {
 /// marker, no mark, not a Master, a version this build reads (at most `plan::MARKED_PLAN_VERSION`; soundness does
 /// not check it), sound, and either its own canonical copy (washed, with the chain rebuilt from its own design
 /// hash) or one of the awarded shipped forms. A joined client refuses any body that is not.
-// The server reads it from B3 and the joined client from B5 (dead on the web, which joins nothing).
-#[cfg_attr(any(target_arch = "wasm32", not(test)), allow(dead_code))]
+// The joined client's check (`plan_copy_client`); dead on the web, which joins nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub fn is_canonical_copy(body: &PlanData) -> bool {
     body.marker.is_none()
         && body.mark.is_none()

@@ -78,6 +78,7 @@ mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth win
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use plan_body::OFFER_LIFE_TICKS;
+#[cfg(not(target_arch = "wasm32"))]
 mod plan_body; // Tier 3 S6b-1 — packet 81: a joined seat's read of a plaque's Plan, the host's budgets and the one-use offer. Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.

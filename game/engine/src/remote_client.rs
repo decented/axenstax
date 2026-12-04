@@ -19,9 +19,9 @@ mod quest;
 #[path = "remote_client_personal_control.rs"]
 pub(crate) mod personal_control;
 #[cfg(not(target_arch = "wasm32"))]
-#[cfg(not(target_arch = "wasm32"))]
 #[path = "remote_client_plan.rs"]
 mod plan_read;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "remote_client_park.rs"]
 mod park_control;
 #[cfg(not(target_arch = "wasm32"))]

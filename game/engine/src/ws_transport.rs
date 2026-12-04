@@ -141,9 +141,9 @@ fn bridge_ws_server<S>(ws: tokio_tungstenite::WebSocketStream<S>) -> WebSocketSe
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (out_tx, mut out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
+    let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel::<Vec<u8>>();
     let (in_tx, in_rx) = mpsc::channel::<Packet>();
-    let (mut sink, mut stream) = ws.split();
+    let (sink, mut stream) = ws.split();
     let closed = Arc::new(AtomicBool::new(false));
     let closed_reader = closed.clone();
     let queued = Arc::new(AtomicUsize::new(0));
