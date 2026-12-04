@@ -24277,6 +24277,12 @@ impl super::GameState {
             self.handover_click = click.or(self.handover_click);
         }
 
+        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round 2 (recheck): at the end of
+        // the frame, after the poll, the read's frame AND the frame's input (B, Escape, the pointer's Close in the
+        // drawn window), so a window closed in the very frame the last chunk arrived takes nothing.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_take_frame();
+
         // ── Toast notification ────────────────────────────────────────────────
         self.draw_toast();
 
@@ -24407,11 +24413,6 @@ impl super::GameState {
                 pending_chat = std::mem::take(&mut client.pending_chat);
             }
         }
-        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round (B4-B9 review): after the
-        // poll and the read's frame, so a death, a refusal or a window shut since the last chunk (Escape between
-        // two frames) is seen before anything is taken.
-        #[cfg(not(target_arch = "wasm32"))]
-        self.plan_take_frame();
         // Creator Gallery (Spec 2026-06-19 §9): adopt the authored exhibits the
         // server sent in JoinAccept so the painting pipeline renders them on a
         // remote/web joiner (they're authored data, not regenerable like the
