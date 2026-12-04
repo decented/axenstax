@@ -635,6 +635,12 @@ fn peer_pair(peer: u32, binding: [u8; 32], out: PipeOut) -> (PeerSlot, PipeServe
     (PeerSlot { tx, shared, over: false }, transport)
 }
 
+/// Test only: a peer's transport on `out`, as the reader makes one for `Joined`.
+#[cfg(test)]
+pub(crate) fn test_peer(peer: u32, out: PipeOut) -> PipeServerTransport {
+    peer_pair(peer, [4; 32], out).1
+}
+
 /// One peer of the Keep's room, as the server sees it.
 pub struct PipeServerTransport {
     peer: u32,

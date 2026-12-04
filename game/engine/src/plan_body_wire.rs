@@ -3,6 +3,8 @@
 //!
 //! * Up, a [`PlanBodyRequest`]: the client's read number (strictly rising per connection) and the
 //!   plaque's cell. Fixed size.
+//! * Up, a [`PlanBodyAck`] for each chunk the client has checked: the credit window (Codex review of B1 to B3,
+//!   fix 1). Six bytes, told apart from a request (sixteen) by its length.
 //! * Down, a [`PlanBodyReply`]: a [`PlanBodyReply::Head`] (the canonical unmarked copy's marker, the
 //!   host's price and the deflated length), then the body in [`PlanBodyReply::Chunk`]s of exactly
 //!   [`CHUNK`] bytes but the last, or a [`PlanBodyReply::None`] saying why not ([`NoBody`]).
@@ -30,6 +32,15 @@ pub const MAX_CHUNKS: u16 = 64;
 pub struct PlanBodyRequest {
     pub seq: u32,
     pub cell: [i32; 3],
+}
+
+/// Client to server: chunk `index` of the read numbered `seq` arrived whole and in order. The host sends a
+/// seat's next chunk only while its chunks not yet acked stay within its credit window
+/// (`hosted_server::plan_body::PLAN_WINDOW_BYTES`). Fixed size (6 bytes).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlanBodyAck {
+    pub seq: u32,
+    pub index: u16,
 }
 
 /// Server to client: the answer to the read numbered `seq`. Wire-stable, APPEND ONLY: Head = 0,

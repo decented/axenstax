@@ -46,6 +46,10 @@ pub(crate) const READS_DEEP: u32 = 6;
 /// ... and one back every this many ticks (10 s).
 pub(crate) const READ_REFILL_TICKS: u32 = 200;
 
+/// Codex review of B1 to B3, fix 1 — a seat's credit window: chunk bytes sent and not yet acked
+/// (`PlanBodyAck`). Two chunks (32 KiB): see the notes for the number.
+pub(crate) const PLAN_WINDOW_BYTES: usize = 2 * crate::plan_body_wire::CHUNK;
+
 type ReadBucket = crate::window_ops::Bucket<READS_DEEP, READ_REFILL_TICKS>;
 
 /// The connection and life a read, a send and an offer belong to.

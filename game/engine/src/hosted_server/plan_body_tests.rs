@@ -11,7 +11,7 @@ use crate::save::WorldsRootGuard;
 use crate::test_integration::places_joined::{cell_beside, rig, settle};
 use crate::test_integration::push_joiner::Joiner;
 use crate::transport::{ClientTransport, Packet, ServerTransport};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<PlanBodyReply>>>;
@@ -20,11 +20,13 @@ type Grants = Arc<Mutex<Vec<protocol::InventoryGrantPacket>>>;
 /// Links in a large body: its canonical copy deflates to several hundred KiB (tens of chunks).
 const BIG: usize = 13_000;
 
-/// A client transport that copies out every tag-81 frame it receives (and passes it on).
+/// A client transport that copies out every tag-81 frame it receives (and passes it on), and acks each chunk
+/// as the client does once it has checked it (unless `acks` is off).
 struct Tap {
     inner: Box<dyn ClientTransport>,
     seen: Seen,
     grants: Grants,
+    acks: Arc<AtomicBool>,
 }
 
 impl ClientTransport for Tap {
@@ -35,7 +37,14 @@ impl ClientTransport for Tap {
         let p = self.inner.try_recv_from_server()?;
         match protocol::deserialize_header(&p) {
             Some((PacketType::PlanBody, payload)) => {
-                self.seen.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a tag-81 reply decodes"));
+                let reply: PlanBodyReply = protocol::safe_deserialize(payload).expect("a tag-81 reply decodes");
+                if let PlanBodyReply::Chunk { seq, index, .. } = reply
+                    && self.acks.load(Ordering::Relaxed)
+                {
+                    let ack = crate::plan_body_wire::PlanBodyAck { seq, index };
+                    self.inner.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &ack));
+                }
+                self.seen.lock().unwrap().push(reply);
             }
             Some((PacketType::InventoryGrant, payload)) => {
                 self.grants.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a grant decodes"));
@@ -74,6 +83,7 @@ struct Reader {
     j: Joiner,
     seen: Seen,
     grants: Grants,
+    acks: Arc<AtomicBool>,
     seq: u32,
 }
 
@@ -81,9 +91,19 @@ impl Reader {
     fn tap(mut j: Joiner) -> Self {
         let seen: Seen = Default::default();
         let grants: Grants = Default::default();
-        let (s, g) = (seen.clone(), grants.clone());
-        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s, grants: g }));
-        Reader { j, seen, grants, seq: 0 }
+        let acks = Arc::new(AtomicBool::new(true));
+        let (s, g, k) = (seen.clone(), grants.clone(), acks.clone());
+        j.rc.wrap_transport_for_test(move |inner| Box::new(Tap { inner, seen: s, grants: g, acks: k }));
+        Reader { j, seen, grants, acks, seq: 0 }
+    }
+    /// Ack each chunk as it arrives (the client's way), or not (a seat that stops acking).
+    fn acks(&self, on: bool) {
+        self.acks.store(on, Ordering::Relaxed);
+    }
+    /// Send an ack as a modified client could.
+    fn ack_as(&mut self, seq: u32, index: u16) {
+        let ack = crate::plan_body_wire::PlanBodyAck { seq, index };
+        self.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &ack));
     }
     fn read(&mut self, cell: (i32, i32, i32)) -> u32 {
         self.seq += 1;
@@ -442,7 +462,7 @@ fn a_slow_reader_holds_its_frames_until_its_queue_drains_and_is_never_disconnect
     assert_eq!(chunks(&a.take()), 0, "one byte over the headroom, projected: waits");
     queued.store(QUEUE_HEADROOM - frame, Ordering::Relaxed);
     run(&mut hs, &mut [&mut a], 1);
-    assert_eq!(chunks(&a.take()), SEAT_CHUNKS_PER_TICK, "at the headroom, projected: goes (the fake queue does not grow)");
+    assert_eq!(chunks(&a.take()), SEAT_CHUNKS_PER_TICK.min(PLAN_WINDOW_BYTES / CHUNK), "at the headroom, projected: goes (the fake queue does not grow)");
     queued.store(0, Ordering::Relaxed);
     run(&mut hs, &mut [&mut a], 30);
     assert_eq!(hs.plan_offer(slot).map(|o| o.read_seq), Some(seq), "it finishes once the queue drains");
@@ -651,3 +671,6 @@ fn an_idle_host_does_nothing_for_plan_bodies() {
 
 #[path = "plan_take_tests.rs"]
 mod take;
+
+#[path = "plan_body_fix_tests.rs"]
+mod fixes;
