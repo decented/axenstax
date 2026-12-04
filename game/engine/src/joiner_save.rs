@@ -150,8 +150,13 @@ impl OwedEntry {
     }
 
     /// The entry back, or why the whole save is invalid: an empty slot, a
-    /// Plan, or an item that isn't exactly one unit.
-    fn restore(&self) -> Result<(Item, u32), String> {
+    /// Plan, or an item that isn't exactly one unit. `None` for a Work Plaque
+    /// or a Ribbon (never an item, Tier 3 S9-1 recheck): the entry is dropped,
+    /// never the record.
+    fn restore(&self) -> Result<Option<(Item, u32)>, String> {
+        if crate::works::scrub::is_never_saved(&self.item) {
+            return Ok(None);
+        }
         match &self.item {
             SavedSlot::Empty => return Err("an owed entry with no item".into()),
             SavedSlot::Plan { .. } => return Err("an owed Plan".into()),
@@ -163,7 +168,7 @@ impl OwedEntry {
         let mut inv = crate::inventory::Inventory::new();
         crate::save::restore_inventory(&mut inv, std::slice::from_ref(&self.item));
         match inv.slot(0) {
-            Some(s) if s.count == 1 => Ok((s.item.clone(), self.units)),
+            Some(s) if s.count == 1 => Ok(Some((s.item.clone(), self.units))),
             _ => Err("an owed item that doesn't restore".into()),
         }
     }
@@ -613,7 +618,9 @@ impl JoinerSave {
         if seed.version != SEED_OFFHAND {
             return Err("invalid off-hand seed".into());
         }
-        if seed.offhand.restore()?.is_none() {
+        // Tier 3 S9-1 recheck — a Work Plaque or a Ribbon in the off-hand (the dev build before the fix) reads
+        // as empty, which is valid; any other empty off-hand in this layout is not canonical.
+        if seed.offhand.restore()?.is_none() && !crate::works::scrub::is_never_item_slot(&seed.offhand) {
             return Err("an off-hand seed with an empty off-hand is not canonical (v2 is)".into());
         }
         Ok(Self {
@@ -723,7 +730,10 @@ impl JoinerSave {
             .owed
             .iter()
             .map(OwedEntry::restore)
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         CorrectionDebt::from_entries(entries)
     }
 
@@ -1917,7 +1927,7 @@ mod oc_tests {
             let units = 70_000;
             let entry = OwedEntry::capture(item, units);
             let entry: OwedEntry = bincode::deserialize(&bincode::serialize(&entry).unwrap()).unwrap();
-            assert_eq!(entry.restore().unwrap(), (item.clone(), units), "{item:?} on disk");
+            assert_eq!(entry.restore().unwrap(), Some((item.clone(), units)), "{item:?} on disk");
             let debt = CorrectionDebt::from_entries(vec![(item.clone(), units)]).unwrap();
             assert_eq!(debt.wire_safe(&reg).1, 0, "{item:?} is sent");
             assert_eq!(CorrectionDebt::from_wire(&debt.to_wire(), &reg).unwrap(), debt, "{item:?} on the wire");

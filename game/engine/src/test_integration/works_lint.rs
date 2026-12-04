@@ -80,6 +80,7 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
         problems.push(format!("{}: both gift sizes (gift_lesser and gift_full) are required", w.name));
     }
     let mut staged: Vec<(WorkCell, PlanData, String)> = Vec::new();
+    let mut marked: Vec<WorkCell> = Vec::new();
     for stage in &w.stages {
         let plan = match &stage.plan {
             Some(p) => match plans(p) {
@@ -123,10 +124,13 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
                     if *count == 0 || usize::from(*count) > sockets.len() {
                         problems.push(format!("{}: stage '{}' asks {count} Keystones of {} sockets", w.name, stage.name, sockets.len()));
                     }
-                    for (n, s) in sockets.iter().enumerate() {
-                        if sockets[..n].contains(s) {
-                            problems.push(format!("{}: socket {s:?} is marked more than once in stage '{}'", w.name, stage.name));
+                    for s in sockets {
+                        // S9-1 recheck — a socket is one physical cell for the whole Work (offsets are from the
+                        // stone): marked once across every step of every stage.
+                        if marked.contains(s) {
+                            problems.push(format!("{}: socket {s:?} is marked more than once (stage '{}')", w.name, stage.name));
                         }
+                        marked.push(*s);
                         match plan.as_ref().and_then(|p| in_stage(*s, stage.offset, p).map(|c| (p, c))) {
                             None => problems.push(format!("{}: socket {s:?} is outside stage '{}'s volume", w.name, stage.name)),
                             Some((p, c)) => {

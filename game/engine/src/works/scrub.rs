@@ -21,16 +21,39 @@ pub fn is_never_stack(stack: &ItemStack) -> bool {
     matches!(stack.item, Item::Block(b) if super::never_an_item(b))
 }
 
-/// Empty `slot` if it holds a never-item stack; the units dropped.
+/// Empty `slot` if it holds a never-item stack; the slots cleared (0 or 1). Counted by slot, never by units,
+/// so a zero-count stack is a removal too (S9-1 recheck): a caller that writes the scrubbed save when anything
+/// was removed writes it.
 pub fn scrub_stack(slot: &mut Option<ItemStack>) -> u32 {
     match slot {
         Some(s) if is_never_stack(s) => {
-            let n = u32::from(s.count);
             *slot = None;
-            n
+            1
         }
         _ => 0,
     }
+}
+
+/// Is a saved slot a never-item block (the sidecar and joiner-save readers drop one, S9-1 recheck)?
+pub fn is_never_saved(slot: &SavedSlot) -> bool {
+    matches!(slot, SavedSlot::Block { block_id, .. } if super::never_an_item(*block_id))
+}
+
+/// [`is_never_saved`] for an item slot (a marker stands for a Plan, never a block).
+pub fn is_never_item_slot(slot: &SavedItemSlot) -> bool {
+    matches!(slot, SavedItemSlot::Saved(saved) if is_never_saved(saved))
+}
+
+/// A vendor's offer with a never item on either side (the goods or the request) is dropped whole: the goods,
+/// the request and the stock (S9-1 recheck: clearing the request alone would hand the goods out for nothing).
+fn scrub_vendor(v: &mut crate::vendor::VendorData) -> u32 {
+    let n = [&v.slot, &v.barter_request].into_iter().flatten().filter(|s| is_never_stack(s)).count() as u32;
+    if n > 0 {
+        v.slot = None;
+        v.barter_request = None;
+        v.stock = 0;
+    }
+    n
 }
 
 /// [`scrub_stack`] over every slot of a list.
@@ -46,13 +69,12 @@ fn scrub_chest(chest: &mut ChestData) -> u32 {
     scrub_stacks(&mut chest.slots)
 }
 
-/// A saved slot holding a never-item block becomes `Empty`.
+/// A saved slot holding a never-item block becomes `Empty`; the slots cleared.
 fn scrub_saved(slot: &mut SavedSlot) -> u32 {
     match slot {
-        SavedSlot::Block { block_id, count } if super::never_an_item(*block_id) => {
-            let n = u32::from(*count);
+        SavedSlot::Block { block_id, .. } if super::never_an_item(*block_id) => {
             *slot = SavedSlot::Empty;
-            n
+            1
         }
         SavedSlot::Empty
         | SavedSlot::Block { .. }
@@ -97,7 +119,7 @@ fn scrub_player(player: &mut PlayerSaveData) -> u32 {
     inventory.iter_mut().map(scrub_saved).sum::<u32>() + tamed_pets.iter_mut().map(scrub_pet).sum::<u32>()
 }
 
-/// Drop every never-item stack `save` stores; the units dropped (logged when any).
+/// Drop every never-item stack `save` stores; the slots cleared (logged when any).
 pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
     let WorldSave {
         // Item stacks, one holder at a time.
@@ -126,13 +148,13 @@ pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
     n += players.iter_mut().map(scrub_player).sum::<u32>();
     n += player_offhands.as_mut().map_or(0, |slots| slots.iter_mut().map(scrub_saved).sum());
     n += furnaces.iter_mut().map(|f| three(&mut f.data.input, &mut f.data.fuel, &mut f.data.output)).sum::<u32>();
-    n += vendors.iter_mut().map(|v| scrub_stack(&mut v.data.slot) + scrub_stack(&mut v.data.barter_request)).sum::<u32>();
+    n += vendors.iter_mut().map(|v| scrub_vendor(&mut v.data)).sum::<u32>();
     n += chests.iter_mut().map(|c| scrub_chest(&mut c.data)).sum::<u32>();
     n += auctions.iter_mut().map(|a| scrub_stack(&mut a.data.lot)).sum::<u32>();
     for a in construction_anchors.iter_mut() {
-        let before: u32 = a.data.locked_materials.iter().map(|s| u32::from(s.count)).sum();
+        let before = a.data.locked_materials.len();
         a.data.locked_materials.retain(|s| !is_never_stack(s));
-        n += before - a.data.locked_materials.iter().map(|s| u32::from(s.count)).sum::<u32>();
+        n += (before - a.data.locked_materials.len()) as u32;
     }
     n += carts.iter_mut().map(|c| scrub_chest(&mut c.data.cargo)).sum::<u32>();
     n += graves.iter_mut().map(|g| scrub_stacks(&mut g.data.slots)).sum::<u32>();
@@ -145,7 +167,7 @@ pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
     n += dispensers.iter_mut().map(|d| scrub_chest(&mut d.data.chest)).sum::<u32>();
     n += saved_mobs.iter_mut().map(scrub_pet).sum::<u32>();
     if n > 0 {
-        log::warn!("works: dropped {n} never-item units (Work Plaque or Ribbon) a save held");
+        log::warn!("works: dropped {n} never-item stacks (Work Plaque or Ribbon) a save held");
     }
     n
 }

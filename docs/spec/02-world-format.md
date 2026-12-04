@@ -2820,7 +2820,13 @@ against the slice before allocating.
       wire (protocol 111) and nothing saved; the layout revision moves to 17 with field 69 (`works`) in S9-2, in the same
       branch, before any build that places them is released, because an older build would read the ids as AIR and save
       a hole. The Work Plaque and the Ribbon are never items: no drop, `/give`, Creative palette, pick-block, Plan
-      capture (left AIR), Plan stamp (skipped, at no cost) or `/we` copy and paste (written AIR) makes or carries one.
+      capture (left AIR), Plan stamp (skipped, at no cost), commission refund or `/we` copy and paste (written AIR) makes
+      or carries one. A stored stack of either (only the unreleased dev branch could write one) is dropped where it is
+      read, counted by slot; a vendor offer with one on either side is dropped whole; a joiner record or checkpoint seed
+      drops the entry, never the record. No build outside the unreleased `tier3-s9` branch has registered 391 or 392, so
+      two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
+      desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
+      any release.
     - **Layout revision 16 and the Gas Works (format 84, Tier 3 S8a, 2026-12-03).** Block id 388, `GAS_WORKS`
       (`genesis:gas_works`; solid, not transparent, existing atlas layers because the atlas is full; not flammable, not
       falling; hardness 2.0, mined with a pickaxe; drops itself; one block id and no lit look; crafted from 4 iron blocks,
