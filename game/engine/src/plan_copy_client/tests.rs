@@ -370,3 +370,49 @@ fn a_head_is_judged_before_its_chunks_and_a_local_stop_is_cancelled() {
     c.frame(5, None, GEN);
     assert_eq!(c.take_cancels(), vec![seq]);
 }
+
+/// Fix round 3 (recheck minor) — a verified body dropped without its take (the window closed or moved, a new
+/// sign-in, a new read, the take gate stopping it) tells the host, so its offer goes; so does a body that failed
+/// its check. A body handed to the take, or one the host let go, sends nothing.
+#[test]
+fn a_verified_body_dropped_without_its_take_is_cancelled() {
+    let body = canonical(3);
+    let blob = blob_of(&body);
+    let m = crate::plan::marker(&body);
+    let verified = |c: &mut PlanReadClient| {
+        let seq = c.open(CELL, 0, GEN).seq;
+        serve(c, seq, m, &blob, 1);
+        assert!(c.verified().is_some());
+        let _ = c.take_cancels();
+        seq
+    };
+    for (what, window, generation) in [("closed", None, GEN), ("another plaque", Some([0, 0, 0]), GEN), ("signed in as another", Some(CELL), GEN + 1)] {
+        let mut c = PlanReadClient::default();
+        let seq = verified(&mut c);
+        c.frame(2, window, generation);
+        assert_eq!(c.take_cancels(), vec![seq], "{what}");
+    }
+    let mut c = PlanReadClient::default();
+    let seq = verified(&mut c);
+    c.open(CELL, 3, GEN);
+    assert_eq!(c.take_cancels(), vec![seq], "a new read");
+    let mut c = PlanReadClient::default();
+    let seq = verified(&mut c);
+    c.abandon_verified();
+    assert_eq!(c.take_cancels(), vec![seq], "the take gate stopped it");
+    let mut c = PlanReadClient::default();
+    let _ = verified(&mut c);
+    assert!(c.take_verified().is_some());
+    assert!(c.take_cancels().is_empty(), "handed to the take: no cancel");
+    let mut c = PlanReadClient::default();
+    let seq = verified(&mut c);
+    c.receive(PlanBodyReply::None { seq, why: NoBody::Changed.to_wire() }, 2);
+    assert!(c.take_cancels().is_empty(), "the host let it go: no cancel");
+    // A body that fails its check.
+    let other = canonical(4);
+    let mut c = PlanReadClient::default();
+    let seq = c.open(CELL, 0, GEN).seq;
+    serve(&mut c, seq, crate::plan::marker(&other), &blob, 1);
+    assert_eq!(c.stopped_at(CELL), Some(ReadStop::NotKept));
+    assert_eq!(c.take_cancels(), vec![seq], "a failed check");
+}

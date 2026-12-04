@@ -293,6 +293,11 @@ impl PlanReadClient {
         self.verified.as_ref()
     }
 
+    /// The take gate let the checked body go without sending its take.
+    pub fn abandon_verified(&mut self) {
+        self.verified = None;
+    }
+
     /// Hand the checked body to the take (B6).
     pub fn take_verified(&mut self) -> Option<Verified> {
         self.verified.take()
