@@ -369,3 +369,19 @@ fn ordered_park_raw_selected_input_survives_proof_extraction_and_precommit_busy_
         "resume accepts that real input once"
     );
 }
+
+/// Tier 3 S6b-1 fix round 2 (recheck) — a Plan chunk's ack that arrives during the freeze (the recipient acks a
+/// chunk queued before it, even after dropping its read) is not recipient work: it never blocks the precommit or
+/// the personal settlement, and is absorbed there.
+#[test]
+fn ordered_park_a_late_plan_ack_never_blocks_the_precommit() {
+    let mut p = pair("park-plan-ack");
+    awaiting(&mut p);
+    queued_actual_park(&mut p);
+    p.src.pump(&mut p.hs, p.live, now()).unwrap();
+    assert_eq!(p.src.stage(), SourceStage::Frozen);
+    let ack = crate::plan_body_wire::PlanBodyAck { seq: 1, index: 0 };
+    p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &ack));
+    assert!(p.hs.handover_park_precommit().is_ok(), "a late Plan ack is no recipient work");
+    assert_eq!(p.hs.handover_test_inbound_packets(p.seat.slot).count(), 0, "and it was absorbed");
+}
