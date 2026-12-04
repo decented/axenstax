@@ -459,6 +459,23 @@ mod tests {
     use super::*;
     fn player() -> ServerPlayer { ServerPlayer::new(glam::Vec3::ZERO) }
     fn ctx() -> crate::window::ClickCtx { crate::window::ClickCtx::new(false, crate::window::Station::Player, glam::Vec3::ZERO, |_| crate::block::AIR) }
+    /// Tier 3 S8g-2 (plan §4.1, B2) — a committed list of events is one commit of the effective
+    /// off-hand: a whole-window event that takes the hook out of it lets go of the rope.
+    #[test]
+    fn s8g2_a_committed_event_list_that_takes_the_hook_lets_go() {
+        let mut sp = player();
+        sp.server_simulated = true;
+        sp.offhand = Some(ItemStack::new_tool(crate::crafting::Tool::new(crate::crafting::ToolType::GrapplingHook, crate::crafting::ToolMaterial::Wood)));
+        sp.player.rope = Some(crate::grapple::Rope { cell: glam::IVec3::new(0, 4, 0), face: 3, length: 4.0, taut: false });
+        let mut window = crate::window_events::effective_window(&sp);
+        window.offhand = None;
+        let event = WindowEvent::Replace { window: Box::new(window), debt: Default::default(), station: crate::window::Station::Player };
+        let prepared = prepare_events_with(&mut sp, vec![event].into_boxed_slice(), |_| Ok(0)).expect("fits");
+        assert!(sp.player.rope.is_some(), "prepared, not yet committed");
+        prepared.commit(&mut sp, 0);
+        assert!(sp.player.rope.is_none(), "the commit took the hook: let go");
+    }
+
     #[test]
     fn c3d_actual_pending_take_and_later_grant_cannot_back_the_old_window_source() {
         let mut sp = player();
