@@ -1531,6 +1531,7 @@ fn damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens() {
     open.set_block(0, 80, 0, block::STONE);
     open.set_block(0, 40, 0, block::STONE);
     let mut last = 0;
+    let mut exact = 0;
     for i in 0..=26 {
         let s = 0.03 * i as f32;
         let setup = || {
@@ -1553,10 +1554,18 @@ fn damage_never_drops_below_the_scaled_bank_and_grows_as_the_pull_weakens() {
                 break;
             }
         }
+        // Landing on the pull's own step (it moves 0.2 or more): the pull scaled the bank first
+        // and the step's 0.2 drop came after, so the landing carries exactly 40 * share + 0.2.
+        if after >= 0.2 + 1e-3 {
+            let fell = p.pending_landing.as_ref().map_or(0.0, |l| l.fall_distance);
+            assert!((fell - (scaled + 0.2)).abs() < 2e-3, "slack {s}: landed with {fell}, not {scaled} + 0.2");
+            exact += 1;
+        }
         let hurt = landing_damage(&mut p);
         assert!(hurt >= floor, "slack {s}: {hurt} under the scaled bank's {floor} ({before} -> {after})");
         assert!(hurt >= last, "slack {s}: a weaker pull hurt less ({hurt} < {last})");
         last = hurt;
     }
     assert!(last >= 20, "the weakest pull still lands a lethal fall ({last})");
+    assert!(exact >= 10, "the pull's own landing step was checked exactly ({exact} times)");
 }
