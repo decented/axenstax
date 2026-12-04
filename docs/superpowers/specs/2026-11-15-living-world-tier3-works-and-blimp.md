@@ -241,6 +241,10 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
   table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
   (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
   Open it again.", and a stone whose Work changed since then refuses "This stone has changed. Open it again." A
+  window's site lines are a snapshot taken at the opening (the ground check reads every cell of the 25 x 25 x 40
+  site, too much for every frame): a site that becomes good while the window is open (a column streams in, another
+  seat clears a block) stays shown as refused until the window is opened again, and one that goes bad is caught by
+  the pick's full re-check, which shows the refusal in the window. A
   window closes when its seat's sign-in changes, the world changes or is left, the seat dies, the stone goes or a
   Work's row at it goes, or the stone is out of reach. Cancelling: a break of the stone while the Work is in stage 0
   with no step finished removes the row (`set_block`'s hook, so every path that clears the stone takes it); after
@@ -292,8 +296,12 @@ replaced that with two sizes.)
   persona (seat 0 signed in) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
   persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
   signed in as the owner and seat 1 are one participant; `Someone` (a carried home credit) is nobody. A pick sets
-  `home_as` to the world owner's npub on an owned world, else to the picking persona when seat 0 is signed in, else
-  leaves it unbound; an unbound `home_as` is bound by the first verified persona acting at a **local** seat
+  `home_as` to the world owner's npub on an owned world, else to the picking persona when seat 0 is signed in with a
+  **proven** persona (fix round: `persona_bound::proven_persona`, a live QR pairing or an answered challenge; an
+  offline cached identity or an unproven pasted pairing counts as no persona, so that seat plays as `Home` and binds
+  nothing), else leaves it unbound. In S9-3 the pick is the only production write that binds `home_as`; `acting` is
+  the entry later local actions take (S9-4 on: Build steps, Keystones, the garden, the Raise) and has no production
+  caller yet. From then an unbound `home_as` is bound by the first proven persona acting at a **local** seat
   (`acting`, never a joiner), once: every `Home` in the row's deeds, thanks, `laid`, `planted` and `grown` becomes
   that npub (`rewrite_home`), a deed both held collapses to one, and two tallies merge capped. The "Chose it" deed
   is recorded once, for the participant. The persona is read with its sign-in generation in one read

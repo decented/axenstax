@@ -2,17 +2,20 @@
 //!
 //! A [`WorkKey`] is the only identity field 69 holds. This module makes one from a body and turns a raw key
 //! into the canonical participant every count stores:
-//! - a local seat ([`local`]): seat 0 signed in is its persona's `Npub` (taken from ONE read of the sign-in,
-//!   `persona_bound::Stamp::at`, never from `Stamp::now`); every other local seat, and seat 0 signed out, is
-//!   `Home`, the one home credit;
+//! - a local seat ([`local`]): seat 0 signed in with a PROVEN persona (`persona_bound::proven_persona`: a live QR
+//!   pairing or an answered challenge) is that persona's `Npub` (taken from ONE read of the sign-in,
+//!   `persona_bound::Stamp::at`, never from `Stamp::now`); every other local seat, seat 0 signed out, and seat 0
+//!   signed in from the offline cache or an unproven pasted pairing, is `Home`, the one home credit;
 //! - a joiner ([`joiner`]): the npub the server verified, or no key at all (no deed, hold or thanks);
 //! - [`participant`]: `Npub` stays itself; `Home` is the Work's `home_as` once bound; `Someone` (a carried home
 //!   credit) is never a person.
 //!
-//! `home_as` binds once ([`bind_home`]): at the pick to the world's owner persona if it has one, else the first
-//! time a verified persona acts in that Work at a local seat ([`acting`], every local action's entry). In that same
-//! call every `Home` in the row becomes that npub, so the home credit and the persona at the keyboard are one
-//! person for that Work. Once bound it never changes.
+//! `home_as` binds once ([`bind_home`]): at the pick to the world's owner persona if it has one, else to the
+//! picking persona when it is proven. In S9-3 the pick is the only production write that binds it; [`acting`] is
+//! the entry later local actions (S9-4 on) will take, binding an unbound home credit to the first proven persona
+//! that acts in that Work at a local seat, and has no production caller yet. In that same call every `Home` in the
+//! row becomes that npub, so the home credit and the persona at the keyboard are one person for that Work. Once
+//! bound it never changes.
 
 use super::state::{npub_of, SavedWork, WorkKey};
 use super::table::Works;
@@ -75,7 +78,9 @@ pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
     })
 }
 
-/// A body acted in row `at`'s Work (plan §3): the entry every action takes before it records a person. A verified
+/// A body acted in row `at`'s Work (plan §3): the entry every later action (S9-4 on) takes before it records a
+/// person; no production caller in S9-3, where the pick binds by itself. `raw` must come from [`local`] fed by a
+/// proven persona (`persona_bound`), or [`joiner`]. A verified
 /// persona acting at a LOCAL seat binds an unbound home credit to itself first ([`bind_home`]); a joiner never
 /// binds it. Returns the participant the action counts as (`None` for `Someone`, or for no row).
 pub fn acting(works: &mut Works, at: usize, raw: &WorkKey, local_seat: bool) -> Option<WorkKey> {

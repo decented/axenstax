@@ -134,7 +134,7 @@ pub fn commit_at<T>(
 /// seat plays as the home credit, so neither can bind `home_as` or be named in a deed.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn proven_persona(binding: Option<&crate::signet::native_signer::Binding>) -> Option<[u8; 32]> {
-    binding.and_then(crate::signet::native_signer::Binding::owner_bytes)
+    binding.filter(|b| b.provenance.proven()).and_then(crate::signet::native_signer::Binding::owner_bytes)
 }
 
 /// [`commit_at`] for seat 0 on `publication`: `commit` runs inside `Publication::commit_if_current` under the
