@@ -440,6 +440,60 @@ fn the_next_live_joined_step_keeps_a_server_catch_on_an_unstreamed_anchor() {
     assert!(authority.rope.is_none(), "control: a step that is not a joined seat's lets it go");
 }
 
+/// Review minor (steps 3-4) — a dismount obeys the gap rule and keeps the echoed body. After a
+/// long acknowledgement stall while riding, the first unseated update acknowledges an input
+/// before the oldest one still held: the body adopts the echo (its velocity and footing, not a
+/// pose settled here) without replaying across the gap, and the same update again agrees.
+#[test]
+fn a_dismount_across_a_gap_adopts_the_echo_without_replay() {
+    let world = hall();
+    let mut pred = OwnPrediction::new();
+    let mut body = standing();
+    pred.hear_epoch(&echo_of(&body, 0, 0));
+    pred.seated(0);
+    for seq in 10..=12 {
+        step_and_record(&mut pred, &mut body, &world, &walk_input(seq));
+    }
+    // Set down in the air, falling (the server's own settle found no floor under the mount).
+    let mut server = Player::new(Vec3::new(3.5, 67.0, 0.5));
+    server.velocity = Vec3::new(0.05, -0.2, 0.0);
+    let echo = echo_of(&server, 1, 6);
+    let r = reconcile(&mut pred, 5, server.pos, &echo, &mut body, &world);
+    assert!(matches!(r, Reconciled::Snapped { .. }), "{r:?}");
+    assert_eq!(body.pos, server.pos, "no replay across the gap");
+    assert_eq!(body.velocity, server.velocity, "the echoed velocity, not a settled pose");
+    assert!(!body.on_ground);
+    assert_eq!(reconcile(&mut pred, 5, server.pos, &echo, &mut body, &world), Reconciled::Agreed, "once");
+}
+
+/// The contiguous dismount: the replay starts from the echoed body (its velocity), as the server
+/// steps the inputs after the acknowledgement from it.
+#[test]
+fn a_contiguous_dismount_replays_from_the_echoed_body() {
+    let world = hall();
+    let reg = BlockRegistry::new();
+    let mut pred = OwnPrediction::new();
+    let mut body = standing();
+    pred.hear_epoch(&echo_of(&body, 0, 0));
+    pred.seated(0);
+    for seq in 1..=3 {
+        step_and_record(&mut pred, &mut body, &world, &walk_input(seq));
+    }
+    let mut server = Player::new(Vec3::new(3.5, 67.0, 0.5));
+    server.velocity = Vec3::new(0.05, -0.2, 0.0);
+    let echo = echo_of(&server, 1, 2);
+    reconcile(&mut pred, 1, server.pos, &echo, &mut body, &world);
+    let mut expected = copy(&server);
+    for seq in 2..=3 {
+        let cam = crate::camera::Camera::new(expected.pos, 1.0);
+        let mut intent = PlayerIntent::from_input_packet(&walk_input(seq));
+        intent.terrain_unknown_holds = true;
+        expected.tick(&intent, &cam, &world, &reg, PlayMode::Survival);
+    }
+    assert!((body.pos - expected.pos).length() < 1e-5, "{} vs {}", body.pos, expected.pos);
+    assert!((body.velocity - expected.velocity).length() < 1e-5);
+}
+
 // ── §7 client half ────────────────────────────────────────────────────────────────────
 
 #[test]
