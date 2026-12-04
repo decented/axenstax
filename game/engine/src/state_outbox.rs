@@ -1688,6 +1688,67 @@ mod tests {
         assert!(out.contains(&Out::State(vec![5])) || drain_mixed(&mut ob).contains(&Out::State(vec![5])));
     }
 
+    /// Tier 3 S8g-2 (s3-4 review minor, plan §10) — the head-chunk busy tick: a full roster, a
+    /// busy entity reserve and a chunk push of about 26 KiB at the head of the queue. The chunk
+    /// goes this tick whatever the budget (it was at the head), so the first packet is what the
+    /// budget leaves it. A tick that fitted in 48 KiB without the list must still fit with it:
+    /// the list yields to the head chunk (the first packet goes without it, which a receiver reads
+    /// as "unchanged"), and the next tick without a chunk at the head carries it again.
+    #[test]
+    fn a_head_chunk_busy_tick_keeps_the_tick_budget_with_the_peer_list() {
+        let roster: Vec<protocol::PlayerState> = (0..256u32)
+            .map(|i| protocol::PlayerState {
+                player_index: i,
+                x: i as f32, y: 80.0, z: 0.0,
+                yaw: 0.0, pitch: 0.0,
+                health: 20.0,
+                held_kind: 0,
+                held_id: 0,
+                anim_state: 0,
+                flags: 0,
+                skin_key: 0, held_tool: protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: protocol::HeldWire::NO_TOOL,
+            })
+            .collect();
+        let ropes: Vec<protocol::PeerRope> = (0..256u32).map(|i| protocol::PeerRope { index: i, cell: [i as i32, 90, 0], face: 3 }).collect();
+        let mut before = template();
+        before.players = roster;
+        let mut with = before.clone();
+        with.player_ropes = Some(crate::action_wire::BoundedList::new(ropes.clone()).unwrap());
+        // The chunk the old first packet (the snapshot plus the reserve's updates) leaves room for.
+        let base_old = 1 + wire_size(&before);
+        let chunk = CLIENT_TICK_BUDGET_BYTES - (base_old + ENTITY_UPDATE_RESERVE_BYTES) - 64;
+        assert!((20 * 1024..=CHUNK_PACKET_MAX_BYTES).contains(&chunk), "about 26 KiB: {chunk} (snapshot {base_old})");
+        let busy = || {
+            let mut ob = ClientOutbox::new(true);
+            ob.push_tick(0, &(0..2000).map(spawn).collect::<Vec<_>>(), &[], &[], &[]);
+            for _ in 0..8 {
+                let _ = ob.drain_packets(&template());
+            }
+            assert_eq!(ob.queued_bytes(), 0, "the spawns are delivered");
+            ob.push_chunk((3, 0, 3), vec![chunk_packet((3, 0, 3), chunk)]);
+            ob.push_tick(1, &[], &[], &[], &(0..2000).map(|id| update(id, 3.0)).collect::<Vec<_>>());
+            ob
+        };
+        let kinds = |pkts: &[Vec<u8>]| -> Vec<protocol::PacketType> { pkts.iter().map(|p| protocol::deserialize_header(p).unwrap().0).collect() };
+        let total = |pkts: &[Vec<u8>]| -> usize { pkts.iter().map(Vec::len).sum() };
+        let (mut old, mut new) = (busy(), busy());
+        let old_tick = old.drain_packets(&before);
+        let new_tick = new.drain_packets(&with);
+        assert!(kinds(&old_tick).contains(&protocol::PacketType::ChunkData), "the head chunk goes");
+        assert!(total(&old_tick) <= CLIENT_TICK_BUDGET_BYTES, "without the list the tick fits: {}", total(&old_tick));
+        assert!(kinds(&new_tick).contains(&protocol::PacketType::ChunkData), "the head chunk goes with the list too");
+        assert!(total(&new_tick) <= CLIENT_TICK_BUDGET_BYTES, "with the list the tick still fits: {}", total(&new_tick));
+        let first: StateUpdatePacket = protocol::safe_deserialize(protocol::deserialize_header(&new_tick[0]).unwrap().1).unwrap();
+        assert!(first.player_ropes.is_none(), "the list yielded to the head chunk this tick");
+        assert!(!first.entity_updates.is_empty(), "the entity reserve still moved");
+        // The next tick, no chunk at the head: the list rides again.
+        new.push_tick(2, &[], &[], &[], &(0..2000).map(|id| update(id, 4.0)).collect::<Vec<_>>());
+        let next = new.drain_packets(&with);
+        assert!(total(&next) <= CLIENT_TICK_BUDGET_BYTES);
+        let first: StateUpdatePacket = protocol::safe_deserialize(protocol::deserialize_header(&next[0]).unwrap().1).unwrap();
+        assert_eq!(first.player_ropes.map(|l| l.into_vec()), Some(ropes), "the list rides the next tick's first packet");
+    }
+
     /// Tier 3 S8g-2 (plan §10) — 256 roster rows and 256 peer ropes beside a full reliable queue
     /// of block changes and entity updates: the list rides the first packet only, which stays
     /// under `STATE_UPDATE_MAX_BYTES`; every later packet keeps the old base size (no list).
