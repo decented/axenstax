@@ -541,8 +541,8 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
         cursor_captured: on(10),
         sighting: on(11),
         guarding: on(12),
-        grapple_fire: false,
-        grapple_release: false,
+        grapple_fire: on(13),
+        grapple_release: on(14),
         hotbar_select,
         scroll_delta,
         ..Default::default()

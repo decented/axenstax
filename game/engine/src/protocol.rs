@@ -3372,7 +3372,7 @@ pub struct ServerAnnouncePacket {
 ///   in the first packet of a tick only). No packet tag, `ItemAction`, tool byte or block id. A v110
 ///   peer is refused at join. NUMBERING: unmerged S6b-1 and S9 also declare 111; whichever merges
 ///   later renumbers in its merge commit (plan `s8g2-plan-final.md` §2).
-pub const PROTOCOL_VERSION: u32 = 110;
+pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the

@@ -240,8 +240,8 @@ impl PlayerIntent {
             // fire at the step from its own copy of the off-hand (`tick_player_physics`), never
             // from this. The frame press itself is client-local.
             grapple: false,
-            grapple_fire: false,
-            grapple_release: false,
+            grapple_fire: pkt.grapple_fire,
+            grapple_release: pkt.grapple_release,
         }
     }
 

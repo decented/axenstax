@@ -94,7 +94,7 @@ pub(crate) const CHECKPOINT_MAGIC: &[u8] = b"axenstax/authority-checkpoint\0";
 /// 8: a queued input carries the grappling hook's two edges (intent flag bits 13
 /// and 14, Tier 3 S8g-2), so a schema-7 image is refused whole, never read by a
 /// build that would step its inputs differently. Nothing relies on an earlier one.
-pub(crate) const SCHEMA: u16 = 7;
+pub(crate) const SCHEMA: u16 = 8;
 /// The session-image cap of migration v0.1 (handoff §6, choice 1).
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1 << 20;
 

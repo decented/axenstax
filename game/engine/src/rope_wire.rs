@@ -49,7 +49,7 @@ impl OwnBodyIntake {
     /// Does this update reconcile the own body? Every update but one with an invalid body (which
     /// is skipped, not taken as position only).
     pub fn reconciles(&self) -> bool {
-        let _ = self; true
+        !matches!(self, Self::Invalid)
     }
 }
 
@@ -69,7 +69,7 @@ impl PeerIntake {
     /// Keep the newest word of several updates read in one poll: a later list (valid or not)
     /// replaces an earlier one, and a later packet with no list leaves it.
     pub fn merge(&mut self, later: PeerIntake) {
-        if later == PeerIntake::Unchanged {
+        if later != PeerIntake::Unchanged {
             *self = later;
         }
     }
@@ -157,7 +157,6 @@ pub fn peer_within_gate(peer: &PeerRope, feet: glam::Vec3) -> bool {
 
 /// Take the rope fields out of `state` and judge them (the module docs).
 pub fn intake(state: &mut StateUpdatePacket, log: &mut IntakeLog) -> (OwnBodyIntake, PeerIntake) {
-    if std::hint::black_box(true) { let _ = (&state, &log); return Default::default(); }
     let own = match state.own_body.take() {
         None => OwnBodyIntake::Absent,
         Some(body) if own_body_valid(&body) => OwnBodyIntake::Valid(body),
