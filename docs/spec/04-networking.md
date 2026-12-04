@@ -4969,7 +4969,19 @@ ghost entities), and the player positions. Separately (T2-12) the transport acce
   steady-state target), so normally ONE StateUpdate a tick; the excess waits. The first packet of
   a tick always goes (it carries player positions). `ENTITY_UPDATE_RESERVE_BYTES = 8 KiB` of the
   budget is offered to entity updates *before* the queue, so mobs keep moving on the joiner's
-  screen while a block backlog drains.
+  screen while a block backlog drains. **The peer rope list (v111, Tier 3 S8g-2 plan §10)** rides
+  the tick's first packet only and is charged to this budget like any other bytes: later packets
+  keep their old base size, and on a busy tick the list (at most 8 + 256 × 17 = 4,360 bytes)
+  displaces that many bytes of deltas to the next tick. This is a stated throughput trade-off:
+  the tick still spends its whole budget and every delta still progresses, but a backlog fed at a
+  rate between the old and the new service rate grows instead of draining. Beside a packet at the
+  head of the queue that goes past the budget (a chunk push, a recovery carrier, a receipt or a
+  pack result, below), the list **yields**: when the first packet with it plus that head packet
+  would exceed 48 KiB, the first packet goes without it (absent reads as "unchanged") and the next
+  tick without such a head carries it, so a tick that fitted in 48 KiB without the list still
+  fits with it (`state_outbox::a_head_chunk_busy_tick_keeps_the_tick_budget_with_the_peer_list`:
+  256 roster rows, a busy entity reserve, a 26 KiB head chunk). The host's unbudgeted loopback
+  always carries it.
 - **Coalescing only under backlog.** Once a remote client's queued block changes exceed
   `COALESCE_BACKLOG_BYTES` (one tick's budget), a further change to a cell that already has a
   queued change overwrites it in place: latest value wins, the cell keeps its place in line, so a
