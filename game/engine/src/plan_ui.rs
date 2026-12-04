@@ -636,18 +636,21 @@ pub enum PlaqueDialogOutcome {
 pub const TAKE_A_COPY: &str = "Take a copy";
 /// Drawn under the copy button in a window the mouse does not reach (any seat but 0): its own controller's A.
 pub const PRESS_A: &str = "Press A";
-/// The joined seat's small plaque window (decision 10), its two lines.
+/// The joined seat's small plaque window (decision 10), its two lines. Native only (fix round, B4-B9 review: the
+/// web joins nobody, so none of the joined window is in its bundle).
+#[cfg(not(target_arch = "wasm32"))]
 pub const JOINED_KEPT_ON_HOST: &str = "This plaque's history is kept on its host.";
+#[cfg(not(target_arch = "wasm32"))]
 pub const JOINED_COPIES_ON_HOST: &str = "Copies are taken on the host's own screen for now.";
 /// Tier 3 S6b-1 (B8) — a joined Mirror seat's button while its read or take is open.
+#[cfg(not(target_arch = "wasm32"))]
 pub const TAKING_A_COPY: &str = "Taking a copy...";
 
 /// Tier 3 S6b-1 (B8) — what a joined seat's plaque window offers: the host-only lines (a Strict seat, a seat
 /// other than seat 0), or seat 0's button with its price line (the host's quote once a head has arrived, the
 /// seat's own guess before), why it cannot be pressed now, and the last read's or take's words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-// The web joins nobody, so it builds only `HostOnly`.
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
 pub enum JoinedCopy {
     HostOnly,
     Button { free: bool, blocked: Option<&'static str>, said: Option<&'static str> },
@@ -1062,6 +1065,7 @@ fn draw_lineage(
 /// The joined seat's small plaque window (decision 10): never the lineage dialog, since a joiner's own
 /// plaque rows are generated guesses the host does not correct. The title, two lines and Close; no
 /// button, and nothing in it reaches a copy. Laid out as the plaque window is; the pointer is seat 0's.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn show_joined_plaque_window(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,

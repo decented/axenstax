@@ -140,6 +140,10 @@ const FORBIDDEN = [
   // of wasm: the web joins nobody. These are the take's two sign-in commit labels.
   ["plan copy take", "a joined seat's Plan take (S6b-1) is native only — the web joins nobody"],
   ["plan copy folio", "a joined copy's folio entry (S6b-1) is native only — the web keeps no folio"],
+  // Fix round (B4-B9 review): the packet-81 wire types (plan_body_wire) and the joined window's button state.
+  ["PlanBodyRequest", "packet 81's read request (S6b-1, plan_body_wire) is native only — the web joins nobody"],
+  ["PlanBodyReply", "packet 81's head, chunk and refusal (S6b-1, plan_body_wire) are native only — the web joins nobody"],
+  ["Taking a copy...", "the joined plaque window's button (S6b-1, B8) is native only — the web joins nobody"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the

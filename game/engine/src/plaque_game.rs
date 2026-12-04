@@ -113,6 +113,8 @@ impl crate::GameState {
         viewport: &crate::screen::ViewportRect,
     ) -> PlaqueDialogOutcome {
         let ctx = self.renderer.egui.ctx.clone();
+        // Native only: the web joins nobody (fix round, B4-B9 review: the joined window is not in its bundle).
+        #[cfg(not(target_arch = "wasm32"))]
         if self.joined() {
             // Decision 10, with S6b-1 (B8): the small window. A Mirror seat 0 gets the button: a press reads the
             // plaque's Plan from the host (packet 81), and a verified copy is taken by `plan_take_frame`.
@@ -226,11 +228,6 @@ impl crate::GameState {
         JoinedCopy::Button { free, blocked, said }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    fn joined_copy_offer(&self, _pidx: usize, _cell: (i32, i32, i32)) -> crate::plan_ui::JoinedCopy {
-        crate::plan_ui::JoinedCopy::HostOnly
-    }
-
     /// Tier 3 S6b-1 (B8) — seat 0 pressed "Take a copy" in a joined window: read the plaque (any earlier read
     /// goes). The take follows when the copy is verified (`plan_take_frame`).
     #[cfg(not(target_arch = "wasm32"))]
@@ -240,9 +237,6 @@ impl crate::GameState {
             rc.open_plan_read_in([cell.0, cell.1, cell.2], crate::signet::native_signer::generation(), opening);
         }
     }
-
-    #[cfg(target_arch = "wasm32")]
-    fn press_joined_copy(&mut self, _cell: (i32, i32, i32)) {}
 
     /// Tier 3 S11 H4 (decision 12) — is a copy of the plaque at `cell` refused by this world's list as it is now
     /// (read again; past its bound or unreadable, the last good list)?
