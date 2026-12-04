@@ -515,6 +515,28 @@ mod tests {
         drop(rt);
     }
 
+    /// Fix round (B4-B9 review) — a frame the writer never takes gives its charge back whenever it is dropped:
+    /// frames left in the queue when the writer's end goes (the race where a send lands after the writer's last
+    /// look), and a send after that. The count never keeps a frame nobody will write.
+    #[test]
+    fn frames_the_writer_never_takes_give_their_charge_back() {
+        use crate::transport::ServerTransport;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        use std::sync::Arc;
+        let (out_tx, out_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (_in_tx, in_rx) = std::sync::mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let t = super::WebSocketServerTransport { outbound: out_tx, inbound: in_rx, closed: Arc::new(AtomicBool::new(false)), queued };
+        for _ in 0..3 {
+            t.send_to_client(&[1; 100]);
+        }
+        assert_eq!(t.queued_bytes(), Some(300));
+        drop(out_rx);
+        assert_eq!(t.queued_bytes(), Some(0), "the frames left in the dropped queue gave their charge back");
+        t.send_to_client(&[1; 50]);
+        assert_eq!(t.queued_bytes(), Some(0), "a send after the writer went is charged nothing");
+    }
+
     /// Audit 2026-09-27: `accept_async` ran inline in the single accept loop
     /// with no timeout, so one TCP connection that never sent its upgrade
     /// blocked every later join until restart. With the idle socket still
