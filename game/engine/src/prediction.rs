@@ -203,8 +203,8 @@ pub struct OwnPrediction {
     epoch: Option<u32>,
     /// Tier 3 S8g-2 (plan §3.1) — a local let-go the server has not acknowledged.
     release: ReleaseFence,
-    /// Tier 3 S8g-2 (recheck major) — a fire press waits while the body epoch is still the one
-    /// heard before a local transition: `(that epoch, steps left)`.
+    /// Tier 3 S8g-2 (recheck major) — a fire press waits until the body epoch heard reaches the
+    /// one a local transition will bring: `(that epoch, steps left)`.
     fire_hold: Option<(u32, u32)>,
 }
 
@@ -273,24 +273,46 @@ impl OwnPrediction {
     /// heard waits for it (at most [`FIRE_HOLD_STEPS`]), since the server drops a fire authored
     /// for the old body. `heard` is the epoch heard BEFORE the transition's own word arrived.
     pub fn await_new_body(&mut self, heard: u32) {
-        self.fire_hold = Some((heard, FIRE_HOLD_STEPS));
+        self.arm_fire_hold(heard.wrapping_add(1));
+    }
+
+    /// Has the epoch heard reached `target` (epochs only move on, wrapping)?
+    fn epoch_reached(&self, target: u32) -> bool {
+        self.epoch().wrapping_sub(target) as i32 >= 0
+    }
+
+    /// Wait (afresh, [`FIRE_HOLD_STEPS`]) for epoch `target`, or for a later one a wait still
+    /// running already names.
+    fn arm_fire_hold(&mut self, target: u32) {
+        let target = match self.fire_hold {
+            Some((running, left)) if left > 0 && (running.wrapping_sub(target) as i32) > 0 => running,
+            _ => target,
+        };
+        self.fire_hold = Some((target, FIRE_HOLD_STEPS));
     }
 
     /// Tier 3 S8g-2 (s3-4 review M2) — this client has just asked the server to respawn its
     /// body (`RemoteClient::send_respawn`): the respawn moves the body epoch on, so a fire press
     /// made before that epoch is heard waits for it, however long the death screen stood.
-    pub fn respawn_sent(&mut self) {}
+    /// A death whose own epoch is not heard yet (its wait still running) is one more step away.
+    pub fn respawn_sent(&mut self) {
+        let target = match self.fire_hold {
+            Some((death, left)) if left > 0 && !self.epoch_reached(death) => death.wrapping_add(1),
+            _ => self.epoch().wrapping_add(1),
+        };
+        self.arm_fire_hold(target);
+    }
 
     /// Must a fire press wait this step? While the epoch heard is still the one before the
     /// transition, and the wait has not run out.
     pub fn hold_fire(&self) -> bool {
-        self.fire_hold.is_some_and(|(heard, left)| left > 0 && self.epoch() == heard)
+        self.fire_hold.is_some_and(|(target, left)| left > 0 && !self.epoch_reached(target))
     }
 
     /// One step of the wait: counted down, and ended once a new epoch is heard or it runs out.
     pub fn tick_fire_hold(&mut self) {
-        if let Some((heard, left)) = self.fire_hold {
-            self.fire_hold = (left > 1 && self.epoch() == heard).then_some((heard, left - 1));
+        if let Some((target, left)) = self.fire_hold {
+            self.fire_hold = (left > 1 && !self.epoch_reached(target)).then_some((target, left - 1));
         }
     }
 

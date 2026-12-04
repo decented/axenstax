@@ -557,6 +557,35 @@ fn a_fire_waits_for_the_new_body_then_goes() {
     assert!(!pred.hold_fire());
 }
 
+/// Review M2 (steps 3-4) — the wait armed by the Respawn request: for the epoch after the one
+/// heard; and when the death's own epoch is not heard yet (its wait still running), for the one
+/// after that (death, then respawn).
+#[test]
+fn a_respawn_request_waits_for_the_respawned_epoch() {
+    let mut pred = OwnPrediction::new();
+    let body = standing();
+    pred.hear_epoch(&echo_of(&body, 5, 0));
+    pred.respawn_sent();
+    assert!(pred.hold_fire(), "the death's epoch heard: wait for the respawn's");
+    pred.hear_epoch(&echo_of(&body, 6, 9));
+    assert!(!pred.hold_fire(), "the respawned body is heard: go");
+    // The death's epoch not heard yet: the death's wait runs, then the request.
+    let mut pred = OwnPrediction::new();
+    pred.hear_epoch(&echo_of(&body, 5, 0));
+    pred.await_new_body(5);
+    pred.respawn_sent();
+    pred.hear_epoch(&echo_of(&body, 6, 9));
+    assert!(pred.hold_fire(), "the death's epoch is not the respawned body's");
+    pred.hear_epoch(&echo_of(&body, 7, 12));
+    assert!(!pred.hold_fire());
+    // A later arm for an older epoch never shortens a running wait.
+    let mut pred = OwnPrediction::new();
+    pred.hear_epoch(&echo_of(&body, 5, 0));
+    pred.respawn_sent();
+    pred.await_new_body(4);
+    assert!(pred.hold_fire());
+}
+
 #[test]
 fn a_fire_wait_is_bounded() {
     let mut pred = OwnPrediction::new();
