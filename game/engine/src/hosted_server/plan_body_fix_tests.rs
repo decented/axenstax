@@ -89,6 +89,28 @@ fn forged_and_repeated_acks_add_no_credit() {
     assert_eq!(chunk_ids(&a.take()), vec![window as u16 + 1]);
 }
 
+/// An ack that runs ahead of the stream (for the chunk about to be sent, once every sent chunk is acked) adds no
+/// credit: otherwise the chunk it named is never acked and each later ack frees a chunk still in flight
+/// (mutation check of fix 1: the "not sent yet" bound is the only thing that refuses this one).
+#[test]
+fn an_ack_ahead_of_the_stream_adds_no_credit() {
+    let (_g, mut hs, mut a, cell, _) = setup("win-ahead", &typed_plan(BIG));
+    a.acks(false);
+    let seq = a.read(cell);
+    run(&mut hs, &mut [&mut a], 5);
+    let window = (PLAN_WINDOW_BYTES / CHUNK) as u16;
+    assert_eq!(chunk_ids(&a.take()), (0..window).collect::<Vec<_>>());
+    // Every sent chunk acked, and in the same poll an ack for the next, not yet sent.
+    for index in 0..=window {
+        a.ack_as(seq, index);
+    }
+    run(&mut hs, &mut [&mut a], 2);
+    assert_eq!(chunk_ids(&a.take()), (window..2 * window).collect::<Vec<_>>(), "the real acks free one window");
+    a.ack_as(seq, window + 1);
+    run(&mut hs, &mut [&mut a], 2);
+    assert!(chunk_ids(&a.take()).is_empty(), "chunk {window} is still unacked, so no credit");
+}
+
 /// The window goes with its read: a read stopped by a change, a freeze, or a new life leaves nothing owed, and
 /// the next read starts with a whole window though nothing was ever acked.
 #[test]

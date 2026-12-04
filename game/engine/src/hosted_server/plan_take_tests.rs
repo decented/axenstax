@@ -132,6 +132,44 @@ fn a_paid_copy_debits_at_its_numbered_event_before_the_grant() {
     assert_eq!(hs.server.players[slot].possession.use_believed, 0, "nothing believed");
 }
 
+/// The wire order of a take's answer: the client hears the numbered outcome before the grant at the next number
+/// (mutation check of B4: a grant sent first, at the right number, is told apart only by this order).
+struct Order {
+    inner: Box<dyn crate::transport::ClientTransport>,
+    seen: Arc<Mutex<Vec<PacketType>>>,
+}
+
+impl crate::transport::ClientTransport for Order {
+    fn send_to_server(&self, data: &[u8]) {
+        self.inner.send_to_server(data);
+    }
+    fn try_recv_from_server(&self) -> Option<Packet> {
+        let p = self.inner.try_recv_from_server()?;
+        if let Some((t @ (PacketType::ItemActionOutcome | PacketType::InventoryGrant), _)) = protocol::deserialize_header(&p) {
+            self.seen.lock().unwrap().push(t);
+        }
+        Some(p)
+    }
+    fn is_closed(&self) -> bool {
+        self.inner.is_closed()
+    }
+}
+
+#[test]
+fn the_outcome_reaches_the_client_before_the_grant() {
+    let (_g, mut hs, mut a, cell, _) = setup("take-order", &typed_plan(1));
+    let slot = a.j.slot;
+    give_paper(&mut hs, slot, 1);
+    let q = offered(&mut hs, &mut a, cell);
+    let seen: Arc<Mutex<Vec<PacketType>>> = Default::default();
+    let s = seen.clone();
+    a.j.rc.wrap_transport_for_test(move |inner| Box::new(Order { inner, seen: s }));
+    let got = take(&mut hs, &mut a, 905, q, cell);
+    assert!(got.accepted, "{got:?}");
+    run(&mut hs, &mut [&mut a], 1);
+    assert_eq!(*seen.lock().unwrap(), vec![PacketType::ItemActionOutcome, PacketType::InventoryGrant]);
+}
+
 /// A paid copy the server's copy holds no paper for: believed (one unit of the bound), still a numbered `Take`
 /// of nothing, so no shortfall is logged, and the client spends its own paper.
 #[test]
