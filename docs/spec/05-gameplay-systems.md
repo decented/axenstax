@@ -478,7 +478,14 @@ rope's length in cells and runs last, only on a step whose rope is already taut,
 ray is unchanged: a shot that lands can still hang a rope that does not support. Pinned by
 `a_rope_through_a_wall_never_supports` and `an_anchor_inside_the_body_never_supports` (each lands the whole lethal
 fall); the overhead arrest, pendulum, swing touchdown and recheck 4's three traces (now asserted still supported,
-0 HP) stay as they were. A landing
+0 HP) stay as they were. **Recheck 6 (2026-12-04): the clearance walk sees shapes, not cells.** It treated a whole
+partial-shape cell as solid, so a rope through the empty side of a lone cobblestone wall's cell (feet (0.48, 64.06,
+0.03), hooked under (2, 71, 0), wall at (1, 66, 0): the rope stays below Z 0.21, the post starts at Z 0.25) was refused
+and a clear catch landed for 38 HP. A visited cell now blocks only where the segment crosses one of its collision
+boxes (`World::collision_boxes_at`, the boxes the body collides with; a slab test per box), and the cell below each
+visited cell is asked too, for a post taller than its cell. Unloaded cells still block. Pinned by
+`a_rope_past_a_wall_post_through_its_empty_side_supports` (0 HP) and `a_rope_through_a_wall_post_never_supports` (the
+rope through the post supports nothing; with no wall the same rope does). A landing
 already queued is never touched (only the fall in progress is). Pinned by `a_side_wall_pull_never_erases_a_lethal_fall`
 (the recheck's exact case, and one step earlier), `a_genuine_overhead_arrest_takes_no_damage_with_the_rope_on`,
 `a_catch_keeps_an_already_queued_landing` and (since recheck 4) `rope_supports_is_above_and_within_sixty_degrees`.

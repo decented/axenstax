@@ -121,10 +121,46 @@ pub(crate) fn rope_supports(foot: Vec3, rope: &crate::grapple::Rope, world: &Wor
     let to = anchor - hand;
     let len = to.length();
     let (anchor_cell, body_cell) = (rope.cell.to_array(), foot.floor().as_ivec3().to_array());
-    let blocked = crate::raycast::cast_ray_with(hand, to, len, world, registry, |c, b, r| {
-        c != anchor_cell && c != body_cell && (!crate::grapple::column_loaded(world, c[0], c[2]) || r.is_solid(b))
+    let dir = to / len.max(1e-6);
+    // Shape-aware (Codex S8g-1 recheck 6): a cell blocks only where the segment crosses one of
+    // its collision boxes (`World::collision_boxes_at`, the boxes the body collides with), so a
+    // rope through the empty side of a wall, fence, pane or slab cell is clear. The cell below
+    // is asked too, for a box taller than its cell (a wall or fence post). Unloaded cells block.
+    let crosses = |c: [i32; 3]| {
+        [c, [c[0], c[1] - 1, c[2]]].iter().any(|&k| {
+            k != anchor_cell
+                && k != body_cell
+                && world
+                    .collision_boxes_at(k[0], k[1], k[2], registry)
+                    .iter()
+                    .any(|b| segment_crosses_box(hand, dir, len, b))
+        })
+    };
+    let blocked = crate::raycast::cast_ray_with(hand, to, len, world, registry, |c, _, _| {
+        c != anchor_cell && c != body_cell && (!crate::grapple::column_loaded(world, c[0], c[2]) || crosses(c))
     });
     blocked.is_none_or(|hit| hit.distance >= len)
+}
+
+/// Does the segment from `origin` along unit `dir` for `len` cross the box `b` (slab test)?
+fn segment_crosses_box(origin: Vec3, dir: Vec3, len: f32, b: &crate::block_shape::Aabb) -> bool {
+    let (mut t0, mut t1) = (0.0_f32, len);
+    for i in 0..3 {
+        let (o, d) = (origin[i], dir[i]);
+        if d.abs() < 1e-9 {
+            if o < b.min[i] || o > b.max[i] {
+                return false;
+            }
+            continue;
+        }
+        let (a, c) = ((b.min[i] - o) / d, (b.max[i] - o) / d);
+        t0 = t0.max(a.min(c));
+        t1 = t1.min(a.max(c));
+        if t0 > t1 {
+            return false;
+        }
+    }
+    true
 }
 
 
