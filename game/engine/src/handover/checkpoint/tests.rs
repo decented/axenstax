@@ -2454,11 +2454,11 @@ fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
 }
 
-/// Tier 3 S9-2 (B3) — the checkpoint receiver measures field 69 before anything decodes it: a signed
-/// `world.dat` member whose Works field is past the cap is admitted with the field dropped (never written to
-/// `received`); a neutral field within the cap arrives as it came.
+/// Tier 3 S9-2 fix round (review M3) — a signed `world.dat` member whose Works field is past the cap is refused,
+/// measured before the blob is copied (`works::state::blob`): a source never sends one (its `neutralise` drops a
+/// field it cannot read), so only a hand-made member holds one. A member within the cap keeps its field.
 #[test]
-fn a_checkpoint_member_with_a_works_field_past_the_cap_arrives_without_it() {
+fn a_checkpoint_member_with_a_works_field_past_the_cap_is_refused() {
     use crate::places::state::PlaceKey;
     use crate::works::state::{SavedWorksBlob, MAX_WORKS_BYTES};
     let over = Some(SavedWorksBlob { rows: vec![0u8; MAX_WORKS_BYTES as usize + 1] });
@@ -2479,9 +2479,16 @@ fn a_checkpoint_member_with_a_works_field_past_the_cap_arrives_without_it() {
         );
         let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
         feed(&mut importer, &file);
-        let receipt = importer.complete(0, &mut import::NoFault).unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
+        crate::works::state::blob::take_largest_copy();
+        let completed = importer.complete(0, &mut import::NoFault);
+        assert!(crate::works::state::blob::take_largest_copy() as u64 <= MAX_WORKS_BYTES, "{what}: no blob past the cap copied");
+        if !kept {
+            assert!(completed.is_err(), "{what}: refused");
+            continue;
+        }
+        let receipt = completed.unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
         let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
-        assert_eq!(got.works, if kept { works } else { None }, "{what}");
+        assert_eq!(got.works, works, "{what}");
     }
 }
 

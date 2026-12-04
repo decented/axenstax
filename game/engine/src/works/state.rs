@@ -225,8 +225,72 @@ pub struct SavedWorks {
 pub struct SavedWorksBlob {
     /// Encoded as one byte string (`plan_keep_save::blob`, the same bytes bincode writes for a `Vec<u8>`), so a
     /// decoder that charges a sequence by its elements (the handover's) charges it as bytes.
-    #[serde(with = "crate::plan_keep_save::blob")]
+    #[serde(with = "blob")]
     pub rows: Vec<u8>,
+}
+
+/// Field 69's byte string: written as `plan_keep_save::blob` writes one (a `u64` length and the bytes).
+pub(crate) mod blob {
+    use serde::de::{Deserializer, SeqAccess, Visitor};
+    use serde::ser::Serializer;
+
+    pub fn serialize<S: Serializer>(bytes: &impl AsRef<[u8]>, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_bytes(bytes.as_ref())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<u8>, D::Error> {
+        d.deserialize_byte_buf(Blob)
+    }
+
+    struct Blob;
+
+    impl<'de> Visitor<'de> for Blob {
+        type Value = Vec<u8>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("the Works blob")
+        }
+
+        fn visit_bytes<E: serde::de::Error>(self, v: &[u8]) -> Result<Vec<u8>, E> {
+            copied(v.len());
+            Ok(v.to_vec())
+        }
+
+        fn visit_byte_buf<E: serde::de::Error>(self, v: Vec<u8>) -> Result<Vec<u8>, E> {
+            copied(v.len());
+            Ok(v)
+        }
+
+        /// A self-describing format (JSON) writes bytes as a list of numbers.
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<u8>, A::Error> {
+            let mut out = Vec::new();
+            while let Some(b) = seq.next_element::<u8>()? {
+                out.push(b);
+            }
+            copied(out.len());
+            Ok(out)
+        }
+    }
+
+    #[cfg(test)]
+    thread_local! {
+        /// Test seam (S9-2 fix round, review M3): the largest Works blob a reader on this thread materialised.
+        static LARGEST: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[cfg(test)]
+    fn copied(n: usize) {
+        LARGEST.with(|l| l.set(l.get().max(n)));
+    }
+
+    #[cfg(not(test))]
+    fn copied(_: usize) {}
+
+    /// The largest Works blob materialised on this thread since the last call (test builds only).
+    #[cfg(test)]
+    pub(crate) fn take_largest_copy() -> usize {
+        LARGEST.with(|l| l.replace(0))
+    }
 }
 
 // ── Sizes ────────────────────────────────────────────────────────────

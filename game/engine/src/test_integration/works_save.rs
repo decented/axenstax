@@ -325,7 +325,22 @@ fn a_pick_or_a_refusable_append_without_room_is_refused_and_growth_is_never_aske
     // Growth on a full table: every Work's worst non-refusable growth still lands.
     for at in 0..t.len() {
         assert!(t.grow(at, |w| {
-            *w = SavedWork { laid: w.laid.clone(), planted: w.planted.clone(), grown: w.grown.clone(), thanks: w.thanks.clone(), ribbons: w.ribbons.clone(), finished_day: None, size: 0, ..state::worst_non_refusable_row() };
+            *w = SavedWork {
+                id: w.id,
+                place: w.place,
+                incarnation: w.incarnation,
+                stone: w.stone,
+                stage: 0,
+                step: 0,
+                laid: w.laid.clone(),
+                planted: w.planted.clone(),
+                grown: w.grown.clone(),
+                thanks: w.thanks.clone(),
+                ribbons: w.ribbons.clone(),
+                finished_day: None,
+                size: 0,
+                ..state::worst_non_refusable_row()
+            };
         }), "row {at}: grows without asking");
         assert!(t.grow(at, |w| w.rewrite_home(&testing::npub(4))), "row {at}: and binds");
     }
@@ -859,4 +874,154 @@ fn no_saved_field_carries_a_number_about_a_person() {
         laid,
     } = &w;
     assert!(laid.iter().all(|(_, n)| *n <= state::LAID_CAP));
+}
+
+// ── S9-2 fix round (reviews/s9-2-diff-codex.md) ─────────────────────
+
+/// The room a table has left.
+fn room(t: &Works) -> u64 {
+    MAX_WORKS_BYTES - t.committed_bytes()
+}
+
+/// Review M1 — the finish releases what a raised Work no longer needs, never the room its home credit's bind
+/// takes (a non-refusable write: the first verified local action on the Work). One Work raised with its home
+/// credit unbound, 50 Works under way, and the room left filled with `Home` planting records and smaller
+/// entries: the bind still lands, and the field still reads.
+#[test]
+fn a_raised_work_keeps_room_to_bind_its_home_credit() {
+    let mut t = Works::default();
+    let raised = t.pick(testing::full(PLACE, STONE_AT)).expect("room for the first Work");
+    assert!(t.get(raised).unwrap().home_as.is_none(), "the home credit is unbound");
+    // The transition under test: the Work is raised, and its bound becomes the finished one.
+    assert!(t.grow(raised, |w| {
+        w.stage = 2;
+        w.step = 0;
+        w.finished_day = Some(9);
+        w.size = 1;
+        w.raisings = vec![(9, 1)];
+    }));
+    for i in 1..=50 {
+        t.pick(testing::chosen(PlaceKey::new(i, 0), (i * 16, Y, 0))).unwrap_or_else(|_| panic!("room for Work {i}"));
+    }
+    assert_eq!(t.len(), 51);
+    // The room left, filled: `Home` planting records on a Work under way, then entries of five bytes.
+    let mut planted = 0;
+    while t.append(1, |w| w.planted.push(((16, Y, 0), WorkKey::Home))).is_ok() {
+        planted += 1;
+    }
+    assert!(planted >= 150, "{planted} planting records");
+    'fill: for at in 1..t.len() {
+        while t.get(at).unwrap().laid.len() < state::MAX_LAID_KEYS {
+            if t.append(at, |w| w.laid.push((WorkKey::Someone, 1))).is_err() {
+                break 'fill;
+            }
+        }
+    }
+    assert!(room(&t) < 75, "{} bytes left: less than an npub's binding", room(&t));
+    assert!(t.grow(raised, |w| w.rewrite_home(&testing::npub(7))), "the raised Work's home credit binds");
+    assert_eq!(t.get(raised).unwrap().home_as, Some(testing::person(7)));
+    assert!(t.encoded_bytes() <= t.committed_bytes() && t.committed_bytes() <= MAX_WORKS_BYTES);
+    wsave::decode(&wsave::encode(&t.to_saved()).unwrap()).expect("and the field reads");
+}
+
+/// Review M2 — the table's writes refuse what the reader would discard (one rule, `state::check_row`, read by
+/// both): the same Work twice in one Place's incarnation, an unknown Work, a key that is not an npub (short,
+/// long, or with a bad checksum: the reservation assumes 63 bytes), a cell outside the world, and a write that
+/// moves a row onto another Work's identity. Nothing refused changes the table, and what it holds always reads.
+#[test]
+fn the_table_refuses_a_write_the_reader_would_discard() {
+    let mut t = Works::default();
+    let first = t.pick(testing::chosen(PLACE, STONE_AT)).unwrap();
+    assert!(t.pick(testing::chosen(PLACE, (40, Y, 40))).is_err(), "the same Work twice in one incarnation");
+    let mut later = testing::chosen(PLACE, (40, Y, 40));
+    later.incarnation = 2;
+    let later = t.pick(later).expect("a later Place at the same key");
+    let mut unknown = testing::chosen(PlaceKey::new(5, 0), (80, Y, 0));
+    unknown.id = 200;
+    assert!(t.pick(unknown).is_err(), "an unknown Work");
+    let mut outside = testing::chosen(PlaceKey::new(6, 0), (96, Y, 0));
+    outside.stone.1 = crate::world::WORLD_HEIGHT;
+    assert!(t.pick(outside).is_err(), "a stone outside the world");
+    let before = t.to_saved();
+    let mut flipped = testing::npub(3).into_bytes();
+    flipped[20] = if flipped[20] == b'q' { b'p' } else { b'q' };
+    for bad in [format!("npub1{}", "q".repeat(10)), format!("npub1{}", "q".repeat(4_000)), String::from_utf8(flipped).unwrap()] {
+        let key = WorkKey::Npub(bad.clone());
+        let k = key.clone();
+        assert!(!t.grow(first, |w| w.sockets.push((0, Setter::Person(k)))), "a setter {}", bad.len());
+        let k = key.clone();
+        assert!(!t.grow(first, |w| w.deeds.push((0, 0, k))), "a deed {}", bad.len());
+        let k = key.clone();
+        assert!(t.append(first, |w| w.ribbons.push(((1, Y, 1), k))).is_err(), "a Ribbon {}", bad.len());
+        let bad = bad.clone();
+        assert!(!t.grow(first, |w| w.rewrite_home(&bad)), "a home credit {}", bad.len());
+    }
+    assert!(!t.grow(later, |w| w.incarnation = 1), "onto the first Work's identity");
+    assert!(!t.grow(first, |w| w.stage_anchor = Some((0, -1, 0))), "an anchor outside the world");
+    assert!(!t.grow(first, |w| w.deeds.push((state::MAX_DEED_KIND + 1, 0, WorkKey::Home))), "an unknown deed");
+    assert_eq!(t.to_saved(), before, "nothing refused changed the table");
+    wsave::decode(&wsave::encode(&t.to_saved()).unwrap()).expect("what the table holds reads back");
+}
+
+/// A raised Work of the smallest kind: no person, no figure.
+fn compact_raised(i: i32) -> SavedWork {
+    let mut w = testing::chosen(PlaceKey::new(i, i >> 10), ((i & 1023) * 16, Y, (i >> 10) * 16));
+    w.stage = 2;
+    w.finished_day = Some(9);
+    w.size = 1;
+    w.raisings = vec![(9, 1)];
+    w
+}
+
+/// Review minor (plan v2's row cap) — a field holds at most 1,024 Works, whatever its size in bytes: 1,024
+/// compact raised Lighthouses read and 1,025 do not, and the table admits the 1,024th pick and refuses the next.
+#[test]
+fn a_field_holds_at_most_1024_works() {
+    let rows = |n: i32| testing::field((0..n).map(compact_raised).collect());
+    assert!(state::validate(&rows(1_024)).is_ok(), "1,024 Works");
+    let over = rows(1_025);
+    assert!(wsave::encode(&over).unwrap().rows.len() as u64 <= MAX_WORKS_BYTES / 2, "small in bytes");
+    let err = state::validate(&over).unwrap_err();
+    assert!(err.contains("1024"), "{err}");
+    let mut t = Works::default();
+    for i in 0..1_024 {
+        t.pick(compact_raised(i)).unwrap_or_else(|_| panic!("pick {i}"));
+    }
+    assert!(t.pick(compact_raised(1_024)).is_err(), "the 1,025th pick");
+    assert!(room(&t) > MAX_WORKS_BYTES / 2, "refused for the count, not the bytes");
+}
+
+/// Review M3 — an over-cap length is measured before the blob is copied, at every intake that reads one: the
+/// native reader (its exact-body check included: the world still opens, without the field), an archive member
+/// (the owner's own and an import) and the handover's exact checkpoint reader (which refuses the member: a
+/// source never sends one, its `neutralise` drops a field it cannot read). An 8 MiB blob: a copy of it shows.
+#[test]
+fn an_over_cap_works_length_is_measured_before_the_blob_is_copied() {
+    use crate::works::state::blob::take_largest_copy;
+    let mut s = save::minimal_world_save_for_tests(1);
+    s.player_y = 0.0;
+    s.works = Some(SavedWorksBlob { rows: vec![7; 8 * 1024 * 1024] });
+    let bytes = encode_world_save(&s).unwrap();
+    take_largest_copy();
+    let (read, damaged) = save::read_world_save_reporting(&bytes).expect("the world opens");
+    assert!(!damaged, "not a damaged save");
+    assert_eq!(read.works, None, "the field is dropped as it is read");
+    assert_eq!(read.player_y, 0.0);
+    assert!(take_largest_copy() as u64 <= MAX_WORKS_BYTES, "the native reader copied no blob past the cap");
+    let packed = crate::world_archive::pack_world(&WorldMeta::new("w"), &s, &World::new(), &[]).unwrap();
+    take_largest_copy();
+    let (_, own, _) = crate::world_archive::unpack_world(&packed, &mut World::new()).unwrap();
+    assert_eq!(own.works, None, "the owner's archive");
+    let (_, imported, _) = crate::world_archive::unpack_world_for_import(&packed, &mut World::new()).unwrap();
+    assert_eq!(imported.works, None, "an import");
+    assert!(take_largest_copy() as u64 <= MAX_WORKS_BYTES, "the archive readers copied no blob past the cap");
+    assert!(crate::handover::checkpoint::decode_world_for_tests(&bytes).is_err(), "the checkpoint reader refuses it");
+    assert!(take_largest_copy() as u64 <= MAX_WORKS_BYTES, "without copying it");
+    // A field within the cap still reads everywhere.
+    s.works = blob_of(vec![testing::chosen(PLACE, STONE_AT)]);
+    let bytes = encode_world_save(&s).unwrap();
+    assert_eq!(save::read_world_save(&bytes).unwrap().works, s.works);
+    wsave::neutralise(&mut s.works);
+    let bytes = encode_world_save(&s).unwrap();
+    assert_eq!(crate::handover::checkpoint::decode_world_for_tests(&bytes).unwrap().works, s.works);
 }

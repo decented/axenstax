@@ -1902,6 +1902,43 @@ mod oc_tests {
         assert_eq!(back.debt().unwrap().entries(), &[(Item::Block(STONE), 2)], "the Ribbon's entry is dropped");
     }
 
+    /// Tier 3 S9-2 fix round (review minor) — what the reader drops stays dropped when the record is written
+    /// again (the bootstrap of a mutable personal record from a received seed writes `encode()`'s bytes,
+    /// `personal_adapter::encode_record`): a Plaque in the off-hand or the bag of a seed, and a Ribbon's owed
+    /// entry in a current record, are not in the bytes written back.
+    #[test]
+    fn oc_a_never_item_dropped_on_read_is_not_written_back() {
+        use crate::works::scrub::{is_never_item_slot, is_never_saved};
+        let mut w = EffectiveWindow {
+            inv: crate::inventory::Inventory::new(),
+            armour: [None; 4],
+            cursor: None,
+            grid: Default::default(),
+            offhand: Some(ItemStack::new_block(STONE, 1)),
+        };
+        w.inv.set_slot(0, Some(ItemStack::new_block(STONE, 3)));
+        w.inv.set_slot(1, Some(ItemStack::new_block(STONE, 2)));
+        let save = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        let plaque = || Slot::Saved(SavedSlot::Block { block_id: crate::block::WORK_PLAQUE, count: 1 });
+        let mut seed: JoinerSeedOffhand = bincode::deserialize(&save.encode_seed().unwrap()).unwrap();
+        seed.offhand = plaque();
+        seed.slots[1] = plaque();
+        let back = JoinerSave::decode(&bincode::serialize(&seed).unwrap()).expect("the seed reads");
+        let raw: JoinerSave = bincode::deserialize(&back.encode().expect("the record writes")).unwrap();
+        assert!(!is_never_item_slot(&raw.offhand), "the off-hand's Plaque is not written back");
+        assert!(!raw.slots.iter().any(is_never_item_slot), "nor the bag's");
+        assert_eq!(raw.window().unwrap().inv.slot(0).map(|s| s.count), Some(3), "the stone stays");
+        let mut record = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        record.owed = vec![
+            OwedEntry::capture(&Item::Block(STONE), 2),
+            OwedEntry { item: SavedSlot::Block { block_id: crate::block::RIBBON, count: 1 }, units: 5 },
+        ];
+        let back = JoinerSave::decode(&bincode::serialize(&record).unwrap()).expect("the record reads");
+        let raw: JoinerSave = bincode::deserialize(&back.encode().unwrap()).unwrap();
+        assert!(!raw.owed.iter().any(|e| is_never_saved(&e.item)), "the Ribbon's entry is not written back");
+        assert_eq!(raw.debt().unwrap().entries(), &[(Item::Block(STONE), 2)]);
+    }
+
     /// A9 — what the reader would refuse is never written; the older save
     /// stays.
     #[test]
