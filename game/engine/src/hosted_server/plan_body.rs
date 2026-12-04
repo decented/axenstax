@@ -235,18 +235,20 @@ impl HostedServer {
         self.transports.get(i).is_none_or(|t| t.queued_bytes().is_none_or(|q| q.saturating_add(len) <= QUEUE_HEADROOM))
     }
 
-    /// Answer read `seq` of slot `i` with `None { why }` now if its queue has room, else hold it (the newest
-    /// refusal per seat waits; an older held one is dropped, its read already superseded).
+    /// Answer read `seq` of slot `i` with `None { why }` now if its queue has room, else hold it. Only the seat's
+    /// current read (its last read number) is held, one per seat: the refusal of a read a newer one superseded is
+    /// dropped and never replaces the current read's (Codex review of B1 to B3, fix 3).
     fn plan_refuse(&mut self, i: usize, seq: u32, why: NoBody) {
         let pkt = protocol::serialize_packet(PacketType::PlanBody, &PlanBodyReply::None { seq, why: why.to_wire() });
-        if self.plan_frame_fits(i, pkt.len()) {
+        let fits = self.plan_frame_fits(i, pkt.len());
+        if fits {
             self.send_to_joined_slot(i, &pkt);
-            if let Some(seat) = self.plan_bodies.seats.get_mut(&i) {
-                seat.held = None;
-            }
-        } else if let Some(seat) = self.plan_bodies.seats.get_mut(&i) {
-            seat.held = Some((seq, why));
         }
+        let Some(seat) = self.plan_bodies.seats.get_mut(&i) else { return };
+        if seat.last_seq != Some(seq) {
+            return;
+        }
+        seat.held = (!fits).then_some((seq, why));
     }
 
     /// Slot `i`'s state for the connection that holds it now (a new connection starts afresh).
@@ -340,7 +342,7 @@ impl HostedServer {
 
         // Held refusals first, each only once its queue has room.
         let held: Vec<(usize, u32, NoBody)> =
-            self.plan_bodies.seats.iter().filter_map(|(&i, s)| s.held.map(|(seq, why)| (i, seq, why))).collect();
+            self.plan_bodies.seats.iter_mut().filter_map(|(&i, s)| s.held.take().map(|(seq, why)| (i, seq, why))).collect();
         for (i, seq, why) in held {
             self.plan_refuse(i, seq, why);
         }
