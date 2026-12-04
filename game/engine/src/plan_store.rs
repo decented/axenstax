@@ -419,6 +419,28 @@ mod tests {
         assert!(in_the_way.is_dir(), "what stood there is as it was");
         assert!(!REMEMBERED.with(|set| set.borrow().contains(&cache_key(marker))), "not remembered as stored");
     }
+    /// Fix round 3 (recheck blocker) — a folder this code created whose parent sync failed stays owed: the next
+    /// call syncs that parent again (failing while the sync fails) instead of trusting that the folder exists; once
+    /// it succeeds nothing more is owed.
+    #[cfg(unix)]
+    #[test]
+    fn a_created_folders_failed_parent_sync_is_owed_until_it_succeeds() {
+        let base = std::env::temp_dir().join(format!("plan-store-owed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mid = base.join("a");
+        let dir = mid.join("b");
+        let fault = crate::fsync::tests::fail_directory_on_match(&mid, 1);
+        assert!(ensure_checked_dir(&dir).is_err(), "b's parent sync failed");
+        assert!(dir.is_dir());
+        assert!(ensure_checked_dir(&dir).is_err(), "still owed: tried again, never skipped");
+        drop(fault);
+        assert!(ensure_checked_dir(&dir).is_ok());
+        let _fault = crate::fsync::tests::fail_directory_on_match(&mid, 1);
+        assert!(ensure_checked_dir(&dir).is_ok(), "nothing owed once it succeeded");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     // Unix (Android included) only: Windows has no directory sync to fail.
     #[cfg(unix)]
     #[test]

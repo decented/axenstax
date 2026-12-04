@@ -633,3 +633,40 @@ fn sent_pins_are_bounded_by_keeping_the_oldest_for_good() {
     }
     assert!(crate::plan_store::is_held(crate::plan::marker(&bodies[0])), "the oldest is kept for good");
 }
+
+/// Fix round 3 (recheck blocker) — the store folder's own entry in its parent is part of what must be durable
+/// before a take goes: a first creation whose parent sync failed is tried again, and every take syncs the parent
+/// (a store made by an earlier run whose parent sync failed is never trusted either).
+#[cfg(unix)]
+#[test]
+fn a_failed_first_store_parent_sync_is_retried_before_a_take_goes() {
+    let _g = crate::save::WorldsRootGuard::new("take-parent-sync");
+    let body = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&design(3)));
+    let root = crate::plan_store::root_for_test();
+    let _ = std::fs::remove_dir_all(&root);
+    let parent = root.parent().unwrap().to_path_buf();
+    let fault = crate::fsync::tests::fail_directory_on_match(&parent, 1);
+    assert!(crate::plan_store::pin_sent(&body).is_err(), "the first creation's parent sync failed");
+    assert!(root.is_dir(), "the folder itself was made");
+    assert!(crate::plan_store::pin_sent(&body).is_err(), "the parent sync is tried again, never skipped");
+    drop(fault);
+    assert!(crate::plan_store::pin_sent(&body).is_ok(), "and once it succeeds the take may go");
+    // A store already there (an earlier run's, its parent sync unknown): the parent is synced at every take.
+    let _fault = crate::fsync::tests::fail_directory_on_match(&parent, 1);
+    assert!(crate::plan_store::pin_sent(&body).is_err(), "the parent is synced at every take");
+}
+
+/// Fix round 3 (recheck minor) — a pin renamed into place whose folder sync then failed is taken away again: its
+/// take never goes, so nothing may keep the body for it.
+#[cfg(unix)]
+#[test]
+fn a_pin_whose_folder_sync_failed_is_removed() {
+    let _g = crate::save::WorldsRootGuard::new("take-pin-sync-fails");
+    let body = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&design(5)));
+    let marker = crate::plan::marker(&body);
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote));
+    // Already: the body's folder sync is the first, the pin's the second.
+    let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 2);
+    assert!(crate::plan_store::pin_sent(&body).is_err());
+    assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "the pin went with the failed take");
+}
