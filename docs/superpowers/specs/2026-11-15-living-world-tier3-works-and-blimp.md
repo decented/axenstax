@@ -250,14 +250,29 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
   with no step finished removes the row (`set_block`'s hook, so every path that clears the stone takes it); after
   that a local seat's break is refused with the line above and a joiner's edit is refused `Protected`. A path that
   is never refused (`/we`) still clears the stone and the Work goes with it; a stone gone by a path that does not
-  go through `set_block` (a received or restored chunk) is swept by the works phase. The Site Board row is drawn
+  go through `set_block` (a received or restored chunk) is swept by the works phase, which drops a row only on
+  evidence: the stone's own section resident (live, or in the evicted store, which reads through) and holding no
+  stone; a wholly absent column, or one where only another section is resident, keeps the row (fix round). The Site Board row is drawn
   from field 69 (`site_board_client::work_rows`): a disabled checkbox under the board's jobs, ticked once the Work
   is raised, never a task, so no op reaches it; a joined client keeps no Works and draws none until S9-9. The
   works phase (`SimSystem::Works`, index 30, lent owner Server) runs every 20 ticks wherever a world has a pace and
   is not Creative: on the authority after the Places phase and before the mobs, standalone after the
   falling-blocks and machines block and before bloom; so on every path falling blocks, machines, player physics and
-  the Places phase run before it and the mobs after it. In S9-3 it only sweeps rows whose stone is gone. In a
-  `--no-lend` process Works are asleep: no phase, no pick, and the window says only "Great Works can't be raised
+  the Places phase run before it and the mobs after it. A lending server takes the host clock's machine-beat phase
+  when it adopts that clock (`sim_clock::beat_counter_for`, as every clock restore does), so a first lend at a clock
+  off the 4-tick beat still runs falling blocks and machines on every works beat (fix round). **The death sweep
+  (fix round, OWNER NOTE candidate):** dedicated and standalone sweep deaths after Works and the mobs in the same
+  tick; a lending host sweeps at its client's death boundary, which comes before its lend window, so on a works beat
+  that tick's sweep runs before Works. In the cycle of ticks both paths still alternate Works, mobs, sweep, Works:
+  a death landed by the previous window's mobs is swept before the next Works on both. The exact difference is a
+  death landed in the lending host's own client body earlier in the same tick (its seats' physics: a fall, a
+  drowning), which a lending host sweeps before that tick's Works and standalone after it. It is harmless: the dead
+  flag (`combat.dead`) is set where the damage lands, not by the sweep, so a phase that counts bodies by
+  `is_present_and_alive` (as every later step must) sees the same bodies on both paths; the sweep's other work
+  (despawning dead mobs, drops, graves, raid counts) is nothing a Work reads. Moving the lent sweep after the window
+  would undo D4 slice 4's before-projectile boundary. In S9-3 it only sweeps rows whose stone is gone. In a
+  `--no-lend` process Works are asleep (`works::save::role`): no phase, no pick, no row in play even in a
+  standalone session whose Plan keep keeps (fix round), and the window says only "Great Works can't be raised
   while this world is hosted this way."; field 69 saves back what it loaded.
 
 ### 3.4 The four kinds of step (W9)
