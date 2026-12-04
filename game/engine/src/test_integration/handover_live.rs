@@ -834,6 +834,15 @@ mod session {
         p: &mut Pair,
         seat0: &crate::player_slot::PlayerSlot,
     ) -> (Result<(), crate::handover::live::eligibility::Refusal>, Vec<u8>) {
+        try_offer_at(p, seat0, None)
+    }
+    /// `at`: a fixed clock for the offer and the pack's settle, and the pack
+    /// worker is joined before the settle (no wall-clock wait or bound).
+    fn try_offer_at(
+        p: &mut Pair,
+        seat0: &crate::player_slot::PlayerSlot,
+        at: Option<u64>,
+    ) -> (Result<(), crate::handover::live::eligibility::Refusal>, Vec<u8>) {
         let transfer = p.src.transfer();
         let source_key = keys(SOURCE_PERSONA).public_key().to_bytes();
         let context = RecordContext { participant: source_key, lineage: root_lineage(&p.root), generation: 1, transfer };
@@ -858,7 +867,13 @@ mod session {
             source_progress: &progress,
         };
         // M-B: the pack runs on a worker; wait for it as later pumps would.
-        let r = p.src.offer(&mut p.hs, p.live, cap, now()).and_then(|()| p.src.settle_pack(&mut p.hs, p.live, now()));
+        let r = match at {
+            None => p.src.offer(&mut p.hs, p.live, cap, now()).and_then(|()| p.src.settle_pack(&mut p.hs, p.live, now())),
+            Some(t) => p.src.offer(&mut p.hs, p.live, cap, t).and_then(|()| {
+                p.src.join_pack_worker();
+                p.src.settle_pack(&mut p.hs, p.live, t)
+            }),
+        };
         (r, sidecar)
     }
 
@@ -1202,7 +1217,15 @@ mod session {
     fn handover_source_refuses_a_ready_signed_over_the_wrong_challenge() {
         let mut p = pair("forged");
         consent(&mut p);
-        offer(&mut p, &seat0());
+        // One fixed clock from here on, and every worker (the pack, the
+        // import) is joined rather than waited for by the wall clock: however
+        // long the pack and import take on a loaded machine, no stall
+        // deadline can pass and no bound can run out, so only the Ready's
+        // own check can end this handover.
+        let t = now();
+        let (r, _) = try_offer_at(&mut p, &seat0(), Some(t));
+        r.unwrap();
+        assert_ne!(p.src.stage(), SourceStage::Packing, "the joined pack was used");
         // A man in the middle swaps the recipient's Ready for one signed by
         // the same runtime over a different challenge.
         let core = p.src.core().unwrap().clone();
@@ -1212,16 +1235,16 @@ mod session {
         pkt.extend_from_slice(&frame);
         *p.forged_ready.lock().unwrap() = Some(pkt);
         let mut refusal = None;
-        // CP21: a wall-clock bound, not a pump count (on a slow disk the
-        // source's pack outlasted 10,000 spins and the loop ended first).
-        // 300 s, not 60: alone the pack takes about a minute on this machine
-        // and longer under a full parallel test load; the loop ends at the
-        // refusal, so a passing run never waits for the bound.
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(300);
-        while std::time::Instant::now() < deadline {
-            let _ = p.dst.as_mut().unwrap().pump(now());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            if let Err(r) = p.src.pump(&mut p.hs, p.live, now()) {
+        // Rounds, not time: stream to the import, join it, then the Ready
+        // goes out and the source reads it.
+        for _ in 0..10_000 {
+            p.host.lend_tick(&mut p.hs);
+            p.dst.as_mut().unwrap().pump(t).expect("the recipient gave up");
+            if p.dst.as_ref().unwrap().stage() == RecipientStage::Importing {
+                p.dst.as_mut().unwrap().join_import_worker();
+                p.dst.as_mut().unwrap().pump(t).expect("the import failed");
+            }
+            if let Err(r) = p.src.pump(&mut p.hs, p.live, t) {
                 refusal = Some(r);
                 break;
             }
