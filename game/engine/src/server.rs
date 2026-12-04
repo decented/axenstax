@@ -2073,6 +2073,9 @@ impl GameServer {
         self.world_time = seed.world_time;
         self.world_time_step = seed.world_time_step;
         self.tick_counter = seed.tick_counter;
+        // The machine beat keeps the clock's phase (`beat_counter_for`, as every clock restore): a lend begun off the
+        // beat would otherwise never land a works beat (every 20) on a falling-blocks and machine beat (S9-3 fix round).
+        self.falling_tick_counter = crate::sim_clock::beat_counter_for(seed.tick_counter);
         self.weather = seed.weather;
         self.weather_lock_applied = seed.weather_lock_applied.clone();
         self.night_calendar = seed.night_calendar;
