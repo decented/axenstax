@@ -132,6 +132,13 @@ impl Joiner {
         j
     }
 
+    /// The death screen's Respawn button on a joined seat, as `game_loop` wires it: the request,
+    /// and the fire wait it arms (`OwnPrediction::respawn_sent`).
+    fn respawn(&mut self) {
+        self.rc.send_respawn();
+        self.pred.respawn_sent();
+    }
+
     fn server_rope(&self, hs: &HostedServer) -> Option<crate::grapple::Rope> {
         hs.server.players[self.slot].player.rope
     }
@@ -328,7 +335,7 @@ fn a_g_pressed_at_once_after_a_hearth_respawn_hooks() {
     }
     // The respawn request; the updates now lag one tick behind the life events.
     j.lag = 1;
-    j.rc.send_respawn();
+    j.respawn();
     j.server_tick(&mut hs);
     let sp = &hs.server.players[j.slot];
     assert!(!sp.combat.dead, "respawned");
@@ -349,6 +356,40 @@ fn a_g_pressed_at_once_after_a_hearth_respawn_hooks() {
     assert_eq!(j.pred.epoch(), sp.body_epoch, "heard now");
     assert!(j.fires_sent.iter().all(|&(_, e)| e == sp.body_epoch), "the shot went out for the new body: {:?}", j.fires_sent);
     assert_eq!(j.fires_sent.len(), 1, "once");
+    assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "and hooked on the server");
+}
+
+/// Review M2 (steps 3-4) — the player stays on the death screen long past the death's own fire
+/// wait, presses Respawn, and presses G at once, before the server's `Respawned` reply. The press
+/// waits for the respawned body's epoch (armed when the request goes out), so the shot goes out
+/// for the new body and hooks on the server. Without it the shot goes out for the death's epoch
+/// and the server, which has respawned the body first, drops it.
+#[test]
+fn a_g_pressed_before_the_respawned_reply_waits_for_the_new_body() {
+    let mut hs = start("respawn-g");
+    hs.server.set_play_mode(PlayMode::Survival);
+    let mut j = Joiner::join(&mut hs, ARENA, 0);
+    let spawn = hs.server.players[j.slot].player.pos;
+    hs.server.players[j.slot].spawn_pos = spawn;
+    let epoch = hs.server.players[j.slot].body_epoch;
+    hs.server.players[j.slot].combat.die(crate::survival::DamageCause::Generic);
+    // A long death screen: every step ticks the death's fire wait out.
+    for _ in 0..(crate::prediction::FIRE_HOLD_STEPS as u64 + 5).max(crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN as u64 + 2) {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    assert_eq!(j.pred.epoch(), epoch + 1, "the death's epoch is heard");
+    assert!(!j.pred.hold_fire(), "the death's wait is over");
+    j.respawn();
+    j.press();
+    // The press is taken by this step, before the server's reply has been heard.
+    for _ in 0..6 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    let sp = &hs.server.players[j.slot];
+    assert!(!sp.combat.dead, "respawned");
+    assert_eq!(sp.body_epoch, epoch + 2, "death and respawn each fenced");
+    assert_eq!(j.fires_sent.len(), 1, "once: {:?}", j.fires_sent);
+    assert!(j.fires_sent.iter().all(|&(_, e)| e == sp.body_epoch), "the shot went out for the new body: {:?}", j.fires_sent);
     assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "and hooked on the server");
 }
 

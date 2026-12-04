@@ -9322,6 +9322,9 @@ impl super::GameState {
                     && let Some(rc) = self.remote_client.as_mut()
                 {
                     rc.send_respawn();
+                    // Tier 3 S8g-2 (s3-4 review M2) — a G pressed before the server's
+                    // `Respawned` reply waits for the respawned body's epoch.
+                    self.own_prediction.respawn_sent();
                 }
             }
         }

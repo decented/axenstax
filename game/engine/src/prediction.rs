@@ -274,6 +274,11 @@ impl OwnPrediction {
         self.fire_hold = Some((heard, FIRE_HOLD_STEPS));
     }
 
+    /// Tier 3 S8g-2 (s3-4 review M2) — this client has just asked the server to respawn its
+    /// body (`RemoteClient::send_respawn`): the respawn moves the body epoch on, so a fire press
+    /// made before that epoch is heard waits for it, however long the death screen stood.
+    pub fn respawn_sent(&mut self) {}
+
     /// Must a fire press wait this step? While the epoch heard is still the one before the
     /// transition, and the wait has not run out.
     pub fn hold_fire(&self) -> bool {
