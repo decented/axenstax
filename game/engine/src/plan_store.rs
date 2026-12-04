@@ -81,10 +81,10 @@ pub(crate) enum Stored {
     Wrote,
 }
 
-/// Tier 3 S6b-1 (B6, plan §5.3) — make sure `body` is on disk now, just before a joined seat's take is sent: a
-/// remembered key whose file has gone is forgotten and written again (a warm cache never stands in for the
-/// file), otherwise [`remember_checked`]. `Wrote` when this call wrote the file, so a take refused later may
-/// remove what only it wrote ([`forget_written`]).
+/// Tier 3 S6b-1 (B6, plan §5.3) — make sure `body` is on disk now, just before a joined seat's take is sent. A
+/// file already there is read back and checked (it decodes, unmarked, to this marker; fix round of the B4-B9
+/// review): only then is it `Already`. A missing or damaged one is written again (a warm cache never stands in
+/// for the file), and `Wrote` says this call wrote it.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
     if body.marker.is_some() {
@@ -92,7 +92,7 @@ pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
     }
     let marker = crate::plan::marker(body);
     let key = cache_key(marker);
-    if root().join(hex::encode(marker)).is_file() {
+    if load(marker).and_then(|bytes| decode(&bytes, marker)).is_some() {
         REMEMBERED.with(|set| { set.borrow_mut().insert(key); });
         return Ok(Stored::Already);
     }
@@ -101,11 +101,46 @@ pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
     Ok(Stored::Wrote)
 }
 
-/// Tier 3 S6b-1 (B6, Round 2 fix 3) — remove the body file a refused or abandoned take wrote ([`Stored::Wrote`]):
-/// nothing else holds it (it was not on this computer before the take, and no folio entry is written before an
-/// acceptance). `true` when the file is gone.
+/// The store's lock (fix round, B4-B9 review): held across "make sure of the file and mark it held" and across
+/// "remove a file nobody marked held", so the two never interleave between copies of the game.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn forget_written(marker: [u8; 32]) -> bool {
+fn store_lock() -> Result<std::fs::File, String> {
+    let dir = root();
+    ensure_checked_dir(&dir)?;
+    crate::file_lock::lock_exclusive(&dir.join(".lock"), 0o600, true).map_err(|e| format!("Plan-store lock: {e}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn held_path(marker: [u8; 32]) -> std::path::PathBuf {
+    root().join(format!("{}.held", hex::encode(marker)))
+}
+
+/// Tier 3 S6b-1 fix round (B4-B9 review) — an accepted joined copy holds `body`: under the store's lock its file is
+/// made sure of (written again if it went) and marked held (an empty `<marker>.held` beside it), so no refused
+/// take of the same body, in this or another copy of the game, removes it. A held mark is never taken away.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn keep_held(body: &PlanData) -> Result<(), String> {
+    let _lock = store_lock()?;
+    ensure_stored(body)?;
+    let held = held_path(crate::plan::marker(body));
+    if !held.is_file() {
+        crate::save::write_atomic_unique_tmp(&held, &[])?;
+        #[cfg(not(windows))]
+        sync_checked_dir(&root())?;
+    }
+    Ok(())
+}
+
+/// Tier 3 S6b-1 fix round (B4-B9 review) — a take that wrote `marker`'s body file ended without an acceptance
+/// (refused, abandoned, or its connection gone): under the store's lock the file is removed unless an accepted
+/// copy anywhere marked it held. `true` when nothing of it is left to count (removed, already gone, or held and
+/// so kept); `false` when it could not be removed (it stays counted, and is tried again).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sweep_unheld(marker: [u8; 32]) -> bool {
+    let Ok(_lock) = store_lock() else { return false };
+    if held_path(marker).is_file() {
+        return true;
+    }
     REMEMBERED.with(|set| { set.borrow_mut().remove(&cache_key(marker)); });
     match std::fs::remove_file(root().join(hex::encode(marker))) {
         Ok(()) => true,
@@ -113,12 +148,10 @@ pub(crate) fn forget_written(marker: [u8; 32]) -> bool {
     }
 }
 
-/// Tier 3 S6b-1 fix round (B4-B9 review) — an accepted joined copy holds `body`: its file is made sure of and
-/// marked held, so no refused take of the same body (in this or another copy of the game) removes it.
+/// Is the body file for `marker` on disk now (a file of that name, checked or not)?
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn keep_held(body: &PlanData) -> Result<(), String> {
-    let _ = body;
-    Ok(())
+pub(crate) fn file_present(marker: [u8; 32]) -> bool {
+    root().join(hex::encode(marker)).is_file()
 }
 
 /// Is the body file for `marker` on disk (tests)?

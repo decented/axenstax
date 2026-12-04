@@ -193,10 +193,16 @@ impl PlanTakes {
         if self.unconfirmed_for(persona) >= MAX_UNCONFIRMED_BODIES {
             return stop(read, crate::plan_body_wire::TRY_AGAIN);
         }
+        let there = crate::plan_store::file_present(v.quote.marker);
         let wrote = match crate::plan_store::ensure_stored(&v.body) {
             Ok(stored) => stored == crate::plan_store::Stored::Wrote,
             Err(e) => {
                 log::warn!("plan copy: the body could not be stored: {e}");
+                // Fix round (B4-B9 review): a file renamed into place whose folder sync then failed is on disk but
+                // unconfirmed: it counts until a sweep removes it (at the next end of a take or connection).
+                if !there && crate::plan_store::file_present(v.quote.marker) {
+                    self.unconfirmed.push((persona, v.quote.marker));
+                }
                 return stop(read, CopyRefusal::NotSaved.words());
             }
         };
@@ -266,13 +272,24 @@ impl PlanTakes {
         }
     }
 
-    /// A take ended without an acceptance: a body file only it wrote goes; one that will not go stays counted.
+    /// A take ended without an acceptance: a body file it wrote is swept (removed unless an accepted copy in any
+    /// copy of the game marked it held, `plan_store::sweep_unheld`); one that will not go stays counted. Every
+    /// other counted file of this computer's takes that failed its sync is swept too.
     fn release(&mut self, r: &Record) {
-        if !r.wrote {
-            return;
+        if r.wrote {
+            self.sweep(r.persona, r.marker);
         }
-        if crate::plan_store::forget_written(r.marker)
-            && let Some(at) = self.unconfirmed.iter().position(|e| *e == (r.persona, r.marker))
+        let waiting: Vec<[u8; 32]> = self.records.iter().chain(self.staged.as_ref()).map(|r| r.marker).collect();
+        let stale: Vec<(Option<[u8; 32]>, [u8; 32])> =
+            self.unconfirmed.iter().copied().filter(|(_, m)| !waiting.contains(m) && *m != r.marker).collect();
+        for (persona, marker) in stale {
+            self.sweep(persona, marker);
+        }
+    }
+
+    fn sweep(&mut self, persona: Option<[u8; 32]>, marker: [u8; 32]) {
+        if crate::plan_store::sweep_unheld(marker)
+            && let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker))
         {
             self.unconfirmed.remove(at);
         }
@@ -303,9 +320,10 @@ impl PlanTakes {
         }
         r.grant_at = Some(out.window_event.wrapping_add(1));
         let (persona, marker) = (r.persona, r.marker);
-        // A late acceptance's body file may have gone meanwhile: the copy's Plan is found on a rejoin by it.
-        if let Err(e) = crate::plan_store::ensure_stored(&r.body) {
-            log::warn!("plan copy: the accepted body could not be stored: {e}");
+        // Held: its file is made sure of (a late acceptance's may have gone) and marked held, so no refused take
+        // in any copy of the game removes it; the copy's Plan is found on a rejoin by it.
+        if let Err(e) = crate::plan_store::keep_held(&r.body) {
+            log::warn!("plan copy: the accepted body could not be kept: {e}");
         }
         // Confirmed: the grant will hold it.
         if let Some(at) = self.unconfirmed.iter().position(|e| *e == (persona, marker)) {
