@@ -186,6 +186,30 @@ fn trusted_seat_ropes_relayed_lending_and_owning() {
     }
 }
 
+/// A seat that dies after its rope was sampled (a hit the server lands between two samples)
+/// leaves the list at once: the builder skips the dead whatever their last sample held. And a
+/// sample whose anchor is past the gate from the sampled position is never stored at all (on
+/// the wire the builder's own gate would also drop it; this pins `sync_local_ropes`' half).
+#[test]
+fn a_seat_dead_since_its_sample_leaves_the_list() {
+    for kind in [Kind::Lending, Kind::Owning] {
+        let mut rig = Rig::new(kind, &format!("dead-since-{kind:?}"));
+        let s0 = Vec3::new(10.5, 90.0, 10.5);
+        rig.hs.sync_local_slots(&[seat(s0)]);
+        rig.hs.server.players[0].player.pos = s0;
+        let (_client, _) = rig.join("Watcher");
+        rig.hs.sync_local_slots(&[seat(s0)]);
+        rig.hs.server.players[0].player.pos = s0;
+        let far = Rope { cell: IVec3::new(10, 120, 10), ..above(s0) };
+        rig.hs.sync_local_ropes(&[(s0, true, Some(far))]);
+        assert!(rig.hs.server.players[0].trusted_rope.is_none(), "{kind:?}: a sample past the gate is not stored");
+        rig.hs.sync_local_ropes(&[(s0, true, Some(above(s0)))]);
+        assert_eq!(rig.hs.peer_rope_list().len(), 1, "{kind:?}: control, the live seat's rope");
+        rig.hs.server.players[0].combat.dead = true;
+        assert!(rig.hs.peer_rope_list().is_empty(), "{kind:?}: dead since the sample, no entry");
+    }
+}
+
 /// A second seat that leaves takes its rope out of the list, and back without a rope it has
 /// none: never the rope it had before it left.
 #[test]
