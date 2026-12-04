@@ -82,15 +82,49 @@ const RAMP_REACH: f32 = 1.1;
 /// mostly drags you sideways and does nothing to the fall (Codex S8g-1 recheck 4).
 pub(crate) const ROPE_SUPPORT_MAX_ANGLE: f32 = 60.0;
 
+/// The margin (blocks) by which a supporting rope's anchor must lie outside the player's hitbox
+/// (Codex S8g-1 recheck 5: an anchor inside the body is no support).
+const ROPE_ANCHOR_CLEARANCE: f32 = 0.1;
+
 /// Does a rope to `anchor` hang steeply enough over a body centred at `centre` to hold it: the
 /// anchor above the centre, and the line between them within [`ROPE_SUPPORT_MAX_ANGLE`] of the
-/// vertical? (The caller adds the rest: the rope is taut and pulls the body up that step.)
-pub(crate) fn rope_supports(centre: Vec3, anchor: Vec3) -> bool {
+/// vertical? The geometry only; [`rope_supports`] adds the rest.
+pub(crate) fn rope_hangs_steep(centre: Vec3, anchor: Vec3) -> bool {
     let d = anchor - centre;
     let len = d.length();
     let above = d.y > 0.0;
     let steep = len > 1e-6 && d.y.abs() >= len * ROPE_SUPPORT_MAX_ANGLE.to_radians().cos();
     above && steep
+}
+
+/// Tier 3 S8g step 8 — does `rope` support a body standing at `foot` this step (the caller has
+/// already found it taut and pulling the body up)? It hangs steeply ([`rope_hangs_steep`]), its
+/// anchor lies outside the hitbox by [`ROPE_ANCHOR_CLEARANCE`], and the segment from the hand
+/// (the rope's attachment, not the eye: the firing ray can clear a block the rope passes
+/// through) to the anchor crosses no solid block, by the firing ray's own voxel walk, ignoring
+/// the anchor's block and the cell the body stands in (Codex S8g-1 recheck 5). The walk runs
+/// last, only when the rest holds: at most the rope's length in cells.
+pub(crate) fn rope_supports(foot: Vec3, rope: &crate::grapple::Rope, world: &World, registry: &BlockRegistry) -> bool {
+    let anchor = rope.anchor();
+    if !rope_hangs_steep(foot + Vec3::Y * (PLAYER_HEIGHT / 2.0), anchor) {
+        return false;
+    }
+    let half = PLAYER_WIDTH / 2.0 + ROPE_ANCHOR_CLEARANCE;
+    let inside = (anchor.x - foot.x).abs() < half
+        && (anchor.z - foot.z).abs() < half
+        && anchor.y > foot.y - ROPE_ANCHOR_CLEARANCE
+        && anchor.y < foot.y + PLAYER_HEIGHT + ROPE_ANCHOR_CLEARANCE;
+    if inside {
+        return false;
+    }
+    let hand = foot + crate::grapple::HAND;
+    let to = anchor - hand;
+    let len = to.length();
+    let (anchor_cell, body_cell) = (rope.cell.to_array(), foot.floor().as_ivec3().to_array());
+    let blocked = crate::raycast::cast_ray_with(hand, to, len, world, registry, |c, b, r| {
+        c != anchor_cell && c != body_cell && (!crate::grapple::column_loaded(world, c[0], c[2]) || r.is_solid(b))
+    });
+    blocked.is_none_or(|hit| hit.distance >= len)
 }
 
 
@@ -303,8 +337,7 @@ impl Player {
             let c = crate::grapple::constrain_step(self.pos, self.velocity, rope, self.on_ground);
             self.velocity = c.velocity;
             rope.taut = c.taut;
-            let centre = self.pos + Vec3::Y * (PLAYER_HEIGHT / 2.0);
-            supported = c.taut && c.held_up && rope_supports(centre, rope.anchor());
+            supported = c.taut && c.held_up && rope_supports(self.pos, rope, world, registry);
             if input.sneak && self.on_ground && !self.flying && !self.in_water {
                 self.ledge_guard(world, registry);
             }

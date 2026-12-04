@@ -1670,7 +1670,7 @@ fn a_slack_rope_gives_nothing() {
 /// Recheck 4, the rule's geometry: above the centre and within 60 degrees of the vertical line.
 #[test]
 fn rope_supports_is_above_and_within_sixty_degrees() {
-    use crate::physics::rope_supports;
+    use crate::physics::rope_hangs_steep as rope_supports;
     let at = |deg: f32, up: f32| {
         let t = deg.to_radians();
         rope_supports(Vec3::ZERO, Vec3::new(t.sin(), up * t.cos(), 0.0) * 6.0)
