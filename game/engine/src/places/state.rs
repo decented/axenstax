@@ -39,8 +39,9 @@ pub const FULL: u32 = 1_000_000_000;
 /// Below this a Plentiful rung is no longer Plentiful, and from this a rung is Turning.
 pub const HALF_FULL: u32 = 500_000_000;
 
-/// A Place's key: the chunk column of its Hearth. Ordered by `cx`, then `cz`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+/// A Place's key: the chunk column of its Hearth. Ordered by `cx`, then `cz`. Saved by a Work row (field 69)
+/// as its two `i32`s.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct PlaceKey {
     pub cx: i32,
     pub cz: i32,

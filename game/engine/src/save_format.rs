@@ -31,7 +31,7 @@ use crate::save::WorldSave;
 /// `world_save_field_count_tripwire` test against serde's own field list, so
 /// appending a `WorldSave` field fails the test until this is bumped — which bumps
 /// [`SAVE_FORMAT_VERSION`] with it.
-pub const WORLD_SAVE_FIELD_COUNT: u32 = 68;
+pub const WORLD_SAVE_FIELD_COUNT: u32 = 69;
 
 /// Bump by hand for a wire change that is NOT an appended `WorldSave` field: a
 /// field or enum variant added inside a nested saved type, a retype. Such a change
@@ -115,7 +115,11 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 68;
 /// (its burn time rides the power device's existing `fuel`, field 41, and its timer and stamp the machine
 /// record in field 64, kind 3, which the saved table admitted from S1), and `PowerDeviceKind` only gained
 /// an appended variant (`GasWorks`, tag 18), so the footer is 84 = 68 fields + revision 16.
-pub const SAVE_LAYOUT_REVISION: u32 = 16;
+///
+/// 17 (Tier 3 S9, block ids 389 to 392: the Foundation Stone, the Keystone, the Work Plaque and the Ribbon):
+/// the same reason as 4. With the appended `works` field (69, the Great Works), one field and one revision for
+/// the slice, the footer is 86 = 69 fields + revision 17 (footer 85 was written by none).
+pub const SAVE_LAYOUT_REVISION: u32 = 17;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
 /// Monotonic: both terms only ever increase.
@@ -168,13 +172,15 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 79     | 65     | 14       | Tier 3 S11 H1a only, the mark key on a Plan and a plaque | `plan_keep` |
 /// | 81     | 67     | 14       | Tier 3 S11, the mark key on a Plan and a plaque, the two Plan tables | `plan_marks` |
 /// | 83     | 68     | 15       | Tier 3 S12a, the Gate Arch and Signal Lamp (blocks 386, 387), the lines | `gates` |
-/// | 84     | 68     | 16       | Tier 3 S8a, the Gas Works (block 388) (this build) | `gates`          |
+/// | 84     | 68     | 16       | Tier 3 S8a, the Gas Works (block 388)              | `gates`          |
+/// | 86     | 69     | 17       | Tier 3 S9, the Great Works (blocks 389 to 392) (this build) | `works` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
 /// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,
 /// as every footer a commit wrote is (S11b, S11-10, ruling R8). Footer 80 was written by none: S11's two
 /// tables, fields 66 and 67, joined the same unreleased revision. Footer 82 was written by none: S12a's
-/// field 68 and revision 15 moved together.)
+/// field 68 and revision 15 moved together. Footer 85 was written by none: S9's field 69 and revision 17 moved
+/// together.)
 ///
 /// Footers 52 and below are not strictly checked. Sorted by footer, ascending.
 /// The newest entry is written as literals on purpose: bumping
@@ -210,6 +216,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (81, &[67]),
     (83, &[68]),
     (84, &[68]),
+    (86, &[69]),
 ];
 
 /// The field counts a footer `version` was written with (empty for a footer the
@@ -498,19 +505,20 @@ mod tests {
     /// loading them as AIR and saving the holes back.
     #[test]
     fn a_world_written_now_carries_the_building_variants_version() {
+        // 86 as of Tier 3 S9-2 (field 69, `works`, and layout revision 17: the Great Works blocks 389 to 392), over
         // 84 as of Tier 3 S8a (layout revision 16: the Gas Works, block 388, and device tag 18), over
         // 83 as of Tier 3 S12a (field 68, `gates`, and layout revision 15: the Gate Arch and the Signal Lamp,
         // blocks 386 and 387), over 81 as of Tier 3 S11 (fields 66 and 67, `plan_makers` and `plan_marks`, and layout revision 14: the mark key on a Plan and a plaque row), over 78 = main 0.2.42 merged into Tier 3 (layout revision 13: Cobbled Deepslate, block 385, beside Tier 3's blocks 381..=384), over 77 = Tier 3 S6a's `plan_keep` field (65), 76 = Tier 3 S5's Bloomery (block 384, layout revision 12), 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64) and main 0.2.42's Cobbled Deepslate (63 fields + layout revision 10), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378).
-        assert_eq!(SAVE_FORMAT_VERSION, 84, "68 fields + layout revision 16");
+        assert_eq!(SAVE_FORMAT_VERSION, 86, "69 fields + layout revision 17");
         // The world holds no new block, and still carries the new version.
         let bytes = encode_world_save(&minimal_world_save_for_tests(5)).unwrap();
-        assert_eq!(split_save_footer(&bytes).1, Some(84));
+        assert_eq!(split_save_footer(&bytes).1, Some(86));
         assert!(check_version(split_save_footer(&bytes).1).is_ok(), "this build opens its own save");
-        // A build that stopped at 83 refuses this footer (84 > 83) the same
-        // way this build refuses 85: `check_version` is the one rule.
+        // A build that stopped at 84 refuses this footer (86 > 84) the same
+        // way this build refuses 87: `check_version` is the one rule.
         assert_eq!(
-            check_version(Some(84 + 1)),
-            Err(WorldSaveError::NewerVersion { found: 85, supported: 84 }),
+            check_version(Some(86 + 1)),
+            Err(WorldSaveError::NewerVersion { found: 87, supported: 86 }),
             "a footer one version past this build is refused"
         );
         let mut next = bincode::serialize(&minimal_world_save_for_tests(5)).unwrap();

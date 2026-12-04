@@ -1,0 +1,218 @@
+//! Tier 3 S9-2 — the Works in play (`World::works`) and the reservation that keeps field 69 under its cap
+//! (plan §S9-2, B9).
+//!
+//! Each row holds a [`super::state::bound`]: its encoded size and everything it can still grow by without
+//! asking. The table keeps `committed = 8 + Σ bound` and the invariant `committed <= MAX_WORKS_BYTES`, so the
+//! encoded field (`8 + Σ encoded <= committed`) never passes the cap and the next load never drops it.
+//! - A pick ([`Works::pick`]) asks for its whole reservation ([`super::state::ROW_RESERVE`]).
+//! - A refusable append ([`Works::append`]: a `laid` key, a `planted` or `grown` entry, a thanks, a Ribbon)
+//!   asks for its entry in its worst form, and is refused when it does not fit.
+//! - Non-refusable growth ([`Works::grow`]: a setter, the anchor and starter, `home_as` and its rewrite, a
+//!   deed, a raising, the finish) never asks: a Work under way already holds it. A write that would still pass
+//!   the cap (only a misuse can) is not made, and logged.
+//!
+//! Each write encodes the one row it changed, never the whole field. `rev` is runtime only: a fresh value at
+//! every write and at every restore (S9-3's windows compare it).
+
+use super::state::{self, SavedWork, SavedWorks, MAX_WORKS_BYTES, TABLE_OVERHEAD};
+use crate::places::state::PlaceKey;
+
+/// The refusal of a pick with no room for its row and its reservation.
+pub const NO_ROOM_FOR_A_WORK: &str = "This world has no room to record another Work.";
+/// The refusal of a refusable append (a thanks, a Ribbon) that does not fit.
+pub const NO_ROOM_AT_THE_PLAQUE: &str = "This plaque has no room for more.";
+
+/// A write the cap has no room for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NoRoom;
+
+#[derive(Clone, Debug)]
+struct Row {
+    work: SavedWork,
+    rev: u32,
+    bytes: u64,
+    bound: u64,
+}
+
+/// The Works of a world in play. `carried` is a sleeping world's field as it loaded it (a `--no-lend` host,
+/// written back unchanged).
+#[derive(Clone, Debug)]
+pub struct Works {
+    rows: Vec<Row>,
+    encoded: u64,
+    committed: u64,
+    next_rev: u32,
+    pub(crate) carried: Option<Option<state::SavedWorksBlob>>,
+}
+
+impl Default for Works {
+    fn default() -> Self {
+        Self { rows: Vec::new(), encoded: TABLE_OVERHEAD, committed: TABLE_OVERHEAD, next_rev: 1, carried: None }
+    }
+}
+
+impl Works {
+    /// Empty (a world change). `rev` keeps counting, so no later row reuses a value a window still holds.
+    pub fn clear(&mut self) {
+        let next_rev = self.next_rev;
+        *self = Self { next_rev, ..Self::default() };
+    }
+
+    /// The idle check every beat and hook makes first.
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// The field's encoded size now (the blob's `rows.len()` once captured).
+    pub fn encoded_bytes(&self) -> u64 {
+        self.encoded
+    }
+
+    /// The encoded size plus every Work's unspent reservation: never past [`MAX_WORKS_BYTES`].
+    pub fn committed_bytes(&self) -> u64 {
+        self.committed
+    }
+
+    fn fresh_rev(&mut self) -> u32 {
+        let rev = self.next_rev;
+        self.next_rev = self.next_rev.wrapping_add(1).max(1);
+        rev
+    }
+
+    fn row(&mut self, work: SavedWork) -> Row {
+        let rev = self.fresh_rev();
+        Row { bytes: state::encoded(&work), bound: state::bound(&work), work, rev }
+    }
+
+    /// The rows, in the order they were chosen.
+    pub fn iter(&self) -> impl Iterator<Item = &SavedWork> {
+        self.rows.iter().map(|r| &r.work)
+    }
+
+    /// Row `at`'s runtime revision.
+    pub fn rev(&self, at: usize) -> Option<u32> {
+        self.rows.get(at).map(|r| r.rev)
+    }
+
+    /// The row of Work `id` in the Place at `place` of incarnation `incarnation`. A row of an earlier Place at
+    /// the same key is never this Place's (a later Place there has another incarnation).
+    pub fn find(&self, place: PlaceKey, incarnation: u32, id: u8) -> Option<usize> {
+        self.rows.iter().position(|r| r.work.place == place && r.work.incarnation == incarnation && r.work.id == id)
+    }
+
+    /// The row whose Foundation Stone stands at `cell`.
+    pub fn at_stone(&self, cell: crate::places::state::Cell) -> Option<usize> {
+        self.rows.iter().position(|r| r.work.stone == cell)
+    }
+
+    pub fn get(&self, at: usize) -> Option<&SavedWork> {
+        self.rows.get(at).map(|r| &r.work)
+    }
+
+    /// Record a Work just chosen, with its whole reservation; refused when the field has no room for both.
+    pub fn pick(&mut self, work: SavedWork) -> Result<usize, NoRoom> {
+        let row = self.row(work);
+        if !row.work.within_caps() || self.encoded.saturating_add(row.bytes) > MAX_WORKS_BYTES {
+            return Err(NoRoom);
+        }
+        self.encoded += row.bytes;
+        self.committed += row.bound;
+        self.rows.push(row);
+        Ok(self.rows.len() - 1)
+    }
+
+    /// Apply `edit` to row `at` as a copy, and keep it when it is within its caps and `fits(old, new bound)`.
+    fn write(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork), fits: impl FnOnce(u64, u64, u64) -> bool) -> bool {
+        let Some(old) = self.rows.get(at) else { return false };
+        let (mut work, old_bytes, old_bound) = (old.work.clone(), old.bytes, old.bound);
+        edit(&mut work);
+        if !work.within_caps() {
+            return false;
+        }
+        let (bytes, bound) = (state::encoded(&work), state::bound(&work));
+        let committed = self.committed - old_bound + bound;
+        if !fits(old_bound, bound, committed) {
+            return false;
+        }
+        self.encoded = self.encoded - old_bytes + bytes;
+        self.committed = committed;
+        let rev = self.fresh_rev();
+        self.rows[at] = Row { work, rev, bytes, bound };
+        true
+    }
+
+    /// A refusable append (or any write that may grow what the row holds): made only when it fits.
+    pub fn append(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> Result<(), NoRoom> {
+        if self.write(at, edit, |_, _, _| true) {
+            Ok(())
+        } else {
+            Err(NoRoom)
+        }
+    }
+
+    /// Non-refusable growth: drawn on the row's own reservation, never asked. A write that would take the
+    /// field past the cap anyway (an append made through here, or a cap broken) is not made and is logged:
+    /// no legal sequence reaches it (`no_write_sequence_takes_field_69_past_its_cap`).
+    pub fn grow(&mut self, at: usize, edit: impl FnOnce(&mut SavedWork)) -> bool {
+        let made = self.write(at, edit, |old, new, committed| new <= old || committed <= MAX_WORKS_BYTES);
+        if !made {
+            log::error!("works: a write that should have fit its reservation was not recorded");
+        }
+        made
+    }
+
+    /// Remove row `at` (a cancelled Work, a reconcile), releasing everything it held.
+    pub fn remove(&mut self, at: usize) -> Option<SavedWork> {
+        if at >= self.rows.len() {
+            return None;
+        }
+        let row = self.rows.remove(at);
+        self.encoded -= row.bytes;
+        self.committed -= row.bound;
+        Some(row.work)
+    }
+
+    /// Keep only the rows `keep` accepts; how many went.
+    pub fn retain(&mut self, mut keep: impl FnMut(&SavedWork) -> bool) -> usize {
+        let before = self.rows.len();
+        let (mut encoded, mut committed) = (self.encoded, self.committed);
+        self.rows.retain(|r| {
+            let k = keep(&r.work);
+            if !k {
+                encoded -= r.bytes;
+                committed -= r.bound;
+            }
+            k
+        });
+        (self.encoded, self.committed) = (encoded, committed);
+        before - self.rows.len()
+    }
+
+    /// Install a decoded, validated field (a restore): every row gets a fresh `rev`.
+    pub(crate) fn install(&mut self, saved: SavedWorks) {
+        self.clear();
+        for work in saved.works {
+            let row = self.row(work);
+            self.encoded += row.bytes;
+            self.committed += row.bound;
+            self.rows.push(row);
+        }
+    }
+
+    /// Every row gets a fresh `rev` (a restore's end, a wash).
+    pub(crate) fn refresh_revs(&mut self) {
+        for at in 0..self.rows.len() {
+            let rev = self.fresh_rev();
+            self.rows[at].rev = rev;
+        }
+    }
+
+    /// The rows as a field holds them.
+    pub fn to_saved(&self) -> SavedWorks {
+        SavedWorks { works: self.rows.iter().map(|r| r.work.clone()).collect() }
+    }
+}

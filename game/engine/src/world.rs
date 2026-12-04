@@ -822,6 +822,12 @@ pub struct World {
     /// Tier 3 S12a (D4) — each Gate Arch's line, by cell, and the next ordinal (`gates`, `WorldSave` field
     /// 68), held by the keep's role. Emptied by [`World::clear`]; a generation twin starts with an empty one.
     pub gates: crate::gates::Gates,
+    /// Tier 3 S9-2 — the Great Works in play (`WorldSave` field 69), held by the keep's role, with the
+    /// reservation that keeps the field under its cap. Emptied by [`World::clear`].
+    pub works: crate::works::table::Works,
+    /// Tier 3 S9-2 (M9) — set by the Keep authority restore's load (`world_open::open_bound_world`): the
+    /// restore's reconcile of the Works waits until the unbound sections are pruned. Runtime only.
+    pub defer_works_reconcile: bool,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1095,6 +1101,8 @@ impl World {
             plan_keep: crate::plan_keep::PlanKeep::default(),
             plan_tables: crate::plan_tables::PlanTables::default(),
             gates: crate::gates::Gates::default(),
+            works: crate::works::table::Works::default(),
+            defer_works_reconcile: false,
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -2406,6 +2414,7 @@ impl World {
         // Tier 3 S11 — and the two Plan tables.
         self.plan_tables.clear();
         self.gates.clear();
+        self.works.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;

@@ -201,8 +201,8 @@ fn an_old_format_save_fixture_loads_with_todays_defaults() {
     let _g = WorldsRootGuard::new("clock-save-footer59");
     let bytes = WORLD_FOOTER_59;
     assert_eq!(crate::save_format::split_save_footer(bytes).1, Some(59));
-    // 79 since Tier 3 S11 (layout revision 14, the mark key); 78 since main 0.2.42 merged into Tier 3 (layout revision 13; 77 was Tier 3 S6a's `plan_keep` field; 76 S5's Bloomery; 75 S3's Works blocks; 74 S1's Hearth; 73 its `places` field and main's Cobbled Deepslate, block 385; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 84, "59 is an older format than this one");
+    // 86 since Tier 3 S9-2 (field 69, layout revision 17); 84 since S8a; 79 since Tier 3 S11 (layout revision 14, the mark key); 78 since main 0.2.42 merged into Tier 3 (layout revision 13; 77 was Tier 3 S6a's `plan_keep` field; 76 S5's Bloomery; 75 S3's Works blocks; 74 S1's Hearth; 73 its `places` field and main's Cobbled Deepslate, block 385; 72 the hand lantern, block 380, layout revision 9): 59 is an older format still.
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 86, "59 is an older format than this one");
     let (save, damaged) = crate::save::read_world_save_reporting(bytes).expect("the old save is read");
     assert!(!damaged);
     assert_eq!(save.seed, 42);
@@ -396,7 +396,8 @@ fn a_clear_hold_round_trips_and_an_old_save_loads_with_none() {
     let mut file = crate::save::minimal_world_save_for_tests(3);
     file.authority_clock = Some(none.clone());
     let mut body = bincode::serialize(&file).unwrap();
-    assert_eq!(body.pop(), Some(0), "the newest field (the lines) is one `None` byte");
+    assert_eq!(body.pop(), Some(0), "the absent Works (field 69) are one None byte");
+    assert_eq!(body.pop(), Some(0), "and the lines before it are one `None` byte");
     assert_eq!(body.pop(), Some(0), "and the mark table before it");
     assert_eq!(body.pop(), Some(0), "and the maker table before it");
     assert_eq!(body.pop(), Some(0), "and the keep before that");

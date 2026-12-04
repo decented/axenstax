@@ -142,6 +142,8 @@ pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
         quest_world: _, worldgen_version: _, authority_clock: _, weather_clear_until: _,
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
         places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _,
+        // Field 69 holds Work rows, no item stack.
+        works: _,
     } = save;
 
     let mut n = inventory.iter_mut().map(scrub_saved).sum::<u32>();

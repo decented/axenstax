@@ -4258,6 +4258,7 @@ impl GameServer {
             plan_makers: crate::plan_tables::capture_makers(&self.world),
             plan_marks: crate::plan_tables::capture_marks(&self.world),
             gates: crate::gates::capture(&self.world),
+            works: crate::works::save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

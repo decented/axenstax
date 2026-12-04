@@ -139,6 +139,8 @@ fn scrub_save(save: &mut WorldSave) {
         plan_makers, plan_marks,
         // Tier 3 S12a field 68 names a person (each line's destination): dropped (D14).
         gates,
+        // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
+        works,
     } = save;
 
     for plot in plots {

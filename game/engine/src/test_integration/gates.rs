@@ -446,7 +446,7 @@ fn the_gates_field_reads_on_both_layouts() {
     // The previous layout: footer 81, the first 67 fields.
     let bytes = world_dat("w");
     let (body, version) = crate::save_format::split_save_footer(&bytes);
-    assert_eq!(version, Some(84), "the current footer (Tier 3 S8a took 84 over S12a's 83 with no field)");
+    assert_eq!(version, Some(86), "the current footer (S9-2 took 86 over S8a's 84, which took 84 over S12a's 83 with no field)");
     let mut old = save::body_before_gates(body);
     old.extend_from_slice(&crate::save_format::footer_bytes(81));
     let (back, damaged) = save::read_world_save_reporting(&old).expect("a footer-81 save loads");

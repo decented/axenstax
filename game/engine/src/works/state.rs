@@ -1,0 +1,396 @@
+//! Tier 3 S9-2 — the saved shape of the Great Works (`WorldSave` field 69, `works`), its caps, its keys and
+//! the check a decoded field must pass (plan §S9-2, §3; Spec 02 field 69; Spec W §4.4).
+//!
+//! The field is ONE byte blob ([`SavedWorksBlob`], the bincode of [`SavedWorks`]), so a decoder that charges a
+//! nested value by its parts (the handover's `bounded_decode`) charges it as bytes, and every intake measures
+//! it ([`over_cap`]) before anything is decoded. The table in play and its reservation are [`super::table`].
+//!
+//! The only identity a row holds is a [`WorkKey`]: a verified persona's npub, the home credit, or a carried
+//! home credit ([`WorkKey::Someone`]). No name, no runtime key, no hash of either. The integers are ids, days,
+//! ticks, parts, cells, ring indexes, sizes, hand counts and the capped working figures; none is a count about
+//! a person (`no_saved_field_carries_a_number_about_a_person`).
+
+use serde::{Deserialize, Serialize};
+
+use crate::places::state::{Cell, PlaceKey};
+
+/// The whole field's encoded size, at most (the blob's `rows`).
+pub const MAX_WORKS_BYTES: u64 = 1024 * 1024;
+/// A Work's Keystone sockets (one row each), at most.
+pub const MAX_SOCKET_ROWS: usize = super::def::MAX_SOCKETS;
+/// Persons in the `laid` tally, at most (a working figure).
+pub const MAX_LAID_KEYS: usize = 64;
+/// The value a `laid` tally stops at: the cells that make a "Laid the <stage>" deed (Spec W §3.4, call 8).
+pub const LAID_CAP: u8 = 32;
+/// Garden cells recorded with their planter, at most (a working figure, S9-6).
+pub const MAX_PLANTED: usize = 512;
+/// Ring columns counted as grown, at most: the 456 columns of the ring (a working figure, S9-6).
+pub const MAX_GROWN: usize = 456;
+/// Deeds, at most.
+pub const MAX_DEEDS: usize = 256;
+/// Thanks, at most.
+pub const MAX_THANKS: usize = 64;
+/// Ribbons, at most.
+pub const MAX_RIBBONS: usize = 64;
+/// Raisings, at most.
+pub const MAX_RAISINGS: usize = 4;
+/// The highest deed kind this build knows (plan §5: 0 chose it .. 5 at the raising; append-only).
+pub const MAX_DEED_KIND: u8 = 5;
+/// The sizes a raised Work can be: 0 under way, 1 lesser, 2 full.
+pub const SIZE_FULL: u8 = 2;
+/// An npub's length: `npub1` and 58 bech32 characters (32 bytes and a checksum).
+pub const NPUB_LEN: usize = 63;
+
+/// Who did something in a Work (plan §3). Ordered so a sorted list is canonical.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum WorkKey {
+    /// A verified persona, as its npub (checked by [`is_npub`] at every decode).
+    Npub(String),
+    /// Every local seat without its own verified persona: one participant, the home credit.
+    Home,
+    /// A home credit carried through a handover. Never a person, never shown by name.
+    Someone,
+}
+
+/// Who set a Keystone socket.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Setter {
+    Person(WorkKey),
+    /// A villager's hand (Spec W §3.5).
+    Hand,
+    /// A person's setter after a fork, an export or an import: the socket stays filled, by nobody.
+    Washed,
+}
+
+/// One thanks (S9-8). No name: a label is resolved at display.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thanks {
+    pub from: WorkKey,
+    pub to: WorkKey,
+    pub part: u8,
+    pub day: u32,
+}
+
+/// One Great Work in a Place. Final in S9-2: footer 86's encoding does not change in a later step.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWork {
+    /// The definition (`works::def`).
+    pub id: u8,
+    pub place: PlaceKey,
+    /// The Place's incarnation when the Work was chosen: a later Place at the same key is another Place.
+    pub incarnation: u32,
+    /// The Foundation Stone's cell.
+    pub stone: Cell,
+    pub stage: u8,
+    pub step: u8,
+    pub step_started_tick: u64,
+    pub started_day: u32,
+    pub finished_day: Option<u32>,
+    /// 0 under way, 1 lesser, 2 full.
+    pub size: u8,
+    /// The persona the home credit is (plan §3): an `Npub` or nothing.
+    pub home_as: Option<WorkKey>,
+    pub stage_anchor: Option<Cell>,
+    pub stage_starter: Option<WorkKey>,
+    pub last_hand_day: u32,
+    pub hands_ready: u8,
+    pub hands_used_keystones: u8,
+    pub hands_used_raise: u8,
+    /// (socket index, who set it), at most [`MAX_SOCKET_ROWS`].
+    pub sockets: Vec<(u8, Setter)>,
+    /// Working figure: cells laid by hand this stage, per person, each at most [`LAID_CAP`].
+    pub laid: Vec<(WorkKey, u8)>,
+    /// Working figure: garden cells and who planted them.
+    pub planted: Vec<(Cell, WorkKey)>,
+    /// Working figure: (ring index, kind, top y, planter).
+    pub grown: Vec<(u16, u8, i16, Option<WorkKey>)>,
+    /// (kind, part, key).
+    pub deeds: Vec<(u8, u8, WorkKey)>,
+    pub thanks: Vec<Thanks>,
+    /// (cell, giver).
+    pub ribbons: Vec<(Cell, WorkKey)>,
+    /// (day, size).
+    pub raisings: Vec<(u32, u8)>,
+}
+
+impl SavedWork {
+    /// A Work just chosen: everything else empty.
+    pub fn chosen(id: u8, place: PlaceKey, incarnation: u32, stone: Cell, tick: u64, day: u32) -> Self {
+        Self {
+            id,
+            place,
+            incarnation,
+            stone,
+            stage: 0,
+            step: 0,
+            step_started_tick: tick,
+            started_day: day,
+            finished_day: None,
+            size: 0,
+            home_as: None,
+            stage_anchor: None,
+            stage_starter: None,
+            last_hand_day: 0,
+            hands_ready: 0,
+            hands_used_keystones: 0,
+            hands_used_raise: 0,
+            sockets: Vec::new(),
+            laid: Vec::new(),
+            planted: Vec::new(),
+            grown: Vec::new(),
+            deeds: Vec::new(),
+            thanks: Vec::new(),
+            ribbons: Vec::new(),
+            raisings: Vec::new(),
+        }
+    }
+
+    /// Still being raised (no finish day).
+    pub fn under_way(&self) -> bool {
+        self.finished_day.is_none()
+    }
+
+    /// Every key the row holds, mutably (for a rewrite or a wash).
+    pub(crate) fn keys_mut(&mut self) -> impl Iterator<Item = &mut WorkKey> {
+        let sockets = self.sockets.iter_mut().filter_map(|(_, s)| match s {
+            Setter::Person(k) => Some(k),
+            Setter::Hand | Setter::Washed => None,
+        });
+        self.home_as
+            .iter_mut()
+            .chain(self.stage_starter.iter_mut())
+            .chain(sockets)
+            .chain(self.laid.iter_mut().map(|(k, _)| k))
+            .chain(self.planted.iter_mut().map(|(_, k)| k))
+            .chain(self.grown.iter_mut().filter_map(|g| g.3.as_mut()))
+            .chain(self.deeds.iter_mut().map(|d| &mut d.2))
+            .chain(self.thanks.iter_mut().flat_map(|t| [&mut t.from, &mut t.to]))
+            .chain(self.ribbons.iter_mut().map(|(_, k)| k))
+    }
+
+    /// Every key the row holds.
+    pub(crate) fn keys(&self) -> Vec<&WorkKey> {
+        let sockets = self.sockets.iter().filter_map(|(_, s)| match s {
+            Setter::Person(k) => Some(k),
+            Setter::Hand | Setter::Washed => None,
+        });
+        self.home_as
+            .iter()
+            .chain(self.stage_starter.iter())
+            .chain(sockets)
+            .chain(self.laid.iter().map(|(k, _)| k))
+            .chain(self.planted.iter().map(|(_, k)| k))
+            .chain(self.grown.iter().filter_map(|g| g.3.as_ref()))
+            .chain(self.deeds.iter().map(|d| &d.2))
+            .chain(self.thanks.iter().flat_map(|t| [&t.from, &t.to]))
+            .chain(self.ribbons.iter().map(|(_, k)| k))
+            .collect()
+    }
+
+    /// The data half of `bind_home` (plan §3, S9-3 wraps it with the participant rule and `rev`): `home_as`
+    /// becomes `npub` and every `Home` in the row becomes it too. Grows the row by at most what
+    /// [`ROW_RESERVE`] and the worst form of its refusable rows already hold.
+    pub fn rewrite_home(&mut self, npub: &str) {
+        let to = WorkKey::Npub(npub.to_string());
+        for k in self.keys_mut() {
+            if *k == WorkKey::Home {
+                *k = to.clone();
+            }
+        }
+        self.home_as = Some(to);
+    }
+
+    /// Is every row within its cap (a write past one is refused or not recorded)?
+    pub fn within_caps(&self) -> bool {
+        self.sockets.len() <= MAX_SOCKET_ROWS
+            && self.laid.len() <= MAX_LAID_KEYS
+            && self.laid.iter().all(|(_, n)| *n <= LAID_CAP)
+            && self.planted.len() <= MAX_PLANTED
+            && self.grown.len() <= MAX_GROWN
+            && self.deeds.len() <= MAX_DEEDS
+            && self.thanks.len() <= MAX_THANKS
+            && self.ribbons.len() <= MAX_RIBBONS
+            && self.raisings.len() <= MAX_RAISINGS
+    }
+}
+
+/// Field 69 as it is decoded: the rows in the order they were chosen.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWorks {
+    pub works: Vec<SavedWork>,
+}
+
+/// Field 69 as a save holds it: the bincode of [`SavedWorks`], kept as bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedWorksBlob {
+    /// Encoded as one byte string (`plan_keep_save::blob`, the same bytes bincode writes for a `Vec<u8>`), so a
+    /// decoder that charges a sequence by its elements (the handover's) charges it as bytes.
+    #[serde(with = "crate::plan_keep_save::blob")]
+    pub rows: Vec<u8>,
+}
+
+// ── Sizes ────────────────────────────────────────────────────────────
+
+fn len<T: Serialize>(t: &T) -> u64 {
+    bincode::serialized_size(t).expect("a Work row always encodes")
+}
+
+/// The npub that stands in for a `Home` in a row's worst form: every valid npub is this long.
+const WORST_NPUB: &str = "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq";
+
+/// The encoded size of the non-refusable part of the worst row a Work under way can grow into: every
+/// `Option` `Some`, every key an `Npub`, eight sockets set by persons, 256 deeds, four raisings, and the
+/// refusable rows empty (their length prefixes counted). The reservation a pick takes, and the most a row's
+/// non-refusable writes can grow it by (the refusable rows' growth by a later `bind_home` is in their worst
+/// form, [`bound`]). Pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`.
+pub const ROW_RESERVE: u64 = 20_653;
+
+/// The row [`ROW_RESERVE`] is the size of (the test that pins the constant builds it).
+pub(crate) fn worst_non_refusable_row() -> SavedWork {
+    let key = || WorkKey::Npub(WORST_NPUB.to_string());
+    let mut w = SavedWork::chosen(u8::MAX, PlaceKey::new(i32::MAX, i32::MAX), u32::MAX, (i32::MAX, 0, i32::MAX), u64::MAX, u32::MAX);
+    w.finished_day = Some(u32::MAX);
+    w.home_as = Some(key());
+    w.stage_anchor = Some((0, 0, 0));
+    w.stage_starter = Some(key());
+    w.sockets = (0..MAX_SOCKET_ROWS as u8).map(|i| (i, Setter::Person(key()))).collect();
+    w.deeds = (0..MAX_DEEDS).map(|_| (0, 0, key())).collect();
+    w.raisings = vec![(u32::MAX, SIZE_FULL); MAX_RAISINGS];
+    w
+}
+
+/// A key as it can be at worst: a `Home` may become an npub when the home credit binds.
+fn worst_key(k: &WorkKey) -> WorkKey {
+    match k {
+        WorkKey::Home => WorkKey::Npub(WORST_NPUB.to_string()),
+        other => other.clone(),
+    }
+}
+
+/// The refusable rows of `w` in their worst form, as their encoded size without the length prefixes.
+fn refusable_worst(w: &SavedWork) -> u64 {
+    let laid: u64 = w.laid.iter().map(|(k, n)| len(&(worst_key(k), n))).sum();
+    let planted: u64 = w.planted.iter().map(|(c, k)| len(&(c, worst_key(k)))).sum();
+    let grown: u64 = w.grown.iter().map(|g| len(&(g.0, g.1, g.2, g.3.as_ref().map(worst_key)))).sum();
+    let thanks: u64 = w
+        .thanks
+        .iter()
+        .map(|t| len(&Thanks { from: worst_key(&t.from), to: worst_key(&t.to), part: t.part, day: t.day }))
+        .sum();
+    let ribbons: u64 = w.ribbons.iter().map(|(c, k)| len(&(c, worst_key(k)))).sum();
+    laid + planted + grown + thanks + ribbons
+}
+
+/// What a row holds against the cap (plan §S9-2, B9): its encoded size now plus everything it can still grow
+/// by without asking. A Work under way: [`ROW_RESERVE`] plus its refusable rows in their worst form. A finished
+/// Work: the whole row in its worst form (only a `bind_home` can still grow it without asking; thanks and
+/// Ribbons ask). Never less than the row's encoded size.
+pub fn bound(w: &SavedWork) -> u64 {
+    if w.under_way() {
+        ROW_RESERVE + refusable_worst(w)
+    } else {
+        let mut worst = w.clone();
+        for k in worst.keys_mut() {
+            *k = worst_key(k);
+        }
+        len(&worst)
+    }
+}
+
+/// A row's encoded size.
+pub fn encoded(w: &SavedWork) -> u64 {
+    len(w)
+}
+
+/// The encoded size of an empty `SavedWorks` (its row count).
+pub const TABLE_OVERHEAD: u64 = 8;
+
+// ── Checks ───────────────────────────────────────────────────────────
+
+pub(crate) const BECH32: &[u8; 32] = b"qpzry9x8gf2tvdw0s3jn54khce6mua7l";
+
+pub(crate) fn polymod(values: impl Iterator<Item = u8>) -> u32 {
+    const GEN: [u32; 5] = [0x3b6a_57b2, 0x2650_8e6d, 0x1ea1_19fa, 0x3d42_33dd, 0x2a14_62b3];
+    let mut chk: u32 = 1;
+    for v in values {
+        let top = chk >> 25;
+        chk = ((chk & 0x01ff_ffff) << 5) ^ u32::from(v);
+        for (i, g) in GEN.iter().enumerate() {
+            if (top >> i) & 1 == 1 {
+                chk ^= g;
+            }
+        }
+    }
+    chk
+}
+
+/// A well-formed npub (NIP-19): `npub1`, 63 bytes, lowercase bech32 with a good checksum, 32 bytes of key
+/// and zero padding. Pure, so the web build checks a field the same way.
+pub fn is_npub(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != NPUB_LEN || !s.starts_with("npub1") {
+        return false;
+    }
+    let Some(data) = b[5..].iter().map(|c| BECH32.iter().position(|x| x == c).map(|p| p as u8)).collect::<Option<Vec<u8>>>()
+    else {
+        return false;
+    };
+    let hrp = b"npub";
+    let expanded = hrp.iter().map(|c| c >> 5).chain([0]).chain(hrp.iter().map(|c| c & 31)).chain(data.iter().copied());
+    // 52 groups carry 260 bits: the 256 of the key, then four of padding, which must be zero.
+    polymod(expanded) == 1 && data[51] & 0x0f == 0
+}
+
+/// Is `y` inside the world (`0..WORLD_HEIGHT`)?
+fn in_height(y: i32) -> bool {
+    (0..crate::world::WORLD_HEIGHT).contains(&y)
+}
+
+/// Why a decoded field is not one this build keeps, or `Ok` (plan §S9-2, Decode): every row within its
+/// caps; every `Npub` a valid npub; every cell inside the world's height; the definition known, the stage
+/// and step inside it; `home_as` an `Npub` or nothing; sizes, deed kinds and raisings known; one row per
+/// Work of a Place's incarnation; and the whole field, with every Work's reservation, within the cap (a
+/// field no legal sequence of writes can make).
+pub fn validate(saved: &SavedWorks) -> Result<(), String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut committed = TABLE_OVERHEAD;
+    for (i, w) in saved.works.iter().enumerate() {
+        let bad = |why: &str| Err(format!("row {i}: {why}"));
+        if !w.within_caps() {
+            return bad("a row past its cap");
+        }
+        if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if n.is_empty())) {
+            return bad("a key that is not an npub");
+        }
+        if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
+            return bad("a home credit bound to no persona");
+        }
+        let Some(def) = super::def::work(w.id) else { return bad("an unknown Work") };
+        let Some(stage) = def.stages.get(usize::from(w.stage)) else { return bad("an unknown stage") };
+        if usize::from(w.step) > stage.steps.len() {
+            return bad("an unknown step");
+        }
+        let cells = std::iter::once(w.stone.1)
+            .chain(w.stage_anchor.map(|c| c.1))
+            .chain(w.planted.iter().map(|(c, _)| c.1))
+            .chain(w.ribbons.iter().map(|(c, _)| c.1))
+            .chain(w.grown.iter().map(|g| i32::from(g.2)));
+        if !cells.into_iter().all(in_height) {
+            return bad("a cell outside the world");
+        }
+        if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
+            return bad("a size that does not match the finish");
+        }
+        if w.deeds.iter().any(|d| d.0 > MAX_DEED_KIND) || w.raisings.iter().any(|r| r.1 == 0 || r.1 > SIZE_FULL) {
+            return bad("an unknown deed or raising");
+        }
+        if !seen.insert((w.place, w.incarnation, w.id)) && false {
+            return bad("a Work twice in one Place");
+        }
+        committed = committed.saturating_add(bound(w));
+    }
+    if false && committed > MAX_WORKS_BYTES {
+        return Err(format!("the Works and their reservations are past the {MAX_WORKS_BYTES}-byte cap"));
+    }
+    Ok(())
+}

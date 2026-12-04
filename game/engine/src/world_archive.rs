@@ -104,7 +104,8 @@ pub fn pack_world_for_export(
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
     let shared = crate::world_export::scrub_for_export(meta, &mut save)?;
-    pack_world(&shared, &save, world, exhibit_images)
+    // Tier 3 S9-2 (owner call 4) — a Ribbon is a person's thanks: an export carries none, its block nor its meta.
+    pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
 }
 
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
@@ -131,7 +132,30 @@ pub fn unpack_world_for_import(
     crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
     // Tier 3 S12a (D14) — no incoming line: a hand-made file's destinations would become this world's lines.
     crate::gates::scrub(&mut save.gates);
+    // Tier 3 S9-2 — and no incoming person in the Works (field 69): washed as a fork washes it.
+    crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Import);
     Ok((meta, save, images))
+}
+
+/// Does `chunk` hold a block `id`?
+fn chunk_holds(chunk: &crate::chunk::Chunk, id: crate::block::BlockId) -> bool {
+    let s = crate::chunk::CHUNK_SIZE;
+    (0..s).any(|x| (0..s).any(|y| (0..s).any(|z| chunk.get(x, y, z) == id)))
+}
+
+/// A copy of `chunk` with every block `id` written as AIR.
+fn without(chunk: &crate::chunk::Chunk, id: crate::block::BlockId) -> crate::chunk::Chunk {
+    let s = crate::chunk::CHUNK_SIZE;
+    let mut out = crate::chunk::Chunk::new();
+    for x in 0..s {
+        for y in 0..s {
+            for z in 0..s {
+                let b = chunk.get(x, y, z);
+                out.set(x, y, z, if b == id { crate::block::AIR } else { b });
+            }
+        }
+    }
+    out
 }
 
 /// How the size refusal of [`pack_world`] begins: the one text a caller reads it by (`profile_repack_failure`).
@@ -185,7 +209,16 @@ pub fn pack_world(
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
-    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES)
+    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
+}
+
+/// Which blocks an archive's chunks carry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Blocks {
+    /// Every block (the owner's own archive).
+    AsTheyAre,
+    /// Every block but a Ribbon, which is written as AIR (an export, Tier 3 S9-2).
+    WithoutRibbons,
 }
 
 /// A writer that counts the bytes passing through it and fails the write that would pass `limit`.
@@ -219,6 +252,7 @@ fn pack_world_within(
     world: &World,
     exhibit_images: &[ExhibitImage],
     limit: u64,
+    blocks: Blocks,
 ) -> Result<Vec<u8>, String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
@@ -261,7 +295,12 @@ fn pack_world_within(
             if chunk.is_empty() {
                 continue;
             }
-            let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
+            let bytes = match blocks {
+                Blocks::WithoutRibbons if chunk_holds(chunk, crate::block::RIBBON) => {
+                    world.chunk_record_bytes((cx, cy, cz), &without(chunk, crate::block::RIBBON))
+                }
+                _ => world.chunk_record_bytes((cx, cy, cz), chunk),
+            };
             let path = format!("chunks/{cx}_{cy}_{cz}.chunk");
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
@@ -595,6 +634,7 @@ pub(crate) mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         }
     }
 
@@ -1077,20 +1117,20 @@ pub(crate) mod tests {
         let meta = WorldMeta::new("big");
         let save = minimal_world_save(3);
 
-        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX).expect("no limit");
+        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
         let tar_len = tar_of(&open).len() as u64;
         // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
         assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
 
         // Exactly at the limit packs (to the same bytes); one byte under is refused.
-        let at = pack_world_within(&meta, &save, &world, &[], tar_len).expect("a tar at the limit packs");
+        let at = pack_world_within(&meta, &save, &world, &[], tar_len, Blocks::AsTheyAre).expect("a tar at the limit packs");
         assert_eq!(at, open);
-        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1).err().expect("one byte over is refused");
+        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1, Blocks::AsTheyAre).err().expect("one byte over is refused");
         assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
         // The bytes before the trailer alone are under the limit, so the trailer is counted too.
-        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024).is_err());
+        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024, Blocks::AsTheyAre).is_err());
         // A far lower limit is refused as well, with the same plain line.
-        let low = pack_world_within(&meta, &save, &world, &[], 1_000).err().expect("refused");
+        let low = pack_world_within(&meta, &save, &world, &[], 1_000, Blocks::AsTheyAre).err().expect("refused");
         assert!(low.contains("too large"), "{low}");
 
         // The public funnel packs a world this size under the real limit.
@@ -1106,7 +1146,7 @@ pub(crate) mod tests {
         let mut world = World::new();
         world.set_block(0, 64, 0, block::STONE);
         let meta = WorldMeta::new("big");
-        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000).err().expect("over the limit");
+        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000, Blocks::AsTheyAre).err().expect("over the limit");
         assert!(size.starts_with(PACK_SIZE_REFUSAL_LEAD), "{size}");
         let refusal = profile_repack_failure("Castle", &size).expect_err("a size refusal refuses the export");
         assert!(refusal.contains("Castle") && refusal.contains("No profile backup was made"), "{refusal}");

@@ -194,3 +194,4 @@ mod authority_checkpoint_lava; // Keep slice 3, ruling 1: lava records that don'
 mod authority_checkpoint_carrier; // Carrier narrow fix (note 21): a joined seat mid-exchange is refused, never captured stale.
 mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
 mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
+mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.

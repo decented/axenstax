@@ -15,7 +15,12 @@
 //! Not to be confused with `places::works`, the Works MACHINES (Sawmill, Stone Mill, Bloomery, Gas Works).
 
 pub mod def;
+pub mod save;
 pub mod scrub;
+pub mod state;
+pub mod table;
+#[cfg(test)]
+pub(crate) mod testing;
 #[cfg(test)]
 mod lighthouse_gen;
 

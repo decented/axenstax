@@ -218,6 +218,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         plan_makers: None,
         plan_marks: None,
         gates: None,
+        works: None,
     }
 }
 

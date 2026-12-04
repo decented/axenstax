@@ -198,9 +198,9 @@ fn record(h: &TestHost, cell: Cell) -> Machine {
 #[test]
 fn a_footer_75_save_written_back_since_footer_76_still_loads() {
     // S6a's keep (field 65) has since taken the build to footer 77, and main 0.2.42's merge (layout revision
-    // 13) to 78, and S11's mark key (layout revision 14) and two Plan tables (fields 66, 67) to 81, and S12a's blocks (layout revision 15) and lines (field 68) to 83, and S8a's Gas Works (layout revision 16) to 84: this pins footer 76's row and that a footer-75
+    // 13) to 78, and S11's mark key (layout revision 14) and two Plan tables (fields 66, 67) to 81, and S12a's blocks (layout revision 15) and lines (field 68) to 83, and S8a's Gas Works (layout revision 16) to 84, and S9-2's Works (field 69, layout revision 17) to 86: this pins footer 76's row and that a footer-75
     // world written back is written at this build's footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (68, 16, 84));
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (69, 17, 86));
     assert_eq!(allowed_field_counts(76), &[64]);
     assert_eq!(allowed_field_counts(75), &[64], "footer 75 is still in the table");
     let _root = WorldsRootGuard::new("bloomery-footer-75");
