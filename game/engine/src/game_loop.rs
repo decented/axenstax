@@ -24375,6 +24375,11 @@ impl super::GameState {
                     .and_then(|p| p.pending_plaque)
                     .map(|c| [c.0, c.1, c.2]);
                 client.plan_read_frame(window);
+                // Fix round (B4-B9 review; plan §5.2 step 2): once the head has come, a read the window cannot
+                // take (paid and no paper, no free bag slot) stops before the body streams.
+                if let Some(p) = self.players.first() {
+                    client.plan_read_mut().check_head(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+                }
             }
             my_idx = client.player_index().unwrap_or(0);
             // Take queued data out of client (moves ownership, no borrow held)

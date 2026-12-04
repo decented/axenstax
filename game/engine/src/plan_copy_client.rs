@@ -244,7 +244,12 @@ impl PlanReadClient {
     /// Each frame, with what the window holds now (plan §5.2 step 2): a read whose head has come stops at once,
     /// before the body, if the host says paid and `has_paper` is false, or if `has_room` is false.
     pub fn check_head(&mut self, has_paper: bool, has_room: bool) {
-        let _ = (has_paper, has_room);
+        let Some(quote) = self.open.as_ref().and_then(|o| o.quote) else { return };
+        if !quote.free && !has_paper {
+            self.stop(ReadStop::NeedPaper);
+        } else if !has_room {
+            self.stop(ReadStop::NoRoom);
+        }
     }
 
     /// The plaque an open read is reading.

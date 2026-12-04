@@ -1103,7 +1103,10 @@ pub fn show_joined_plaque_window(
                         let price = ui.label(egui::RichText::new(line).size(12.0).color(egui::Color32::from_rgb(200, 200, 220))).rect;
                         (rects.copy, rects.price) = (Some(resp.rect), Some(price));
                         rects.painted = !ui.is_sizing_pass() && ui.is_visible();
-                        if pointer && blocked.is_none() && rects.painted && resp.clicked() {
+                        // Fix round (B4-B9 review; plan §5.1): the read is asked on the pointer's DOWN edge, once (a
+                        // press asks for the host's quote, it buys nothing); the release that follows asks nothing.
+                        let down_now = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary));
+                        if pointer && blocked.is_none() && rects.painted && down_now && (resp.is_pointer_button_down_on() || resp.clicked()) {
                             outcome = PlaqueDialogOutcome::TakeCopy(crate::plan_copy::Shown { marker: [0; 32], mark: None, free });
                         }
                         if !pointer {
