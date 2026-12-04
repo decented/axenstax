@@ -185,6 +185,23 @@ fn handover_frozen_guest_flood_is_bounded_and_kicked_at_release() {
     assert_eq!(hs.handover_test_deferred_overflow(), 0);
 }
 
+/// Tier 3 S6b-1 fix round 3 (recheck minor) — a guest's late Plan ack during the freeze is absorbed by the guest
+/// fill as the recipient's is: no gameplay, so it never waits in the guest's bounded queue, and its credit comes
+/// back.
+#[test]
+fn handover_frozen_guest_plan_ack_is_absorbed() {
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-plan-ack");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5a; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5b; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let ack = crate::plan_body_wire::PlanBodyAck { seq: 1, index: 0 };
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &ack));
+    hs.handover_take_frames().unwrap();
+    assert_eq!(hs.handover_test_inbound_packets(guest_slot).count(), 0, "the guest's late ack was absorbed");
+    hs.handover_release();
+}
+
 /// A world frozen for a handover releases nobody; a policy change made
 /// meanwhile lands on the first tick after the freeze ends.
 #[test]
