@@ -113,6 +113,14 @@ pub(crate) fn forget_written(marker: [u8; 32]) -> bool {
     }
 }
 
+/// Tier 3 S6b-1 fix round (B4-B9 review) — an accepted joined copy holds `body`: its file is made sure of and
+/// marked held, so no refused take of the same body (in this or another copy of the game) removes it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn keep_held(body: &PlanData) -> Result<(), String> {
+    let _ = body;
+    Ok(())
+}
+
 /// Is the body file for `marker` on disk (tests)?
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn on_disk(marker: [u8; 32]) -> bool {

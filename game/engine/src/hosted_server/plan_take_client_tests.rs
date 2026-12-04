@@ -458,3 +458,58 @@ fn a_records_connection_ending_drops_it_and_its_grant_is_never_awaited_again() {
         assert_eq!(t.takes.on_grant(&grant), GrantFate::NotOurs, "{tag}: another connection's grant is its own");
     }
 }
+
+/// Fix round (B4-B9 review) — the Plan store is shared by every copy of the game on this computer: a body file
+/// another copy's accepted take holds (it is marked held there) is never removed by this copy's refused take,
+/// though this take wrote it.
+#[test]
+fn a_refused_take_leaves_a_body_another_copy_of_the_game_holds() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-shared-file", &P, 1);
+    let body = t.a.j.rc.plan_read().verified().unwrap().body.clone();
+    let marker = t.marker();
+    let gate = t.gate(&P, None, true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    assert!(crate::plan_store::on_disk(marker), "this take wrote it");
+    // Another copy of the game takes the same copy and is accepted.
+    crate::plan_store::keep_held(&body).expect("held");
+    t.hs.server.world.set_block(t.cell.0, t.cell.1, t.cell.2, crate::block::AIR);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    assert!(!out.accepted);
+    let root = crate::save::worlds_root();
+    assert!(matches!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Refused(_)));
+    assert!(crate::plan_store::on_disk(marker), "the file the other copy holds stays");
+    assert_eq!(crate::plan_store::resolve(marker).map(|b| crate::plan::marker(&b)), Some(marker), "and still resolves");
+    assert_eq!(t.takes.unconfirmed(None), 0, "nothing of it is left counted here");
+}
+
+/// Fix round (B4-B9 review) — a body file whose folder sync failed after it was renamed into place is on disk but
+/// not confirmed: the take is not sent, and the file counts against the cap until it is swept.
+#[cfg(unix)]
+#[test]
+fn a_body_file_whose_folder_sync_failed_is_counted() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-sync-fails", &P, 1);
+    let marker = t.marker();
+    std::fs::create_dir_all(crate::plan_store::root_for_test()).unwrap();
+    let _fault = crate::fsync::tests::fail_directory_on_match(&crate::plan_store::root_for_test(), 1);
+    let gate = t.gate(&P, None, true);
+    assert!(matches!(gate, Gate::Stop(w) if w == crate::plan_copy::CopyRefusal::NotSaved.words()), "{gate:?}");
+    assert!(crate::plan_store::on_disk(marker), "the rename happened before the failed sync");
+    assert_eq!(t.takes.unconfirmed(None), 1, "an unconfirmed file this take wrote");
+}
+
+/// Fix round (B4-B9 review) — a retry checks the file already there rather than trusting that one exists: a
+/// damaged or foreign body under the marker's name is written again.
+#[test]
+fn a_damaged_body_file_is_written_again() {
+    let _g = crate::save::WorldsRootGuard::new("take-damaged-file");
+    let body = crate::plan_copy::canonical_copy(&crate::plan_wash::washed(&typed_plan(2)));
+    let marker = crate::plan::marker(&body);
+    let path = crate::plan_store::root_for_test().join(hex::encode(marker));
+    std::fs::create_dir_all(crate::plan_store::root_for_test()).unwrap();
+    std::fs::write(&path, b"broken").unwrap();
+    assert_eq!(crate::plan_store::ensure_stored(&body), Ok(crate::plan_store::Stored::Wrote), "the damaged file is not trusted");
+    assert_eq!(crate::plan_store::resolve(marker).map(|b| crate::plan::marker(&b)), Some(marker));
+}
