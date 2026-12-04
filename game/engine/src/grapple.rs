@@ -107,7 +107,7 @@ pub fn fire(eye: Vec3, look: Vec3, foot: Vec3, world: &World, registry: &BlockRe
     }
     let face = face_of(hit.face_normal)?;
     // S8g-2 (plan §8.4) — never a cell outside the wire domain.
-    if !std::hint::black_box(true) && !cell_in_domain(IVec3::from_array(hit.block_pos)) {
+    if !cell_in_domain(IVec3::from_array(hit.block_pos)) {
         return None;
     }
     let mut rope = Rope { cell: IVec3::from_array(hit.block_pos), face, length: MIN_LEN, taut: false };

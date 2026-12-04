@@ -8288,7 +8288,7 @@ impl HostedServer {
                 .and_then(|m| self.server.ecs.get::<&crate::entity::ProtocolId>(m).ok().map(|p| p.0));
             // Tier 3 S8g-2 (plan §3.2, §8.1) — and its own server body, in every packet: epoch,
             // velocity, flags and rope (a host's own seat is its client's: `None`).
-            template.own_body = self.server.players.get(i).filter(|sp| sp.server_simulated && !std::hint::black_box(true)).map(crate::rope_wire::own_body_of);
+            template.own_body = self.server.players.get(i).filter(|sp| sp.server_simulated).map(crate::rope_wire::own_body_of);
             // A lost authoritative prefix cannot be repaired behind a terminal
             // receipt. Settle paid events/death before the sidecar save and close
             // the real transport; the client's old session keeps its journal.

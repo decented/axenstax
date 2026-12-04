@@ -537,3 +537,59 @@ fn mount_then_dismount_in_one_tick_never_fires_the_old_fire() {
     rig.step(1);
     assert!(rig.rope().is_none(), "the fire queued before the night never runs after it");
 }
+
+/// Round 7's partial-shape control on the SERVER body (plan §13 step 2): a joiner falling at
+/// terminal speed with 40 blocks banked fires past a cobblestone wall's post, through the empty
+/// side of its cell, at the bottom face of a stone block; the steep, clear rope supports it, so
+/// its server body lands with nothing banked. The same fall with no hook in its copy's off-hand
+/// lands with the whole fall banked.
+#[test]
+fn a_rope_past_a_wall_post_through_its_empty_side_supports_on_the_server() {
+    let fall = |hooked: bool| {
+        let mut rig = Rig::new(if hooked { "post-hooked" } else { "post-control" });
+        let world = &mut rig.hs.server.world;
+        for x in -4..=6 {
+            for z in -4..=4 {
+                world.set_block(x, 63, z, block::STONE);
+                for y in 64..=80 {
+                    world.set_block(x, y, z, block::AIR);
+                }
+            }
+        }
+        world.set_block(2, 71, 0, block::STONE);
+        world.set_block(1, 66, 0, block::COBBLESTONE_WALL);
+        let feet = Vec3::new(0.48, 64.06, 0.03);
+        let sp = rig.sp();
+        if hooked {
+            sp.offhand = Some(hook());
+        }
+        sp.player.pos = feet;
+        sp.player.velocity = Vec3::new(0.0, -0.78, 0.0);
+        sp.player.on_ground = false;
+        sp.player.fall_distance = 40.0;
+        let anchor = crate::grapple::Rope { cell: glam::IVec3::new(2, 71, 0), face: 3, length: 1.0, taut: false }.anchor();
+        let d = (anchor - sp.player.eye_pos()).normalize();
+        let (yaw, pitch) = ((-d.x).atan2(-d.z), d.y.asin());
+        for n in 0..9 {
+            let mut intent = crate::player_intent::PlayerIntent::default();
+            intent.grapple_fire = n == 0;
+            rig.sp().queue_input(QueuedInput { seq: 0, yaw, pitch, intent, health_delta: 0.0 });
+            rig.hs.tick();
+            if n == 0 && hooked {
+                let rope = rig.rope().expect("the hook takes the block");
+                assert_eq!((rope.cell, rope.face), (glam::IVec3::new(2, 71, 0), 3), "the intended face");
+            }
+            if rig.sp().player.on_ground {
+                break;
+            }
+        }
+        assert!(rig.sp().player.on_ground, "landed");
+        // The server lands a joiner's fall damage on its own body (`survival_hits`).
+        rig.hs.tick();
+        let landing = rig.sp().player.pending_landing.map_or(0.0, |l| l.fall_distance);
+        (rig.sp().combat.health, landing)
+    };
+    let (control, _) = fall(false);
+    assert!(control < 10.0, "the control fall is damaging: health {control}");
+    assert_eq!(fall(true), (20.0, 0.0), "a clear, steep rope beside a wall post caught the fall on the server body");
+}

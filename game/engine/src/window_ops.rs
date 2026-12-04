@@ -1144,8 +1144,7 @@ fn view_correction(sp: &ServerPlayer, real: container_window::ContainerRef, invo
 /// Hook (its possession is what lets a body fire a rope). A Q-drop, a container deposit or a
 /// believed pay of one the server's copy lacks is refused, in every mode, whatever the bound.
 pub fn never_believed(item: &crate::item::Item) -> bool {
-    let _ = item;
-    !std::hint::black_box(true)
+    crate::grapple::is_hook(Some(item))
 }
 
 fn believed_units(sp: &ServerPlayer, r_gain: &container_window::ItemCounts) -> Vec<(crate::item::Item, u32)> {

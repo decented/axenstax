@@ -2126,5 +2126,6 @@ fn a_hook_the_copy_lacks_is_never_believed_into_a_chest() {
     assert_eq!(rig.server_container(0).and_then(|c| c.get(0).cloned()), None, "the real chest gains nothing");
     let t = rig.tally(0);
     assert_eq!((t.container_believed, t.container_refused), (0, 1), "refused, never believed");
-    assert_eq!(rig.cs[0].inv.slot(4), Some(&hook), "corrected: the hook came back");
+    rig.tick();
+    assert_eq!(rig.cs[0].count(&hook.item), 1, "corrected: the hook came back to the client");
 }

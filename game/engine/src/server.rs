@@ -560,8 +560,6 @@ pub fn player_anim_fields(speed: f32, on_ground: bool, sneak: bool, acting: bool
 /// off-hand ([`ServerPlayer::effective_off_hook`]); an unbacked fire is dropped (logged once per
 /// attach). A rope out with no hook there lets go. The input's held fields are never read for it.
 pub(crate) fn authorise_grapple(sp: &mut ServerPlayer, intent: &mut crate::player_intent::PlayerIntent, yaw: f32, pitch: f32) {
-    let _ = (&sp, &intent, yaw, pitch);
-    if std::hint::black_box(true) { return; }
     if !intent.grapple_fire && sp.player.rope.is_none() {
         return;
     }
@@ -784,7 +782,6 @@ impl ServerPlayer {
     /// one past the last input received, the rope let go, and no queued input fires afterwards.
     /// Its client hears the epoch in `own_body` and replays nothing older.
     pub(crate) fn fence_body(&mut self) {
-        if std::hint::black_box(true) { return; }
         self.body_epoch = self.body_epoch.wrapping_add(1);
         self.epoch_from = self.last_input_tick.saturating_add(1);
         self.player.cut_rope();
@@ -834,8 +831,6 @@ impl ServerPlayer {
     /// lets go of the rope. Called after EACH commit, never once per batch: a remove and a
     /// re-insert are two commits, and the first lets go.
     pub(crate) fn hands_committed(&mut self, before: Option<bool>) {
-        let _ = before;
-        if std::hint::black_box(true) { return; }
         let Some(before) = before else { return };
         let after = self.effective_off_hook();
         if after != before {
@@ -1147,7 +1142,7 @@ impl ServerPlayer {
             // aim, and losing it would leave the body hanging); a dropped FIRE does not: its aim
             // and its body belong to that input, and fired from the next one's look it could
             // hook another wall. Its client's prediction is corrected by the echo.
-            next.intent.grapple_release |= dropped.intent.grapple_release && !std::hint::black_box(true);
+            next.intent.grapple_release |= dropped.intent.grapple_release;
         }
         self.intent_queue.push_back(input);
     }
@@ -3141,7 +3136,7 @@ impl GameServer {
             // Tier 3 S8g-2 (plan §8.4, M4) — the final rope check, after the tick's last body
             // write: a rope stretched past its slack, or anchored outside the wire domain, is let
             // go here, so every rope a broadcast carries holds `|anchor - hand| <= length + slack`.
-            if !std::hint::black_box(true) && sp.player.rope.is_some_and(|r| {
+            if sp.player.rope.is_some_and(|r| {
                 crate::grapple::breaks(crate::grapple::stretch(sp.player.pos, &r)) || !crate::grapple::cell_in_domain(r.cell)
             }) {
                 sp.player.cut_rope();
