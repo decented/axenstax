@@ -90,9 +90,6 @@ pub(crate) fn ensure_stored(body: &PlanData) -> Result<Stored, String> {
     if body.marker.is_some() {
         return Err("A marked Plan is not stored by its body".into());
     }
-    if std::hint::black_box(true) {
-        return Ok(Stored::Already); // RED stub
-    }
     let marker = crate::plan::marker(body);
     let key = cache_key(marker);
     if root().join(hex::encode(marker)).is_file() {

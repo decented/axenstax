@@ -135,10 +135,6 @@ impl PlanTakes {
         now: u64,
         offer_life: u64,
     ) -> Gate {
-        if std::hint::black_box(true) {
-            let _ = (read, slot, ledger, ready, checked, persona, now, offer_life);
-            return Gate::Wait; // RED stub
-        }
         if self.busy() {
             return Gate::Wait;
         }
@@ -154,6 +150,10 @@ impl PlanTakes {
         let paper = crate::item::Item::Block(crate::block::BLUEPRINT_PAPER);
         let kind = Asked::PlanCopy { cell: v.cell, marker: v.quote.marker, paid };
         let held = paid.then_some(&paper);
+        // The host's quote says paid and the window holds no paper: nothing to wait for.
+        if paid && crate::plan_copy::paper_at(slot).is_none() {
+            return stop(read, CopyRefusal::NoPaper.words());
+        }
         if !ready || !ledger.can_afford(&slot.inventory, &slot.crafting_ui, &slot.offhand, kind, held) {
             if now.saturating_sub(v.at) > offer_life {
                 return stop(read, CopyRefusal::LookAgain.words());
@@ -161,9 +161,6 @@ impl PlanTakes {
             return Gate::Wait;
         }
         if paid {
-            if crate::plan_copy::paper_at(slot).is_none() {
-                return stop(read, CopyRefusal::NoPaper.words());
-            }
             if !ledger.can_spend(&slot.inventory, &slot.crafting_ui, &slot.offhand, &paper, 1) {
                 return Gate::Wait;
             }
@@ -226,13 +223,6 @@ impl PlanTakes {
         }
     }
 
-    /// The staged take could not be sent (no connection): as a refusal with no words.
-    pub fn not_sent(&mut self) {
-        if let Some(r) = self.staged.take() {
-            self.release(&r);
-        }
-    }
-
     /// A take ended without an acceptance: a body file only it wrote goes; one that will not go stays counted.
     fn release(&mut self, r: &Record) {
         if !r.wrote {
@@ -247,10 +237,6 @@ impl PlanTakes {
 
     /// An outcome, at its turn in the window. Taken whether or not the ledger still holds the request.
     pub fn on_outcome(&mut self, out: &ItemActionOutcomePacket, slot: &mut PlayerSlot, root: &std::path::Path) -> Answered {
-        if std::hint::black_box(true) {
-            let _ = (out, slot, root);
-            return Answered::NotOurs; // RED stub
-        }
         let Some(r) = self.record.as_mut().filter(|r| r.seq == out.seq && r.grant_at.is_none()) else { return Answered::NotOurs };
         if !out.accepted {
             let r = self.record.take().expect("matched");
@@ -291,10 +277,6 @@ impl PlanTakes {
 
     /// A grant, at its turn in the window.
     pub fn on_grant(&mut self, grant: &InventoryGrantPacket) -> GrantFate {
-        if std::hint::black_box(true) {
-            let _ = grant;
-            return GrantFate::NotOurs; // RED stub
-        }
         let Some(at) = self.record.as_ref().and_then(|r| r.grant_at) else { return GrantFate::NotOurs };
         if grant.window_event != at {
             return GrantFate::NotOurs;
@@ -308,10 +290,6 @@ impl PlanTakes {
 
     /// Each frame: a record that has heard no outcome [`COPY_RECORD_TICKS`] after its take clears by itself.
     pub fn frame(&mut self, now: u64) {
-        if std::hint::black_box(true) {
-            let _ = now;
-            return; // RED stub
-        }
         if self.record.as_ref().is_some_and(|r| r.grant_at.is_none() && now.saturating_sub(r.sent_at) > COPY_RECORD_TICKS) {
             let r = self.record.take().expect("checked");
             self.release(&r);

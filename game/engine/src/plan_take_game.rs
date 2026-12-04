@@ -29,7 +29,7 @@ impl crate::GameState {
                 let hand = pending.hand;
                 let seq = self.joiner_actions.record(pending, next_input);
                 self.plan_takes.sent(seq, now);
-                let _ = (seq, action, hand); // RED stub: nothing sent
+                self.send_request(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
             }
         }
     }

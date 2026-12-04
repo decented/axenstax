@@ -246,7 +246,8 @@ fn the_record_survives_its_ledger_entry_being_evicted() {
     let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
     for _ in 0..200 {
         t.ledger.unanswered();
-        t.ledger.record(crate::joiner_actions::Pending { kind: crate::joiner_actions::Asked::Cast, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main }, 0);
+        // Requests that claim an item, as the take does: the ledger forgets the oldest, the take, to make room.
+        t.ledger.record(crate::joiner_actions::Pending { kind: crate::joiner_actions::Asked::Eat, mob: None, hotbar_slot: 0, held: Some(Item::Block(crate::block::DIRT)), hand: crate::hands::Hand::Main }, 1);
     }
     assert!(t.ledger.take(seq).is_none(), "the ledger forgot it");
     run(&mut t.hs, &mut [&mut t.a], 1);
