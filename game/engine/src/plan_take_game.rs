@@ -24,12 +24,22 @@ impl crate::GameState {
         match gate {
             Gate::Wait => {}
             Gate::Stop(words) => self.plan_take_says(words),
-            Gate::Send { pending, action } => {
+            Gate::Send => {
                 let next_input = self.request_input_seq();
-                let hand = pending.hand;
-                let seq = self.joiner_actions.record(pending, next_input);
-                self.plan_takes.sent(seq, now);
-                self.send_request(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
+                let joiner_actions = &mut self.joiner_actions;
+                let mut out = None;
+                let sent = self.plan_takes.dispatch(now, |pending, action| {
+                    let hand = pending.hand;
+                    let seq = joiner_actions.record(pending, next_input);
+                    out = Some(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
+                    Some(seq)
+                });
+                if let Some(request) = out {
+                    self.send_request(request);
+                }
+                if let Err(words) = sent {
+                    self.plan_take_says(words);
+                }
             }
         }
     }

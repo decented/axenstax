@@ -39,15 +39,13 @@ pub const COPY_RECORD_TICKS: u64 = 1_200;
 
 /// What the frame's look at a waiting take decided.
 #[derive(Debug)]
-// `Send` carries the verified body's pending record; a Gate lives for one frame's look and is never stored.
-#[allow(clippy::large_enum_variant)]
 pub enum Gate {
     /// Nothing verified, or not ready yet.
     Wait,
     /// Stopped: the words for the plaque window (the verified body is dropped).
     Stop(&'static str),
-    /// Send this, through the ordered request path, then [`PlanTakes::sent`] with its number.
-    Send { pending: Pending, action: ItemAction },
+    /// A take is staged: send it with [`PlanTakes::dispatch`] in this same frame.
+    Send,
 }
 
 /// What a take's answer did.
@@ -96,8 +94,10 @@ pub struct PlanTakes {
     /// Sent takes: the one waiting (not lapsed), lapsed ones still waiting for a late answer (at most
     /// [`MAX_UNCONFIRMED_BODIES`]), and an accepted one waiting for its grant.
     records: Vec<Record>,
-    /// A take waiting for its number: built by [`Self::try_take`], numbered by [`Self::sent`].
+    /// A take waiting for its number: built by [`Self::try_take`], sent and numbered by [`Self::dispatch`].
     staged: Option<Record>,
+    /// The staged take's ledger entry and request.
+    staged_send: Option<(Pending, ItemAction)>,
     /// Body files written by takes and not yet confirmed or removed, by persona.
     unconfirmed: Vec<(Option<[u8; 32]>, [u8; 32])>,
 }
@@ -227,11 +227,29 @@ impl PlanTakes {
             free: quote.free,
             hotbar_slot: u8::try_from(hotbar_slot).unwrap_or(u8::MAX),
         };
-        Gate::Send { pending, action }
+        self.staged_send = Some((pending, action));
+        Gate::Send
+    }
+
+    /// Send the staged take (fix round, B4-B9 review): `send` records it in the ledger and puts it on the link,
+    /// returning its number, or `None` (nothing sent) if the take is not ready to go at this moment. `Ok` with
+    /// the number when it went out; `Err` with the words for the window when it did not.
+    pub fn dispatch(&mut self, now: u64, send: impl FnOnce(Pending, ItemAction) -> Option<u32>) -> Result<u32, &'static str> {
+        let (Some(_), Some((pending, action))) = (self.staged.as_ref(), self.staged_send.take()) else { return Err("") };
+        match send(pending, action) {
+            Some(seq) => {
+                self.sent(seq, now);
+                Ok(seq)
+            }
+            None => {
+                self.staged = None;
+                Err(CopyRefusal::LookAgain.words())
+            }
+        }
     }
 
     /// The staged take went out as request `seq` at `now`: it is the record.
-    pub fn sent(&mut self, seq: u32, now: u64) {
+    fn sent(&mut self, seq: u32, now: u64) {
         if let Some(mut r) = self.staged.take() {
             r.seq = seq;
             r.sent_at = now;

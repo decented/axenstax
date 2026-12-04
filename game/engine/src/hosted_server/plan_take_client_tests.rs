@@ -56,12 +56,16 @@ fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generati
 
 /// The take a gate says to send, sent as the game sends it (recorded in `ledger`, then the request).
 fn send(a: &mut Reader, takes: &mut PlanTakes, ledger: &mut JoinerActions, gate: Gate) -> u32 {
-    let Gate::Send { pending, action } = gate else { panic!("expected a take to send, got {gate:?}") };
-    let hand = pending.hand;
-    let seq = ledger.record(pending, a.j.rc.next_input_seq());
-    takes.sent(seq, a.j.rc.next_input_seq());
-    a.j.rc.send_request(crate::remote_client::Request::Item(protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
-    seq
+    assert!(matches!(gate, Gate::Send), "expected a take to send, got {gate:?}");
+    let now = a.j.rc.next_input_seq();
+    takes
+        .dispatch(now, |pending, action| {
+            let hand = pending.hand;
+            let seq = ledger.record(pending, now);
+            a.j.rc.send_request(crate::remote_client::Request::Item(protocol::ItemActionPacket { seq, action, events_applied: 0, hand }));
+            Some(seq)
+        })
+        .expect("sent")
 }
 
 fn outcome(a: &Reader, seq: u32) -> protocol::ItemActionOutcomePacket {
@@ -374,6 +378,37 @@ fn a_window_closed_or_reopened_after_the_body_is_checked_takes_nothing() {
     assert!(!matches!(gate, Gate::Send { .. }), "closed and opened again at the same plaque: {gate:?}");
     assert!(!u.takes.busy());
     assert_eq!(papers(&u.slot), 1);
+}
+
+/// Fix round (B4-B9 review) — the sign-in check covers the send itself: a sign-in published between the
+/// frame's last look and the send (here at the very entry of the send's commit) sends nothing, pays nothing and
+/// frees the window; and a take that is no longer ready at the send (its edits went unsent, the link parked)
+/// is not sent either.
+#[test]
+fn a_sign_in_or_readiness_change_at_the_send_itself_sends_nothing() {
+    static P: Publication = Publication::new();
+    let mut t = ready("take-dispatch-gen", &P, 1);
+    assert!(matches!(t.gate(&P, None, true), Gate::Send));
+    P.before_commit_for_test("plan copy take", || {
+        signed_in(&P);
+    });
+    let mut called = false;
+    let sent = t.takes.dispatch(5, |_, _| {
+        called = true;
+        Some(1)
+    });
+    assert!(!called, "nothing is put on the link under another sign-in");
+    assert_eq!(sent, Err(crate::plan_copy::CopyRefusal::LookAgain.words()));
+    assert!(!t.takes.busy(), "the window is free again");
+    run(&mut t.hs, &mut [&mut t.a], 2);
+    assert!(!t.a.j.rc.pending_outcomes.iter().any(|o| matches!(o, RequestOutcome::Item(_))), "the host heard no take");
+    assert_eq!(papers(&t.slot), 1);
+
+    let mut u = ready("take-dispatch-ready", &P, 1);
+    assert!(matches!(u.gate(&P, None, true), Gate::Send));
+    let sent = u.takes.dispatch(5, |_, _| None);
+    assert!(sent.is_err(), "not ready at the send: not sent");
+    assert!(!u.takes.busy());
 }
 
 #[test]
