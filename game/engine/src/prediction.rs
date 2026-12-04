@@ -163,6 +163,18 @@ pub fn live_step_intent(intent: &PlayerIntent, fire: bool, joined_seat: bool) ->
     std::borrow::Cow::Owned(stepped)
 }
 
+/// Tier 3 S8g-2 (plan §12 F1/F3) — what a new connection starts with: no body epoch, base,
+/// release fence or fire wait (`prediction`), no drawn peer rope (`peers`), and no let-go owed
+/// from seat 0's last session (`let_go`). The body of `GameState::fresh_connection_rope_state`,
+/// which every connection replacement calls before it installs its client.
+pub fn fresh_connection(prediction: &mut OwnPrediction, peers: &mut crate::rope_wire::PeerRopeView, let_go: Option<&mut bool>) {
+    prediction.reset();
+    *peers = Default::default();
+    if let Some(let_go) = let_go {
+        *let_go = false;
+    }
+}
+
 /// One input sent to the server, and the body this client predicted from it.
 struct Sent {
     seq: u64,

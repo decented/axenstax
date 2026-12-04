@@ -186,6 +186,42 @@ fn trusted_seat_ropes_relayed_lending_and_owning() {
     }
 }
 
+/// Review minor (steps 3-4) — the production wiring of seat 0's position: on a lending and an
+/// owning host the host client's seat 0 moves by the input it sends over its loopback
+/// (`network_send_input`), and the list builder gates its sampled rope against the position that
+/// input set. Seat 0 moves 40 blocks: a rope sampled at the new place is listed only because the
+/// loopback input moved the server's seat there first (a stale position would put the anchor
+/// past the gate and drop it).
+#[test]
+fn trusted_seat_position_comes_through_the_real_loopback() {
+    for kind in [Kind::Lending, Kind::Owning] {
+        let mut rig = Rig::new(kind, &format!("loopback-pos-{kind:?}"));
+        let s0 = Vec3::new(10.5, 90.0, 10.5);
+        let moved = s0 + Vec3::new(40.0, 0.0, 0.0);
+        let send = |rig: &Rig, at: Vec3, tick: u64| {
+            let input = protocol::InputPacket { tick, x: at.x, y: at.y, z: at.z, health: 20.0, ..Default::default() };
+            rig.hs.local_transports[0].send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+        };
+        send(&rig, s0, 1);
+        rig.tick();
+        let (client, _) = rig.join("Watcher");
+        send(&rig, s0, 2);
+        rig.tick();
+        assert!((rig.hs.server.players[0].player.pos - s0).length() < 1e-4, "{kind:?}: the loopback set seat 0");
+        // The host's seat 0 moves; its input and its sampled rope go out in the same frame.
+        send(&rig, moved, 3);
+        rig.hs.sync_local_ropes(&[(moved, true, Some(above(moved)))]);
+        let (ups, list) = one_tick(&mut rig, &client);
+        let broadcast = ups[0].players.iter().find(|p| p.player_index == 0).map(|p| p.x);
+        assert_eq!(broadcast, Some(moved.x), "{kind:?}: the roster says where seat 0 now is");
+        assert_eq!(
+            list,
+            Some(vec![PeerRope { index: 0, cell: above(moved).cell.to_array(), face: 3 }]),
+            "{kind:?}: listed against the position the loopback input set"
+        );
+    }
+}
+
 /// A seat that dies after its rope was sampled (a hit the server lands between two samples)
 /// leaves the list at once: the builder skips the dead whatever their last sample held. And a
 /// sample whose anchor is past the gate from the sampled position is never stored at all (on

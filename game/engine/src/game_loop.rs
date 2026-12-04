@@ -5673,11 +5673,8 @@ impl super::GameState {
     /// Tier 3 S8g-2 (plan §12 F1/F3, recheck minor) — a new connection starts with no body
     /// epoch, prediction base, release fence, fire wait or drawn peer rope from an earlier one.
     pub(crate) fn fresh_connection_rope_state(&mut self) {
-        self.own_prediction.reset();
-        self.peer_ropes = Default::default();
-        if let Some(slot) = self.players.first_mut() {
-            slot.rope_let_go = false;
-        }
+        let let_go = self.players.first_mut().map(|slot| &mut slot.rope_let_go);
+        crate::prediction::fresh_connection(&mut self.own_prediction, &mut self.peer_ropes, let_go);
     }
 
     /// Tier 3 S8g — what seat `pidx` may do with a grapple rope now (`grapple::SeatGate`):

@@ -615,9 +615,10 @@ fn connection_replacement_clears_release_epoch_base_and_peer_list() {
     pred.await_new_body(2);
     let mut peers = crate::rope_wire::PeerRopeView::default();
     peers.apply(crate::rope_wire::PeerIntake::List(vec![crate::protocol::PeerRope { index: 1, cell: [0, 72, 0], face: 3 }]));
-    // What `fresh_connection_rope_state` does.
-    pred.reset();
-    peers = Default::default();
+    // The production helper (`GameState::fresh_connection_rope_state` is a call to it).
+    let mut let_go = true;
+    fresh_connection(&mut pred, &mut peers, Some(&mut let_go));
+    assert!(!let_go, "no let-go owed from the last session");
     assert_eq!(pred.epoch(), 0, "a rejoin never carries an old epoch");
     assert_eq!(pred.release(), ReleaseFence::Clear);
     assert!(!pred.hold_fire());
@@ -673,4 +674,25 @@ fn support_only_disagreement_with_identical_collision_moves_nothing_server_lands
     }
     assert_eq!(client_hurt, Some(0), "the client's rope supported it");
     assert!(server_hurt.is_some_and(|d| d > 0), "the server's did not: it lands the damage ({server_hurt:?})");
+}
+
+/// Review minor (steps 3-4) — the production wiring of the reset: every place `game_loop`
+/// installs a new `RemoteClient` calls `fresh_connection_rope_state` just before it, and that
+/// method is the call to [`fresh_connection`] the test above drives.
+#[test]
+fn every_connection_replacement_goes_through_the_fresh_connection_helper() {
+    let src = include_str!("game_loop.rs");
+    let lines: Vec<&str> = src.lines().collect();
+    let installs: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.contains("self.remote_client = Some(")).map(|(i, _)| i).collect();
+    assert!(installs.len() >= 3, "the join paths: {installs:?}");
+    for &i in &installs {
+        assert!(
+            lines[i.saturating_sub(3)..i].iter().any(|l| l.trim() == "self.fresh_connection_rope_state();"),
+            "game_loop.rs line {}: a client installed without fresh_connection_rope_state",
+            i + 1
+        );
+    }
+    let body = src.split("pub(crate) fn fresh_connection_rope_state(&mut self) {").nth(1).expect("the method");
+    let body = &body[..body.find("\n    }").expect("its end")];
+    assert!(body.contains("crate::prediction::fresh_connection(&mut self.own_prediction, &mut self.peer_ropes"), "{body}");
 }
