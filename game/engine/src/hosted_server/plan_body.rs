@@ -163,6 +163,11 @@ impl PlanBodies {
 /// inflates to and decodes) within `max_encoded`, and the deflated bytes (what the wire carries) within
 /// `max_deflated`.
 pub(crate) fn wire_blob(canonical: &crate::plan::PlanData, max_encoded: u64, max_deflated: u64) -> Option<Box<[u8]>> {
+    // Codex review of B1 to B3, fix 6: the size is known before the encoding is built (rebuilding a kept body's
+    // lineage can lengthen its names past the bound its kept body was within).
+    if crate::plan_wash::encoded_len(canonical) > max_encoded {
+        return None;
+    }
     let bytes = crate::plan_keep::encode(canonical);
     #[cfg(test)]
     WIRE_ENCODES.with(|n| n.set(n.get() + 1));
