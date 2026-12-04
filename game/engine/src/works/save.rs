@@ -47,10 +47,18 @@ pub fn encode(saved: &SavedWorks) -> Option<SavedWorksBlob> {
     (!saved.works.is_empty()).then(|| SavedWorksBlob { rows: bincode::serialize(saved).expect("a Works field encodes") })
 }
 
+/// The Works' keep role on `world` (fix round, review major 1): the Plan keep's (`Off` on a joined client's world,
+/// `Asleep` in both worlds of a two-world `--no-lend` host), and `Asleep` in any `--no-lend` process (owner call 2),
+/// a standalone session whose Plan keep keeps included: no row is in play, nothing removes one, and a save writes
+/// field 69 back as it loaded.
+pub fn role(world: &World) -> KeepRole {
+    world.plan_keep.role()
+}
+
 /// Field 69 of a save of `world`: a keeping world writes its Works (`None` when it has none); a sleeping
 /// world writes back what it loaded; a joined client's world writes none.
 pub fn capture(world: &World) -> Option<SavedWorksBlob> {
-    match (world.plan_keep.role(), &world.works.carried) {
+    match (role(world), &world.works.carried) {
         (KeepRole::Off, _) => None,
         (KeepRole::Asleep, Some(carried)) => carried.clone(),
         _ => encode(&world.works.to_saved()),
@@ -65,7 +73,7 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
         log::warn!("works: the saved field is past the {MAX_WORKS_BYTES}-byte cap; it starts empty");
         return;
     }
-    match world.plan_keep.role() {
+    match role(world) {
         KeepRole::Off => {}
         KeepRole::Asleep => world.works.carried = Some(save.works.clone()),
         KeepRole::Keeps => {

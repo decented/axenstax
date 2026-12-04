@@ -5320,13 +5320,10 @@ impl super::GameState {
     /// (`apply_world_rules`, before any column is generated) and when a hosted server is attached. Not the
     /// `--no-lend` flag itself: a standalone session in a process that carries it keeps as usual.
     pub(crate) fn fix_keep_role(&mut self) {
-        let role = if self.joined() {
-            crate::plan_keep::KeepRole::Off
-        } else if self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots) {
-            crate::plan_keep::KeepRole::Asleep
-        } else {
-            crate::plan_keep::KeepRole::Keeps
-        };
+        let role = crate::plan_keep::KeepRole::for_session(
+            self.joined(),
+            self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots),
+        );
         self.world.plan_keep.set_role(role);
     }
 

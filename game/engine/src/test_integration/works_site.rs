@@ -459,20 +459,34 @@ fn first(marks: &[Mark], m: Mark) -> Option<usize> {
     marks.iter().position(|x| *x == m)
 }
 
-/// On a works beat: everything that ran this tick of falling blocks, machines, physics and places is before Works;
-/// the mobs after. `need` lists the marks that must have run this tick.
-fn assert_order(path: &str, marks: &[Mark], need: &[Mark]) {
+/// Where a path's death sweep stands against Works (fix round, review major 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Deaths {
+    /// After Works and the mobs, in the same logical tick (dedicated; standalone by its source order).
+    After,
+    /// At the logical tick's start, before the lend window (a lending host: its client's death boundary, where the
+    /// sweep of the deaths up to the end of the previous window runs; documented in plan §S9-3 and W §3.3).
+    AtTickStart,
+}
+
+/// On a works beat: every prerequisite (falling blocks, machines, player physics and the Places phase) ran THIS
+/// tick and before Works (fix round, review major 2: none may be absent); the mobs after; the death sweep once, where
+/// `deaths` says.
+fn assert_order(path: &str, marks: &[Mark], deaths: Deaths) {
     let works = first(marks, Mark::System(SimSystem::Works)).unwrap_or_else(|| panic!("{path}: Works ran on the beat: {marks:?}"));
-    for m in need {
-        assert!(marks.contains(m), "{path}: {m:?} ran this tick: {marks:?}");
-    }
     for before in [SimSystem::FallingBlocks, SimSystem::Machines, SimSystem::Places].map(Mark::System).into_iter().chain([Mark::Physics]) {
-        if let Some(i) = marks.iter().rposition(|x| *x == before) {
-            assert!(i < works, "{path}: {before:?} before Works: {marks:?}");
-        }
+        let i = marks.iter().rposition(|x| *x == before).unwrap_or_else(|| panic!("{path}: {before:?} ran on the beat: {marks:?}"));
+        assert!(i < works, "{path}: {before:?} before Works: {marks:?}");
     }
     let mobs = marks.iter().rposition(|x| *x == Mark::System(SimSystem::MobAi)).unwrap_or_else(|| panic!("{path}: the mobs ran: {marks:?}"));
     assert!(mobs > works, "{path}: the mobs after Works: {marks:?}");
+    let death = Mark::System(SimSystem::DespawnDead);
+    assert_eq!(marks.iter().filter(|m| **m == death).count(), 1, "{path}: one death sweep: {marks:?}");
+    let d = first(marks, death).unwrap();
+    match deaths {
+        Deaths::After => assert!(d > mobs, "{path}: the death sweep after Works and the mobs: {marks:?}"),
+        Deaths::AtTickStart => assert!(d < works && first(marks, Mark::Physics).is_none_or(|p| d < p), "{path}: the death sweep at the tick's start: {marks:?}"),
+    }
 }
 
 #[test]
@@ -490,27 +504,32 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
         let marks = rec.take();
         if marks.contains(&Mark::System(SimSystem::Works)) {
             beats += 1;
-            assert_order("dedicated", &marks, &[Mark::System(SimSystem::Places), Mark::Physics, Mark::System(SimSystem::FallingBlocks), Mark::System(SimSystem::Machines)]);
+            assert_order("dedicated", &marks, Deaths::After);
         }
     }
     assert_eq!(beats, 3, "dedicated: every 20 ticks");
 
-    // Lent: the host's early machine phase, then the authority window.
-    let mut hs = HostedServer::start_host(1, format!("works-order-lent-{}", std::process::id()), 42, 0, RemoteTransport::WebSocket { port: 0 }, HostWorld::Owned)
-        .expect("host starts");
-    let mut host = crate::sim_lend::OwnedSimParts::take_from(&mut hs);
-    host.world.pace = 2;
-    let mut beats = 0;
-    for _ in 0..60 {
-        let _ = rec.take();
-        host.lend_tick(&mut hs);
-        let marks = rec.take();
-        if marks.contains(&Mark::System(SimSystem::Works)) {
-            beats += 1;
-            assert_order("lent", &marks, &[Mark::System(SimSystem::Places), Mark::Physics, Mark::System(SimSystem::FallingBlocks), Mark::System(SimSystem::Machines)]);
+    // Lent: the host's early machine phase and death boundary, then the authority window; once from a clock on the
+    // beat, once from a first lend whose host clock stands off it (17: review major 2, the server's falling counter
+    // must take the host clock's phase).
+    for start in [0u64, 17] {
+        let mut hs = HostedServer::start_host(1, format!("works-order-lent-{start}-{}", std::process::id()), 42, 0, RemoteTransport::WebSocket { port: 0 }, HostWorld::Owned)
+            .expect("host starts");
+        let mut host = crate::sim_lend::OwnedSimParts::take_from(&mut hs);
+        host.world.pace = 2;
+        host.clock.tick_counter = start;
+        let mut beats = 0;
+        for _ in 0..60 {
+            let _ = rec.take();
+            host.lend_tick(&mut hs);
+            let marks = rec.take();
+            if marks.contains(&Mark::System(SimSystem::Works)) {
+                beats += 1;
+                assert_order(&format!("lent from {start}"), &marks, Deaths::AtTickStart);
+            }
         }
+        assert_eq!(beats, 3, "lent from {start}: every 20 ticks, once");
     }
-    assert_eq!(beats, 3, "lent: every 20 ticks, once");
     drop(rec);
 
     // Standalone: `GameState::tick` (the GPU harness drives it: `game_harness_a_member_picks_the_lighthouse_...`);
@@ -526,6 +545,7 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
     assert!(tick < works && machines < works, "falling blocks and machines first");
     assert!(works < at("if self.tick_bloom() {"), "bloom after");
     assert!(works < at("crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);"), "the mobs after");
+    assert!(works < at("        self.tick_deaths();\n"), "the death sweep after");
     assert_eq!(src.matches("crate::works::phase::run(").count(), 1, "one standalone call");
 }
 
@@ -543,6 +563,41 @@ fn the_works_phase_sweeps_a_stone_gone_by_a_path_that_did_not_tell_it() {
     assert_eq!(w.works.len(), 1, "the table was not told");
     crate::works::phase::run(&mut w, 40);
     assert!(w.works.is_empty(), "the phase's backstop dropped it");
+}
+
+/// Fix round (review minor) — the sweep drops a row only on evidence: the stone's own section is resident (live or
+/// in the evicted store, which reads through) and holds no stone. An evicted column keeps its row (the stone reads
+/// through); a wholly absent column, and a column where only another section is resident, keep it too (an absent
+/// section is no evidence of air).
+#[test]
+fn the_works_sweep_drops_a_row_only_when_the_stones_own_section_is_resident() {
+    let s = stone_at(BASE);
+    let (cx, cy, cz) = World::block_to_chunk(s.0, s.1, s.2);
+    // Evicted: the column's chunks sit in the store; the stone reads through and stands.
+    let mut w = site_world(s);
+    pick_as(&mut w, 0, None, None, s).unwrap();
+    assert!(w.evict_column(cx, cz), "the column is kept in the store");
+    crate::works::phase::run(&mut w, 20);
+    assert_eq!(w.works.len(), 1, "an evicted column keeps its row");
+    assert!(w.restore_column(cx, cz));
+    crate::works::phase::run(&mut w, 40);
+    assert_eq!(w.works.len(), 1, "and it is back");
+    // Wholly absent.
+    let mut w = site_world(s);
+    pick_as(&mut w, 0, None, None, s).unwrap();
+    w.discard_column(cx, cz);
+    crate::works::phase::run(&mut w, 20);
+    assert_eq!(w.works.len(), 1, "an absent column is no evidence");
+    // Only another section resident: the ground's section under the stone stays, the stone's own section is gone.
+    let mut w = site_world(s);
+    pick_as(&mut w, 0, None, None, s).unwrap();
+    w.set_block(s.0, s.1 - 20, s.2, block::STONE);
+    let ground = World::block_to_chunk(s.0, s.1 - 20, s.2).1;
+    assert_ne!(ground, cy, "another section");
+    w.remove_chunk(cx, cy, cz);
+    assert!(w.column_holds_blocks(cx, cz), "the column still holds blocks");
+    crate::works::phase::run(&mut w, 20);
+    assert_eq!(w.works.len(), 1, "an absent stone section is no evidence");
 }
 
 // ── `--no-lend` (owner call 2) ───────────────────────────────────────────────────────────────
@@ -573,6 +628,34 @@ fn a_no_lend_process_offers_no_great_work_and_saves_field_69_back_unchanged() {
     assert!(!crate::works::phase::runs_here(&asleep.server.world) || asleep.server.world.pace == 0, "no phase");
     asleep.server.try_save().unwrap();
     assert_eq!(super::plan_keep_save::saved("w").works, field, "written back byte for byte");
+}
+
+/// Fix round (review major 1) — a standalone session in a `--no-lend` process: its world's keep role is the one
+/// production picks (`KeepRole::for_session`, as `GameState::fix_keep_role` calls it: `Keeps`), and still the Works
+/// sleep. A stage-0 stone broken there leaves field 69 as it loaded, byte for byte, and nothing is in play.
+#[test]
+fn a_no_lend_standalone_session_leaves_field_69_unchanged_when_its_stone_breaks() {
+    let s = stone_at(BASE);
+    let _root = crate::save::WorldsRootGuard::new("works-site-no-lend-standalone");
+    let mut h = super::plan_keep_save::fresh("w");
+    h.server.world.set_block(s.0, s.1, s.2, block::WORK_STONE);
+    h.server.world.works.pick(testing::chosen(PLACE, s)).unwrap();
+    h.server.try_save().unwrap();
+    let field = super::plan_keep_save::saved("w").works;
+    assert!(field.is_some());
+    let _off = crate::hosted_server::NoLendForTest::on();
+    let role = crate::plan_keep::KeepRole::for_session(false, false);
+    assert_eq!(role, crate::plan_keep::KeepRole::Keeps, "the Plan keep keeps in a standalone session");
+    let mut opened = super::plan_keep_save::open_as("w", role);
+    assert!(opened.server.world.works.is_empty(), "nothing in play");
+    assert_eq!(crate::works::save::role(&opened.server.world), crate::plan_keep::KeepRole::Asleep, "the Works sleep");
+    opened.server.world.set_block(s.0, s.1, s.2, block::AIR);
+    opened.server.try_save().unwrap();
+    assert_eq!(super::plan_keep_save::saved("w").works, field, "written back byte for byte");
+    // The role is fixed in one place: `fix_keep_role` asks `KeepRole::for_session`.
+    let src = include_str!("../game_loop.rs");
+    let fix = src.find("pub(crate) fn fix_keep_role(&mut self)").expect("fix_keep_role");
+    assert!(src[fix..fix + 600].contains("crate::plan_keep::KeepRole::for_session("));
 }
 
 // ── The Site Board's derived row ─────────────────────────────────────────────────────────────
