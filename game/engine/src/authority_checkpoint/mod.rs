@@ -377,6 +377,18 @@ pub(crate) fn state_record(server: &GameServer, family: u8) -> Vec<u8> {
     server.bound_records().expect("the state encodes").state.family(family).clone()
 }
 
+/// This server's players record, decoded, changed by `edit` and encoded again: for the tests of
+/// a slot whose fields each read but together name a body no server could hold (S8g-2 fix round).
+#[cfg(test)]
+pub(crate) fn players_record_with(server: &GameServer, edit: impl FnOnce(&mut [crate::server::ServerPlayer])) -> Vec<u8> {
+    let bytes = state_record(server, records::PLAYERS);
+    let mut players = players::read_all(&mut codec::Reader::new(&bytes)).map_err(|e| e.0).expect("the players read");
+    edit(&mut players);
+    let mut w = codec::Writer::uncapped();
+    players::write_all(&mut w, &players).expect("the players encode");
+    w.into_bytes()
+}
+
 /// `pieces` and a tree of `flat` written, and the checkpoint's digest of the tree replaced
 /// and resealed.
 #[cfg(test)]

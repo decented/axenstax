@@ -365,3 +365,115 @@ fn save_sidecar_export_never_carry_a_rope() {
         assert!(!named, "{file} names a rope: a persisted form may now carry one (plan §9)");
     }
 }
+
+/// S8g-2 fix round (Codex diff review, major 1) — the checkpoint with its players record changed
+/// by `edit` on the climber's slot, bound and resealed (the digests and the seal all vouch for
+/// it), restored. Every field still reads on its own; only the slot as a whole is impossible.
+fn restore_edited(
+    h: &TestHost,
+    bytes: &[u8],
+    slot: usize,
+    edit: impl FnOnce(&mut crate::server::ServerPlayer),
+) -> Result<crate::server::GameServer, crate::authority_checkpoint::RestoreError> {
+    let players = crate::authority_checkpoint::players_record_with(&h.server, |p| edit(&mut p[slot]));
+    restore(h, &crate::authority_checkpoint::rebind_state(&h.server, bytes, b'u', players))
+}
+
+fn assert_refused(h: &TestHost, bytes: &[u8], slot: usize, what: &str, needle: &str, edit: impl FnOnce(&mut crate::server::ServerPlayer)) {
+    match restore_edited(h, bytes, slot, edit).err() {
+        Some(crate::authority_checkpoint::RestoreError::InvalidCheckpoint(why)) => {
+            assert!(why.contains(needle), "{what}: refused, but for this: {why}");
+        }
+        other => panic!("{what}: expected InvalidCheckpoint, got {other:?}"),
+    }
+}
+
+fn assert_restores(h: &TestHost, bytes: &[u8], slot: usize, what: &str, edit: impl FnOnce(&mut crate::server::ServerPlayer)) {
+    if let Err(e) = restore_edited(h, bytes, slot, edit) {
+        panic!("{what}: a body a server could hold is refused: {e:?}");
+    }
+}
+
+/// S8g-2 fix round (Codex diff review, major 1) — a restore refuses a rope or a fence the
+/// server's own rope code could never have left: a rope on a dead body or a fenced one, on a body
+/// the server does not step, on a joiner with no hook in its copy's effective off-hand, or
+/// stretched past the break (`grapple::breaks`, the final rope check every tick ends with); and a
+/// body epoch that starts past the next input (`fence_body` starts it at `last_input_tick + 1`).
+/// Each is refused cleanly as an invalid checkpoint, never a panic, and the control beside each
+/// (the edge a server can reach) restores.
+#[test]
+fn restore_refuses_a_rope_or_fence_no_server_could_hold() {
+    let _root = WorldsRootGuard::new("s8g2-ckpt-rope-impossible");
+    let (mut a, slot) = climber("s8g2-ckpt-rope-impossible");
+    queue(&mut a, slot, fire());
+    a.tick(1);
+    let rope = a.server.players[slot].player.rope.expect("hooked");
+    let bytes = persist_and_checkpoint(&mut a);
+    assert_restores(&a, &bytes, slot, "the capture as it is", |_| {});
+
+    assert_refused(&a, &bytes, slot, "a rope on a dead body", "a rope on a dead or fenced body", |sp| sp.combat.dead = true);
+    assert_refused(&a, &bytes, slot, "a rope on a fenced body", "a rope on a dead or fenced body", |sp| sp.death_fenced = true);
+    assert_refused(&a, &bytes, slot, "a rope on a body the server doesn't step", "a rope on a body the server doesn't step", |sp| {
+        sp.server_simulated = false
+    });
+    assert_refused(&a, &bytes, slot, "a joiner's rope with an empty off-hand", "a rope with no hook in the off-hand", |sp| sp.offhand = None);
+    assert_refused(&a, &bytes, slot, "a joiner's rope with a pickaxe in the off-hand", "a rope with no hook in the off-hand", |sp| {
+        sp.offhand = Some(ItemStack::new_tool(Tool::new(ToolType::Pickaxe, ToolMaterial::Wood)))
+    });
+    assert_restores(&a, &bytes, slot, "a hook in the main hand too", |sp| sp.inventory.set_slot(sp.hotbar_slot, Some(hook())));
+
+    // The hand `CUT_SLACK + 0.5` past the rope's length is past the break; `CUT_SLACK - 0.5` holds.
+    let at = |past: f32| rope.anchor() - crate::grapple::HAND - Vec3::Z * (rope.length + past);
+    assert_refused(&a, &bytes, slot, "a rope past its break", "a rope stretched past its break", |sp| {
+        sp.player.pos = at(crate::grapple::CUT_SLACK + 0.5)
+    });
+    assert_restores(&a, &bytes, slot, "a rope stretched within its slack", |sp| sp.player.pos = at(crate::grapple::CUT_SLACK - 0.5));
+
+    // The epoch: from the next input at most, a rope or none.
+    assert_refused(&a, &bytes, slot, "an epoch from two inputs on", "a body epoch that starts past its next input", |sp| {
+        sp.epoch_from = sp.last_input_tick + 2
+    });
+    assert_restores(&a, &bytes, slot, "an epoch from the next input", |sp| sp.epoch_from = sp.last_input_tick + 1);
+    assert_refused(&a, &bytes, slot, "an epoch past the end", "a body epoch that starts past its next input", |sp| {
+        sp.player.rope = None;
+        sp.last_input_tick = 7;
+        sp.epoch_from = u64::MAX;
+    });
+    assert_restores(&a, &bytes, slot, "an epoch at the end", |sp| {
+        sp.last_input_tick = u64::MAX;
+        sp.epoch_from = u64::MAX;
+    });
+    // A dead, fenced body with no rope is what a death leaves: it restores.
+    assert_restores(&a, &bytes, slot, "dead and fenced with no rope", |sp| {
+        sp.player.rope = None;
+        sp.combat.dead = true;
+        sp.death_fenced = true;
+    });
+}
+
+/// S8g-2 fix round (Codex diff review, major 3, pre-existing) — step credit past the bank
+/// (`MAX_STEP_CREDIT`) is refused at restore, cleanly; the bank itself restores.
+#[test]
+fn restore_refuses_step_credit_past_the_bank() {
+    let _root = WorldsRootGuard::new("s8g2-ckpt-step-credit");
+    let (mut a, slot) = climber("s8g2-ckpt-step-credit");
+    a.tick(1);
+    let bytes = persist_and_checkpoint(&mut a);
+    let bank = crate::server::MAX_STEP_CREDIT;
+    assert_restores(&a, &bytes, slot, "a full bank", |sp| sp.step_credit = bank);
+    for credit in [bank + 1, u32::MAX] {
+        assert_refused(&a, &bytes, slot, &format!("credit {credit}"), "step credit past the bank", |sp| sp.step_credit = credit);
+    }
+}
+
+/// S8g-2 fix round (Codex diff review, major 3, defence in depth) — a body holding the most
+/// credit a `u32` can hold steps without an overflow panic, and the bank is clamped.
+#[test]
+fn a_body_with_credit_at_u32_max_steps_without_overflow() {
+    let _root = WorldsRootGuard::new("s8g2-step-credit-max");
+    let (mut a, slot) = climber("s8g2-step-credit-max");
+    a.server.players[slot].step_credit = u32::MAX;
+    queue(&mut a, slot, PlayerIntent::default());
+    a.tick(1);
+    assert!(a.server.players[slot].step_credit <= crate::server::MAX_STEP_CREDIT, "the bank is clamped");
+}
