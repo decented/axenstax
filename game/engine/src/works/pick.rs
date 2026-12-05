@@ -4,7 +4,8 @@
 //! A pick is made at a LOCAL seat only (owner calls 10 and 11: no joined seat places a Foundation Stone in S9, and
 //! a dedicated server has no local seat, so it cannot start a Work). [`pick`] checks the site and inserts the row
 //! in one call on one borrow of the world, with the row's whole reservation (`Works::pick`); sets the home credit
-//! (`home_as`) to the world's owner persona, or to the picking persona on a world with no owner; and records
+//! (`home_as`) to the picking persona when it is proven and is the world's owner (or the world has none), never to
+//! the saved owner alone; and records
 //! "Chose it" for the participant. [`commit_local`] is the window's way in: it re-reads the Work at the stone
 //! inside `persona_bound::commit_at`, so a sign-in change or a row that moved since the window opened refuses.
 //!
@@ -97,9 +98,9 @@ pub struct Request {
 }
 
 /// Choose Work `req.id` at the Foundation Stone at `req.stone`, for a local seat `actor`. Checks the site and
-/// inserts the row in one call: `home_as` is the world's owner persona, else the actor's own persona if it has one
-/// (the first persona to act), else unbound; "Chose it" is recorded once, for the participant. Returns the row's
-/// index.
+/// inserts the row in one call: `home_as` is the actor's own persona when it has one (seat 0, proven at this moment)
+/// and the world has no owner or that persona IS the owner, else unbound ([`keys::home_for`]); "Chose it" is
+/// recorded once, for the participant. Returns the row's index.
 pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Request) -> Result<usize, PickRefusal> {
     let Request { id, stone, ref owner, tick, day } = *req;
     if asleep() {
@@ -111,11 +112,9 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
     }
     let site = site::check(world, registry, def, stone, &actor.standing).map_err(PickRefusal::Site)?;
     let mut row = SavedWork::chosen(id, site.place, site.incarnation, stone, tick, day);
-    row.home_as = owner.clone().or(match &actor.key {
-        WorkKey::Npub(n) => Some(n.clone()),
-        _ => None,
-    })
-    .map(WorkKey::Npub);
+    // Only a persona proven at this moment binds the home credit, and on an owned world only the owner itself: the
+    // saved owner alone binds nothing (owner-path fix; `keys::home_for`).
+    row.home_as = keys::home_for(owner.as_deref(), &actor.key).map(WorkKey::Npub);
     if let Some(who) = keys::participant(&row, &actor.key) {
         row.deeds.push((DEED_CHOSE, 0, who));
     }

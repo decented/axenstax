@@ -307,17 +307,24 @@ replaced that with two sizes.)
   window states both before the Work is begun, in plain words, with no pressure to wait.
 - A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
-- **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its verified
-  persona (seat 0 signed in) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
+- **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its proven
+  persona (seat 0 signed in, proven) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
   persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
-  signed in as the owner and seat 1 are one participant; `Someone` (a carried home credit) is nobody. A pick sets
-  `home_as` to the world owner's npub on an owned world, else to the picking persona when seat 0 is signed in with a
-  **proven** persona (fix round: `persona_bound::proven_persona`, a live QR pairing or an answered challenge; an
-  offline cached identity or an unproven pasted pairing counts as no persona, so that seat plays as `Home` and binds
-  nothing), else leaves it unbound. In S9-3 the pick is the only production write that binds `home_as`; `acting` is
-  the entry later local actions take (S9-4 on: Build steps, Keystones, the garden, the Raise) and has no production
-  caller yet. From then an unbound `home_as` is bound by the first proven persona acting at a **local** seat
-  (`acting`, never a joiner), once: every `Home` in the row's deeds, thanks, `laid`, `planted` and `grown` becomes
+  signed in as the owner and seat 1 are one participant once `home_as` is bound to the owner; `Someone` (a carried
+  home credit) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
+  seat 0's persona as `persona_bound::proven_persona` reads it (a live QR pairing or an answered challenge) inside
+  the pick's commit (`persona_bound::commit_at`, under the publication's lock and the stamp's generation). An
+  offline cached identity, an unproven pasted pairing, seat 0 signed out and every other local seat count as no
+  persona: that seat plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
+  has no saved owner or that persona **is** the saved owner (`WorldMeta.owner_pubkey`, `works::keys::home_for`);
+  otherwise it leaves `home_as` unbound, so "Chose it" is `Home` (which names no one) or the proven persona itself.
+  The saved owner is never bound on its own (owner-path fix: a world's first save claims whatever key is published,
+  an offline cached one included, so the saved owner proves nobody); a different proven persona on an owned world is
+  a second person and does not take the owner's home credit. In S9-3 the pick is the only production write that
+  binds `home_as`; `acting` is the entry later local actions take (S9-4 on: Build steps, Keystones, the garden, the
+  Raise) and has no production caller yet. From then an unbound `home_as` is bound by the first proven persona
+  acting at a **local** seat (`acting`, never a joiner) that `home_for` allows (on an owned world, only the owner),
+  once: every `Home` in the row's deeds, thanks, `laid`, `planted` and `grown` becomes
   that npub (`rewrite_home`), a deed both held collapses to one, and two tallies merge capped. The "Chose it" deed
   is recorded once, for the participant. The persona is read with its sign-in generation in one read
   (`persona_bound::Stamp::at`) and the commit re-checks that binding (`persona_bound::commit_at`), so a sign-in

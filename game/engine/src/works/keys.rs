@@ -10,8 +10,10 @@
 //! - [`participant`]: `Npub` stays itself; `Home` is the Work's `home_as` once bound; `Someone` (a carried home
 //!   credit) is never a person.
 //!
-//! `home_as` binds once ([`bind_home`]): at the pick to the world's owner persona if it has one, else to the
-//! picking persona when it is proven. In S9-3 the pick is the only production write that binds it; [`acting`] is
+//! `home_as` binds once ([`bind_home`]), and only to a persona proven at that moment ([`home_for`]): on an owned
+//! world only when that persona IS the saved owner (the saved owner alone binds nothing: a world's first save
+//! claims whatever key is published, an offline cached one included), on an unowned world to the first proven
+//! persona. In S9-3 the pick is the only production write that binds it; [`acting`] is
 //! the entry later local actions (S9-4 on) will take, binding an unbound home credit to the first proven persona
 //! that acts in that Work at a local seat, and has no production caller yet. In that same call every `Home` in the
 //! row becomes that npub, so the home credit and the persona at the keyboard are one person for that Work. Once
@@ -41,6 +43,18 @@ pub fn owner_npub(owner_hex: Option<&str>) -> Option<String> {
     let mut key = [0u8; 32];
     hex::decode_to_slice(owner_hex?, &mut key).ok()?;
     Some(npub_of(&key))
+}
+
+/// Who the home credit may be bound to now (S9-3 owner-path fix, the participant rule): `proven` is a raw local key
+/// made from a persona proven at this moment (`local` fed by the persona a `persona_bound` commit hands, which is
+/// `proven_persona`). Its npub, when the world has no owner or `owner` (the saved owner, as an npub) is that same
+/// npub; otherwise nobody. The saved owner is never bound on its own: it may have been claimed by an unproven key.
+pub fn home_for(owner: Option<&str>, proven: &WorkKey) -> Option<String> {
+    let WorkKey::Npub(n) = proven else { return None };
+    match owner {
+        Some(o) if o != n => None,
+        _ => Some(n.clone()),
+    }
 }
 
 /// The participant rule: the canonical key a raw key counts as in `work`. Every place that records or counts a
@@ -81,14 +95,15 @@ pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
 /// A body acted in row `at`'s Work (plan §3): the entry every later action (S9-4 on) takes before it records a
 /// person; no production caller in S9-3, where the pick binds by itself. `raw` must come from [`local`] fed by a
 /// proven persona (`persona_bound`), or [`joiner`]. A verified
-/// persona acting at a LOCAL seat binds an unbound home credit to itself first ([`bind_home`]); a joiner never
-/// binds it. Returns the participant the action counts as (`None` for `Someone`, or for no row).
-pub fn acting(works: &mut Works, at: usize, raw: &WorkKey, local_seat: bool) -> Option<WorkKey> {
+/// persona acting at a LOCAL seat binds an unbound home credit to itself first ([`bind_home`]) when [`home_for`]
+/// allows it (`owner`: the world's saved owner as an npub; a persona that is not the owner never binds it); a
+/// joiner never binds it. Returns the participant the action counts as (`None` for `Someone`, or for no row).
+pub fn acting(works: &mut Works, at: usize, raw: &WorkKey, local_seat: bool, owner: Option<&str>) -> Option<WorkKey> {
     if local_seat
-        && let WorkKey::Npub(n) = raw
         && works.get(at).is_some_and(|w| w.home_as.is_none())
+        && let Some(n) = home_for(owner, raw)
     {
-        bind_home(works, at, n);
+        bind_home(works, at, &n);
     }
     participant(works.get(at)?, raw)
 }

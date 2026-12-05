@@ -395,14 +395,26 @@ fn a_world_claimed_by_an_unproven_key_binds_no_home_and_names_no_one() {
 }
 
 #[test]
-fn home_is_the_owner_persona_on_an_owned_world() {
+fn home_on_an_owned_world_binds_only_to_the_owner_proven_at_seat_0() {
     let s = stone_at(BASE);
     let mut w = site_world(s);
     let _g = persona_bound::bound_as(1, None);
+    // Seat 1 has no persona: the saved owner alone binds nothing and "Chose it" names no one.
     let at = pick_as(&mut w, 1, None, Some(O), s).expect("seat 1 picks");
-    let row = w.works.get(at).unwrap();
-    assert_eq!(row.home_as, Some(WorkKey::Npub(npub(O))), "the owner persona");
-    assert_eq!(chose(&w, at), vec![WorkKey::Npub(npub(O))], "Home chose it, as the owner");
+    assert_eq!(w.works.get(at).unwrap().home_as, None, "the saved owner is not bound on its own");
+    assert_eq!(chose(&w, at), vec![WorkKey::Home], "Home chose it, naming no one");
+    // Later local actions: another proven persona does not bind the owner's home credit; the owner proven does.
+    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(B)), true, Some(&npub(O))), Some(WorkKey::Npub(npub(B))));
+    assert_eq!(w.works.get(at).unwrap().home_as, None, "B is not the owner");
+    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(O)), true, Some(&npub(O))), Some(WorkKey::Npub(npub(O))));
+    assert_eq!(w.works.get(at).unwrap().home_as, Some(WorkKey::Npub(npub(O))), "the owner, proven, binds it");
+    assert_eq!(chose(&w, at), vec![WorkKey::Npub(npub(O))], "and the deed is the owner's now");
+    // The rule itself.
+    assert_eq!(keys::home_for(Some(&npub(O)), &WorkKey::Home), None);
+    assert_eq!(keys::home_for(None, &WorkKey::Home), None);
+    assert_eq!(keys::home_for(None, &keys::local(0, Some(A))), Some(npub(A)));
+    assert_eq!(keys::home_for(Some(&npub(O)), &keys::local(0, Some(A))), None);
+    assert_eq!(keys::home_for(Some(&npub(O)), &keys::local(0, Some(O))), Some(npub(O)));
 }
 
 #[test]
@@ -429,11 +441,11 @@ fn home_binds_to_the_first_persona_that_acts_on_an_unowned_world_and_its_rows_ar
     assert_eq!(chose(&w, at), vec![WorkKey::Home]);
     w.works.grow(at, |r| r.laid.push((WorkKey::Home, 5)));
     // A joiner acting never binds the home credit.
-    assert_eq!(acting(&mut w.works, at, &WorkKey::Npub(npub(B)), false), Some(WorkKey::Npub(npub(B))));
+    assert_eq!(acting(&mut w.works, at, &WorkKey::Npub(npub(B)), false, None), Some(WorkKey::Npub(npub(B))));
     assert_eq!(w.works.get(at).unwrap().home_as, None, "a joiner does not bind it");
     let rev = w.works.rev(at);
     // The first verified persona acting at a local seat: bound, and every Home in the row is it now.
-    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(A)), true), Some(WorkKey::Npub(npub(A))));
+    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(A)), true, None), Some(WorkKey::Npub(npub(A))));
     let row = w.works.get(at).unwrap();
     assert_eq!(row.home_as, Some(WorkKey::Npub(npub(A))));
     assert_eq!(chose(&w, at), vec![WorkKey::Npub(npub(A))], "the deed is rewritten");
@@ -453,7 +465,7 @@ fn home_as_never_changes_once_bound() {
     let at = pick_as(&mut w, 1, None, None, s).unwrap();
     assert!(bind_home(&mut w.works, at, &npub(A)));
     assert!(!bind_home(&mut w.works, at, &npub(B)), "bound once");
-    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(B)), true), Some(WorkKey::Npub(npub(B))), "B is another person");
+    assert_eq!(acting(&mut w.works, at, &keys::local(0, Some(B)), true, None), Some(WorkKey::Npub(npub(B))), "B is another person");
     assert_eq!(w.works.get(at).unwrap().home_as, Some(WorkKey::Npub(npub(A))), "still A");
     assert_eq!(participant(w.works.get(at).unwrap(), &WorkKey::Home), Some(WorkKey::Npub(npub(A))));
     assert!(!bind_home(&mut w.works, at + 1, &npub(B)), "no such row");
