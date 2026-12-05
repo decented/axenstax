@@ -20,6 +20,8 @@ pub const MAX_WORKS_BYTES: u64 = 1024 * 1024;
 pub const MAX_WORKS: usize = 1024;
 /// A Work's Keystone sockets (one row each), at most.
 pub const MAX_SOCKET_ROWS: usize = super::def::MAX_SOCKETS;
+/// Local seats a socket's seat record may name (split-screen has at most four; a seat index, never a count).
+pub const MAX_LOCAL_SEATS: u8 = 8;
 /// Persons in the `laid` record, at most (a working figure).
 pub const MAX_LAID_KEYS: usize = 64;
 /// The cells a person's `laid` entry stops at: the cells that make a "Laid the <stage>" deed (Spec W §3.4, call 8).
@@ -101,8 +103,13 @@ pub struct SavedWork {
     pub hands_ready: u8,
     pub hands_used_keystones: u8,
     pub hands_used_raise: u8,
-    /// (socket index, who set it), at most [`MAX_SOCKET_ROWS`].
+    /// (socket index, who set it), at most [`MAX_SOCKET_ROWS`], each index below the Work's own socket count.
     pub sockets: Vec<(u8, Setter)>,
+    /// (socket index, local seat) for each `Person` setter set at a local seat in the Keystones step (S9-5 fix round:
+    /// one Person setter per seat per step, whoever the seat was signed in as). This machine's seats only: never
+    /// shown, never sent, dropped at every boundary and when the step completes; a socket's entry goes with its
+    /// setter.
+    pub socket_seats: Vec<(u8, u8)>,
     /// Working figure: the Build cells of this stage each person laid by hand and that still hold what they laid
     /// (S9-4 fix round: distinct cells, so laying one cell again and again is one cell; a cell written again by
     /// anyone leaves its entry), each person at most [`LAID_CAP`] cells, a cell in one entry at most.
@@ -143,6 +150,7 @@ impl SavedWork {
             hands_used_keystones: 0,
             hands_used_raise: 0,
             sockets: Vec::new(),
+            socket_seats: Vec::new(),
             laid: Vec::new(),
             planted: Vec::new(),
             grown: Vec::new(),
@@ -211,6 +219,7 @@ impl SavedWork {
     /// Is every row within its cap (a write past one is refused or not recorded)?
     pub fn within_caps(&self) -> bool {
         self.sockets.len() <= MAX_SOCKET_ROWS
+            && self.socket_seats.len() <= MAX_SOCKET_ROWS
             && self.laid.len() <= MAX_LAID_KEYS
             && self.laid.iter().all(|(_, cells)| cells.len() <= usize::from(LAID_CAP))
             && self.planted.len() <= MAX_PLANTED
@@ -362,7 +371,7 @@ const WORST_NPUB: &str = "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 /// refusable rows empty (their length prefixes counted). The reservation a pick takes, and the most a row's
 /// non-refusable writes can grow it by (the refusable rows' growth by a later `bind_home` is in their worst
 /// form, [`bound`]). Pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`.
-pub const ROW_RESERVE: u64 = 20_654;
+pub const ROW_RESERVE: u64 = 20_678;
 
 /// The row [`ROW_RESERVE`] is the size of (the test that pins the constant builds it).
 #[cfg(test)]
@@ -374,6 +383,7 @@ pub(crate) fn worst_non_refusable_row() -> SavedWork {
     w.stage_anchor = Some((0, 0, 0));
     w.stage_starter = Some(key());
     w.sockets = (0..MAX_SOCKET_ROWS as u8).map(|i| (i, Setter::Person(key()))).collect();
+    w.socket_seats = (0..MAX_SOCKET_ROWS as u8).map(|i| (i, MAX_LOCAL_SEATS - 1)).collect();
     w.deeds = (0..MAX_DEEDS).map(|_| (0, 0, key())).collect();
     w.raisings = vec![(u32::MAX, SIZE_FULL); MAX_RAISINGS];
     w
@@ -553,10 +563,19 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !cells.into_iter().all(in_height) {
         return Err("a cell outside the world");
     }
-    // S9-5 — a socket is recorded once, by its index in the Work's one Keystones step.
+    // S9-5 — a socket is recorded once, by its index in the Work's one Keystones step; the fix round holds the index
+    // to the Work's own sockets (a Lighthouse has four), so a field cannot complete the step on sockets it lacks.
+    let sockets = super::sockets::keystones_def(def).map_or(0, |(_, _, _, s)| s.len()).min(MAX_SOCKET_ROWS);
     let mut socket_seen = std::collections::BTreeSet::<u8>::new();
-    if !w.sockets.iter().all(|(i, _)| usize::from(*i) < MAX_SOCKET_ROWS && socket_seen.insert(*i)) {
-        return Err("a socket set twice or past the sockets");
+    if !w.sockets.iter().all(|(i, _)| usize::from(*i) < MAX_SOCKET_ROWS.max(sockets) && socket_seen.insert(*i)) {
+        return Err("a socket set twice or past the Work's sockets");
+    }
+    // A seat record only beside a Person setter of the same socket, once each, naming a local seat.
+    let mut seat_seen = std::collections::BTreeSet::<u8>::new();
+    if !w.socket_seats.iter().all(|&(i, seat)| {
+        seat < MAX_LOCAL_SEATS && seat_seen.insert(i) && w.sockets.iter().any(|(j, s)| *j == i && matches!(s, Setter::Person(_)))
+    }) {
+        return Err("a seat record beside no person's socket");
     }
     let mut laid_cells = std::collections::BTreeSet::new();
     if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {

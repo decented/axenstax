@@ -101,10 +101,11 @@ pub fn stage_lines(def: &WorkDef) -> Vec<String> {
         .collect()
 }
 
-/// The Keystones step's lines (S9-5): how many of the Work's sockets are set (a number about the Work, never about a
-/// person), a socket that needs clearing, and a villager hand ready.
+/// The Keystones step's lines (S9-5, fix round): how many of the Work's sockets are set (a number about the Work, never
+/// about a person), the person-or-villager rule, a socket that needs clearing, and a villager hand only when the
+/// viewing seat can use it (`KeystonesView::hand_ready`).
 pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
-    let mut out = vec![format!("Keystones set: {} of {}. Each is set by someone different.", k.set, k.count)];
+    let mut out = vec![format!("Keystones set: {} of {}.", k.set, k.count), KEYSTONE_RULE_LINE.to_string()];
     if k.occupied > 0 {
         out.push(format!("A socket holds something else. {}", crate::works::sockets::CLEAR_SOCKET));
     }
@@ -114,7 +115,9 @@ pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
     out
 }
 
-/// The line while a villager hand is ready (Spec W §3.5).
+/// The rule, under the count: each Keystone is set by a different person, or by a villager's hand beside one of theirs.
+pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one.";
+/// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
 pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
 
 /// "Build the <stage>" for the stage under way.

@@ -6,7 +6,7 @@
 //! The Lighthouse at `STONE` (8, BASE, 8): its four sockets are 19 above the stone, four out on each side; its lamp is
 //! 34 above it and its plaque one above and four south.
 
-use super::works_build::{alive, beats, lay_all, picked, row, A, B, BASE, PLACE, STONE};
+use super::works_build::{alive, beats, lay_all, picked, row, A, B, BASE, C, PLACE, STONE};
 use crate::block::{self, BlockRegistry};
 use crate::inventory::Inventory;
 use crate::item::ItemStack;
@@ -74,19 +74,35 @@ fn held(inv: &Inventory) -> u32 {
     crate::plan::inventory_block_count(inv, block::WORK_KEYSTONE)
 }
 
-/// The placement arm's Keystone path, in its order: the judge (a refusal takes nothing), the item taken, the block
-/// written as a hand placement, the judged setter committed. `None` when the cell is no socket of a Work in its
-/// Keystones step (an ordinary block, placed).
-fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
+/// The placement arm's Keystone path, in its order and through its seams (`game_loop`'s local arm calls the same three:
+/// `judge_keystone` -> `judge_local`, `placement_refusal`, `commit_setter`): the judge, then `between` (a sign-in
+/// published there, say), then the refusal asked last thing before the debit (a refusal takes nothing), the item
+/// taken, then `after_debit`, the block written as a hand placement, the judged setter committed. `None` when the cell
+/// is no socket of a Work in its Keystones step (an ordinary block, placed).
+fn arm_with(
+    w: &mut World,
+    seat: usize,
+    cell: Cell,
+    inv: &mut Inventory,
+    owner: Option<String>,
+    between: impl FnOnce(),
+    after_debit: impl FnOnce(),
+) -> Option<Result<Setter, Refusal>> {
     let judged = sockets::judge_local(w, seat, cell, || owner);
-    if let Some(Err(why)) = judged {
+    between();
+    if let Some(why) = sockets::placement_refusal(&judged) {
         return Some(Err(why));
     }
     assert!(inv.take_block_from_hotbar(0) == Some(block::WORK_KEYSTONE), "the item is taken");
+    after_debit();
     w.place_player_block(cell.0, cell.1, cell.2, block::WORK_KEYSTONE);
     let j = judged?.expect("judged");
     assert!(sockets::commit_setter(w, &j), "committed");
     Some(Ok(j.setter))
+}
+
+fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
+    arm_with(w, seat, cell, inv, owner, || {}, || {})
 }
 
 fn setters(w: &World) -> Vec<(u8, Setter)> {
@@ -165,13 +181,38 @@ fn the_commit_records_exactly_the_judged_setter() {
     (j.socket, j.cell) = (0, S[0]);
     assert!(!sockets::commit_setter(&mut w, &j), "the socket is set");
     assert_eq!(setters(&w), vec![(0, Setter::Hand)]);
-    // A seat-0 commit whose sign-in changed after its judge records nothing.
-    let _a = persona_bound::bound_as(5, Some(A));
-    let j = sockets::judge_local(&mut w, 0, S[2], || None).unwrap().unwrap();
-    w.place_player_block(S[2].0, S[2].1, S[2].2, block::WORK_KEYSTONE);
-    persona_bound::rebind(6, Some(A));
-    assert!(!sockets::commit_setter(&mut w, &j), "signed in again");
-    assert_eq!(state(&w, 2), SocketState::Occupied);
+}
+
+/// Fix round, review blocker — a sign-in published between the judge and the debit refuses the whole placement through
+/// the arm's seams: nothing taken, nothing written, nothing recorded. One published after the refusal check (after the
+/// debit) changes nothing: the item, the Keystone and the setter are one outcome under the judged binding.
+#[test]
+fn a_sign_in_published_between_the_judge_and_the_debit_takes_writes_and_records_nothing() {
+    let _g = persona_bound::bound_as(5, Some(A));
+    let mut w = at_keystones();
+    let mut inv = keystones(4);
+    let before = (row(&w).sockets.clone(), hands(&w));
+    let r = arm_with(&mut w, 0, S[2], &mut inv, None, || persona_bound::rebind(6, Some(A)), || {});
+    assert_eq!(r, Some(Err(Refusal::SignedIn)), "the whole placement is refused");
+    assert_eq!(r.unwrap().unwrap_err().line(), crate::works::pick::SIGNED_IN_AGAIN);
+    assert_eq!(held(&inv), 4, "nothing taken");
+    assert_eq!(w.get_block(S[2].0, S[2].1, S[2].2), block::AIR, "nothing written");
+    assert_eq!((row(&w).sockets.clone(), hands(&w)), before, "nothing recorded");
+    assert_eq!(state(&w, 2), SocketState::Open);
+    // Signed in as B since: B's judge, then a publication after the debit (A again): still one outcome, B's.
+    persona_bound::rebind(7, Some(B));
+    let r = arm_with(&mut w, 0, S[2], &mut inv, None, || {}, || persona_bound::rebind(8, Some(A)));
+    assert_eq!(r, Some(Ok(Setter::Person(person(B)))));
+    assert_eq!(held(&inv), 3, "one taken");
+    assert_eq!(w.get_block(S[2].0, S[2].1, S[2].2), block::WORK_KEYSTONE, "written");
+    assert_eq!(setters(&w), vec![(2, Setter::Person(person(B)))], "and recorded: the debit, the voxel and the setter together");
+    // The game's arm asks the same seams, in this order, before its debit and after its write.
+    let src = include_str!("../game_loop.rs");
+    let judge = src.find("self.judge_keystone(pidx").expect("the arm judges");
+    let refusal = src.find("crate::works::sockets::placement_refusal(&keystone_judged)").expect("the arm re-checks");
+    let take = src.find("crate::places_client::decide_then_take(free_block").expect("the arm's debit");
+    let commit = src.find("crate::works::sockets::commit_setter(&mut self.world, judged)").expect("the arm commits");
+    assert!(judge < refusal && refusal < take && take < commit, "judge, re-check, debit, commit");
 }
 
 #[test]
@@ -181,10 +222,11 @@ fn the_judge_sees_hands_ready_change_between_the_view_and_the_edit() {
     let mut inv = keystones(4);
     arm(&mut w, 1, S[0], &mut inv, None);
     alive_day(&mut w, 1);
-    assert!(sockets::view(&w, at(&w)).unwrap().hand_ready, "the window shows a hand ready");
+    let home = WorkKey::Home;
+    assert!(sockets::view(&w, at(&w), Some((&home, 1))).unwrap().hand_ready, "the window shows a hand ready");
     w.works.grow(at(&w), |r| r.hands_ready = 0);
     assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "the judge reads the row now");
-    assert!(!sockets::view(&w, at(&w)).unwrap().hand_ready);
+    assert!(!sockets::view(&w, at(&w), Some((&home, 1))).unwrap().hand_ready);
     alive_day(&mut w, 2);
     assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Hand)), "and a hand that came since");
 }
@@ -245,9 +287,10 @@ fn home_and_its_bound_persona_set_one_person_keystone_between_them() {
     assert_eq!(setters(&w), vec![(0, Setter::Person(person(A)))], "the home credit's Keystone is A's");
     alive_day(&mut w, 1);
     assert_eq!(arm(&mut w, 0, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)), "or a hand");
-    // A different persona on the owner's world is a second person.
+    // A different persona at the same seat is no second Person (fix round: one Person setter per seat per step); with
+    // no hand ready it is refused.
     persona_bound::rebind(3, Some(B));
-    assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
+    assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 0 has set its Person");
     drop(g);
 }
 
@@ -261,7 +304,7 @@ fn on_an_unowned_world_the_first_persona_binds_home_and_cannot_set_a_second_pers
     assert_eq!(row(&w).home_as, Some(person(A)), "the first proven persona bound it");
     assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "seat 1, the home credit, is A");
     persona_bound::rebind(2, Some(B));
-    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Person(person(B)))), "another persona is another person");
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "another persona at the same seat sets no second Person");
     assert_eq!(row(&w).home_as, Some(person(A)), "bound once");
 }
 
@@ -346,13 +389,17 @@ fn a_hand_accrues_only_on_an_alive_day() {
     day(&mut w, 1);
     beats(&mut w, 1000, 3);
     assert_eq!(hands(&w).0, 0, "a quiet place's day gives no hand");
+    assert_eq!(row(&w).last_hand_day, 1, "the day is taken all the same");
     alive(&mut w);
     beats(&mut w, 2000, 3);
-    assert_eq!(hands(&w).0, 1, "alive later that day: one hand");
-    beats(&mut w, 3000, 3);
-    assert_eq!(hands(&w).0, 1, "once a day");
+    assert_eq!(hands(&w).0, 0, "alive later that day: the mark came while it was quiet (fix round, plan wording)");
     day(&mut w, 2);
-    beats(&mut w, 4000, 1);
+    beats(&mut w, 3000, 1);
+    assert_eq!(hands(&w).0, 1, "the next mark comes while it is alive");
+    beats(&mut w, 4000, 3);
+    assert_eq!(hands(&w).0, 1, "once a day");
+    day(&mut w, 3);
+    beats(&mut w, 5000, 1);
     assert_eq!(hands(&w).0, 2);
 }
 
@@ -405,7 +452,7 @@ fn a_block_pushed_into_an_open_socket_before_the_step_makes_it_occupied_and_unco
     });
     assert_eq!(state(&w, 0), SocketState::Occupied);
     assert!(row(&w).sockets.is_empty(), "it counts for nothing");
-    let v = sockets::view(&w, at(&w)).unwrap();
+    let v = sockets::view(&w, at(&w), None).unwrap();
     assert_eq!((v.set, v.occupied), (0, 1));
     assert!(crate::works_ui::keystone_lines(&v).iter().any(|l| l.contains(sockets::CLEAR_SOCKET)));
 }
@@ -436,7 +483,7 @@ fn an_operator_we_write_over_a_set_keystone_clears_its_setter() {
     assert!(crate::worldedit::write_cell(&mut w, [S[1].0, S[1].1, S[1].2], block::AIR, &mut changed), "/we is never refused");
     assert!(crate::worldedit::write_cell(&mut w, [S[0].0, S[0].1, S[0].2], block::STONE, &mut changed));
     assert!(row(&w).sockets.is_empty(), "Removed");
-    assert_eq!(hands(&w), (0, 1), "a hand spent is not returned");
+    assert_eq!(hands(&w), (0, 0), "the hand it spent is given back to the cap (fix round)");
     assert_eq!(state(&w, 0), SocketState::Occupied);
     assert_eq!(state(&w, 1), SocketState::Open);
     assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))), "the home credit sets none now");
@@ -517,7 +564,7 @@ fn restore_drops_a_setter_whose_cell_lost_its_keystone() {
     let mut back = World::new();
     save::load_world("restore-setter", &mut back).unwrap();
     assert_eq!(setters(&back), vec![(0, Setter::Person(WorkKey::Home))], "the setter of the emptied socket went");
-    assert_eq!(hands(&back), (0, 1), "the spent hand stays spent");
+    assert_eq!(hands(&back), (0, 0), "and the hand it spent is given back (fix round)");
 }
 
 // ── The movers ───────────────────────────────────────────────────────────────────────────────
@@ -551,6 +598,34 @@ fn a_piston_cannot_push_into_or_pull_into_a_socket() {
     w.set_block(LAMP.0, LAMP.1, LAMP.2 + 2, block::PISTON);
     assert!(crate::piston::extend(&mut w, (LAMP.0, LAMP.1, LAMP.2 + 2), north).is_empty(), "the lamp cell");
     assert!(sockets::socket_refuses(&w, PLAQUE), "the plaque cell");
+}
+
+/// Fix round, review major — a sticky piston never pulls an occupant OUT of a guarded socket: stone in the socket
+/// before the step and a sticky piston left extended with its head beside it; after step entry its retraction clears
+/// the head and leaves the stone. A push whose column starts in the socket is blocked too (its source is a
+/// destination).
+#[test]
+fn a_piston_cannot_pull_or_push_an_occupant_out_of_a_socket() {
+    let _g = persona_bound::bound_as(1, None);
+    let s = S[0];
+    let north = (0..6u8).find(|m| crate::piston::facing_delta(*m) == (0, 0, -1)).unwrap();
+    let piston = (s.0, s.1, s.2 + 2);
+    let mut w = keystones_after(|w| {
+        w.set_block(s.0, s.1, s.2, block::STONE);
+        w.set_block(piston.0, piston.1, piston.2, block::STICKY_PISTON);
+        assert!(!crate::piston::extend(w, piston, north).is_empty(), "extended before the step");
+        assert_eq!(w.get_block(s.0, s.1, s.2 + 1), block::PISTON_HEAD);
+        assert_eq!(w.get_block(s.0, s.1, s.2), block::STONE);
+    });
+    assert_eq!(state(&w, 0), SocketState::Occupied);
+    crate::piston::retract(&mut w, piston, north, true);
+    assert_eq!(w.get_block(s.0, s.1, s.2), block::STONE, "the occupant stays in the socket");
+    assert_eq!(w.get_block(s.0, s.1, s.2 + 1), block::AIR, "the head is cleared, nothing pulled");
+    // A push from beside the socket, its column starting in it: blocked.
+    w.set_block(s.0, s.1, s.2 + 1, block::PISTON);
+    assert!(crate::piston::extend(&mut w, (s.0, s.1, s.2 + 1), north).is_empty(), "no push out of a socket");
+    assert_eq!(w.get_block(s.0, s.1, s.2), block::STONE);
+    assert_eq!(w.get_block(s.0, s.1, s.2 - 1), block::AIR);
 }
 
 fn plan_anchor(plan: crate::plan::PlanData, at: Cell, locked: Vec<ItemStack>) -> crate::plan::ConstructionAnchorData {
@@ -677,24 +752,78 @@ fn a_steps_hands_count_from_the_day_it_began() {
 
 #[test]
 fn two_persons_and_two_hands_complete_and_the_unspent_hand_goes() {
-    let g = persona_bound::bound_as(1, Some(A));
+    // A's world; B is signed in at seat 0 (no owner, so the home credit stays unbound) and seat 1 is the home credit.
+    let g = persona_bound::bound_as(1, Some(B));
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(person(A)))));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
     for d in 1..=3 {
         alive_day(&mut w, d);
     }
     assert_eq!(hands(&w), (3, 0));
-    persona_bound::rebind(2, Some(B));
-    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Person(person(B)))));
-    assert_eq!(arm(&mut w, 0, S[2], &mut inv, None), Some(Ok(Setter::Hand)));
-    assert_eq!(arm(&mut w, 0, S[3], &mut inv, None), Some(Ok(Setter::Hand)));
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Home))), "another seat is another person");
+    assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)));
+    assert_eq!(arm(&mut w, 1, S[3], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)));
     assert_eq!(hands(&w), (1, 2), "one hand left unspent");
     beats(&mut w, 100_000, 1);
     let r = row(&w);
     assert_eq!((r.stage, r.step, r.hands_ready), (2, 0, 0), "the step is done and its unspent hand goes");
+    assert!(r.socket_seats.is_empty(), "the seats go when the step ends");
     let set: Vec<WorkKey> = r.deeds.iter().filter(|d| d.0 == DEED_SET_KEYSTONE).map(|d| d.2.clone()).collect();
-    assert_eq!(set, vec![person(A), person(B)], "Set a keystone, once for each person, never for a hand");
+    assert_eq!(set, vec![person(B), WorkKey::Home], "Set a keystone, once for each person, never for a hand");
+    drop(g);
+}
+
+/// Fix round, review major — the non-owner case: on A's world, B proven at seat 0 sets a Person Keystone; seat 1 is the
+/// home credit and another person (different local seats are different people, accepted). Once A has bound the home
+/// credit (A signed in at seat 0 on A's own world), seat 1's next Person is A's, as the S9-3 participant rule says.
+#[test]
+fn on_a_non_owners_session_seat_1_is_the_home_credit_and_a_second_person() {
+    let g = persona_bound::bound_as(1, Some(B));
+    let mut w = at_keystones();
+    let mut inv = keystones(4);
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
+    assert_eq!(row(&w).home_as, None, "B is not the owner: nothing binds");
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 2, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 2 is the same home credit");
+    // A signs in at seat 0: the home credit binds to A, and seat 1's Keystone is A's.
+    persona_bound::rebind(2, Some(A));
+    assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 0 has set its Person (as B)");
+    assert_eq!(row(&w).home_as, Some(person(A)));
+    assert_eq!(setters(&w), vec![(0, Setter::Person(person(B))), (1, Setter::Person(person(A)))]);
+    drop(g);
+}
+
+/// Fix round, review major — the same seat switching identity sets one Person Keystone in the step: B proven at seat
+/// 0, then signed out (the home credit), then C. Each later one is a hand or nothing, across a save and reopen; a
+/// Removed Person Keystone frees its seat.
+#[test]
+fn one_seat_sets_one_person_keystone_whoever_it_signs_in_as() {
+    let _r = WorldsRootGuard::new("works-keystones-one-seat");
+    let g = persona_bound::bound_as(1, Some(B));
+    let mut w = at_keystones();
+    let mut inv = keystones(8);
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
+    assert_eq!(row(&w).socket_seats, vec![(0, 0)], "the seat beside its socket");
+    persona_bound::rebind(2, None);
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "signed out: still seat 0");
+    persona_bound::rebind(3, Some(C));
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "another persona: still seat 0");
+    alive_day(&mut w, 1);
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)), "a ready hand it may use");
+    assert_eq!(held(&inv), 6);
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world("one-seat", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut back = World::new();
+    save::load_world("one-seat", &mut back).unwrap();
+    back.pace = 2;
+    persona_bound::rebind(4, None);
+    assert_eq!(arm(&mut back, 0, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "the seat is kept across a reopen");
+    // B's Keystone taken out by /we: seat 0 may set a Person again.
+    let mut changed = Vec::new();
+    assert!(crate::worldedit::write_cell(&mut back, [S[0].0, S[0].1, S[0].2], block::AIR, &mut changed));
+    assert!(row(&back).socket_seats.is_empty(), "the seat went with its setter");
+    assert_eq!(arm(&mut back, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Home))));
     drop(g);
 }
 
@@ -708,6 +837,133 @@ fn a_row_holds_each_socket_once_and_none_past_the_sockets() {
     assert!(crate::works::state::check_row(&r).is_err(), "past the sockets");
     r.sockets = vec![(3, Setter::Hand), (0, Setter::Washed)];
     assert!(crate::works::state::check_row(&r).is_ok());
+}
+
+/// Fix round, review major — a socket index past the Work's OWN sockets (the Lighthouse has four; the global cap is
+/// eight) is refused by the row check, so by the decode, the restore (the field starts empty) and every table write;
+/// the step never completes on phantom sockets.
+#[test]
+fn a_socket_past_the_works_own_sockets_is_refused_at_decode_restore_and_write() {
+    let _g = persona_bound::bound_as(1, None);
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    assert_eq!(sockets::keystones_def(lh).unwrap().3.len(), 4);
+    let mut w = at_keystones();
+    let phantom: Vec<(u8, Setter)> = (4..8u8).map(|i| (i, Setter::Hand)).collect();
+    let mut r = row(&w);
+    r.sockets = phantom.clone();
+    assert_eq!(crate::works::state::check_row(&r), Err("a socket set twice or past the Work's sockets"));
+    r.sockets = vec![(3, Setter::Hand)];
+    assert!(crate::works::state::check_row(&r).is_ok(), "the last real socket");
+    // Seat records only beside a Person setter of the same socket.
+    r.sockets = vec![(0, Setter::Person(WorkKey::Home)), (1, Setter::Hand)];
+    r.socket_seats = vec![(1, 0)];
+    assert!(crate::works::state::check_row(&r).is_err(), "a seat beside a hand");
+    r.socket_seats = vec![(0, crate::works::state::MAX_LOCAL_SEATS)];
+    assert!(crate::works::state::check_row(&r).is_err(), "no such seat");
+    r.socket_seats = vec![(0, 3)];
+    assert!(crate::works::state::check_row(&r).is_ok());
+    // Decode and restore.
+    let mut bad = row(&w);
+    bad.sockets = phantom.clone();
+    let blob = crate::works::state::SavedWorksBlob { rows: bincode::serialize(&crate::works::testing::field(vec![bad])).unwrap() };
+    assert!(crate::works::save::decode(&blob).is_err(), "the decode refuses it");
+    let mut s = save::minimal_world_save_for_tests(1);
+    s.works = Some(blob);
+    let mut back = World::new();
+    crate::works::save::restore_rows(&mut back, &s);
+    assert!(back.works.is_empty(), "the restore starts the field empty");
+    // A write: refused, and the beat does not advance.
+    assert!(!w.works.grow(at(&w), |r| r.sockets = phantom.clone()), "the table holds every write to the row check");
+    assert!(row(&w).sockets.is_empty());
+    beats(&mut w, 90_000, 2);
+    assert_eq!((row(&w).stage, row(&w).step), (1, 1), "no phantom completes the step");
+}
+
+/// Fix round, review major — a Hand Keystone taken out before the step completes gives its hand back, so a solo Work
+/// can always be finished: by `/we`, by a Creative break (the `set_block` funnel), across a save and reopen.
+#[test]
+fn a_removed_hand_keystone_gives_its_hand_back_and_a_solo_work_still_finishes() {
+    let _r = WorldsRootGuard::new("works-keystones-hand-back");
+    let _g = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let mut inv = keystones(8);
+    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    for d in 1..=3 {
+        alive_day(&mut w, d);
+    }
+    for c in &S[1..] {
+        assert_eq!(arm(&mut w, 1, *c, &mut inv, None), Some(Ok(Setter::Hand)));
+    }
+    assert_eq!(hands(&w), (0, 3), "three hands spent; the next beat would complete the step");
+    let mut changed = Vec::new();
+    assert!(crate::worldedit::write_cell(&mut w, [S[3].0, S[3].1, S[3].2], block::AIR, &mut changed), "/we still writes");
+    assert_eq!(hands(&w), (0, 2), "/we: the hand is given back");
+    w.set_block(S[2].0, S[2].1, S[2].2, block::AIR);
+    assert_eq!(hands(&w), (0, 1), "a Creative break: the hand is given back");
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world("hand-back", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut back = World::new();
+    save::load_world("hand-back", &mut back).unwrap();
+    back.pace = 2;
+    assert_eq!(hands(&back), (0, 1), "kept across a reopen");
+    for d in 4..=5 {
+        alive_day(&mut back, d);
+    }
+    assert_eq!(hands(&back), (2, 1), "the cap is count - 1 - used again");
+    for c in [S[2], S[3]] {
+        assert_eq!(arm(&mut back, 1, c, &mut inv, None), Some(Ok(Setter::Hand)));
+    }
+    beats(&mut back, 200_000, 1);
+    assert_eq!((row(&back).stage, row(&back).step), (2, 0), "the solo Work finishes its Keystones step");
+}
+
+/// Fix round, review major — the `--no-lend` path: a Survival break of a Hand Keystone in a carried (sleeping) Work is
+/// not refused there; the awake restore drops its setter and gives its hand back.
+#[test]
+fn a_hand_keystone_broken_in_a_no_lend_session_gives_its_hand_back_at_the_awake_restore() {
+    let _r = WorldsRootGuard::new("works-keystones-hand-asleep");
+    let _g = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let mut inv = keystones(4);
+    arm(&mut w, 1, S[0], &mut inv, None);
+    alive_day(&mut w, 1);
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Hand)));
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world("hand-asleep", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    {
+        let _off = crate::hosted_server::NoLendForTest::on();
+        let mut asleep = World::new();
+        save::load_world("hand-asleep", &mut asleep).unwrap();
+        assert!(asleep.works.is_empty(), "nothing in play");
+        assert_eq!(sockets::break_refusal(&asleep, S[1]), None, "no break protection while asleep");
+        asleep.set_block(S[1].0, S[1].1, S[1].2, block::AIR);
+        save::save_world("hand-asleep", &asleep, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    }
+    let mut back = World::new();
+    save::load_world("hand-asleep", &mut back).unwrap();
+    assert_eq!(setters(&back), vec![(0, Setter::Person(WorkKey::Home))], "the setter went");
+    assert_eq!(hands(&back), (0, 0), "and its hand came back");
+}
+
+/// Fix round, review minor — the window: the count is about the Work, the rule names person or villager, and the hand
+/// line shows only for a viewing seat that can use it (it has set its own Keystone).
+#[test]
+fn the_window_shows_a_hand_only_to_a_seat_that_can_use_it() {
+    let _g = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let mut inv = keystones(4);
+    arm(&mut w, 1, S[0], &mut inv, None);
+    alive_day(&mut w, 1);
+    let (home, b) = (WorkKey::Home, person(B));
+    let setter_view = sockets::view(&w, at(&w), Some((&home, 1))).unwrap();
+    let lines = crate::works_ui::keystone_lines(&setter_view);
+    assert_eq!(lines[0], "Keystones set: 1 of 4.", "a number about the Work");
+    assert_eq!(lines[1], crate::works_ui::KEYSTONE_RULE_LINE);
+    assert!(lines.contains(&crate::works_ui::KEYSTONE_HAND_LINE.to_string()), "the home credit has set one: the hand is its");
+    let other = sockets::view(&w, at(&w), Some((&b, 0))).unwrap();
+    assert!(!other.hand_ready, "B has set none: its next Keystone is a Person's");
+    assert!(!crate::works_ui::keystone_lines(&other).contains(&crate::works_ui::KEYSTONE_HAND_LINE.to_string()));
+    assert!(!sockets::view(&w, at(&w), None).unwrap().hand_ready, "no viewer, no hand");
 }
 
 #[test]
@@ -725,4 +981,29 @@ fn a_hand_never_names_anyone_in_the_deeds() {
     beats(&mut w, 100_000, 1);
     let set: Vec<WorkKey> = row(&w).deeds.iter().filter(|d| d.0 == DEED_SET_KEYSTONE).map(|d| d.2.clone()).collect();
     assert_eq!(set, vec![person(B)]);
+}
+
+/// Fix round, review blocker — the same with a real `Publication` (what a native sign-in worker publishes): A proven,
+/// judged; B published before the debit; the refusal re-check (`placement_refusal_on`) refuses the placement. Judged
+/// and re-checked under one binding, it passes, and a later publication cannot split the commit.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_real_publication_between_the_judge_and_the_debit_refuses_the_placement() {
+    use crate::signet::native_signer::{Binding, Provenance, Publication};
+    static P: Publication = Publication::new();
+    let (ka, kb) = (nostr::Keys::generate(), nostr::Keys::generate());
+    let publish = |k: &nostr::Keys| P.publish(Binding { owner: k.public_key().to_hex(), session: None, provenance: Provenance::Challenged });
+    let mut w = at_keystones();
+    publish(&ka);
+    let judged = sockets::judge_local_on(&P, &mut w, 0, S[0], || None);
+    assert!(matches!(&judged, Some(Ok(j)) if j.setter == Setter::Person(WorkKey::Npub(npub(ka.public_key().to_bytes())))));
+    publish(&kb);
+    assert_eq!(sockets::placement_refusal_on(&P, &judged), Some(Refusal::SignedIn), "B was published since the judge");
+    assert!(row(&w).sockets.is_empty(), "nothing recorded");
+    let judged = sockets::judge_local_on(&P, &mut w, 0, S[0], || None);
+    assert_eq!(sockets::placement_refusal_on(&P, &judged), None, "judged and re-checked under B");
+    w.place_player_block(S[0].0, S[0].1, S[0].2, block::WORK_KEYSTONE);
+    publish(&ka);
+    assert!(sockets::commit_setter(&mut w, judged.as_ref().unwrap().as_ref().unwrap()), "the commit reads no sign-in");
+    assert_eq!(setters(&w), vec![(0, Setter::Person(WorkKey::Npub(npub(kb.public_key().to_bytes()))))]);
 }

@@ -304,6 +304,14 @@ fn validate_refuses_a_twice_recorded_work_a_cell_outside_the_world_and_reservati
 }
 
 /// A table picked full: Works chosen until a pick is refused.
+/// The worst row's sockets cut to the Work's own (S9-5 fix round: a row holds no socket index past its Work's
+/// definition; the reservation still counts the global eight).
+fn own_sockets_only(w: &mut SavedWork) {
+    let n = crate::works::def::work(w.id).and_then(crate::works::sockets::keystones_def).map_or(0, |k| k.3.len());
+    w.sockets.truncate(n);
+    w.socket_seats.truncate(n);
+}
+
 fn picked_full() -> Works {
     let mut t = Works::default();
     let mut n = 0;
@@ -354,6 +362,7 @@ fn a_pick_or_a_refusable_append_without_room_is_refused_and_growth_is_never_aske
                 size: 0,
                 ..state::worst_non_refusable_row()
             };
+            own_sockets_only(w);
             // The worst row's stand-in key is only a size; a write holds real npubs (S9-2 fix round, M2).
             for k in w.keys_mut() {
                 if matches!(k, WorkKey::Npub(_)) {
@@ -414,6 +423,7 @@ fn the_largest_legal_field_fits_the_cap_and_the_handover_budget() {
                 step: 0,
                 ..state::worst_non_refusable_row()
             };
+            own_sockets_only(w);
             w.home_as = None;
             w.stage_starter = Some(WorkKey::Home);
             w.deeds.iter_mut().for_each(|d| d.2 = WorkKey::Home);
@@ -908,6 +918,9 @@ fn no_saved_field_carries_a_number_about_a_person() {
         hands_used_raise: _, raisings: _,
         // A flag about how the stage build's starter signed in (S9-4 fix round 2): yes or no, no number.
         stage_starter_proven: _,
+        // Socket indexes with the local seat that set a Person Keystone there (S9-5 fix round): which seat, never a
+        // count; this machine's own, dropped at every boundary and at the step's end, never shown or sent.
+        socket_seats: _,
         // Keys only, or keys with a part, a day, a socket index, a cell or a ring index.
         home_as: _, stage_starter: _, sockets: _, deeds: _, thanks: _, ribbons: _, planted: _, grown: _,
         // Keys with the cells they laid (S9-4 fix round: no count any more), at most `LAID_CAP` each, a working
@@ -953,7 +966,8 @@ fn a_raised_work_keeps_room_to_bind_its_home_credit() {
     while t.append(1, |w| w.planted.push(((16, Y, 0), WorkKey::Home))).is_ok() {
         planted += 1;
     }
-    assert!(planted >= 150, "{planted} planting records");
+    // (About 150: 51 rows' reservations come first; the S9-5 fix round's socket seats took 24 bytes a row.)
+    assert!(planted >= 140, "{planted} planting records");
     'fill: for at in 1..t.len() {
         // (A `laid` entry is counted as full from its first cell since the S9-4 fix round, so the small entries
         // are grown rows with no planter: six bytes each.)

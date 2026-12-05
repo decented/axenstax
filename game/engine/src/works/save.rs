@@ -3,8 +3,8 @@
 //!
 //! | Boundary | Function | Persons | `Someone` | Ribbon rows | Working figures | Kept |
 //! |---|---|---|---|---|---|---|
-//! | Fork (both saves), export, archive import | [`wash`] | a `Person` setter becomes `Washed`; deeds, thanks and `home_as` go | goes | go | go | ids, place, incarnation, stone, stage, step, ticks, days, size, anchor, hands, filled sockets, raisings |
-//! | Handover (source) | [`neutralise`] | an `Npub` stays; `Home` becomes `Someone`; `home_as` goes | stays | stay, by key | go | all else |
+//! | Fork (both saves), export, archive import | [`wash`] | a `Person` setter becomes `Washed`; deeds, thanks and `home_as` go | goes | go | go (the socket seats too) | ids, place, incarnation, stone, stage, step, ticks, days, size, anchor, hands, filled sockets, raisings |
+//! | Handover (source) | [`neutralise`] | an `Npub` stays; `Home` becomes `Someone`; `home_as` goes | stays | stay, by key | go (the socket seats too) | all else |
 //! | Checkpoint intake (receiver) | [`check_neutral`] (a field past the cap: the member's decode refuses it) | refuses a `Home` or a `home_as` | — | — | refuses any | — |
 //!
 //! Every intake measures the blob's declared length before a byte is copied (S9-2 fix round: the native reader
@@ -142,6 +142,7 @@ pub fn wash(blob: &mut Option<SavedWorksBlob>, boundary: Boundary) {
         w.home_as = None;
         w.stage_starter = None;
         w.stage_starter_proven = false;
+        w.socket_seats.clear();
         w.laid.clear();
         w.planted.clear();
         w.grown.clear();
@@ -166,6 +167,7 @@ pub fn neutralise(blob: &mut Option<SavedWorksBlob>) {
         w.home_as = None;
         w.stage_starter = None;
         w.stage_starter_proven = false;
+        w.socket_seats.clear();
         w.laid.clear();
         w.planted.clear();
         w.grown.clear();
@@ -188,7 +190,7 @@ pub fn check_neutral(blob: &Option<SavedWorksBlob>) -> Result<(), &'static str> 
         if w.home_as.is_some() || w.keys().into_iter().any(|k| *k == WorkKey::Home) {
             return Err("a Work names the home credit");
         }
-        if w.stage_starter.is_some() || w.stage_starter_proven || !w.laid.is_empty() || !w.planted.is_empty() || !w.grown.is_empty() {
+        if w.stage_starter.is_some() || w.stage_starter_proven || !w.socket_seats.is_empty() || !w.laid.is_empty() || !w.planted.is_empty() || !w.grown.is_empty() {
             return Err("a Work carries a working figure");
         }
     }

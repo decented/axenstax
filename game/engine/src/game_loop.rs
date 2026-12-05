@@ -18560,6 +18560,10 @@ impl super::GameState {
                                 let keystone_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::WORK_KEYSTONE) && !self.joined())
                                     .then(|| self.judge_keystone(pidx, (place_x, place_y, place_z)))
                                     .flatten();
+                                // Fix round (review blocker) — last thing before the item is taken: the judge's refusal,
+                                // or a sign-in published since the judge, refuses the whole placement (nothing taken,
+                                // written or recorded). Nothing below reads a sign-in before the debit.
+                                let keystone_refusal = crate::works::sockets::placement_refusal(&keystone_judged);
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
                                     // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
                                     // Keystone in S9: refused here, before anything is taken or predicted (the
@@ -18567,9 +18571,7 @@ impl super::GameState {
                                     placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
                                         crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
                                     }
-                                    Some(block::WORK_KEYSTONE) if matches!(keystone_judged, Some(Err(_))) => {
-                                        keystone_judged.as_ref().and_then(|j| j.as_ref().err()).map(|why| (why.line(), 3))
-                                    }
+                                    Some(block::WORK_KEYSTONE) if keystone_refusal.is_some() => keystone_refusal.map(|why| (why.line(), 3)),
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }
@@ -18771,7 +18773,8 @@ impl super::GameState {
                                     // seat's participant (`laid`), with the persona a commit hands.
                                     let joined = self.joined();
                                     crate::works::build::after_local_placement(&mut self.world, joined, pidx, (place_x, place_y, place_z), block_to_place, &self.world_name);
-                                    // Tier 3 S9-5 — the judged Keystone's setter, exactly as judged (nothing runs between).
+                                    // Tier 3 S9-5 — the judged Keystone's setter, exactly as judged, under the judged binding
+                                    // (`placement_refusal` re-checked it before the debit; the commit reads no sign-in).
                                     if block_to_place == block::WORK_KEYSTONE
                                         && let Some(Ok(judged)) = &keystone_judged
                                     {
