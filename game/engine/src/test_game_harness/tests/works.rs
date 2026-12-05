@@ -298,7 +298,7 @@ fn game_harness_the_footing_rises_with_the_crew_and_no_plaque() {
     hg.frames(1);
     assert_eq!(hg.state.world.get_block(wall.0, wall.1, wall.2), block::COBBLESTONE, "laid by hand");
     let row = hg.state.world.works.get(at).unwrap().clone();
-    assert_eq!(row.laid, vec![(WorkKey::Home, 1)], "the placement arm counts it for the home credit");
+    assert_eq!(row.laid, vec![(WorkKey::Home, vec![wall])], "the placement arm counts the cell for the home credit");
 
     // The bag for the rest, and the window's real button.
     let p0 = &mut hg.state.players[0];
@@ -326,7 +326,7 @@ fn game_harness_the_footing_rises_with_the_crew_and_no_plaque() {
     assert_eq!(row.stage_starter, Some(WorkKey::Home));
     assert!(matches!(
         hg.state.work_stone_view(0),
-        Some(crate::works_ui::StoneView::Chosen { build: Some(crate::works_ui::BuildOffer::UnderWay { may_stop: true }), .. })
+        Some(crate::works_ui::StoneView::Chosen { build: Some(crate::works_ui::BuildOffer::UnderWay { may_stop: true, crew: true }), .. })
     ));
     assert!(hg.state.world.construction_anchors.contains_key(&anchor));
 

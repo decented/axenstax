@@ -2,7 +2,9 @@
 //! calls the block the Cornerstone.
 //!
 //! Before a Work is chosen it lists the Works, each with "Choose" (enabled when the site passes) or the line that
-//! says why the site does not, the two-sizes statement, and the stages. After, it shows the chosen Work: when it was
+//! says why the site does not, and the stages. (The two-sizes statement of Spec W §3.5 is not shown: the village's
+//! hands, the Raise and the gift it speaks of are not built yet, and the window says nothing the game does not do.
+//! It comes back with them.) After, it shows the chosen Work: when it was
 //! chosen, its stages with the one under way marked, and, in a Build step, "Build the <stage>" with what it would
 //! lock (S9-4); while that build is under way, "Stop the build" for its starter only. In a `--no-lend` process it says
 //! only that Great Works can't be raised there.
@@ -14,11 +16,6 @@ use crate::works::def::{StepDef, WorkDef};
 
 /// The window's title: the block's name to the player.
 pub const TITLE: &str = "Cornerstone";
-
-/// The two-sizes statement (Spec W §3.5), shown before a Work is begun, in plain words and with no pressure to wait.
-pub const TWO_SIZES: &str = "One person can raise a Great Work: on each day the place stays alive, the village lends a \
-hand with the Keystones and the Raise, and it stands as the lesser Work. Raised by two people or more, with at most \
-half of each of those steps in village hands, it stands as the full Work, and its gift reaches further.";
 
 /// What one Work row of the list shows before one is chosen.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -45,14 +42,22 @@ pub enum StoneView {
 pub enum BuildOffer {
     /// No stage build yet: "Build the <stage>" and the line of what it locks (`plan_ui::ghost_price_line`).
     Start { label: String, quote: Vec<(crate::block::BlockId, u32)>, price: String },
-    /// The stage build is under way; `may_stop` for its starter only.
-    UnderWay { may_stop: bool },
+    /// The stage build is under way; `may_stop` for the seat that paid for it only; `crew` while the place's crew
+    /// raises it (`places::crews::boosted`: four cells a machine beat; else two, as any build).
+    UnderWay { may_stop: bool, crew: bool },
 }
 
-/// "Stop the build", the starter's button.
+/// "Stop the build", the payer's button.
 pub const STOP_LABEL: &str = "Stop the build";
+/// The line beside a stage build the place's crew is raising.
+pub const UNDER_WAY_CREW_LINE: &str = "The place's builders are raising this stage.";
+/// The line beside a stage build with no crew (the place has none for it now).
+pub const UNDER_WAY_LINE: &str = "This stage is being built.";
+
 /// The line beside a stage build under way.
-pub const UNDER_WAY_LINE: &str = "The place's builders are raising this stage.";
+pub const fn under_way_line(crew: bool) -> &'static str {
+    if crew { UNDER_WAY_CREW_LINE } else { UNDER_WAY_LINE }
+}
 
 /// What the window asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -151,8 +156,6 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                     }
                 }
             }
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(TWO_SIZES).size(12.0).italics());
             if let Some(n) = note {
                 ui.label(egui::RichText::new(*n).weak());
             }
@@ -179,9 +182,9 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                             *outcome = StoneOutcome::Build;
                         }
                     }
-                    Some(BuildOffer::UnderWay { may_stop }) => {
+                    Some(BuildOffer::UnderWay { may_stop, crew }) => {
                         ui.add_space(4.0);
-                        ui.label(UNDER_WAY_LINE);
+                        ui.label(under_way_line(*crew));
                         if *may_stop {
                             if ui.button(STOP_LABEL).clicked() {
                                 *outcome = StoneOutcome::Stop;
@@ -193,8 +196,6 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                     None => {}
                 }
             }
-            ui.add_space(8.0);
-            ui.label(egui::RichText::new(TWO_SIZES).size(12.0).italics());
             if let Some(n) = note {
                 ui.label(egui::RichText::new(*n).weak());
             }

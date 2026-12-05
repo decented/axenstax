@@ -385,7 +385,7 @@ fn the_largest_legal_field_fits_the_cap_and_the_handover_budget() {
         for (cap, kind) in fill {
             for i in 0..cap {
                 let ok = t.append(at, |w| match kind {
-                    0 => w.laid.push((if i == 0 { WorkKey::Home } else { testing::person((i % 200) as u8) }, state::LAID_CAP)),
+                    0 => w.laid.push((if i == 0 { WorkKey::Home } else { testing::person((i % 200) as u8) }, (0..i32::from(state::LAID_CAP)).map(|j| (i as i32, Y, j)).collect())),
                     1 => w.planted.push((c, WorkKey::Home)),
                     2 => w.grown.push((i as u16, 1, Y as i16, Some(WorkKey::Home))),
                     3 => w.thanks.push(state::Thanks { from: WorkKey::Home, to: WorkKey::Home, part: 0, day: 1 }),
@@ -463,7 +463,7 @@ fn random_write(t: &mut Works, r: &mut Rng) {
     let under_way = t.get(at).unwrap().under_way();
     let many = r.below(64) as usize + 1;
     match r.below(13) {
-        0 => { let _ = t.append(at, |w| w.laid.extend((0..many).map(|_| (WorkKey::Home, 3)))); }
+        0 => { let _ = t.append(at, |w| w.laid.extend((0..many).map(|j| (WorkKey::Home, vec![(j as i32, Y, 1)])))); }
         1 => {
             let k = key(r);
             let _ = t.append(at, |w| w.planted.extend((0..many).map(|_| ((0, Y, 0), k.clone()))));
@@ -552,12 +552,29 @@ fn no_write_sequence_takes_field_69_past_its_cap() {
         };
         for _ in 0..24 {
             random_write(&mut t, &mut r);
+            // S9-4 fix round: a Work removed with its stage lock queued, as the cancel does (the spill always fits
+            // the room the row gave back), and the sweep taking the queue.
+            match r.below(10) {
+                // Only a Work under way has a stage build (a start needs its Build step), so only such a row's
+                // removal queues a lock.
+                0 if !t.is_empty() && t.get(r.below(t.len() as u64) as usize).is_some_and(|w| w.under_way()) => {
+                    let at = (0..t.len()).find(|&i| t.get(i).is_some_and(|w| w.under_way())).unwrap();
+                    t.remove(at);
+                    let kinds = r.below(state::MAX_SPILL_KINDS as u64) as u16 + 1;
+                    let lock: Vec<crate::item::ItemStack> = (0..kinds).map(|b| crate::item::ItemStack::new_block(b, 255)).collect();
+                    assert!(t.queue_spill((at as i32, Y, 0), &lock), "seed {seed}: a spill fits the room its row left");
+                }
+                1 => {
+                    t.take_spills();
+                }
+                _ => {}
+            }
             let encoded = wsave::encode(&t.to_saved()).map_or(0, |b| b.rows.len() as u64);
-            assert_eq!(encoded.max(8), t.encoded_bytes(), "seed {seed}: the cached size is the encoder's");
+            assert_eq!(encoded.max(state::TABLE_OVERHEAD), t.encoded_bytes(), "seed {seed}: the cached size is the encoder's");
             assert!(t.encoded_bytes() <= t.committed_bytes(), "seed {seed}");
             assert!(t.committed_bytes() <= MAX_WORKS_BYTES, "seed {seed}: past the cap");
-            let bounds: u64 = t.iter().map(state::bound).sum::<u64>() + state::TABLE_OVERHEAD;
-            assert_eq!(bounds, t.committed_bytes(), "seed {seed}: the reservation is the rows' bounds");
+            let bounds: u64 = t.iter().map(state::bound).sum::<u64>() + t.spills().iter().map(state::spill_encoded).sum::<u64>() + state::TABLE_OVERHEAD;
+            assert_eq!(bounds, t.committed_bytes(), "seed {seed}: the reservation is the rows' bounds and the spills");
         }
         if let Some(b) = wsave::encode(&t.to_saved()) {
             wsave::decode(&b).unwrap_or_else(|e| panic!("seed {seed}: the field the writers made does not load: {e}"));
@@ -889,10 +906,14 @@ fn no_saved_field_carries_a_number_about_a_person() {
         hands_used_raise: _, raisings: _,
         // Keys only, or keys with a part, a day, a socket index, a cell or a ring index.
         home_as: _, stage_starter: _, sockets: _, deeds: _, thanks: _, ribbons: _, planted: _, grown: _,
-        // The one count beside a key: a working figure, capped at `LAID_CAP` and dropped at every boundary.
+        // Keys with the cells they laid (S9-4 fix round: no count any more), at most `LAID_CAP` each, a working
+        // figure dropped at every boundary.
         laid,
     } = &w;
-    assert!(laid.iter().all(|(_, n)| *n <= state::LAID_CAP));
+    assert!(laid.iter().all(|(_, cells)| cells.len() <= usize::from(state::LAID_CAP)));
+    // The waiting spills: a cell and block counts, no person.
+    let state::SavedWorks { works: _, spills } = &testing::field(vec![w.clone()]);
+    for state::SavedSpill { anchor: _, lock: _ } in spills {}
 }
 
 // ── S9-2 fix round (reviews/s9-2-diff-codex.md) ─────────────────────
@@ -930,8 +951,10 @@ fn a_raised_work_keeps_room_to_bind_its_home_credit() {
     }
     assert!(planted >= 150, "{planted} planting records");
     'fill: for at in 1..t.len() {
-        while t.get(at).unwrap().laid.len() < state::MAX_LAID_KEYS {
-            if t.append(at, |w| w.laid.push((WorkKey::Someone, 1))).is_err() {
+        // (A `laid` entry is counted as full from its first cell since the S9-4 fix round, so the small entries
+        // are grown rows with no planter: six bytes each.)
+        while t.get(at).unwrap().grown.len() < state::MAX_GROWN {
+            if t.append(at, |w| w.grown.push((w.grown.len() as u16, 1, Y as i16, None))).is_err() {
                 break 'fill;
             }
         }

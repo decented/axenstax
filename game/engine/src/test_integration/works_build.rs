@@ -269,7 +269,7 @@ fn a_stale_window_or_another_sign_in_cannot_start_or_stop() {
     let q = build::stage_quote(&w, STONE).unwrap();
     let s = StageStart { stone: STONE, mode: "survival", quoted: &q, positions: &[], owner: None };
     // The row changed since the opening (a hand laid a cell elsewhere in it): look again, nothing taken.
-    w.works.grow(0, |r| r.laid.push((person(C), 1)));
+    w.works.grow(0, |r| r.laid.push((person(C), vec![(0, BASE + 30, 0)])));
     let mut inv = bag(545, 2);
     assert_eq!(build::commit_start_local(&mut w, &reg, 0, &holder, &mut inv, &s), Err(StartRefusal::LookAgain));
     assert_eq!(held(&inv, block::COBBLESTONE), 545);
@@ -284,7 +284,7 @@ fn a_stale_window_or_another_sign_in_cannot_start_or_stop() {
     assert_eq!(row(&w).stage_starter, Some(person(B)));
     // Stop: a stale window looks again; another sign-in is refused; B's own window stops it.
     let stale = Holder::open(&w, 0, STONE, 4, 0);
-    w.works.grow(0, |r| r.laid.push((person(A), 1)));
+    w.works.grow(0, |r| r.laid.push((person(A), vec![(1, BASE + 30, 0)])));
     assert_eq!(build::commit_stop_local(&mut w, 0, &stale, &mut inv), Err(StopRefusal::LookAgain));
     let holder = Holder::open(&w, 0, STONE, 5, 0);
     crate::persona_bound::rebind(3, Some(A));
@@ -412,7 +412,7 @@ fn stop_refunds_to_the_starters_bag_and_spills_the_rest() {
     inv.set_slot(34, None);
     inv.set_slot(35, None);
     let before = held(&inv, block::COBBLESTONE);
-    let (anchor, rest) = build::stop(&mut w, STONE, &keys::local(1, None), &mut inv).expect("the starter stops it");
+    let (anchor, rest) = build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut inv).expect("the starter stops it");
     assert_eq!(anchor, ANCHOR);
     let back = held(&inv, block::COBBLESTONE) - before;
     let rest_cob: u32 = rest.iter().filter(|s| s.item == Item::Block(block::COBBLESTONE)).map(|s| u32::from(s.count)).sum();
@@ -424,7 +424,7 @@ fn stop_refunds_to_the_starters_bag_and_spills_the_rest() {
     assert_eq!(ground(&ecs, block::COBBLESTONE), rest_cob, "the rest spills at the anchor");
     assert!(!w.construction_anchors.contains_key(&ANCHOR));
     assert_eq!(row(&w).stage_anchor, None);
-    assert_eq!(build::stop(&mut w, STONE, &keys::local(1, None), &mut inv), Err(StopRefusal::LookAgain), "nothing left to stop");
+    assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut inv), Err(StopRefusal::LookAgain), "nothing left to stop");
 }
 
 #[test]
@@ -436,14 +436,15 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     assert_eq!(row(&w).stage_starter, Some(WorkKey::Home));
     // Persona B at seat 0 is another person: refused, the build untouched.
     let mut other = Inventory::new();
-    assert_eq!(build::may_stop(&w, STONE, &keys::local(0, Some(B))), Some(false));
-    assert_eq!(build::stop(&mut w, STONE, &keys::local(0, Some(B)), &mut other), Err(StopRefusal::NotTheStarter));
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(B))), Some(false));
+    assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(B)), &mut other), Err(StopRefusal::NotTheStarter));
     assert_eq!(StopRefusal::NotTheStarter.line(), "Only the one who started this build can stop it.");
     assert!(w.construction_anchors.contains_key(&ANCHOR) && row(&w).stage_anchor == Some(ANCHOR));
     assert_eq!(held(&other, block::COBBLESTONE), 0);
     // Seat 0 signed out is the home credit too, but it did not pay: neither its window nor its commit may stop
     // seat 1's build and take the refund (fix round, review major 2: Stop belongs to the paying seat).
-    assert_eq!(build::may_stop(&w, STONE, &keys::local(0, None)), Some(false), "another seat that is Home too");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat that is Home too");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(true), "the seat that paid");
     {
         use crate::works::holder::Holder;
         let _g = crate::persona_bound::bound_as(1, None);
@@ -461,8 +462,8 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     let (mut w, _) = picked();
     start_as(&mut w, &actor(0, Some(B)), &mut bag(545, 2), Some(O)).unwrap();
     assert_eq!(row(&w).stage_starter, Some(person(B)));
-    assert_eq!(build::stop(&mut w, STONE, &keys::local(1, None), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
-    assert!(build::stop(&mut w, STONE, &keys::local(0, Some(B)), &mut Inventory::new()).is_ok(), "B may");
+    assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
+    assert!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(B)), &mut Inventory::new()).is_ok(), "B may");
 }
 
 #[test]
@@ -484,7 +485,7 @@ fn breaking_the_stone_in_stage_one_cancels_the_build_and_spills_the_lock_at_the_
     // The next machine sweep spills the whole lock at the anchor, on every path.
     machine_step(&mut w, &mut ecs, 1);
     assert_eq!((ground(&ecs, block::COBBLESTONE), ground(&ecs, block::GLASS)), (cob, gl));
-    assert!(w.works_spills.is_empty());
+    assert!(w.works.spills().is_empty(), "spilled once, gone from the field");
     let near = ecs.query::<(&crate::entity::ItemEntity, &crate::entity::Position)>().iter().all(|(_, (_, p))| (p.0.x - ANCHOR.0 as f32).abs() < 2.0 && (p.0.z - ANCHOR.2 as f32).abs() < 2.0);
     assert!(near, "at the anchor");
 }
@@ -906,8 +907,9 @@ fn laid_names_authors_of_32_cells_and_not_31() {
         lay(&mut w, *c, *b, &person(C), false);
     }
     let r = row(&w);
-    assert!(r.laid.contains(&(person(B), LAID_CAP)), "B's tally stops at 32");
-    assert!(r.laid.contains(&(person(C), 31)));
+    let cells_of = |k: &WorkKey| r.laid.iter().find(|(p, _)| p == k).map_or(0, |(_, cs)| cs.len());
+    assert_eq!(cells_of(&person(B)), usize::from(LAID_CAP), "B's entry stops at 32 cells");
+    assert_eq!(cells_of(&person(C)), 31);
     lay_all(&mut w, &[]);
     beats(&mut w, 20, 2);
     assert_eq!(laid_deeds(&w, 0), vec![person(B)], "32 is Laid; 31 is not");
@@ -937,15 +939,14 @@ fn laid_counts_only_cells_that_settle_as_planned() {
     // The planned block at a Build cell.
     assert!(lay(&mut w, cob_cell, block::COBBLESTONE, &person(B), false));
     assert!(lay(&mut w, glass_cell, block::GLASS, &person(B), false));
-    assert_eq!(row(&w).laid, vec![(person(B), 2)]);
+    assert_eq!(row(&w).laid, vec![(person(B), vec![cob_cell, glass_cell])]);
     // A keyless body counts for nobody (the joiner arm passes no key; `Someone` is nobody).
     assert!(!lay(&mut w, cells[1].0, block::COBBLESTONE, &WorkKey::Someone, false));
-    assert_eq!(row(&w).laid, vec![(person(B), 2)]);
-    // The two arms that call it.
-    let gl = include_str!("../game_loop.rs");
-    assert!(gl.contains("crate::works::build::note_laid_local(&mut self.world, pidx, (place_x, place_y, place_z), block_to_place,"), "the local arm");
-    let hs = include_str!("../hosted_server.rs");
-    assert!(hs.contains("crate::works::build::note_laid(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None);"), "the joined arm");
+    assert_eq!(row(&w).laid, vec![(person(B), vec![cob_cell, glass_cell])]);
+    // Any later write to a laid cell takes it out of the record: what stands there is no longer B's.
+    w.set_block(cob_cell.0, cob_cell.1, cob_cell.2, block::AIR);
+    assert_eq!(row(&w).laid, vec![(person(B), vec![glass_cell])]);
+    // (The two arms that call it are driven in `the_local_arm_*` and `the_joined_arm_*` below.)
 }
 
 #[test]
@@ -956,7 +957,8 @@ fn home_and_its_bound_persona_share_one_laid_count() {
         w.set_block(c.0, c.1, c.2, *b);
         assert!(build::note_laid_local(&mut w, 1, *c, *b, || None), "seat 1 is the home credit");
     }
-    assert_eq!(row(&w).laid, vec![(WorkKey::Home, 20)]);
+    let firsts: Vec<Cell> = cells.iter().take(20).map(|(c, _)| *c).collect();
+    assert_eq!(row(&w).laid, vec![(WorkKey::Home, firsts.clone())]);
     // A signs in at seat 0 (proven) on this unowned world and lays: the home credit binds to A, one tally.
     let _g = crate::persona_bound::bound_as(1, Some(A));
     for (c, b) in cells.iter().skip(20).take(12) {
@@ -964,12 +966,13 @@ fn home_and_its_bound_persona_share_one_laid_count() {
         assert!(build::note_laid_local(&mut w, 0, *c, *b, || None));
     }
     assert_eq!(row(&w).home_as, Some(person(A)));
-    assert_eq!(row(&w).laid, vec![(person(A), 32)], "Home's 20 and A's 12");
+    let all32: Vec<Cell> = cells.iter().take(32).map(|(c, _)| *c).collect();
+    assert_eq!(row(&w).laid, vec![(person(A), all32.clone())], "Home's 20 and A's 12, one entry");
     // Seat 1 again: it counts as A, and the tally stays at its cap.
     let (c, b) = cells[40];
     w.set_block(c.0, c.1, c.2, b);
     build::note_laid_local(&mut w, 1, c, b, || None);
-    assert_eq!(row(&w).laid, vec![(person(A), 32)]);
+    assert_eq!(row(&w).laid, vec![(person(A), all32)], "the entry stays at its cap");
     lay_all(&mut w, &[]);
     beats(&mut w, 20, 2);
     assert_eq!(laid_deeds(&w, 0), vec![person(A)], "one person, one deed");
@@ -1106,4 +1109,125 @@ fn a_cell_laid_by_a_then_relaid_by_b_counts_for_b() {
     lay_all(&mut w, &[]);
     beats(&mut w, 20, 2);
     assert_eq!(laid_deeds(&w, 0), vec![person(B)], "A stands in 31 cells now, B in 32");
+}
+
+/// Blocker — the largest spill fits in the room the removed row gave back, and every block id this build knows
+/// fits in one spill's kinds; a spill the reader would discard is refused.
+#[test]
+fn a_waiting_spill_fits_in_the_room_of_the_row_it_replaces() {
+    use crate::works::state::{self, SavedSpill, MAX_SPILL_KINDS, ROW_RESERVE, SPILL_RESERVE};
+    let worst = SavedSpill { anchor: (i32::MAX, 0, i32::MIN), lock: (0..MAX_SPILL_KINDS as u16).map(|b| (b, u32::MAX)).collect() };
+    assert_eq!(state::spill_encoded(&worst), SPILL_RESERVE, "the constant is the encoder's");
+    assert!(SPILL_RESERVE < ROW_RESERVE);
+    assert!(BlockRegistry::new().len() <= MAX_SPILL_KINDS, "every block kind fits one spill");
+    assert_eq!(state::check_spill(&worst), Ok(()));
+    let out_of_order = SavedSpill { anchor: (0, 70, 0), lock: vec![(5, 1), (4, 1)] };
+    assert!(state::check_spill(&out_of_order).is_err());
+    let empty_kind = SavedSpill { anchor: (0, 70, 0), lock: vec![(5, 0)] };
+    assert!(state::check_spill(&empty_kind).is_err());
+    // The queue adds stacks of a kind up, in id order, and is counted in the field like a row.
+    let mut t = crate::works::table::Works::default();
+    let before = (t.encoded_bytes(), t.committed_bytes());
+    assert!(t.queue_spill((1, 70, 1), &[ItemStack::new_block(block::GLASS, 2), ItemStack::new_block(block::COBBLESTONE, 64), ItemStack::new_block(block::COBBLESTONE, 3)]));
+    let mut lock = vec![(block::GLASS, 2), (block::COBBLESTONE, 67)];
+    lock.sort_unstable();
+    assert_eq!(t.spills(), &[SavedSpill { anchor: (1, 70, 1), lock }]);
+    let saved = t.to_saved();
+    assert_eq!(state::validate(&saved), Ok(()));
+    let bytes = state::spill_encoded(&saved.spills[0]);
+    assert_eq!((t.encoded_bytes(), t.committed_bytes()), (before.0 + bytes, before.1 + bytes));
+    assert_eq!(bincode::serialized_size(&saved).unwrap(), t.encoded_bytes(), "encoded is the field's size");
+    t.take_spills();
+    assert_eq!((t.encoded_bytes(), t.committed_bytes()), before);
+}
+
+/// Minor 4 — the window's line beside a stage build says whether the place's crew raises it; a Town that is not
+/// alive grants none.
+#[test]
+fn the_under_way_line_names_the_crew_only_while_it_builds() {
+    assert_eq!(crate::works_ui::under_way_line(true), "The place's builders are raising this stage.");
+    assert_eq!(crate::works_ui::under_way_line(false), "This stage is being built.");
+    let (mut w, _) = picked();
+    start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
+    let d = w.construction_anchors[&ANCHOR].clone();
+    assert!(!crate::places::crews::boosted(&w, ANCHOR, &d), "no crew in a Town that is not alive");
+    let (mut w, _) = picked();
+    alive(&mut w);
+    start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
+    let d = w.construction_anchors[&ANCHOR].clone();
+    assert!(crate::places::crews::boosted(&w, ANCHOR, &d), "the crew in a living Town");
+}
+
+/// Minor 5 — the local arm's entry (`after_local_placement`, what `game_loop` calls after a seat's placement), with
+/// seat 0's persona from a real `Publication`: an offline cached or unproven sign-in is the home credit (it binds
+/// nothing and is named nowhere); a proven one is itself and binds the home credit on an unowned world; a joined
+/// client records nothing; seat 1 is the home credit.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_local_arm_credits_a_proven_persona_and_never_an_offline_cached_one() {
+    use crate::signet::native_signer::{Binding, Provenance, Publication};
+    static P: Publication = Publication::new();
+    let k = nostr::Keys::generate();
+    let (hex_a, a) = (k.public_key().to_hex(), k.public_key().to_bytes());
+    let lay_under = |provenance| {
+        P.publish(Binding { owner: hex_a.clone(), session: None, provenance });
+        let (mut w, _) = picked();
+        let (c, b) = footing_cells(&w)[0];
+        w.set_block(c.0, c.1, c.2, b);
+        assert!(build::note_laid_local_on(&P, &mut w, 0, c, b, || None), "recorded");
+        let r = row(&w);
+        (r.home_as, r.laid)
+    };
+    let (c0, _) = {
+        let (w, _) = picked();
+        footing_cells(&w)[0]
+    };
+    for unproven in [Provenance::OfflineCache, Provenance::Open] {
+        assert_eq!(lay_under(unproven), (None, vec![(WorkKey::Home, vec![c0])]), "{unproven:?}: the home credit, nobody named");
+    }
+    let me = WorkKey::Npub(npub(a));
+    assert_eq!(lay_under(Provenance::Challenged), (Some(me.clone()), vec![(me, vec![c0])]), "a proven persona");
+    // The arm's own entry: a joined client records nothing (its server does); seat 1 is the home credit.
+    let _g = crate::persona_bound::bound_as(1, None);
+    let (mut w, _) = picked();
+    let (c, b) = footing_cells(&w)[0];
+    w.set_block(c.0, c.1, c.2, b);
+    assert!(!build::after_local_placement(&mut w, true, 1, c, b, "nowhere"), "joined");
+    assert!(row(&w).laid.is_empty());
+    assert!(build::after_local_placement(&mut w, false, 1, c, b, "nowhere"), "standalone");
+    assert_eq!(row(&w).laid, vec![(WorkKey::Home, vec![c])]);
+}
+
+/// Minor 5 — the joined arm, through a real `HostedServer` and a joiner's edit on the wire: a verified joiner's
+/// planned block is its own laid cell; a keyless joiner's is placed and counted for nobody.
+#[test]
+fn the_joined_arm_credits_a_verified_joiner_and_never_a_keyless_one() {
+    use super::places_joined::{cell_beside, edit, rig, wire};
+    for signed in [true, false] {
+        let (_g, mut hs, mut j, slot) = rig(if signed { "works-laid-signed" } else { "works-laid-keyless" }, signed);
+        let target = cell_beside(&hs, slot, 2, 0, 0);
+        // The footing's west wall cell level with the stone and in its row, put at `target`: the stone is then 6
+        // blocks east of it, away from the joiner.
+        let probe = testing::chosen(PLACE, (0, 100, 0));
+        let cells = build::build_cells(lighthouse(), &probe).unwrap().2;
+        let (rel, planned) = cells.iter().filter(|(c, b)| c.1 == 100 && c.2 == 0 && *b == block::COBBLESTONE).min_by_key(|(c, _)| c.0).copied().unwrap();
+        let stone = (target.0 - rel.0, target.1, target.2);
+        let world = &mut hs.server.world;
+        world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+        world.works.pick(testing::chosen(PlaceKey::new(stone.0.div_euclid(16), stone.2.div_euclid(16)), stone)).unwrap();
+        build::reindex(world);
+        assert!(build::lays_a_build_cell(world, target, planned), "the target is a Build cell");
+        wire(&mut j, &mut hs, edit(target, planned));
+        assert_eq!(hs.server.world.get_block(target.0, target.1, target.2), planned, "placed");
+        let r = hs.server.world.works.get(0).unwrap().clone();
+        if signed {
+            let me = WorkKey::Npub(super::places_joined::npub());
+            assert_eq!(keys::joiner(hs.server.players[slot].verified_pubkey), Some(me.clone()));
+            assert_eq!(r.laid, vec![(me, vec![target])], "the verified joiner's cell");
+        } else {
+            assert_eq!(hs.server.players[slot].verified_pubkey, None);
+            assert!(r.laid.is_empty(), "a keyless joiner counts for nobody");
+        }
+        assert_eq!(r.home_as, None, "a joiner never binds the home credit");
+    }
 }

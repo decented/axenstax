@@ -70,8 +70,8 @@ pub fn participant(work: &SavedWork, raw: &WorkKey) -> Option<WorkKey> {
 
 /// Bind row `at`'s home credit to `npub` (plan §3): `home_as` becomes it and every `Home` in the row becomes it,
 /// in one write that bumps `rev` (`Works::grow`, inside the row's own reservation). A deed the rewrite makes twice
-/// (the home credit's and the persona's own) is kept once, the first; two `laid` tallies of one person are added up
-/// to [`super::state::LAID_CAP`]. Nothing when `npub` is not a well-formed npub, when the row is already bound
+/// (the home credit's and the persona's own) is kept once, the first; two `laid` entries of one person become one,
+/// their cells joined up to [`super::state::LAID_CAP`] (a cell sits in one entry at most, so none is dropped twice). Nothing when `npub` is not a well-formed npub, when the row is already bound
 /// (`home_as` never changes) or when there is no such row. `true` when it bound.
 pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
     if !super::state::is_npub(npub) || works.get(at).is_none_or(|w| w.home_as.is_some()) {
@@ -81,11 +81,17 @@ pub fn bind_home(works: &mut Works, at: usize, npub: &str) -> bool {
         w.rewrite_home(npub);
         let mut seen = std::collections::BTreeSet::new();
         w.deeds.retain(|d| seen.insert(d.clone()));
-        let mut laid: Vec<(WorkKey, u8)> = Vec::with_capacity(w.laid.len());
-        for (k, n) in w.laid.drain(..) {
+        let mut laid: Vec<(WorkKey, Vec<crate::places::state::Cell>)> = Vec::with_capacity(w.laid.len());
+        for (k, cells) in w.laid.drain(..) {
             match laid.iter_mut().find(|(seen, _)| *seen == k) {
-                Some((_, total)) => *total = total.saturating_add(n).min(super::state::LAID_CAP),
-                None => laid.push((k, n)),
+                Some((_, mine)) => {
+                    for c in cells {
+                        if mine.len() < usize::from(super::state::LAID_CAP) && !mine.contains(&c) {
+                            mine.push(c);
+                        }
+                    }
+                }
+                None => laid.push((k, cells)),
             }
         }
         w.laid = laid;

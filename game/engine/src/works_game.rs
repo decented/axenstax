@@ -102,7 +102,7 @@ impl GameState {
                 chosen_day: r.started_day,
                 stage: r.stage,
                 raised: !r.under_way(),
-                build: self.work_build_offer(r, &w.holder),
+                build: self.work_build_offer(pidx, r, &w.holder),
                 note: w.note,
             },
             None => StoneView::Choose {
@@ -116,14 +116,17 @@ impl GameState {
         })
     }
 
-    /// The Build step's row for the Work `r` the window `holder` is open on (S9-4): "Build the <stage>" with its
-    /// quote, or the build under way with Stop for its starter only (judged by the key the window was opened with;
-    /// the commit judges again by the persona it is handed).
-    fn work_build_offer(&self, r: &crate::works::state::SavedWork, holder: &Holder) -> Option<BuildOffer> {
+    /// The Build step's row for the Work `r` the window `holder` of seat `pidx` is open on (S9-4): "Build the
+    /// <stage>" with its quote, or the build under way, whether the place's crew is raising it, and Stop for the seat
+    /// that paid only (judged by the key the window was opened with; the commit judges again by the persona it is
+    /// handed).
+    fn work_build_offer(&self, pidx: usize, r: &crate::works::state::SavedWork, holder: &Holder) -> Option<BuildOffer> {
         let def = crate::works::def::work(r.id)?;
         build::current_build(def, r)?;
         if r.stage_anchor.is_some() {
-            return Some(BuildOffer::UnderWay { may_stop: build::may_stop(&self.world, holder.stone, &holder.key).unwrap_or(false) });
+            let may_stop = build::local_payer(pidx).is_some_and(|payer| build::may_stop(&self.world, holder.stone, &payer, &holder.key).unwrap_or(false));
+            let crew = r.stage_anchor.is_some_and(|a| self.world.construction_anchors.get(&a).is_some_and(|d| crate::places::crews::boosted(&self.world, a, d)));
+            return Some(BuildOffer::UnderWay { may_stop, crew });
         }
         let quote = build::stage_quote(&self.world, holder.stone)?;
         let price = crate::plan_ui::ghost_price_line(&quote, &self.registry);

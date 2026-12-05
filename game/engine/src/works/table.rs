@@ -53,11 +53,22 @@ pub struct Works {
     /// The stage anchors of a sleeping world's carried field (S9-4, `--no-lend`): read once at the restore, so a
     /// Work anchor is still known as one (`works::build::is_work_anchor`) and neither world copy stamps it.
     carried_anchors: Vec<crate::places::state::Cell>,
+    /// The stage-build locks waiting for the next machine sweep to spill them at their anchors (S9-4 fix round):
+    /// part of the field, counted in `encoded` and `committed` like a row.
+    spills: Vec<state::SavedSpill>,
 }
 
 impl Default for Works {
     fn default() -> Self {
-        Self { rows: Vec::new(), encoded: TABLE_OVERHEAD, committed: TABLE_OVERHEAD, next_rev: 1, carried: None, carried_anchors: Vec::new() }
+        Self {
+            rows: Vec::new(),
+            encoded: TABLE_OVERHEAD,
+            committed: TABLE_OVERHEAD,
+            next_rev: 1,
+            carried: None,
+            carried_anchors: Vec::new(),
+            spills: Vec::new(),
+        }
     }
 }
 
@@ -235,7 +246,7 @@ impl Works {
         before - self.rows.len()
     }
 
-    /// Install a decoded, validated field (a restore): every row gets a fresh `rev`.
+    /// Install a decoded, validated field (a restore): every row gets a fresh `rev`; the waiting spills wait on.
     pub(crate) fn install(&mut self, saved: SavedWorks) {
         self.clear();
         for work in saved.works {
@@ -244,6 +255,62 @@ impl Works {
             self.committed += row.bound;
             self.rows.push(row);
         }
+        for spill in saved.spills {
+            let bytes = state::spill_encoded(&spill);
+            self.encoded += bytes;
+            self.committed += bytes;
+            self.spills.push(spill);
+        }
+    }
+
+    /// Queue a stage build's lock to spill at `anchor` at the next machine sweep (S9-4 fix round): the stone
+    /// broken, or a restore that dropped the Work. Block stacks only (a lock holds nothing else); the same kind is
+    /// added up. Made right after the Work's row went, so it fits in the room that row gave back
+    /// (only a Work under way has a stage build, its bound is at least [`state::ROW_RESERVE`], and
+    /// [`state::SPILL_RESERVE`] is less); a spill that would still not fit (only a
+    /// misuse can) or that the reader would discard is not made, and logged. True when queued.
+    pub(crate) fn queue_spill(&mut self, anchor: crate::places::state::Cell, lock: &[crate::item::ItemStack]) -> bool {
+        let mut kinds: std::collections::BTreeMap<crate::block::BlockId, u32> = std::collections::BTreeMap::new();
+        for stack in lock.iter().filter(|s| s.count > 0) {
+            match stack.item {
+                crate::item::Item::Block(b) => {
+                    let n = kinds.entry(b).or_default();
+                    *n = n.saturating_add(u32::from(stack.count));
+                }
+                ref other => log::error!("works: a stage lock held a non-block item ({other:?}); it is not spilled"),
+            }
+        }
+        if kinds.is_empty() {
+            return false;
+        }
+        let spill = state::SavedSpill { anchor, lock: kinds.into_iter().collect() };
+        let bytes = state::spill_encoded(&spill);
+        if let Err(why) = state::check_spill(&spill) {
+            log::error!("works: a stage lock at {anchor:?} could not be queued ({why})");
+            return false;
+        }
+        if self.committed.saturating_add(bytes) > MAX_WORKS_BYTES {
+            log::error!("works: a stage lock at {anchor:?} did not fit the field and was not queued");
+            return false;
+        }
+        self.encoded += bytes;
+        self.committed += bytes;
+        self.spills.push(spill);
+        true
+    }
+
+    /// The waiting spills, taken (the machine sweep spills them).
+    pub(crate) fn take_spills(&mut self) -> Vec<state::SavedSpill> {
+        let spills = std::mem::take(&mut self.spills);
+        let bytes: u64 = spills.iter().map(state::spill_encoded).sum();
+        self.encoded -= bytes;
+        self.committed -= bytes;
+        spills
+    }
+
+    /// The waiting spills.
+    pub fn spills(&self) -> &[state::SavedSpill] {
+        &self.spills
     }
 
     /// Every row gets a fresh `rev` (a restore's end, a wash).
@@ -256,6 +323,6 @@ impl Works {
 
     /// The rows as a field holds them.
     pub fn to_saved(&self) -> SavedWorks {
-        SavedWorks { works: self.rows.iter().map(|r| r.work.clone()).collect() }
+        SavedWorks { works: self.rows.iter().map(|r| r.work.clone()).collect(), spills: self.spills.clone() }
     }
 }

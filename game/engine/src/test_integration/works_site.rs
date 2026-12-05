@@ -439,7 +439,8 @@ fn home_binds_to_the_first_persona_that_acts_on_an_unowned_world_and_its_rows_ar
     let at = pick_as(&mut w, 1, None, None, s).expect("Home picks on an unowned world");
     assert_eq!(w.works.get(at).unwrap().home_as, None, "unbound");
     assert_eq!(chose(&w, at), vec![WorkKey::Home]);
-    w.works.grow(at, |r| r.laid.push((WorkKey::Home, 5)));
+    let five: Vec<crate::places::state::Cell> = (0..5).map(|i| (i, BASE, 0)).collect();
+    w.works.grow(at, |r| r.laid.push((WorkKey::Home, five.clone())));
     // A joiner acting never binds the home credit.
     assert_eq!(acting(&mut w.works, at, &WorkKey::Npub(npub(B)), false, None), Some(WorkKey::Npub(npub(B))));
     assert_eq!(w.works.get(at).unwrap().home_as, None, "a joiner does not bind it");
@@ -449,7 +450,7 @@ fn home_binds_to_the_first_persona_that_acts_on_an_unowned_world_and_its_rows_ar
     let row = w.works.get(at).unwrap();
     assert_eq!(row.home_as, Some(WorkKey::Npub(npub(A))));
     assert_eq!(chose(&w, at), vec![WorkKey::Npub(npub(A))], "the deed is rewritten");
-    assert_eq!(row.laid, vec![(WorkKey::Npub(npub(A)), 5)], "and the working figure");
+    assert_eq!(row.laid, vec![(WorkKey::Npub(npub(A)), five)], "and the working figure");
     assert!(!row.keys().contains(&&WorkKey::Home), "no Home left");
     assert_ne!(w.works.rev(at), rev, "rev bumped");
     // A picking persona on an unowned world binds at once.
@@ -483,10 +484,12 @@ fn chose_it_is_recorded_once_for_home_and_its_bound_persona() {
     let at = pick_as(&mut w, 1, None, None, s).unwrap();
     // As if the persona had a deed of its own beside Home's (two writers before the bind): one after it.
     w.works.grow(at, |r| r.deeds.push((DEED_CHOSE, 0, WorkKey::Npub(npub(A)))));
-    w.works.grow(at, |r| r.laid.extend([(WorkKey::Home, 20), (WorkKey::Npub(npub(A)), 20)]));
+    let cells = |from: i32| (from..from + 20).map(|i| (i, BASE, 0)).collect::<Vec<crate::places::state::Cell>>();
+    w.works.grow(at, |r| r.laid.extend([(WorkKey::Home, cells(0)), (WorkKey::Npub(npub(A)), cells(20))]));
     assert!(bind_home(&mut w.works, at, &npub(A)));
     assert_eq!(chose(&w, at), vec![WorkKey::Npub(npub(A))], "one line, one person");
-    assert_eq!(w.works.get(at).unwrap().laid, vec![(WorkKey::Npub(npub(A)), 32)], "one tally, capped");
+    let joined: Vec<crate::places::state::Cell> = (0..32).map(|i| (i, BASE, 0)).collect();
+    assert_eq!(w.works.get(at).unwrap().laid, vec![(WorkKey::Npub(npub(A)), joined)], "one entry, its cells joined up to the cap");
     // On an owned world the pick itself records it once.
     let mut w2 = site_world(s);
     let at2 = pick_as(&mut w2, 0, Some(O), Some(O), s).unwrap();

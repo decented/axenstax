@@ -34,7 +34,8 @@ pub(crate) fn full(place: PlaceKey, stone: Cell) -> SavedWork {
     w.hands_ready = 1;
     w.hands_used_keystones = 1;
     w.sockets = vec![(0, Setter::Person(person(1))), (1, Setter::Hand), (2, Setter::Person(WorkKey::Home)), (3, Setter::Washed)];
-    w.laid = vec![(person(1), 32), (WorkKey::Home, 7)];
+    let laid_at = |i: i32| (stone.0 - 6 + i % 13, stone.1, stone.2 - 6 + i / 13);
+    w.laid = vec![(person(1), (0..32).map(laid_at).collect()), (WorkKey::Home, (32..39).map(laid_at).collect())];
     w.planted = vec![((stone.0 + 8, stone.1, stone.2), WorkKey::Home), ((stone.0 + 9, stone.1, stone.2), person(2))];
     w.grown = vec![(3, 1, stone.1 as i16, Some(person(2))), (4, 2, stone.1 as i16, None)];
     w.deeds = vec![(0, 0, WorkKey::Home), (1, 0, person(1)), (2, 1, WorkKey::Someone)];
@@ -57,5 +58,5 @@ pub(crate) fn raised(place: PlaceKey, stone: Cell) -> SavedWork {
 
 /// A field of these rows.
 pub(crate) fn field(works: Vec<SavedWork>) -> SavedWorks {
-    SavedWorks { works }
+    SavedWorks { works, spills: Vec::new() }
 }

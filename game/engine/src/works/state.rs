@@ -20,9 +20,9 @@ pub const MAX_WORKS_BYTES: u64 = 1024 * 1024;
 pub const MAX_WORKS: usize = 1024;
 /// A Work's Keystone sockets (one row each), at most.
 pub const MAX_SOCKET_ROWS: usize = super::def::MAX_SOCKETS;
-/// Persons in the `laid` tally, at most (a working figure).
+/// Persons in the `laid` record, at most (a working figure).
 pub const MAX_LAID_KEYS: usize = 64;
-/// The value a `laid` tally stops at: the cells that make a "Laid the <stage>" deed (Spec W §3.4, call 8).
+/// The cells a person's `laid` entry stops at: the cells that make a "Laid the <stage>" deed (Spec W §3.4, call 8).
 pub const LAID_CAP: u8 = 32;
 /// Garden cells recorded with their planter, at most (a working figure, S9-6).
 pub const MAX_PLANTED: usize = 512;
@@ -100,8 +100,10 @@ pub struct SavedWork {
     pub hands_used_raise: u8,
     /// (socket index, who set it), at most [`MAX_SOCKET_ROWS`].
     pub sockets: Vec<(u8, Setter)>,
-    /// Working figure: cells laid by hand this stage, per person, each at most [`LAID_CAP`].
-    pub laid: Vec<(WorkKey, u8)>,
+    /// Working figure: the Build cells of this stage each person laid by hand and that still hold what they laid
+    /// (S9-4 fix round: distinct cells, so laying one cell again and again is one cell; a cell written again by
+    /// anyone leaves its entry), each person at most [`LAID_CAP`] cells, a cell in one entry at most.
+    pub laid: Vec<(WorkKey, Vec<Cell>)>,
     /// Working figure: garden cells and who planted them.
     pub planted: Vec<(Cell, WorkKey)>,
     /// Working figure: (ring index, kind, top y, planter).
@@ -206,7 +208,7 @@ impl SavedWork {
     pub fn within_caps(&self) -> bool {
         self.sockets.len() <= MAX_SOCKET_ROWS
             && self.laid.len() <= MAX_LAID_KEYS
-            && self.laid.iter().all(|(_, n)| *n <= LAID_CAP)
+            && self.laid.iter().all(|(_, cells)| cells.len() <= usize::from(LAID_CAP))
             && self.planted.len() <= MAX_PLANTED
             && self.grown.len() <= MAX_GROWN
             && self.deeds.len() <= MAX_DEEDS
@@ -216,11 +218,32 @@ impl SavedWork {
     }
 }
 
-/// Field 69 as it is decoded: the rows in the order they were chosen.
+/// Field 69 as it is decoded: the rows in the order they were chosen, then the stage-build locks waiting to be
+/// spilled (S9-4 fix round).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedWorks {
     pub works: Vec<SavedWork>,
+    /// The locks of stage builds that ended with no bag to go to (the stone broken in the first stage, a restore
+    /// that dropped the Work), each waiting for the next machine sweep to spill it at its anchor. Kept in the
+    /// field so a save between that end and the sweep keeps the lock (S9-4 fix round, review blocker). No person.
+    pub spills: Vec<SavedSpill>,
 }
+
+/// One stage build's lock waiting to be spilled at its anchor: the block kinds and how many of each, in block-id
+/// order, each kind once and every count above 0.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedSpill {
+    pub anchor: Cell,
+    pub lock: Vec<(crate::block::BlockId, u32)>,
+}
+
+/// Block kinds in one waiting spill, at most (a stage Plan's kinds; every block id this build knows fits).
+pub const MAX_SPILL_KINDS: usize = 512;
+
+/// The encoded size of the largest waiting spill ([`MAX_SPILL_KINDS`] kinds). Never more than [`ROW_RESERVE`], so
+/// the spill of a Work's lock always fits in the room its removed row gave back
+/// (`a_waiting_spill_fits_in_the_room_of_the_row_it_replaces`).
+pub const SPILL_RESERVE: u64 = 12 + 8 + MAX_SPILL_KINDS as u64 * 6;
 
 /// Field 69 as a save holds it: the bincode of [`SavedWorks`], kept as bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -352,7 +375,10 @@ fn worst_key(k: &WorkKey) -> WorkKey {
 
 /// The refusable rows of `w` in their worst form, as their encoded size without the length prefixes.
 fn refusable_worst(w: &SavedWork) -> u64 {
-    let laid: u64 = w.laid.iter().map(|(k, n)| len(&(worst_key(k), n))).sum();
+    // A `laid` entry is counted as full (LAID_CAP cells) from its first cell, so a later cell is drawn on the room
+    // the entry's append already asked for and never asks again.
+    let full = vec![(0i32, 0i32, 0i32); usize::from(LAID_CAP)];
+    let laid: u64 = w.laid.iter().map(|(k, _)| len(&(worst_key(k), &full))).sum();
     let planted: u64 = w.planted.iter().map(|(c, k)| len(&(c, worst_key(k)))).sum();
     let grown: u64 = w.grown.iter().map(|g| len(&(g.0, g.1, g.2, g.3.as_ref().map(worst_key)))).sum();
     let thanks: u64 = w
@@ -389,8 +415,28 @@ pub fn encoded(w: &SavedWork) -> u64 {
     len(w)
 }
 
-/// The encoded size of an empty `SavedWorks` (its row count).
-pub const TABLE_OVERHEAD: u64 = 8;
+/// The encoded size of an empty `SavedWorks` (its row count and its spill count).
+pub const TABLE_OVERHEAD: u64 = 16;
+
+/// A waiting spill's encoded size.
+pub fn spill_encoded(s: &SavedSpill) -> u64 {
+    len(s)
+}
+
+/// Why one waiting spill is not one this build keeps, or `Ok`: its anchor inside the world's height, at most
+/// [`MAX_SPILL_KINDS`] kinds, each kind once, in block-id order, every count above 0.
+pub fn check_spill(s: &SavedSpill) -> Result<(), &'static str> {
+    if !in_height(s.anchor.1) {
+        return Err("a spill outside the world");
+    }
+    if s.lock.is_empty() || s.lock.len() > MAX_SPILL_KINDS {
+        return Err("a spill with no kind or past its cap");
+    }
+    if s.lock.iter().any(|&(_, n)| n == 0) || s.lock.windows(2).any(|p| p[0].0 >= p[1].0) {
+        return Err("a spill out of order or with nothing in a kind");
+    }
+    Ok(())
+}
 
 // ── Checks ───────────────────────────────────────────────────────────
 
@@ -481,9 +527,14 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
         .chain(w.stage_anchor.map(|c| c.1))
         .chain(w.planted.iter().map(|(c, _)| c.1))
         .chain(w.ribbons.iter().map(|(c, _)| c.1))
-        .chain(w.grown.iter().map(|g| i32::from(g.2)));
+        .chain(w.grown.iter().map(|g| i32::from(g.2)))
+        .chain(w.laid.iter().flat_map(|(_, cs)| cs.iter().map(|c| c.1)));
     if !cells.into_iter().all(in_height) {
         return Err("a cell outside the world");
+    }
+    let mut laid_cells = std::collections::BTreeSet::new();
+    if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {
+        return Err("a laid cell counted twice");
     }
     if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
         return Err("a size that does not match the finish");
@@ -495,8 +546,9 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
 }
 
 /// Why a decoded field is not one this build keeps, or `Ok` (plan §S9-2, Decode): at most [`MAX_WORKS`] rows;
-/// every row by [`check_row`]; one row per Work of a Place's incarnation; and the whole field, with every Work's
-/// reservation, within the cap (a field no legal sequence of writes can make).
+/// every row by [`check_row`]; one row per Work of a Place's incarnation; every waiting spill by [`check_spill`];
+/// and the whole field, with every Work's reservation and every spill, within the cap (a field no legal sequence of
+/// writes can make).
 pub fn validate(saved: &SavedWorks) -> Result<(), String> {
     if saved.works.len() > MAX_WORKS {
         return Err(format!("more than {MAX_WORKS} Works"));
@@ -509,6 +561,10 @@ pub fn validate(saved: &SavedWorks) -> Result<(), String> {
             return Err(format!("row {i}: a Work twice in one Place"));
         }
         committed = committed.saturating_add(bound(w));
+    }
+    for (i, sp) in saved.spills.iter().enumerate() {
+        check_spill(sp).map_err(|why| format!("spill {i}: {why}"))?;
+        committed = committed.saturating_add(spill_encoded(sp));
     }
     if committed > MAX_WORKS_BYTES {
         return Err(format!("the Works and their reservations are past the {MAX_WORKS_BYTES}-byte cap"));

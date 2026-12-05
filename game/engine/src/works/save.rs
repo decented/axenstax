@@ -42,9 +42,9 @@ pub fn decode(blob: &SavedWorksBlob) -> Result<SavedWorks, String> {
     Ok(saved)
 }
 
-/// A field as a save holds it (`None` when there is no Work).
+/// A field as a save holds it (`None` when there is no Work and no lock waiting to spill).
 pub fn encode(saved: &SavedWorks) -> Option<SavedWorksBlob> {
-    (!saved.works.is_empty()).then(|| SavedWorksBlob { rows: bincode::serialize(saved).expect("a Works field encodes") })
+    (!saved.works.is_empty() || !saved.spills.is_empty()).then(|| SavedWorksBlob { rows: bincode::serialize(saved).expect("a Works field encodes") })
 }
 
 /// The Works' keep role on `world` (fix round, review major 1): the Plan keep's (`Off` on a joined client's world,

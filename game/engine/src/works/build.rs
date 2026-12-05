@@ -12,11 +12,12 @@
 //!   sweep. A Work anchor ([`is_work_anchor`]) costs nothing for a cell that already stands as designed, at the
 //!   quote, the live stamp and the restore together, and ends with no plaque, no design count and no keep binding
 //!   ([`finish_stage_anchor`], the first line of `plan::complete_build`).
-//! - **Stop** ([`stop`]) is the starter's only: the participant of the seat must be the recorded starter. It
-//!   refunds the lock to that seat's bag and the caller spills what does not fit at the anchor. Every other end of
+//! - **Stop** ([`stop`]) is the payer's only: the anchor's recorded starter must be the seat itself (a local seat's
+//!   `AuthorKey::Local`), and the seat's participant the recorded `stage_starter`. It refunds the lock to that
+//!   seat's bag and the caller spills what does not fit at the anchor. Every other end of
 //!   a Work anchor (the stone broken in the first stage, a restore that drops the Work) spills the lock at the
-//!   anchor and puts nothing in anyone's bag ([`cancel_and_spill`], drained by the machine sweep,
-//!   [`drain_spills`]).
+//!   anchor and puts nothing in anyone's bag ([`cancel_and_spill`]: queued in field 69 and spilled by the next
+//!   machine sweep, [`drain_spills`], so a save in between keeps it).
 //! - **The Build step scan** ([`scan_beat`], from the works phase): a world-wide budget of [`SCAN_BUDGET`] cells a
 //!   beat, round robin over the Works in a Build step with no live stage anchor. A pass completes the step only
 //!   when it found every Build cell settled, the stage's `epoch` is the one the pass started with, and every chunk
@@ -25,9 +26,11 @@
 //!   bumps the epoch. The index ([`CellIndex`]) is by chunk column, so both hooks are one lookup; it is runtime
 //!   only and rebuilt ([`reindex`]) at every pick, step, removal and restore.
 //! - **Laid** ([`note_laid`]): an accepted hand placement of a block that settles as the planned block of a Build
-//!   cell of the current stage adds 1 to its placer's participant's `laid` (capped at `LAID_CAP`, a working figure
-//!   never shown). At completion "Laid the <stage>" (deed 1) goes to every participant with `laid >= 32` and to the
-//!   stage's starter; `laid` and the starter are cleared and the step advances.
+//!   cell of the current stage puts that cell in its placer's participant's `laid` entry; any later write to the
+//!   cell takes it out again ([`cell_written`]). So an entry is the distinct cells that person laid and that still
+//!   hold what they laid, up to `LAID_CAP` (a working figure never shown). At completion "Laid the <stage>" (deed 1)
+//!   goes to every participant with 32 cells and to the stage's starter; `laid` and the starter are cleared and the
+//!   step advances.
 
 use std::sync::Arc;
 
@@ -220,15 +223,39 @@ pub fn reindex(world: &mut World) {
     world.works_cells = CellIndex { columns, scans, next, last_reads };
 }
 
-/// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again. One lookup.
+/// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again, and a Build
+/// cell's `laid` entry goes (whoever laid it no longer stands in it; a hand placement records its placer right after
+/// this write, `note_laid`). One lookup.
 pub fn cell_written(world: &mut World, cell: Cell) {
     let idx = &mut world.works_cells;
     let Some(list) = idx.columns.get(&(cell.0.div_euclid(16), cell.2.div_euclid(16))) else { return };
+    let mut laid_in: Option<WorkRef> = None;
     for &i in list {
-        if idx.scans[i].holds(cell) {
-            idx.scans[i].epoch = idx.scans[i].epoch.wrapping_add(1);
+        let scan = &mut idx.scans[i];
+        if scan.holds(cell) {
+            scan.epoch = scan.epoch.wrapping_add(1);
+            if scan.planned.contains_key(&cell) {
+                laid_in = Some(scan.work);
+            }
         }
     }
+    if let Some(work) = laid_in {
+        forget_laid(world, work, cell);
+    }
+}
+
+/// Take `cell` out of the `laid` record of `work`'s row, if it is in it (an entry left with no cell goes).
+fn forget_laid(world: &mut World, work: WorkRef, cell: Cell) {
+    let Some(at) = world.works.find(work.place, work.incarnation, work.id) else { return };
+    if !world.works.get(at).is_some_and(|w| w.laid.iter().any(|(_, cs)| cs.contains(&cell))) {
+        return;
+    }
+    world.works.grow(at, |w| {
+        for (_, cs) in &mut w.laid {
+            cs.retain(|c| *c != cell);
+        }
+        w.laid.retain(|(_, cs)| !cs.is_empty());
+    });
 }
 
 /// A chunk of column `(cx, cz)` arrived or left (`insert_chunk`, `remove_chunk`, `evict_column`, a restore of the
@@ -326,7 +353,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
     let Some(w) = world.works.get(at).cloned() else { return };
     let Some(def) = super::def::work(w.id) else { return };
     let mut who: Vec<WorkKey> = Vec::new();
-    let named = w.laid.iter().filter(|(_, n)| *n >= LAID_NEEDED).map(|(k, _)| k).chain(w.stage_starter.iter());
+    let named = w.laid.iter().filter(|(_, cells)| cells.len() >= usize::from(LAID_NEEDED)).map(|(k, _)| k).chain(w.stage_starter.iter());
     for k in named {
         if let Some(p) = keys::participant(&w, k)
             && !who.contains(&p)
@@ -381,10 +408,12 @@ pub fn lays_a_build_cell(world: &World, cell: Cell, placed: BlockId) -> bool {
 }
 
 /// An accepted hand placement of `placed` at `cell` by the raw key `raw` (`keys::local` fed by a proven persona,
-/// or `keys::joiner`): when it settles as a Build cell's planned block of the current stage, the placer's
-/// participant (`keys::acting`, which binds an unbound home credit for a proven local persona) gains 1 in `laid`,
-/// up to `LAID_CAP`. A new person's row is a refusable append; nothing is recorded when it does not fit. True when
-/// counted.
+/// or `keys::joiner`), made after the block is written: when it settles as a Build cell's planned block of the
+/// current stage, the cell goes into the placer's participant's `laid` entry (`keys::acting`, which binds an unbound
+/// home credit for a proven local persona). A cell is in one entry at most, the latest placer's (the write took it
+/// out of any other, [`cell_written`]), so laying one cell again and again is one cell; an entry stops at
+/// [`LAID_CAP`] cells. A new person's entry is a refusable append, counted as full from its first cell; nothing is
+/// recorded when it does not fit. True when the cell was recorded.
 pub fn note_laid(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKey, local_seat: bool, owner: Option<&str>) -> bool {
     if world.works_cells.is_empty() {
         return false;
@@ -395,28 +424,70 @@ pub fn note_laid(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKey, 
     }
     let Some(at) = world.works.find(work.place, work.incarnation, work.id) else { return false };
     let Some(who) = keys::acting(&mut world.works, at, raw, local_seat, owner) else { return false };
+    // The write that put the block there already took the cell out of every entry; a placement that wrote nothing
+    // new (the same block over itself) may still find it in another's, which it leaves.
     let Some(row) = world.works.get(at) else { return false };
+    if row.laid.iter().any(|(_, cs)| cs.contains(&cell)) {
+        return false;
+    }
     match row.laid.iter().position(|(k, _)| *k == who) {
-        Some(i) if row.laid[i].1 < LAID_CAP => world.works.grow(at, |w| w.laid[i].1 += 1),
+        Some(i) if row.laid[i].1.len() < usize::from(LAID_CAP) => world.works.grow(at, |w| w.laid[i].1.push(cell)),
         Some(_) => false,
-        None => world.works.append(at, |w| w.laid.push((who, 1))).is_ok(),
+        None => world.works.append(at, |w| w.laid.push((who, vec![cell]))).is_ok(),
     }
 }
 
+/// The local placement arm's call (`game_loop`, right after a seat's accepted placement is written): on a world this
+/// machine plays itself (never a joined client's, whose server records it), [`note_laid_local`] with the world's
+/// saved owner read from `world_name`'s metadata only when the home credit could bind. True when recorded.
+pub fn after_local_placement(world: &mut World, joined: bool, seat: usize, cell: Cell, placed: BlockId, world_name: &str) -> bool {
+    if joined || world.works_cells.is_empty() {
+        return false;
+    }
+    note_laid_local(world, seat, cell, placed, || super::pick::saved_owner(world_name))
+}
+
+/// What commit name a local Laid takes.
+const LAID_WHAT: &str = "works::laid";
+
+/// Inside the commit: seat `seat` as the persona the commit handed.
+fn laid_as_seat(world: &mut World, seat: usize, persona: Option<[u8; 32]>, cell: Cell, placed: BlockId, owner: impl FnOnce() -> Option<String>) -> bool {
+    let raw = keys::local(seat, persona);
+    let owner = if matches!(raw, WorkKey::Npub(_)) { owner() } else { None };
+    note_laid(world, cell, placed, &raw, true, owner.as_deref())
+}
+
 /// [`note_laid`] for local seat `seat`'s accepted placement: the persona is the one a `persona_bound` commit hands
-/// (one read, `Stamp::at`, then the commit under it), never a separate read. `owner` (the world's saved owner as an
-/// npub) is read only when the home credit could bind.
+/// (one read, `Stamp::at`, then the commit under it), never a separate read, so an offline cached or unproven
+/// sign-in is the home credit here. `owner` (the world's saved owner as an npub) is read only when the home credit
+/// could bind.
 pub fn note_laid_local(world: &mut World, seat: usize, cell: Cell, placed: BlockId, owner: impl FnOnce() -> Option<String>) -> bool {
     if !lays_a_build_cell(world, cell, placed) {
         return false;
     }
     let (stamp, _) = persona_bound::Stamp::at(seat);
-    persona_bound::commit_at(seat, stamp, "works::laid", |persona| {
-        let raw = keys::local(seat, persona);
-        let owner = if matches!(raw, WorkKey::Npub(_)) { owner() } else { None };
-        note_laid(world, cell, placed, &raw, true, owner.as_deref())
-    })
-    .unwrap_or(false)
+    persona_bound::commit_at(seat, stamp, LAID_WHAT, |persona| laid_as_seat(world, seat, persona, cell, placed, owner)).unwrap_or(false)
+}
+
+/// [`note_laid_local`] with seat 0 reading and committing on `publication` (`Stamp::at_on`, `commit_at_on`: the
+/// native body of `Stamp::at` and `commit_at`); every other seat has no persona, as there.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn note_laid_local_on(
+    publication: &crate::signet::native_signer::Publication,
+    world: &mut World,
+    seat: usize,
+    cell: Cell,
+    placed: BlockId,
+    owner: impl FnOnce() -> Option<String>,
+) -> bool {
+    if !lays_a_build_cell(world, cell, placed) {
+        return false;
+    }
+    if seat != 0 {
+        return laid_as_seat(world, seat, None, cell, placed, owner);
+    }
+    let (stamp, _) = persona_bound::Stamp::at_on(publication, seat);
+    persona_bound::commit_at_on(publication, stamp, LAID_WHAT, |persona| laid_as_seat(world, seat, persona, cell, placed, owner)).unwrap_or(false)
 }
 
 // ── Starting a stage build ───────────────────────────────────────────
@@ -580,21 +651,46 @@ impl StopRefusal {
     }
 }
 
-/// May the raw key `raw` stop the stage build of the Work at `stone` (its participant is the recorded starter)?
-pub fn may_stop(world: &World, stone: Cell, raw: &WorkKey) -> Option<bool> {
-    let w = world.works.get(world.works.at_stone(stone)?)?;
-    w.stage_anchor?;
-    Some(w.stage_starter.is_some() && keys::participant(w, raw) == w.stage_starter)
+/// The payer key of local seat `seat`: the anchor starter a local start records (`AuthorKey::Local(seat)`), so two
+/// seats that are both the home credit are still two payers.
+pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
+    u8::try_from(seat).ok().map(crate::authorship::AuthorKey::Local)
 }
 
-/// Stop the stage build of the Work at `stone` for the raw key `raw` (M3): only the starter's participant. The lock
-/// goes back into `inventory` (`plan::cancel_build`); the anchor and what did not fit are returned for the caller to
-/// spill there (`plan::spill_leftovers`). `stage_anchor` is cleared in the same call.
-pub fn stop(world: &mut World, stone: Cell, raw: &WorkKey, inventory: &mut crate::inventory::Inventory) -> Result<(Cell, Vec<ItemStack>), StopRefusal> {
+/// Is `payer` (the body's standing key: `AuthorKey::Local(seat)` for a local seat, a joiner's verified npub) with the
+/// raw key `raw` the one who paid for the stage build of row `w` (fix round, review major 2)? Both must hold: the
+/// anchor's recorded starter (`Authorship::starter`, saved beside the anchor) is `payer`, so the refund goes only
+/// into the bag that paid, never another seat's that is also the home credit; and `raw`'s participant is the
+/// recorded `stage_starter`, so another person later at the same seat is not the payer. A starter neither record
+/// holds (a carried home credit, a handover's or a wash's copy) can stop nothing.
+fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, raw: &WorkKey) -> bool {
+    let Some(anchor) = w.stage_anchor else { return false };
+    world.authors.starter(anchor) == Some(payer) && w.stage_starter.is_some() && keys::participant(w, raw) == w.stage_starter
+}
+
+/// May the body with standing key `payer` and raw key `raw` stop the stage build of the Work at `stone` (it paid for
+/// it, [`is_payer`])? `None` when no stage build is under way there.
+pub fn may_stop(world: &World, stone: Cell, payer: &crate::authorship::AuthorKey, raw: &WorkKey) -> Option<bool> {
+    let w = world.works.get(world.works.at_stone(stone)?)?;
+    w.stage_anchor?;
+    Some(is_payer(world, w, payer, raw))
+}
+
+/// Stop the stage build of the Work at `stone` for the body with standing key `payer` and raw key `raw` (M3, fix
+/// round major 2): only the one who paid ([`is_payer`]). The lock goes back into `inventory`, the payer's own bag
+/// (`plan::cancel_build`); the anchor and what did not fit are returned for the caller to spill there
+/// (`plan::spill_leftovers`). `stage_anchor` is cleared in the same call.
+pub fn stop(
+    world: &mut World,
+    stone: Cell,
+    payer: &crate::authorship::AuthorKey,
+    raw: &WorkKey,
+    inventory: &mut crate::inventory::Inventory,
+) -> Result<(Cell, Vec<ItemStack>), StopRefusal> {
     let at = world.works.at_stone(stone).ok_or(StopRefusal::LookAgain)?;
     let w = world.works.get(at).ok_or(StopRefusal::LookAgain)?;
     let anchor = w.stage_anchor.ok_or(StopRefusal::LookAgain)?;
-    if w.stage_starter.is_none() || keys::participant(w, raw) != w.stage_starter {
+    if !is_payer(world, w, payer, raw) {
         return Err(StopRefusal::NotTheStarter);
     }
     let rest = plan::cancel_build(world, anchor, inventory);
@@ -602,18 +698,20 @@ pub fn stop(world: &mut World, stone: Cell, raw: &WorkKey, inventory: &mut crate
     Ok((anchor, rest))
 }
 
-/// The window's Stop for local seat `seat`, under the holder's stamp (the key from the commit's binding).
+/// The window's Stop for local seat `seat`, under the holder's stamp (the key from the commit's binding), into that
+/// seat's own bag.
 pub fn commit_stop_local(
     world: &mut World,
     seat: usize,
     holder: &Holder,
     inventory: &mut crate::inventory::Inventory,
 ) -> Result<(Cell, Vec<ItemStack>), StopRefusal> {
+    let Some(payer) = local_payer(seat) else { return Err(StopRefusal::LookAgain) };
     persona_bound::commit_at(seat, holder.stamp, STOP_WHAT, |persona| {
         if !holder.sees(world) {
             return Err(StopRefusal::LookAgain);
         }
-        stop(world, holder.stone, &keys::local(seat, persona), inventory)
+        stop(world, holder.stone, &payer, &keys::local(seat, persona), inventory)
     })
     .unwrap_or(Err(StopRefusal::SignedIn))
 }
@@ -644,24 +742,32 @@ fn clear_stage_anchor(world: &mut World, anchor: Cell) {
 
 /// End a Work anchor with no bag (the stone broken in the first stage, a restore that drops its Work): the anchor,
 /// presettled cells, crew and starter go, and the whole lock is queued to spill at the anchor ([`drain_spills`]).
-/// Nothing goes into anyone's bag.
+/// Nothing goes into anyone's bag. The queue is part of field 69 (`Works::queue_spill`), so a save before the
+/// sweep keeps the lock, and a reopened world spills it at its first sweep (S9-4 fix round, review blocker). The
+/// callers remove the Work's row first, so the spill fits in the room the row gave back.
 pub fn cancel_and_spill(world: &mut World, anchor: Cell) {
     world.presettled.remove(&anchor);
     crate::places::crews::scrub(world, anchor);
     world.authors.clear_starter(anchor);
     clear_stage_anchor(world, anchor);
     if let Some(data) = world.construction_anchors.remove(&anchor) {
-        let lock: Vec<ItemStack> = data.locked_materials.into_iter().filter(|s| s.count > 0).collect();
-        if !lock.is_empty() {
-            world.works_spills.push((anchor, lock));
-        }
+        world.works.queue_spill(anchor, &data.locked_materials);
     }
 }
 
-/// Spill every queued lock at its anchor (the machine sweep, on every path, before it stamps).
+/// Spill every queued lock at its anchor (the machine sweep, on every path, before it stamps). The queue leaves
+/// field 69 as it is spilled, so each lock is spilled once.
 pub fn drain_spills(world: &mut World, ecs: &mut hecs::World) {
-    for (anchor, lock) in std::mem::take(&mut world.works_spills) {
-        plan::spill_leftovers(ecs, anchor, lock);
+    for spill in world.works.take_spills() {
+        let mut stacks = Vec::new();
+        for (b, mut n) in spill.lock {
+            while n > 0 {
+                let k = n.min(u32::from(u8::MAX));
+                n -= k;
+                stacks.push(ItemStack::new_block(b, k as u8));
+            }
+        }
+        plan::spill_leftovers(ecs, spill.anchor, stacks);
     }
 }
 
