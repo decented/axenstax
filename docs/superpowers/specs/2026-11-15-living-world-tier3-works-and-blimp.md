@@ -315,14 +315,29 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   accepted, only for the seat whose standing key is the anchor's recorded starter (`Authorship::starter`, saved
   beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats that are both the home credit are two
   payers) and whose participant is the recorded `stage_starter` (so another person later at that seat is not the
-  payer); anyone else reads "Only the one who started this build can stop it.". It refunds the lock into that seat's
+  payer); anyone else reads "Only the one who started this build can stop it.". When a proven persona started the
+  build (seat 0 with a live QR pairing or an answered challenge; the row's `stage_starter_proven`, S9-4 fix round 2,
+  recheck major), Stop asks that the seat's persona proven **now** is that persona: a signed-out occupant of seat 0 is
+  refused even when the home credit is bound to the starter's persona, at the window and at the commit, and a save
+  keeps it so. A build the home credit started keeps the seat rule above. A paid start whose anchor starter cannot be
+  recorded (the authorship key table is full, `Authorship::can_record`) is refused before anything is taken, with the
+  generic line "Couldn't build that here.", so no build stands that nobody may Stop. A fork, an export, an archive
+  import and a handover's copy drop the starter (`works::save::wash`, `neutralise`): in that copy nobody may Stop the
+  build, it runs on, and its leftovers spill at the anchor at its end like any other. It refunds the lock into that seat's
   own bag (`plan::cancel_build`) and spills what does not fit at the anchor. A joined seat starts no stage build in
   S9; when one does, its payer key is its verified npub and `works::build::stop` takes it as is. Laid credit keeps
   the participant rule. Every other end spills the whole lock at the anchor and puts nothing in anyone's bag: the
   stone broken in the first stage, and a restore that drops the Work (`works::build::cancel_and_spill`). The lock is
   queued in field 69 itself (`SavedWorks.spills`, `Works::queue_spill`) and spilled by the next machine sweep on
   every path (`drain_spills`), which takes it out of the field: a save in between keeps it, a reopened world spills
-  it at its first sweep, and it is spilled once in each copy (S9-4 fix round, review blocker). The set_block funnel
+  it at its first sweep, and it is spilled once in each copy (S9-4 fix round, review blocker). Once spilled, the
+  leftovers are **ordinary dropped items** and follow the same rules as any dropped item (S9-4 fix round 2): they lie
+  at the anchor to be picked up, and, as every item on the ground, they are not saved (no save path holds an item
+  entity; Spec 02), so a save and reopen before they are collected loses them as it loses any dropped item. A waiting
+  spill is never more than a stage lock can hold: at most `MAX_SPILL_COUNT` (32,768, a stage Plan's most cells,
+  32 x 32 x 32, pinned against the bundled stage Plans) blocks of a kind and in all, and a field holds at most
+  `MAX_WORKS` (1,024) spills; a field past either is refused by the reader and starts empty with one warning, so a
+  malformed save cannot make the first sweep spawn millions of stacks. The set_block funnel
   that cancels has no item world to spill into, so the queue stays. A `--no-lend` process carries a field's waiting
   spills back unchanged and spills nothing; the next awake process does. A row whose
   `stage_anchor` has no construction anchor at a restore points at nothing again. In a `--no-lend` process the
@@ -351,7 +366,12 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   <stage>" (deed 1) goes to each participant with 32 cells and to the stage's starter, once each; `laid` and the starter are cleared and the step
   advances (the next step of the stage, or the next stage's first). A guest of the place named by such a deed has
   lent the place a hand (`standing::note_lent_a_hand`, T §7.2's `DEED_LENT_A_HAND`, judged at the day mark like any
-  deed). `laid` is a working figure: never shown, never sent, dropped at every boundary.
+  deed). `laid` is a working figure: never shown, never sent, dropped at every boundary. Every awake restore checks
+  the credit against the plan when it rebuilds the index (`works::build::prune_laid`, in `works::save::reconcile`): a
+  credited Build cell that no longer holds the block the stage Plan wants there is
+  dropped (a cell in a chunk that is not loaded keeps it). So a write a sleeping (`--no-lend`) world carried unseen
+  does not keep its credit (S9-4 fix round 2, recheck major). **Known limit of the `--no-lend` bridge** (deleted one
+  release after D1): a credited cell replaced there by the same block type keeps its credit.
 
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
@@ -476,7 +496,8 @@ marks and Gates first), layout revision 17, footer 86 (Spec 02). It is one blob,
 round: a stage build's lock waiting to spill at its anchor, `SavedSpill { anchor, lock: Vec<(BlockId, u32)> }`, no
 person), capped at 1 MiB with a per-Work reservation, so no write
 sequence makes a field the next load drops. A row holds `id`, `place`, the Place's `incarnation`, `stone`, `stage`,
-`step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`, the
+`step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`,
+`stage_starter_proven` (S9-4 fix round 2: the starter was a proven persona, so only that persona may Stop), the
 hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
 fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
 (`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field

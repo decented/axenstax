@@ -2837,7 +2837,8 @@ against the slice before allocating.
         `SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
         (the Place key's two `i32`s), `incarnation`, `stone`, `stage`, `step`, `step_started_tick`, `started_day`,
         `finished_day`, `size` (0 under way, 1 lesser, 2 full), `home_as`, `stage_anchor`, `stage_starter`,
-        `last_hand_day`, `hands_ready`, `hands_used_keystones`, `hands_used_raise`, `sockets` (≤ 8, `Setter` = `Person(key)`,
+        `stage_starter_proven` (a `bool`, S9-4 fix round 2: the starter was a proven persona; true only beside an
+        `Npub` starter), `last_hand_day`, `hands_ready`, `hands_used_keystones`, `hands_used_raise`, `sockets` (≤ 8, `Setter` = `Person(key)`,
         `Hand` or `Washed`), the working figures `laid` (≤ 64 keys, each with the
         `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
         `planted` (≤ 512), `grown` (≤ 456), then
@@ -2845,11 +2846,12 @@ against the slice before allocating.
         `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
         person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
         lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
-        Work), at most 512 kinds in block-id order, each count above 0, no person; it is counted against the cap like a
+        Work), at most 512 kinds in block-id order, each count above 0 and at most `MAX_SPILL_COUNT` (32,768, a stage
+        Plan's most cells) per kind and in all, at most `MAX_WORKS` spills in a field (S9-4 fix round 2), no person; it is counted against the cap like a
         row (at most `SPILL_RESERVE` = 3,092 bytes, less than the row a cancel removes) and leaves the field as it is
         spilled. **The encoding changed in the S9-4 fix round** (the `spills` list after the rows, and `laid`'s cells
-        in place of a count): no save version moved, because field 69 is still unreleased; a field written by the
-        tier3-s9 branch before the fix round does not decode and starts empty with one warning (accepted as a
+        in place of a count), and again in fix round 2 (`stage_starter_proven`): no save version moved, because field 69 is still unreleased; a field written by the
+        tier3-s9 branch before either fix round does not decode and starts empty with one warning (accepted as a
         development-branch limit; the world opens). Field 69 is new in S9-2,
         so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round
         (at or before c108dfc3) can fail today's check and start empty: the fix round's 75-byte home-bind room on a
