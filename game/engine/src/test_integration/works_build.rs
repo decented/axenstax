@@ -1391,3 +1391,38 @@ fn a_spill_past_what_a_stage_lock_can_hold_is_refused() {
     machine_step(&mut back, &mut ecs, 0);
     assert_eq!(ground(&ecs, block::COBBLESTONE), 0);
 }
+
+/// Fix round 2, mutation round — the edges of the new checks: a credited cell in a chunk that is not loaded keeps its
+/// credit at the restore check; a table queues no spill past `MAX_SPILLS`; a row may not hold the proven flag beside
+/// a starter that is no persona; a wash clears the flag with the starter, so the washed field still reads.
+#[test]
+fn the_fix_round_2_checks_hold_at_their_edges() {
+    use crate::works::{save as wsave, state};
+    // Unloaded keeps its credit.
+    let (mut w, _) = picked();
+    let cells = footing_cells(&w);
+    let (c, b) = cells[0];
+    assert!(lay(&mut w, c, b, &person(B), false));
+    w.remove_chunk(c.0.div_euclid(16), c.1.div_euclid(16), c.2.div_euclid(16));
+    build::prune_laid(&mut w);
+    assert_eq!(row(&w).laid, vec![(person(B), vec![c])], "a cell nobody can read keeps its credit");
+    // The queue's count.
+    let mut t = crate::works::table::Works::default();
+    for i in 0..state::MAX_SPILLS {
+        assert!(t.queue_spill((i as i32, 70, 0), &[ItemStack::new_block(block::GLASS, 1)]));
+    }
+    assert!(!t.queue_spill((-1, 70, 0), &[ItemStack::new_block(block::GLASS, 1)]), "no spill past the cap");
+    assert_eq!(state::validate(&t.to_saved()), Ok(()));
+    // The proven flag only beside a persona.
+    let mut r = testing::chosen(PLACE, STONE);
+    r.stage_starter = Some(WorkKey::Home);
+    r.stage_starter_proven = true;
+    assert!(state::check_row(&r).is_err(), "proven beside the home credit");
+    r.stage_starter = Some(person(A));
+    assert_eq!(state::check_row(&r), Ok(()));
+    // A wash takes the flag with the starter.
+    let mut blob = wsave::encode(&testing::field(vec![r]));
+    wsave::wash(&mut blob, wsave::Boundary::Export);
+    let washed = wsave::decode(blob.as_ref().expect("the Work stays")).expect("the washed field reads");
+    assert_eq!((washed.works[0].stage_starter.clone(), washed.works[0].stage_starter_proven), (None, false));
+}
