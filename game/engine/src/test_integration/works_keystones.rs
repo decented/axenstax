@@ -160,6 +160,11 @@ fn the_commit_records_exactly_the_judged_setter() {
     let j = sockets::judge_local(&mut w, 1, S[2], || None).unwrap().unwrap();
     assert!(!sockets::commit_setter(&mut w, &j), "no Keystone was written");
     assert_eq!(state(&w, 2), SocketState::Open);
+    // A judged commit carried to a socket that is already set (the row's rev as it stands): nothing recorded.
+    let mut j = sockets::judge_local(&mut w, 1, S[2], || None).unwrap().unwrap();
+    (j.socket, j.cell) = (0, S[0]);
+    assert!(!sockets::commit_setter(&mut w, &j), "the socket is set");
+    assert_eq!(setters(&w), vec![(0, Setter::Hand)]);
     // A seat-0 commit whose sign-in changed after its judge records nothing.
     let _a = persona_bound::bound_as(5, Some(A));
     let j = sockets::judge_local(&mut w, 0, S[2], || None).unwrap().unwrap();
@@ -703,4 +708,21 @@ fn a_row_holds_each_socket_once_and_none_past_the_sockets() {
     assert!(crate::works::state::check_row(&r).is_err(), "past the sockets");
     r.sockets = vec![(3, Setter::Hand), (0, Setter::Washed)];
     assert!(crate::works::state::check_row(&r).is_ok());
+}
+
+#[test]
+fn a_hand_never_names_anyone_in_the_deeds() {
+    // B, not the owner A, sets one; hands set the rest. The home credit stays unbound and is named by nothing.
+    let _g = persona_bound::bound_as(1, Some(B));
+    let mut w = at_keystones();
+    let mut inv = keystones(4);
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
+    assert_eq!(row(&w).home_as, None);
+    for (d, s) in [(1, S[1]), (2, S[2]), (3, S[3])] {
+        alive_day(&mut w, d);
+        assert_eq!(arm(&mut w, 0, s, &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)));
+    }
+    beats(&mut w, 100_000, 1);
+    let set: Vec<WorkKey> = row(&w).deeds.iter().filter(|d| d.0 == DEED_SET_KEYSTONE).map(|d| d.2.clone()).collect();
+    assert_eq!(set, vec![person(B)]);
 }

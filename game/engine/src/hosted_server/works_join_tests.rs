@@ -193,10 +193,27 @@ fn a_joiner_break_of_a_stone_past_its_first_stage_is_refused() {
 /// block is.
 #[test]
 fn a_joiner_cannot_break_a_set_keystone_in_survival() {
+    // One rig per break: each the joiner's first, so nothing but the rule decides it.
+    for (cell, stands) in [(CELLS[0], true), (CELLS[1], false)] {
+        let mut j = keystone_rig(&format!("works-keystone-break-{stands}"));
+        j.mine(cell, 0);
+        j.settle_works();
+        if stands {
+            assert_eq!(j.server_cell(cell).0, WORK_KEYSTONE, "the set Keystone stands");
+            assert_eq!(j.hs.server.world.works.iter().next().unwrap().sockets.len(), 1, "its setter too");
+        } else {
+            assert_eq!(j.server_cell(cell).0, AIR, "an ordinary Keystone is mined");
+        }
+    }
+}
+
+/// A joiner holding a pickaxe, with the server's Lighthouse in its Keystones step and socket 0 (`CELLS[0]`) set;
+/// `CELLS[1]` holds an ordinary Keystone.
+fn keystone_rig(tag: &str) -> Joined {
     use crate::works::state::{SavedWork, Setter, WorkKey};
-    let mut j = joined_in("works-keystone-break", &[(0, ItemStack { item: Item::Tool(super::c3d_client_edit_tests::pick(None)), count: 1 })], false, InventoryMode::Mirror);
+    let mut j = joined_in(tag, &[(0, ItemStack { item: Item::Tool(super::c3d_client_edit_tests::pick(None)), count: 1 })], false, InventoryMode::Mirror);
     let socket = CELLS[0];
-    // The Lighthouse's first socket is 19 above its stone and 4 north: a Work in its Keystones step with it set.
+    // The Lighthouse's first socket is 19 above its stone and 4 north.
     let stone = (socket[0], socket[1] - 19, socket[2] + 4);
     let w = &mut j.hs.server.world;
     w.set_block(stone.0, stone.1, stone.2, WORK_STONE);
@@ -210,11 +227,5 @@ fn a_joiner_cannot_break_a_set_keystone_in_survival() {
         j.world.set_block(c[0], c[1], c[2], WORK_KEYSTONE);
     }
     assert!(crate::works::sockets::break_refusal(&j.hs.server.world, (socket[0], socket[1], socket[2])).is_some());
-    j.mine(CELLS[1], 0);
-    j.settle_works();
-    assert_eq!(j.server_cell(CELLS[1]).0, AIR, "an ordinary Keystone is mined");
-    j.mine(CELLS[0], 0);
-    j.settle_works();
-    assert_eq!(j.server_cell(CELLS[0]).0, WORK_KEYSTONE, "the set Keystone stands");
-    assert_eq!(j.hs.server.world.works.iter().next().unwrap().sockets.len(), 1, "its setter too");
+    j
 }
