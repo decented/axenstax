@@ -165,11 +165,17 @@ pub struct PlayerIntent {
     /// [`Self::grapple_fire`] or [`Self::grapple_release`]. Client-local, never on the wire.
     pub grapple: bool,
     /// Tier 3 S8g — fire the hook on this step (authorised by the caller: a hook in the
-    /// off-hand, not seated, dead or Spectator). S8g-1: local seats only; a wire intent never
-    /// carries it ([`Self::from_input_packet`]).
+    /// off-hand, not seated, dead or Spectator). S8g-2: a joiner's input carries it
+    /// (`InputPacket.grapple_fire`, [`Self::from_input_packet`]); the server authorises it again
+    /// at the step from its own copy (`GameServer::tick_player_physics`).
     pub grapple_fire: bool,
-    /// Tier 3 S8g — let go of the rope on this step. S8g-1: local seats only.
+    /// Tier 3 S8g — let go of the rope on this step (S8g-2: `InputPacket.grapple_release`).
     pub grapple_release: bool,
+    /// Tier 3 S8g-2 (plan §6.2) — an anchor in a column this copy does not hold live is held,
+    /// not let go: set by a joined client's own step and its replay only, where the server is
+    /// the judge of the anchor and its echo corrects a real break. Never on the wire (false from
+    /// [`Self::from_input_packet`]); every authority leaves it false and lets such a rope go.
+    pub terrain_unknown_holds: bool,
 }
 
 impl PlayerIntent {
@@ -234,11 +240,14 @@ impl PlayerIntent {
             camera_cycle: false,
             // Pick block is purely client-local (see the field doc).
             pick_block: false,
-            // Tier 3 S8g-1 — the grappling hook is local only: no wire intent fires or lets
-            // go, so a joiner's server body and its own prediction never hold a rope.
+            // Tier 3 S8g-2 (v111) — the step's rope edges ride the input, so the server's step
+            // and the client's replay of this input make the same edge. The server authorises a
+            // fire at the step from its own copy of the off-hand (`tick_player_physics`), never
+            // from this. The frame press itself is client-local.
             grapple: false,
-            grapple_fire: false,
-            grapple_release: false,
+            grapple_fire: pkt.grapple_fire,
+            grapple_release: pkt.grapple_release,
+            terrain_unknown_holds: false,
         }
     }
 
@@ -374,17 +383,25 @@ mod tests {
         assert!(!intent.jump_pressed);
     }
 
-    /// Tier 3 S8g-1 — no wire intent fires or lets go of a grappling hook, whatever the packet
-    /// says, so a joiner's server body never holds a rope.
+    /// Tier 3 S8g-2 — the wire carries the step's two rope edges, each as sent, in all four
+    /// combinations; the frame press never travels, and no other field makes an edge.
     #[test]
-    fn a_wire_intent_never_fires_or_lets_go_of_a_grapple() {
+    fn a_wire_intent_carries_the_grapple_edges() {
+        for (fire, release) in [(false, false), (true, false), (false, true), (true, true)] {
+            let mut p = base();
+            p.grapple_fire = fire;
+            p.grapple_release = release;
+            let intent = PlayerIntent::from_input_packet(&p);
+            assert_eq!((intent.grapple_fire, intent.grapple_release), (fire, release));
+            assert!(!intent.grapple, "the frame press is client-local");
+        }
         let mut p = base();
         p.jump = true;
         p.sneak = true;
         p.break_block = true;
         p.place_block = true;
         let intent = PlayerIntent::from_input_packet(&p);
-        assert!(!intent.grapple && !intent.grapple_fire && !intent.grapple_release);
+        assert!(!intent.grapple && !intent.grapple_fire && !intent.grapple_release, "no other field makes an edge");
     }
 
     /// Tier 3 S8g — the touch or pad press merges into the keyboard's.

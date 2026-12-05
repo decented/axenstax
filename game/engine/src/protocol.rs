@@ -849,6 +849,21 @@ pub struct InputPacket {
     /// or a use is `false`, and a `true` on one is ignored. A list whose length differs from
     /// `block_changes` is malformed: every edit of the input is refused.
     pub edit_free: Vec<bool>,
+    /// v111 (Tier 3 S8g-2) — fire the grappling hook on THIS input's movement step: the edge
+    /// belongs to one step and replays with it (`prediction`), so it rides the movement input,
+    /// as the shield's and spyglass's latches do, never an `ItemAction`. The server authorises
+    /// it at the step (`GameServer::tick_player_physics`): only with a Grappling Hook in its
+    /// copy's EFFECTIVE off-hand, never seated or dead, and only along a finite look. Appended.
+    pub grapple_fire: bool,
+    /// v111 (Tier 3 S8g-2) — let go of the rope on this input's step. Harmless on a body with no
+    /// rope. Appended after `grapple_fire`.
+    pub grapple_release: bool,
+    /// v111 (Tier 3 S8g-2, fix round B1) — the body epoch this input was authored for: the
+    /// `own_body.epoch` its client last heard (0 before any). The server never fires a hook for
+    /// an input of another epoch (`hosted_server`, at intake): a shot authored before a death,
+    /// respawn, seat, dismount or night in bed and arriving after it never attaches. Appended
+    /// after `grapple_release`.
+    pub body_epoch: u32,
 }
 
 impl InputPacket {
@@ -2218,7 +2233,7 @@ pub mod entity_flags2 {
 }
 
 /// State update sent from server to client each tick.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StateUpdatePacket {
     /// Server tick number
     pub tick: u64,
@@ -2306,6 +2321,56 @@ pub struct StateUpdatePacket {
     /// local slot, whose seat is its own client's. APPEND-ONLY: last.
     #[serde(default)]
     pub own_riding: Option<u32>,
+    /// v111 (Tier 3 S8g-2) — the addressed joiner's OWN server body beyond its position
+    /// ([`OwnBody`]: the body epoch and where it starts, velocity, flags and rope), in every
+    /// packet of the tick, so the joiner's prediction rebases on the whole body. Per client
+    /// (re-stamped per recipient, like `own_riding`); `None` for a host's local seat (its body is
+    /// its own client's). Read through `rope_wire::intake` only. APPEND-ONLY: after
+    /// `own_riding`.
+    pub own_body: Option<OwnBody>,
+    /// v111 (Tier 3 S8g-2) — every player's rope as a cell and a face ([`PeerRope`]), drawn
+    /// straight from that player's hand. In the FIRST packet of a tick only: `None` in a later
+    /// one means unchanged, an empty list means none out. At most [`MAX_ROPE_ENTRIES`], refused
+    /// before allocation past it. Presentation only. APPEND-ONLY: last.
+    pub player_ropes: Option<crate::action_wire::BoundedList<PeerRope, MAX_ROPE_ENTRIES>>,
+}
+
+/// v111 (Tier 3 S8g-2) — the most peer ropes one `StateUpdate` names: the slot bound (slot
+/// indices travel as `u8`).
+pub const MAX_ROPE_ENTRIES: usize = 256;
+
+/// v111 (Tier 3 S8g-2) — a rope as the wire carries it (`grapple::Rope`): the struck cell and
+/// face (0..6), the length (`grapple::MIN_LEN..=grapple::MAX_LEN`) and whether it pulled.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RopeWire {
+    pub cell: [i32; 3],
+    pub face: u8,
+    pub length: f32,
+    pub taut: bool,
+}
+
+/// v111 (Tier 3 S8g-2) — the addressed joiner's own server body ([`StateUpdatePacket::own_body`]).
+/// `epoch` counts the body's life and seat transitions (death, respawn, a seat taken or left),
+/// and `epoch_from` is the first input sequence of this epoch: a client replays no input below
+/// it. No fall distance: the server lands the joiner's falls itself.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnBody {
+    pub epoch: u32,
+    pub epoch_from: u64,
+    pub velocity: [f32; 3],
+    pub on_ground: bool,
+    pub flying: bool,
+    pub in_water: bool,
+    pub rope: Option<RopeWire>,
+}
+
+/// v111 (Tier 3 S8g-2) — one player's rope as a peer draws it ([`StateUpdatePacket::player_ropes`]):
+/// its roster index and the anchor's cell and face. 17 bytes on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerRope {
+    pub index: u32,
+    pub cell: [i32; 3],
+    pub face: u8,
 }
 
 /// C3c-3b (v84) — one face attachment as it now stands
@@ -3323,7 +3388,17 @@ pub struct ServerAnnouncePacket {
 ///   hotbar_slot }` (= 17, appended); `ItemNote::LookAgain` (34). A joined copy is the canonical
 ///   unmarked copy (`plan_copy::canonical_copy`). A v110 peer cannot decode the new variant, so the
 ///   bump refuses it at join.
-pub const PROTOCOL_VERSION: u32 = 111;
+/// - v112 (2026-12-05, Tier 3 S8g-2 merged above S6b-1's v111, the grappling hook for joined seats): `InputPacket` appends
+///   `grapple_fire` and `grapple_release` (after `edit_free`), the step's two rope edges, which the
+///   server authorises at the step from its copy's effective off-hand, then `body_epoch` (u32, the
+///   `own_body.epoch` the input was authored for: a fire of another epoch is dropped at intake);
+///   `StateUpdatePacket` appends
+///   `own_body: Option<OwnBody>` (the addressed joiner's body epoch, the first input of that epoch,
+///   velocity, ground, flight and water flags and rope, `RopeWire`) and
+///   `player_ropes: Option<BoundedList<PeerRope, 256>>` (each rope as an index, a cell and a face,
+///   in the first packet of a tick only). No packet tag, `ItemAction`, tool byte or block id. A v111
+///   peer is refused at join (S8g-2 was built as 111 and renumbered at its merge).
+pub const PROTOCOL_VERSION: u32 = 112;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3548,7 +3623,8 @@ mod tests {
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
-        assert_eq!(super::PROTOCOL_VERSION, 111);
+        // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
+        assert_eq!(super::PROTOCOL_VERSION, 112);
     }
 
     #[test]
@@ -3784,11 +3860,16 @@ mod tests {
             shield_raised: true,
             spyglass_raised: true,
             edit_free: vec![true],
+            grapple_fire: true,
+            grapple_release: false,
+            body_epoch: 3,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: InputPacket = safe_deserialize(&bytes).unwrap();
         // v104 (Tier 3 S3, C5) — the free claim of each edit survives the round trip.
         assert_eq!(back.edit_free, vec![true]);
+        // v111 (Tier 3 S8g-2) — and so do the rope edges.
+        assert_eq!((back.grapple_fire, back.grapple_release, back.body_epoch), (true, false, 3));
         // C3c-1 (v80) — the use tags survive the round-trip.
         assert_eq!(back.use_tags, pkt.use_tags);
         assert_eq!(back.column_mismatch, pkt.column_mismatch);
@@ -3848,6 +3929,9 @@ mod tests {
                 unfit: 1, hand: crate::hands::Hand::Main,
             }],
             edit_free: vec![true],
+            grapple_fire: true,
+            grapple_release: false,
+            body_epoch: 0x0708_090A,
             ..head.clone()
         };
         let base = bincode::serialize(&head).unwrap();
@@ -3908,15 +3992,19 @@ mod tests {
         // shield_raised (a bool, one byte); v103: spyglass_raised (a bool) follows
         // (all zero in a default-built one).
         tail.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]);
-        // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim) closes the packet.
+        // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim).
         tail.extend_from_slice(&1u64.to_le_bytes());
         tail.push(1);
+        // v111 (Tier 3 S8g-2): grapple_fire, then grapple_release (a bool each), then the body
+        // epoch (u32) close the packet.
+        tail.extend_from_slice(&[1, 0]);
+        tail.extend_from_slice(&0x0708_090Au32.to_le_bytes());
         // Everything before the appended fields is unchanged, and the
         // appended fields close the packet in append order (`None` is one
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2 + 4)]);
     }
 
     #[test]
@@ -3947,6 +4035,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -3998,6 +4088,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -4059,6 +4151,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -4359,7 +4453,8 @@ mod tests {
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
-        assert_eq!(PROTOCOL_VERSION, 111);
+        // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
+        assert_eq!(PROTOCOL_VERSION, 112);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4953,6 +5048,8 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             let bytes = serialize_packet(PacketType::StateUpdate, &pkt);
             let (_, payload) = deserialize_header(&bytes).unwrap();
@@ -5032,12 +5129,14 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             let bytes = serialize_packet(PacketType::StateUpdate, &pkt);
             // The view, then the empty `refused_uses` (v82) and
-            // `attachment_changes` (v84) and no `own_riding` (v85) behind it.
+            // `attachment_changes` (v84), no `own_riding` (v85) and no `own_body` or `player_ropes` (v111) behind it.
             assert!(bytes.ends_with(
-                &[1u64.to_le_bytes().to_vec(), want, 0u64.to_le_bytes().to_vec(), 0u64.to_le_bytes().to_vec(), vec![0]]
+                &[1u64.to_le_bytes().to_vec(), want, 0u64.to_le_bytes().to_vec(), 0u64.to_le_bytes().to_vec(), vec![0, 0, 0]]
                     .concat()
             ));
         }
@@ -5467,7 +5566,8 @@ mod tests {
     /// sit in the order each bump appended them: P9's weather windows (v59),
     /// then C2a's `own_hunger` (v73), then C3b-2's `block_views` (v79), then
     /// C3c-1-fix's `refused_uses` (v82), then C3c-3b's `attachment_changes`
-    /// (v84), then D2c-1's `own_riding` (v85). Pinned on the wire bytes.
+    /// (v84), then D2c-1's `own_riding` (v85), then S8g-2's `own_body` and
+    /// `player_ropes` (v111). Pinned on the wire bytes.
     #[test]
     fn state_update_trailing_fields_are_in_append_order() {
         let pkt = StateUpdatePacket {
@@ -5492,6 +5592,16 @@ mod tests {
                 AttachmentChange { x: 9, y: 8, z: 7, face: 0, att: None },
             ],
             own_riding: Some(0x0A0B_0C0D),
+            own_body: Some(OwnBody {
+                epoch: 0x2122_2324,
+                epoch_from: 0x3132_3334_3536_3738,
+                velocity: [1.0, -2.0, 0.5],
+                on_ground: true,
+                flying: false,
+                in_water: true,
+                rope: Some(RopeWire { cell: [-7, 80, 9], face: 3, length: 12.5, taut: true }),
+            }),
+            player_ropes: Some(crate::action_wire::BoundedList::new(vec![PeerRope { index: 4, cell: [1, 2, 3], face: 5 }]).unwrap()),
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let mut tail = Vec::new();
@@ -5527,12 +5637,36 @@ mod tests {
         // v85 (D2c-1): own_riding, an Option: 1 + the u32.
         tail.push(1);
         tail.extend_from_slice(&0x0A0B_0C0Du32.to_le_bytes());
+        // v111 (S8g-2): own_body, an Option: 1 + epoch u32, epoch_from u64, velocity 3 f32, the
+        // three flags, then the rope (an Option: 1 + cell 3 i32, face u8, length f32, taut).
+        tail.push(1);
+        tail.extend_from_slice(&0x2122_2324u32.to_le_bytes());
+        tail.extend_from_slice(&0x3132_3334_3536_3738u64.to_le_bytes());
+        for v in [1.0f32, -2.0, 0.5] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.extend_from_slice(&[1, 0, 1, 1]);
+        for v in [-7i32, 80, 9] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.push(3);
+        tail.extend_from_slice(&12.5f32.to_le_bytes());
+        tail.push(1);
+        // ... and player_ropes, an Option: 1 + u64 length + entries (index u32, cell 3 i32, face u8).
+        tail.push(1);
+        tail.extend_from_slice(&1u64.to_le_bytes());
+        for v in [4u32, 1, 2, 3] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.push(5);
         assert_eq!(&bytes[bytes.len() - tail.len()..], &tail[..]);
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
         assert_eq!(back.own_hunger, 0x11);
         assert_eq!(back.refused_uses, pkt.refused_uses);
         assert_eq!(back.attachment_changes, pkt.attachment_changes);
         assert_eq!(back.own_riding, Some(0x0A0B_0C0D));
+        assert_eq!(back.own_body, pkt.own_body);
+        assert_eq!(back.player_ropes, pkt.player_ropes);
     }
 
     #[test]
@@ -5920,10 +6054,11 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!(back.shield_raised, raised);
-            // v103 appends `spyglass_raised` after it, and v104's `edit_free` (an empty list, its u64
-            // length) closes the packet, so the flag is the byte before those nine.
-            assert_eq!(bytes[bytes.len() - 10], raised as u8, "the flag follows off_tool");
-            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
+            // v103 appends `spyglass_raised` after it, then v104's `edit_free` (an empty list, its u64
+            // length), v111's two grapple edges and its body epoch (u32) close the packet, so the
+            // flag is the byte before those fifteen.
+            assert_eq!(bytes[bytes.len() - 16], raised as u8, "the flag follows off_tool");
+            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
         assert!(!InputPacket::default().shield_raised);
@@ -5951,9 +6086,10 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!((back.spyglass_raised, back.shield_raised), (raised, !raised));
-            // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it and closes the packet.
-            assert_eq!(bytes[bytes.len() - 9], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
-            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
+            // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it, then v111's two
+            // grapple edges and its body epoch close the packet.
+            assert_eq!(bytes[bytes.len() - 15], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
+            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
         }
         assert!(!InputPacket::default().spyglass_raised);
         use player_flags as pf;

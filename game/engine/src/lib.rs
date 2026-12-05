@@ -72,6 +72,7 @@ mod power;
 mod beam;
 mod graphics_settings;
 mod grapple;
+mod rope_wire; // Tier 3 S8g-2 — the rope on the wire: bounds and the one intake.
 mod quality_governor;
 mod draw_order;
 mod input;
@@ -1872,6 +1873,11 @@ pub(crate) struct GameState {
     /// Remote player positions received from the server (avatars to render).
     /// Cross-platform — the browser renders other players when joined.
     pub(crate) remote_players: Vec<crate::protocol::PlayerState>,
+    /// Tier 3 S8g-2 — the other players' ropes as the last valid `player_ropes` list said
+    /// (`rope_wire::intake`, on the joined path and the host loopback alike).
+    pub(crate) peer_ropes: crate::rope_wire::PeerRopeView,
+    /// Each invalid rope kind on the host loopback is logged once.
+    pub(crate) host_rope_log: crate::rope_wire::IntakeLog,
     /// Swing-window ticks remaining per remote player (player_index ->
     /// remaining). Drives the right-arm mine/place swing on remote avatars;
     /// set to SWING_TICKS on a rising SWINGING-flag edge, decremented toward 0.
@@ -2678,6 +2684,8 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             pending_mc_import: None,
             remote_players: Vec::new(),
+            peer_ropes: Default::default(),
+            host_rope_log: Default::default(),
             bloom: crate::bloom::BloomField::new(),
             tally: crate::tally::Tally::default(),
             tally_stock: crate::tally::StockMeter::default(),

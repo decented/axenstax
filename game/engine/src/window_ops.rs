@@ -958,6 +958,11 @@ fn serve_container(
     let r_gain = container_window::player_gain(real_pre.as_ref(), r_after.as_ref());
     let believed_by_item = believed_units(sp, &r_gain);
     let believed: u32 = believed_by_item.iter().map(|(_, n)| *n).fold(0, u32::saturating_add);
+    // Tier 3 S8g-2 (B3) — a hook the copy lacks is never believed, in any mode.
+    if believed_by_item.iter().any(|(item, n)| *n > 0 && never_believed(item)) {
+        log::debug!("{}'s container op {} refused: a never-believed item", sp.display_name, pkt.op_seq);
+        return refused_container_op(sp, world, pkt, click, Some(seen), Some(p), believed);
+    }
     if believed > 0 && !creative && !sp.container_sent.believed.try_take(believed, now) {
         log::debug!("{}'s container op {} refused: {believed} believed unit(s) past the bound", sp.display_name, pkt.op_seq);
         return refused_container_op(sp, world, pkt, click, Some(seen), Some(p), believed);
@@ -1135,6 +1140,13 @@ fn view_correction(sp: &ServerPlayer, real: container_window::ContainerRef, invo
 /// believed (bounded, tallied) instead of paid with a different one — or,
 /// when the copy's own run deposited its own piece of that kind in the same
 /// op, swapped for it (C3b-fix-e, [`durability_swaps`]).
+/// Tier 3 S8g-2 (plan §5, B3) — an item the server never believes a joiner holds: a Grappling
+/// Hook (its possession is what lets a body fire a rope). A Q-drop, a container deposit or a
+/// believed pay of one the server's copy lacks is refused, in every mode, whatever the bound.
+pub fn never_believed(item: &crate::item::Item) -> bool {
+    crate::grapple::is_hook(Some(item))
+}
+
 fn believed_units(sp: &ServerPlayer, r_gain: &container_window::ItemCounts) -> Vec<(crate::item::Item, u32)> {
     let w = crate::window_events::effective_window(sp);
     r_gain
@@ -1171,6 +1183,10 @@ pub fn believe_pay(sp: &mut ServerPlayer, item: &crate::item::Item, n: u32, now:
     let short = pay_short(sp, item, n);
     if short == 0 {
         return Ok(0);
+    }
+    // Tier 3 S8g-2 (B3) — some items are never believed, in any mode.
+    if never_believed(item) {
+        return Err(short);
     }
     if sp.container_sent.believed.try_take(short, now) {
         Ok(short)

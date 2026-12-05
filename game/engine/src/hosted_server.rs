@@ -1922,6 +1922,58 @@ impl HostedServer {
         }
     }
 
+    /// Tier 3 S8g-2 (plan §8.6) — each of the host's own seats' rope, slot 0 first, as its client
+    /// holds it: `(pos, alive, rope)` sampled together in the same loop as `sync_local_slots`'s
+    /// positions, on a lending and an owning host alike. Stored as the seat's `trusted_rope` for
+    /// the peer list, and dropped if the peer gate (`rope_wire::peer_within_gate`) fails against
+    /// that sample's position, or the seat is dead, gone or has no rope. A server-simulated
+    /// slot's rope is its body's own.
+    pub fn sync_local_ropes(&mut self, seats: &[(glam::Vec3, bool, Option<crate::grapple::Rope>)]) {
+        for i in 0..self.num_local_players.min(self.server.players.len()) {
+            let sp = &mut self.server.players[i];
+            if sp.server_simulated {
+                sp.trusted_rope = None;
+                continue;
+            }
+            sp.trusted_rope = seats.get(i).and_then(|&(pos, alive, rope)| {
+                let rope = rope.filter(|_| alive && pos.is_finite())?;
+                let peer = protocol::PeerRope { index: i as u32, cell: rope.cell.to_array(), face: rope.face };
+                (crate::rope_wire::rope_valid(&crate::rope_wire::to_wire(&rope))
+                    && crate::rope_wire::peer_within_gate(&peer, pos))
+                .then_some(rope)
+            });
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §8.3, §8.4, §10) — every player's rope as a peer draws it, built once a
+    /// tick, roster-wide (the positions it sits beside go to every client already): each present,
+    /// living player with a rope (a joiner's server body's, a host seat's `trusted_rope`), as an
+    /// index, a cell and a face. An entry is kept only if the receiver's gate keeps it, against
+    /// the very position this tick's roster broadcasts, so a valid sender never sends a list a
+    /// receiver rejects. Empty when nobody holds a rope ("none").
+    pub(crate) fn peer_rope_list(&self) -> Vec<protocol::PeerRope> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !self.disconnected.get(*idx).copied().unwrap_or(true))
+            .filter_map(|(idx, sp)| {
+                if sp.combat.dead {
+                    return None;
+                }
+                let rope = if sp.server_simulated { sp.player.rope } else { sp.trusted_rope }?;
+                let peer = protocol::PeerRope { index: idx as u32, cell: rope.cell.to_array(), face: rope.face };
+                let feet = sp.player.pos;
+                (peer.face < 6
+                    && crate::rope_wire::cell_in_domain(peer.cell)
+                    && feet.is_finite()
+                    && crate::rope_wire::peer_within_gate(&peer, feet))
+                .then_some(peer)
+            })
+            .take(protocol::MAX_ROPE_ENTRIES)
+            .collect()
+    }
+
     /// MP-D2c-1 — which of the host's own seats ride (its client's
     /// `PlayerSlot::seated`, slot 0 first): broadcast as
     /// `player_flags::SEATED`. Slots past the list are on foot.
@@ -4009,7 +4061,21 @@ impl HostedServer {
                         }
                     };
                 }
-                let Some(item) = held.as_ref().filter(|_| u.pay > 0 && !creative) else { return Ok(()) };
+                // Tier 3 S8g-2 (fix round, B3) — Creative's admission is unbounded (no shortfall
+                // judged or charged; the accepted use still settles its owed take), but a
+                // never-believed item (a Grappling Hook) is checked against the copy: no claimed
+                // hook goes into a frame (and out again as a real pickup) without one in hand.
+                let Some(item) = held.as_ref().filter(|it| u.pay > 0 && (!creative || crate::window_ops::never_believed(it))) else {
+                    return Ok(());
+                };
+                let checked = if creative { crate::window_ops::pay_short(sp, item, u32::from(u.pay)) } else { 0 };
+                if checked > 0 {
+                    over_bound = checked;
+                    return Err(ItemNote::NothingToTake);
+                }
+                if creative {
+                    return Ok(());
+                }
                 match crate::window_ops::believe_pay(sp, item, u32::from(u.pay), now) {
                     Ok(n) => {
                         believed = n;
@@ -4347,9 +4413,11 @@ impl HostedServer {
             sp.possession.window_refused = sp.possession.window_refused.saturating_add(1);
             return;
         }
-        let Some(served) =
-            crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone)
-        else {
+        // Tier 3 S8g-2 (plan §4.1) — a window op is a commit of the off-hand.
+        let watch = sp.hook_watch();
+        let served = crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone);
+        sp.hands_committed(watch);
+        let Some(served) = served else {
             return;
         };
         crate::window_ops::note_served(sp, pkt, &served, creative);
@@ -4562,12 +4630,18 @@ impl HostedServer {
         let mut preview = sp.inventory.clone();
         let raw_short = 1u32.saturating_sub(u32::from(crate::joiner_actions::take_owed(&mut preview, slot, item, 1)));
         let short = crate::window_ops::pay_short(sp, item, 1).max(raw_short);
-        if short > 0 && !sp.container_sent.believed.try_take(short, tick) {
+        // Tier 3 S8g-2 (B3) — a hook the copy lacks is never believed into the world.
+        if short > 0 && (crate::window_ops::never_believed(item) || !sp.container_sent.believed.try_take(short, tick)) {
             sp.possession.drop_refused = sp.possession.drop_refused.saturating_add(1);
             return;
         }
         sp.possession.drop_believed = sp.possession.drop_believed.saturating_add(short);
-        let Some(drop) = crate::item_actions::serve_drop(sp, slot, held) else { return };
+        // Tier 3 S8g-2 (fix round, B2) — a Q-drop is a commit of the raw window: it can change
+        // which hook a waiting payment takes, and so the effective off-hand.
+        let watch = sp.hook_watch();
+        let served = crate::item_actions::serve_drop(sp, slot, held);
+        sp.hands_committed(watch);
+        let Some(drop) = served else { return };
         sp.possession.drops = sp.possession.drops.saturating_add(1);
         let (pos, velocity) = crate::entity::q_drop_launch(drop.eye, drop.forward);
         crate::entity::spawn_thrown_item(&mut self.server.ecs, pos, velocity, drop.stack.clone(), i as u8);
@@ -6192,7 +6266,11 @@ impl HostedServer {
                             // Queued, not overwritten: two inputs bunched into
                             // one tick by jitter are both simulated (one per
                             // tick), instead of one step silently vanishing.
-                            sp.queue_input(crate::server::QueuedInput::from_packet(&input));
+                            let mut queued = crate::server::QueuedInput::from_packet(&input);
+                            // Tier 3 S8g-2 (fix round, B1) — a shot fires only on the body it was
+                            // authored for (`grapple::shot_for_body`).
+                            queued.intent.grapple_fire &= crate::grapple::shot_for_body(input.body_epoch, sp.body_epoch);
+                            sp.queue_input(queued);
                         } else {
                             // Local / position-trusted path — by design, not
                             // debt: a local slot is the host's own player on
@@ -8164,6 +8242,13 @@ impl HostedServer {
             attachment_changes: Vec::new(),
             // Per client — stamped in the loop below (D2c-1).
             own_riding: None,
+            own_body: None,
+            // Tier 3 S8g-2 (plan §8.3) — built once, roster-wide; the outbox puts it in the
+            // first packet of the tick only (`ClientOutbox::drain_packets`).
+            player_ropes: Some(
+                crate::action_wire::BoundedList::new(self.peer_rope_list())
+                    .expect("one rope per slot, at most MAX_ROPE_ENTRIES"),
+            ),
         };
         let block_changes = std::mem::take(&mut self.pending_block_changes);
         // C3c-3b — the face attachments that changed this tick, whoever
@@ -8324,6 +8409,9 @@ impl HostedServer {
                 .get(i)
                 .and_then(|sp| sp.riding)
                 .and_then(|m| self.server.ecs.get::<&crate::entity::ProtocolId>(m).ok().map(|p| p.0));
+            // Tier 3 S8g-2 (plan §3.2, §8.1) — and its own server body, in every packet: epoch,
+            // velocity, flags and rope (a host's own seat is its client's: `None`).
+            template.own_body = self.server.players.get(i).filter(|sp| sp.server_simulated).map(crate::rope_wire::own_body_of);
             // A lost authoritative prefix cannot be repaired behind a terminal
             // receipt. Settle paid events/death before the sidecar save and close
             // the real transport; the client's old session keeps its journal.

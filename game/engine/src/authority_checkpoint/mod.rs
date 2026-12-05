@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! magic         b"axenstax/authority-checkpoint\0"
-//! schema        u16 (7)
+//! schema        u16 (8)
 //! protocol      u32   PROTOCOL_VERSION
 //! save format   u32   SAVE_FORMAT_VERSION
 //! worldgen      u32   the world's generator version
@@ -69,6 +69,8 @@ mod codec;
 mod deaths;
 mod manifest;
 mod players;
+#[cfg(test)]
+pub(crate) use players::intent_flags;
 mod record_set;
 mod lava_records;
 mod records;
@@ -91,8 +93,10 @@ pub(crate) const CHECKPOINT_MAGIC: &[u8] = b"axenstax/authority-checkpoint\0";
 /// records. 6: lava's stable queue pieces, monotonic cursors and source sections.
 /// 7: a joiner's window section carries its off-hand after the armour (off-hand
 /// plan, slice 2), so a schema-6 player record is refused, never misread.
-/// Nothing relies on an earlier one.
-pub(crate) const SCHEMA: u16 = 7;
+/// 8: a queued input carries the grappling hook's two edges (intent flag bits 13
+/// and 14, Tier 3 S8g-2), so a schema-7 image is refused whole, never read by a
+/// build that would step its inputs differently. Nothing relies on an earlier one.
+pub(crate) const SCHEMA: u16 = 8;
 /// The session-image cap of migration v0.1 (handoff §6, choice 1).
 pub(crate) const MAX_CHECKPOINT_BYTES: usize = 1 << 20;
 
@@ -371,6 +375,18 @@ pub(crate) fn layout_record(server: &GameServer) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn state_record(server: &GameServer, family: u8) -> Vec<u8> {
     server.bound_records().expect("the state encodes").state.family(family).clone()
+}
+
+/// This server's players record, decoded, changed by `edit` and encoded again: for the tests of
+/// a slot whose fields each read but together name a body no server could hold (S8g-2 fix round).
+#[cfg(test)]
+pub(crate) fn players_record_with(server: &GameServer, edit: impl FnOnce(&mut [crate::server::ServerPlayer])) -> Vec<u8> {
+    let bytes = state_record(server, records::PLAYERS);
+    let mut players = players::read_all(&mut codec::Reader::new(&bytes)).map_err(|e| e.0).expect("the players read");
+    edit(&mut players);
+    let mut w = codec::Writer::uncapped();
+    players::write_all(&mut w, &players).expect("the players encode");
+    w.into_bytes()
 }
 
 /// `pieces` and a tree of `flat` written, and the checkpoint's digest of the tree replaced

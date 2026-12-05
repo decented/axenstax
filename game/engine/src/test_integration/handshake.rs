@@ -282,7 +282,9 @@ fn protocol_version_is_the_pinned_value() {
     // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
     // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
     // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
-    assert_eq!(protocol::PROTOCOL_VERSION, 111);
+    // v112 — Tier 3 S8g-2 (built as 111): the rope edges on `InputPacket`, `own_body` and `player_ropes` on
+    // `StateUpdatePacket`.
+    assert_eq!(protocol::PROTOCOL_VERSION, 112);
 }
 
 #[test]

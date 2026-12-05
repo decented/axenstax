@@ -661,7 +661,26 @@ impl ClientOutbox {
                 && template.attachment_changes.is_empty(),
             "the template carries snapshot fields only"
         );
-        let base = 1 + wire_size(template);
+        // Tier 3 S8g-2 (plan §8.3, §10) — the peer rope list rides the tick's FIRST packet only
+        // (absent from a later one means unchanged), so every later packet keeps the base size
+        // it had before the list existed. The list's bytes are charged like any other: a remote
+        // client's tick stays inside `CLIENT_TICK_BUDGET_BYTES` (`state_budget`), so on a busy
+        // tick the list displaces up to its own size of deltas, which go next tick; the tick
+        // still spends its whole budget. A trade-off (plan §10, s3-4 review): at 256 ropes a busy
+        // remote tick drains up to 4,360 bytes fewer deltas than before, so a backlog fed between
+        // the old and the new service rate grows; every delta still progresses. Beside a packet
+        // at the head that goes past the budget (a chunk push) the list yields instead. The unbudgeted loopback fills each packet to
+        // `STATE_UPDATE_MAX_BYTES`, so there the list moves deltas into a later packet of the
+        // same tick.
+        let later_template;
+        let later: &StateUpdatePacket = if template.player_ropes.is_some() {
+            later_template = StateUpdatePacket { player_ropes: None, ..template.clone() };
+            &later_template
+        } else {
+            template
+        };
+        let base = 1 + wire_size(later);
+        let first_base = 1 + wire_size(template);
         let budget = self.tick_budget.unwrap_or(usize::MAX);
         let mut spent = 0usize;
         let mut out: Vec<Vec<u8>> = Vec::new();
@@ -732,16 +751,29 @@ impl ClientOutbox {
                 out.push(packet);
                 continue;
             }
+            let first = out.is_empty();
+            let (tpl, base_now) = if first { (template, first_base) } else { (later, base) };
             let room = STATE_UPDATE_MAX_BYTES.min(budget.saturating_sub(spent));
-            if !out.is_empty() && room <= base {
+            if !first && room <= base {
                 break;
             }
-            let room = room.max(base);
-            let mut pkt = template.clone();
-            let mut size = base;
+            let room = room.max(base_now);
+            let mut pkt = tpl.clone();
+            let mut size = base_now;
             if self.tick_budget.is_some() {
-                let reserve = room.min(base + ENTITY_UPDATE_RESERVE_BYTES);
+                let reserve = room.min(base_now + ENTITY_UPDATE_RESERVE_BYTES);
                 self.fill_updates(&mut pkt, &mut size, reserve);
+                // Tier 3 S8g-2 (s3-4 review minor, plan §10) — the peer list yields to a packet at
+                // the head that goes this tick whatever the budget (a chunk push): when the two
+                // would run past the tick budget, the list waits for a tick without one (absent
+                // reads as "unchanged"), so a tick that fitted without the list still fits.
+                if first
+                    && pkt.player_ropes.is_some()
+                    && self.head_goes_alone().is_some_and(|head| size + head > budget)
+                {
+                    pkt.player_ropes = None;
+                    size -= first_base - base;
+                }
             }
             let queue_drained = self.fill_reliable(&mut pkt, &mut size, room);
             moved |= !(pkt.block_changes.is_empty()
@@ -782,6 +814,16 @@ impl ClientOutbox {
             }
         }
         out
+    }
+
+    /// The size of the packet at the head of the queue that leaves as its own packet (a chunk
+    /// push, a recovery carrier, a receipt, a pack result), if one is there.
+    fn head_goes_alone(&self) -> Option<usize> {
+        match self.queue.front()? {
+            Entry { delta: Delta::Recovery(bundle), .. } => bundle.front().map(|p| p.len()),
+            Entry { size, delta: Delta::Chunk { .. } | Delta::Receipt(_) | Delta::PackResult { .. }, .. } => Some(*size),
+            _ => None,
+        }
     }
 
     /// Move reliable deltas, oldest first, into `pkt` while they fit under
@@ -896,6 +938,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         }
     }
 
@@ -1666,5 +1710,144 @@ mod tests {
         let out = drain_mixed(&mut ob);
         assert!(out.contains(&Out::Chunk((2, 0, 2))), "the chunk was not crowded out: {out:?}");
         assert!(out.contains(&Out::State(vec![5])) || drain_mixed(&mut ob).contains(&Out::State(vec![5])));
+    }
+
+    /// Tier 3 S8g-2 (s3-4 review minor, plan §10) — the head-chunk busy tick: a full roster, a
+    /// busy entity reserve and a chunk push of about 26 KiB at the head of the queue. The chunk
+    /// goes this tick whatever the budget (it was at the head), so the first packet is what the
+    /// budget leaves it. A tick that fitted in 48 KiB without the list must still fit with it:
+    /// the list yields to the head chunk (the first packet goes without it, which a receiver reads
+    /// as "unchanged"), and the next tick without a chunk at the head carries it again.
+    #[test]
+    fn a_head_chunk_busy_tick_keeps_the_tick_budget_with_the_peer_list() {
+        let roster: Vec<protocol::PlayerState> = (0..256u32)
+            .map(|i| protocol::PlayerState {
+                player_index: i,
+                x: i as f32, y: 80.0, z: 0.0,
+                yaw: 0.0, pitch: 0.0,
+                health: 20.0,
+                held_kind: 0,
+                held_id: 0,
+                anim_state: 0,
+                flags: 0,
+                skin_key: 0, held_tool: protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: protocol::HeldWire::NO_TOOL,
+            })
+            .collect();
+        let ropes: Vec<protocol::PeerRope> = (0..256u32).map(|i| protocol::PeerRope { index: i, cell: [i as i32, 90, 0], face: 3 }).collect();
+        let mut before = template();
+        before.players = roster;
+        let mut with = before.clone();
+        with.player_ropes = Some(crate::action_wire::BoundedList::new(ropes.clone()).unwrap());
+        // The chunk the old first packet (the snapshot plus the reserve's updates) leaves room for.
+        let base_old = 1 + wire_size(&before);
+        let chunk = CLIENT_TICK_BUDGET_BYTES - (base_old + ENTITY_UPDATE_RESERVE_BYTES) - 64;
+        assert!((20 * 1024..=CHUNK_PACKET_MAX_BYTES).contains(&chunk), "about 26 KiB: {chunk} (snapshot {base_old})");
+        let busy = || {
+            let mut ob = ClientOutbox::new(true);
+            ob.push_tick(0, &(0..2000).map(spawn).collect::<Vec<_>>(), &[], &[], &[]);
+            for _ in 0..8 {
+                let _ = ob.drain_packets(&template());
+            }
+            assert_eq!(ob.queued_bytes(), 0, "the spawns are delivered");
+            ob.push_chunk((3, 0, 3), vec![chunk_packet((3, 0, 3), chunk)]);
+            ob.push_tick(1, &[], &[], &[], &(0..2000).map(|id| update(id, 3.0)).collect::<Vec<_>>());
+            ob
+        };
+        let kinds = |pkts: &[Vec<u8>]| -> Vec<protocol::PacketType> { pkts.iter().map(|p| protocol::deserialize_header(p).unwrap().0).collect() };
+        let total = |pkts: &[Vec<u8>]| -> usize { pkts.iter().map(Vec::len).sum() };
+        let (mut old, mut new) = (busy(), busy());
+        let old_tick = old.drain_packets(&before);
+        let new_tick = new.drain_packets(&with);
+        assert!(kinds(&old_tick).contains(&protocol::PacketType::ChunkData), "the head chunk goes");
+        assert!(total(&old_tick) <= CLIENT_TICK_BUDGET_BYTES, "without the list the tick fits: {}", total(&old_tick));
+        assert!(kinds(&new_tick).contains(&protocol::PacketType::ChunkData), "the head chunk goes with the list too");
+        assert!(total(&new_tick) <= CLIENT_TICK_BUDGET_BYTES, "with the list the tick still fits: {}", total(&new_tick));
+        let first: StateUpdatePacket = protocol::safe_deserialize(protocol::deserialize_header(&new_tick[0]).unwrap().1).unwrap();
+        assert!(first.player_ropes.is_none(), "the list yielded to the head chunk this tick");
+        assert!(!first.entity_updates.is_empty(), "the entity reserve still moved");
+        // The next tick, no chunk at the head: the list rides again.
+        new.push_tick(2, &[], &[], &[], &(0..2000).map(|id| update(id, 4.0)).collect::<Vec<_>>());
+        let next = new.drain_packets(&with);
+        assert!(total(&next) <= CLIENT_TICK_BUDGET_BYTES);
+        let first: StateUpdatePacket = protocol::safe_deserialize(protocol::deserialize_header(&next[0]).unwrap().1).unwrap();
+        assert_eq!(first.player_ropes.map(|l| l.into_vec()), Some(ropes), "the list rides the next tick's first packet");
+    }
+
+    /// Tier 3 S8g-2 (plan §10) — 256 roster rows and 256 peer ropes beside a full reliable queue
+    /// of block changes and entity updates: the list rides the first packet only, which stays
+    /// under `STATE_UPDATE_MAX_BYTES`; every later packet keeps the old base size (no list).
+    /// A remote client's tick stays inside `CLIENT_TICK_BUDGET_BYTES` and still spends about the
+    /// bytes it spent before (the list displaces deltas, it does not shrink the tick), and the
+    /// backlog keeps draining. The host's loopback is unbudgeted and fills each packet to the
+    /// cap, so there the list moves deltas into later packets and the tick drains at least as
+    /// many block changes as before.
+    #[test]
+    fn max_population_snapshot_with_busy_outbox() {
+        let roster: Vec<protocol::PlayerState> = (0..256u32)
+            .map(|i| protocol::PlayerState {
+                player_index: i,
+                x: i as f32, y: 80.0, z: 0.0,
+                yaw: 0.0, pitch: 0.0,
+                health: 20.0,
+                held_kind: 0,
+                held_id: 0,
+                anim_state: 0,
+                flags: 0,
+                skin_key: 0, held_tool: protocol::HeldWire::NO_TOOL, off_id: 0, off_kind: 0, off_tool: protocol::HeldWire::NO_TOOL,
+            })
+            .collect();
+        let ropes: Vec<protocol::PeerRope> = (0..256u32).map(|i| protocol::PeerRope { index: i, cell: [i as i32, 90, 0], face: 3 }).collect();
+        // A remote client (the tick budget) and the host's loopback (unbudgeted, so a busy tick
+        // takes several packets).
+        for remote in [true, false] {
+            let busy = || {
+                let mut ob = ClientOutbox::new(remote);
+                let spawns: Vec<EntitySpawn> = (0..2000).map(spawn).collect();
+                ob.push_tick(0, &spawns, &[], &[], &[]);
+                for _ in 0..8 {
+                    let _ = ob.drain_packets(&template());
+                }
+                let filler: Vec<BlockChange> = (0..if remote { 3_000 } else { 20_000 }).map(|i| bc(i, 1)).collect();
+                let ups: Vec<EntityUpdate> = (0..2000).map(|id| update(id, 3.0)).collect();
+                ob.push_tick(1, &[], &[], &filler, &ups);
+                ob
+            };
+            let mut before = template();
+            before.players = roster.clone();
+            let mut with = before.clone();
+            with.player_ropes = Some(crate::action_wire::BoundedList::new(ropes.clone()).unwrap());
+            let (mut a, mut b) = (busy(), busy());
+            let decode = |p: &Vec<u8>| -> StateUpdatePacket {
+                let (kind, body) = protocol::deserialize_header(p).unwrap();
+                assert_eq!(kind, protocol::PacketType::StateUpdate);
+                protocol::safe_deserialize(body).unwrap()
+            };
+            let blocks = |pkts: &[Vec<u8>]| -> usize { pkts.iter().map(|p| decode(p).block_changes.len()).sum() };
+            let (mut drained_old, mut drained_new) = (0usize, 0usize);
+            for tick in 0..3 {
+                let old = b.drain_packets(&before);
+                let new = a.drain_packets(&with);
+                assert!(remote || tick > 0 || old.len() > 1, "a busy loopback tick: several packets");
+                assert!(tick > 0 || blocks(&old) > 0, "the backlog drains");
+                assert!(new[0].len() <= STATE_UPDATE_MAX_BYTES, "tick {tick}: the first fits: {}", new[0].len());
+                let mut first = decode(&new[0]);
+                assert_eq!(first.player_ropes.take().map(|l| l.into_vec()), Some(ropes.clone()), "tick {tick}: the list rides the first");
+                for (i, p) in new.iter().enumerate().skip(1) {
+                    let later = decode(p);
+                    assert!(later.player_ropes.is_none(), "tick {tick}: packet {i} omits the list");
+                    assert_eq!(later.players.len(), roster.len(), "tick {tick}: packet {i} keeps the old base (the roster)");
+                }
+                drained_old += blocks(&old);
+                drained_new += blocks(&new);
+                if remote {
+                    let (sent_old, sent_new): (usize, usize) = (old.iter().map(Vec::len).sum(), new.iter().map(Vec::len).sum());
+                    assert!(sent_new <= CLIENT_TICK_BUDGET_BYTES, "tick {tick}: {sent_new} bytes is over the tick budget");
+                    assert!(sent_new + 512 >= sent_old, "tick {tick}: the tick spends what it spent before: {sent_new} < {sent_old}");
+                    assert!(blocks(&old) == 0 || blocks(&new) > 0, "tick {tick}: the backlog keeps draining beside the list");
+                } else {
+                    assert!(drained_new >= drained_old, "tick {tick}: the backlog drains at least as before: {drained_new} < {drained_old}");
+                }
+            }
+        }
     }
 }

@@ -518,6 +518,8 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             let bytes = protocol::serialize_packet(protocol::PacketType::StateUpdate, &pkt);
             assert!((bytes.len() as u64) < protocol::MAX_PACKET_SIZE, "{} bytes", bytes.len());

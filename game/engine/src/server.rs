@@ -387,6 +387,25 @@ pub struct ServerPlayer {
     /// tick, `HostedServer::sync_local_seats`): broadcast as
     /// `player_flags::SEATED`.
     pub local_seated: bool,
+    /// Tier 3 S8g-2 (plan §3.2) — the body's epoch: one more at every life and seat transition
+    /// ([`Self::fence_body`]: a death, a respawn or hearth return, a seat taken or left). Sent to
+    /// its client in `StateUpdatePacket.own_body`, which replays no input of an older epoch.
+    pub body_epoch: u32,
+    /// Tier 3 S8g-2 — the first input sequence of [`Self::body_epoch`]: one past the last input
+    /// RECEIVED at the transition ([`Self::last_input_tick`], set at intake for every input,
+    /// a dead body's ignored ones included), so no input sent before it is ever replayed.
+    pub epoch_from: u64,
+    /// Tier 3 S8g-2 — this death has fenced the body already (cleared at respawn), so the dead
+    /// branch of the step and the end-of-tick pass fence it once, whichever sees it first.
+    pub death_fenced: bool,
+    /// Tier 3 S8g-2 (plan §8.6) — a host's own seat's rope as its client last sampled it
+    /// (`HostedServer::sync_local_ropes`, with the seat's position, alive, rope inside the peer
+    /// gate), for the peer list (`HostedServer::peer_rope_list`). A server-simulated body's rope
+    /// is its own [`crate::physics::Player::rope`]; this is `None` for it.
+    pub trusted_rope: Option<crate::grapple::Rope>,
+    /// Tier 3 S8g-2 — a grapple fire this joiner's server copy could not back (no hook in its
+    /// effective off-hand) was logged; once per attach.
+    pub grapple_flag_logged: bool,
 }
 
 /// Location resolved from the world that actually swept this death. Absence of a
@@ -541,6 +560,27 @@ pub fn player_anim_fields(speed: f32, on_ground: bool, sneak: bool, acting: bool
 /// A dismount gesture (sneak, a sinking Nostrich, a jump off a cart) gets the
 /// rider off and onto its feet. A rider dead or gone is left to the follow
 /// (`GameServer::follow_seats`).
+/// Tier 3 S8g-2 (plan §4.3) — the rope edges of one input step as the server authorises them for
+/// a joiner's body: a fire needs a finite look and a Grappling Hook in its copy's EFFECTIVE
+/// off-hand ([`ServerPlayer::effective_off_hook`]); an unbacked fire is dropped (logged once per
+/// attach). A rope out with no hook there lets go. The input's held fields are never read for it.
+pub(crate) fn authorise_grapple(sp: &mut ServerPlayer, intent: &mut crate::player_intent::PlayerIntent, yaw: f32, pitch: f32) {
+    if !intent.grapple_fire && sp.player.rope.is_none() {
+        return;
+    }
+    let hook = sp.effective_off_hook();
+    if intent.grapple_fire && !(hook && yaw.is_finite() && pitch.is_finite()) {
+        intent.grapple_fire = false;
+        if !sp.grapple_flag_logged {
+            sp.grapple_flag_logged = true;
+            log::warn!("{}: a grapple fire its server copy cannot back (no hook in the off-hand, or no finite look) was dropped", sp.display_name);
+        }
+    }
+    if sp.player.rope.is_some() && !hook {
+        intent.grapple_release = true;
+    }
+}
+
 pub fn steer_seats(players: &mut [ServerPlayer], ecs: &mut hecs::World, world: &World, registry: &BlockRegistry) {
     for sp in players.iter_mut() {
         let Some(mount) = sp.riding else { continue };
@@ -719,6 +759,11 @@ impl ServerPlayer {
             ride: Default::default(),
             seat_input: Default::default(),
             local_seated: false,
+            body_epoch: 0,
+            epoch_from: 0,
+            death_fenced: false,
+            trusted_rope: None,
+            grapple_flag_logged: false,
         }
     }
 
@@ -734,6 +779,71 @@ impl ServerPlayer {
         if let Some(mount) = self.riding.take() {
             crate::riding::unmount(ecs, mount, &mut self.ride);
             crate::riding::settle(&mut self.player, world, registry);
+            // Tier 3 S8g-2 (plan §3.2) — leaving the seat is a body transition.
+            self.fence_body();
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §3.2, §4.2) — a life or seat transition: a new body epoch that starts
+    /// one past the last input received, the rope let go, and no queued input fires afterwards.
+    /// Its client hears the epoch in `own_body` and replays nothing older.
+    pub(crate) fn fence_body(&mut self) {
+        self.body_epoch = self.body_epoch.wrapping_add(1);
+        self.epoch_from = self.last_input_tick.saturating_add(1);
+        self.player.cut_rope();
+        self.clear_queued_fires();
+    }
+
+    /// Tier 3 S8g-2 — a death fences the body once ([`Self::death_fenced`]), at whichever of the
+    /// step's dead branch and the end-of-tick pass sees it first.
+    pub(crate) fn fence_death(&mut self) {
+        if self.combat.dead && !self.death_fenced {
+            self.death_fenced = true;
+            self.fence_body();
+        }
+    }
+
+    /// Tier 3 S8g-2 — no input waiting fires the hook: every queued fire edge is dropped (a
+    /// let-go edge stays; on a body with no rope it does nothing).
+    pub(crate) fn clear_queued_fires(&mut self) {
+        for q in self.pending_intent.iter_mut().chain(self.intent_queue.iter_mut()) {
+            q.intent.grapple_fire = false;
+        }
+    }
+
+    /// Tier 3 S8g-2 — does an input waiting for its step carry a fire edge? At most
+    /// `MAX_QUEUED_INTENTS + 1` entries.
+    fn queued_fire(&self) -> bool {
+        self.pending_intent.iter().chain(self.intent_queue.iter()).any(|q| q.intent.grapple_fire)
+    }
+
+    /// Tier 3 S8g-2 — does the server's copy of this joiner's window EFFECTIVELY hold a Grappling
+    /// Hook in its off-hand ([`Self::with_effective_hands`]: every waiting window event and every
+    /// shield wear owed applied)? The one possession check a fire needs; the input's held fields
+    /// are never read for it.
+    pub(crate) fn effective_off_hook(&self) -> bool {
+        self.with_effective_hands(|_, off| crate::grapple::is_hook(off.map(|s| &s.item)))
+    }
+
+    /// Tier 3 S8g-2 (plan §4.1) — before ONE commit that can change this joiner's effective
+    /// off-hand: whether it holds a hook now, or `None` when there is nothing to watch (a local
+    /// seat, or no rope out and no queued fire: then the commit costs no fold).
+    pub(crate) fn hook_watch(&self) -> Option<bool> {
+        (self.server_simulated && (self.player.rope.is_some() || self.queued_fire())).then(|| self.effective_off_hook())
+    }
+
+    /// Tier 3 S8g-2 (plan §4.1) — after that commit: if the effective off-hand's hook changed,
+    /// no queued fire runs any more (its possession boundary has passed), and a hook that left
+    /// lets go of the rope. Called after EACH commit, never once per batch: a remove and a
+    /// re-insert are two commits, and the first lets go.
+    pub(crate) fn hands_committed(&mut self, before: Option<bool>) {
+        let Some(before) = before else { return };
+        let after = self.effective_off_hook();
+        if after != before {
+            self.clear_queued_fires();
+            if !after {
+                self.player.cut_rope();
+            }
         }
     }
 
@@ -981,11 +1091,14 @@ impl ServerPlayer {
     /// server's copy (`HostedServer::queue_joiner_shield_wear`).
     pub fn settle_shield(&mut self, shield: crate::shield::ShieldCtx) {
         if shield.tally.wear > 0 && let Some(guard) = shield.guard {
+            // Tier 3 S8g-2 — the wear owed is folded into the effective off-hand: a commit.
+            let watch = self.hook_watch();
             self.shield_owed.push(crate::shield::ShieldOwed {
                 hand: guard.hand,
                 durability: guard.durability,
                 amount: shield.tally.wear,
             });
+            self.hands_committed(watch);
         }
     }
 
@@ -1031,6 +1144,11 @@ impl ServerPlayer {
             };
             next.intent.toggle_flight ^= dropped.intent.toggle_flight;
             next.health_delta += dropped.health_delta;
+            // Tier 3 S8g-2 (plan §7) — a dropped let-go rides the next input too (it has no
+            // aim, and losing it would leave the body hanging); a dropped FIRE does not: its aim
+            // and its body belong to that input, and fired from the next one's look it could
+            // hook another wall. Its client's prediction is corrected by the echo.
+            next.intent.grapple_release |= dropped.intent.grapple_release;
         }
         self.intent_queue.push_back(input);
     }
@@ -3021,6 +3139,14 @@ impl GameServer {
                     *speed = 0.0;
                 }
             }
+            // Tier 3 S8g-2 (plan §8.4, M4) — the final rope check, after the tick's last body
+            // write: a rope stretched past its slack, or anchored outside the wire domain, is let
+            // go here, so every rope a broadcast carries holds `|anchor - hand| <= length + slack`.
+            if sp.player.rope.is_some_and(|r| {
+                crate::grapple::breaks(crate::grapple::stretch(sp.player.pos, &r)) || !crate::grapple::cell_in_domain(r.cell)
+            }) {
+                sp.player.cut_rope();
+            }
         }
     }
 
@@ -3034,6 +3160,9 @@ impl GameServer {
             if sp.combat.dead && sp.riding.is_some() {
                 sp.dismount(&mut self.ecs, &self.world, &self.registry);
             }
+            // Tier 3 S8g-2 (plan §3.2) — a death this tick, by any path, fences the body before
+            // this tick's broadcast (once: the step's dead branch may have already).
+            sp.fence_death();
         }
     }
 
@@ -3074,13 +3203,17 @@ impl GameServer {
                 // moves to replay the moment it respawns.
                 sp.pending_intent = None;
                 sp.intent_queue.clear();
+                // Tier 3 S8g-2 (plan §3.2) — and the death is a body transition.
+                sp.fence_death();
                 continue;
             }
             // One step a tick, plus any banked on ticks that had nothing to
             // step (the inputs were late): a hitch catches up instead of
             // leaving its backlog standing as latency, and a flood still
             // moves one step a tick.
-            sp.step_credit = (sp.step_credit + 1).min(MAX_STEP_CREDIT);
+            // Saturating (S8g-2 fix round, review major 3): a restore refuses credit past the
+            // bank, and this add can't overflow whatever reaches it.
+            sp.step_credit = sp.step_credit.saturating_add(1).min(MAX_STEP_CREDIT);
             let mut steps = 0;
             while steps < MAX_INTENTS_PER_TICK && sp.step_credit > 0 {
                 let Some(input) =
@@ -3105,6 +3238,7 @@ impl GameServer {
                     // A dead body takes no step and keeps no backlog (MP-A3).
                     sp.pending_intent = None;
                     sp.intent_queue.clear();
+                    sp.fence_death();
                     break;
                 }
                 // MP-D2c-1 — seated, the input walks nothing: it steers the
@@ -3122,7 +3256,14 @@ impl GameServer {
                 let mut cam = crate::camera::Camera::new(sp.player.pos, 1.0);
                 cam.yaw = input.yaw;
                 cam.pitch = input.pitch;
-                let intent = input.intent;
+                let mut intent = input.intent;
+                // Tier 3 S8g-2 (plan §4.3) — the rope edges as the server authorises them: a fire
+                // only along a finite look and with a Grappling Hook in its copy's EFFECTIVE
+                // off-hand (never the input's held fields, never believed); a rope out with no
+                // hook there lets go. Riding (above) and death (above) never reach here, and
+                // Spectator drops the rope in the step. Folds the window only when an edge or a
+                // rope asks.
+                authorise_grapple(sp, &mut intent, input.yaw, input.pitch);
 
                 // Task 15 — `sp.player.sprint_boots_mult` stays at its
                 // default (1.0, no bonus) here: `ServerPlayer` doesn't track
@@ -3245,6 +3386,9 @@ impl GameServer {
     /// shows it seated.
     pub fn seat(&mut self, i: usize, mount: hecs::Entity) {
         let Some(sp) = self.players.get_mut(i) else { return };
+        // Tier 3 S8g-2 (plan §3.2, §4.2) — taking a seat is a body transition: the rope goes
+        // and no input queued before it fires after a dismount.
+        sp.fence_body();
         sp.riding = Some(mount);
         sp.seat_input = crate::riding::SeatInput::default();
         crate::riding::mount(&mut self.ecs, mount, &mut sp.ride);
@@ -3863,6 +4007,10 @@ impl GameServer {
         sp.player.reset_fall();
         sp.pending_intent = None;
         sp.intent_queue.clear();
+        // Tier 3 S8g-2 (plan §3.2) — the respawn (or hearth return) is a body transition, and the
+        // next death fences again.
+        sp.death_fenced = false;
+        sp.fence_body();
         Some(spawn)
     }
 

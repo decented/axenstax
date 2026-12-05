@@ -656,3 +656,26 @@ fn c3d_strict_auto_refill_before_the_join_sync_or_during_death_is_accepted() {
         assert!(r.sp().obligations_proven_zero(), "{tag}");
     }
 }
+
+/// Tier 3 S8g-2 (plan §4.1, B2) — a Strict seat's window op is a commit of its off-hand: a hook
+/// swapped out of it lets go of the rope at that commit (no input step runs in between).
+#[test]
+fn s8g2_a_strict_swap_of_the_hook_lets_go_at_the_commit() {
+    let mut r = strict_rig("s8g2-swap");
+    let hook = ItemStack::new_tool(crate::crafting::Tool::new(crate::crafting::ToolType::GrapplingHook, crate::crafting::ToolMaterial::Wood));
+    let pos = r.sp().player.pos;
+    let cell = pos.floor().as_ivec3() + glam::IVec3::new(0, 4, 0);
+    r.hs.server.world.set_block(cell.x, cell.y, cell.z, crate::block::STONE);
+    let mut rope = crate::grapple::Rope { cell, face: 3, length: crate::grapple::MIN_LEN, taut: false };
+    rope.length = (rope.anchor() - (pos + crate::grapple::HAND)).length().clamp(crate::grapple::MIN_LEN, crate::grapple::MAX_LEN);
+    let sp = &mut r.hs.server.players[r.i];
+    sp.offhand = Some(hook.clone());
+    sp.player.rope = Some(rope);
+    let mut cw = ClientWindow::of(r.sp());
+    cw.offhand = Some(hook.clone());
+    let action = click_packet(&mut r, &mut cw, WindowClick::SwapHands { slot: 0 }, false);
+    let heard = hear(&r.client);
+    assert_eq!(heard.receipts.iter().map(|x| (x.action, x.fate)).collect::<Vec<_>>(), vec![(action, ActionFate::Accepted)]);
+    assert_eq!(r.sp().inventory.slot(0), Some(&hook), "the hook is in the main hand");
+    assert!(r.sp().player.rope.is_none(), "and the rope went at the commit");
+}

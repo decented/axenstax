@@ -317,7 +317,7 @@ Movement is **predicted on the client and validated on the server**.
 **Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
 
 
-### 1.10 The Grappling Hook (Tier 3 S8g-1, local; 2026-12-03)
+### 1.10 The Grappling Hook (Tier 3 S8g-1, local, 2026-12-03; S8g-2, joined, 2026-12-05)
 
 **Why (owner).** "The creativity and flexibility of flying and building in Creative, while being bound by physics." A
 rope, not a rod and not a jetpack: it can only hang you from something solid, and every speed it allows is capped.
@@ -552,11 +552,38 @@ keep it (owner call 5).
 streamed out into the evicted store (its blocks still read through for the sims) holds no anchor and takes no shot.
 Pinned by `an_evicted_edited_column_holds_no_anchor_and_takes_no_shot`.
 
-**Disabled when joined (S8g-1).** A joined client never latches: a press shows "The grappling hook works in your own
-worlds for now." Nothing is on the wire: `PlayerIntent::from_input_packet` sets both edges false, so a joiner's server
-body and its prediction never hold a rope. A host's own local seats (LAN host, `--solo-hosted`, split-screen) are
-trusted local bodies and can grapple; their joiners see the body move but no rope (known gap until S8g-2, which adds
-the input bits, echo, peer ropes, reach contract and checkpoint record).
+**Joined play (Tier 3 S8g-2, 2026-12-05).** S8g-1 refused the hook on a joined seat; S8g-2 makes it work online.
+**Supported matrix:** Mirror joiners on lending hosts, dedicated servers and `--no-lend` hosts; Strict joiners on
+lending hosts and dedicated servers (Strict is refused on a `--no-lend` host before any body exists, and is internal:
+player text never names it). On a joined client only seat 0 has a server body, so a joined split-screen seat 1 and up
+keeps S8g-1's refusal ("The grappling hook works in your own worlds for now.").
+- **The authority.** The server body's `Player.rope` is the rope. G rides the movement input as two edges
+  (`InputPacket.grapple_fire`, `grapple_release`, with `body_epoch`, the body the fire was authored for), mapped by
+  `PlayerIntent::from_input_packet` and replayed with the step they belong to; it is not an `ItemAction`. The server
+  authorises each step from its copy's EFFECTIVE off-hand (`server::authorise_grapple`): a fire needs a hook there and
+  a finite look, a rope out with no hook there lets go. A hook is never believed (`window_ops::never_believed`: no
+  Q-drop, container deposit, frame or block-use pay of a hook the copy lacks). Every commit that can change the
+  effective off-hand is watched (`hook_watch` / `hands_committed`): a hook that left lets go and clears queued fires.
+- **Life and seat fence.** A death, respawn (Hearth too), seat, dismount and accepted sleep fence the body: the epoch
+  moves, the rope is cut, queued fires are cleared, and a fire authored for any other epoch is dropped at intake.
+- **The client predicts** with the same shared step and reconciles against `own_body` (the per-owner echo: epoch,
+  velocity, flags, rope; no fall distance, since the server lands a joiner's falls). A local cut is never re-hung by a
+  late echo (the release fence); replay never crosses a life or a mount (the epoch fence); after a transition the
+  first G waits up to 10 steps for the new body. An anchor in a column the client has not been sent is held, not let go.
+- **Other players' ropes** are drawn straight from the hand to the anchor (a cell and a face per rope, the peer list,
+  Spec 04), a picture only: they move nothing. A host's own seats (lending and `--no-lend`) are sampled into the same
+  list.
+- **Owner calls kept (accepted gaps).** (1) Swing reach is deferred to S8g-3: an edit made at the edge of reach while
+  swinging fast can be refused and rolled back; stationary building at the edge of reach while hanging is accepted in
+  both modes. (2) A fire the server's copy cannot back is refused silently (one server log per attach); the client
+  converges to no rope and to the server's motion. (3) Peer ropes are straight lines; a peer list can wait several
+  ticks behind continuous chunk streaming (visual only). (4) The Keep checkpoint carries the rope and the epoch for a
+  bit-for-bit restore in the test harness only; a returning player attaches with a fresh body and no rope. The rope is
+  never in a save, a sidecar, an export or a replay, and a restore refuses a rope or an epoch no server could have
+  left (Spec 04). A fire evicted from a full input queue by a host stall is cancelled, never applied late; a seat and a
+  dismount heard in one poll never fire the shot sent before them.
+Pinned by `test_integration::{grapple_authority, grapple_joined, grapple_peers, authority_checkpoint_rope}`,
+`prediction_rope_tests`, `rope_wire_tests` and the GPU batch `test_game_harness::tests::grapple_joined`.
 
 **Survival bounds (measured, `grapple_tests::route_*`).** Flat ground and open sky: no anchor, no gain. A cliff: the
 climb is at most 3 b/s with no step faster than the cap, and a release at the top rises at most 6.3 above the anchor.

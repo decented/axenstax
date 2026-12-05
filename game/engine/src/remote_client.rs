@@ -566,6 +566,14 @@ pub struct RemoteClient {
     tick: u64,
     /// Latest state update from the server (consumed by game loop each frame).
     pub latest_state: Option<protocol::StateUpdatePacket>,
+    /// Tier 3 S8g-2 — what [`Self::latest_state`]'s own body said (`rope_wire::intake`, run
+    /// before the update is kept, so the update itself no longer carries it); latest-wins with it.
+    pub latest_own_body: crate::rope_wire::OwnBodyIntake,
+    /// Tier 3 S8g-2 — the newest peer rope word of the updates since the game loop last took it
+    /// (`rope_wire::PeerIntake::merge`): a later packet with no list leaves an earlier one.
+    pub pending_peer_ropes: crate::rope_wire::PeerIntake,
+    /// Each invalid rope kind is logged once per connection.
+    rope_log: crate::rope_wire::IntakeLog,
     /// Chunk pushes received since the game loop last drained them (Phase
     /// B2a), each with the length `pending_block_changes` had when it
     /// arrived: the snapshot sits between those changes and the later ones,
@@ -1045,6 +1053,9 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            latest_own_body: Default::default(),
+            pending_peer_ropes: Default::default(),
+            rope_log: Default::default(),
             chunk_queue: Vec::new(),
             undecodable_chunks: 0,
             spawn_pos: None,
@@ -1150,6 +1161,9 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            latest_own_body: Default::default(),
+            pending_peer_ropes: Default::default(),
+            rope_log: Default::default(),
             chunk_queue: Vec::new(),
             undecodable_chunks: 0,
             spawn_pos: None,
@@ -1347,7 +1361,13 @@ impl RemoteClient {
                         }
                     }
                     PacketType::StateUpdate => {
-                        if let Ok(mut state) = protocol::safe_deserialize::<protocol::StateUpdatePacket>(payload) {
+                        // Tier 3 S8g-2 (fix round, M3/M4) — an update that fails to decode clears
+                        // the peer ropes, as an invalid list does.
+                        let decoded = crate::rope_wire::decode_state(payload, &mut self.rope_log);
+                        if let Err(clear) = &decoded {
+                            self.pending_peer_ropes.merge(clear.clone());
+                        }
+                        if let Ok(mut state) = decoded {
                             // Deltas accumulate — see the pending_* field docs.
                             // Snapshot fields stay latest-wins via latest_state.
                             let deltas = crate::remote_entities::EntityDeltas::take_from(&mut state);
@@ -1378,6 +1398,11 @@ impl RemoteClient {
                                     crate::chunk_intake::StreamItem::Attachment(change),
                                 ));
                             }
+                            // Tier 3 S8g-2 — the rope fields, judged and taken out here, the
+                            // one intake (plan §8.2): a bad rope costs nothing above.
+                            let (own_body, peers) = crate::rope_wire::intake(&mut state, &mut self.rope_log);
+                            self.latest_own_body = own_body;
+                            self.pending_peer_ropes.merge(peers);
                             self.latest_state = Some(state);
                             changed = true;
                         }
@@ -3185,6 +3210,76 @@ mod tests {
         assert_eq!(rc.pending_grants[0].count, 2);
     }
 
+    /// Tier 3 S8g-2 (plan §8.2, §8.7) — the joiner's path runs the one rope intake before the
+    /// update is kept: an invalid own body and an invalid peer list are judged there, and the
+    /// update's block change, view and entity spawn are kept beside them, untouched.
+    #[test]
+    fn invalid_rope_data_beside_a_valid_block_delta_keeps_the_delta() {
+        use crate::rope_wire::{OwnBodyIntake, PeerIntake};
+        let (srv, client) = channel_pair();
+        let mut rc = RemoteClient::from_transport(Box::new(client), build_join_request_guest("Me", 0), None);
+        let mut bad = crate::rope_wire::tests::update();
+        bad.block_changes = vec![protocol::BlockChange::with_meta(4, 64, 0, 9, 0)];
+        bad.entity_despawns = vec![11];
+        bad.own_body = Some(crate::rope_wire::tests::body(Some(crate::rope_wire::tests::rope([0, 80, 0], 6, 10.0))));
+        bad.player_ropes = Some(
+            crate::action_wire::BoundedList::new(vec![
+                protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 },
+                protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 },
+            ])
+            .unwrap(),
+        );
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &bad));
+        rc.poll();
+        assert_eq!(rc.latest_own_body, OwnBodyIntake::Invalid, "a face of 6: the body is judged invalid");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "an index twice: the whole list goes");
+        assert_eq!(rc.pending_block_changes.iter().map(|b| b.x).collect::<Vec<_>>(), vec![4], "the block change is kept");
+        assert_eq!(rc.pending_entity_batches.len(), 1, "and the entity delta");
+        let kept = rc.latest_state.take().expect("the update itself is kept");
+        assert_eq!(kept.players.len(), 2, "and its roster");
+        assert!(kept.own_body.is_none() && kept.player_ropes.is_none(), "the rope fields were taken out");
+        // A later valid update replaces both; one with no list leaves the list as it was.
+        let mut good = crate::rope_wire::tests::update();
+        good.own_body = Some(crate::rope_wire::tests::body(None));
+        good.player_ropes =
+            Some(crate::action_wire::BoundedList::new(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]).unwrap());
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &good));
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &crate::rope_wire::tests::update()));
+        rc.poll();
+        assert_eq!(rc.latest_own_body, OwnBodyIntake::Absent, "latest-wins with the update it came in");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::List(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]));
+        // A list past the bound fails the update's decode: nothing of it is kept.
+        let mut big = crate::rope_wire::tests::update();
+        big.block_changes = vec![protocol::BlockChange::with_meta(5, 64, 0, 9, 0)];
+        big.player_ropes = Some(
+            crate::action_wire::BoundedList::new(
+                (0..protocol::MAX_ROPE_ENTRIES as u32).map(|i| protocol::PeerRope { index: i, cell: [0, 80, 0], face: 3 }).collect(),
+            )
+            .unwrap(),
+        );
+        let mut bytes = protocol::serialize_packet(PacketType::StateUpdate, &big);
+        let prefix_at = bytes.len() - 8 - protocol::MAX_ROPE_ENTRIES * 17;
+        bytes[prefix_at..prefix_at + 8].copy_from_slice(&(protocol::MAX_ROPE_ENTRIES as u64 + 1).to_le_bytes());
+        rc.latest_state = None;
+        rc.pending_block_changes.clear();
+        let shown = PeerIntake::List(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]);
+        assert_eq!(rc.pending_peer_ropes, shown, "before it, a peer's rope is shown");
+        srv.send_to_client(&bytes);
+        // A following update with no list must not bring the old rope back.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &crate::rope_wire::tests::update()));
+        rc.poll();
+        assert_eq!(rc.pending_block_changes.iter().map(|b| b.x).collect::<Vec<_>>(), Vec::<i32>::new(), "an oversized list refuses the update");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "and clears the peer ropes, as an invalid list does (M3/M4)");
+        // A truncated update the same way, after a valid list shows the rope again.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &good));
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, shown);
+        let whole = protocol::serialize_packet(PacketType::StateUpdate, &good);
+        srv.send_to_client(&whole[..whole.len() - 3]);
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "a truncated update clears them too");
+    }
+
     #[test]
     fn entity_events_and_block_changes_survive_batched_state_updates() {
         // Two StateUpdates can land between polls (frame hitch, join-time
@@ -3217,6 +3312,8 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             protocol::serialize_packet(PacketType::StateUpdate, &state)
         }
@@ -3319,6 +3416,8 @@ mod tests {
                     refused_uses: Vec::new(),
                     attachment_changes: Vec::new(),
                     own_riding: None,
+                    own_body: None,
+                    player_ropes: None,
                 },
             )
         };
@@ -4327,7 +4426,7 @@ mod tests {
             entity_spawns: Vec::new(), entity_updates: Vec::new(), entity_despawns: Vec::new(),
             reserve_richness: 1.0, reserve_target_sats: 0, reserve_current_sats: 0,
             rain_ticks_left: 0, storm_ticks_left: 0, own_hunger: 0,
-            block_views: Vec::new(), refused_uses: Vec::new(), attachment_changes: Vec::new(), own_riding: None,
+            block_views: Vec::new(), refused_uses: Vec::new(), attachment_changes: Vec::new(), own_riding: None, own_body: None, player_ropes: None,
         };
         srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &state));
         let receipt = crate::action_wire::ActionReceipt { action, fate: crate::action_identity::ActionFate::Refused, included_events: 4 };
@@ -5026,6 +5125,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &state(&[1, 2])));
         // More than the old 256-packet cap, which dropped the rest silently.

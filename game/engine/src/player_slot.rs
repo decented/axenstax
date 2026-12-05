@@ -401,6 +401,10 @@ pub struct PlayerSlot {
     pub grapple_edge: Option<crate::grapple::Edge>,
     /// Tier 3 S8g — steps left in the drawn hook's flight out
     /// (`grapple::FLIGHT_TICKS` on a fire, presentation only). Runtime only.
+    /// Tier 3 S8g-2 (plan §3.1) — this seat let go of a rope out since the game loop last
+    /// looked ([`Self::let_go_grapple`]); a joined seat 0 turns it into the release fence
+    /// (`OwnPrediction::let_go`). Client-local.
+    pub rope_let_go: bool,
     pub grapple_flight: u32,
     /// Spec 26 — Builder villager entity whose Commission dialog is
     /// currently open for this player. `Some` while the dialog is
@@ -564,6 +568,8 @@ impl PlayerSlot {
     /// transition that ends the hang (Codex S8g-1 diff review, major 4: cuts are committed at
     /// the transition, not found by a later sample). Also hides the drawn hook's flight.
     pub fn let_go_grapple(&mut self) {
+        // S8g-2 (plan §3.1) — a let-go with a rope out is owed to a joined seat's server.
+        self.rope_let_go |= self.player.rope.is_some();
         self.player.cut_rope();
         self.grapple_edge = None;
         self.grapple_flight = 0;
@@ -678,6 +684,7 @@ impl PlayerSlot {
             sighting: false,
             grapple_edge: None,
             grapple_flight: 0,
+            rope_let_go: false,
             open_commission_villager: None,
             pending_commission: None,
             riding: None,

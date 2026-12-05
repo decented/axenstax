@@ -359,6 +359,9 @@ mod tests {
     mod spyglass_shots;
     #[path = "grapple.rs"]
     mod grapple;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "grapple_joined.rs"]
+    mod grapple_joined;
     use super::*;
 
     /// Point `AXENSTAX_WORLDS_DIR` at one pid-scoped temp dir shared by every

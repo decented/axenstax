@@ -1686,6 +1686,7 @@ impl super::GameState {
         // The world keeps the way in it was let in by (review fix D-R3), and the
         // sign-in it was checked under (D-R13).
         client.set_visit(visit, checked);
+        self.fresh_connection_rope_state();
         self.remote_client = Some(client);
         // The host this join verified: a world handover it
         // later proposes is checked against exactly this.
@@ -1826,6 +1827,7 @@ impl super::GameState {
         client.set_visit(arm, checked);
         #[cfg(not(target_arch = "wasm32"))]
         { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
+        self.fresh_connection_rope_state();
         self.remote_client = Some(client);
         if let GameMode::Menu(ref mut menu_state) = self.mode {
             menu_state.notice = None;
@@ -4061,7 +4063,7 @@ impl super::GameState {
         self.chunk_intake = crate::chunk_intake::ChunkIntake::default();
         self.join_ring_wait = None;
         self.joined_push_only = false;
-        self.own_prediction.reset();
+        self.fresh_connection_rope_state();
         self.mission_idx = 0;
         self.mission_registry.clear();
         // Trials: cancel any active run on world change (bests persist across worlds).
@@ -5659,8 +5661,24 @@ impl super::GameState {
         p.apply_spyglass_zoom();
     }
 
+    /// Tier 3 S8g-2 (plan §3.1) — seat 0's let-go since the last look: on a joined seat it is
+    /// the release fence (`OwnPrediction::let_go`); anywhere else it is nothing to send.
+    pub(crate) fn take_rope_let_go(&mut self) {
+        let Some(slot) = self.players.first_mut() else { return };
+        if std::mem::take(&mut slot.rope_let_go) && self.remote_client.is_some() {
+            self.own_prediction.let_go();
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §12 F1/F3, recheck minor) — a new connection starts with no body
+    /// epoch, prediction base, release fence, fire wait or drawn peer rope from an earlier one.
+    pub(crate) fn fresh_connection_rope_state(&mut self) {
+        let let_go = self.players.first_mut().map(|slot| &mut slot.rope_let_go);
+        crate::prediction::fresh_connection(&mut self.own_prediction, &mut self.peer_ropes, let_go);
+    }
+
     /// Tier 3 S8g — what seat `pidx` may do with a grapple rope now (`grapple::SeatGate`):
-    /// a hook in the off-hand, not seated, not dead, not Spectator, not joined (S8g-1).
+    /// a hook in the off-hand, not seated, not dead, not Spectator. A joined seat too (S8g-2).
     pub(crate) fn grapple_gate(&self, pidx: usize) -> crate::grapple::SeatGate {
         let p = &self.players[pidx];
         crate::grapple::SeatGate {
@@ -5668,7 +5686,6 @@ impl super::GameState {
             seated: p.seated(),
             dead: p.combat.dead,
             spectator: self.play_mode == crate::play_mode::PlayMode::Spectator,
-            joined: self.joined(),
         }
     }
 
@@ -5722,8 +5739,7 @@ impl super::GameState {
     /// Tier 3 S8g — one frame of seat `pidx`'s grapple (plan §6, local half). A rope out on a
     /// seat that may no longer hold one is let go at once (so the hook leaving the off-hand and
     /// coming back between two steps stays cut). A press in play is latched for the next fixed
-    /// step (`grapple_edge`), refused with a toast when joined, or answered with the off-hand
-    /// hint; a press while a screen, chat, the pause, the Workshop or the Director owns the
+    /// step (`grapple_edge`) or answered with the off-hand hint; a press while a screen, chat, the pause, the Workshop or the Director owns the
     /// seat is dropped, and so is a latched edge.
     fn frame_grapple(&mut self, pidx: usize, intent: &PlayerIntent) {
         let gate = self.grapple_gate(pidx);
@@ -5743,9 +5759,8 @@ impl super::GameState {
         let p = &self.players[pidx];
         let main_hook = crate::grapple::is_hook(p.hands_items().0);
         let rope_out = p.player.rope.is_some();
-        match crate::grapple::press_answer(in_play, gate.joined, rope_out, gate.off_hook, main_hook) {
+        match crate::grapple::press_answer(in_play, rope_out, gate.off_hook, main_hook) {
             crate::grapple::PressAnswer::Latch(edge) => self.players[pidx].grapple_edge = Some(edge),
-            crate::grapple::PressAnswer::RefuseJoined => self.refuse_joined(crate::grapple::JOINED_TOAST),
             crate::grapple::PressAnswer::OffHandHint => {
                 self.toast = Some((crate::grapple::OFF_HAND_HINT.to_string(), Instant::now() + Duration::from_secs(2)));
             }
@@ -7227,12 +7242,18 @@ impl super::GameState {
         // Split-screen players 2.. send no input (only slot 0 does, over the
         // loopback): hand the server where every local player stands, so its
         // plates, spawning anchors and joiners' view see them (D1 review 3).
-        let local_slots: Vec<(glam::Vec3, f32, f32, f32)> = self
+        // Tier 3 S8g-2 (plan §8.6) — and every seat's rope (slot 0 too), sampled in the same
+        // pass with the same position, for the peer list the joiners draw.
+        let (local_slots, local_ropes): (Vec<(glam::Vec3, f32, f32, f32)>, Vec<(glam::Vec3, bool, Option<crate::grapple::Rope>)>) = self
             .players
             .iter()
-            .map(|p| (p.player.pos, p.camera.yaw, p.camera.pitch, p.combat.health))
-            .collect();
+            .map(|p| {
+                let pos = p.player.pos;
+                ((pos, p.camera.yaw, p.camera.pitch, p.combat.health), (pos, !p.combat.dead, p.player.rope))
+            })
+            .unzip();
         hs.sync_local_slots(&local_slots);
+        hs.sync_local_ropes(&local_ropes);
         // MP-D2c-1 — which of our seats ride, for the joiners' view.
         let seated: Vec<bool> = self.players.iter().map(crate::player_slot::PlayerSlot::seated).collect();
         hs.sync_local_seats(&seated);
@@ -8485,6 +8506,18 @@ impl super::GameState {
             // Tier 3 S8g (Codex S8g-1 diff review, major 3) — a press is taken only by a seat
             // still in play at its step (a screen opened after the latching frame's check).
             let grapple_in_play = self.grapple_in_play(i, intent.cursor_captured);
+            // Tier 3 S8g-2 (recheck major) — on a joined seat a fire press made after a local
+            // death, respawn, night in bed or seat, before the server's new body epoch is heard,
+            // waits for it (bounded, `OwnPrediction::hold_fire`): the server drops a shot authored
+            // for the old body, so it would be lost.
+            let hold_fire = i == 0
+                && joined
+                && self.players[i].grapple_edge == Some(crate::grapple::Edge::Fire)
+                && self.players[i].player.rope.is_none()
+                && self.own_prediction.hold_fire();
+            if i == 0 && joined {
+                self.own_prediction.tick_fire_hold();
+            }
             let slot = &mut self.players[i];
             // Off-hand release (slice 5) — count the raise: consecutive ticks the
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
@@ -8494,13 +8527,17 @@ impl super::GameState {
             // catch-up frame too): with a rope out it lets go, with none it fires if the seat
             // may. A rope on a seat that may not hold one (dead, seated, Spectator, joined, the
             // hook gone from the off-hand) is let go here, before the dead and seated steps.
-            let (grapple_fire, grapple_release) = crate::grapple::resolve_edge(
-                slot.grapple_edge.take().filter(|_| grapple_in_play),
-                slot.player.rope.is_some(),
-                grapple_gate,
-            );
+            let latched = if hold_fire { None } else { slot.grapple_edge.take().filter(|_| grapple_in_play) };
+            let (grapple_fire, grapple_release) =
+                crate::grapple::resolve_edge(latched, slot.player.rope.is_some(), grapple_gate);
             if grapple_release {
                 slot.let_go_grapple();
+            }
+            // Tier 3 S8g-2 (plan §7) — the edges this step made ride seat 0's input: the fire
+            // as made (the server's own ray judges it), the release through the fence
+            // (`network_send_input`).
+            if i == 0 {
+                self.net_local_intent.grapple_fire = grapple_fire && !slot.combat.dead && !slot.seated();
             }
             slot.grapple_flight = slot.grapple_flight.saturating_sub(1);
             if slot.combat.dead {
@@ -8532,14 +8569,11 @@ impl super::GameState {
                 // §5.3). Replace when armour is server-side (Phase C).
                 slot.player.sprint_boots_mult = 1.0;
             }
-            let fired;
-            let intent = if grapple_fire {
-                fired = PlayerIntent { grapple_fire: true, ..intent.clone() };
-                &fired
-            } else {
-                intent
-            };
-            slot.player.tick(intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            // Tier 3 S8g-2 (plan §6.2, s3-4 review M1) — the step this seat's body takes: the
+            // fire it made, and on a joined client's seat 0 an anchor whose column has not
+            // streamed in held (the server judges it), as the replay of the same input does.
+            let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
+            slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
             if grapple_fire && slot.player.rope.is_some() {
                 slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
             }
@@ -9157,6 +9191,12 @@ impl super::GameState {
                 // rope in the tick that kills, however late in it (a landing after the step's
                 // physics), before any frame draws the body.
                 self.players[i].let_go_grapple();
+                // Tier 3 S8g-2 (recheck major) — a joined seat's next fire waits for the body
+                // epoch after this death.
+                if i == 0 && self.remote_client.is_some() {
+                    let heard = self.own_prediction.epoch();
+                    self.own_prediction.await_new_body(heard);
+                }
                 // W2 — no auto-respawn, so P1's death screen must be clickable:
                 // free the pointer. Native's `reconcile_native_cursor` would do
                 // it next frame anyway; on web this is the only release (it
@@ -9279,6 +9319,9 @@ impl super::GameState {
                     && let Some(rc) = self.remote_client.as_mut()
                 {
                     rc.send_respawn();
+                    // Tier 3 S8g-2 (s3-4 review M2) — a G pressed before the server's
+                    // `Respawned` reply waits for the respawned body's epoch.
+                    self.own_prediction.respawn_sent();
                 }
             }
         }
@@ -11460,6 +11503,7 @@ impl super::GameState {
                             client.set_visit(arm, checked);
                             #[cfg(not(target_arch = "wasm32"))]
                             { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
+                            self.fresh_connection_rope_state();
                             self.remote_client = Some(client);
                             // Terrain is regenerated from the seed in JoinAccept
                             // (G3 — the server now sends its REAL seed).
@@ -20220,8 +20264,16 @@ impl super::GameState {
                 crate::entity_model::apply_light_channels(&mut rope, light_at(end));
                 entity_verts.extend(rope);
             }
+            // Tier 3 S8g-2 (plan §8.5, owner call 3) — every other player's rope, straight from
+            // its hand to the anchor (only the cell and face travel), from the last valid list.
+            for (hand, anchor) in self.peer_ropes.lines(&self.remote_players) {
+                if eye.distance_squared(hand) > 96.0 * 96.0 { continue; }
+                let mut verts = crate::fishing_view::grapple_vertices(hand, anchor, hand.distance(anchor), true, 1.0);
+                crate::entity_model::apply_light_channels(&mut verts, light_at(anchor));
+                entity_verts.extend(verts);
+            }
             // Tier 3 S8g — every local seat's grapple rope, from its off-hand to the
-            // anchor, in every local viewport (peers' ropes are S8g-2).
+            // anchor, in every local viewport.
             for slot in self.players.iter().filter(|s| !s.combat.dead) {
                 let Some(rope) = slot.player.rope else { continue };
                 let hand = slot.player.eye_pos() - slot.camera.right() * 0.32 + slot.camera.forward() * 0.43
@@ -24501,6 +24553,9 @@ impl super::GameState {
         // Phase 1: Collect raw packets from transport (borrows hosted_server or remote_client)
         let mut host_packets: Vec<Vec<u8>> = Vec::new();
         let mut client_state: Option<crate::protocol::StateUpdatePacket> = None;
+        // Tier 3 S8g-2 — what that update's own body said, and the peer rope word.
+        let mut client_own_body = crate::rope_wire::OwnBodyIntake::Absent;
+        let mut client_peer_ropes = crate::rope_wire::PeerIntake::Unchanged;
         let mut client_chunks: Vec<(usize, crate::chunk_intake::StreamItem)> = Vec::new();
         let mut client_undecodable = 0u32;
         let mut my_idx: u32 = 0;
@@ -24560,6 +24615,8 @@ impl super::GameState {
             client_chunks = std::mem::take(&mut client.chunk_queue);
             client_undecodable = std::mem::take(&mut client.undecodable_chunks);
             client_state = client.latest_state.take();
+            client_own_body = std::mem::take(&mut client.latest_own_body);
+            client_peer_ropes = std::mem::take(&mut client.pending_peer_ropes);
             pending_mode = client.pending_play_mode.take();
             pending_difficulty = client.pending_difficulty.take();
             pending_pack = client.pending_resource_pack.take();
@@ -24637,7 +24694,13 @@ impl super::GameState {
         for packet in &host_packets {
             if let Some((ptype, payload)) = crate::protocol::deserialize_header(packet)
                 && ptype == crate::protocol::PacketType::StateUpdate
-                    && let Ok(state) = crate::protocol::safe_deserialize::<crate::protocol::StateUpdatePacket>(payload) {
+                    && let Some(mut state) = crate::rope_wire::decode_state(payload, &mut self.host_rope_log)
+                        .map_err(|clear| self.peer_ropes.apply(clear))
+                        .ok() {
+                        // Tier 3 S8g-2 — the one rope intake, as a joiner's (plan §8.2): a host's
+                        // own seats get no own body; the peer list draws its joiners' ropes.
+                        let (_, peers) = crate::rope_wire::intake(&mut state, &mut self.host_rope_log);
+                        self.peer_ropes.apply(peers);
                         // Reserve state (Spec 16) — read before consuming
                         // state.players so the move below doesn't conflict.
                         self.reserve = crate::reserve::ReserveState {
@@ -24721,6 +24784,12 @@ impl super::GameState {
         // acknowledgement lets records go.
         self.undo_refused_uses(&pending_refused_uses);
 
+        // Tier 3 S8g-2 — the peer ropes the joined updates named, newest word last.
+        self.peer_ropes.apply(client_peer_ropes);
+        // The body epoch heard before this poll's word (a life event in this poll waits for a
+        // newer one, `OwnPrediction::await_new_body`), and a let-go owed before any rebase.
+        let epoch_before_poll = self.own_prediction.epoch();
+        self.take_rope_let_go();
         // Client: apply state update
         if let Some(state) = client_state {
             // Reserve state (Spec 16) — same source field as the host path,
@@ -24799,7 +24868,9 @@ impl super::GameState {
             if let Some(slot) = self.players.first_mut() {
                 slot.mirror_mount = if joined { state.own_riding } else { None };
             }
-            if let Some(server_pos) = own_server_pos
+            // Tier 3 S8g-2 (plan §8.2) — an update whose own body is out of range is not
+            // reconciled at all (never the position-only path, which an absent body keeps).
+            if let Some(server_pos) = own_server_pos.filter(|_| client_own_body.reconciles())
                 && let Some(slot) = self.players.first_mut()
             {
                 if slot.mirror_mount.is_some() {
@@ -24807,11 +24878,17 @@ impl super::GameState {
                     // it; we follow the mirror (`follow_mirror_seat`), and the
                     // first update after getting off rebases us on the body
                     // the server set down.
+                    if let Some(body) = client_own_body.body() {
+                        self.own_prediction.hear_epoch(body);
+                    }
                     self.own_prediction.seated(acked);
                 } else {
-                    let outcome = self.own_prediction.reconcile(
+                    // Tier 3 S8g-2 (plan §3.2, §6) — with the whole echoed body: epoch fence,
+                    // whole-body agreement, synthetic base, gap rule, release fence.
+                    let outcome = self.own_prediction.reconcile_with(
                         acked,
                         server_pos,
+                        client_own_body.body(),
                         &mut slot.player,
                         &self.world,
                         &self.registry,
@@ -24888,6 +24965,8 @@ impl super::GameState {
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
                     crate::remote_client::OwnLifeEvent::Died(cause) => {
+                        // Tier 3 S8g-2 (recheck major) — a press after this waits for the new body.
+                        self.own_prediction.await_new_body(epoch_before_poll);
                         self.players[0].last_grave = None;
                         if !self.is_creative {
                             // Review D2b LOW-7 — names the cause even when our
@@ -24920,6 +24999,9 @@ impl super::GameState {
                     }
                     crate::remote_client::OwnLifeEvent::Respawned { at, respawns } => {
                         if let Some(client) = self.remote_client.as_mut() && !client.apply_actor_respawn(respawns) { continue; }
+                        // Tier 3 S8g-2 (recheck major) — a G press made at once, before the
+                        // respawned body's epoch is heard, waits for it instead of being dropped.
+                        self.own_prediction.await_new_body(epoch_before_poll);
                         if let Some(client) = self.remote_client.as_mut() { let life = client.applied_actor_respawns(); if let Some(inbox) = &mut client.personal_inbox { inbox.life = life; } }
                         self.players[0].last_grave = None;
                         self.players[0].death_kept_at_hearth = None;
@@ -26089,6 +26171,12 @@ impl super::GameState {
                 }
                 crate::joiner_actions::Asked::Sleep { bed } => {
                     self.players[0].spawn_pos = crate::item_actions::bed_spawn(bed);
+                    // Tier 3 S8g-2 — the night let go of the rope on the server (a new body
+                    // epoch): here too, and a fire pressed straight after waits for that epoch
+                    // (at most `prediction::FIRE_HOLD_STEPS` if it was heard already).
+                    self.players[0].let_go_grapple();
+                    let heard = self.own_prediction.epoch();
+                    self.own_prediction.await_new_body(heard);
                     self.toast = Some((
                         crate::item_actions::RESTED_TOAST.to_string(),
                         Instant::now() + Duration::from_secs(3),
@@ -26664,6 +26752,10 @@ impl super::GameState {
             return;
         }
 
+        // Tier 3 S8g-2 (plan §3.1) — a let-go of seat 0's rope since the last look is owed to a
+        // joined seat's server: the fence, and this input's `grapple_release`.
+        self.take_rope_let_go();
+        let grapple_release = self.net_local_intent.grapple_release || (has_client && self.own_prediction.release_unsent());
         // Build packet from local player state (borrows self.players; the
         // edits are taken from self.pending_block_changes below)
         let slot = &self.players[0];
@@ -26768,6 +26860,13 @@ impl super::GameState {
             // v103 (pt1124) — the spyglass look the tick latched on this input's
             // intent: the server slows the body by it and relays the raised pose.
             spyglass_raised: self.net_local_intent.sighting,
+            // v111 (Tier 3 S8g-2) — the rope edges this input's step made (plan §7), and a let-go
+            // the release fence still owes. A host's own seat's are its own: the server does not
+            // step it (its rope is relayed by `sync_local_ropes`).
+            grapple_fire: self.net_local_intent.grapple_fire,
+            grapple_release,
+            // v111 (fix round B1) — the body this input was authored for: the last epoch heard.
+            body_epoch: self.own_prediction.epoch(),
         };
 
         // Serialize once, send to whichever transport is active
@@ -26817,6 +26916,12 @@ impl super::GameState {
             client.note_order_cut(self.players[0].crafting_ui.ops.first_stamp());
             let slot = &mut self.players[0];
             let seq = self.own_prediction.send(client, &joined_input, &slot.player);
+            // Tier 3 S8g-2 (plan §7) — a fire whose input did not go out is undone here: the
+            // server never sees it. A release that did not go out stays owed.
+            if self.own_prediction.sent_edges(seq, joined_input.grapple_fire, joined_input.grapple_release) {
+                slot.player.cut_rope();
+                slot.grapple_flight = 0;
+            }
             // The reported change is in flight under the stamped sequence; an
             // unsent input (not joined yet) keeps it for the next one.
             if let Some(seq) = seq {
