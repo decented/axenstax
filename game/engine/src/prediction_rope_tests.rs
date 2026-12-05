@@ -685,7 +685,8 @@ fn support_only_disagreement_with_identical_collision_moves_nothing_server_lands
 
 /// Review minor (steps 3-4) — the production wiring of the reset: every place `game_loop`
 /// installs a new `RemoteClient` calls `fresh_connection_rope_state` just before it, and that
-/// method is the call to [`fresh_connection`] the test above drives.
+/// method is the call to [`fresh_connection`] the test above drives; the world-change reset
+/// calls it as well.
 #[test]
 fn every_connection_replacement_goes_through_the_fresh_connection_helper() {
     let src = include_str!("game_loop.rs");
@@ -702,4 +703,12 @@ fn every_connection_replacement_goes_through_the_fresh_connection_helper() {
     let body = src.split("pub(crate) fn fresh_connection_rope_state(&mut self) {").nth(1).expect("the method");
     let body = &body[..body.find("\n    }").expect("its end")];
     assert!(body.contains("crate::prediction::fresh_connection(&mut self.own_prediction, &mut self.peer_ropes"), "{body}");
+    // Mutation F11c — leaving a world (to the menu, a solo world or another join) resets the
+    // rope state too: no peer rope, epoch or let-go from the world just left is carried over.
+    let reset = src.split("pub(crate) fn reset_for_world_change(&mut self) {").nth(1).expect("the world-change reset");
+    let reset = &reset[..reset.find("\n    }\n").expect("its end")];
+    assert!(
+        reset.lines().any(|l| l.trim() == "self.fresh_connection_rope_state();"),
+        "reset_for_world_change must call fresh_connection_rope_state"
+    );
 }
