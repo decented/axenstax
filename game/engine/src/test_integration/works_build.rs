@@ -463,6 +463,9 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     start_as(&mut w, &actor(0, Some(B)), &mut bag(545, 2), Some(O)).unwrap();
     assert_eq!(row(&w).stage_starter, Some(person(B)));
     assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
+    // Another person later at the seat that paid is not the payer either.
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(C))), Some(false));
+    assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(C)), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
     assert!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(B)), &mut Inventory::new()).is_ok(), "B may");
 }
 
@@ -1125,6 +1128,8 @@ fn a_waiting_spill_fits_in_the_room_of_the_row_it_replaces() {
     assert!(state::check_spill(&out_of_order).is_err());
     let empty_kind = SavedSpill { anchor: (0, 70, 0), lock: vec![(5, 0)] };
     assert!(state::check_spill(&empty_kind).is_err());
+    let too_many = SavedSpill { anchor: (0, 70, 0), lock: (0..=MAX_SPILL_KINDS as u16).map(|b| (b, 1)).collect() };
+    assert!(state::check_spill(&too_many).is_err(), "past the kinds cap");
     // The queue adds stacks of a kind up, in id order, and is counted in the field like a row.
     let mut t = crate::works::table::Works::default();
     let before = (t.encoded_bytes(), t.committed_bytes());
@@ -1230,4 +1235,20 @@ fn the_joined_arm_credits_a_verified_joiner_and_never_a_keyless_one() {
         }
         assert_eq!(r.home_as, None, "a joiner never binds the home credit");
     }
+}
+
+/// Major 3 — the saved form: a cell in two entries is a row the reader discards, and an entry's room is its full
+/// 32 cells from the first, so a later cell never asks.
+#[test]
+fn a_laid_cell_is_in_one_entry_and_an_entry_reserves_its_full_room() {
+    use crate::works::state;
+    let mut w = testing::chosen(PLACE, STONE);
+    w.laid = vec![(person(A), vec![(1, BASE, 1)]), (person(B), vec![(2, BASE, 2)])];
+    assert_eq!(state::check_row(&w), Ok(()));
+    let one = state::bound(&w);
+    w.laid[0].1.extend((0..31).map(|i| (10 + i, BASE, 1)));
+    assert_eq!(state::bound(&w), one, "31 more cells: the same reservation");
+    assert_eq!(state::check_row(&w), Ok(()));
+    w.laid[1].1.push((1, BASE, 1));
+    assert!(state::check_row(&w).is_err(), "one cell, two entries");
 }
