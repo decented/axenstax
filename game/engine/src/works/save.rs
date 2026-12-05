@@ -114,6 +114,7 @@ pub fn reconcile(world: &mut World) {
     super::build::reconcile(world, &gone);
     world.works.refresh_revs();
     super::build::reindex(world);
+    super::build::prune_laid(world);
 }
 
 /// The fork, export and import wash (owner calls 4, 5): the Lighthouse stays, no person does. A field that
@@ -136,6 +137,7 @@ pub fn wash(blob: &mut Option<SavedWorksBlob>, boundary: Boundary) {
         }
         w.home_as = None;
         w.stage_starter = None;
+        w.stage_starter_proven = false;
         w.laid.clear();
         w.planted.clear();
         w.grown.clear();
@@ -159,6 +161,7 @@ pub fn neutralise(blob: &mut Option<SavedWorksBlob>) {
     for w in &mut saved.works {
         w.home_as = None;
         w.stage_starter = None;
+        w.stage_starter_proven = false;
         w.laid.clear();
         w.planted.clear();
         w.grown.clear();
@@ -181,7 +184,7 @@ pub fn check_neutral(blob: &Option<SavedWorksBlob>) -> Result<(), &'static str> 
         if w.home_as.is_some() || w.keys().into_iter().any(|k| *k == WorkKey::Home) {
             return Err("a Work names the home credit");
         }
-        if w.stage_starter.is_some() || !w.laid.is_empty() || !w.planted.is_empty() || !w.grown.is_empty() {
+        if w.stage_starter.is_some() || w.stage_starter_proven || !w.laid.is_empty() || !w.planted.is_empty() || !w.grown.is_empty() {
             return Err("a Work carries a working figure");
         }
     }

@@ -561,7 +561,9 @@ fn no_write_sequence_takes_field_69_past_its_cap() {
                     let at = (0..t.len()).find(|&i| t.get(i).is_some_and(|w| w.under_way())).unwrap();
                     t.remove(at);
                     let kinds = r.below(state::MAX_SPILL_KINDS as u64) as u16 + 1;
-                    let lock: Vec<crate::item::ItemStack> = (0..kinds).map(|b| crate::item::ItemStack::new_block(b, 255)).collect();
+                    // As much of each kind as a stage lock can hold in all (fix round 2: `MAX_SPILL_COUNT`).
+                    let each = (state::MAX_SPILL_COUNT / u32::from(kinds)).min(255) as u8;
+                    let lock: Vec<crate::item::ItemStack> = (0..kinds).map(|b| crate::item::ItemStack::new_block(b, each)).collect();
                     assert!(t.queue_spill((at as i32, Y, 0), &lock), "seed {seed}: a spill fits the room its row left");
                 }
                 1 => {
@@ -904,6 +906,8 @@ fn no_saved_field_carries_a_number_about_a_person() {
         id: _, place: _, incarnation: _, stone: _, stage: _, step: _, step_started_tick: _, started_day: _,
         finished_day: _, size: _, stage_anchor: _, last_hand_day: _, hands_ready: _, hands_used_keystones: _,
         hands_used_raise: _, raisings: _,
+        // A flag about how the stage build's starter signed in (S9-4 fix round 2): yes or no, no number.
+        stage_starter_proven: _,
         // Keys only, or keys with a part, a day, a socket index, a cell or a ring index.
         home_as: _, stage_starter: _, sockets: _, deeds: _, thanks: _, ribbons: _, planted: _, grown: _,
         // Keys with the cells they laid (S9-4 fix round: no count any more), at most `LAID_CAP` each, a working

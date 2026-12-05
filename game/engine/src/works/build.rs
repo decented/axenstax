@@ -53,6 +53,8 @@ pub const SCAN_BUDGET: usize = 512;
 pub const DEED_LAID: u8 = 1;
 /// The cells a person must lay by hand in one stage for "Laid the <stage>".
 pub const LAID_NEEDED: u8 = LAID_CAP;
+/// The generic refusal line of a start.
+const COULD_NOT_BUILD: &str = "Couldn't build that here.";
 /// Stop asked by anyone but the starter.
 pub const ONLY_THE_STARTER: &str = "Only the one who started this build can stop it.";
 
@@ -258,6 +260,45 @@ fn forget_laid(world: &mut World, work: WorkRef, cell: Cell) {
     });
 }
 
+/// An awake restore's check of the Laid credit against the plan (fix round 2, recheck major; from
+/// `works::save::reconcile`, after [`reindex`]): a credited Build cell of its Work's current stage whose loaded block
+/// no longer settles as the planned one leaves its entry (an entry left with no cell goes). A
+/// cell in a chunk that is not loaded keeps its credit. So a write a sleeping (`--no-lend`) world carried unseen
+/// keeps no credit; the same block type laid again there does (a limit of the `--no-lend` bridge).
+pub fn prune_laid(world: &mut World) {
+    let mut gone: Vec<(usize, Vec<Cell>)> = Vec::new();
+    for at in 0..world.works.len() {
+        let Some(w) = world.works.get(at) else { continue };
+        if w.laid.is_empty() {
+            continue;
+        }
+        let work = work_ref(w);
+        let stale: Vec<Cell> = w
+            .laid
+            .iter()
+            .flat_map(|(_, cs)| cs.iter().copied())
+            .filter(|&c| match world.works_cells.planned_at(c) {
+                Some((at_work, planned)) if at_work == work => {
+                    world.get_chunk(c.0.div_euclid(16), c.1.div_euclid(16), c.2.div_euclid(16)).is_some()
+                        && !plan::settles_as(world.get_block(c.0, c.1, c.2), planned)
+                }
+                _ => false,
+            })
+            .collect();
+        if !stale.is_empty() {
+            gone.push((at, stale));
+        }
+    }
+    for (at, stale) in gone {
+        world.works.grow(at, |w| {
+            for (_, cs) in &mut w.laid {
+                cs.retain(|c| !stale.contains(c));
+            }
+            w.laid.retain(|(_, cs)| !cs.is_empty());
+        });
+    }
+}
+
 /// A chunk of column `(cx, cz)` arrived or left (`insert_chunk`, `remove_chunk`, `evict_column`, a restore of the
 /// column): every stage volume in it starts its pass again. One lookup.
 pub fn volume_chunk_changed(world: &mut World, cx: i32, cz: i32) {
@@ -371,6 +412,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
         }
         row.laid.clear();
         row.stage_starter = None;
+        row.stage_starter_proven = false;
         advance(def, row);
         row.step_started_tick = tick;
     });
@@ -507,6 +549,9 @@ pub enum StartRefusal {
     NotAMember,
     /// Seat 0's sign-in changed since the window opened.
     SignedIn,
+    /// The starter could not be recorded beside the anchor (the authorship key table is full): nothing is taken,
+    /// since nobody could Stop the build (fix round 2).
+    Unrecorded,
     /// The Plan build refused (placement, materials, the price changed).
     Start(BuildStartError),
 }
@@ -521,10 +566,11 @@ impl StartRefusal {
             StartRefusal::UnderWay => "This stage is already being built.",
             StartRefusal::NotAMember => "Only people of this place can start a stage.",
             StartRefusal::SignedIn => SIGNED_IN_AGAIN,
+            StartRefusal::Unrecorded => COULD_NOT_BUILD,
             StartRefusal::Start(BuildStartError::Placement(check)) => plan::placement_check_message(*check),
             StartRefusal::Start(BuildStartError::MissingMaterials(..)) => "You don't have the blocks for it yet.",
             StartRefusal::Start(BuildStartError::PriceChanged(_)) => "The price has changed. Look again.",
-            StartRefusal::Start(e) => e.keep_words().unwrap_or("Couldn't build that here."),
+            StartRefusal::Start(e) => e.keep_words().unwrap_or(COULD_NOT_BUILD),
         }
     }
 }
@@ -588,14 +634,20 @@ pub fn start_stage_build(
     if !member {
         return Err(StartRefusal::NotAMember);
     }
+    // The payer must be recordable before anything is taken, or no one could Stop the build (fix round 2).
+    if !world.authors.can_record(&actor.standing) {
+        return Err(StartRefusal::Unrecorded);
+    }
     plan::start_quoted_build_for(world, registry, s.mode, data, 0, anchor, inventory, s.positions, s.quoted, PlacementRule::Work)
         .map_err(StartRefusal::Start)?;
     world.authors.set_starter(anchor, Some(&actor.standing));
     crate::places::crews::grant_after_start(world, anchor, Some(&actor.standing));
     let starter = keys::acting(&mut world.works, at, &actor.key, true, s.owner.as_deref());
+    let proven = matches!(actor.key, WorkKey::Npub(_)) && starter.as_ref() == Some(&actor.key);
     world.works.grow(at, |row| {
         row.stage_anchor = Some(anchor);
         row.stage_starter = starter;
+        row.stage_starter_proven = proven;
     });
     Ok(anchor)
 }
@@ -661,11 +713,21 @@ pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
 /// raw key `raw` the one who paid for the stage build of row `w` (fix round, review major 2)? Both must hold: the
 /// anchor's recorded starter (`Authorship::starter`, saved beside the anchor) is `payer`, so the refund goes only
 /// into the bag that paid, never another seat's that is also the home credit; and `raw`'s participant is the
-/// recorded `stage_starter`, so another person later at the same seat is not the payer. A starter neither record
-/// holds (a carried home credit, a handover's or a wash's copy) can stop nothing.
+/// recorded `stage_starter`, so another person later at the same seat is not the payer. When a proven persona
+/// started it (`stage_starter_proven`, fix round 2), `raw` must be that persona itself, proven at the seat now: the
+/// home credit bound to it is not (a signed-out occupant of seat 0). A starter neither record holds (a carried home
+/// credit, a handover's or a wash's copy) can stop nothing.
 fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, raw: &WorkKey) -> bool {
     let Some(anchor) = w.stage_anchor else { return false };
-    world.authors.starter(anchor) == Some(payer) && w.stage_starter.is_some() && keys::participant(w, raw) == w.stage_starter
+    let Some(starter) = &w.stage_starter else { return false };
+    if world.authors.starter(anchor) != Some(payer) {
+        return false;
+    }
+    if w.stage_starter_proven {
+        raw == starter
+    } else {
+        keys::participant(w, raw).as_ref() == Some(starter)
+    }
 }
 
 /// May the body with standing key `payer` and raw key `raw` stop the stage build of the Work at `stone` (it paid for

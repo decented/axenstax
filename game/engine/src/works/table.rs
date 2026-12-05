@@ -289,6 +289,10 @@ impl Works {
             log::error!("works: a stage lock at {anchor:?} could not be queued ({why})");
             return false;
         }
+        if self.spills.len() >= state::MAX_SPILLS {
+            log::error!("works: a stage lock at {anchor:?} found {} spills waiting and was not queued", self.spills.len());
+            return false;
+        }
         if self.committed.saturating_add(bytes) > MAX_WORKS_BYTES {
             log::error!("works: a stage lock at {anchor:?} did not fit the field and was not queued");
             return false;

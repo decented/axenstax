@@ -1050,12 +1050,24 @@ fn a_save_between_a_cancel_and_the_sweep_keeps_the_whole_remainder() {
     machine_step(&mut w, &mut ecs, 1);
     machine_step(&mut w, &mut ecs, 2);
     assert_eq!((ground(&ecs, block::COBBLESTONE), ground(&ecs, block::GLASS)), (cob, gl), "the running world, once");
+    // Once spilled, the lock is ordinary dropped items in the live world: item entities at the anchor, the same
+    // as any dropped item (fix round 2, recheck blocker).
+    let at_anchor = ecs
+        .query::<(&crate::entity::ItemEntity, &crate::entity::Position)>()
+        .iter()
+        .all(|(_, (_, p))| (p.0 - glam::Vec3::new(ANCHOR.0 as f32, ANCHOR.1 as f32, ANCHOR.2 as f32)).length() < 4.0);
+    assert!(at_anchor, "every spilled stack lies at the anchor");
+    assert!(w.works.spills().is_empty(), "and the field holds no waiting lock any more");
+    // A save after the sweep: the game saves no item on the ground (`save_world` takes no item world; Spec 02,
+    // "an item on the ground is not saved"), so an uncollected spill is lost with the session like any dropped
+    // item, and the reopened world spills nothing again.
     save::save_world("cancel-save-after", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
     let mut after = World::new();
     save::load_world("cancel-save-after", &mut after).unwrap();
     let mut after_ecs = hecs::World::new();
     machine_step(&mut after, &mut after_ecs, 0);
     assert_eq!(ground(&after_ecs, block::COBBLESTONE) + ground(&after_ecs, block::GLASS), 0, "nothing twice");
+    assert_eq!((ground(&ecs, block::COBBLESTONE), ground(&ecs, block::GLASS)), (cob, gl), "the live world still holds them");
 }
 
 /// Blocker, the restore half — a restore that drops a Work, saved again before any sweep, still carries the lock.
@@ -1264,14 +1276,17 @@ fn a_signed_out_occupant_cannot_stop_a_proven_starters_build() {
     start_as(&mut w, &actor(0, Some(A)), &mut bag(545, 2), None).unwrap();
     assert_eq!(row(&w).home_as, Some(person(A)), "the unowned world's home credit bound to A at the start");
     assert_eq!(row(&w).stage_starter, Some(person(A)));
+    assert!(row(&w).stage_starter_proven);
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "seat 0 signed out is not A");
     assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, None), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(A))), Some(true), "A proven at seat 0");
     // Through a save: the same.
+    let _g = WorldsRootGuard::new("works-build-proven-stop");
     let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
-    let s = save::try_build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    save::save_world("proven-stop", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
     let mut back = World::new();
-    save::apply_world_save_state(&mut back, &s);
+    save::load_world("proven-stop", &mut back).unwrap();
+    assert!(row(&back).stage_starter_proven, "the flag is saved");
     assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "after a reopen too");
     assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, Some(A))), Some(true));
     // The home credit (seat 1, signed out) starts on a Work whose home credit is bound to A: the exact-seat rule.
@@ -1279,6 +1294,7 @@ fn a_signed_out_occupant_cannot_stop_a_proven_starters_build() {
     assert!(keys::bind_home(&mut w.works, at, &npub(A)));
     start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
     assert_eq!(row(&w).stage_starter, Some(person(A)), "Home counts as A");
+    assert!(!row(&w).stage_starter_proven, "but no persona started it");
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(true), "the seat that paid, signed out");
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat");
     let mut seat1 = Inventory::new();
@@ -1342,6 +1358,8 @@ fn an_awake_restore_drops_laid_credit_for_a_cell_changed_while_asleep() {
 fn a_spill_past_what_a_stage_lock_can_hold_is_refused() {
     use crate::works::state::{self, SavedSpill, SavedWorks};
     const MOST: u32 = 32 * 32 * 32;
+    assert_eq!(state::MAX_SPILL_COUNT, MOST);
+    assert_eq!(state::MAX_SPILLS, state::MAX_WORKS);
     // Every bundled stage Plan's lock is inside the bound, kind by kind and in all.
     for (name, _) in def::STAGE_PLAN_SOURCES {
         let plan = def::stage_plan(name).unwrap();

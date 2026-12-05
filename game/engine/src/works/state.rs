@@ -94,6 +94,9 @@ pub struct SavedWork {
     pub home_as: Option<WorkKey>,
     pub stage_anchor: Option<Cell>,
     pub stage_starter: Option<WorkKey>,
+    /// The stage build's starter was a proven persona (S9-4 fix round 2): Stop then asks for that persona proven
+    /// at the seat now, never the home credit bound to it. Only beside an `Npub` starter.
+    pub stage_starter_proven: bool,
     pub last_hand_day: u32,
     pub hands_ready: u8,
     pub hands_used_keystones: u8,
@@ -134,6 +137,7 @@ impl SavedWork {
             home_as: None,
             stage_anchor: None,
             stage_starter: None,
+            stage_starter_proven: false,
             last_hand_day: 0,
             hands_ready: 0,
             hands_used_keystones: 0,
@@ -239,6 +243,16 @@ pub struct SavedSpill {
 
 /// Block kinds in one waiting spill, at most (a stage Plan's kinds; every block id this build knows fits).
 pub const MAX_SPILL_KINDS: usize = 512;
+
+/// Blocks in one waiting spill, of one kind and in all, at most (S9-4 fix round 2, recheck major): a stage lock
+/// holds at most one block per paid cell, and a stage Plan has at most `MAX_FOOTPRINT^2 * MAX_HEIGHT` cells (pinned
+/// against the bundled stage Plans by `a_spill_past_what_a_stage_lock_can_hold_is_refused`), so a malformed field
+/// cannot make the first sweep spawn millions of stacks.
+pub const MAX_SPILL_COUNT: u32 = (crate::plan::MAX_FOOTPRINT * crate::plan::MAX_FOOTPRINT * crate::plan::MAX_HEIGHT) as u32;
+
+/// Waiting spills in a field, at most: a spill takes the place of a removed Work's row, and a table holds at most
+/// [`MAX_WORKS`] rows between two machine sweeps (`Works::queue_spill` refuses one past it, logged).
+pub const MAX_SPILLS: usize = MAX_WORKS;
 
 /// The encoded size of the largest waiting spill ([`MAX_SPILL_KINDS`] kinds). Never more than [`ROW_RESERVE`], so
 /// the spill of a Work's lock always fits in the room its removed row gave back
@@ -348,7 +362,7 @@ const WORST_NPUB: &str = "npub1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq
 /// refusable rows empty (their length prefixes counted). The reservation a pick takes, and the most a row's
 /// non-refusable writes can grow it by (the refusable rows' growth by a later `bind_home` is in their worst
 /// form, [`bound`]). Pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`.
-pub const ROW_RESERVE: u64 = 20_653;
+pub const ROW_RESERVE: u64 = 20_654;
 
 /// The row [`ROW_RESERVE`] is the size of (the test that pins the constant builds it).
 #[cfg(test)]
@@ -424,7 +438,8 @@ pub fn spill_encoded(s: &SavedSpill) -> u64 {
 }
 
 /// Why one waiting spill is not one this build keeps, or `Ok`: its anchor inside the world's height, at most
-/// [`MAX_SPILL_KINDS`] kinds, each kind once, in block-id order, every count above 0.
+/// [`MAX_SPILL_KINDS`] kinds, each kind once, in block-id order, every count above 0, and no more than
+/// [`MAX_SPILL_COUNT`] blocks of a kind or in all.
 pub fn check_spill(s: &SavedSpill) -> Result<(), &'static str> {
     if !in_height(s.anchor.1) {
         return Err("a spill outside the world");
@@ -434,6 +449,9 @@ pub fn check_spill(s: &SavedSpill) -> Result<(), &'static str> {
     }
     if s.lock.iter().any(|&(_, n)| n == 0) || s.lock.windows(2).any(|p| p[0].0 >= p[1].0) {
         return Err("a spill out of order or with nothing in a kind");
+    }
+    if s.lock.iter().map(|&(_, n)| u64::from(n)).sum::<u64>() > u64::from(MAX_SPILL_COUNT) {
+        return Err("a spill past what a stage lock can hold");
     }
     Ok(())
 }
@@ -518,6 +536,9 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
         return Err("a home credit bound to no persona");
     }
+    if w.stage_starter_proven && !matches!(w.stage_starter, Some(WorkKey::Npub(_))) {
+        return Err("a proven starter that is no persona");
+    }
     let Some(def) = super::def::work(w.id) else { return Err("an unknown Work") };
     let Some(stage) = def.stages.get(usize::from(w.stage)) else { return Err("an unknown stage") };
     if usize::from(w.step) > stage.steps.len() {
@@ -561,6 +582,9 @@ pub fn validate(saved: &SavedWorks) -> Result<(), String> {
             return Err(format!("row {i}: a Work twice in one Place"));
         }
         committed = committed.saturating_add(bound(w));
+    }
+    if saved.spills.len() > MAX_SPILLS {
+        return Err(format!("more than {MAX_SPILLS} waiting spills"));
     }
     for (i, sp) in saved.spills.iter().enumerate() {
         check_spill(sp).map_err(|why| format!("spill {i}: {why}"))?;
