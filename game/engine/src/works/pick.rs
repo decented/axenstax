@@ -118,18 +118,24 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
     if let Some(who) = keys::participant(&row, &actor.key) {
         row.deeds.push((DEED_CHOSE, 0, who));
     }
-    world.works.pick(row).map_err(|e| match e {
+    let at = world.works.pick(row).map_err(|e| match e {
         Refused::NoRoom => PickRefusal::NoRoom,
         // A Work twice in one Place passed the site rule only if the table and the rule disagree: refuse, never save.
         Refused::Invalid(_) => PickRefusal::Site(SiteRefusal::AlreadyRaised),
-    })
+    })?;
+    Ok(at)
 }
 
 /// The request the window's pick makes (`GameState::choose_work`): the world's owner persona read from its saved
 /// metadata (`save::load_world_meta`, as an npub), the authority's tick and its world day.
 pub fn request_for(world_name: &str, id: u8, stone: Cell, tick: u64) -> Request {
-    let owner = crate::save::load_world_meta(world_name).owner_pubkey;
-    Request { id, stone, owner: keys::owner_npub(owner.as_deref()), tick, day: crate::shelf::day_of_tick(tick) }
+    Request { id, stone, owner: saved_owner(world_name), tick, day: crate::shelf::day_of_tick(tick) }
+}
+
+/// The world's saved owner persona as an npub (`save::load_world_meta`), if it has one: what `keys::acting` and
+/// `keys::home_for` compare a proven persona with. Never bound on its own.
+pub fn saved_owner(world_name: &str) -> Option<String> {
+    keys::owner_npub(crate::save::load_world_meta(world_name).owner_pubkey.as_deref())
 }
 
 /// The window's pick for local seat `seat` (plan §3, F1, F2): inside `persona_bound::commit_at` under the holder's
@@ -199,10 +205,15 @@ pub fn break_refusal(world: &World, cell: Cell) -> Option<&'static str> {
     (!cancellable(world.works.get(at)?)).then_some(TOO_FAR_ALONG)
 }
 
-/// The stone at `cell` left its cell (`World::set_block`, any path): its Work goes with it.
+/// The stone at `cell` left its cell (`World::set_block`, any path): its Work goes with it. A stage build under way
+/// (S9-4) is cancelled and its whole lock spilled at its anchor (`works::build::cancel_and_spill`), into nobody's bag.
 pub fn stone_cleared(world: &mut World, cell: Cell) {
     if let Some(at) = world.works.at_stone(cell) {
         let gone = world.works.remove(at);
-        log::info!("works: the Foundation Stone at {cell:?} went, and its Work with it ({:?})", gone.map(|w| w.id));
+        log::info!("works: the Foundation Stone at {cell:?} went, and its Work with it ({:?})", gone.as_ref().map(|w| w.id));
+        if let Some(anchor) = gone.and_then(|w| w.stage_anchor) {
+            let _ = anchor;
+        }
+        super::build::reindex(world);
     }
 }

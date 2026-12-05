@@ -587,6 +587,18 @@ pub fn note_feasted(place: &mut Place, key: &AuthorKey, name: &str, lived_day: u
     }
 }
 
+/// Tier 3 S9-4 — a Great Work recorded a deed for the guest `key` (Spec W §3.6, T §7.2 "Lent a hand"): the
+/// Lent-a-hand kind is recorded on the guest's row at once, as [`note_feasted`] records Feasted (made if absent;
+/// `last_deed_lived_day` set when the kind is new). A kind counts once per guest; a member or the founder has no
+/// guest row and is untouched. Admission waits for the day mark.
+pub fn note_lent_a_hand(place: &mut Place, key: &AuthorKey, name: &str, lived_day: u32) {
+    let Some(row) = guest_row(place, key, name, lived_day) else { return };
+    if row.earned & DEED_LENT_A_HAND == 0 {
+        row.earned |= DEED_LENT_A_HAND;
+        row.last_deed_lived_day = lived_day;
+    }
+}
+
 /// Step one of the day mark (T §7.2): close every row's older Gave day, so a day's gift is
 /// judged for its own day and never merged with another's, whatever the place did in between.
 fn close_older_gave_days(place: &mut Place, day: u32, lived_day: u32) {

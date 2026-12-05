@@ -17,6 +17,7 @@
 //!
 //! Not to be confused with `places::works`, the Works MACHINES (Sawmill, Stone Mill, Bloomery, Gas Works).
 
+pub mod build;
 pub mod def;
 pub mod holder;
 pub mod keys;

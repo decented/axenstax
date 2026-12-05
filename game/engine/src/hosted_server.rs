@@ -6844,6 +6844,13 @@ impl HostedServer {
                         let name = self.server.players[i].display_name.clone();
                         crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, free);
                     }
+                    // Tier 3 S9-4 — a joiner's hand-laid Build cell of a Great Work's stage counts for its verified
+                    // persona (`laid`); a joiner never binds the home credit, and a keyless one counts for nobody.
+                    if !self.server.world.works_cells.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::build::note_laid(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None);
+                    }
                 }
             }
             // Tier 3 S1 — a Hearth a joiner placed founds, restores or becomes a village's

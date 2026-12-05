@@ -18756,6 +18756,14 @@ impl super::GameState {
                                         free_place && !self.joined(),
                                     );
                                     self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
+                                    // Tier 3 S9-4 — a hand-laid Build cell of a Great Work's stage counts for the
+                                    // seat's participant (`laid`), with the persona a commit hands.
+                                    if !self.joined() && !self.world.works_cells.is_empty() {
+                                        let name = self.world_name.clone();
+                                        crate::works::build::note_laid_local(&mut self.world, pidx, (place_x, place_y, place_z), crate::block::AIR, || {
+                                            crate::works::pick::saved_owner(&name)
+                                        });
+                                    }
                                     if free_place && !self.joined() {
                                         self.place_edges.placed_free(pidx, block_to_place, Instant::now());
                                     }

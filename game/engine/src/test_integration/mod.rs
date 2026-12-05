@@ -192,6 +192,7 @@ mod authority_checkpoint_pieces; // Keep slice 3: world.dat in fixed pieces, and
 mod authority_checkpoint_builder; // Keep slice 3, ruling 1: the record set built from memory, equal to the disk.
 mod authority_checkpoint_lava; // Keep slice 3, ruling 1: lava records that don't shift as the queue drains.
 mod authority_checkpoint_carrier; // Carrier narrow fix (note 21): a joined seat mid-exchange is refused, never captured stale.
+mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
 mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
 mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
 mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.

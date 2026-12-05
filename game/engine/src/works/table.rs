@@ -50,11 +50,14 @@ pub struct Works {
     committed: u64,
     next_rev: u32,
     pub(crate) carried: Option<Option<state::SavedWorksBlob>>,
+    /// The stage anchors of a sleeping world's carried field (S9-4, `--no-lend`): read once at the restore, so a
+    /// Work anchor is still known as one (`works::build::is_work_anchor`) and neither world copy stamps it.
+    carried_anchors: Vec<crate::places::state::Cell>,
 }
 
 impl Default for Works {
     fn default() -> Self {
-        Self { rows: Vec::new(), encoded: TABLE_OVERHEAD, committed: TABLE_OVERHEAD, next_rev: 1, carried: None }
+        Self { rows: Vec::new(), encoded: TABLE_OVERHEAD, committed: TABLE_OVERHEAD, next_rev: 1, carried: None, carried_anchors: Vec::new() }
     }
 }
 
@@ -63,6 +66,22 @@ impl Works {
     pub fn clear(&mut self) {
         let next_rev = self.next_rev;
         *self = Self { next_rev, ..Self::default() };
+    }
+
+    /// The stage anchors of the carried field (a sleeping world's), empty otherwise.
+    pub fn carried_anchors(&self) -> &[crate::places::state::Cell] {
+        &self.carried_anchors
+    }
+
+    /// Record a sleeping world's carried field and its stage anchors (S9-4): the field is decoded only to read
+    /// them, and carried back byte for byte whatever it holds.
+    pub(crate) fn carry(&mut self, blob: Option<state::SavedWorksBlob>) {
+        self.carried_anchors = blob
+            .as_ref()
+            .and_then(|b| super::save::decode(b).ok())
+            .map(|_| Vec::new())
+            .unwrap_or_default();
+        self.carried = Some(blob);
     }
 
     /// The idle check every beat and hook makes first.

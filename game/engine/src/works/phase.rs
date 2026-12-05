@@ -35,7 +35,7 @@ pub fn runs_here(world: &World) -> bool {
 
 /// One run of the works phase on `world`, the authority's. Call it on [`is_step_tick`] ticks only, where
 /// [`runs_here`] says so.
-pub fn run(world: &mut World, _tick_counter: u64) {
+pub fn run(world: &mut World, tick_counter: u64) {
     if world.works.is_empty() {
         return;
     }
@@ -48,6 +48,8 @@ pub fn run(world: &mut World, _tick_counter: u64) {
     for c in gone {
         super::pick::stone_cleared(world, c);
     }
+    // S9-4 — the Build step scan (its budget is world-wide).
+    super::build::scan_beat(world, tick_counter);
 }
 
 /// Is the stone at `c` gone, on evidence (fix round, review minor)? Its own section must be resident, live or evicted

@@ -3,8 +3,9 @@
 //!
 //! Before a Work is chosen it lists the Works, each with "Choose" (enabled when the site passes) or the line that
 //! says why the site does not, the two-sizes statement, and the stages. After, it shows the chosen Work: when it was
-//! chosen, its stages with the one under way marked, and "Build the <stage>" (disabled until S9-4 builds stages). In
-//! a `--no-lend` process it says only that Great Works can't be raised there.
+//! chosen, its stages with the one under way marked, and, in a Build step, "Build the <stage>" with what it would
+//! lock (S9-4); while that build is under way, "Stop the build" for its starter only. In a `--no-lend` process it says
+//! only that Great Works can't be raised there.
 //!
 //! The window draws what it is handed ([`StoneView`]); the game decides (`works_game`). No text is typed here and
 //! no person is named.
@@ -35,9 +36,23 @@ pub enum StoneView {
     Asleep,
     /// No Work chosen at this stone yet.
     Choose { choices: Vec<Choice>, note: Option<&'static str> },
-    /// The Work chosen here.
-    Chosen { id: u8, name: String, chosen_day: u32, stage: u8, raised: bool, note: Option<&'static str> },
+    /// The Work chosen here; `build` in a Build step (S9-4).
+    Chosen { id: u8, name: String, chosen_day: u32, stage: u8, raised: bool, build: Option<BuildOffer>, note: Option<&'static str> },
 }
+
+/// A Build step's row in the window (S9-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuildOffer {
+    /// No stage build yet: "Build the <stage>" and the line of what it locks (`plan_ui::ghost_price_line`).
+    Start { label: String, quote: Vec<(crate::block::BlockId, u32)>, price: String },
+    /// The stage build is under way; `may_stop` for its starter only.
+    UnderWay { may_stop: bool },
+}
+
+/// "Stop the build", the starter's button.
+pub const STOP_LABEL: &str = "Stop the build";
+/// The line beside a stage build under way.
+pub const UNDER_WAY_LINE: &str = "The place's builders are raising this stage.";
 
 /// What the window asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +61,10 @@ pub enum StoneOutcome {
     Closed,
     /// Choose the Work with this id.
     Pick(u8),
+    /// Start the stage build, at the quote shown (S9-4).
+    Build,
+    /// Stop the stage build (the starter's, S9-4).
+    Stop,
 }
 
 /// A step, in the stage list.
@@ -138,7 +157,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                 ui.label(egui::RichText::new(*n).weak());
             }
         }
-        StoneView::Chosen { id, name, chosen_day, stage, raised, note } => {
+        StoneView::Chosen { id, name, chosen_day, stage, raised, build, note } => {
             ui.heading(name.as_str());
             ui.label(format!("Chosen on day {chosen_day}."));
             if let Some(def) = crate::works::def::work(*id) {
@@ -152,8 +171,26 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                     };
                     ui.label(if mark.is_empty() { line } else { format!("{line} ({mark})") });
                 }
-                if !*raised {
-                    ui.add_enabled(false, egui::Button::new(build_label(def, *stage)));
+                match build {
+                    Some(BuildOffer::Start { label, price, .. }) => {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(price.as_str()).size(12.0));
+                        if ui.button(label.as_str()).clicked() {
+                            *outcome = StoneOutcome::Build;
+                        }
+                    }
+                    Some(BuildOffer::UnderWay { may_stop }) => {
+                        ui.add_space(4.0);
+                        ui.label(UNDER_WAY_LINE);
+                        if *may_stop {
+                            if ui.button(STOP_LABEL).clicked() {
+                                *outcome = StoneOutcome::Stop;
+                            }
+                        } else {
+                            ui.label(egui::RichText::new(crate::works::build::ONLY_THE_STARTER).weak());
+                        }
+                    }
+                    None => {}
                 }
             }
             ui.add_space(8.0);

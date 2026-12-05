@@ -9,7 +9,8 @@
 use crate::places::state::Cell;
 use crate::works::holder::Holder;
 use crate::works::pick::{self, PickRefusal};
-use crate::works_ui::{Choice, StoneOutcome, StoneView};
+use crate::works::build::{self, StageStart, StartRefusal, StopRefusal};
+use crate::works_ui::{BuildOffer, Choice, StoneOutcome, StoneView};
 use crate::GameState;
 
 /// A seat's open Foundation Stone window: who it belongs to, what each Work's site said at the opening, and the
@@ -101,6 +102,7 @@ impl GameState {
                 chosen_day: r.started_day,
                 stage: r.stage,
                 raised: !r.under_way(),
+                build: self.work_build_offer(r, &w.holder),
                 note: w.note,
             },
             None => StoneView::Choose {
@@ -112,6 +114,83 @@ impl GameState {
                 note: w.note,
             },
         })
+    }
+
+    /// The Build step's row for the Work `r` the window `holder` is open on (S9-4): "Build the <stage>" with its
+    /// quote, or the build under way with Stop for its starter only (judged by the key the window was opened with;
+    /// the commit judges again by the persona it is handed).
+    fn work_build_offer(&self, r: &crate::works::state::SavedWork, holder: &Holder) -> Option<BuildOffer> {
+        let def = crate::works::def::work(r.id)?;
+        build::current_build(def, r)?;
+        if r.stage_anchor.is_some() {
+            return Some(BuildOffer::UnderWay { may_stop: build::may_stop(&self.world, holder.stone, &holder.key).unwrap_or(false) });
+        }
+        let quote = build::stage_quote(&self.world, holder.stone)?;
+        let price = crate::plan_ui::ghost_price_line(&quote, &self.registry);
+        Some(BuildOffer::Start { label: crate::works_ui::build_label(def, r.stage), quote, price })
+    }
+
+    /// Every local body's block position (none may stand inside a stage build).
+    fn local_body_cells(&self) -> Vec<(i32, i32, i32)> {
+        self.players
+            .iter()
+            .map(|p| (p.player.pos.x.floor() as i32, p.player.pos.y.floor() as i32, p.player.pos.z.floor() as i32))
+            .collect()
+    }
+
+    /// Seat `pidx` starts the stage build from its open window at the quote it showed (`quoted`), S9-4: inside the
+    /// seat's sign-in check against what the window was opened on. On success, or a refusal that means the window
+    /// is stale, it is opened again on the Work as it stands; a refusal is shown in the window.
+    pub(crate) fn start_work_stage(&mut self, pidx: usize, quoted: &[(crate::block::BlockId, u32)]) -> Result<Cell, StartRefusal> {
+        let Some(holder) = self.players[pidx].open_work_stone.as_ref().map(|w| w.holder.clone()) else {
+            return Err(StartRefusal::LookAgain);
+        };
+        let positions = self.local_body_cells();
+        let mode = if self.is_creative { "creative" } else { "survival" };
+        let owner = pick::saved_owner(&self.world_name);
+        let s = StageStart { stone: holder.stone, mode, quoted, positions: &positions, owner };
+        let inv = &mut self.players[pidx].inventory;
+        let out = build::commit_start_local(&mut self.world, &self.registry, pidx, &holder, inv, &s);
+        let stone = [holder.stone.0, holder.stone.1, holder.stone.2];
+        match &out {
+            Ok(_) => self.open_work_stone(pidx, stone),
+            Err(why) => {
+                if matches!(why, StartRefusal::LookAgain | StartRefusal::Start(crate::plan::BuildStartError::PriceChanged(_))) {
+                    self.open_work_stone(pidx, stone);
+                }
+                if let Some(w) = self.players[pidx].open_work_stone.as_mut() {
+                    w.note = Some(why.line());
+                }
+            }
+        }
+        out
+    }
+
+    /// Seat `pidx` stops the stage build from its open window (the starter only, S9-4): the lock comes back to its bag
+    /// and what does not fit is spilled at the anchor.
+    pub(crate) fn stop_work_stage(&mut self, pidx: usize) -> Result<Cell, StopRefusal> {
+        let Some(holder) = self.players[pidx].open_work_stone.as_ref().map(|w| w.holder.clone()) else {
+            return Err(StopRefusal::LookAgain);
+        };
+        let inv = &mut self.players[pidx].inventory;
+        let out = build::commit_stop_local(&mut self.world, pidx, &holder, inv);
+        let stone = [holder.stone.0, holder.stone.1, holder.stone.2];
+        match out {
+            Ok((anchor, rest)) => {
+                crate::plan::spill_leftovers(&mut self.ecs, anchor, rest);
+                self.open_work_stone(pidx, stone);
+                Ok(anchor)
+            }
+            Err(why) => {
+                if why == StopRefusal::LookAgain {
+                    self.open_work_stone(pidx, stone);
+                }
+                if let Some(w) = self.players[pidx].open_work_stone.as_mut() {
+                    w.note = Some(why.line());
+                }
+                Err(why)
+            }
+        }
     }
 
     /// Seat `pidx` chose Work `id` in its open window (the window's "Choose" button). The pick is made inside the
@@ -148,6 +227,15 @@ impl GameState {
             StoneOutcome::Closed => self.close_work_stone(pidx),
             StoneOutcome::Pick(id) => {
                 let _ = self.choose_work(pidx, id);
+            }
+            StoneOutcome::Build => {
+                if let StoneView::Chosen { build: Some(BuildOffer::Start { quote, .. }), .. } = &view {
+                    let quote = quote.clone();
+                    let _ = self.start_work_stage(pidx, &quote);
+                }
+            }
+            StoneOutcome::Stop => {
+                let _ = self.stop_work_stage(pidx);
             }
         }
     }

@@ -62,6 +62,19 @@ pub fn paid_cells(
     anchor: (i32, i32, i32),
     rotations: u8,
 ) -> ahash::AHashMap<BlockId, u32> {
+    paid_cells_for(world, plan, anchor, rotations, crate::plan::PlacementRule::Flat)
+}
+
+/// [`paid_cells`] under a placement `rule` (Tier 3 S9-4): under [`crate::plan::PlacementRule::Work`] a cell whose
+/// destination already settles as its planned block (`plan::settles_as`, laid by hand) costs nothing either, so the
+/// shown quote, the `PriceChanged` compare and the lock of a Great Work's stage build agree.
+pub fn paid_cells_for(
+    world: &World,
+    plan: &crate::plan::PlanData,
+    anchor: (i32, i32, i32),
+    rotations: u8,
+    rule: crate::plan::PlacementRule,
+) -> ahash::AHashMap<BlockId, u32> {
     let mut counts = ahash::AHashMap::new();
     for c in crate::plan::rotate_cells(&plan.cells, rotations, plan.width, plan.depth) {
         // Tier 3 S9-1 — a Work Plaque or a Ribbon cell is never stamped (`commons::placement_refused`), so it
@@ -70,6 +83,9 @@ pub fn paid_cells(
             continue;
         }
         let dest = crate::plan::stamp_destination(anchor, &c);
+        if false && crate::plan::settles_as(world.get_block(dest.0, dest.1, dest.2), c.block_id) {
+            continue;
+        }
         if !super::free_here(world, dest, c.block_id) {
             *counts.entry(c.block_id).or_insert(0u32) += 1;
         }

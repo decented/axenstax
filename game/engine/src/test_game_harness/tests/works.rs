@@ -232,3 +232,152 @@ fn game_harness_seat_one_closes_the_cornerstone_with_its_controller_back_and_cho
     assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Home)], "seat 1 chooses as the home credit");
     assert!(matches!(hg.state.work_stone_view(1), Some(crate::works_ui::StoneView::Chosen { stage: 0, .. })), "the window shows it");
 }
+
+/// Tier 3 S9-4 — the footing through the REAL local game: the Lighthouse chosen, seat 0 lays one footing block by
+/// hand with a right-click (the placement arm counts it for the home credit), then the window's real "Build the
+/// footing" button starts the stage build (a living Town's Stone is free, so it locks the two glass only); the
+/// place's crew raises the footing on the standalone machine sweep, the anchor ends with no Architect's Plaque and
+/// nothing left over, and on the next works beats the Build step completes ("Laid the footing" for the starter) and
+/// the window offers the tower.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_the_footing_rises_with_the_crew_and_no_plaque() {
+    use super::plaque_window::{click_words, shown_at};
+    isolate_saves();
+    let name = format!("works-footing-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    let mut hg = HeadlessGame::boot_into_world(&name);
+    hg.state.difficulty = "peaceful".into();
+    hg.state.ecs.clear();
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.world.village_anchors.clear();
+    hg.state.world.pace = 2;
+    let _signed_out = crate::persona_bound::bound_as(1, None);
+
+    let p = hg.state.players[0].player.pos;
+    let base = crate::biome::SEA_LEVEL + 20;
+    let stone = (p.x.floor() as i32, base, p.z.floor() as i32);
+    for x in stone.0 - 12..=stone.0 + 12 {
+        for z in stone.2 - 12..=stone.2 + 12 {
+            hg.state.world.set_block(x, base - 1, z, block::STONE);
+            for y in base..crate::world::WORLD_HEIGHT {
+                hg.state.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    let hearth = (stone.0 + 8, base, stone.2);
+    let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
+    hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
+    hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
+    pin_town(&mut hg, key);
+    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    // Seat 0 in the footing's hall, three blocks south of the stone.
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    hg.frames(2);
+    let centre = Vec3::new(stone.0 as f32 + 0.5, base as f32 + 0.5, stone.2 as f32 + 0.5);
+    aim(&mut hg, centre);
+    right_click(&mut hg);
+    hg.frames(2);
+    pin_town(&mut hg, key);
+    hg.state.choose_work(0, crate::works::def::LIGHTHOUSE).expect("chosen");
+    hg.state.close_work_stone(0);
+
+    // One footing block laid by hand: a wall cell beside the south door (stage cell (7, 0, 11)).
+    let wall = (stone.0 + 1, base, stone.2 + 5);
+    let at = hg.state.world.works.at_stone(stone).unwrap();
+    let def = crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap();
+    let cells = crate::works::build::build_cells(def, hg.state.world.works.get(at).unwrap()).unwrap().2;
+    assert!(cells.contains(&(wall, block::COBBLESTONE)), "a footing Build cell");
+    let p0 = &mut hg.state.players[0];
+    p0.inventory.set_slot(0, Some(ItemStack::new_block(block::COBBLESTONE, 1)));
+    p0.hotbar_slot = 0;
+    p0.place_cooldown = 0;
+    aim(&mut hg, Vec3::new(wall.0 as f32 + 0.5, base as f32 - 0.05, wall.2 as f32 + 0.5));
+    right_click(&mut hg);
+    hg.frames(1);
+    assert_eq!(hg.state.world.get_block(wall.0, wall.1, wall.2), block::COBBLESTONE, "laid by hand");
+    let row = hg.state.world.works.get(at).unwrap().clone();
+    assert_eq!(row.laid, vec![(WorkKey::Home, 1)], "the placement arm counts it for the home credit");
+
+    // The bag for the rest, and the window's real button.
+    let p0 = &mut hg.state.players[0];
+    for i in 0..36 {
+        p0.inventory.set_slot(i, None);
+    }
+    p0.inventory.set_slot(0, Some(ItemStack::new_block(block::GLASS, 2)));
+    pin_town(&mut hg, key);
+    aim(&mut hg, centre);
+    right_click(&mut hg);
+    hg.frames(2);
+    assert!(hg.state.players[0].open_work_stone.is_some(), "the window is open");
+    match hg.state.work_stone_view(0) {
+        Some(crate::works_ui::StoneView::Chosen { build: Some(crate::works_ui::BuildOffer::Start { label, quote, .. }), .. }) => {
+            assert_eq!(label, "Build the footing");
+            assert_eq!(quote, vec![(block::GLASS, 2)], "the Town's Stone is free; the glass is paid");
+        }
+        other => panic!("the Build offer: {other:?}"),
+    }
+    assert!(shown_at(&hg, "Build the footing").is_some(), "the button is drawn");
+    pin_town(&mut hg, key);
+    click_words(&mut hg, "Build the footing", 0);
+    let row = hg.state.world.works.get(at).unwrap().clone();
+    let anchor = row.stage_anchor.expect("the stage build started");
+    assert_eq!(row.stage_starter, Some(WorkKey::Home));
+    assert!(matches!(
+        hg.state.work_stone_view(0),
+        Some(crate::works_ui::StoneView::Chosen { build: Some(crate::works_ui::BuildOffer::UnderWay { may_stop: true }), .. })
+    ));
+    assert!(hg.state.world.construction_anchors.contains_key(&anchor));
+
+    // The crew raises it on the standalone machine sweep.
+    hg.state.close_work_stone(0);
+    let mut n = 0;
+    while hg.state.world.construction_anchors.contains_key(&anchor) && n < 1200 {
+        pin_town(&mut hg, key);
+        hg.ticks(4);
+        n += 4;
+    }
+    assert!(!hg.state.world.construction_anchors.contains_key(&anchor), "the footing finished in {n} ticks");
+    let mut cob = 0;
+    let mut plaques = 0;
+    for x in stone.0 - 6..=stone.0 + 6 {
+        for z in stone.2 - 6..=stone.2 + 6 {
+            for y in base..base + 40 {
+                let b = hg.state.world.get_block(x, y, z);
+                cob += usize::from(b == block::COBBLESTONE && y < base + 8);
+                plaques += usize::from(b == block::ARCHITECT_PLAQUE);
+            }
+        }
+    }
+    assert_eq!(cob, 543, "the footing stands");
+    assert_eq!(plaques, 0, "no Architect's Plaque");
+    assert!(hg.state.world.architect_plaques.is_empty());
+    let spilt: u32 = hg
+        .state
+        .ecs
+        .query::<&crate::entity::ItemEntity>()
+        .iter()
+        .filter(|(_, e)| e.stack.item == crate::item::Item::Block(block::COBBLESTONE))
+        .map(|(_, e)| u32::from(e.stack.count))
+        .sum();
+    assert_eq!(spilt, 0, "nothing is left over");
+    assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, block::GLASS), 0, "the glass went into the footing");
+
+    // The works beats complete the Build step.
+    for _ in 0..3 {
+        pin_town(&mut hg, key);
+        hg.ticks(20);
+    }
+    let row = hg.state.world.works.get(at).unwrap().clone();
+    assert_eq!((row.stage, row.step), (1, 0), "the tower is next");
+    assert!(row.deeds.contains(&(crate::works::build::DEED_LAID, 0, WorkKey::Home)), "Laid the footing, for the starter");
+    pin_town(&mut hg, key);
+    aim(&mut hg, centre);
+    right_click(&mut hg);
+    hg.frames(2);
+    assert!(
+        matches!(hg.state.work_stone_view(0), Some(crate::works_ui::StoneView::Chosen { build: Some(crate::works_ui::BuildOffer::Start { ref label, .. }), .. }) if label == "Build the tower"),
+        "the window offers the tower"
+    );
+}

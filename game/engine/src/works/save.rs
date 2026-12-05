@@ -79,7 +79,7 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
     }
     match role(world) {
         KeepRole::Off => {}
-        KeepRole::Asleep => world.works.carried = Some(save.works.clone()),
+        KeepRole::Asleep => world.works.carry(save.works.clone()),
         KeepRole::Keeps => {
             let Some(blob) = &save.works else { return };
             match decode(blob) {
@@ -94,16 +94,24 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
 /// M9; `save::apply_world_save_state`, or the Keep restore after it prunes the unbound sections). One line per
 /// step (M1): S9-2's is the stone — a row whose stone cell holds no Foundation Stone is dropped. Every row
 /// left gets a fresh `rev`.
+///
+/// S9-4's lines (`works::build::reconcile`): a `stage_anchor` with no construction anchor becomes `None`, and a
+/// construction anchor at a dropped Work's anchor is cancelled and its lock spilled there. The Build cell index is
+/// rebuilt (`works::build::reindex`), whatever the field held.
 pub fn reconcile(world: &mut World) {
     if world.works.is_empty() {
+        super::build::reindex(world);
         return;
     }
     let blocks: Vec<bool> = world.works.iter().map(|w| world.get_block(w.stone.0, w.stone.1, w.stone.2) == crate::block::WORK_STONE).collect();
+    let anchors: Vec<Option<crate::places::state::Cell>> = world.works.iter().map(|w| w.stage_anchor).collect();
+    let gone: Vec<crate::places::state::Cell> = blocks.iter().zip(&anchors).filter(|(stands, _)| !**stands).filter_map(|(_, a)| *a).collect();
     let mut stands = blocks.into_iter();
     let dropped = world.works.retain(|_| stands.next().unwrap_or(false));
     if dropped > 0 {
         log::info!("works: {dropped} Work(s) whose Foundation Stone is gone were dropped at load");
     }
+    super::build::reconcile(world, &gone);
     world.works.refresh_revs();
 }
 
