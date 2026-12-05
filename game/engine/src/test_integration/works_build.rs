@@ -805,7 +805,7 @@ fn the_scan_reads_at_most_512_cells_a_beat_world_wide() {
         assert_eq!((row(&w).stage, stage2(&w)), (0, 0), "beat {k}: 1,090 cells take three beats");
     }
     beats(&mut w, t, 1);
-    assert!(w.works_cells.last_reads() <= SCAN_BUDGET);
+    assert_eq!(w.works_cells.last_reads(), 2 * (545 - SCAN_BUDGET), "the 33 left of each pass, from one shared budget");
     assert_eq!((row(&w).stage, stage2(&w)), (1, 1), "both complete in the third");
     // Idle: an empty index reads nothing.
     let mut idle = World::new();

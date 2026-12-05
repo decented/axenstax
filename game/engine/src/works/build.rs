@@ -216,8 +216,8 @@ pub fn reindex(world: &mut World) {
             }
         }
     }
-    let next = world.works_cells.next;
-    world.works_cells = CellIndex { columns, scans, next, last_reads: 0 };
+    let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
+    world.works_cells = CellIndex { columns, scans, next, last_reads };
 }
 
 /// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again. One lookup.
