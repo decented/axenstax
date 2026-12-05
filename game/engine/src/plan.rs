@@ -1660,7 +1660,9 @@ pub fn lock_materials_for_mode(
 /// Spec 24 Phase 10 — set up a ConstructionAnchor at the player's
 /// chosen position. Validates placement first; locks materials per
 /// the mode chokepoint; writes the CONSTRUCTION_ANCHOR block + anchor
-/// data entry. Returns the anchor position on success.
+/// data entry. Returns the anchor position on success. Production starts go through
+/// [`start_quoted_build`] (and so [`start_build_for`]); tests call this directly.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn start_build(
     world: &mut World,
     registry: &crate::block::BlockRegistry,
