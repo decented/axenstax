@@ -121,6 +121,23 @@ impl HeadlessGame {
         }
     }
 
+    /// [`Self::frames`] that run no tick: everything a frame does (network receive and send,
+    /// handover polls, UI, a lent host's transport) except the fixed-rate tick loop. The tick
+    /// clock is set an hour ahead for the frame (a frame accumulates `now - last_tick`, which
+    /// saturates at zero) and reset after. For fixtures that advance the simulation by explicit
+    /// `ticks` / `hosted_ticks`: an ordinary frame turns its wall time into ticks, so on a slow
+    /// GPU it runs a wall-clock-dependent number of extra ticks (catch-up is not clamped while a
+    /// remote joiner is connected).
+    pub(crate) fn tickless_frames(&mut self, n: u32) {
+        for _ in 0..n {
+            self.state.last_tick = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+            self.state.tick_accumulator = std::time::Duration::ZERO;
+            self.state.harness_frame();
+            self.state.last_tick = std::time::Instant::now();
+            self.state.tick_accumulator = std::time::Duration::ZERO;
+        }
+    }
+
     /// Pump `n` frames that each run a real egui pass in every mode, the lobby and the pause
     /// menu included ([`crate::GameState::harness_frame`]).
     pub(crate) fn ui_frames(&mut self, n: u32) {
@@ -5333,14 +5350,27 @@ mod tests {
         let client = hg.state.hosted_server.as_mut().unwrap().attach_test_remote();
         client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::JoinRequest, &crate::remote_client::build_join_request_guest("Visitor", 0)));
         let mut accept = None;
+        // A typed action is refused until the joiner has acknowledged its
+        // initial personal snapshot ("Action arrived before personal
+        // initialisation"); a real client sends that Applied ack from its
+        // Inbox, so this raw client does too.
+        let mut personal = None;
         for _ in 0..100 {
             hg.hosted_ticks(1);
             while let Some(bytes) = client.try_recv_from_server() {
-                if let Some((crate::protocol::PacketType::JoinAccept, payload)) = crate::protocol::deserialize_header(&bytes) { accept = Some(crate::protocol::safe_deserialize::<crate::protocol::JoinAcceptPacket>(payload).unwrap()); }
+                match crate::protocol::deserialize_header(&bytes) {
+                    Some((crate::protocol::PacketType::JoinAccept, payload)) => accept = Some(crate::protocol::safe_deserialize::<crate::protocol::JoinAcceptPacket>(payload).unwrap()),
+                    Some((crate::protocol::PacketType::PersonalSync, payload)) => if let Ok(crate::protocol::PersonalSyncPacket::Snapshot(snapshot)) = crate::protocol::safe_deserialize(payload) { personal = Some(snapshot); },
+                    _ => {}
+                }
             }
-            if accept.is_some() { break; }
+            if accept.is_some() && personal.is_some() { break; }
         }
         let accept = accept.expect("the real lent join reached acceptance");
+        let personal = personal.expect("the real lent join issued its initial personal snapshot");
+        client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::PersonalSync, &crate::protocol::PersonalSyncPacket::Applied(crate::personal_sync::acknowledgement(&personal))));
+        hg.hosted_ticks(1);
+        assert!(hg.state.hosted_server.as_ref().unwrap().server.players.last().unwrap().personal_delivery.initialised, "the initial personal snapshot was acknowledged");
         clear_pad(&mut hg, None);
         let at = hg.state.players[0].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
         let steed = crate::entity::spawn_mob(&mut hg.state.ecs, crate::mob::MobType::Mule, at);
