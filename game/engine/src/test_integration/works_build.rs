@@ -1123,7 +1123,7 @@ fn a_waiting_spill_fits_in_the_room_of_the_row_it_replaces() {
     assert_eq!(state::spill_encoded(&worst), SPILL_RESERVE, "the constant is the encoder's");
     assert!(SPILL_RESERVE < ROW_RESERVE);
     assert!(BlockRegistry::new().len() <= MAX_SPILL_KINDS, "every block kind fits one spill");
-    assert_eq!(state::check_spill(&worst), Ok(()));
+    assert!(state::check_spill(&worst).is_err(), "u32::MAX of a kind is past what a stage lock can hold (fix round 2)");
     let out_of_order = SavedSpill { anchor: (0, 70, 0), lock: vec![(5, 1), (4, 1)] };
     assert!(state::check_spill(&out_of_order).is_err());
     let empty_kind = SavedSpill { anchor: (0, 70, 0), lock: vec![(5, 0)] };
@@ -1251,4 +1251,125 @@ fn a_laid_cell_is_in_one_entry_and_an_entry_reserves_its_full_room() {
     assert_eq!(state::check_row(&w), Ok(()));
     w.laid[1].1.push((1, BASE, 1));
     assert!(state::check_row(&w).is_err(), "one cell, two entries");
+}
+
+// ── Fix round 2 (recheck of S9-4) ───────────────────────────────────────────────────────────
+
+/// Recheck major — a build a proven persona started is that persona's to Stop: the seat's persona proven now must
+/// be it. A signed-out occupant of the same seat is refused even when the home credit is bound to that persona,
+/// and a save keeps it so. A build the home credit started keeps the exact-seat rule.
+#[test]
+fn a_signed_out_occupant_cannot_stop_a_proven_starters_build() {
+    let (mut w, _) = picked();
+    start_as(&mut w, &actor(0, Some(A)), &mut bag(545, 2), None).unwrap();
+    assert_eq!(row(&w).home_as, Some(person(A)), "the unowned world's home credit bound to A at the start");
+    assert_eq!(row(&w).stage_starter, Some(person(A)));
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "seat 0 signed out is not A");
+    assert_eq!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, None), &mut Inventory::new()), Err(StopRefusal::NotTheStarter));
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(A))), Some(true), "A proven at seat 0");
+    // Through a save: the same.
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    let s = save::try_build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut back = World::new();
+    save::apply_world_save_state(&mut back, &s);
+    assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "after a reopen too");
+    assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, Some(A))), Some(true));
+    // The home credit (seat 1, signed out) starts on a Work whose home credit is bound to A: the exact-seat rule.
+    let (mut w, at) = picked();
+    assert!(keys::bind_home(&mut w.works, at, &npub(A)));
+    start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
+    assert_eq!(row(&w).stage_starter, Some(person(A)), "Home counts as A");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(true), "the seat that paid, signed out");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat");
+    let mut seat1 = Inventory::new();
+    assert!(build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut seat1).is_ok());
+    assert!(held(&seat1, block::COBBLESTONE) > 0, "the refund is the paying seat's");
+}
+
+/// Recheck major — a paid start whose starter cannot be recorded (the authorship key table full) is refused
+/// before a block is taken, so no build stands that nobody may Stop.
+#[test]
+fn a_start_whose_starter_cannot_be_recorded_takes_nothing() {
+    let (mut w, _) = picked();
+    for i in 0..crate::authorship::MAX_KEYS {
+        w.authors.set_starter((i as i32, 0, 0), Some(&AuthorKey::Npub(format!("filler{i}"))));
+    }
+    w.authors.retain_starters(|_| false);
+    let mut inv = bag(545, 2);
+    let r = start_as(&mut w, &actor(1, None), &mut inv, None);
+    assert_eq!(r.map_err(|e| e.line()), Err("Couldn't build that here."), "refused with the generic line");
+    assert_eq!((held(&inv, block::COBBLESTONE), held(&inv, block::GLASS)), (545, 2), "nothing taken");
+    assert!(!w.construction_anchors.contains_key(&ANCHOR), "no build");
+    assert_eq!(row(&w).stage_anchor, None);
+}
+
+/// Recheck major — Laid credit a sleeping (`--no-lend`) world carried byte for byte while someone wrote another
+/// block into a credited cell is dropped at the next awake restore: a credit stands only on a cell that still holds
+/// the block the stage plan wants there.
+#[test]
+fn an_awake_restore_drops_laid_credit_for_a_cell_changed_while_asleep() {
+    let _g = WorldsRootGuard::new("works-build-laid-asleep");
+    let (mut w, _) = picked();
+    let cells = footing_cells(&w);
+    let (cob, _) = *cells.iter().find(|(_, b)| *b == block::COBBLESTONE).unwrap();
+    for (c, b) in cells.iter().take(5) {
+        assert!(lay(&mut w, *c, *b, &person(B), false));
+    }
+    let credited: Vec<Cell> = cells.iter().take(5).map(|(c, _)| *c).collect();
+    assert!(credited.contains(&cob));
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world("laid-asleep", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    // Reopened by a `--no-lend` process: the field is carried, and a credited cell gets another block.
+    {
+        let _off = crate::hosted_server::NoLendForTest::on();
+        let mut asleep = World::new();
+        save::load_world("laid-asleep", &mut asleep).unwrap();
+        assert!(asleep.works.is_empty(), "nothing in play");
+        asleep.set_block(cob.0, cob.1, cob.2, block::DIRT);
+        save::save_world("laid-asleep", &asleep, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    }
+    let mut back = World::new();
+    save::load_world("laid-asleep", &mut back).unwrap();
+    assert_eq!(back.get_block(cob.0, cob.1, cob.2), block::DIRT);
+    let kept: Vec<Cell> = credited.iter().copied().filter(|c| *c != cob).collect();
+    assert_eq!(row(&back).laid, vec![(person(B), kept)], "the changed cell's credit is gone; the rest stand");
+}
+
+/// Recheck major — a waiting spill is never more than a stage lock can hold: a kind or a spill past
+/// `32 * 32 * 32` (a stage Plan's most cells, so its most locked blocks) and a field with more spills than Works are
+/// refused by the reader, so a malformed save cannot make the first sweep spawn millions of stacks.
+#[test]
+fn a_spill_past_what_a_stage_lock_can_hold_is_refused() {
+    use crate::works::state::{self, SavedSpill, SavedWorks};
+    const MOST: u32 = 32 * 32 * 32;
+    // Every bundled stage Plan's lock is inside the bound, kind by kind and in all.
+    for (name, _) in def::STAGE_PLAN_SOURCES {
+        let plan = def::stage_plan(name).unwrap();
+        let mut kinds: std::collections::BTreeMap<BlockId, u32> = std::collections::BTreeMap::new();
+        for c in &plan.cells {
+            *kinds.entry(c.block_id).or_default() += 1;
+        }
+        assert!(kinds.values().sum::<u32>() <= MOST, "{name}");
+    }
+    let ok = SavedSpill { anchor: (0, 70, 0), lock: vec![(block::COBBLESTONE, MOST)] };
+    assert_eq!(state::check_spill(&ok), Ok(()));
+    let one_kind = SavedSpill { anchor: (0, 70, 0), lock: vec![(block::COBBLESTONE, MOST + 1)] };
+    assert!(state::check_spill(&one_kind).is_err(), "one kind past the bound");
+    let in_all = SavedSpill { anchor: (0, 70, 0), lock: vec![(block::COBBLESTONE, MOST / 2 + 1), (block::GLASS, MOST / 2)] };
+    assert!(state::check_spill(&in_all).is_err(), "the spill past the bound in all");
+    let huge = SavedWorks { works: Vec::new(), spills: vec![SavedSpill { anchor: (0, 70, 0), lock: vec![(block::COBBLESTONE, 50_000_000)] }] };
+    assert!(state::validate(&huge).is_err());
+    let many = SavedWorks { works: Vec::new(), spills: (0..=state::MAX_WORKS as i32).map(|i| SavedSpill { anchor: (i, 70, 0), lock: vec![(block::COBBLESTONE, 1)] }).collect() };
+    assert!(state::validate(&many).is_err(), "more spills than Works");
+    // A save holding it: the field starts empty and the first sweep spills nothing.
+    let (w, _) = picked();
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    let mut s = save::try_build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    s.works = Some(crate::works::state::SavedWorksBlob { rows: bincode::serialize(&huge).unwrap() });
+    let mut back = World::new();
+    save::apply_world_save_state(&mut back, &s);
+    assert!(back.works.spills().is_empty(), "refused whole");
+    let mut ecs = hecs::World::new();
+    machine_step(&mut back, &mut ecs, 0);
+    assert_eq!(ground(&ecs, block::COBBLESTONE), 0);
 }
