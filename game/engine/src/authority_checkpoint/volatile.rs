@@ -631,6 +631,7 @@ impl Volatile {
         self.water = whole(&state.water, read_fluid)?;
         whole(&state.cells, |r| read_cells(r, self))?;
         self.players = whole(&state.players, super::players::read_all)?;
+        super::players::held_by_a_server(&self.players)?;
         self.deaths = whole(&state.corpses, super::deaths::read)?;
         self.pop_exposure = whole(&state.exposure, |r| {
             let n = r.count(20)?;

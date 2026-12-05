@@ -3211,7 +3211,9 @@ impl GameServer {
             // step (the inputs were late): a hitch catches up instead of
             // leaving its backlog standing as latency, and a flood still
             // moves one step a tick.
-            sp.step_credit = (sp.step_credit + 1).min(MAX_STEP_CREDIT);
+            // Saturating (S8g-2 fix round, review major 3): a restore refuses credit past the
+            // bank, and this add can't overflow whatever reaches it.
+            sp.step_credit = sp.step_credit.saturating_add(1).min(MAX_STEP_CREDIT);
             let mut steps = 0;
             while steps < MAX_INTENTS_PER_TICK && sp.step_credit > 0 {
                 let Some(input) =

@@ -474,6 +474,11 @@ fn read_session(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malform
     sp.last_applied_input = r.u64()?;
     sp.last_input_tick = r.u64()?;
     sp.step_credit = r.u32()?;
+    // S8g-2 fix round (review major 3) — the bank is never past `MAX_STEP_CREDIT`
+    // (`tick_player_physics` clamps it there every tick).
+    if sp.step_credit > crate::server::MAX_STEP_CREDIT {
+        return Err(Malformed("step credit past the bank"));
+    }
     sp.last_sneak = r.bool()?;
     sp.last_acting = r.bool()?;
     sp.last_move_mag = r.f32()?;
@@ -731,6 +736,37 @@ fn read_grapple(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malform
     sp.body_epoch = r.u32()?;
     sp.epoch_from = r.u64()?;
     sp.death_fenced = r.bool()?;
+    Ok(())
+}
+
+/// S8g-2 fix round (Codex diff review, major 1) — the relations the server's own rope code keeps
+/// between a slot's fields, each of which reads on its own: refused when a slot breaks one, so a
+/// restored body is one a server could have left. `fence_body` starts an epoch at
+/// `last_input_tick + 1` and `last_input_tick` only rises, so an epoch never starts later. A rope
+/// is only on a live, unfenced body (a death fences once and cuts), on a body the server steps
+/// (only `Player::tick` on a simulated body hooks), with a hook in its copy's effective off-hand
+/// (every commit that takes it out cuts, `ServerPlayer::hands_committed`), and never past the
+/// break (the final rope check every tick ends with, `GameServer::hold_bodies_in_range`).
+/// Run on the players record whichever end reads it (`Volatile::take_state`).
+pub(super) fn held_by_a_server(players: &[ServerPlayer]) -> Result<(), Malformed> {
+    for sp in players {
+        if sp.epoch_from > sp.last_input_tick.saturating_add(1) {
+            return Err(Malformed("a body epoch that starts past its next input"));
+        }
+        let Some(rope) = sp.player.rope else { continue };
+        if sp.combat.dead || sp.death_fenced {
+            return Err(Malformed("a rope on a dead or fenced body"));
+        }
+        if !sp.server_simulated {
+            return Err(Malformed("a rope on a body the server doesn't step"));
+        }
+        if !sp.effective_off_hook() {
+            return Err(Malformed("a rope with no hook in the off-hand"));
+        }
+        if crate::grapple::breaks(crate::grapple::stretch(sp.player.pos, &rope)) {
+            return Err(Malformed("a rope stretched past its break"));
+        }
+    }
     Ok(())
 }
 
