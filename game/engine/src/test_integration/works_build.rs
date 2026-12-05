@@ -441,8 +441,22 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     assert_eq!(StopRefusal::NotTheStarter.line(), "Only the one who started this build can stop it.");
     assert!(w.construction_anchors.contains_key(&ANCHOR) && row(&w).stage_anchor == Some(ANCHOR));
     assert_eq!(held(&other, block::COBBLESTONE), 0);
-    // Seat 0 signed out is the home credit too, so it may.
-    assert_eq!(build::may_stop(&w, STONE, &keys::local(0, None)), Some(true));
+    // Seat 0 signed out is the home credit too, but it did not pay: neither its window nor its commit may stop
+    // seat 1's build and take the refund (fix round, review major 2: Stop belongs to the paying seat).
+    assert_eq!(build::may_stop(&w, STONE, &keys::local(0, None)), Some(false), "another seat that is Home too");
+    {
+        use crate::works::holder::Holder;
+        let _g = crate::persona_bound::bound_as(1, None);
+        let mut seat0 = Inventory::new();
+        let h0 = Holder::open(&w, 0, STONE, 1, 0);
+        assert_eq!(build::commit_stop_local(&mut w, 0, &h0, &mut seat0), Err(StopRefusal::NotTheStarter), "seat 0 takes nothing");
+        assert_eq!(held(&seat0, block::COBBLESTONE) + held(&seat0, block::GLASS), 0);
+        assert!(w.construction_anchors.contains_key(&ANCHOR), "the build goes on");
+        let h1 = Holder::open(&w, 1, STONE, 2, 0);
+        let mut seat1 = Inventory::new();
+        assert!(build::commit_stop_local(&mut w, 1, &h1, &mut seat1).is_ok(), "the seat that paid stops it");
+        assert!(held(&seat1, block::COBBLESTONE) > 0, "and the refund is its own");
+    }
     // A persona-started build: the home credit (another person) may not stop it.
     let (mut w, _) = picked();
     start_as(&mut w, &actor(0, Some(B)), &mut bag(545, 2), Some(O)).unwrap();
@@ -998,4 +1012,98 @@ fn a_no_lend_process_never_stamps_a_work_anchor_in_either_copy() {
     let mut ecs = hecs::World::new();
     machine_step(&mut back, &mut ecs, 0);
     assert!(back.construction_anchors[&ANCHOR].placed_index > 0, "awake, it builds");
+}
+
+// ── Fix round (review of S9-4) ──────────────────────────────────────────────────────────────
+
+/// Blocker — a save between a cancel (the stone broken) and the next machine sweep keeps the whole remainder: the
+/// reopened world spills it once at the anchor; the running world spills it once too, never twice, and a save after
+/// its sweep holds nothing more to spill.
+#[test]
+fn a_save_between_a_cancel_and_the_sweep_keeps_the_whole_remainder() {
+    let _g = WorldsRootGuard::new("works-build-cancel-save");
+    let (mut w, _) = picked();
+    let mut ecs = hecs::World::new();
+    start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
+    machine_step(&mut w, &mut ecs, 0);
+    let (cob, gl) = (locked(&w, ANCHOR, block::COBBLESTONE), locked(&w, ANCHOR, block::GLASS));
+    assert!(cob > 0 && gl > 0);
+    w.set_block(STONE.0, STONE.1, STONE.2, block::AIR);
+    assert!(!w.construction_anchors.contains_key(&ANCHOR), "the lock left the anchor");
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world("cancel-save", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    // The reopened world: the remainder arrives at its first sweep, exactly once.
+    let mut back = World::new();
+    save::load_world("cancel-save", &mut back).unwrap();
+    let mut back_ecs = hecs::World::new();
+    machine_step(&mut back, &mut back_ecs, 0);
+    assert_eq!((ground(&back_ecs, block::COBBLESTONE), ground(&back_ecs, block::GLASS)), (cob, gl), "the whole remainder, after a reopen");
+    machine_step(&mut back, &mut back_ecs, 1);
+    assert_eq!((ground(&back_ecs, block::COBBLESTONE), ground(&back_ecs, block::GLASS)), (cob, gl), "once");
+    // The running world: once, and a save after its sweep spills nothing on reopening.
+    machine_step(&mut w, &mut ecs, 1);
+    machine_step(&mut w, &mut ecs, 2);
+    assert_eq!((ground(&ecs, block::COBBLESTONE), ground(&ecs, block::GLASS)), (cob, gl), "the running world, once");
+    save::save_world("cancel-save-after", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut after = World::new();
+    save::load_world("cancel-save-after", &mut after).unwrap();
+    let mut after_ecs = hecs::World::new();
+    machine_step(&mut after, &mut after_ecs, 0);
+    assert_eq!(ground(&after_ecs, block::COBBLESTONE) + ground(&after_ecs, block::GLASS), 0, "nothing twice");
+}
+
+/// Blocker, the restore half — a restore that drops a Work, saved again before any sweep, still carries the lock.
+#[test]
+fn a_restore_that_drops_a_work_saved_before_the_sweep_keeps_the_remainder() {
+    let (mut w, _) = picked();
+    let mut inv = bag(545, 2);
+    start_as(&mut w, &actor(1, None), &mut inv, None).unwrap();
+    let (cob, gl) = (locked(&w, ANCHOR, block::COBBLESTONE), locked(&w, ANCHOR, block::GLASS));
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    let s = save::try_build_world_save(&w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut back = World::new();
+    save::apply_world_save_state(&mut back, &s);
+    assert!(back.works.is_empty() && !back.construction_anchors.contains_key(&ANCHOR), "dropped and cancelled");
+    let s2 = save::try_build_world_save(&back, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut again = World::new();
+    save::apply_world_save_state(&mut again, &s2);
+    let mut ecs = hecs::World::new();
+    machine_step(&mut again, &mut ecs, 0);
+    machine_step(&mut again, &mut ecs, 1);
+    assert_eq!((ground(&ecs, block::COBBLESTONE), ground(&ecs, block::GLASS)), (cob, gl), "the whole lock, once");
+}
+
+/// Major 3 — one cell placed, broken and placed again 32 times is one cell: no "Laid".
+#[test]
+fn one_cell_laid_again_and_again_is_one_cell() {
+    let (mut w, _) = picked();
+    let (c, b) = footing_cells(&w)[0];
+    for _ in 0..40 {
+        lay(&mut w, c, b, &person(B), false);
+        w.set_block(c.0, c.1, c.2, block::AIR);
+    }
+    lay(&mut w, c, b, &person(B), false);
+    lay_all(&mut w, &[]);
+    beats(&mut w, 20, 2);
+    assert_eq!(row(&w).stage, 1, "the step completes");
+    assert!(laid_deeds(&w, 0).is_empty(), "one cell, however often it was laid, is not 32");
+}
+
+/// Major 3 — a cell counts for whoever laid what stands in it: A's cell broken and laid again by B is B's.
+#[test]
+fn a_cell_laid_by_a_then_relaid_by_b_counts_for_b() {
+    let (mut w, _) = picked();
+    let cells = footing_cells(&w);
+    for (c, b) in cells.iter().take(32) {
+        lay(&mut w, *c, *b, &person(A), false);
+    }
+    let (x, xb) = cells[0];
+    w.set_block(x.0, x.1, x.2, block::AIR);
+    lay(&mut w, x, xb, &person(B), false);
+    for (c, b) in cells.iter().skip(32).take(31) {
+        lay(&mut w, *c, *b, &person(B), false);
+    }
+    lay_all(&mut w, &[]);
+    beats(&mut w, 20, 2);
+    assert_eq!(laid_deeds(&w, 0), vec![person(B)], "A stands in 31 cells now, B in 32");
 }
