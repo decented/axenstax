@@ -7646,7 +7646,7 @@ impl HostedServer {
             if current == crate::block::WORK_KEYSTONE
                 && bc.new_block != crate::block::WORK_KEYSTONE
                 && !self.server.play_mode.is_creative()
-                && false
+                && crate::works::sockets::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
             {
                 return Err(EditRefusal::Protected);
             }

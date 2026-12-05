@@ -223,7 +223,7 @@ pub struct Judged {
 /// rule's answer for the acting key) sets `Person(p)` if it has set no Person Keystone in this Work, else a `Hand` if
 /// one is ready, else nothing.
 pub fn judge(w: &SavedWork, index: u8, p: Option<&WorkKey>) -> Result<Setter, Refusal> {
-    if false {
+    if setter(w, index).is_some() {
         return Err(Refusal::Set);
     }
     let Some(p) = p else { return Err(Refusal::Nobody) };
@@ -335,7 +335,7 @@ fn record(world: &mut World, judged: &Judged) -> bool {
         log::error!("works: a judged Keystone at {:?} no longer matches its Work; nothing recorded", j.cell);
         return false;
     }
-    let (socket, setter) = (j.socket, match world.works.get(at).and_then(|w| w.sockets.iter().find(|(_, s)| matches!(s, Setter::Person(_))).map(|_| ())) { Some(()) => Setter::Hand, None => Setter::Person(WorkKey::Home) });
+    let (socket, setter) = (j.socket, j.setter.clone());
     world.works.grow(at, |w| {
         if setter == Setter::Hand {
             w.hands_ready -= 1;
@@ -369,7 +369,7 @@ pub fn break_refusal(world: &World, cell: Cell) -> Option<&'static str> {
     let (at, index) = socket_at(world, cell)?;
     let w = world.works.get(at)?;
     let def = super::def::work(w.id)?;
-    let held = setter(w, index).is_some() && past_keystones(def, w);
+    let held = setter(w, index).is_some() && (in_keystones(def, w).is_some() || past_keystones(def, w));
     held.then_some(KEYSTONES_HOLD)
 }
 
@@ -404,7 +404,7 @@ pub fn reconcile(world: &mut World) {
 pub fn hand_cap(def: &WorkDef, w: &SavedWork) -> Option<u8> {
     let step = def.stages.get(usize::from(w.stage))?.steps.get(usize::from(w.step))?;
     match step {
-        StepDef::Keystones { count, .. } => Some(count.saturating_sub(1)),
+        StepDef::Keystones { count, .. } => Some(count.saturating_sub(1).saturating_sub(w.hands_used_keystones)),
         StepDef::Raise { hands } => Some(hands.saturating_sub(1)),
         _ => None,
     }
@@ -424,6 +424,8 @@ pub fn beat(world: &mut World, tick: u64) {
         let Some(def) = super::def::work(w.id) else { continue };
         let Some(cap) = hand_cap(def, w) else { continue };
         if let Some(p) = world.places.places.get(&w.place).filter(|p| !p.removed() && p.incarnation == w.incarnation)
+            && p.day_marked > w.last_hand_day
+            && p.alive()
         {
             accrue.push((at, p.day_marked, w.hands_ready.saturating_add(1).min(cap)));
         }
@@ -465,9 +467,10 @@ pub fn complete(world: &mut World, at: usize, tick: u64) {
     world.works.grow(at, |row| {
         for k in written {
             if row.deeds.len() < MAX_DEEDS && !row.deeds.contains(&(DEED_SET_KEYSTONE, stage, k.clone())) {
-                let _ = k;
+                row.deeds.push((DEED_SET_KEYSTONE, stage, k));
             }
         }
+        row.hands_ready = 0;
         super::build::advance(def, row);
         row.step_started_tick = tick;
         row.last_hand_day = day;

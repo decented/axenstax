@@ -103,7 +103,7 @@ impl Works {
             .map(|s| {
                 s.works
                     .iter()
-                    .filter_map(|_| None::<Vec<crate::places::state::Cell>>)
+                    .filter_map(|w| super::def::work(w.id).filter(|d| super::sockets::in_keystones(d, w).is_some()).map(|d| super::sockets::socket_cells(d, w.stone)))
                     .flatten()
                     .collect()
             })

@@ -121,7 +121,7 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
                 StepDef::Keystones { count, sockets } => {
                     // S9-5 — a socket's index is its place in the Work's ONE Keystones step (the socket table).
                     keystone_steps += 1;
-                    if keystone_steps > 9 {
+                    if keystone_steps > 1 {
                         problems.push(format!("{}: stage '{}' holds a second Keystones step; a Work has one", w.name, stage.name));
                     }
                     if sockets.len() > MAX_SOCKETS {

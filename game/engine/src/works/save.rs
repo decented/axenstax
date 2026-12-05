@@ -115,6 +115,7 @@ pub fn reconcile(world: &mut World) {
         log::info!("works: {dropped} Work(s) whose Foundation Stone is gone were dropped at load");
     }
     super::build::reconcile(world, &gone);
+    super::sockets::reconcile(world);
     world.works.refresh_revs();
     super::build::reindex(world);
     super::build::prune_laid(world);

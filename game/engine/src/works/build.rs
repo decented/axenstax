@@ -230,7 +230,7 @@ pub fn reindex(world: &mut World) {
         }
     }
     let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
-    let guarded = ahash::AHashSet::new();
+    let guarded = super::sockets::guarded_cells(world);
     world.works_cells = CellIndex { columns, scans, next, last_reads, guarded };
 }
 
@@ -426,6 +426,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
         advance(def, row);
         row.step_started_tick = tick;
         // S9-5 — a step's villager hands count from the day it began (the first comes on the next alive day).
+        row.last_hand_day = day;
     });
     lent_a_hand(world, w.place, w.incarnation, &who);
     reindex(world);
