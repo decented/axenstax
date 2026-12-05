@@ -288,13 +288,20 @@ fn game_harness_handover_delayed_initial_personal_client_blocks_prediction_and_o
             .unwrap();
             hs.select_inventory_mode(mode).unwrap();
             hs.server.difficulty = crate::survival::Difficulty::Peaceful;
-            // No ambient mobs: a mob that dies near the only joiner is credited
-            // to it as the nearest player (D2b), which changes its personal
-            // record and issues a newer snapshot mid-test. On a slow GPU the
-            // joined load spans enough server ticks for that to happen (four
-            // Fish kills by tick 114 in gpu/oldgpu-r6). This test is about
-            // the initial delivery's ordering, so its world holds no mobs.
+            // No mobs: a mob that dies near the only joiner is credited to it
+            // as the nearest player (D2b), which changes its personal record
+            // and issues a newer snapshot mid-test. Fish scattered when the
+            // server generated its spawn chunks suffocate on the shore (squid
+            // AI); on a slow GPU the joined load spans enough server ticks for
+            // four of them to die (tick 114, gpu/oldgpu-r6 and the gate). This
+            // test is about the initial delivery's ordering, so its world holds
+            // no mobs: none spawn, and those already scattered are removed.
             hs.server.world.mobs_enabled = false;
+            let scattered: Vec<_> =
+                hs.server.ecs.query::<&crate::entity::MobKind>().iter().map(|(e, _)| e).collect();
+            for e in scattered {
+                hs.server.ecs.despawn(e).unwrap();
+            }
             let inner = hs.attach_test_remote_with_binding(Some(BINDING));
             let challenge = loop {
                 let packet = inner.try_recv_from_server().unwrap();
