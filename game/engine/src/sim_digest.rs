@@ -582,6 +582,19 @@ impl GameServer {
             e.f32(p.sprint_boots_mult);
             e.f32(p.fall_distance);
             e.debug(&p.pending_landing);
+            // Tier 3 S8g-2 step 5 (plan §9) — the rope, field by field, and the body epoch.
+            e.bool(p.rope.is_some());
+            if let Some(rope) = p.rope {
+                e.i32(rope.cell.x);
+                e.i32(rope.cell.y);
+                e.i32(rope.cell.z);
+                e.u8(rope.face);
+                e.f32(rope.length);
+                e.bool(rope.taut);
+            }
+            e.u32(sp.body_epoch);
+            e.u64(sp.epoch_from);
+            e.bool(sp.death_fenced);
             e.f32(sp.yaw);
             e.f32(sp.pitch);
             e.vec3(sp.spawn_pos);
@@ -643,6 +656,13 @@ impl GameServer {
                 e.f32(input.yaw);
                 e.f32(input.pitch);
                 e.f32(input.health_delta);
+                // Tier 3 S8g-2 step 5 (plan §9) — the input's flag mask as the checkpoint encodes
+                // it, the grapple edges (bits 13 and 14) included.
+                let mut flags = 0u32;
+                for (bit, on) in crate::authority_checkpoint::intent_flags(&input.intent).into_iter().enumerate() {
+                    flags |= u32::from(on) << bit;
+                }
+                e.u32(flags);
             }
 
             e.u64(sp.hotbar_slot as u64);

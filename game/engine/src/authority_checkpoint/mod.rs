@@ -69,6 +69,7 @@ mod codec;
 mod deaths;
 mod manifest;
 mod players;
+pub(crate) use players::intent_flags;
 mod record_set;
 mod lava_records;
 mod records;

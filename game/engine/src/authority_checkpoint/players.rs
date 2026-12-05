@@ -52,7 +52,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         pack_unfit_feedback: _,
         // encoded
         death_handled: _,
-        // encoded (position, velocity, ground and water flags, fall state)
+        // encoded (position, velocity, ground and water flags, fall state; the rope in the grapple
+        // section, schema 8). `Player` is destructured below, so a field added there is classed too.
         player: _,
         // encoded (through the window section)
         inventory: _,
@@ -206,15 +207,36 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         shield_owed: _,
         // left out: a log-once flag
         shield_flag_logged: _,
-        // left out until S8g-2 step 5 (plan §9), which puts the rope in the checkpoint: the body
-        // epoch and its first input, the death fence and a log-once flag
+        // encoded (the grapple section, schema 8: plan §9), with the rope on `player`
         body_epoch: _,
+        // encoded (the grapple section)
         epoch_from: _,
+        // encoded (the grapple section)
         death_fenced: _,
+        // left out: a log-once flag
         grapple_flag_logged: _,
         // left out: a host seat's rope sample for the peer list, sent again by the host each tick
         trusted_rope: _,
     } = sp;
+}
+
+/// Every field of `Player` (the body), named once: the body section encodes all but the rope,
+/// which the grapple section does (Tier 3 S8g-2 step 5, plan §9). No `..`, as above.
+#[allow(dead_code)]
+fn every_body_field_is_accounted_for(p: &crate::physics::Player) {
+    let crate::physics::Player {
+        // encoded (the body section)
+        pos: _,
+        velocity: _,
+        on_ground: _,
+        flying: _,
+        in_water: _,
+        sprint_boots_mult: _,
+        fall_distance: _,
+        pending_landing: _,
+        // encoded (the grapple section)
+        rope: _,
+    } = p;
 }
 
 pub(super) fn write_all(w: &mut Writer, players: &[ServerPlayer]) -> Result<(), String> {
@@ -240,6 +262,7 @@ fn write_one(w: &mut Writer, sp: &ServerPlayer) -> Result<(), String> {
     write_session(w, sp);
     write_window(w, sp)?;
     write_seat(w, sp);
+    write_grapple(w, sp);
     Ok(())
 }
 
@@ -250,6 +273,7 @@ fn read_one(r: &mut Reader<'_>) -> Result<ServerPlayer, Malformed> {
     read_session(r, &mut sp)?;
     read_window(r, &mut sp)?;
     read_seat(r, &mut sp)?;
+    read_grapple(r, &mut sp)?;
     Ok(sp)
 }
 
@@ -475,8 +499,9 @@ const INPUT_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8 + 2 + 1 + 4;
 /// bit clear) read as before. Bit 11 is a spyglass look (pt1124 review 4 item 7);
 /// bit 12 is a raised shield (review 4 item 6). Bits 13 and 14 are the grappling
 /// hook's fire and let-go edges (Tier 3 S8g-2, schema 8), so a restored queued
-/// input steps exactly as it would have.
-fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 15] {
+/// input steps exactly as it would have. The `players` digest hashes the same mask
+/// (`sim_digest`, S8g-2 step 5), so a restore that lost a flag can't read as equal.
+pub(crate) fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 15] {
     [
         i.sprint,
         i.sneak,
@@ -666,6 +691,46 @@ fn read_seat(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malformed>
     sp.seat_input.sneak = r.bool()?;
     sp.seat_input.jump = r.bool()?;
     sp.local_seated = r.bool()?;
+    Ok(())
+}
+
+/// Tier 3 S8g-2 step 5 (plan §9, owner call 4) — the grappling hook's rope and the body epoch
+/// (its number, its first input and the death fence), so a checkpoint restored in the harness
+/// continues bit for bit. Never in a save, sidecar, export or replay. A rope no server holds is
+/// refused: a face past 5, a length that is not a number or outside `MIN_LEN..=MAX_LEN`, or a
+/// cell outside the wire domain (`grapple::cell_in_domain`).
+fn write_grapple(w: &mut Writer, sp: &ServerPlayer) {
+    w.opt(sp.player.rope, |w, rope| {
+        w.i32(rope.cell.x);
+        w.i32(rope.cell.y);
+        w.i32(rope.cell.z);
+        w.u8(rope.face);
+        w.f32(rope.length);
+        w.bool(rope.taut);
+    });
+    w.u32(sp.body_epoch);
+    w.u64(sp.epoch_from);
+    w.bool(sp.death_fenced);
+}
+
+fn read_grapple(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malformed> {
+    sp.player.rope = r.opt(|r| {
+        let cell = glam::IVec3::new(r.i32()?, r.i32()?, r.i32()?);
+        let face = r.u8()?;
+        let length = r.f32()?;
+        let taut = r.bool()?;
+        let held = face < 6
+            && length.is_finite()
+            && (crate::grapple::MIN_LEN..=crate::grapple::MAX_LEN).contains(&length)
+            && crate::grapple::cell_in_domain(cell);
+        if !held {
+            return Err(Malformed("a rope no server holds"));
+        }
+        Ok(crate::grapple::Rope { cell, face, length, taut })
+    })?;
+    sp.body_epoch = r.u32()?;
+    sp.epoch_from = r.u64()?;
+    sp.death_fenced = r.bool()?;
     Ok(())
 }
 
