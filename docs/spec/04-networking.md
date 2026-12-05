@@ -6001,11 +6001,17 @@ normal owner before teardown; after actual park, leaving the joined world
 the parked link may rely on; it returns to the joined game if the link is
 handed back, and is given back to the router when the session ends without
 it (review L5). The control pump (`poll_handover`) runs every
-frame in every mode next to `poll_online`, never from the game tick. The
-handover session past actual park is not cleared by leaving the world: it
-keeps its connection and continues to Ready after its joined world,
-`RemoteClient` and HUD are gone (an unanswered proposal is declined on
-leave). A source handover is cancelled when the host leaves, before any save
+frame in every mode next to `poll_online`, never from the game tick.
+**As built since D2c3 (06676fd3; corrected here 2026-12-05, OLD-GPU-RED):**
+leaving the joined world before `Prepared` cancels the handover. In
+`Accepted`, `Receiving`, `Importing` and `Ready` the recipient's personal
+control needs its joined client, so the next pump with no `RemoteClient`
+aborts ("The joined participant left during handover.", sent to the source
+as an Abort, which resumes). This replaced the earlier rule that a session
+past actual park kept its connection and continued to Ready after the
+joined world, `RemoteClient` and HUD were gone. From `Prepared` on, the wait
+still outlives the world (below). An unanswered proposal is declined on
+leave. Tested (`game_harness_handover_recipient_consents_while_joined_and_leaving_before_prepared_cancels`). A source handover is cancelled when the host leaves, before any save
 and while the world and link still exist; the lobby then says so in its
 `menu.notice` (a toast set in the world would never be drawn there). On a pre-Ready abort the
 recipient's connection and waiting gameplay go back to the parked
@@ -6554,7 +6560,7 @@ protocol error read in the same batch as the Prepared frame, a Cancel), and
 Leaving the joined world ends a `Prepared` session (`handover_on_leave` ->
 `end_recipient`): the wait is handed over, the router lease goes back and
 the link closes with it, and no Abort is sent (the ack has left); a session
-before Prepared still carries on to Ready in the lobby. Tested: leaving
+before Prepared is cancelled by the leave (D2c3, above). Tested: leaving
 while Prepared ends the session and the resumer still activates the import
 on Committed. CP13 (CP12 review MEDIUM-1): the leave can close the link
 before a slow source has read the ack, so a frozen source's

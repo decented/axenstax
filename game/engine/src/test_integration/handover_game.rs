@@ -576,28 +576,29 @@ fn arm_consent(hg: &mut HeadlessGame) {
 
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
-fn game_harness_handover_recipient_consents_while_joined_and_keeps_its_session_after_leaving() {
+fn game_harness_handover_recipient_consents_while_joined_and_leaving_before_prepared_cancels() {
+    // D2c3 (06676fd3): until the durable receipt (Prepared) the recipient's
+    // personal control needs its joined client, so leaving the joined world
+    // before then cancels the handover (`pump_handover_recipient`: "The joined
+    // participant left during handover."), and the source hears the cancel and
+    // resumes. Past Prepared the wait continues without the world
+    // (`game_harness_handover_recipient_leaving_before_the_source_reads_the_ack_still_activates`).
+    // This test used to expect the pre-D2c3 rule (the session carried on to
+    // Ready after leaving) and failed on every machine since; OWNER NOTE
+    // candidate in the internal oldgpu notes.
     let mut j = joined("dst-leave");
     let mut src = consented(&mut j);
-    // The player leaves the joined world mid-transfer: the RemoteClient and
-    // the world go, the session (and its connection) carry on to Ready.
     assert!(j.hg.state.leave_world(crate::world_exit::SaveChoice::Discard, crate::world_exit::ExitTo::Lobby));
     assert!(j.hg.state.remote_client.is_none());
     assert!(
         matches!(&j.hg.state.handover, Some(Handover::Recipient(s)) if s.holds_lease()),
         "leaving the world released the lease the session holds"
     );
-    // CP21: a wall-clock bound (on the slow ecryptfs test folder the
-    // import outlasted ROUNDS frames).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-    while std::time::Instant::now() < deadline {
-        j.hg.frames(1);
-        if src.pump(&mut j.hs, live(), now()).is_err() || src.stage() == SourceStage::ReadyVerified {
-            break;
-        }
-    }
-    assert_eq!(src.stage(), SourceStage::ReadyVerified, "the session didn't survive leaving the world");
-    assert_eq!(recipient_stage(&j.hg), Some(RecipientStage::Ready));
+    j.hg.frames(1);
+    assert!(j.hg.state.handover.is_none(), "leaving before Prepared ends the recipient session");
+    assert!(src.pump(&mut j.hs, live(), now()).is_err(), "the source hears the cancel");
+    assert_eq!(src.stage(), SourceStage::Aborted("The other player cancelled the handover."));
+    assert!(!j.hs.handover_frozen(), "the source resumes");
 }
 
 #[test]
