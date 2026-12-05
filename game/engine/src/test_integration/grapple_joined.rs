@@ -151,6 +151,13 @@ impl Joiner {
     /// One client tick (the step, then `network_send_input`), then one server tick and the
     /// receive half.
     fn step(&mut self, hs: &mut HostedServer, moves: PlayerIntent) {
+        self.client_step(moves);
+        self.server_tick(hs);
+    }
+
+    /// The client half alone: the step and its send, with no server tick (a host that has
+    /// stalled while its joiner's inputs keep arriving).
+    fn client_step(&mut self, moves: PlayerIntent) {
         // The step: a latched fire waits for the new body after a local transition.
         let hold = self.pressed && self.body.rope.is_none() && self.pred.hold_fire();
         self.pred.tick_fire_hold();
@@ -198,7 +205,6 @@ impl Joiner {
         if self.pred.sent_edges(seq, fire, input.grapple_release) {
             self.body.cut_rope();
         }
-        self.server_tick(hs);
     }
 
     fn server_tick(&mut self, hs: &mut HostedServer) {
@@ -238,6 +244,14 @@ impl Joiner {
         if let Some(predicted) = self.predicted.get(&acked) {
             self.max_error = self.max_error.max((server - *predicted).length());
             self.compared += 1;
+        }
+        if state.own_riding.is_some() {
+            // Seated, as `game_loop` wires it: the server pins the body; hear the epoch and hold.
+            if let Some(body) = own.body() {
+                self.pred.hear_epoch(body);
+            }
+            self.pred.seated(acked);
+            return;
         }
         let r = self.pred.reconcile_with(acked, server, own.body(), &mut self.body, &self.world, &self.registry, PlayMode::Survival);
         self.outcomes.push(r);
@@ -472,4 +486,116 @@ fn joiner_and_server_swing_agree_matched_seqs() {
         assert_eq!(j.corrections(), 0, "{at}: {:?}", j.outcomes);
         assert_eq!(j.body.rope, j.server_rope(&hs), "{at}");
     }
+}
+
+/// The fire edge of every input the server holds for `slot`, held then queued.
+fn server_queued_fires(hs: &HostedServer, slot: usize) -> usize {
+    let sp = &hs.server.players[slot];
+    sp.pending_intent.iter().chain(sp.intent_queue.iter()).filter(|q| q.intent.grapple_fire).count()
+}
+
+/// S8g-2 fix round (Codex diff review, major 2) — the overflow in production. The host stalls
+/// about a second while its joiner keeps stepping and sending, one input a step: twenty inputs
+/// wait in the slot's inbound queue, G pressed on the sixth. The host wakes and reads
+/// `MAX_PACKETS_PER_TICK` (10) a tick: the first tick admits ten and steps at most
+/// `MAX_INTENTS_PER_TICK` of them, so the fire still waits; the second admits ten more, the
+/// queue passes `MAX_QUEUED_INTENTS` and its oldest are evicted, the fire among them. Plan §7:
+/// an evicted fire is cancelled, never carried and never applied late; the server body never
+/// hangs. The client predicted the hook; the echo corrects it (no rope on the client, the bodies
+/// agree), and nothing is stuck: G again hooks on both copies.
+#[test]
+fn a_host_stall_that_evicts_a_queued_fire_cancels_it_and_the_client_converges() {
+    const STALL: usize = 20;
+    const FIRE_AT: usize = 6;
+    let mut hs = start("stall");
+    let mut j = Joiner::join(&mut hs, ARENA, 0);
+    for n in 1..=STALL {
+        if n == FIRE_AT {
+            j.press();
+        }
+        j.client_step(PlayerIntent::default());
+    }
+    let &[(fire_seq, _)] = j.fires_sent.as_slice() else { panic!("one fire went out: {:?}", j.fires_sent) };
+    assert_eq!(j.body.rope.map(|r| r.cell.z), Some(WALL_Z), "the client predicted the hook");
+    let slot = j.slot;
+    let applied_before = hs.server.players[slot].last_applied_input;
+    assert!(applied_before < fire_seq, "the server has not stepped the fire yet");
+
+    // The host wakes. The first tick admits ten inputs, the fire among them, and steps a few.
+    j.server_tick(&mut hs);
+    assert_eq!(server_queued_fires(&hs, slot), 1, "after the first tick the fire waits in the queue");
+    assert!(hs.server.players[slot].last_applied_input < fire_seq, "and has not been stepped");
+    assert!(j.server_rope(&hs).is_none());
+    // The second admits ten more: the queue overflows and the fire is evicted.
+    j.server_tick(&mut hs);
+    assert_eq!(server_queued_fires(&hs, slot), 0, "the overflow evicted the fire");
+    assert!(hs.server.players[slot].last_applied_input > fire_seq, "the server stepped past it");
+    assert!(j.server_rope(&hs).is_none(), "the evicted fire never ran");
+    assert!(j.body.rope.is_none(), "the echo past the fire corrected the client");
+
+    // The client steps on one to one while the server works through its backlog.
+    for n in 0..40 {
+        j.step(&mut hs, PlayerIntent::default());
+        assert!(j.server_rope(&hs).is_none(), "step {n}: never applied late");
+        assert!(j.body.rope.is_none(), "step {n}: and the client never re-hangs");
+    }
+    let sp = &hs.server.players[slot];
+    // The backlog stays bounded (one input arrives a step and one is stepped, so what the burst
+    // left stands until the client pauses: the step credit's rule, not the hook's).
+    assert!(sp.intent_queue.len() <= crate::server::MAX_QUEUED_INTENTS, "the backlog is bounded: {}", sp.intent_queue.len());
+    // (The correction is the rope's: the echo past the fire carries none and the replay starts
+    // after it. The hook was this step's only difference, so the positions already agree.)
+    assert!((j.body.pos - sp.player.pos).length() < 1e-4, "the bodies agree");
+
+    // Nothing is stuck: G again hooks on both copies.
+    j.press();
+    let backlog = sp.intent_queue.len() + 4;
+    for _ in 0..backlog {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "the next G hooks on the server");
+    assert_eq!(j.body.rope, j.server_rope(&hs), "and on the client, the same rope");
+}
+
+/// S8g-2 fix round (Codex diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
+/// — a fire goes out, and before the server steps it the body is seated and set down again, two
+/// ticks the client hears in ONE poll (only the later update, unseated, two epochs on). The fire
+/// was authored for the old body: the server never runs it, the client's replay drops it, and
+/// neither copy hangs afterwards. The next G hooks on both.
+#[test]
+fn mount_and_dismount_in_one_poll_never_fires_the_old_shot() {
+    let mut hs = start("seat-poll");
+    let mut j = Joiner::join(&mut hs, ARENA, 0);
+    let slot = j.slot;
+    let epoch = hs.server.players[slot].body_epoch;
+    assert_eq!(j.pred.epoch(), epoch);
+    j.press();
+    j.client_step(PlayerIntent::default());
+    assert_eq!(j.fires_sent.len(), 1);
+    assert_eq!(j.body.rope.map(|r| r.cell.z), Some(WALL_Z), "the client predicted the hook");
+    let at = hs.server.players[slot].player.pos;
+    let horse = crate::entity::spawn_mob(&mut hs.server.ecs, crate::mob::MobType::Horse, at + Vec3::X);
+    hs.server.seat(slot, horse);
+    hs.tick();
+    assert!(hs.server.players[slot].riding.is_some(), "seated");
+    assert!(j.server_rope(&hs).is_none(), "the shot for the old body did not run in the saddle");
+    let server = &mut hs.server;
+    server.players[slot].dismount(&mut server.ecs, &server.world, &server.registry);
+    server.players[slot].player.pos = at;
+    // The second tick, then the client's one poll: both updates at once.
+    j.server_tick(&mut hs);
+    assert_eq!(hs.server.players[slot].body_epoch, epoch.wrapping_add(2), "seat and dismount each fenced");
+    assert_eq!(j.pred.epoch(), epoch.wrapping_add(2), "the client heard the later epoch in one poll");
+    assert!(j.body.rope.is_none(), "the replay dropped the old shot");
+    for n in 0..20 {
+        j.step(&mut hs, PlayerIntent::default());
+        assert!(j.server_rope(&hs).is_none(), "step {n}: the server never runs the old shot");
+        assert!(j.body.rope.is_none(), "step {n}: nor the client");
+    }
+    j.press();
+    for _ in 0..3 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "the next G hooks on the server");
+    assert_eq!(j.body.rope, j.server_rope(&hs), "and on the client");
 }

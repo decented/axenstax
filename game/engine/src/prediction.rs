@@ -363,6 +363,12 @@ impl OwnPrediction {
         self.sent.len()
     }
 
+    /// The sequence numbers of the held inputs that carry a fire (the tests' view).
+    #[cfg(test)]
+    pub fn held_fires(&self) -> Vec<u64> {
+        self.sent.iter().filter(|s| s.intent.grapple_fire).map(|s| s.seq).collect()
+    }
+
     /// Send this tick's input over `client` and hold what this client
     /// predicted from it under the sequence number it went out with — the
     /// number the server acknowledges ([`RemoteClient::send_input`] stamps

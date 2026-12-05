@@ -83,6 +83,22 @@ impl Joined {
         }
     }
 
+    /// `n` client fixed steps, each with its send (exactly one input each: no frame's real-time
+    /// accumulator can add a step), and NO server tick: a host whose game thread has stalled
+    /// while its joiner's inputs keep arriving.
+    fn client_steps(&mut self, n: u32) {
+        for _ in 0..n {
+            self.hg.ticks(1);
+            self.hg.state.network_send_input();
+        }
+    }
+
+    /// The fire edges of the inputs the server holds for this joiner, held then queued.
+    fn server_queued_fires(&self) -> usize {
+        let sp = &self.server.server.players[self.slot];
+        sp.pending_intent.iter().chain(sp.intent_queue.iter()).filter(|q| q.intent.grapple_fire).count()
+    }
+
     fn until(&mut self, what: &str, max: u32, done: impl Fn(&Self) -> bool) {
         for _ in 0..max {
             if done(self) {
@@ -630,4 +646,101 @@ fn game_harness_grapple_strict_refused_on_no_lend_before_a_body() {
     let bodies = hs.server.players.len();
     assert!(hs.select_inventory_mode(InventoryMode::Strict).is_err(), "Strict is refused at selection");
     assert_eq!(hs.server.players.len(), bodies, "and no body was made");
+}
+
+/// S8g-2 fix round (Codex diff review, major 2) — the overflow in production, through the real
+/// client. The steady fixture above steps one to one; here the host stalls about a second while
+/// the client keeps stepping and sending (20 inputs, G taken by the sixth). The host wakes,
+/// admits them (`MAX_PACKETS_PER_TICK` a tick, more on a catch-up read) and its queue overflows:
+/// the fire, received and then stepped past without ever running, was evicted and cancelled
+/// (plan §7), never applied late. The client predicted the
+/// hook and converges by the correction to no rope, the bodies agree, and the next G hangs both.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_joined_host_stall_evicts_a_fire_and_the_client_converges() {
+    let mut j = joined("grapple-j-stall", InventoryMode::Mirror);
+    j.aim_up();
+    j.client_steps(5);
+    j.hg.state.input.key_pressed(KeyCode::KeyG);
+    frame0(&mut j.hg); // the frame latches the press (no step)
+    j.hg.state.input.key_released(KeyCode::KeyG);
+    j.client_steps(15); // the next step takes it: the sixth input of the stall
+    assert_eq!(j.client_rope().map(|r| r.cell.to_array()), Some(j.ceiling()), "the client predicted the hook");
+    assert_eq!(j.server_rope(), None);
+    let fire_seq = match j.hg.state.own_prediction.held_fires().as_slice() {
+        &[seq] => seq,
+        other => panic!("one fire went out: {other:?}"),
+    };
+    // What a tick evicted, at least: what the body held before it and received during it, less
+    // what it holds after and the most one tick steps (`MAX_INTENTS_PER_TICK`). (An evicted input
+    // is always older than the next one stepped, so `last_applied_input` never shows it.)
+    let held = |j: &Joined| {
+        let sp = &j.server.server.players[j.slot];
+        (sp.pending_intent.iter().count() + sp.intent_queue.len()) as i64
+    };
+    let received = |j: &Joined| j.server.server.players[j.slot].last_input_tick as i64;
+    let mut most_evicted = 0;
+    for t in 0..60 {
+        let (held_before, received_before) = (held(&j), received(&j));
+        j.server.tick();
+        let evicted = held_before + received(&j) - received_before - held(&j) - crate::server::MAX_INTENTS_PER_TICK as i64;
+        most_evicted = most_evicted.max(evicted);
+        assert_eq!(j.server_rope(), None, "tick {t}: the server never runs the evicted fire");
+        // Then the client's frame, one to one from here.
+        j.hg.state.tick_accumulator = crate::TICK_DURATION;
+        j.hg.state.last_tick = web_time::Instant::now();
+        j.hg.frames(1);
+    }
+    let sp = &j.server.server.players[j.slot];
+    assert!(sp.last_applied_input > fire_seq, "the server stepped past the fire ({fire_seq}, at {})", sp.last_applied_input);
+    assert!(most_evicted > 0, "the stall overflowed the queue");
+    assert_eq!(j.server_queued_fires(), 0);
+    assert!(sp.intent_queue.len() <= crate::server::MAX_QUEUED_INTENTS, "the backlog is bounded: {}", sp.intent_queue.len());
+    assert_eq!(j.client_rope(), None, "the client converged to no rope");
+    j.steps(4);
+    let (client, server) = (j.hg.state.players[0].player.pos, j.server.server.players[j.slot].player.pos);
+    assert!((client - server).length() < 0.05, "the bodies agree: {client} {server}");
+    // Not stuck.
+    j.hook_ceiling();
+}
+
+/// S8g-2 fix round (Codex diff review, minor 2; plan §14 `mount_and_dismount_in_one_poll_fence_replay`)
+/// — through the real client: a fire is sent, and before the server steps it the body is seated
+/// and set down again, two server ticks whose updates the client takes in ONE poll (the later,
+/// unseated, two epochs on). The old shot never runs on the server, the client's replay drops
+/// it, neither copy hangs afterwards, and the next G hangs both.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_grapple_joined_mount_and_dismount_in_one_poll_fence_replay() {
+    let mut j = joined("grapple-j-seat-poll", InventoryMode::Mirror);
+    let epoch = j.server.server.players[j.slot].body_epoch;
+    j.aim_up();
+    j.hg.state.input.key_pressed(KeyCode::KeyG);
+    frame0(&mut j.hg);
+    j.hg.ticks(1);
+    j.hg.state.network_send_input();
+    j.hg.state.input.key_released(KeyCode::KeyG);
+    assert_eq!(j.client_rope().map(|r| r.cell.to_array()), Some(j.ceiling()), "the client predicted the hook");
+    let at = j.server.server.players[j.slot].player.pos;
+    let horse = crate::entity::spawn_mob(&mut j.server.server.ecs, crate::mob::MobType::Horse, at + glam::Vec3::X);
+    j.server.server.seat(j.slot, horse);
+    j.server.tick();
+    assert!(j.server.server.players[j.slot].riding.is_some(), "seated");
+    assert_eq!(j.server_rope(), None, "the old shot did not run in the saddle");
+    let server = &mut j.server.server;
+    server.players[j.slot].dismount(&mut server.ecs, &server.world, &server.registry);
+    server.players[j.slot].player.pos = at;
+    j.server.tick();
+    assert_eq!(j.server.server.players[j.slot].body_epoch, epoch.wrapping_add(2), "seat and dismount each fenced");
+    // One poll takes both updates.
+    frame0(&mut j.hg);
+    assert_eq!(j.hg.state.own_prediction.epoch(), epoch.wrapping_add(2), "the client heard the later epoch in one poll");
+    assert_eq!(j.hg.state.players[0].mirror_mount, None, "and is on its feet");
+    assert_eq!(j.client_rope(), None, "the replay dropped the old shot");
+    for t in 0..20 {
+        j.steps(1);
+        assert_eq!(j.server_rope(), None, "step {t}: the server never runs the old shot");
+        assert_eq!(j.client_rope(), None, "step {t}: nor the client");
+    }
+    j.hook_ceiling();
 }
