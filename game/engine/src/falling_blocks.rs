@@ -24,7 +24,14 @@ const SCAN_RADIUS: i32 = 16;
 /// place spares it (Tier 3 S2, review of B3)? A falling block is a process with no actor, so it
 /// does not displace a water source a player built inside a place in Survival (`places::protect::
 /// spares`, T §7.5, the table's Falling row): it lands on top of it, as on any cell it cannot enter.
+///
+/// Tier 3 S9-5 — nor into a Great Work's socket (in its Keystones step) or its lamp or plaque cell (while it is
+/// under way): `works::sockets::socket_refuses`. Both the scan and the move ask here, and a refused fall `continue`s
+/// before either write, so the block stays where it is and no item is made.
 fn can_fall_into(world: &World, x: i32, y: i32, z: i32) -> bool {
+    if crate::works::sockets::socket_refuses(world, (x, y, z)) {
+        return false;
+    }
     match world.get_block(x, y, z) {
         block::AIR => true,
         block::WATER => !crate::places::protect::spares(world, (x, y, z), None),

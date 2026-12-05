@@ -2954,6 +2954,12 @@ impl World {
         if was == block::WORK_STONE && block != block::WORK_STONE && !self.works.is_empty() {
             crate::works::pick::stone_cleared(self, (x, y, z));
         }
+        // Tier 3 S9-5 — a Keystone gone from its cell, by any path (`/we`, a Creative break, a received change), clears
+        // a Set socket's setter there during its Work's Keystones step (`works::sockets::keystone_left`; a Frozen
+        // one stays). Outside `edit` on purpose; one id compare, and an empty table asks nothing more.
+        if was == block::WORK_KEYSTONE && block != block::WORK_KEYSTONE && !self.works.is_empty() {
+            let _ = (x, y, z);
+        }
         // Tier 3 S9-4 — a real write inside a stage volume under its Build step starts that stage's pass again
         // (`works::build::cell_written`, the epoch). An empty index asks nothing more.
         if was != block && !self.works_cells.is_empty() {

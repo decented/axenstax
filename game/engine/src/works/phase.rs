@@ -50,6 +50,8 @@ pub fn run(world: &mut World, tick_counter: u64) {
     }
     // S9-4 — the Build step scan (its budget is world-wide).
     super::build::scan_beat(world, tick_counter);
+    // S9-5 — villager hands, and a Keystones step whose sockets are all set.
+    super::sockets::beat(world, tick_counter);
 }
 
 /// Is the stone at `c` gone, on evidence (fix round, review minor)? Its own section must be resident, live or evicted

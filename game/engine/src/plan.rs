@@ -1881,6 +1881,13 @@ pub fn tick_build_reporting(
             next_index += 1;
             continue;
         }
+        // Tier 3 S9-5 — nor into a Great Work's socket (in its Keystones step) or its lamp or plaque cell (while it
+        // is under way): skipped at no cost, on a direct and a resumed build alike (`works::sockets::socket_refuses`).
+        if crate::works::sockets::socket_refuses(world, (wx, wy, wz)) {
+            skipped.push(cell.block_id);
+            next_index += 1;
+            continue;
+        }
         // Living world S2 (Tier 2 §2.1) — nor may it stamp over a block someone
         // else built inside a Commons: skipped the same way, at no material cost
         // (the items come back with the other leftovers).
@@ -2377,6 +2384,8 @@ pub fn complete_build(
                 && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
                 // Nor does it replace a Hearth or a Works block, any block keyed by its cell (Tier 3 §7.5).
                 && !crate::places::protect::is_cell_keyed(world.get_block(plaque_x, y, plaque_z))
+                // Nor into a Great Work's socket, lamp or plaque cell (Tier 3 S9-5).
+                && !crate::works::sockets::socket_refuses(world, (plaque_x, y, plaque_z))
                 // Nor does it go over a container: the same rule, a cell the plaque passes over for the
                 // next one up, and no plaque when all eight are taken (C2g, [D] review of C2, 2026-11-18).
                 && !crate::places::protect::holds_stored_items(world, (plaque_x, y, plaque_z), world.get_block(plaque_x, y, plaque_z))

@@ -53,6 +53,9 @@ pub struct Works {
     /// The stage anchors of a sleeping world's carried field (S9-4, `--no-lend`): read once at the restore, so a
     /// Work anchor is still known as one (`works::build::is_work_anchor`) and neither world copy stamps it.
     carried_anchors: Vec<crate::places::state::Cell>,
+    /// The sockets of the carried field's Works in their Keystones step (S9-5, `--no-lend`): a Keystone placed into
+    /// one is refused with the asleep line, so it never lands there with no setter.
+    carried_sockets: Vec<crate::places::state::Cell>,
     /// The stage-build locks waiting for the next machine sweep to spill them at their anchors (S9-4 fix round):
     /// part of the field, counted in `encoded` and `committed` like a row.
     spills: Vec<state::SavedSpill>,
@@ -67,6 +70,7 @@ impl Default for Works {
             next_rev: 1,
             carried: None,
             carried_anchors: Vec::new(),
+            carried_sockets: Vec::new(),
             spills: Vec::new(),
         }
     }
@@ -84,13 +88,25 @@ impl Works {
         &self.carried_anchors
     }
 
-    /// Record a sleeping world's carried field and its stage anchors (S9-4): the field is decoded only to read
-    /// them, and carried back byte for byte whatever it holds.
+    /// The Keystones-step sockets of the carried field (a sleeping world's), empty otherwise.
+    pub fn carried_sockets(&self) -> &[crate::places::state::Cell] {
+        &self.carried_sockets
+    }
+
+    /// Record a sleeping world's carried field, its stage anchors (S9-4) and its open Keystones steps' sockets
+    /// (S9-5): the field is decoded only to read them, and carried back byte for byte whatever it holds.
     pub(crate) fn carry(&mut self, blob: Option<state::SavedWorksBlob>) {
-        self.carried_anchors = blob
+        let saved = blob.as_ref().and_then(|b| super::save::decode(b).ok());
+        self.carried_anchors = saved.as_ref().map(|s| s.works.iter().filter_map(|w| w.stage_anchor).collect()).unwrap_or_default();
+        self.carried_sockets = saved
             .as_ref()
-            .and_then(|b| super::save::decode(b).ok())
-            .map(|s| s.works.iter().filter_map(|w| w.stage_anchor).collect())
+            .map(|s| {
+                s.works
+                    .iter()
+                    .filter_map(|_| None::<Vec<crate::places::state::Cell>>)
+                    .flatten()
+                    .collect()
+            })
             .unwrap_or_default();
         self.carried = Some(blob);
     }

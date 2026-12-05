@@ -26,6 +26,7 @@ pub mod pick;
 pub mod save;
 pub mod scrub;
 pub mod site;
+pub mod sockets;
 pub mod state;
 pub mod table;
 #[cfg(test)]

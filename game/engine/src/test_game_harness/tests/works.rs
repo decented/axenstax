@@ -381,3 +381,117 @@ fn game_harness_the_footing_rises_with_the_crew_and_no_plaque() {
         "the window offers the tower"
     );
 }
+
+/// Tier 3 S9-5 — a Keystone through the REAL local placement arm: the Lighthouse at its Keystones step (its footing
+/// and tower laid by hand, the standalone works beats complete both Build steps), seat 0 (signed out: the home
+/// credit) right-clicks a Keystone into a socket: the judge before the take, the write, the judged setter committed
+/// (`Person(Home)`, one item taken). A second Keystone into another socket by the same person, with no villager hand
+/// ready, is refused before anything is taken ("Someone else must set this one."): no item, no block, no setter. The
+/// window shows the Keystones row, and a Survival break of the set Keystone is refused.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_seat_sets_a_keystone_and_a_second_is_refused() {
+    isolate_saves();
+    let name = format!("works-keystone-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+    let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
+    let mut hg = HeadlessGame::boot_into_world(&name);
+    hg.state.difficulty = "peaceful".into();
+    hg.state.ecs.clear();
+    hg.state.set_play_mode(PlayMode::Survival);
+    hg.state.world.village_anchors.clear();
+    hg.state.world.pace = 2;
+    let _signed_out = crate::persona_bound::bound_as(1, None);
+
+    let p = hg.state.players[0].player.pos;
+    let base = crate::biome::SEA_LEVEL + 20;
+    let stone = (p.x.floor() as i32, base, p.z.floor() as i32);
+    for x in stone.0 - 12..=stone.0 + 12 {
+        for z in stone.2 - 12..=stone.2 + 12 {
+            hg.state.world.set_block(x, base - 1, z, block::STONE);
+            for y in base..crate::world::WORLD_HEIGHT {
+                hg.state.world.set_block(x, y, z, block::AIR);
+            }
+        }
+    }
+    let hearth = (stone.0 + 8, base, stone.2);
+    let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
+    hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
+    hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
+    pin_town(&mut hg, key);
+    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
+    hg.frames(2);
+    let centre = Vec3::new(stone.0 as f32 + 0.5, base as f32 + 0.5, stone.2 as f32 + 0.5);
+    aim(&mut hg, centre);
+    right_click(&mut hg);
+    hg.frames(2);
+    pin_town(&mut hg, key);
+    hg.state.choose_work(0, crate::works::def::LIGHTHOUSE).expect("chosen");
+    hg.state.close_work_stone(0);
+    let at = hg.state.world.works.at_stone(stone).unwrap();
+    let def = crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap();
+
+    // The footing, then the tower, laid by hand; the standalone works beats complete each Build step.
+    for want in [(1u8, 0u8), (1, 1)] {
+        let cells = crate::works::build::build_cells(def, hg.state.world.works.get(at).unwrap()).unwrap().2;
+        for (c, b) in cells {
+            hg.state.world.set_block(c.0, c.1, c.2, b);
+            hg.state.world.set_placed(c.0, c.1, c.2, true);
+        }
+        for _ in 0..4 {
+            pin_town(&mut hg, key);
+            hg.ticks(20);
+        }
+        let row = hg.state.world.works.get(at).unwrap();
+        assert_eq!((row.stage, row.step), want);
+    }
+
+    // Seat 0 on a pad inside the tower at the sockets' layer, a block under each of two sockets to place against.
+    let s0 = (stone.0, base + 19, stone.2 - 4);
+    let s1 = (stone.0 + 4, base + 19, stone.2);
+    let me = (stone.0 + 1, base + 19, stone.2 - 1);
+    for c in [s0, s1, me] {
+        hg.state.world.set_block(c.0, c.1 - 1, c.2, block::STONE);
+    }
+    hg.state.players[0].player.pos = Vec3::new(me.0 as f32 + 0.5, me.1 as f32, me.2 as f32 + 0.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    hg.frames(2);
+    let p0 = &mut hg.state.players[0];
+    for i in 0..36 {
+        p0.inventory.set_slot(i, None);
+    }
+    p0.inventory.set_slot(0, Some(ItemStack::new_block(block::WORK_KEYSTONE, 2)));
+    p0.hotbar_slot = 0;
+    let top = |c: (i32, i32, i32)| Vec3::new(c.0 as f32 + 0.5, c.1 as f32 - 0.02, c.2 as f32 + 0.5);
+    pin_town(&mut hg, key);
+    aim(&mut hg, top(s0));
+    right_click(&mut hg);
+    hg.frames(1);
+    assert_eq!(hg.state.world.get_block(s0.0, s0.1, s0.2), block::WORK_KEYSTONE, "set by the arm");
+    let row = hg.state.world.works.get(at).unwrap().clone();
+    assert_eq!(row.sockets, vec![(0, crate::works::state::Setter::Person(WorkKey::Home))], "the judged setter, committed");
+    assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, block::WORK_KEYSTONE), 1, "one taken");
+
+    // A second, with no villager hand ready: refused before anything is taken.
+    hg.state.toast = None;
+    aim(&mut hg, top(s1));
+    right_click(&mut hg);
+    hg.frames(1);
+    assert_eq!(hg.state.world.get_block(s1.0, s1.1, s1.2), block::AIR, "nothing written");
+    assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, block::WORK_KEYSTONE), 1, "nothing taken");
+    assert_eq!(hg.state.world.works.get(at).unwrap().sockets.len(), 1, "no setter");
+    assert_eq!(hg.state.toast.as_ref().map(|t| t.0.as_str()), Some(crate::works::sockets::SOMEONE_ELSE));
+    assert_eq!(crate::works::sockets::break_refusal(&hg.state.world, s0), Some(crate::works::sockets::KEYSTONES_HOLD), "a set Keystone holds");
+
+    // The window's Keystones row.
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
+    hg.frames(2);
+    pin_town(&mut hg, key);
+    aim(&mut hg, centre);
+    right_click(&mut hg);
+    hg.frames(2);
+    match hg.state.work_stone_view(0) {
+        Some(crate::works_ui::StoneView::Chosen { keystones: Some(k), .. }) => assert_eq!((k.set, k.count, k.hand_ready), (1, 4, false)),
+        other => panic!("the Keystones row: {other:?}"),
+    }
+}

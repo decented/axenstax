@@ -81,6 +81,7 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
     }
     let mut staged: Vec<(WorkCell, PlanData, String)> = Vec::new();
     let mut marked: Vec<WorkCell> = Vec::new();
+    let mut keystone_steps = 0usize;
     for stage in &w.stages {
         let plan = match &stage.plan {
             Some(p) => match plans(p) {
@@ -118,6 +119,11 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
                     problems.push(format!("{}: stage '{}' asks {hands} hands; 1 to {MAX_HANDS}", w.name, stage.name));
                 }
                 StepDef::Keystones { count, sockets } => {
+                    // S9-5 — a socket's index is its place in the Work's ONE Keystones step (the socket table).
+                    keystone_steps += 1;
+                    if keystone_steps > 9 {
+                        problems.push(format!("{}: stage '{}' holds a second Keystones step; a Work has one", w.name, stage.name));
+                    }
                     if sockets.len() > MAX_SOCKETS {
                         problems.push(format!("{}: stage '{}' marks {} sockets; at most {MAX_SOCKETS}", w.name, stage.name, sockets.len()));
                     }
@@ -382,4 +388,12 @@ fn works_lint_fails_stamp_now_in_works() {
     assert!(check_no_persona_reads(&files).is_err());
     let files = vec![("x.rs".to_string(), "/// never `Stamp::now` here\n// current_owner_pubkey\n".to_string())];
     assert!(check_no_persona_reads(&files).is_ok(), "a comment names it freely");
+}
+
+/// S9-5 — a socket's index is its place in the Work's one Keystones step: a second Keystones step is refused.
+#[test]
+fn works_lint_fails_a_second_keystones_step() {
+    let mut w = lighthouse();
+    w.stages[3].steps.insert(0, StepDef::Keystones { count: 1, sockets: vec![[0, 33, 3]] });
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("a second Keystones step"));
 }

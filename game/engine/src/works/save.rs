@@ -98,6 +98,9 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
 /// S9-4's lines (`works::build::reconcile`): a `stage_anchor` with no construction anchor becomes `None`, and a
 /// construction anchor at a dropped Work's anchor is cancelled and its lock spilled there. The Build cell index is
 /// rebuilt (`works::build::reindex`), whatever the field held.
+///
+/// S9-5's line (`works::sockets::reconcile`): in a Work's Keystones step, a Set socket whose resident cell holds no
+/// Keystone loses its setter.
 pub fn reconcile(world: &mut World) {
     if world.works.is_empty() {
         super::build::reindex(world);

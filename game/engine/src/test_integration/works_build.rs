@@ -16,30 +16,30 @@ use crate::works::{def, keys, testing};
 use crate::world::World;
 
 /// Persona A (seat 0), another persona B, a third C, the owner O.
-const A: [u8; 32] = [0xA1; 32];
-const B: [u8; 32] = [0xB2; 32];
-const C: [u8; 32] = [0xC3; 32];
-const O: [u8; 32] = [0x0C; 32];
-const BASE: i32 = crate::biome::SEA_LEVEL + 12;
-const PLACE: PlaceKey = PlaceKey::new(0, 0);
-const STONE: Cell = (8, BASE, 8);
+pub(super) const A: [u8; 32] = [0xA1; 32];
+pub(super) const B: [u8; 32] = [0xB2; 32];
+pub(super) const C: [u8; 32] = [0xC3; 32];
+pub(super) const O: [u8; 32] = [0x0C; 32];
+pub(super) const BASE: i32 = crate::biome::SEA_LEVEL + 12;
+pub(super) const PLACE: PlaceKey = PlaceKey::new(0, 0);
+pub(super) const STONE: Cell = (8, BASE, 8);
 /// The footing's stage anchor: the stone plus the stage offset (-6, 0, -6), one below (a stamp writes one above).
-const ANCHOR: Cell = (2, BASE - 1, 2);
+pub(super) const ANCHOR: Cell = (2, BASE - 1, 2);
 
-fn npub(k: [u8; 32]) -> String {
+pub(super) fn npub(k: [u8; 32]) -> String {
     crate::works::state::npub_of(&k)
 }
 
-fn person(k: [u8; 32]) -> WorkKey {
+pub(super) fn person(k: [u8; 32]) -> WorkKey {
     WorkKey::Npub(npub(k))
 }
 
-fn lighthouse() -> &'static def::WorkDef {
+pub(super) fn lighthouse() -> &'static def::WorkDef {
     def::work(def::LIGHTHOUSE).expect("the Lighthouse")
 }
 
 /// Every chunk of the box `min ..= max`, live (an empty one where none is).
-fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
+pub(super) fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
     for cx in min.0.div_euclid(16)..=max.0.div_euclid(16) {
         for cy in min.1.div_euclid(16)..=max.1.div_euclid(16) {
             for cz in min.2.div_euclid(16)..=max.2.div_euclid(16) {
@@ -52,7 +52,7 @@ fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
 }
 
 /// A Town at `key` (its Hearth in a corner of its own column) whose people are `members`.
-fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
+pub(super) fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
     let hearth = (key.cx * 16 + 1, 70, key.cz * 16 + 1);
     w.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     w.places.found_hearth(key, members.first().cloned(), hearth, 0).expect("founded");
@@ -68,7 +68,7 @@ fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
 
 /// The Town at `PLACE` alive, so its boons stand: the crew, and Stone free (a Town's Stone rung is plentiful).
 /// Without it the Town grants nothing, every cell is paid for and a build stamps two cells a tick.
-fn alive(w: &mut World) {
+pub(super) fn alive(w: &mut World) {
     let p = w.places.places.get_mut(&PLACE).unwrap();
     p.life = 800;
     p.life_known = true;
@@ -78,7 +78,7 @@ fn alive(w: &mut World) {
 
 /// A flat site for the Lighthouse at `stone` (ground under the footprint and the ring, every chunk of the Work's
 /// volume live), the stone set, and a Town at `place` whose people are seats 0 and 1.
-fn site_at(w: &mut World, stone: Cell, place: PlaceKey) {
+pub(super) fn site_at(w: &mut World, stone: Cell, place: PlaceKey) {
     for x in stone.0 - 12..=stone.0 + 12 {
         for z in stone.2 - 12..=stone.2 + 12 {
             w.set_block(x, stone.1 - 1, z, block::STONE);
@@ -89,31 +89,31 @@ fn site_at(w: &mut World, stone: Cell, place: PlaceKey) {
     town(w, place, &[AuthorKey::Local(0), AuthorKey::Local(1)]);
 }
 
-fn site_world() -> World {
+pub(super) fn site_world() -> World {
     let mut w = World::new();
     w.pace = 2;
     site_at(&mut w, STONE, PLACE);
     w
 }
 
-fn actor(seat: u8, persona: Option<[u8; 32]>) -> Actor {
+pub(super) fn actor(seat: u8, persona: Option<[u8; 32]>) -> Actor {
     Actor { key: keys::local(usize::from(seat), persona), standing: AuthorKey::Local(seat) }
 }
 
 /// The Lighthouse chosen at `STONE` by the home credit (seat 1): an unbound home credit, "Chose it" for Home.
-fn picked() -> (World, usize) {
+pub(super) fn picked() -> (World, usize) {
     let mut w = site_world();
     let at = pick::pick(&mut w, &BlockRegistry::new(), &actor(1, None), &Request { id: def::LIGHTHOUSE, stone: STONE, owner: None, tick: 400, day: 3 })
         .expect("picked");
     (w, at)
 }
 
-fn row(w: &World) -> crate::works::state::SavedWork {
+pub(super) fn row(w: &World) -> crate::works::state::SavedWork {
     w.works.get(w.works.at_stone(STONE).expect("the Work")).unwrap().clone()
 }
 
 /// A bag of `cobble` cobblestone and `glass` glass.
-fn bag(cobble: u32, glass: u32) -> Inventory {
+pub(super) fn bag(cobble: u32, glass: u32) -> Inventory {
     let mut inv = Inventory::new();
     for (b, mut n) in [(block::COBBLESTONE, cobble), (block::GLASS, glass)] {
         while n > 0 {
@@ -125,17 +125,17 @@ fn bag(cobble: u32, glass: u32) -> Inventory {
     inv
 }
 
-fn held(inv: &Inventory, b: BlockId) -> u32 {
+pub(super) fn held(inv: &Inventory, b: BlockId) -> u32 {
     plan::inventory_block_count(inv, b)
 }
 
-fn locked(w: &World, anchor: Cell, b: BlockId) -> u32 {
+pub(super) fn locked(w: &World, anchor: Cell, b: BlockId) -> u32 {
     w.construction_anchors.get(&anchor).map_or(0, |d| {
         d.locked_materials.iter().filter(|s| s.item == Item::Block(b)).map(|s| u32::from(s.count)).sum()
     })
 }
 
-fn ground(ecs: &hecs::World, b: BlockId) -> u32 {
+pub(super) fn ground(ecs: &hecs::World, b: BlockId) -> u32 {
     ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == Item::Block(b)).map(|(_, e)| u32::from(e.stack.count)).sum()
 }
 
@@ -146,7 +146,7 @@ fn start_as(w: &mut World, who: &Actor, inv: &mut Inventory, owner: Option<[u8; 
 }
 
 /// One run of the shared machines step (the sweep that stamps every anchor, on every path).
-fn machine_step(w: &mut World, ecs: &mut hecs::World, tick: u64) {
+pub(super) fn machine_step(w: &mut World, ecs: &mut hecs::World, tick: u64) {
     let (mut water, mut lava, mut fire) = (crate::water::WaterSystem::new(), crate::lava::LavaSystem::new(), crate::fire::FireSystem::new());
     let registry = BlockRegistry::new();
     let mut ctx = crate::block_machines::MachineCtx { world: w, ecs, water: &mut water, lava: &mut lava, fire: &mut fire, registry: &registry, tick };
@@ -173,7 +173,7 @@ fn run_build(w: &mut World, ecs: &mut hecs::World, anchor: Cell, limit: u64) {
 }
 
 /// `n` works-phase beats from tick `from` (the production entry; the scan is in it).
-fn beats(w: &mut World, from: u64, n: u64) -> u64 {
+pub(super) fn beats(w: &mut World, from: u64, n: u64) -> u64 {
     for k in 0..n {
         crate::works::phase::run(w, from + k * 20);
     }
@@ -186,7 +186,7 @@ fn footing_cells(w: &World) -> Vec<(Cell, BlockId)> {
 }
 
 /// Lay every Build cell of the stage under way by hand (`World::set_block`, placed), except `skip`.
-fn lay_all(w: &mut World, skip: &[Cell]) {
+pub(super) fn lay_all(w: &mut World, skip: &[Cell]) {
     for (c, b) in build::build_cells(lighthouse(), &row(w)).unwrap().2 {
         if !skip.contains(&c) {
             w.set_block(c.0, c.1, c.2, b);
@@ -200,7 +200,7 @@ fn laid_deeds(w: &World, stage: u8) -> Vec<WorkKey> {
 }
 
 /// The cells of the box `min ..= max` holding `b`.
-fn count_in(w: &World, min: Cell, max: Cell, b: BlockId) -> usize {
+pub(super) fn count_in(w: &World, min: Cell, max: Cell, b: BlockId) -> usize {
     let mut n = 0;
     for x in min.0..=max.0 {
         for y in min.1..=max.1 {

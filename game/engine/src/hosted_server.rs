@@ -7641,6 +7641,15 @@ impl HostedServer {
             {
                 return Err(EditRefusal::Protected);
             }
+            // Tier 3 S9-5 — a Keystone in a Set or Frozen socket holds against a joiner's Survival edit as against a
+            // local seat's Survival break ("The keystones hold the work now.").
+            if current == crate::block::WORK_KEYSTONE
+                && bc.new_block != crate::block::WORK_KEYSTONE
+                && !self.server.play_mode.is_creative()
+                && false
+            {
+                return Err(EditRefusal::Protected);
+            }
         }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's

@@ -186,3 +186,35 @@ fn a_joiner_break_of_a_stone_past_its_first_stage_is_refused() {
         assert_eq!(edit(&j), Err(EditRefusal::Protected), "{mode:?}: too far along");
     }
 }
+
+/// Tier 3 S9-5 — a Keystone in a Set socket holds against a joiner's Survival break as against a local seat's
+/// ("The keystones hold the work now."): the server refuses the edit (`validate_block_edit_as`, the same
+/// `works::sockets::break_refusal`), so the Keystone and its setter stand. A Keystone outside a socket is mined as any
+/// block is.
+#[test]
+fn a_joiner_cannot_break_a_set_keystone_in_survival() {
+    use crate::works::state::{SavedWork, Setter, WorkKey};
+    let mut j = joined_in("works-keystone-break", &[(0, ItemStack { item: Item::Tool(super::c3d_client_edit_tests::pick(None)), count: 1 })], false, InventoryMode::Mirror);
+    let socket = CELLS[0];
+    // The Lighthouse's first socket is 19 above its stone and 4 north: a Work in its Keystones step with it set.
+    let stone = (socket[0], socket[1] - 19, socket[2] + 4);
+    let w = &mut j.hs.server.world;
+    w.set_block(stone.0, stone.1, stone.2, WORK_STONE);
+    let mut row = SavedWork::chosen(crate::works::def::LIGHTHOUSE, crate::places::state::PlaceKey::new(2, 2), 0, stone, 0, 0);
+    (row.stage, row.step) = (1, 1);
+    row.sockets.push((0, Setter::Person(WorkKey::Home)));
+    w.works.pick(row).expect("recorded");
+    crate::works::build::reindex(w);
+    for c in [CELLS[0], CELLS[1]] {
+        j.hs.server.world.set_block(c[0], c[1], c[2], WORK_KEYSTONE);
+        j.world.set_block(c[0], c[1], c[2], WORK_KEYSTONE);
+    }
+    assert!(crate::works::sockets::break_refusal(&j.hs.server.world, (socket[0], socket[1], socket[2])).is_some());
+    j.mine(CELLS[1], 0);
+    j.settle_works();
+    assert_eq!(j.server_cell(CELLS[1]).0, AIR, "an ordinary Keystone is mined");
+    j.mine(CELLS[0], 0);
+    j.settle_works();
+    assert_eq!(j.server_cell(CELLS[0]).0, WORK_KEYSTONE, "the set Keystone stands");
+    assert_eq!(j.hs.server.world.works.iter().next().unwrap().sockets.len(), 1, "its setter too");
+}

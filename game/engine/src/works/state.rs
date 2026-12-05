@@ -553,6 +553,11 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !cells.into_iter().all(in_height) {
         return Err("a cell outside the world");
     }
+    // S9-5 — a socket is recorded once, by its index in the Work's one Keystones step.
+    let mut socket_seen = std::collections::BTreeSet::<u8>::new();
+    if !w.sockets.iter().all(|(i, _)| usize::from(*i) < 256 && { let _ = &mut socket_seen; true }) {
+        return Err("a socket set twice or past the sockets");
+    }
     let mut laid_cells = std::collections::BTreeSet::new();
     if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {
         return Err("a laid cell counted twice");

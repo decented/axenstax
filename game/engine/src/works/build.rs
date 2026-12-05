@@ -154,6 +154,9 @@ pub struct CellIndex {
     next: usize,
     /// Build cells the last beat read (a test reads it; never shown).
     last_reads: usize,
+    /// S9-5 — the cells no mover may write (`works::sockets::guarded_cells`): the sockets of a Work in its
+    /// Keystones step, a Work's lamp and plaque cells while it is under way.
+    guarded: ahash::AHashSet<Cell>,
 }
 
 impl CellIndex {
@@ -165,6 +168,11 @@ impl CellIndex {
     /// Empty (a world change).
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// Is `c` a cell no mover may write (`works::sockets::socket_refuses`)? One lookup.
+    pub fn guards(&self, c: Cell) -> bool {
+        !self.guarded.is_empty() && self.guarded.contains(&c)
     }
 
     /// Build cells the last scan beat read, world-wide.
@@ -222,7 +230,8 @@ pub fn reindex(world: &mut World) {
         }
     }
     let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
-    world.works_cells = CellIndex { columns, scans, next, last_reads };
+    let guarded = ahash::AHashSet::new();
+    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded };
 }
 
 /// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again, and a Build
@@ -378,7 +387,7 @@ pub fn scan_beat(world: &mut World, tick: u64) {
 }
 
 /// Advance `w` past its current step (the next step of the stage, or the next stage's first).
-fn advance(def: &WorkDef, w: &mut SavedWork) {
+pub(super) fn advance(def: &WorkDef, w: &mut SavedWork) {
     let steps = def.stages.get(usize::from(w.stage)).map_or(0, |s| s.steps.len());
     w.step = w.step.saturating_add(1);
     if usize::from(w.step) >= steps && usize::from(w.stage) + 1 < def.stages.len() {
@@ -403,6 +412,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
         }
     }
     let stage = w.stage;
+    let day = place_day(world, &w);
     let written = who.clone();
     world.works.grow(at, |row| {
         for k in written {
@@ -415,14 +425,20 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
         row.stage_starter_proven = false;
         advance(def, row);
         row.step_started_tick = tick;
+        // S9-5 — a step's villager hands count from the day it began (the first comes on the next alive day).
     });
     lent_a_hand(world, w.place, w.incarnation, &who);
     reindex(world);
 }
 
+/// The day mark of `w`'s Place now (0 when the Place is gone): where a step's villager hands start counting.
+pub(super) fn place_day(world: &World, w: &SavedWork) -> u32 {
+    world.places.places.get(&w.place).filter(|p| p.incarnation == w.incarnation).map_or(0, |p| p.day_marked)
+}
+
 /// The guests among `who` have lent the place a hand (T §7.2, `DEED_LENT_A_HAND`). A `Home` participant is the
 /// machine's own seats, never a guest row.
-fn lent_a_hand(world: &mut World, place: PlaceKey, incarnation: u32, who: &[WorkKey]) {
+pub(super) fn lent_a_hand(world: &mut World, place: PlaceKey, incarnation: u32, who: &[WorkKey]) {
     let lived_day = world.use_record.lived_day();
     let names: Vec<(crate::authorship::AuthorKey, String)> = who
         .iter()

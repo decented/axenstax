@@ -50,6 +50,13 @@ impl GameState {
             .collect()
     }
 
+    /// Tier 3 S9-5 — the placement arm's Keystone judge for local seat `pidx` placing into `cell`
+    /// (`works::sockets::judge_local`, the world's saved owner read only when the home credit could bind).
+    pub(crate) fn judge_keystone(&mut self, pidx: usize, cell: Cell) -> Option<Result<crate::works::sockets::Judged, crate::works::sockets::Refusal>> {
+        let name = self.world_name.clone();
+        crate::works::sockets::judge_local(&mut self.world, pidx, cell, || pick::saved_owner(&name))
+    }
+
     /// Local seat `pidx` opens the Foundation Stone window at `cell` (a Use on the stone).
     pub(crate) fn open_work_stone(&mut self, pidx: usize, cell: [i32; 3]) {
         self.works_windows.openings = self.works_windows.openings.wrapping_add(1);
@@ -103,6 +110,7 @@ impl GameState {
                 stage: r.stage,
                 raised: !r.under_way(),
                 build: self.work_build_offer(pidx, r, &w.holder),
+                keystones: self.world.works.at_stone(w.holder.stone).and_then(|at| crate::works::sockets::view(&self.world, at)),
                 note: w.note,
             },
             None => StoneView::Choose {

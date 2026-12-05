@@ -14102,9 +14102,11 @@ impl super::GameState {
                         // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds
                         // ("The work is too far along to abandon."); before that a break drops the Work with it
                         // (`World::set_block`). A joined seat's is the server's to judge.
-                        let work_stone_break_blocked = blk == block::WORK_STONE
+                        let work_stone_break_blocked = (blk == block::WORK_STONE || (blk == block::WORK_KEYSTONE && !self.is_creative))
                             && !self.joined()
-                            && match crate::works::pick::break_refusal(&self.world, (pos[0], pos[1], pos[2])) {
+                            && match crate::works::pick::break_refusal(&self.world, (pos[0], pos[1], pos[2]))
+                                .or_else(|| crate::works::sockets::break_refusal(&self.world, (pos[0], pos[1], pos[2])))
+                            {
                                 None => false,
                                 Some(why) => {
                                     self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(2)));
@@ -18552,12 +18554,21 @@ impl super::GameState {
                                 // a joined client leaves it to its server.
                                 let hearth_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::HEARTH) && !self.joined())
                                     .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
+                                // Tier 3 S9-5 (B4) — a Keystone into a Great Work's socket is judged here, before the item
+                                // is taken, and the judged setter is carried to the commit after the write. A joined
+                                // seat sets none in S9 (refused by the next arm).
+                                let keystone_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::WORK_KEYSTONE) && !self.joined())
+                                    .then(|| self.judge_keystone(pidx, (place_x, place_y, place_z)))
+                                    .flatten();
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
                                     // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
                                     // Keystone in S9: refused here, before anything is taken or predicted (the
                                     // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
                                     placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
                                         crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
+                                    }
+                                    Some(block::WORK_KEYSTONE) if matches!(keystone_judged, Some(Err(_))) => {
+                                        keystone_judged.as_ref().and_then(|j| j.as_ref().err()).map(|why| (why.line(), 3))
                                     }
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
@@ -18760,6 +18771,12 @@ impl super::GameState {
                                     // seat's participant (`laid`), with the persona a commit hands.
                                     let joined = self.joined();
                                     crate::works::build::after_local_placement(&mut self.world, joined, pidx, (place_x, place_y, place_z), block_to_place, &self.world_name);
+                                    // Tier 3 S9-5 — the judged Keystone's setter, exactly as judged (nothing runs between).
+                                    if block_to_place == block::WORK_KEYSTONE
+                                        && let Some(Ok(judged)) = &keystone_judged
+                                    {
+                                        crate::works::sockets::commit_setter(&mut self.world, judged);
+                                    }
                                     if free_place && !self.joined() {
                                         self.place_edges.placed_free(pidx, block_to_place, Instant::now());
                                     }

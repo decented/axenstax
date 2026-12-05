@@ -34,7 +34,17 @@ pub enum StoneView {
     /// No Work chosen at this stone yet.
     Choose { choices: Vec<Choice>, note: Option<&'static str> },
     /// The Work chosen here; `build` in a Build step (S9-4).
-    Chosen { id: u8, name: String, chosen_day: u32, stage: u8, raised: bool, build: Option<BuildOffer>, note: Option<&'static str> },
+    Chosen {
+        id: u8,
+        name: String,
+        chosen_day: u32,
+        stage: u8,
+        raised: bool,
+        build: Option<BuildOffer>,
+        /// The Keystones step's row (S9-5), in that step only.
+        keystones: Option<crate::works::sockets::KeystonesView>,
+        note: Option<&'static str>,
+    },
 }
 
 /// A Build step's row in the window (S9-4).
@@ -90,6 +100,22 @@ pub fn stage_lines(def: &WorkDef) -> Vec<String> {
         .map(|(i, s)| format!("{}. {}: {}", i + 1, s.name, s.steps.iter().map(step_words).collect::<Vec<_>>().join(", then ")))
         .collect()
 }
+
+/// The Keystones step's lines (S9-5): how many of the Work's sockets are set (a number about the Work, never about a
+/// person), a socket that needs clearing, and a villager hand ready.
+pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
+    let mut out = vec![format!("Keystones set: {} of {}. Each is set by someone different.", k.set, k.count)];
+    if k.occupied > 0 {
+        out.push(format!("A socket holds something else. {}", crate::works::sockets::CLEAR_SOCKET));
+    }
+    if k.hand_ready {
+        out.push(KEYSTONE_HAND_LINE.to_string());
+    }
+    out
+}
+
+/// The line while a villager hand is ready (Spec W §3.5).
+pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
 
 /// "Build the <stage>" for the stage under way.
 pub fn build_label(def: &WorkDef, stage: u8) -> String {
@@ -160,7 +186,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                 ui.label(egui::RichText::new(*n).weak());
             }
         }
-        StoneView::Chosen { id, name, chosen_day, stage, raised, build, note } => {
+        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, note } => {
             ui.heading(name.as_str());
             ui.label(format!("Chosen on day {chosen_day}."));
             if let Some(def) = crate::works::def::work(*id) {
@@ -194,6 +220,12 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                         }
                     }
                     None => {}
+                }
+                if let Some(k) = keystones {
+                    ui.add_space(4.0);
+                    for line in keystone_lines(k) {
+                        ui.label(line);
+                    }
                 }
             }
             if let Some(n) = note {
