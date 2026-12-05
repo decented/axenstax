@@ -579,7 +579,9 @@ keeps S8g-1's refusal ("The grappling hook works in your own worlds for now.").
   converges to no rope and to the server's motion. (3) Peer ropes are straight lines; a peer list can wait several
   ticks behind continuous chunk streaming (visual only). (4) The Keep checkpoint carries the rope and the epoch for a
   bit-for-bit restore in the test harness only; a returning player attaches with a fresh body and no rope. The rope is
-  never in a save, a sidecar, an export or a replay.
+  never in a save, a sidecar, an export or a replay, and a restore refuses a rope or an epoch no server could have
+  left (Spec 04). A fire evicted from a full input queue by a host stall is cancelled, never applied late; a seat and a
+  dismount heard in one poll never fire the shot sent before them.
 Pinned by `test_integration::{grapple_authority, grapple_joined, grapple_peers, authority_checkpoint_rope}`,
 `prediction_rope_tests`, `rope_wire_tests` and the GPU batch `test_game_harness::tests::grapple_joined`.
 
