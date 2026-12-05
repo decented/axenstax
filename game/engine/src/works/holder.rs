@@ -56,7 +56,24 @@ impl Holder {
     /// The holder of a window local seat `seat` opens on the stone at `stone`, now: the stamp and key from one
     /// `Stamp::at` read, `opening` the window's number, `visit` the world visit.
     pub fn open(world: &World, seat: usize, stone: Cell, opening: u64, visit: u64) -> Holder {
-        let (stamp, persona) = Stamp::at(seat);
+        Holder::opened_as(world, seat, stone, opening, visit, Stamp::at(seat))
+    }
+
+    /// [`Holder::open`] with the stamp read from `publication` (`Stamp::at_on`, the native body of `Stamp::at`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn open_on(
+        publication: &crate::signet::native_signer::Publication,
+        world: &World,
+        seat: usize,
+        stone: Cell,
+        opening: u64,
+        visit: u64,
+    ) -> Holder {
+        Holder::opened_as(world, seat, stone, opening, visit, Stamp::at_on(publication, seat))
+    }
+
+    fn opened_as(world: &World, seat: usize, stone: Cell, opening: u64, visit: u64, at: (Stamp, Option<[u8; 32]>)) -> Holder {
+        let (stamp, persona) = at;
         let now = at_stone(world, stone);
         Holder {
             stamp,

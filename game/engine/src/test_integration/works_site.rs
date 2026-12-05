@@ -338,6 +338,62 @@ fn an_unproven_sign_in_binds_no_home_and_chooses_as_the_home_credit() {
     assert_eq!(pick_under(Provenance::Challenged), (Some(proven.clone()), vec![proven]), "a proven one binds Home");
 }
 
+/// S9-3 owner-path fix (recheck blocker) — through the production path (the window's request reads the world's
+/// owner from its saved metadata, `pick::request_for`; the holder's stamp and the commit on a real `Publication`,
+/// `commit_local_on`; then `pick`): a world whose first save claimed an offline cached key names that key as its
+/// owner, yet while that key is cached, an unproven pasted pairing, or signed out, a pick at seat 0 or seat 1 binds
+/// no `home_as` and "Chose it" names no one. Controls: the owner proven now binds and is named; another proven
+/// persona is itself and leaves Home unbound (a second person on the owner's world, plan §3, call 6).
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn a_world_claimed_by_an_unproven_key_binds_no_home_and_names_no_one() {
+    use crate::signet::native_signer::{Binding, Provenance, Publication};
+    static P: Publication = Publication::new();
+    let _root = crate::save::WorldsRootGuard::new("s9-3-owner-path");
+    let (ka, kb) = (nostr::Keys::generate(), nostr::Keys::generate());
+    let (hex_a, a) = (ka.public_key().to_hex(), ka.public_key().to_bytes());
+    let (hex_b, b) = (kb.public_key().to_hex(), kb.public_key().to_bytes());
+    let s = stone_at(BASE);
+    let name = "owned_by_a_cached_key";
+    let bind = |owner: &str, provenance| P.publish(Binding { owner: owner.to_string(), session: None, provenance });
+    // Startup publishes the cached identity; the world's first save claims it, as `save_world` does
+    // (`claim_owner(current_owner_pubkey())`, any provenance).
+    bind(&hex_a, Provenance::OfflineCache);
+    let mut meta = crate::save::WorldMeta::new(name);
+    meta.claim_owner(P.binding_at().1.map(|b| b.owner).as_deref());
+    crate::save::save_world_meta(name, &meta).expect("meta written");
+    assert_eq!(crate::save::load_world_meta(name).owner_pubkey.as_deref(), Some(hex_a.as_str()), "the cached key owns the world");
+    let pick_now = |seat: usize| {
+        let mut w = site_world(s);
+        let h = Holder::open_on(&P, &w, seat, s, 1, 0);
+        let req = pick::request_for(name, def::LIGHTHOUSE, s, 400);
+        let at = pick::commit_local_on(&P, &mut w, &BlockRegistry::new(), seat, &h, &req).expect("picked");
+        let row = w.works.get(at).unwrap();
+        (row.home_as.clone(), chose(&w, at), participant(row, &WorkKey::Home))
+    };
+    let nobody = (None, vec![WorkKey::Home], Some(WorkKey::Home));
+    for seat in [0, 1] {
+        assert_eq!(pick_now(seat), nobody, "seat {seat}, the owner key cached");
+    }
+    bind(&hex_a, Provenance::Open);
+    for seat in [0, 1] {
+        assert_eq!(pick_now(seat), nobody, "seat {seat}, the owner key pasted, unproven");
+    }
+    P.clear();
+    for seat in [0, 1] {
+        assert_eq!(pick_now(seat), nobody, "seat {seat}, signed out");
+    }
+    // Control: the owner, proven now, binds Home and is named.
+    bind(&hex_a, Provenance::Challenged);
+    let owner = WorkKey::Npub(npub(a));
+    assert_eq!(pick_now(0), (Some(owner.clone()), vec![owner.clone()], Some(owner)), "the proven owner");
+    assert_eq!(pick_now(1), nobody, "seat 1 has no persona of its own and binds nothing");
+    // Control: another persona, proven, is itself; Home stays unbound.
+    bind(&hex_b, Provenance::LiveQr);
+    let other = WorkKey::Npub(npub(b));
+    assert_eq!(pick_now(0), (None, vec![other], Some(WorkKey::Home)), "a second person on the owner's world");
+}
+
 #[test]
 fn home_is_the_owner_persona_on_an_owned_world() {
     let s = stone_at(BASE);

@@ -126,6 +126,13 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
     })
 }
 
+/// The request the window's pick makes (`GameState::choose_work`): the world's owner persona read from its saved
+/// metadata (`save::load_world_meta`, as an npub), the authority's tick and its world day.
+pub fn request_for(world_name: &str, id: u8, stone: Cell, tick: u64) -> Request {
+    let owner = crate::save::load_world_meta(world_name).owner_pubkey;
+    Request { id, stone, owner: keys::owner_npub(owner.as_deref()), tick, day: crate::shelf::day_of_tick(tick) }
+}
+
 /// The window's pick for local seat `seat` (plan §3, F1, F2): inside `persona_bound::commit_at` under the holder's
 /// stamp, the key is taken from the binding that commit is handed (never another read), the Work at the stone must
 /// still be the one the holder saw (`holder.work` and `rev`), and then [`pick`].
@@ -133,15 +140,50 @@ pub fn commit_local(world: &mut World, registry: &BlockRegistry, seat: usize, ho
     if req.stone != holder.stone {
         return Err(PickRefusal::LookAgain);
     }
-    persona_bound::commit_at(seat, holder.stamp, "works::pick", |persona| {
-        if !holder.sees(world) {
-            return Err(PickRefusal::LookAgain);
-        }
-        let Ok(seat8) = u8::try_from(seat) else { return Err(PickRefusal::LookAgain) };
-        let actor = Actor { key: keys::local(seat, persona), standing: AuthorKey::Local(seat8) };
-        pick(world, registry, &actor, req)
-    })
-    .unwrap_or(Err(PickRefusal::SignedIn))
+    persona_bound::commit_at(seat, holder.stamp, COMMIT_WHAT, |persona| pick_checked(world, registry, seat, holder, req, persona))
+        .unwrap_or(Err(PickRefusal::SignedIn))
+}
+
+/// [`commit_local`] with seat 0 committing on `publication` (`persona_bound::commit_at_on`, the native body of
+/// `commit_at`); every other seat has no persona, as there.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn commit_local_on(
+    publication: &crate::signet::native_signer::Publication,
+    world: &mut World,
+    registry: &BlockRegistry,
+    seat: usize,
+    holder: &Holder,
+    req: &Request,
+) -> Result<usize, PickRefusal> {
+    if req.stone != holder.stone {
+        return Err(PickRefusal::LookAgain);
+    }
+    if seat != 0 {
+        return pick_checked(world, registry, seat, holder, req, None);
+    }
+    persona_bound::commit_at_on(publication, holder.stamp, COMMIT_WHAT, |persona| pick_checked(world, registry, seat, holder, req, persona))
+        .unwrap_or(Err(PickRefusal::SignedIn))
+}
+
+/// What a local pick's commit is named.
+const COMMIT_WHAT: &str = "works::pick";
+
+/// Inside the commit: the Work at the stone must still be the holder's, then [`pick`] as seat `seat` with the
+/// persona the commit was handed.
+fn pick_checked(
+    world: &mut World,
+    registry: &BlockRegistry,
+    seat: usize,
+    holder: &Holder,
+    req: &Request,
+    persona: Option<[u8; 32]>,
+) -> Result<usize, PickRefusal> {
+    if !holder.sees(world) {
+        return Err(PickRefusal::LookAgain);
+    }
+    let Ok(seat8) = u8::try_from(seat) else { return Err(PickRefusal::LookAgain) };
+    let actor = Actor { key: keys::local(seat, persona), standing: AuthorKey::Local(seat8) };
+    pick(world, registry, &actor, req)
 }
 
 /// Can the Work be abandoned (its stone broken): still in its first stage, no Build step finished.

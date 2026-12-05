@@ -8,7 +8,7 @@
 
 use crate::places::state::Cell;
 use crate::works::holder::Holder;
-use crate::works::pick::{self, PickRefusal, Request};
+use crate::works::pick::{self, PickRefusal};
 use crate::works_ui::{Choice, StoneOutcome, StoneView};
 use crate::GameState;
 
@@ -120,14 +120,7 @@ impl GameState {
         let Some(holder) = self.players[pidx].open_work_stone.as_ref().map(|w| w.holder.clone()) else {
             return Err(PickRefusal::LookAgain);
         };
-        let owner = crate::save::load_world_meta(&self.world_name).owner_pubkey;
-        let req = Request {
-            id,
-            stone: holder.stone,
-            owner: crate::works::keys::owner_npub(owner.as_deref()),
-            tick: self.tick_counter,
-            day: crate::shelf::day_of_tick(self.tick_counter),
-        };
+        let req = pick::request_for(&self.world_name, id, holder.stone, self.tick_counter);
         let out = pick::commit_local(&mut self.world, &self.registry, pidx, &holder, &req);
         match out {
             Ok(_) => {
