@@ -373,6 +373,42 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   does not keep its credit (S9-4 fix round 2, recheck major). **Known limit of the `--no-lend` bridge** (deleted one
   release after D1): a credited cell replaced there by the same block type keeps its credit.
 
+**As built (Tier 3 S9-5): Keystones and sockets** (`works/sockets.rs`). The record is the truth, not the block. A
+socket is one of the cells the Work's one Keystones step marks (works_lint refuses a second Keystones step); its
+index there is what field 69 records (`sockets: (index, Setter)`, `Setter::{Person(key), Hand, Washed}`; a row holds
+each index once and none past the sockets, `check_row`). Its state is read from the row and the cell:
+- **Closed** before the step: an ordinary cell, a Keystone placed there is an ordinary block and counts for nothing.
+- **Open** in the step, the cell holding air or water and no setter. **Occupied**: anything else there and no setter
+  (a block pushed in before the step, a Keystone set before the step, a `/we` Keystone): it counts for nothing, and
+  the Cornerstone window says "A socket holds something else. Clear this socket."
+- **Set**: a setter recorded and a Keystone in the cell. **Removed**: a Keystone written over in the step by any path
+  (`/we`, a Creative break, a received change) loses its setter (`keystone_left`, from `World::set_block`); a spent
+  hand is not returned. **Frozen** after the step: the setters stay as history whatever happens to the blocks.
+- **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
+  inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
+  first, `keys::acting`): a participant who has set none sets it as `Person`; else, with a villager hand ready, as
+  `Hand`; else it is refused ("Someone else must set this one.") with nothing taken, written or recorded. The item is
+  taken, the block written, and the judged setter is recorded exactly (`commit_setter`): nothing is judged again,
+  and a stale row, a set socket, no Keystone in the cell or a changed sign-in records nothing (logged). A `--no-lend`
+  process refuses a Keystone into a sleeping Work's socket with the asleep line. Joined seats set none in S9.
+- **Breaks.** A Survival break of a Keystone in a Set or Frozen socket is refused ("The keystones hold the work
+  now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too, since a spent
+  hand is never returned.
+- **Every other writer.** A piston (a push whose head or any moved block would land in one; a sticky pull), the Plan
+  stamp loop (direct and resumed: skipped at no cost, its item returned), the Architect's Plaque search and a falling
+  block's landing never write a socket of a Work in its Keystones step, nor a Work's lamp or plaque cell while it is
+  under way (`socket_refuses`, a runtime set rebuilt with the Build index). `/we` is never refused. A source lint
+  (`test_integration/socket_lint.rs`) keeps every socket-table writer and every mover on the list.
+- **The restore.** Every awake restore drops the setter of a socket in the step whose resident cell holds no
+  Keystone (a cell not loaded is no evidence).
+- **Villager hands.** A Work in its Keystones or Raise step gains one hand on each day mark of its Place that comes
+  while the Place is alive (`last_hand_day` keeps it to once a day, across a save), up to `count - 1 - used` at
+  Keystones and `hands - 1` at a Raise; a step's hands count from the day mark it began. A hand is spent only beside
+  the participant's own keystone. The step completes on the works beat when every socket is Set: "Set a keystone"
+  (deed 2) for each person who set one, never for a hand; the unspent hands go; a guest so named has lent the place a
+  hand. Hands and setters are working figures: the window shows only "Keystones set: n of 4. Each is set by someone
+  different." and whether a hand is ready.
+
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
 still gives what cannot be had alone. (The first draft required two real players for every Work; the owner
