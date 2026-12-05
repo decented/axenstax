@@ -894,6 +894,44 @@ mod tests {
         assert_ne!(with_mount, h.server.sim_digest_sections()["players"], "riding");
     }
 
+    /// Tier 3 S8g-2 step 5 (plan §9) — the players section sees the rope (whether one is out, and
+    /// each of its cell, face, length and taut flag), the body epoch, its first input and the death
+    /// fence, and each queued input's grapple edges (fire and let-go), held or queued: a restore
+    /// that lost any of them would read as equal otherwise.
+    #[test]
+    fn digest_varies_per_rope_field_and_queued_edge() {
+        use crate::grapple::Rope;
+        let mut h = host();
+        let rope = Rope { cell: glam::IVec3::new(3, 75, 9), face: 2, length: 7.25, taut: false };
+        assert_eq!(changed_by(&mut h, |h| h.server.players[0].player.rope = Some(rope)), ["players"], "a rope out");
+        let changes: [(&str, fn(&mut TestHost)); 9] = [
+            ("rope cell", |h| h.server.players[0].player.rope.as_mut().unwrap().cell.y += 1),
+            ("rope face", |h| h.server.players[0].player.rope.as_mut().unwrap().face = 3),
+            ("rope length", |h| h.server.players[0].player.rope.as_mut().unwrap().length += 0.25),
+            ("rope taut", |h| h.server.players[0].player.rope.as_mut().unwrap().taut = true),
+            ("body epoch", |h| h.server.players[0].body_epoch += 1),
+            ("epoch from", |h| h.server.players[0].epoch_from += 1),
+            ("death fence", |h| h.server.players[0].death_fenced = true),
+            ("rope let go", |h| h.server.players[0].player.rope = None),
+            ("a queued input", |h| h.server.players[0].queue_intent(Default::default())),
+        ];
+        for (name, change) in changes {
+            assert_eq!(changed_by(&mut h, change), ["players"], "{name}");
+        }
+        // The edges of a held input (pending) and of a queued one, each alone.
+        h.server.players[0].queue_intent(Default::default());
+        assert!(h.server.players[0].pending_intent.is_some() && !h.server.players[0].intent_queue.is_empty());
+        let edges: [(&str, fn(&mut TestHost)); 4] = [
+            ("held fire", |h| h.server.players[0].pending_intent.as_mut().unwrap().intent.grapple_fire = true),
+            ("held let-go", |h| h.server.players[0].pending_intent.as_mut().unwrap().intent.grapple_release = true),
+            ("queued fire", |h| h.server.players[0].intent_queue.back_mut().unwrap().intent.grapple_fire = true),
+            ("queued let-go", |h| h.server.players[0].intent_queue.back_mut().unwrap().intent.grapple_release = true),
+        ];
+        for (name, change) in edges {
+            assert_eq!(changed_by(&mut h, change), ["players"], "{name}");
+        }
+    }
+
     #[test]
     fn a_tamed_wolf_counts_as_tamed() {
         let mut h = host();

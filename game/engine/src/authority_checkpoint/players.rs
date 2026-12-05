@@ -716,6 +716,80 @@ mod tests {
         assert!(read_input(&mut Reader::new(&bytes)).is_err(), "bit 15 is refused");
     }
 
+    /// Tier 3 S8g-2 step 5 (plan §9) — a joiner's rope, its body epoch, the epoch's first input and
+    /// the death fence come back from the checkpoint exactly, and the reader refuses a rope no
+    /// server holds: a face past 5, a length that is not a number or outside `MIN_LEN..=MAX_LEN`
+    /// (1.0 and 26.0 in, 0.99 and 26.01 out), a cell outside the wire domain (`MAX_COORD + 1` in,
+    /// `+ 2` out, `y` in the chunk range), a flag that is not 0 or 1, and bytes cut short anywhere
+    /// in the rope. These are the last 32 bytes of a slot: the rope (a presence byte, the cell,
+    /// face, length and taut flag), then the epoch, its first input and the fence.
+    #[test]
+    fn restore_rejects_malformed_truncated_rope() {
+        use crate::grapple::Rope;
+        let mut sp = ServerPlayer::new(glam::Vec3::new(1.5, 70.0, 2.5));
+        sp.player.rope = Some(Rope { cell: glam::IVec3::new(3, 75, 9), face: 2, length: 7.25, taut: true });
+        sp.body_epoch = 5;
+        sp.epoch_from = 41;
+        sp.death_fenced = true;
+        let encode = |sp: &ServerPlayer| {
+            let mut w = Writer::uncapped();
+            write_all(&mut w, std::slice::from_ref(sp)).unwrap();
+            w.into_bytes()
+        };
+        let read = |bytes: &[u8]| read_all(&mut Reader::new(bytes));
+        let good = encode(&sp);
+        let back = read(&good).expect("a real rope reads");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].player.rope, sp.player.rope, "the rope comes back");
+        assert_eq!((back[0].body_epoch, back[0].epoch_from, back[0].death_fenced), (5, 41, true), "and the epoch with it");
+
+        // No rope: one presence byte.
+        let mut free = ServerPlayer::new(glam::Vec3::new(1.5, 70.0, 2.5));
+        free.body_epoch = 2;
+        free.epoch_from = 9;
+        let loose = encode(&free);
+        assert_eq!(good.len() - loose.len(), 18, "a rope is 18 bytes past its presence byte");
+        let back = read(&loose).expect("no rope reads");
+        assert_eq!((back[0].player.rope, back[0].body_epoch, back[0].epoch_from, back[0].death_fenced), (None, 2, 9, false));
+
+        let n = good.len();
+        let (tag, x, z, y, face, length, taut, fenced) = (n - 32, n - 31, n - 23, n - 27, n - 19, n - 18, n - 14, n - 1);
+        assert_eq!(good[tag], 1, "the layout: the presence byte");
+        assert_eq!(good[face], 2, "the layout: the face");
+        let with = |at: usize, bytes: &[u8]| {
+            let mut b = good.clone();
+            b[at..at + bytes.len()].copy_from_slice(bytes);
+            b
+        };
+        let limit = crate::commands::builtins::tp::MAX_COORD as i32 + 1;
+        let top = (crate::world::MAX_CHUNK_Y + 1) * crate::chunk::CHUNK_SIZE as i32;
+        for (bytes, ok, what) in [
+            (with(face, &[5]), true, "face 5"),
+            (with(face, &[6]), false, "face 6"),
+            (with(length, &1.0f32.to_le_bytes()), true, "length 1.0"),
+            (with(length, &26.0f32.to_le_bytes()), true, "length 26.0"),
+            (with(length, &0.99f32.to_le_bytes()), false, "length 0.99"),
+            (with(length, &26.01f32.to_le_bytes()), false, "length 26.01"),
+            (with(length, &f32::NAN.to_le_bytes()), false, "length NaN"),
+            (with(length, &f32::INFINITY.to_le_bytes()), false, "length infinite"),
+            (with(x, &limit.to_le_bytes()), true, "x at MAX_COORD + 1"),
+            (with(x, &(limit + 1).to_le_bytes()), false, "x at MAX_COORD + 2"),
+            (with(z, &(-limit).to_le_bytes()), true, "z at -(MAX_COORD + 1)"),
+            (with(z, &(-limit - 1).to_le_bytes()), false, "z at -(MAX_COORD + 2)"),
+            (with(y, &(top - 1).to_le_bytes()), true, "y at the top"),
+            (with(y, &top.to_le_bytes()), false, "y past the top"),
+            (with(y, &(-1i32).to_le_bytes()), false, "y below 0"),
+            (with(taut, &[2]), false, "a taut flag of 2"),
+            (with(tag, &[2]), false, "a presence byte of 2"),
+            (with(fenced, &[2]), false, "a fence flag of 2"),
+        ] {
+            assert_eq!(read(&bytes).is_ok(), ok, "{what}");
+        }
+        for cut in [tag, x, face, length, taut, n - 13, n - 9, fenced] {
+            assert!(read(&good[..cut]).is_err(), "cut at {} of the last 32", cut + 32 - n);
+        }
+    }
+
     /// Tier 3 S8g-2 (fix round, A17) — a queued input whose look is not a number is refused by the
     /// checkpoint reader (network intake never queues one).
     #[test]
