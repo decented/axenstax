@@ -376,38 +376,72 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
 **As built (Tier 3 S9-5): Keystones and sockets** (`works/sockets.rs`). The record is the truth, not the block. A
 socket is one of the cells the Work's one Keystones step marks (works_lint refuses a second Keystones step); its
 index there is what field 69 records (`sockets: (index, Setter)`, `Setter::{Person(key), Hand, Washed}`; a row holds
-each index once and none past the sockets, `check_row`). Its state is read from the row and the cell:
+each index once and none past the Work's OWN sockets, `check_row`: since the S9-5 fix round an index is held to the
+definition's socket count (four for the Lighthouse), not only the global eight, so a field cannot complete the step on
+sockets the Work lacks; the decode, the restore and every table write refuse it). Its state is read from the row and
+the cell:
 - **Closed** before the step: an ordinary cell, a Keystone placed there is an ordinary block and counts for nothing.
 - **Open** in the step, the cell holding air or water and no setter. **Occupied**: anything else there and no setter
   (a block pushed in before the step, a Keystone set before the step, a `/we` Keystone): it counts for nothing, and
   the Cornerstone window says "A socket holds something else. Clear this socket."
 - **Set**: a setter recorded and a Keystone in the cell. **Removed**: a Keystone written over in the step by any path
-  (`/we`, a Creative break, a received change) loses its setter (`keystone_left`, from `World::set_block`); a spent
-  hand is not returned. **Frozen** after the step: the setters stay as history whatever happens to the blocks.
+  (`/we`, a Creative break, a received change) loses its setter (`keystone_left`, from `World::set_block`, which
+  allocates nothing: it walks the definition's offsets in place); since the S9-5 fix round a villager hand the
+  setter spent is **given back** (`hands_used_keystones` one fewer, never below zero), so the step's cap rises again
+  and a solo Work whose Hand Keystone was taken out can always finish; the same at the restore (below). **Frozen**
+  after the step: the setters stay as history whatever happens to the blocks.
 - **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
   inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
-  first, `keys::acting`): a participant who has set none sets it as `Person`; else, with a villager hand ready, as
-  `Hand`; else it is refused ("Someone else must set this one.") with nothing taken, written or recorded. The item is
-  taken, the block written, and the judged setter is recorded exactly (`commit_setter`): nothing is judged again,
-  and a stale row, a set socket, no Keystone in the cell or a changed sign-in records nothing (logged). A `--no-lend`
-  process refuses a Keystone into a sleeping Work's socket with the asleep line. Joined seats set none in S9.
+  first, `keys::acting`): a participant who has set none, at a seat that has set none, sets it as `Person`; else,
+  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one.") with nothing taken,
+  written or recorded. Last thing before the item is taken the arm asks `placement_refusal`, which re-checks the
+  seat's sign-in against the judged one (S9-5 fix round, review blocker): a sign-in published since the judge (a
+  native sign-in worker can publish at any moment) refuses the whole placement with the existing line "You signed in
+  as someone else. Open it again.", nothing taken, written or recorded. Once it passes, the item is taken, the block
+  written, and the judged setter is recorded exactly under the judged binding (`commit_setter` reads no sign-in
+  again, so the debit, the voxel and the setter are one outcome): nothing is judged again, and a stale row, a set
+  socket or no Keystone in the cell records nothing (logged). A `--no-lend` process refuses a Keystone into a
+  sleeping Work's socket with the asleep line. Joined seats set none in S9.
+- **One Person setter per seat (S9-5 fix round).** Beside the participant rule, a local seat that has set a Person
+  Keystone in the step sets no second one as a Person under ANY identity (a proven persona, another persona signed in
+  after it, or the home credit signed out): it may still use a ready villager hand. The seat is kept beside its socket
+  (`socket_seats: (index, seat)`, field 69, at most one entry per Person socket, seat below 8): never shown or sent,
+  dropped at every boundary (wash, handover), cleared when the step completes, and it goes with its setter (a Removed
+  Person Keystone frees its seat). Different local seats stay different people (accepted): on A's world, B proven at
+  seat 0 and the home credit at seat 1 set two Person Keystones. **The participant rule stays as S9-3 designed it:**
+  the home credit is ONE participant, and on a world whose owner has bound it (the owner signed in, proven, at seat 0)
+  it IS the owner's persona, so a Keystone set at any other local seat, or at seat 0 signed out, credits the owner
+  ("Set a keystone" names the owner) even when someone else is holding that seat's controller. (Owner-note
+  candidate.)
 - **Breaks.** A Survival break of a Keystone in a Set or Frozen socket is refused ("The keystones hold the work
-  now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too, since a spent
-  hand is never returned.
-- **Every other writer.** A piston (a push whose head or any moved block would land in one; a sticky pull), the Plan
+  now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too (so a player
+  cannot take back and re-spend a Keystone by hand); `/we` and a Creative break still remove it, and a hand it spent
+  comes back.
+- **Every other writer.** A piston (a push whose head or any moved block would land in one; a sticky pull neither into
+  one nor, since the S9-5 fix round, out of one: a pull whose stuck block sits in a guarded cell clears the head and
+  pulls nothing; a head already standing in one may still be cleared; a push needs no source check of its own, since
+  every cell it empties is filled behind it), the Plan
   stamp loop (direct and resumed: skipped at no cost, its item returned), the Architect's Plaque search and a falling
   block's landing never write a socket of a Work in its Keystones step, nor a Work's lamp or plaque cell while it is
   under way (`socket_refuses`, a runtime set rebuilt with the Build index). `/we` is never refused. A source lint
   (`test_integration/socket_lint.rs`) keeps every socket-table writer and every mover on the list.
 - **The restore.** Every awake restore drops the setter of a socket in the step whose resident cell holds no
-  Keystone (a cell not loaded is no evidence).
+  Keystone (a cell not loaded is no evidence), and gives back a hand it spent: a Hand Keystone broken in a `--no-lend`
+  session (where a carried Work has no break protection) costs the Work nothing at the next awake open.
 - **Villager hands.** A Work in its Keystones or Raise step gains one hand on each day mark of its Place that comes
-  while the Place is alive (`last_hand_day` keeps it to once a day, across a save), up to `count - 1 - used` at
-  Keystones and `hands - 1` at a Raise; a step's hands count from the day mark it began. A hand is spent only beside
-  the participant's own keystone. The step completes on the works beat when every socket is Set: "Set a keystone"
-  (deed 2) for each person who set one, never for a hand; the unspent hands go; a guest so named has lent the place a
-  hand. Hands and setters are working figures: the window shows only "Keystones set: n of 4. Each is set by someone
-  different." and whether a hand is ready.
+  while the Place is alive, up to `count - 1 - used` at Keystones and `hands - 1` at a Raise; a step's hands count
+  from the day mark it began. As built (S9-5 fix round, review minor): the first works beat after a mark takes the
+  day (`last_hand_day`, kept across a save) and gives the hand only if the Place is alive at that beat; the works
+  phase runs right after the Places phase that took the mark and measured Life, so this is the Life at the mark. A
+  day whose mark found the Place quiet gives no hand, however it does later that day. A hand is spent only beside
+  the participant's own keystone (or at a seat that has set its own). The step completes on the works beat when
+  every socket (each index below the Work's count) is Set: "Set a keystone" (deed 2) for each person who set one,
+  never for a hand; the unspent hands go; a guest so named has lent the place a hand. Hands and setters are working
+  figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
+  the rule "Each is set by a different person, or by a villager's hand once you have set one.", "A socket holds
+  something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
+  when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
+  one it can use. (Wording: owner-note candidates.)
 
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
@@ -534,7 +568,9 @@ person), capped at 1 MiB with a per-Work reservation, so no write
 sequence makes a field the next load drops. A row holds `id`, `place`, the Place's `incarnation`, `stone`, `stage`,
 `step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`,
 `stage_starter_proven` (S9-4 fix round 2: the starter was a proven persona, so only that persona may Stop), the
-hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
+hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), `socket_seats` (S9-5 fix round: `(socket index,
+local seat)` beside each Person socket set at a local seat, at most eight entries, a seat below 8; this machine's
+own, never shown or sent, dropped by the wash and the handover's copy), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
 fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
 (`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
 (setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon

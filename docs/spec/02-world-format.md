@@ -2839,7 +2839,10 @@ against the slice before allocating.
         `finished_day`, `size` (0 under way, 1 lesser, 2 full), `home_as`, `stage_anchor`, `stage_starter`,
         `stage_starter_proven` (a `bool`, S9-4 fix round 2: the starter was a proven persona; true only beside an
         `Npub` starter), `last_hand_day`, `hands_ready`, `hands_used_keystones`, `hands_used_raise`, `sockets` (≤ 8, `Setter` = `Person(key)`,
-        `Hand` or `Washed`), the working figures `laid` (≤ 64 keys, each with the
+        `Hand` or `Washed`; since the S9-5 fix round each index once and below the Work's OWN socket count, four for
+        the Lighthouse), `socket_seats` (S9-5 fix round: `Vec<(u8, u8)>`, socket index and local seat, ≤ 8, each
+        beside a `Person` setter of the same index, once each, a seat below `MAX_LOCAL_SEATS` = 8; this machine's own,
+        dropped by the wash and the handover's copy, refused by the receiver's check), the working figures `laid` (≤ 64 keys, each with the
         `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
         `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
@@ -2850,7 +2853,8 @@ against the slice before allocating.
         Plan's most cells) per kind and in all, at most `MAX_WORKS` spills in a field (S9-4 fix round 2), no person; it is counted against the cap like a
         row (at most `SPILL_RESERVE` = 3,092 bytes, less than the row a cancel removes) and leaves the field as it is
         spilled. **The encoding changed in the S9-4 fix round** (the `spills` list after the rows, and `laid`'s cells
-        in place of a count), and again in fix round 2 (`stage_starter_proven`): no save version moved, because field 69 is still unreleased; a field written by the
+        in place of a count), again in fix round 2 (`stage_starter_proven`), and again in the S9-5 fix round
+        (`socket_seats` after `sockets`; `ROW_RESERVE` 20,654 -> 20,678): no save version moved, because field 69 is still unreleased; a field written by the
         tier3-s9 branch before either fix round does not decode and starts empty with one warning (accepted as a
         development-branch limit; the world opens). Field 69 is new in S9-2,
         so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round
@@ -2858,7 +2862,7 @@ against the slice before allocating.
         finished Work, or its 1,024-Work cap, can take a field that fitted the old bound past the new one. Accepted as a
         development-branch limit; the world still opens.
       - *Cap and reservation.* `MAX_WORKS_BYTES` = 1 MiB of rows. Each row holds a bound: under way, `ROW_RESERVE` (the
-        encoded size of the worst non-refusable row, every `Option` set, every key an npub, 8 sockets, 256 deeds, 4
+        encoded size of the worst non-refusable row, every `Option` set, every key an npub, 8 sockets and 8 socket seats, 256 deeds, 4
         raisings; pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`) plus its refusable rows
         in their worst form (a `Home` counted as an npub, which a later bind makes it); finished, the whole row in that
         form with `home_as` counted as bound (a raised Work's home credit can still bind, and that write never asks;
