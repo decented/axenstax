@@ -2833,15 +2833,24 @@ against the slice before allocating.
       is written back at 86 (`a_genuine_footer_84_world_opens_and_writes_back_86`); the handover's exact checkpoint reader
       admits only the current footer, so a footer-84 member is refused once 86 is current (the tolerant native reader
       still opens it).
-      - *Shape.* One blob, `Option<SavedWorksBlob { rows: Vec<u8> }>`, the bincode of `SavedWorks { works: Vec<SavedWork> }`
-        (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
+      - *Shape.* One blob, `Option<SavedWorksBlob { rows: Vec<u8> }>`, the bincode of
+        `SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
         (the Place key's two `i32`s), `incarnation`, `stone`, `stage`, `step`, `step_started_tick`, `started_day`,
         `finished_day`, `size` (0 under way, 1 lesser, 2 full), `home_as`, `stage_anchor`, `stage_starter`,
         `last_hand_day`, `hands_ready`, `hands_used_keystones`, `hands_used_raise`, `sockets` (≤ 8, `Setter` = `Person(key)`,
-        `Hand` or `Washed`), the working figures `laid` (≤ 64 keys, each ≤ 32), `planted` (≤ 512), `grown` (≤ 456), then
+        `Hand` or `Washed`), the working figures `laid` (≤ 64 keys, each with the
+        `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
+        `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
         `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
-        person. Final in S9-2: later S9 steps fill these fields without changing the encoding. Field 69 is new in S9-2,
+        person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
+        lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
+        Work), at most 512 kinds in block-id order, each count above 0, no person; it is counted against the cap like a
+        row (at most `SPILL_RESERVE` = 3,092 bytes, less than the row a cancel removes) and leaves the field as it is
+        spilled. **The encoding changed in the S9-4 fix round** (the `spills` list after the rows, and `laid`'s cells
+        in place of a count): no save version moved, because field 69 is still unreleased; a field written by the
+        tier3-s9 branch before the fix round does not decode and starts empty with one warning (accepted as a
+        development-branch limit; the world opens). Field 69 is new in S9-2,
         so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round
         (at or before c108dfc3) can fail today's check and start empty: the fix round's 75-byte home-bind room on a
         finished Work, or its 1,024-Work cap, can take a field that fitted the old bound past the new one. Accepted as a
@@ -2852,8 +2861,8 @@ against the slice before allocating.
         in their worst form (a `Home` counted as an npub, which a later bind makes it); finished, the whole row in that
         form with `home_as` counted as bound (a raised Work's home credit can still bind, and that write never asks;
         S9-2 fix round, `a_raised_work_keeps_room_to_bind_its_home_credit`). The table keeps
-        `8 + Σ bound ≤ MAX_WORKS_BYTES` and at most 1,024 Works (`MAX_WORKS`, plan v2), whatever their size. A pick needs room for its whole bound ("This world has
-        no room to record another Work."); a refusable append (a `laid` key, a `planted` or `grown` entry, a thanks, a
+        `16 + Σ bound + Σ waiting spills ≤ MAX_WORKS_BYTES` (16: the two list lengths) and at most 1,024 Works (`MAX_WORKS`, plan v2), whatever their size. A pick needs room for its whole bound ("This world has
+        no room to record another Work."); a refusable append (a `laid` key, its room asked for as 32 cells, a `planted` or `grown` entry, a thanks, a
         Ribbon) needs room for its entry ("This plaque has no room for more." or, for a figure, not recorded); the
         other writes covered today draw on the row's own reservation and never ask: on a Work under way a setter, the
         anchor and starter, a deed, a raising and the finish; on a finished Work only the home credit's bind. A second

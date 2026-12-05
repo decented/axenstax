@@ -220,8 +220,9 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
 - **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window (a local seat only:
   standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat is told "Great Works are raised on the
   host's own screen for now." until S9-9. Before a Work is chosen the window lists each Work with its stages and a
-  "Choose" button, enabled when the site passes, else disabled with the line that says why, and the two-sizes
-  statement (§3.5); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
+  "Choose" button, enabled when the site passes, else disabled with the line that says why (the two-sizes
+  statement of §3.5 is not shown since the S9-4 fix round: the village's hands, the Raise and the further gift it
+  promises are not built, and the window says nothing the game does not do; it comes back with them); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
   marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
   with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
   outside it (456 columns), checked in this order, the first failure shown:
@@ -295,7 +296,8 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   volume, no body inside), and the quote the window showed is compared before anything is taken ("The price has
   changed. Look again.", the window opened again on the new quote). In the same call, under the seat's sign-in check,
   the anchor's starter is the seat's standing key and the crew is granted as for any member's build
-  (`places::crews::grant_after_start`: four cells a beat at Village or above), and the row records `stage_anchor` and
+  (`places::crews::grant_after_start`: four cells a machine beat in a living Village or above; with no crew, as in a
+  Town that is not alive, the build stamps two cells a beat like any build), and the row records `stage_anchor` and
   `stage_starter`, the participant (`keys::acting`, which binds an unbound home credit to a proven persona that may
   hold it). The machine sweep stamps it as any anchor, and a save resumes it through the same sweep.
 - **What a settled cell costs.** For a Great Work's stage anchor (`works::build::is_work_anchor`: some row's
@@ -307,11 +309,22 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
 - **The end of a stage build.** `plan::complete_build`'s first line asks `works::build::finish_stage_anchor`: a Work
   anchor ends with no Architect's Plaque, no design count (`plan_builds`) and no keep binding; its anchor, presettled
   cells, crew and anchor starter go, `stage_anchor` is cleared, and its leftovers spill at the anchor. The starter
-  stays in field 69 until the step completes. **Stop** ("Stop the build", shown only to the seat whose participant is
-  the recorded starter; anyone else reads "Only the one who started this build can stop it.") refunds the lock into
-  that seat's bag (`plan::cancel_build`) and spills what does not fit at the anchor. Every other end spills the whole
-  lock at the anchor and puts nothing in anyone's bag: the stone broken in the first stage, and a restore that drops
-  the Work (`works::build::cancel_and_spill`, queued and spilled by the next machine sweep on every path). A row whose
+  stays in field 69 until the step completes. While it is under way the window says "The place's builders are raising
+  this stage." when the place's crew raises it (`places::crews::boosted`), else "This stage is being built.".
+  **Stop** ("Stop the build") belongs to the one who paid (S9-4 fix round, review major 2): it is shown, and
+  accepted, only for the seat whose standing key is the anchor's recorded starter (`Authorship::starter`, saved
+  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats that are both the home credit are two
+  payers) and whose participant is the recorded `stage_starter` (so another person later at that seat is not the
+  payer); anyone else reads "Only the one who started this build can stop it.". It refunds the lock into that seat's
+  own bag (`plan::cancel_build`) and spills what does not fit at the anchor. A joined seat starts no stage build in
+  S9; when one does, its payer key is its verified npub and `works::build::stop` takes it as is. Laid credit keeps
+  the participant rule. Every other end spills the whole lock at the anchor and puts nothing in anyone's bag: the
+  stone broken in the first stage, and a restore that drops the Work (`works::build::cancel_and_spill`). The lock is
+  queued in field 69 itself (`SavedWorks.spills`, `Works::queue_spill`) and spilled by the next machine sweep on
+  every path (`drain_spills`), which takes it out of the field: a save in between keeps it, a reopened world spills
+  it at its first sweep, and it is spilled once in each copy (S9-4 fix round, review blocker). The set_block funnel
+  that cancels has no item world to spill into, so the queue stays. A `--no-lend` process carries a field's waiting
+  spills back unchanged and spills nothing; the next awake process does. A row whose
   `stage_anchor` has no construction anchor at a restore points at nothing again. In a `--no-lend` process the
   machine sweep skips a Work anchor, so neither world copy stamps one (a sleeping world reads its carried field's
   stage anchors once, at the restore).
@@ -326,10 +339,16 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   lookup and an empty index asks nothing; it is runtime only and rebuilt at every pick, step, removal and restore
   (every restore path ends in `works::save::reconcile`).
 - **Laid.** An accepted hand placement of a block that settles as the planned block of a Build cell of the current
-  stage adds 1 to its placer's participant's `laid` (the local arm, with the persona a seat-0 commit hands; a
-  joiner's accepted edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody).
-  It stops at 32; a new person's row is a refusable append. When the step completes, "Laid the <stage>" (deed 1) goes
-  to each participant with 32 and to the stage's starter, once each; `laid` and the starter are cleared and the step
+  stage puts that cell into its placer's participant's `laid` entry (the local arm, `after_local_placement`, with the
+  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit; a joiner's accepted
+  edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody). The record is of
+  **distinct cells that still hold what that person laid** (S9-4 fix round, review major 3): any later write to a
+  Build cell (`World::set_block` → `cell_written`: a break, a blast, a piston, a stamp, another's placement) takes the
+  cell out of whatever entry held it, and a placement then puts it in its own placer's. So laying one cell again and
+  again is one cell, and a cell A laid that B breaks and lays again is B's. A cell is in one entry at most; an entry
+  stops at 32 cells (a person past 32 whose cells are then taken out by others must lay more); a new person's entry
+  is a refusable append, its room asked for as full from the first cell. When the step completes, "Laid the
+  <stage>" (deed 1) goes to each participant with 32 cells and to the stage's starter, once each; `laid` and the starter are cleared and the step
   advances (the next step of the stage, or the next stage's first). A guest of the place named by such a deed has
   lent the place a hand (`standing::note_lent_a_hand`, T §7.2's `DEED_LENT_A_HAND`, judged at the day mark like any
   deed). `laid` is a working figure: never shown, never sent, dropped at every boundary.
@@ -453,11 +472,13 @@ against the hard lines.
 ### 4.4 State
 **As built (S9-2, 2026-12-04).** The field is **69**, `works: Option<SavedWorksBlob>` (fields 67 and 68 went to Plan
 marks and Gates first), layout revision 17, footer 86 (Spec 02). It is one blob, the bincode of
-`SavedWorks { works: Vec<SavedWork> }` (`works::state`), capped at 1 MiB with a per-Work reservation, so no write
+`SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`; `spills` added in the S9-4 fix
+round: a stage build's lock waiting to spill at its anchor, `SavedSpill { anchor, lock: Vec<(BlockId, u32)> }`, no
+person), capped at 1 MiB with a per-Work reservation, so no write
 sequence makes a field the next load drops. A row holds `id`, `place`, the Place's `incarnation`, `stone`, `stage`,
 `step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`, the
-hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figures `laid`, `planted`, `grown` (never
-shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
+hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
+fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
 (`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
 (setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
 blocks as AIR); a handover's copy keeps npubs and makes `Home` into `Someone`. Not built in S9-2: the plaque view (a
