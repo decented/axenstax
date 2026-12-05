@@ -2059,6 +2059,9 @@ fn settle_by_standing_bit(
     // Tier 3 S9-4 — a Great Work's stage anchor (`works::build::is_work_anchor`) consumes nothing for a cell that
     // stands as designed: the block was laid by someone's own hand, and the unit locked for it stays in the lock
     // and comes back with the leftovers.
+    if work {
+        return false;
+    }
     if commission {
         if world.is_free_cell(at.0, at.1, at.2) {
             skipped.push(planned);
@@ -2113,7 +2116,7 @@ pub fn presettle_on_restore(world: &mut World) {
                 continue;
             }
             let free = world.is_free_cell(at.0, at.1, at.2);
-            let debited = !free && consume_locked(&mut locked, cell.block_id);
+            let debited = !work && !free && consume_locked(&mut locked, cell.block_id);
             cells.insert(at, Presettled { planned: cell.block_id, free, debited, index });
         }
         if cells.is_empty() {
@@ -2311,7 +2314,7 @@ pub fn complete_build(
 ) -> Option<CompletedBuild> {
     // Tier 3 S9-4 — a Great Work's stage anchor ends here with no plaque, no design count and no keep binding:
     // its leftovers come back and its Work records the stage (`works::build::finish_stage_anchor`).
-    if let Some(done) = Option::<CompletedBuild>::None {
+    if let Some(done) = crate::works::build::finish_stage_anchor(world, anchor_pos) {
         return Some(done);
     }
     let data = world.construction_anchors.remove(&anchor_pos)?;
@@ -2522,7 +2525,7 @@ pub fn validate_placement_for(
     // 1. Flat ground — every (rx, rz) column must have a solid block
     //    at world (ax+rx, ay, az+rz). This mirrors the capture-time
     //    flat-ground check. Not asked under the Work rule (S9-4).
-    for rx in (0..rotated_w).filter(|_| true) {
+    for rx in (0..rotated_w).filter(|_| rule == PlacementRule::Flat) {
         for rz in 0..rotated_d {
             let wx = ax + rx as i32;
             let wz = az + rz as i32;
@@ -2548,7 +2551,7 @@ pub fn validate_placement_for(
         let wz = az + c.rz as i32;
         let standing = world.get_block(wx, wy, wz);
         // Under the Work rule a cell already laid as designed may stand (S9-4).
-        if standing != block::AIR {
+        if standing != block::AIR && !(rule == PlacementRule::Work && settles_as(standing, c.block_id)) {
             return PlacementCheck::VolumeOccupied;
         }
     }

@@ -222,7 +222,7 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
   host's own screen for now." until S9-9. Before a Work is chosen the window lists each Work with its stages and a
   "Choose" button, enabled when the site passes, else disabled with the line that says why, and the two-sizes
   statement (§3.5); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
-  marked, and "Build the <stage>" (disabled until S9-4). The site rule (`works/site.rs`), for a stone at cell `s`
+  marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
   with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
   outside it (456 columns), checked in this order, the first failure shown:
   - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
@@ -282,6 +282,57 @@ filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `c
 | `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
+
+**As built (Tier 3 S9-4): the Build step.** A stage with a Plan (the footing, the tower, the lamp room) is raised in
+one Build step, which completes when the stage's Plan stands cell for cell, however its cells got there (`works/build.rs`).
+- **The stage build.** In a Build step with no stage build under way, the Cornerstone window offers "Build the
+  <stage>" with the line of what it would lock (`plan_ui::ghost_price_line`). A local seat that is one of the place's
+  people starts it (else "Only people of this place can start a stage."; a `--no-lend` process: the asleep line). The
+  stage's bundled Plan is started at the stage's own anchor (the stone plus the stage's offset, one below, since a
+  stamp writes one above its anchor; rotation 0) through `plan::start_quoted_build_for` under
+  `PlacementRule::Work`: no flat-foundation check, and a cell that already holds its planned block (`plan::settles_as`)
+  may stand; every other check is the ordinary one (chunks loaded, no build already at the anchor, nothing else in the
+  volume, no body inside), and the quote the window showed is compared before anything is taken ("The price has
+  changed. Look again.", the window opened again on the new quote). In the same call, under the seat's sign-in check,
+  the anchor's starter is the seat's standing key and the crew is granted as for any member's build
+  (`places::crews::grant_after_start`: four cells a beat at Village or above), and the row records `stage_anchor` and
+  `stage_starter`, the participant (`keys::acting`, which binds an unbound home credit to a proven persona that may
+  hold it). The machine sweep stamps it as any anchor, and a save resumes it through the same sweep.
+- **What a settled cell costs.** For a Great Work's stage anchor (`works::build::is_work_anchor`: some row's
+  `stage_anchor`, or one a sleeping world carries) a cell that already stands as designed costs nothing, at all three
+  points together: the quote (`places::paid_cells_for` under the Work rule skips it), the live stamp
+  (`settle_by_standing_bit` consumes nothing, whatever the block's free bit) and the restore (`presettle_on_restore`
+  records it with no debit). A unit locked for a cell someone lays by hand after the start stays in the lock and comes
+  back with the leftovers. Ordinary Plan builds keep their rule (a settled paid cell takes its unit).
+- **The end of a stage build.** `plan::complete_build`'s first line asks `works::build::finish_stage_anchor`: a Work
+  anchor ends with no Architect's Plaque, no design count (`plan_builds`) and no keep binding; its anchor, presettled
+  cells, crew and anchor starter go, `stage_anchor` is cleared, and its leftovers spill at the anchor. The starter
+  stays in field 69 until the step completes. **Stop** ("Stop the build", shown only to the seat whose participant is
+  the recorded starter; anyone else reads "Only the one who started this build can stop it.") refunds the lock into
+  that seat's bag (`plan::cancel_build`) and spills what does not fit at the anchor. Every other end spills the whole
+  lock at the anchor and puts nothing in anyone's bag: the stone broken in the first stage, and a restore that drops
+  the Work (`works::build::cancel_and_spill`, queued and spilled by the next machine sweep on every path). A row whose
+  `stage_anchor` has no construction anchor at a restore points at nothing again. In a `--no-lend` process the
+  machine sweep skips a Work anchor, so neither world copy stamps one (a sleeping world reads its carried field's
+  stage anchors once, at the restore).
+- **The scan.** The works phase reads at most 512 Build cells a beat, world-wide, round robin over the Works in a
+  Build step with no live stage anchor (one under way is the crew's; its pass waits). Build cells are every cell of
+  the stage Plan; a socket, the lamp and the plaque cell never are (they are air in every stage Plan, and filtered
+  too). A pass completes the step only when it found every Build cell settled, the stage's epoch is the one it began
+  with, and every chunk of the stage volume is live at the completing beat. The epoch is bumped by any real write
+  inside the volume (`World::set_block`, whoever writes: a hand, a piston, a blast, a stamp, `/we`) and by any chunk
+  of a column the volume touches arriving or leaving (`insert_chunk`, `insert_chunk_with_free`, `remove_chunk`,
+  `evict_column`, `restore_column`). The index is by chunk column (`World::works_cells`), so both hooks are one
+  lookup and an empty index asks nothing; it is runtime only and rebuilt at every pick, step, removal and restore
+  (every restore path ends in `works::save::reconcile`).
+- **Laid.** An accepted hand placement of a block that settles as the planned block of a Build cell of the current
+  stage adds 1 to its placer's participant's `laid` (the local arm, with the persona a seat-0 commit hands; a
+  joiner's accepted edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody).
+  It stops at 32; a new person's row is a refusable append. When the step completes, "Laid the <stage>" (deed 1) goes
+  to each participant with 32 and to the stage's starter, once each; `laid` and the starter are cleared and the step
+  advances (the next step of the stage, or the next stage's first). A guest of the place named by such a deed has
+  lent the place a hand (`standing::note_lent_a_hand`, T §7.2's `DEED_LENT_A_HAND`, judged at the day mark like any
+  deed). `laid` is a working figure: never shown, never sent, dropped at every boundary.
 
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person

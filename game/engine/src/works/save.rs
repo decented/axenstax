@@ -113,6 +113,7 @@ pub fn reconcile(world: &mut World) {
     }
     super::build::reconcile(world, &gone);
     world.works.refresh_revs();
+    super::build::reindex(world);
 }
 
 /// The fork, export and import wash (owner calls 4, 5): the Lighthouse stays, no person does. A field that

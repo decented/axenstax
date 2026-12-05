@@ -123,6 +123,8 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
         // A Work twice in one Place passed the site rule only if the table and the rule disagree: refuse, never save.
         Refused::Invalid(_) => PickRefusal::Site(SiteRefusal::AlreadyRaised),
     })?;
+    // S9-4 — its first stage's Build cells are watched from now.
+    super::build::reindex(world);
     Ok(at)
 }
 
@@ -212,7 +214,7 @@ pub fn stone_cleared(world: &mut World, cell: Cell) {
         let gone = world.works.remove(at);
         log::info!("works: the Foundation Stone at {cell:?} went, and its Work with it ({:?})", gone.as_ref().map(|w| w.id));
         if let Some(anchor) = gone.and_then(|w| w.stage_anchor) {
-            let _ = anchor;
+            super::build::cancel_and_spill(world, anchor);
         }
         super::build::reindex(world);
     }

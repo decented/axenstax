@@ -79,7 +79,7 @@ impl Works {
         self.carried_anchors = blob
             .as_ref()
             .and_then(|b| super::save::decode(b).ok())
-            .map(|_| Vec::new())
+            .map(|s| s.works.iter().filter_map(|w| w.stage_anchor).collect())
             .unwrap_or_default();
         self.carried = Some(blob);
     }

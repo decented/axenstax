@@ -18760,7 +18760,7 @@ impl super::GameState {
                                     // seat's participant (`laid`), with the persona a commit hands.
                                     if !self.joined() && !self.world.works_cells.is_empty() {
                                         let name = self.world_name.clone();
-                                        crate::works::build::note_laid_local(&mut self.world, pidx, (place_x, place_y, place_z), crate::block::AIR, || {
+                                        crate::works::build::note_laid_local(&mut self.world, pidx, (place_x, place_y, place_z), block_to_place, || {
                                             crate::works::pick::saved_owner(&name)
                                         });
                                     }

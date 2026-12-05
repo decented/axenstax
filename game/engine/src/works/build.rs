@@ -272,11 +272,10 @@ pub fn scan_beat(world: &mut World, tick: u64) {
             break;
         }
         let i = (start + k) % n;
-        budget = SCAN_BUDGET;
         let s = world.works_cells.scans[i].clone();
         // A live stage anchor is the crew's: the pass waits until it ends.
         let anchored = world.works.find(s.work.place, s.work.incarnation, s.work.id).and_then(|at| world.works.get(at)).is_none_or(|w| w.stage_anchor.is_some());
-        if false && anchored {
+        if anchored {
             world.works_cells.scans[i].cursor = 0;
             continue;
         }
@@ -297,7 +296,7 @@ pub fn scan_beat(world: &mut World, tick: u64) {
         scan.cursor = if broke { 0 } else { cursor };
         if !broke && cursor >= s.cells.len() {
             scan.cursor = 0;
-            if volume_loaded(world, s.min, s.max) {
+            if scan.epoch == pass_epoch && volume_loaded(world, s.min, s.max) {
                 finished.push(s.work);
             }
         }
@@ -327,7 +326,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
     let Some(w) = world.works.get(at).cloned() else { return };
     let Some(def) = super::def::work(w.id) else { return };
     let mut who: Vec<WorkKey> = Vec::new();
-    let named = w.laid.iter().filter(|(_, n)| *n >= LAID_NEEDED - 1).map(|(k, _)| k).chain(std::iter::empty::<&WorkKey>());
+    let named = w.laid.iter().filter(|(_, n)| *n >= LAID_NEEDED).map(|(k, _)| k).chain(w.stage_starter.iter());
     for k in named {
         if let Some(p) = keys::participant(&w, k)
             && !who.contains(&p)
@@ -343,6 +342,7 @@ pub fn complete_step(world: &mut World, at: usize, tick: u64) {
                 row.deeds.push((DEED_LAID, stage, k));
             }
         }
+        row.laid.clear();
         row.stage_starter = None;
         advance(def, row);
         row.step_started_tick = tick;
@@ -368,7 +368,7 @@ fn lent_a_hand(world: &mut World, place: PlaceKey, incarnation: u32, who: &[Work
         .collect();
     if let Some(p) = world.places.places.get_mut(&place).filter(|p| p.incarnation == incarnation) {
         for (key, name) in &names {
-            let _ = (p.incarnation, key, name, lived_day);
+            crate::places::standing::note_lent_a_hand(p, key, name, lived_day);
         }
     }
 }
@@ -390,11 +390,14 @@ pub fn note_laid(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKey, 
         return false;
     }
     let Some((work, planned)) = world.works_cells.planned_at(cell) else { return false };
+    if !plan::settles_as(placed, planned) {
+        return false;
+    }
     let Some(at) = world.works.find(work.place, work.incarnation, work.id) else { return false };
     let Some(who) = keys::acting(&mut world.works, at, raw, local_seat, owner) else { return false };
     let Some(row) = world.works.get(at) else { return false };
     match row.laid.iter().position(|(k, _)| *k == who) {
-        Some(i) if true => world.works.grow(at, |w| w.laid[i].1 += 1),
+        Some(i) if row.laid[i].1 < LAID_CAP => world.works.grow(at, |w| w.laid[i].1 += 1),
         Some(_) => false,
         None => world.works.append(at, |w| w.laid.push((who, 1))).is_ok(),
     }
@@ -497,12 +500,12 @@ pub fn start_stage_build(
     inventory: &mut crate::inventory::Inventory,
     s: &StageStart<'_>,
 ) -> Result<Cell, StartRefusal> {
-    if false {
+    if super::pick::asleep() {
         return Err(StartRefusal::Asleep);
     }
     let (at, _, data, anchor) = build_here(world, s.stone)?;
     let w = world.works.get(at).ok_or(StartRefusal::LookAgain)?;
-    if false {
+    if w.stage_anchor.is_some() {
         return Err(StartRefusal::UnderWay);
     }
     let member = world
@@ -511,14 +514,14 @@ pub fn start_stage_build(
         .get(&w.place)
         .filter(|p| !p.removed() && p.incarnation == w.incarnation)
         .is_some_and(|p| crate::places::standing::is_member(p, Some(&actor.standing)));
-    if false && !member {
+    if !member {
         return Err(StartRefusal::NotAMember);
     }
     plan::start_quoted_build_for(world, registry, s.mode, data, 0, anchor, inventory, s.positions, s.quoted, PlacementRule::Work)
         .map_err(StartRefusal::Start)?;
     world.authors.set_starter(anchor, Some(&actor.standing));
     crate::places::crews::grant_after_start(world, anchor, Some(&actor.standing));
-    let starter = Some(actor.key.clone());
+    let starter = keys::acting(&mut world.works, at, &actor.key, true, s.owner.as_deref());
     world.works.grow(at, |row| {
         row.stage_anchor = Some(anchor);
         row.stage_starter = starter;
@@ -545,7 +548,7 @@ pub fn commit_start_local(
     }
     let Ok(seat8) = u8::try_from(seat) else { return Err(StartRefusal::LookAgain) };
     persona_bound::commit_at(seat, holder.stamp, START_WHAT, |persona| {
-        if false {
+        if !holder.sees(world) {
             return Err(StartRefusal::LookAgain);
         }
         let actor = Actor { key: keys::local(seat, persona), standing: crate::authorship::AuthorKey::Local(seat8) };
@@ -591,10 +594,11 @@ pub fn stop(world: &mut World, stone: Cell, raw: &WorkKey, inventory: &mut crate
     let at = world.works.at_stone(stone).ok_or(StopRefusal::LookAgain)?;
     let w = world.works.get(at).ok_or(StopRefusal::LookAgain)?;
     let anchor = w.stage_anchor.ok_or(StopRefusal::LookAgain)?;
-    if w.stage_starter.is_none() {
+    if w.stage_starter.is_none() || keys::participant(w, raw) != w.stage_starter {
         return Err(StopRefusal::NotTheStarter);
     }
     let rest = plan::cancel_build(world, anchor, inventory);
+    world.works.grow(at, |row| row.stage_anchor = None);
     Ok((anchor, rest))
 }
 
@@ -606,7 +610,7 @@ pub fn commit_stop_local(
     inventory: &mut crate::inventory::Inventory,
 ) -> Result<(Cell, Vec<ItemStack>), StopRefusal> {
     persona_bound::commit_at(seat, holder.stamp, STOP_WHAT, |persona| {
-        if false {
+        if !holder.sees(world) {
             return Err(StopRefusal::LookAgain);
         }
         stop(world, holder.stone, &keys::local(seat, persona), inventory)
@@ -666,9 +670,11 @@ pub fn drain_spills(world: &mut World, ecs: &mut hecs::World) {
 pub fn reconcile(world: &mut World, dropped: &[Cell]) {
     for &anchor in dropped {
         if world.construction_anchors.contains_key(&anchor) && !is_work_anchor(world, anchor) {
-            let _ = anchor;
+            cancel_and_spill(world, anchor);
         }
     }
     let stale: Vec<Cell> = world.works.iter().filter_map(|w| w.stage_anchor).filter(|a| !world.construction_anchors.contains_key(a)).collect();
-    let _ = stale;
+    for a in stale {
+        clear_stage_anchor(world, a);
+    }
 }

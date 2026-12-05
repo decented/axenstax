@@ -36,10 +36,26 @@ fn world_dat(name: &str) -> Vec<u8> {
     std::fs::read(world_dir(name).join("world.dat")).unwrap()
 }
 
-/// A world with a Foundation Stone at `STONE_AT` and the full Work on it.
+/// A world with a Foundation Stone at `STONE_AT` and the full Work on it, with the construction anchor its
+/// `stage_anchor` names (S9-4: a restore points a `stage_anchor` with no anchor at nothing again).
 fn with_full_work(w: &mut World) -> SavedWork {
     w.set_block(STONE_AT.0, STONE_AT.1, STONE_AT.2, block::WORK_STONE);
     let row = testing::full(PLACE, STONE_AT);
+    let at = row.stage_anchor.expect("the full Work has a stage build");
+    w.construction_anchors.insert(
+        at,
+        crate::plan::ConstructionAnchorData {
+            plan: crate::plan::PlanData::debug_3x3_stone(),
+            rotations: 0,
+            anchor: at,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(block::STONE, 9)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
     w.works.pick(row.clone()).expect("room for one Work");
     row
 }

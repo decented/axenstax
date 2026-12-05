@@ -1309,7 +1309,7 @@ impl World {
         }
         self.chunks.insert((cx, cy, cz), chunk);
         // Tier 3 S9-4 — a stage volume's chunk arriving starts its pass again.
-        if false {
+        if !self.works_cells.is_empty() {
             crate::works::build::volume_chunk_changed(self, cx, cz);
         }
     }
@@ -1654,7 +1654,7 @@ impl World {
             self.evicted_columns.insert((cx, cz));
         }
         // Tier 3 S9-4 — a stage volume's column leaving starts its pass again (and pauses its completion).
-        if false {
+        if !self.works_cells.is_empty() {
             crate::works::build::volume_chunk_changed(self, cx, cz);
         }
         keep
@@ -2962,6 +2962,7 @@ impl World {
         // Tier 3 S9-4 — a real write inside a stage volume under its Build step starts that stage's pass again
         // (`works::build::cell_written`, the epoch). An empty index asks nothing more.
         if was != block && !self.works_cells.is_empty() {
+            crate::works::build::cell_written(self, (x, y, z));
         }
         // Tier 3 S6a (decision 4 a) — a binding never outlives its plaque block: a plaque block that leaves
         // the cell, by any path (a break by any seat, a blast, a command, a received change, and world-gen

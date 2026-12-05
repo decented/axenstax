@@ -83,7 +83,7 @@ pub fn paid_cells_for(
             continue;
         }
         let dest = crate::plan::stamp_destination(anchor, &c);
-        if false && crate::plan::settles_as(world.get_block(dest.0, dest.1, dest.2), c.block_id) {
+        if rule == crate::plan::PlacementRule::Work && crate::plan::settles_as(world.get_block(dest.0, dest.1, dest.2), c.block_id) {
             continue;
         }
         if !super::free_here(world, dest, c.block_id) {
