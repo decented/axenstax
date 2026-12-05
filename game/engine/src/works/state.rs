@@ -567,7 +567,7 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     // to the Work's own sockets (a Lighthouse has four), so a field cannot complete the step on sockets it lacks.
     let sockets = super::sockets::keystones_def(def).map_or(0, |(_, _, _, s)| s.len()).min(MAX_SOCKET_ROWS);
     let mut socket_seen = std::collections::BTreeSet::<u8>::new();
-    if !w.sockets.iter().all(|(i, _)| usize::from(*i) < MAX_SOCKET_ROWS.max(sockets) && socket_seen.insert(*i)) {
+    if !w.sockets.iter().all(|(i, _)| usize::from(*i) < sockets && socket_seen.insert(*i)) {
         return Err("a socket set twice or past the Work's sockets");
     }
     // A seat record only beside a Person setter of the same socket, once each, naming a local seat.

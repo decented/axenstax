@@ -173,7 +173,7 @@ pub fn retract(world: &mut World, piston: Pos, meta: u8, sticky: bool) -> Vec<Po
     // `works::sockets::socket_refuses`): the head is cleared and nothing is pulled, as if the block were stuck fast.
     // A head already standing in a guarded cell may still be cleared. (A push needs no source check of its own: every
     // cell a push empties is filled by the block or the head behind it, so each source is also a destination.)
-    if sticky && !crate::works::sockets::socket_refuses(world, front)  {
+    if sticky && !crate::works::sockets::socket_refuses(world, front) && !crate::works::sockets::socket_refuses(world, beyond) {
         let b = world.get_block(beyond.0, beyond.1, beyond.2);
         if is_pushable(b) {
             let m = world.meta_at(beyond.0, beyond.1, beyond.2);

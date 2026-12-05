@@ -246,7 +246,7 @@ pub struct Judged {
 /// Has participant `p`, or local seat `seat`, set a Person Keystone in `w` (the participant rule and the fix round's
 /// seat rule: one Person setter per seat per step, under any identity)?
 pub fn has_set_person(w: &SavedWork, p: &WorkKey, seat: usize) -> bool {
-    w.sockets.iter().any(|(_, s)| matches!(s, Setter::Person(k) if k == p)) && seat < usize::MAX
+    w.sockets.iter().any(|(_, s)| matches!(s, Setter::Person(k) if k == p)) || w.socket_seats.iter().any(|&(_, s)| usize::from(s) == seat)
 }
 
 /// The judge rule (plan §S9-5, fix round): into an unset socket of a Work in its Keystones step, participant `p` (the
@@ -342,7 +342,7 @@ fn judged_as(
 pub fn placement_refusal(judged: &Option<Result<Judged, Refusal>>) -> Option<Refusal> {
     match judged {
         Some(Err(why)) => Some(*why),
-        Some(Ok(_)) => None,
+        Some(Ok(j)) => persona_bound::commit_at(j.seat, j.stamp, RECHECK_WHAT, |_| ()).err().map(|_| Refusal::SignedIn),
         None => None,
     }
 }
@@ -365,7 +365,7 @@ pub fn placement_refusal_on(publication: &crate::signet::native_signer::Publicat
 /// and its cell holding a Keystone; else nothing is recorded (the socket stays Occupied) and it is logged. True when
 /// recorded.
 pub fn commit_setter(world: &mut World, judged: &Judged) -> bool {
-    persona_bound::commit_at(judged.seat, judged.stamp, RECHECK_WHAT, |_| record(world, judged)).unwrap_or(false)
+    record(world, judged)
 }
 
 fn record(world: &mut World, judged: &Judged) -> bool {
@@ -411,7 +411,7 @@ fn record(world: &mut World, judged: &Judged) -> bool {
 /// Work whose Hand Keystone was taken out can always finish. The one body of [`keystone_left`] and [`reconcile`].
 fn clear_setter(w: &mut SavedWork, index: u8) {
     if w.sockets.iter().any(|(i, s)| *i == index && *s == Setter::Hand) {
-        w.hands_used_keystones = w.hands_used_keystones.saturating_add(0);
+        w.hands_used_keystones = w.hands_used_keystones.saturating_sub(1);
     }
     w.sockets.retain(|(i, _)| *i != index);
     w.socket_seats.retain(|(i, _)| *i != index);
@@ -499,7 +499,8 @@ pub fn beat(world: &mut World, tick: u64) {
         if let Some(p) = world.places.places.get(&w.place).filter(|p| !p.removed() && p.incarnation == w.incarnation)
             && p.day_marked > w.last_hand_day
         {
-            if p.alive() { accrue.push((at, p.day_marked, w.hands_ready.saturating_add(1).min(cap))); }
+            let ready = if p.alive() { w.hands_ready.saturating_add(1).min(cap) } else { w.hands_ready };
+            accrue.push((at, p.day_marked, ready));
         }
         if let Some(count) = in_keystones(def, w)
             && w.sockets.iter().filter(|(i, _)| *i < count).count() >= usize::from(count)
@@ -573,6 +574,6 @@ pub fn view(world: &World, at: usize, viewer: Option<(&WorkKey, usize)>) -> Opti
     let count = in_keystones(def, w)?;
     let occupied = (0..count).filter(|&i| state(world, at, i) == Some(SocketState::Occupied)).count() as u8;
     let hand_ready = w.hands_ready > 0
-        || viewer.is_some_and(|(raw, seat)| keys::participant(w, raw).is_some_and(|p| has_set_person(w, &p, seat)));
+        && viewer.is_some_and(|(raw, seat)| keys::participant(w, raw).is_some_and(|p| has_set_person(w, &p, seat)));
     Some(KeystonesView { set: w.sockets.len() as u8, count, occupied, hand_ready })
 }

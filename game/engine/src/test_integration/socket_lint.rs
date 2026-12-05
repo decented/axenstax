@@ -4,8 +4,8 @@
 //! A Great Work's socket counts only through ONE judged, committed local hand placement; every other path can at most
 //! make a socket Occupied. The lint holds that in four parts:
 //! 1. the socket table (`SavedWork::sockets`) is written only by [`TABLE_WRITERS`]: `works::sockets::record` (the
-//!    body of `commit_setter`), `works::sockets::keystone_left` (the `World::set_block` funnel's setter clear, allowed
-//!    by name), `works::sockets::reconcile`, `works::save::wash` and `works::state::keys_mut` (the key rewrite of
+//!    body of `commit_setter`), `works::sockets::clear_setter` (the one setter clear, the body of the `World::set_block`
+//!    funnel's `keystone_left` and of the restore's `reconcile`), `works::save::wash` and `works::state::keys_mut` (the key rewrite of
 //!    `bind_home` and the handover's `neutralise`). A write is `&mut <..>.sockets`, an assignment or an index into it,
 //!    or a mutating method on it;
 //! 2. `World::set_block` keeps its `works::sockets::keystone_left` and `works::build::cell_written` calls;
@@ -22,8 +22,7 @@ use super::tick_determinism_lint::production_lines;
 /// The only production functions that may write the socket table: (file, function, why).
 const TABLE_WRITERS: &[(&str, &str, &str)] = &[
     ("works/sockets.rs", "record", "commit_setter's body: records exactly the judged setter"),
-    ("works/sockets.rs", "keystone_left", "the set_block funnel: a Keystone gone from a Set socket during the step clears its setter"),
-    ("works/sockets.rs", "reconcile", "the restore: a Set socket whose cell lost its Keystone loses its setter"),
+    ("works/sockets.rs", "clear_setter", "the one setter clear (fix round), called by keystone_left (the set_block funnel: a Keystone gone from a Set socket during the step) and reconcile (the restore: a Set socket whose cell lost its Keystone); gives a spent hand back"),
     ("works/save.rs", "wash", "fork, export, import: a Person setter becomes Washed"),
     ("works/state.rs", "keys_mut", "the key rewrite of bind_home and of the handover's neutralise"),
 ];
@@ -167,6 +166,14 @@ fn lint_sources(files: &[(String, String)], writers: &[(&str, &str, &str)]) -> V
                 None => problems.push(format!("{rel}:{}: `{f}` writes a Work's socket table; only works::sockets::commit_setter, the funnel, reconcile, the wash and bind_home may", n + 1)),
             }
         }
+        // 1b. the one setter clear is called only by the funnel's keystone_left and the restore's reconcile.
+        if rel == "works/sockets.rs" {
+            for f in fns_naming(&code, "clear_setter(") {
+                if !matches!(f.as_str(), "clear_setter" | "keystone_left" | "reconcile") {
+                    problems.push(format!("{rel}: `{f}` clears a setter; only keystone_left and reconcile may"));
+                }
+            }
+        }
         // 2. the funnel.
         if rel == "world.rs" {
             let in_set_block: Vec<&str> =
@@ -270,6 +277,8 @@ fn the_socket_lint_fails_each_dodge_and_passes_the_tree() {
     }
     let p = extra("works/build.rs", "    let n = w.sockets.len() + w.sockets.iter().count();");
     assert!(p.is_empty(), "a read is no write: {p:?}");
+    let p = extra("works/sockets.rs", "    clear_setter(w, 0);");
+    assert!(p.iter().any(|m| m.contains("`sneaky` clears a setter")), "{p:?}");
     // 2. The funnel.
     let p = with("world.rs", &|t| t.replace("crate::works::sockets::keystone_left(self, (x, y, z));", "let _ = (x, y, z);"));
     assert!(p.iter().any(|m| m.contains("keystone_left")), "{p:?}");
