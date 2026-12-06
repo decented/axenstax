@@ -136,6 +136,9 @@ const FORBIDDEN = [
   ["Set a line", "the arch window's setter (D13, gates_host) is native only — the web sets no line"],
   ["Clear the line", "the arch window (D13) is native only — the web sets no line"],
   ["GateEnteredPacket", "the per-client gate message (packet 84) is native only — the web joins nobody"],
+  // Tier 3 S9-9: the joined Great Works window (packet 85). The client's arm is cfg'd off wasm and no web code
+  // builds a reply, so the reply type's serde name must not reach the bundle.
+  ["WorkReply", "the joined Great Works window (packet 85) is native only — the web joins nobody"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the
