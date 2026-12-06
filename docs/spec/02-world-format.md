@@ -2854,7 +2854,11 @@ against the slice before allocating.
         row (at most `SPILL_RESERVE` = 3,092 bytes, less than the row a cancel removes) and leaves the field as it is
         spilled. **The encoding changed in the S9-4 fix round** (the `spills` list after the rows, and `laid`'s cells
         in place of a count), again in fix round 2 (`stage_starter_proven`), and again in the S9-5 fix round
-        (`socket_seats` after `sockets`; `ROW_RESERVE` 20,654 -> 20,678): no save version moved, because field 69 is still unreleased; a field written by the
+        (`socket_seats` after `sockets`; `ROW_RESERVE` 20,654 -> 20,678; the S9-5 carry-in adds two row checks, no encoding: a
+        seat named once, and `socket_seats` empty outside the Keystones step; S9-6 adds two more, no encoding and no
+        `ROW_RESERVE` change, since `planted` and `grown` were in S9-2's row: a `planted` cell once and in a column of the
+        Work's garden ring, a `grown` ring index once and below the ring's length, 456 for the Lighthouse; both lists clear
+        at every step change): no save version moved, because field 69 is still unreleased; a field written by the
         tier3-s9 branch before either fix round does not decode and starts empty with one warning (accepted as a
         development-branch limit; the world opens). Field 69 is new in S9-2,
         so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round

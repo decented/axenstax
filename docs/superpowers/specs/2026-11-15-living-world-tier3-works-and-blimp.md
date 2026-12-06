@@ -443,6 +443,46 @@ the cell:
   when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
   one it can use. (Wording: owner-note candidates.)
 
+**As built (Tier 3 S9-6): the Grown step (the garden).** `works/garden.rs`.
+- **The ring.** The columns round the footprint out to the site's clear radius (for the Lighthouse, 25 x 25 less the
+  13 x 13 footprint: 456 columns, `ring_len`), each with a ring index (`ring_index`, `ring_column`; rows by z,
+  columns by x, the footprint skipped). The step asks `kinds` kinds over `cells` columns (the Lighthouse: 3 over 24).
+- **Growth events, never a scan.** Counted are (a) a sapling becoming a tree (`growth::advance_saplings`:
+  `sapling_grows` takes the sapling's planting BEFORE the cell is cleared, `tree_grew` after the tree loop records
+  each ring column whose topmost block is one of this growth's log or leaf cells, with that block's living kind), and
+  (b) a crop reaching its last stage (`grow_crop`, the one call of every crop writer: the growth pass, bone meal and
+  fertiliser by hand, a dispenser's bone meal and a joiner's crop accelerator on the authority), recorded with the
+  crop family's kind and the crop cell as its top. Each counts only in a ring column of a Work in its Grown step and
+  at or after `step_started_tick`. Nothing else is growth: grass or water exposed, spread, a placed leaf, log or ripe
+  crop. A column is recorded once (`grown`: ring index, kind, top y, planter; at most 456, a refusable append).
+  `test_integration/garden_lint.rs` pins every growth write site to its hook and fails a new function that advances
+  a crop or grows a tree without it.
+- **The planter is captured at planting.** An accepted planting (a sapling, or a crop seed or reed: a crop with a
+  stage still to grow) in the ring of a Work in its Grown step records `(cell, participant)` in `planted` (at most
+  512, a refusable append; past it the planting is not recorded and its growth counts with no planter). A local seat
+  (the placement arm, the sowing arm, the papyrus arm) takes its stamp before the item is taken (`judge_planting`)
+  and the commit after the write records under that stamp (`commit_planting_local`, `keys::acting`): a planting is
+  never refused, so a sign-in published in between records nothing, and the planting's growth counts with no
+  planter. A joiner's planting (`apply_edit_world`) records its verified persona, a keyless joiner's nobody. Growth
+  never resolves a seat: it takes the entry. A planting before the step or outside the ring records nothing.
+- **The set stays current.** The `World::set_block` funnel (`cell_written`, outside the change test) drops a counted
+  column on ANY write to its top cell (felling, decay, harvest, a hand-placed block of the same kind, the same block
+  written again), and a planting on any write to its cell but a later stage of the same crop. Each entry has a
+  runtime verified bit: a restore marks every entry unverified, a ring chunk arriving or leaving marks its columns'
+  entries unverified, and each works beat re-reads at most 64 unverified entries world-wide (a queue, round robin): a
+  top that no longer holds its kind at its y drops the column; a section not live waits. The step completes at the
+  beat when no entry of the Work is unverified, every chunk column of the ring is present and every counted top's
+  section is live, and the kept kind tally reaches `kinds` and `cells`. So no single beat needs a full recheck: 456
+  entries are verified within 8 beats of the last invalidation.
+- **The end.** "Grew the garden" (deed 3) for each planter's participant with at least 4 columns in the set; a
+  guest so named has lent the place a hand; `grown` and `planted` clear and the step advances. Both also clear at
+  every step change (`build::advance`), so nothing recorded before the step counts in it.
+- **The restore** (`garden::reconcile`): a planting whose resident cell holds no sapling and no crop is dropped (a
+  cell not resident is no evidence); every counted column is unverified (`invalidate_all`, after the reindex).
+- **Row check.** A planting once, in a ring column; a grown column once, below the ring's length. `planted` and
+  `grown` stay working figures: never shown, never sent, dropped at every boundary. The window has no garden line
+  yet (a `garden::view` with the Work's columns and kinds exists for it).
+
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
 still gives what cannot be had alone. (The first draft required two real players for every Work; the owner
@@ -524,7 +564,7 @@ happens, deduplicated.
 | Chose it | the member who picked it at the Foundation Stone |
 | Laid the <stage> | each player who is the recorded author of at least 32 blocks of that stage's Plan (hand-placed), or who started that stage's crew build |
 | Set a keystone | each player who set one |
-| Grew the garden | each player who planted at least 4 of the cells that counted |
+| Grew the garden | each player who planted at least 4 of the cells that counted (as built S9-6: deed kind 3, the planter captured at planting, at least 4 counted columns at the step's end) |
 | Worked the winch | each player who set a blimp target or held a crank while a stage of this Work was under way within the rig's reach, at least 10 times |
 | Reworked the design | (later, with player-devised Works) the maker of a Plan in the lineage |
 | At the raising | each member present at a Raise |
