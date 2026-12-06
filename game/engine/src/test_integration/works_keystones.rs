@@ -213,6 +213,7 @@ fn a_sign_in_published_between_the_judge_and_the_debit_takes_writes_and_records_
     let take = src.find("crate::places_client::decide_then_take(free_block").expect("the arm's debit");
     let commit = src.find("crate::works::sockets::commit_setter(&mut self.world, judged)").expect("the arm commits");
     assert!(judge < refusal && refusal < take && take < commit, "judge, re-check, debit, commit");
+    assert!(src.contains("Some(block::WORK_KEYSTONE) if keystone_refusal.is_some() => keystone_refusal.map("), "the re-check's answer is the arm's refusal");
 }
 
 #[test]
@@ -1006,4 +1007,21 @@ fn a_real_publication_between_the_judge_and_the_debit_refuses_the_placement() {
     publish(&ka);
     assert!(sockets::commit_setter(&mut w, judged.as_ref().unwrap().as_ref().unwrap()), "the commit reads no sign-in");
     assert_eq!(setters(&w), vec![(0, Setter::Person(WorkKey::Npub(npub(kb.public_key().to_bytes()))))]);
+}
+
+/// Fix round mutation round — a handover copy holds no seat (`neutralise` drops it) and the receiver refuses one that
+/// does (`check_neutral`): a seat is this machine's own.
+#[test]
+fn a_handover_copy_carries_no_socket_seat_and_the_receiver_refuses_one() {
+    let mut row = crate::works::testing::full(PLACE, STONE);
+    assert!(!row.socket_seats.is_empty());
+    row.home_as = None;
+    let mut blob = crate::works::save::encode(&crate::works::testing::field(vec![row]));
+    crate::works::save::neutralise(&mut blob);
+    let mut saved = crate::works::save::decode(blob.as_ref().unwrap()).unwrap();
+    assert!(saved.works[0].socket_seats.is_empty(), "neutralised");
+    assert_eq!(crate::works::save::check_neutral(&blob), Ok(()));
+    saved.works[0].socket_seats = vec![(0, 0)];
+    let tampered = crate::works::save::encode(&saved);
+    assert_eq!(crate::works::save::check_neutral(&tampered), Err("a Work carries a working figure"), "a seat is refused");
 }
