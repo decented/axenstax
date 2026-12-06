@@ -41,6 +41,10 @@ fn world_dat(name: &str) -> Vec<u8> {
 fn with_full_work(w: &mut World) -> SavedWork {
     w.set_block(STONE_AT.0, STONE_AT.1, STONE_AT.2, block::WORK_STONE);
     let row = testing::full(PLACE, STONE_AT);
+    // S9-8 — its Ribbon hangs, so the restore's Ribbon line keeps the row.
+    for (c, _) in &row.ribbons {
+        w.set_block(c.0, c.1, c.2, block::RIBBON);
+    }
     let at = row.stage_anchor.expect("the full Work has a stage build");
     w.construction_anchors.insert(
         at,

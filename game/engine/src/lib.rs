@@ -357,6 +357,8 @@ mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker 
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
 mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
+mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
+mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).

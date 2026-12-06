@@ -2969,6 +2969,12 @@ impl World {
         if was == block::WORK_KEYSTONE && block != block::WORK_KEYSTONE && !self.works.is_empty() {
             crate::works::sockets::keystone_left(self, (x, y, z));
         }
+        // Tier 3 S9-8 — a Ribbon gone from its cell, by any path (a break, a blast, `/we`, a received change), takes
+        // its thanks' Ribbon row with it, so it can be hung again (`works::plaque::ribbon_gone`). Outside `edit` on
+        // purpose; one id compare, and an empty table asks nothing more.
+        if was == block::RIBBON && block != block::RIBBON && !self.works.is_empty() {
+            crate::works::plaque::ribbon_gone(self, (x, y, z));
+        }
         // Tier 3 S9-4 — a real write inside a stage volume under its Build step starts that stage's pass again
         // (`works::build::cell_written`, the epoch). An empty index asks nothing more.
         if was != block && !self.works_cells.is_empty() {

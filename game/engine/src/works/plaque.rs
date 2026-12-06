@@ -1,30 +1,65 @@
 //! Tier 3 S9-8 — the Work Plaque, thanks, Ribbons and garlands, at local seats (plan §S9-8; Spec W §4.2, §4.3).
-//! RED skeleton: the rules arrive in the GREEN commit.
+//!
+//! - **The body** ([`view_body`]): the one pure function both routes use (the local window here, S9-9's joined
+//!   `WorkBody`). The Work's name, its finished day, a size line and the deed lines, every person through
+//!   [`super::names::label`] at display, at most [`NAMES_A_LINE`] names a line and then "and others". A bundled
+//!   design reads "A work of the old builders"; a lesser Work "<chooser> and the hands of the village"; a washed Work
+//!   (no deed left) "Raised by the people of this place." The thanks page only for the viewer's own participant, and
+//!   an [`Offer`] (the persons it may thank and the parts, with the row's `rev`).
+//! - **Thanks** ([`thank`]): one per giver participant per Work, to another person on the deed list, for one part
+//!   (a stage of the Work); final. Committed inside the seat's sign-in check (`persona_bound::commit_at`, seat 0's key
+//!   from the binding it is handed), against the row and `rev` the window was opened on, and only if it `fits`.
+//!   Field 69 keeps keys, a part and a day: no name.
+//! - **Ribbons** ([`place_ribbon`]): "Hang a ribbon" arms the seat ([`RibbonArm`]); the next place-use writes block
+//!   392 and its row `(cell, giver)` in one function. One per thanks; broken by any path, the `World::set_block`
+//!   funnel ([`ribbon_gone`]) drops the row, so it can be hung again. Its window reads the giver's label when it opens.
+//! - **Garlands** ([`Garlands`], owner call 3): a runtime set of participants per Work, given once each per session by
+//!   someone not on the deed list; never saved, checkpointed, sent or digested; at most [`GARLANDS_DRAWN`] drawn.
+//! - **The light** ([`lights`]): a local seat within [`LIGHT_REACH`] blocks of a plaque with a thanks to it waiting
+//!   (no Ribbon hung for it yet).
+//! - **Reconcile** ([`reconcile`]): a Ribbon row whose cell (its chunk loaded) holds no Ribbon is dropped.
+
+use std::collections::{BTreeMap, BTreeSet};
 
 use glam::Vec3;
 
 use super::holder::{Holder, WorkRef};
-use super::names::Route;
-use super::state::{SavedWork, WorkKey};
+use super::names::{label, Route};
+use super::state::{SavedWork, Thanks, WorkKey};
+use crate::block;
+use crate::persona_bound::{self, Stamp};
 use crate::places::state::Cell;
 use crate::world::World;
 
+/// How near a seat's feet must be to a plaque to see its light (Spec W §4.3, F11: 8.0 lights, 8.01 does not).
 pub const LIGHT_REACH: f32 = 8.0;
+/// Names on one deed line, at most; then "and others".
 pub const NAMES_A_LINE: usize = 16;
 pub const AND_OTHERS: &str = "and others";
+/// The first line of a bundled design's plaque.
 pub const OLD_BUILDERS: &str = "A work of the old builders";
+/// A washed Work's plaque (fork, export, import): nobody is named.
 pub const RAISED_BY_THE_PEOPLE: &str = "Raised by the people of this place.";
+/// A Ribbon with no record (a fork or an archive import keeps the block, not the row).
 pub const A_RIBBON: &str = "A ribbon.";
+/// Garlands drawn on a plaque, at most.
 pub const GARLANDS_DRAWN: usize = 8;
+/// Garland givers kept per Work for the session, at most (Spec W §4.3: a count capped at 255).
 pub const GARLANDS_HELD: usize = 255;
 
+/// One thanks on the receiver's page.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ThanksLine {
+    /// The giver's key: a Ribbon is armed with it.
     pub from: WorkKey,
+    /// "Thanks from <label>, for the <part>, on day <day>."
     pub text: String,
+    /// Its Ribbon is hanging.
     pub hung: bool,
 }
 
+/// What the viewer may thank: persons on the deed list (never itself, never the unbound home credit or `Someone`)
+/// and the Work's parts, against the row's `rev`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
     pub rev: u32,
@@ -32,48 +67,106 @@ pub struct Offer {
     pub parts: Vec<(u8, String)>,
 }
 
+/// The plaque's window, as one viewer sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkBody {
     pub name: String,
     pub finished_day: Option<u32>,
     pub size_line: String,
     pub lines: Vec<String>,
+    /// The viewer's own thanks received (empty for no viewer).
     pub thanks: Vec<ThanksLine>,
     pub offer: Option<Offer>,
+    /// Garlands drawn (at most [`GARLANDS_DRAWN`]; never shown as a number).
     pub garlands: usize,
+    /// The viewer is not on the deed list and has given no garland this session.
     pub may_garland: bool,
 }
 
+/// Why a thanks was not left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThanksRefusal {
+    /// The Work changed since the window opened.
     LookAgain,
+    /// The seat signed in as someone else.
     SignedIn,
+    /// The giver is not on the deed list.
     NotYours,
+    /// The giver has left its thanks.
     Given,
+    /// Not someone (or a part) this giver may thank.
     NotThankable,
+    /// The field has no room.
     NoRoom,
 }
 
+impl ThanksRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::LookAgain => "The plaque changed. Open it again.",
+            Self::SignedIn => "You signed in as someone else. Open it again.",
+            Self::NotYours => "Only the people on the plaque leave thanks here.",
+            Self::Given => "You have left your thanks for this Work.",
+            Self::NotThankable => "Pick someone else on the plaque.",
+            Self::NoRoom => super::table::NO_ROOM_AT_THE_PLAQUE,
+        }
+    }
+}
+
+/// Why a Ribbon was not hung.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RibbonRefusal {
     LookAgain,
     SignedIn,
+    /// No thanks from that giver to this seat's person.
     NotYours,
+    /// Its Ribbon is hanging already.
     Hung,
+    /// The cell is not empty or not in the world.
     NotHere,
     ForeignPlot,
     Commons,
     NoRoom,
 }
 
+impl RibbonRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::LookAgain => "The plaque changed. Open it again.",
+            Self::SignedIn => "You signed in as someone else. Open it again.",
+            Self::NotYours => "That thanks is not yours to hang.",
+            Self::Hung => "That ribbon is hanging already.",
+            Self::NotHere => "A ribbon hangs in an empty space.",
+            Self::ForeignPlot => "This land belongs to another player.",
+            Self::Commons => "Ribbons are not hung on the Commons.",
+            Self::NoRoom => super::table::NO_ROOM_AT_THE_PLAQUE,
+        }
+    }
+}
+
+/// Why a garland was not left.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GarlandRefusal {
     LookAgain,
     SignedIn,
+    /// On the deed list: they leave a thanks instead.
     OnTheList,
+    /// One a session.
     Given,
 }
 
+impl GarlandRefusal {
+    pub fn line(self) -> &'static str {
+        match self {
+            Self::LookAgain => "The plaque changed. Open it again.",
+            Self::SignedIn => "You signed in as someone else. Open it again.",
+            Self::OnTheList => "The people on the plaque leave thanks instead.",
+            Self::Given => "You have left a garland here.",
+        }
+    }
+}
+
+/// A seat armed to hang the Ribbon of `from`'s thanks: the plaque window's holder and the giver.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RibbonArm {
     pub holder: Holder,
@@ -81,64 +174,338 @@ pub struct RibbonArm {
 }
 
 impl RibbonArm {
-    pub fn holds(&self, _world: &World, _seat: usize, _visit: u64, _dead: bool, _opening_now: u64) -> bool {
-        true
+    /// Is the seat still armed this frame: the holder still holds (same stamp, visit, stone and Work, alive), the
+    /// plaque was not opened again since (`opening_now`, the game's last opening), and the thanks is still there.
+    pub fn holds(&self, world: &World, seat: usize, visit: u64, dead: bool, opening_now: u64) -> bool {
+        opening_now == self.holder.opening
+            && self.holder.holds(world, seat, visit, dead)
+            && row_of(world, &self.holder).and_then(|at| world.works.get(at)).is_some_and(|w| w.thanks.iter().any(|t| t.from == self.from))
     }
 }
 
+/// The garlands of this session: per Work, the participants who gave one (at most [`GARLANDS_HELD`]).
 #[derive(Clone, Debug, Default)]
-pub struct Garlands;
+pub struct Garlands(BTreeMap<WorkRef, BTreeSet<WorkKey>>);
 
 impl Garlands {
-    pub fn clear(&mut self) {}
-    pub fn give(&mut self, _work: WorkRef, _key: WorkKey) -> bool {
-        true
+    /// Empty (world close).
+    pub fn clear(&mut self) {
+        self.0.clear();
     }
-    pub fn drawn(&self, _work: WorkRef) -> usize {
-        0
+
+    /// `key` gives `work` a garland: `false` when it has given one this session (or the set is full).
+    pub fn give(&mut self, work: WorkRef, key: WorkKey) -> bool {
+        let set = self.0.entry(work).or_default();
+        set.len() < GARLANDS_HELD && set.insert(key)
+    }
+
+    /// Has `key` given `work` one this session?
+    pub fn gave(&self, work: WorkRef, key: &WorkKey) -> bool {
+        self.0.get(&work).is_some_and(|s| s.contains(key))
+    }
+
+    /// Garlands drawn on `work`'s plaque.
+    pub fn drawn(&self, work: WorkRef) -> usize {
+        self.0.get(&work).map_or(0, BTreeSet::len).min(GARLANDS_DRAWN)
     }
 }
 
-pub fn plaque_cell(_w: &SavedWork) -> Option<Cell> {
-    None
+fn work_ref(w: &SavedWork) -> WorkRef {
+    WorkRef { place: w.place, incarnation: w.incarnation, id: w.id }
 }
 
-pub fn at_plaque(_world: &World, _cell: Cell) -> Option<usize> {
-    None
+fn row_of(world: &World, holder: &Holder) -> Option<usize> {
+    let w = holder.work?;
+    world.works.find(w.place, w.incarnation, w.id)
 }
 
-pub fn view_body(_world: &World, _at: usize, _viewer: Option<&WorkKey>, _route: Route) -> Option<WorkBody> {
-    None
+/// The plaque cell of a raised Work.
+pub fn plaque_cell(w: &SavedWork) -> Option<Cell> {
+    if w.under_way() {
+        return None;
+    }
+    let p = super::def::work(w.id)?.plaque;
+    Some((w.stone.0 + i32::from(p[0]), w.stone.1 + i32::from(p[1]), w.stone.2 + i32::from(p[2])))
 }
 
+/// The raised Work whose plaque stands at `cell`.
+pub fn at_plaque(world: &World, cell: Cell) -> Option<usize> {
+    if world.get_block(cell.0, cell.1, cell.2) != block::WORK_PLAQUE {
+        return None;
+    }
+    (0..world.works.len()).find(|&at| world.works.get(at).and_then(plaque_cell) == Some(cell))
+}
+
+/// "the <stage>" for part `part` of `w`'s Work.
+fn part_name(w: &SavedWork, part: u8) -> Option<String> {
+    super::def::work(w.id)?.stages.get(usize::from(part)).map(|s| s.name.to_lowercase())
+}
+
+/// Is `key` on `w`'s deed list?
+fn on_list(w: &SavedWork, key: &WorkKey) -> bool {
+    w.deeds.iter().any(|d| d.2 == *key)
+}
+
+/// The deed lines: one per kind (Laid per stage), names in the order the deeds happened, a person once a line.
+fn deed_lines(world: &World, w: &SavedWork, route: Route) -> Vec<String> {
+    let mut groups: Vec<((u8, u8), Vec<&WorkKey>)> = Vec::new();
+    for (kind, part, key) in &w.deeds {
+        let g = (*kind, if *kind == super::build::DEED_LAID { *part } else { 0 });
+        let at = match groups.iter().position(|(k, _)| *k == g) {
+            Some(at) => at,
+            None => {
+                groups.push((g, Vec::new()));
+                groups.len() - 1
+            }
+        };
+        if !groups[at].1.contains(&key) {
+            groups[at].1.push(key);
+        }
+    }
+    groups.sort_by_key(|(g, _)| *g);
+    groups
+        .into_iter()
+        .filter_map(|((kind, part), keys)| {
+            let head = match kind {
+                0 => "Chose it".to_string(),
+                1 => format!("Laid the {}", part_name(w, part)?),
+                2 => "Set a keystone".to_string(),
+                3 => "Grew the garden".to_string(),
+                4 => "Worked the winch".to_string(),
+                5 => "At the raising".to_string(),
+                _ => return None,
+            };
+            let mut names: Vec<String> = keys.iter().take(NAMES_A_LINE).map(|k| label(world, w.place, k, route)).collect();
+            if keys.len() > NAMES_A_LINE {
+                names.push(AND_OTHERS.to_string());
+            }
+            Some(format!("{head}: {}", names.join(", ")))
+        })
+        .collect()
+}
+
+/// What `giver` (a participant) may thank in row `at`, if anything: it is on the deed list of a raised Work and has
+/// left no thanks there.
+pub fn offer(world: &World, at: usize, giver: &WorkKey) -> Option<Offer> {
+    let w = world.works.get(at)?;
+    if w.under_way() || !on_list(w, giver) || w.thanks.iter().any(|t| t.from == *giver) {
+        return None;
+    }
+    let mut to: Vec<(WorkKey, String)> = Vec::new();
+    for (_, _, k) in &w.deeds {
+        if matches!(k, WorkKey::Npub(_)) && k != giver && !to.iter().any(|(t, _)| t == k) {
+            to.push((k.clone(), label(world, w.place, k, Route::Local)));
+        }
+    }
+    let stages = super::def::work(w.id).map_or(0, |d| d.stages.len());
+    let parts = (0..stages).filter_map(|p| u8::try_from(p).ok()).filter_map(|p| Some((p, part_name(w, p)?))).collect();
+    Some(Offer { rev: world.works.rev(at)?, to, parts })
+}
+
+/// The plaque of row `at` as `viewer` (a participant, or none) sees it, read on `route`.
+pub fn view_body(world: &World, at: usize, viewer: Option<&WorkKey>, route: Route) -> Option<WorkBody> {
+    let w = world.works.get(at)?;
+    let def = super::def::work(w.id)?;
+    let mut lines = vec![OLD_BUILDERS.to_string()];
+    if w.deeds.is_empty() {
+        lines.push(RAISED_BY_THE_PEOPLE.to_string());
+    } else {
+        if w.size == super::raise::SIZE_LESSER
+            && let Some((_, _, chooser)) = w.deeds.iter().find(|d| d.0 == super::pick::DEED_CHOSE)
+        {
+            lines.push(format!("{} and the hands of the village", label(world, w.place, chooser, route)));
+        }
+        lines.extend(deed_lines(world, w, route));
+    }
+    let thanks = viewer
+        .map(|v| {
+            w.thanks
+                .iter()
+                .filter(|t| t.to == *v)
+                .map(|t| ThanksLine {
+                    from: t.from.clone(),
+                    text: format!(
+                        "Thanks from {}, for the {}, on day {}.",
+                        label(world, w.place, &t.from, route),
+                        part_name(w, t.part).unwrap_or_default(),
+                        t.day
+                    ),
+                    hung: w.ribbons.iter().any(|(_, g)| *g == t.from),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let work = work_ref(w);
+    let size_line = match w.size {
+        0 => "Still being raised.",
+        super::raise::SIZE_LESSER => "A lesser raising.",
+        _ => "A full raising.",
+    };
+    Some(WorkBody {
+        name: def.name.clone(),
+        finished_day: w.finished_day,
+        size_line: size_line.to_string(),
+        lines,
+        thanks,
+        offer: viewer.and_then(|v| offer(world, at, v)),
+        garlands: world.works_garlands.drawn(work),
+        may_garland: viewer.is_some_and(|v| !w.under_way() && !on_list(w, v) && !world.works_garlands.gave(work, v)),
+    })
+}
+
+/// What a thanks commit is named.
+const THANK_WHAT: &str = "works::plaque::thank";
+
+/// Local seat `seat` leaves its thanks to `to` for `part`, on `day`, from the plaque window `holder` opened. Inside
+/// the seat's sign-in check: the Work and its `rev` must be the window's, the giver (the key the commit is handed,
+/// through the participant rule; an unbound home credit binds to a proven persona first, `keys::acting`, `owner`
+/// the world's saved owner) must be on the deed list with no thanks left, `to` must be in its offer and `part` one
+/// of the Work's parts, and the thanks must fit the field.
 pub fn thank(
-    _world: &mut World,
-    _seat: usize,
-    _holder: &Holder,
-    _to: &WorkKey,
-    _part: u8,
-    _day: u32,
-    _owner: impl FnOnce() -> Option<String>,
+    world: &mut World,
+    seat: usize,
+    holder: &Holder,
+    to: &WorkKey,
+    part: u8,
+    day: u32,
+    owner: impl FnOnce() -> Option<String>,
 ) -> Result<(), ThanksRefusal> {
-    Ok(())
+    persona_bound::commit_at(seat, holder.stamp, THANK_WHAT, |persona| {
+        if holder.work.is_none() || !holder.sees(world) {
+            return Err(ThanksRefusal::LookAgain);
+        }
+        let at = row_of(world, holder).ok_or(ThanksRefusal::LookAgain)?;
+        let raw = super::keys::local(seat, persona);
+        let owner = if world.works.get(at).is_some_and(|w| w.home_as.is_none()) { owner() } else { None };
+        let giver = super::keys::acting(&mut world.works, at, &raw, true, owner.as_deref()).ok_or(ThanksRefusal::NotYours)?;
+        let w = world.works.get(at).ok_or(ThanksRefusal::LookAgain)?;
+        if !on_list(w, &giver) {
+            return Err(ThanksRefusal::NotYours);
+        }
+        if w.thanks.iter().any(|t| t.from == giver) {
+            return Err(ThanksRefusal::Given);
+        }
+        let offer = offer(world, at, &giver).ok_or(ThanksRefusal::NotThankable)?;
+        if !offer.to.iter().any(|(k, _)| k == to) || !offer.parts.iter().any(|(p, _)| *p == part) {
+            return Err(ThanksRefusal::NotThankable);
+        }
+        let thanks = Thanks { from: giver, to: to.clone(), part, day };
+        world.works.append(at, |w| w.thanks.push(thanks)).map_err(|_| ThanksRefusal::NoRoom)
+    })
+    .unwrap_or(Err(ThanksRefusal::SignedIn))
 }
 
-pub fn place_ribbon(_world: &mut World, _seat: usize, _arm: &RibbonArm, _cell: Cell, _creative: bool) -> Result<(), RibbonRefusal> {
-    Ok(())
+/// What a Ribbon commit is named.
+const RIBBON_WHAT: &str = "works::plaque::place_ribbon";
+
+/// The one Ribbon writer: local seat `seat`, armed with `arm`, hangs it at `cell` (its next place-use). Inside the
+/// seat's sign-in check: the Work must still be the arm's; the seat's person (the key the commit is handed, through
+/// the participant rule) must be the receiver of a thanks from `arm.from` whose Ribbon is not hanging; the cell must
+/// be empty, in the world and loaded, outside another's Plot (Survival) and outside a Commons; then the row is
+/// recorded if it fits, and only then the block is written.
+pub fn place_ribbon(world: &mut World, seat: usize, arm: &RibbonArm, cell: Cell, creative: bool) -> Result<(), RibbonRefusal> {
+    persona_bound::commit_at(seat, arm.holder.stamp, RIBBON_WHAT, |persona| {
+        let at = row_of(world, &arm.holder).ok_or(RibbonRefusal::LookAgain)?;
+        let w = world.works.get(at).ok_or(RibbonRefusal::LookAgain)?;
+        let me = super::keys::participant(w, &super::keys::local(seat, persona)).ok_or(RibbonRefusal::NotYours)?;
+        if !w.thanks.iter().any(|t| t.from == arm.from && t.to == me) {
+            return Err(RibbonRefusal::NotYours);
+        }
+        if w.ribbons.iter().any(|(_, g)| *g == arm.from) {
+            return Err(RibbonRefusal::Hung);
+        }
+        let (cx, cy, cz) = World::block_to_chunk(cell.0, cell.1, cell.2);
+        if !(0..crate::world::WORLD_HEIGHT).contains(&cell.1)
+            || world.chunk_for_block_read(cx, cy, cz).is_none()
+            || world.get_block(cell.0, cell.1, cell.2) != block::AIR
+        {
+            return Err(RibbonRefusal::NotHere);
+        }
+        if !creative && crate::plot::is_in_foreign_plot(&world.plots, cell.0, cell.2, seat) {
+            return Err(RibbonRefusal::ForeignPlot);
+        }
+        if world.commons_areas().iter().any(|c| c.overlaps(cell.0, cell.0, cell.2, cell.2)) {
+            return Err(RibbonRefusal::Commons);
+        }
+        let from = arm.from.clone();
+        world.works.append(at, |w| w.ribbons.push((cell, from))).map_err(|_| RibbonRefusal::NoRoom)?;
+        world.set_block(cell.0, cell.1, cell.2, block::RIBBON);
+        Ok(())
+    })
+    .unwrap_or(Err(RibbonRefusal::SignedIn))
 }
 
-pub fn ribbon_text(_world: &World, _cell: Cell, _route: Route) -> String {
-    String::new()
+/// A Ribbon's window: "Thanks from <label(from)>, for the <part> of <work>.", the label resolved now; "A ribbon."
+/// for one with no record.
+pub fn ribbon_text(world: &World, cell: Cell, route: Route) -> String {
+    for w in world.works.iter() {
+        let Some((_, from)) = w.ribbons.iter().find(|(c, _)| *c == cell) else { continue };
+        let Some(t) = w.thanks.iter().find(|t| t.from == *from) else { continue };
+        let (Some(part), Some(def)) = (part_name(w, t.part), super::def::work(w.id)) else { continue };
+        return format!("Thanks from {}, for the {} of {}.", label(world, w.place, from, route), part, def.name);
+    }
+    A_RIBBON.to_string()
 }
 
-pub fn ribbon_gone(_world: &mut World, _cell: Cell) {}
-
-pub fn reconcile(_world: &mut World) {}
-
-pub fn give_garland(_world: &mut World, _seat: usize, _holder: &Holder) -> Result<(), GarlandRefusal> {
-    Ok(())
+/// The `World::set_block` funnel's Ribbon line: a Ribbon gone from `cell`, by any path, takes its row.
+pub fn ribbon_gone(world: &mut World, cell: Cell) {
+    let rows: Vec<usize> = (0..world.works.len()).filter(|&at| world.works.get(at).is_some_and(|w| w.ribbons.iter().any(|(c, _)| *c == cell))).collect();
+    for at in rows {
+        world.works.grow(at, |w| w.ribbons.retain(|(c, _)| *c != cell));
+    }
 }
 
-pub fn lights(_world: &World, _seat: usize, _feet: Vec3) -> Vec<Cell> {
-    Vec::new()
+/// The restore's Ribbon line: a row whose cell (its chunk loaded) holds no Ribbon is dropped.
+pub fn reconcile(world: &mut World) {
+    let mut gone: Vec<(usize, Cell)> = Vec::new();
+    for at in 0..world.works.len() {
+        let Some(w) = world.works.get(at) else { continue };
+        for (c, _) in &w.ribbons {
+            let (cx, cy, cz) = World::block_to_chunk(c.0, c.1, c.2);
+            if world.chunk_for_block_read(cx, cy, cz).is_some() && world.get_block(c.0, c.1, c.2) != block::RIBBON {
+                gone.push((at, *c));
+            }
+        }
+    }
+    for (at, cell) in gone {
+        world.works.grow(at, |w| w.ribbons.retain(|(c, _)| *c != cell));
+    }
+}
+
+/// Local seat `seat` leaves a garland at the plaque window `holder` opened: once per participant per session, and
+/// not by someone on the deed list (they thank).
+pub fn give_garland(world: &mut World, seat: usize, holder: &Holder) -> Result<(), GarlandRefusal> {
+    persona_bound::commit_at(seat, holder.stamp, "works::plaque::give_garland", |persona| {
+        let at = row_of(world, holder).ok_or(GarlandRefusal::LookAgain)?;
+        let w = world.works.get(at).filter(|w| !w.under_way()).ok_or(GarlandRefusal::LookAgain)?;
+        let key = super::keys::participant(w, &super::keys::local(seat, persona)).ok_or(GarlandRefusal::OnTheList)?;
+        if on_list(w, &key) {
+            return Err(GarlandRefusal::OnTheList);
+        }
+        let work = work_ref(w);
+        if world.works_garlands.give(work, key) { Ok(()) } else { Err(GarlandRefusal::Given) }
+    })
+    .unwrap_or(Err(GarlandRefusal::SignedIn))
+}
+
+/// The plaques local seat `seat` (feet at `feet`) sees a light on: within [`LIGHT_REACH`] blocks, with a thanks to
+/// the seat's person waiting (its Ribbon not hung). The seat's person from one sign-in read (`Stamp::at`), draw-time.
+pub fn lights(world: &World, seat: usize, feet: Vec3) -> Vec<Cell> {
+    if world.works.is_empty() {
+        return Vec::new();
+    }
+    let raw = super::keys::local(seat, Stamp::at(seat).1);
+    world
+        .works
+        .iter()
+        .filter_map(|w| {
+            let cell = plaque_cell(w)?;
+            let centre = Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5);
+            if centre.distance(feet) > LIGHT_REACH {
+                return None;
+            }
+            let me = super::keys::participant(w, &raw)?;
+            w.thanks.iter().any(|t| t.to == me && !w.ribbons.iter().any(|(_, g)| *g == t.from)).then_some(cell)
+        })
+        .collect()
 }

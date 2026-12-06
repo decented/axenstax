@@ -131,13 +131,25 @@ fn home_unbound_and_someone_cannot_be_thanked() {
     let offer = body(&w, Some(&person(A))).offer.expect("A may thank");
     let to: Vec<&WorkKey> = offer.to.iter().map(|(k, _)| k).collect();
     assert_eq!(to, vec![&person(B), &person(C)], "only persons on the deed list, not the viewer");
-    assert_eq!(thank_as(&mut w, A, &WorkKey::Home, 0), Err(ThanksRefusal::NotThankable));
-    assert_eq!(thank_as(&mut w, A, &WorkKey::Someone, 0), Err(ThanksRefusal::NotThankable));
-    assert!(row(&w).thanks.is_empty());
-    // The home credit itself may give one (it is a participant on the list), to a person.
+    // The unbound home credit itself may give one (it is a participant on the list), to a person.
     let h = holder(&w, 1, 2);
     assert_eq!(plaque::thank(&mut w, 1, &h, &person(C), 3, 12, || None), Ok(()));
     assert_eq!(row(&w).thanks[0].from, WorkKey::Home);
+    // On a world owned by D, B acting binds nothing: the home credit stays unbound and cannot be thanked.
+    {
+        let _g = persona_bound::bound_as(1, Some(B));
+        for to in [WorkKey::Home, WorkKey::Someone] {
+            let h = holder(&w, 0, 3);
+            let owner = || Some(super::works_build::npub(D));
+            assert_eq!(plaque::thank(&mut w, 0, &h, &to, 0, 12, owner), Err(ThanksRefusal::NotThankable));
+        }
+    }
+    assert_eq!(row(&w).home_as, None);
+    assert_eq!(row(&w).thanks.len(), 1);
+    // A proven persona acting at seat 0 on an unowned world binds the home credit to itself (plan §3): its thanks
+    // was the home credit's, so it has given.
+    assert_eq!(thank_as(&mut w, A, &person(B), 0), Err(ThanksRefusal::Given));
+    assert_eq!(row(&w).thanks[0].from, person(A));
 }
 
 #[test]
@@ -145,9 +157,8 @@ fn a_thanks_against_a_changed_rev_is_refused() {
     let mut w = raised();
     let _g = persona_bound::bound_as(1, Some(A));
     let h = holder(&w, 0, 1);
-    // Another seat's thanks lands between the opening and this commit: the row's rev moves on.
-    let h1 = holder(&w, 1, 2);
-    assert_eq!(plaque::thank(&mut w, 1, &h1, &person(C), 3, 12, || None), Ok(()));
+    // Another persona's thanks lands between the opening and this commit: the row's rev moves on.
+    assert_eq!(thank_as(&mut w, C, &person(B), 3), Ok(()));
     assert_eq!(plaque::thank(&mut w, 0, &h, &person(B), 1, 12, || None), Err(ThanksRefusal::LookAgain));
     assert_eq!(row(&w).thanks.len(), 1);
     let fresh = holder(&w, 0, 3);
@@ -351,12 +362,13 @@ fn a_ribbon_can_be_hung_once_per_thanks_and_rehung_after_a_break() {
     assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
     assert_eq!(hang_as(&mut w, B, B, SPOT), Err(RibbonRefusal::NotYours), "only the receiver hangs it");
     assert_eq!(hang_as(&mut w, A, C, SPOT), Err(RibbonRefusal::NotYours), "no thanks from C");
+    assert_eq!(hang_as(&mut w, A, B, PLAQUE), Err(RibbonRefusal::NotHere), "only into an empty cell");
+    assert_eq!(hang_as(&mut w, A, B, (SPOT.0, crate::world::WORLD_HEIGHT, SPOT.2)), Err(RibbonRefusal::NotHere), "not above the world");
     assert_eq!(hang_as(&mut w, A, B, SPOT), Ok(()));
     assert_eq!(w.get_block(SPOT.0, SPOT.1, SPOT.2), block::RIBBON);
     assert!(body(&w, Some(&person(A))).thanks[0].hung);
     let elsewhere = (SPOT.0 + 1, SPOT.1, SPOT.2);
     assert_eq!(hang_as(&mut w, A, B, elsewhere), Err(RibbonRefusal::Hung), "one Ribbon per thanks");
-    assert_eq!(hang_as(&mut w, A, B, PLAQUE), Err(RibbonRefusal::NotHere), "only into an empty cell");
     // Broken by any path: the funnel drops its row, and it can be hung again.
     w.set_block(SPOT.0, SPOT.1, SPOT.2, block::AIR);
     assert!(row(&w).ribbons.is_empty());
@@ -502,4 +514,29 @@ fn a_washed_plaque_names_nobody() {
     let b = body(&w, Some(&person(A)));
     assert_eq!(b.lines, vec![plaque::OLD_BUILDERS.to_string(), plaque::RAISED_BY_THE_PEOPLE.to_string()]);
     assert!(b.thanks.is_empty() && b.offer.is_none());
+}
+
+/// The Ribbon funnel (plan §S9-8): `World::set_block` keeps its `works::plaque::ribbon_gone` line behind the Ribbon id
+/// compare, the restore's reconcile keeps `works::plaque::reconcile`, and a Ribbon block is written by
+/// `works::plaque::place_ribbon` alone among production files (never an item: no other path makes one).
+#[test]
+fn ribbon_lint_the_funnel_the_reconcile_and_the_one_writer() {
+    let src = super::pace_lint::src_dir();
+    let world = std::fs::read_to_string(src.join("world.rs")).unwrap();
+    assert!(world.contains("if was == block::RIBBON && block != block::RIBBON && !self.works.is_empty() {\n            crate::works::plaque::ribbon_gone(self, (x, y, z));"), "World::set_block lost its Ribbon funnel");
+    let save = std::fs::read_to_string(src.join("works/save.rs")).unwrap();
+    assert!(save.contains("super::plaque::reconcile(world);"), "the restore lost its Ribbon line");
+    let mut files = Vec::new();
+    super::pace_lint::rust_files(&src, &mut files);
+    for f in files {
+        let rel = f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
+        if rel.starts_with("test_integration/") || rel.ends_with("_tests.rs") || rel.contains("/tests") || rel == "works/mod.rs" {
+            continue;
+        }
+        for (n, line) in super::tick_determinism_lint::production_lines(&std::fs::read_to_string(&f).unwrap()) {
+            if line.contains("block::RIBBON)") && line.contains("set_block") {
+                assert_eq!(rel, "works/plaque.rs", "{rel}:{n} writes a Ribbon outside place_ribbon");
+            }
+        }
+    }
 }

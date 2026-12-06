@@ -119,7 +119,13 @@ pub struct RaiseOutcome {
 pub struct Holds {
     holds: Vec<Hold>,
     waits: Vec<(WorkRef, RaiseWait)>,
+    /// S9-8 — the stones of the Works raised since the client last looked (`take_raised`), so the plaque window
+    /// opens for each local seat present, thanks page first. Runtime only, at most `MAX_RAISED_QUEUE`.
+    raised: Vec<Cell>,
 }
+
+/// Raisings queued for the client's plaque windows, at most (more in one beat than any local client reads).
+const MAX_RAISED_QUEUE: usize = 16;
 
 impl Holds {
     pub fn is_empty(&self) -> bool {
@@ -129,6 +135,11 @@ impl Holds {
     /// Empty (a world change, a restore).
     pub fn clear(&mut self) {
         *self = Self::default();
+    }
+
+    /// S9-8 — the stones raised since the last call (the client opens the plaque window for its seats present).
+    pub fn take_raised(&mut self) -> Vec<Cell> {
+        std::mem::take(&mut self.raised)
     }
 
     /// Holds kept for `work` (any state), for tests and the window.
@@ -406,6 +417,9 @@ pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_ra
     }
     world.note_feast(w.stone, crate::site_board::SURGE_GUESTS);
     super::build::reindex(world);
+    if world.works_holds.raised.len() < MAX_RAISED_QUEUE {
+        world.works_holds.raised.push(w.stone);
+    }
     Ok(RaiseOutcome { lamp, plaque, size })
 }
 

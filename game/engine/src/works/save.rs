@@ -125,6 +125,8 @@ pub fn reconcile(world: &mut World) {
     super::build::reconcile(world, &gone);
     super::sockets::reconcile(world);
     super::garden::reconcile(world);
+    // S9-8 — a Ribbon row whose cell (its chunk loaded) holds no Ribbon is dropped.
+    super::plaque::reconcile(world);
     world.works.refresh_revs();
     super::build::reindex(world);
     super::build::prune_laid(world);

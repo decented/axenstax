@@ -4029,7 +4029,7 @@ impl super::GameState {
         }
         // Tier 3 S9-3 — a new world visit: a Great Works window opened in the last one belongs to nobody now.
         self.works_windows.new_visit();
-        for seat in &mut self.players { seat.open_work_stone = None; }
+        for seat in &mut self.players { seat.open_work_stone = None; seat.open_work_plaque = None; seat.armed_ribbon = None; }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
         // …and the per-world fields `World::clear` keeps (meta bytes, hidden
@@ -8380,6 +8380,12 @@ impl super::GameState {
         // Work is in its Raise step refreshes its hold, before this tick's works phase (standalone, below, or the
         // authority window after this tick); any other seat releases its own.
         self.refresh_raise_holds(&intents);
+        // Tier 3 S9-8 — armed Ribbons that no longer hold drop; raising day opens the plaque for the seats present;
+        // the waiting-thanks light.
+        self.refresh_work_plaques();
+        for pidx in 0..self.players.len() {
+            self.draw_plaque_lights(pidx);
+        }
 
         // ── Part B: Per-player physics tick ───────────────────────────────────
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
@@ -9483,6 +9489,7 @@ impl super::GameState {
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
                 || p.open_work_stone.is_some()
+                || p.open_work_plaque.is_some()
                 || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
@@ -9621,6 +9628,12 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_work_plaque.is_some() || p.armed_ribbon.is_some() {
+            // Tier 3 S9-8 — a back press closes the plaque window, or drops an armed Ribbon.
+            p.open_work_plaque = None;
+            p.armed_ribbon = None;
             return true;
         }
         if p.open_work_stone.is_some() {
@@ -13199,6 +13212,7 @@ impl super::GameState {
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
                     || self.players[pidx].open_work_stone.is_some()
+                    || self.players[pidx].open_work_plaque.is_some()
                     || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
@@ -16557,6 +16571,14 @@ impl super::GameState {
 
                 if let Some(pos) = self.players[pidx].target_block {
                     let target_blk = self.world.get_block(pos[0], pos[1], pos[2]);
+                    // Tier 3 S9-8 — a seat armed with a Ribbon hangs it with this place-use, against the face it aims
+                    // at (`works::plaque::place_ribbon`, the one Ribbon writer); the arm drops whatever happens.
+                    if self.players[pidx].armed_ribbon.is_some() && !self.joined() {
+                        let face = self.players[pidx].target_face;
+                        self.hang_armed_ribbon(pidx, (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    }
                     if target_blk == block::CRAFTING_TABLE {
                         // C3a-2a — only a table in reach of the body opens, by
                         // the rule its screen closes by (`window::table_in_reach`):
@@ -17106,6 +17128,17 @@ impl super::GameState {
                         // Tier 3 S9-1 — until S9-9 a joined seat's Use on a Foundation Stone, a Work Plaque or a
                         // Ribbon opens nothing: it is told so, and nothing is placed against the block.
                         self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.world, (pos[0], pos[1], pos[2])).is_some() {
+                        // Tier 3 S9-8 — a local seat's Use on a Work Plaque opens its window (W §4.2).
+                        self.open_work_plaque(pidx, (pos[0], pos[1], pos[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::RIBBON {
+                        // Tier 3 S9-8 — a Ribbon says whose thanks it holds, the giver's name read now.
+                        let line = crate::works::plaque::ribbon_text(&self.world, (pos[0], pos[1], pos[2]), crate::works::names::Route::Local);
+                        self.toast = Some((line, Instant::now() + Duration::from_secs(4)));
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::WORK_STONE
@@ -22141,6 +22174,9 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if self.players[pidx].open_work_plaque.is_some() {
+                // Tier 3 S9-8 — the Work Plaque window (`works_plaque_game`, `works_plaque_ui`), a local seat's only.
+                self.draw_work_plaque_window(pidx, &screen.viewport);
             } else if self.players[pidx].open_work_stone.is_some() {
                 // Tier 3 S9-3 — the Foundation Stone window (`works_game`, `works_ui`), a local seat's only.
                 self.draw_work_stone_window(pidx, &screen.viewport);

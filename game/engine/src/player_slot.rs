@@ -319,6 +319,11 @@ pub struct PlayerSlot {
     /// Cleared on Done / Esc / the holder no longer holding (another sign-in, a world change, the stone or its
     /// Work gone, the seat dead, out of reach).
     pub open_work_stone: Option<Box<crate::works_game::StoneWindow>>,
+    /// Tier 3 S9-8 — the Work Plaque window this local seat has open, with its holder (`works_plaque_game`).
+    pub open_work_plaque: Option<Box<crate::works_plaque_game::PlaqueWindow>>,
+    /// Tier 3 S9-8 — the Ribbon this seat is armed to hang ("Hang a ribbon"): its next place-use writes it. Dropped
+    /// on that use, a back press, death, a world change and any holder change (`RibbonArm::holds`).
+    pub armed_ribbon: Option<Box<crate::works::plaque::RibbonArm>>,
     /// Tier 3 S12a (D13) — the keystone of a Gate Arch whose window the host's seat has open (native only;
     /// `gate_travel_ui`). Cleared on Done / Esc / the arch going.
     pub open_arch: Option<(i32, i32, i32)>,
@@ -470,6 +475,7 @@ impl PlayerSlot {
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
+            || self.open_work_plaque.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.open_bounty_board.is_some()
@@ -522,6 +528,8 @@ impl PlayerSlot {
         self.open_sign = None;
         self.open_site_board = None;
         self.open_work_stone = None;
+        self.open_work_plaque = None;
+        self.armed_ribbon = None;
         self.open_arch = None;
         self.open_hearth = None;
         self.open_bounty_board = None;
@@ -633,6 +641,8 @@ impl PlayerSlot {
             open_sign: None,
             open_site_board: None,
             open_work_stone: None,
+            open_work_plaque: None,
+            armed_ribbon: None,
             open_arch: None,
             open_hearth: None,
             hearth_break_tried: None,
@@ -686,6 +696,7 @@ impl PlayerSlot {
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
+            || self.open_work_plaque.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.explorer_state.is_some()
