@@ -258,8 +258,7 @@ fn counted(holds: &[Hold], w: &SavedWork, tick: u64, bodies: &[SeatBody]) -> Vec
 /// longer raising, or of an earlier step, go; each Work in its Raise step whose counted participants plus ready
 /// hands reach `hands`, with at least one real holder, is raised ([`raise`]). Returns the cells the raisings wrote.
 pub fn beat(world: &mut World, tick: u64, bodies: &[SeatBody]) -> Vec<Cell> {
-    // RED: the beat raises nothing yet.
-    if true || world.works_holds.holds.is_empty() {
+    if world.works_holds.holds.is_empty() {
         return Vec::new();
     }
     let holds = std::mem::take(&mut world.works_holds.holds);
@@ -389,8 +388,6 @@ fn extra_chunks(def: &WorkDef, size: u8) -> Option<u8> {
 /// Rebuild the halo list and its bucket index (`Places::set_halos`) from the raised Works of standing Places (this
 /// incarnation). From `build::reindex`, so every pick, step, removal, raising, restore and wash rebuilds it.
 pub fn rebuild_halos(world: &mut World) {
-    // RED: no halo yet.
-    if true { return; }
     let half = (crate::places::state::FOOTPRINT / 2) as i32;
     let mut halos = Vec::new();
     for w in world.works.iter().filter(|w| !w.under_way()) {

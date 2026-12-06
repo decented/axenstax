@@ -23,8 +23,7 @@ pub(crate) fn death_place_footprint(world: &World, pos: glam::Vec3) -> Option<Pl
     if world.pace == 0 {
         return None;
     }
-    // RED: the halo still answers.
-    crate::places::boons::safe_at(&world.places, pos.x.floor() as i32, pos.z.floor() as i32)
+    crate::places::boons::footprint_safe_at(&world.places, pos.x.floor() as i32, pos.z.floor() as i32)
 }
 
 impl HearthReturn {
