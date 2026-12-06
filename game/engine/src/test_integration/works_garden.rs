@@ -459,3 +459,54 @@ fn past_512_plantings_a_planting_is_not_recorded() {
     assert!(!garden::note_planted(&mut w, c, block::WHEAT_STAGE_0, &WorkKey::Home, true, None, T0), "the row is at its cap");
     assert_eq!(row(&w).planted.len(), 512);
 }
+
+// ── Mutation round ─────────────────────────────────────────────────────────────────────────
+
+/// A tree that grows under something in a column does not top that column: only a column whose topmost block is one
+/// of the tree's cells counts.
+#[test]
+fn a_tree_column_under_a_roof_does_not_count() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_garden();
+    let c = ring(2, 0);
+    w.set_block(c.0, c.1 + 24, c.2, block::STONE);
+    w.set_block(c.0, c.1, c.2, block::SAPLING_OAK);
+    grow_tree(&mut w, c, T0);
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let i = garden::ring_index(lh, STONE, c.0, c.2).unwrap();
+    let r = row(&w);
+    assert!(!r.grown.is_empty(), "the other columns of its canopy count");
+    assert!(!r.grown.iter().any(|g| g.0 == i), "the trunk's column has a roof above it");
+}
+
+/// The ring's chunk columns must all be present: an evicted ring column with no counted column in it still holds the
+/// step.
+#[test]
+fn an_evicted_ring_column_with_nothing_counted_holds_completion() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_garden();
+    crops(&mut w, 24, None, 0);
+    // (20, 20) is ring, chunk column (1, 1); the crops are all in z -4..=1, chunk row cz -1 and 0.
+    assert!(w.evict_column(1, 1));
+    beats(&mut w, T0, 3);
+    assert_eq!(stage_step(&w), (2, 0), "held while a ring column is out");
+    assert!(w.restore_column(1, 1));
+    beats(&mut w, T0 + 100, 2);
+    assert_eq!(stage_step(&w), (3, 0));
+}
+
+/// Whatever a row held in `planted` and `grown` before its Grown step is gone when a step begins (`build::advance`).
+#[test]
+fn garden_figures_from_before_the_step_are_cleared_when_it_begins() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_step(1, 1);
+    let i = at(&w);
+    assert!(w.works.grow(i, |r| {
+        r.planted = vec![(ring(0, 0), WorkKey::Home)];
+        r.grown = vec![(0, 1, BASE as i16, Some(WorkKey::Home))];
+    }));
+    crate::works::sockets::complete(&mut w, i, T0);
+    assert_eq!(stage_step(&w), (2, 0));
+    let r = row(&w);
+    assert!(r.planted.is_empty() && r.grown.is_empty(), "nothing from before counts");
+}
