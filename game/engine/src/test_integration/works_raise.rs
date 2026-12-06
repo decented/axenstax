@@ -631,16 +631,6 @@ fn stale_holds_never_lock_out_the_cap() {
     assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())), "the owner, ninth, can hold");
     beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
     assert!(raised(&w), "and the hold counts");
-    // Released and expired holds of other seats make room too.
-    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
-    for seat in 1..=4usize {
-        assert!(hold(&mut w, seat, T0 + 10));
-        raise::release_local(&mut w, seat);
-    }
-    for seat in 5..=8usize {
-        assert!(hold(&mut w, seat, T0 + 10), "seat {seat}");
-    }
-    assert!(hold(&mut w, 0, T0 + 10 + HOLD_LEASE + 1), "four released and four expired: room for seat 0");
 }
 
 /// Major (a) — a row whose Work would reach past the world's height (the lamp 34 above a stone at 230) or below it
@@ -739,4 +729,63 @@ fn a_raised_work_comes_back_after_a_real_save_and_reopen() {
     assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::WORK_PLAQUE, "the plaque");
     assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK, "the lamp");
     assert_eq!(crate::places::boons::safe_at(&w.places, past_east(6), 8), Some(PLACE), "the halo is back");
+}
+
+// ── S9-7 carry-in mutation round ─────────────────────────────────────
+
+/// Released holds alone, and expired holds alone, are pruned when a hold is taken (each prune rule on its own; seat 0
+/// as persona A and seat 1 as the home credit are two participants). Today a seat's other stamps are the only way to
+/// eight participants (local seats past 0 are all the home credit), so these rules keep the table free of dead holds
+/// rather than freeing the cap; joined holds (S9-9) will lean on them.
+#[test]
+fn released_holds_alone_and_expired_holds_alone_are_pruned() {
+    let _g = persona_bound::bound_as(1, Some(A));
+    // On O's world: A at seat 0 does not bind the home credit.
+    let owner = crate::works::state::npub_of(&super::works_build::O);
+    let work = |w: &World| crate::works::holder::WorkRef { place: PLACE, incarnation: row(w).incarnation, id: 1 };
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
+    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 10, || Some(owner.clone())));
+    raise::release_local(&mut w, 0);
+    assert!(hold(&mut w, 1, T0 + 11));
+    assert_eq!(w.works_holds.held_for(work(&w)), 1, "the released hold is gone, though not expired");
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
+    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 10, || Some(owner.clone())));
+    assert!(hold(&mut w, 1, T0 + 10 + HOLD_LEASE));
+    assert_eq!(w.works_holds.held_for(work(&w)), 2, "a hold exactly a lease old stays");
+    assert!(hold(&mut w, 1, T0 + 11 + HOLD_LEASE));
+    assert_eq!(w.works_holds.held_for(work(&w)), 1, "the expired hold is gone, though not released");
+}
+
+/// A plaque whose column this world does not hold (the stone four blocks short of a chunk edge) raises nothing and
+/// writes neither cell: `set_block` would conjure an empty chunk there.
+#[test]
+fn a_raising_whose_plaque_column_is_absent_writes_nothing() {
+    let mut w = at_raise();
+    let mut saved = w.works.to_saved();
+    let stone = (8, BASE, 16 * 40 + 12); // the plaque at z 16 * 40 + 16: the next chunk column, never loaded
+    saved.works[0].stone = stone;
+    saved.works[0].stage_anchor = None;
+    w.works.install(saved);
+    w.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    assert!(!w.is_column_present_at(stone.0, stone.2 + 4), "the plaque's column is absent");
+    let a = w.works.at_stone(stone).unwrap();
+    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400), Err(raise::RaiseWait::PlaqueBlocked));
+    assert_eq!(w.get_block(stone.0, stone.1 + 34, stone.2), block::AIR, "no lamp");
+    assert!(!w.is_column_present_at(stone.0, stone.2 + 4), "no chunk conjured");
+    assert!(w.works.get(a).unwrap().under_way());
+}
+
+/// A stale hanging-lantern meta left at the lamp's cell does not make the raised lamp hang (it would drop): the lamp
+/// is written standing.
+#[test]
+fn the_raised_lamp_stands_whatever_meta_its_cell_held() {
+    let mut w = at_raise();
+    stand_the_stage_plans(&mut w);
+    w.set_meta(LAMP, crate::lantern::placement_meta([0, -1, 0]));
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w));
+    let dropped = crate::support::settle(&mut w, &crate::block::BlockRegistry::new());
+    assert!(dropped.is_empty(), "{dropped:?}");
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK);
 }
