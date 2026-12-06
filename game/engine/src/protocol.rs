@@ -200,6 +200,12 @@ pub enum PacketType {
     /// `LitForYou` (D3, D5): a rider the line does not name hears nothing. A server never acts on one a
     /// client sends.
     GateEntered = 84,
+    /// Both ways (protocol v111, Tier 3 S9-9): the private Great Works window, on the Hearth pattern.
+    /// Client to server a `works_wire::WorkRequest` (open, refresh or close the view of a stone, a
+    /// plaque or a Ribbon, under the client's fresh `opening`); server to client a
+    /// `works_wire::WorkReply` (a body of labels only, at most 8 KiB, or `None` for closed), sent to
+    /// the asker alone, reach-checked, refreshed at most once per 20 ticks per seat.
+    WorkView = 85,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -1512,6 +1518,13 @@ pub enum ItemAction {
     /// else is refused with the one note `ItemNote::NoSuchGuest`. Claims nothing from the
     /// hand, predicts nothing: the new membership shows with the next `HearthReply`.
     Hearth { cell: [i32; 3], op: crate::hearth_wire::HearthOp },
+    /// v111 (Tier 3 S9-9) — a joiner's op on the Great Work at the Foundation Stone `stone`
+    /// (`works_wire::WorkItemOp`), from the window it opened under `opening` (packet 85). An op that
+    /// names an `offer` is served only when `opening` and `offer` both match the seat's open view,
+    /// else `ItemNote::LookAgain`. A joined `Pick` or `BuildStage` is refused `NotYet`, a
+    /// `RaiseAgain` `NotAgain`. Served by the same `works::` functions a local seat calls. Moves no
+    /// item and predicts nothing. Index 16 on `tier3-s9`; 17 after `PlanCopy` at the merge.
+    Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -3303,8 +3316,21 @@ pub struct ServerAnnouncePacket {
 ///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). A v109 peer is refused at join.
 /// - v111 (2026-12-03, Tier 3 S9-1, the Great Works blocks): blocks 389 to 392 (the Foundation Stone, shown as
 ///   the Cornerstone; the Keystone; the Work Plaque; the Ribbon), which a v110 peer would read as unknown. No
-///   packet, field or `ItemAction` changes: the joined Work window and its packet are S9-9's, with their own
-///   number. A v110 peer is refused at join.
+///   packet, field or `ItemAction` changes in S9-1: the joined Work window and its packet are S9-9's, with their own
+///   number. A v110 peer is refused at join. Tier 3 S9-9 extends v111 in place (one bump for S9): `PlaceView`
+///   appends `works: [Option<WorkView>; 4]` (`works_wire`, indexed by Work id − 1: the stone, a state code
+///   Under way 0 / Raising 1 / Raised lesser 2 / Raised full 3, and per-viewer flags thanks-for-you 1, garlands 2,
+///   you-garlanded 4, hand-ready 8; no name, key, count or progress; 33 bincode bytes with no Work, 47 with one).
+///   Packet 85, `WorkView`, both ways: `WorkRequest { target: Stone | Plaque | Ribbon (cell), op: Open | Refresh
+///   | Close, incarnation, opening: u32 }` (a fresh `opening` at every Open) and `WorkReply { target,
+///   incarnation, opening, offer: u32, body: Option<WorkBody> }` (labels only, at most 8 KiB, only to the asker,
+///   reach-checked, a refresh at most once per 20 ticks per seat, one open view per seat, `None` once when the
+///   view can no longer stand; the client drops a reply whose `opening` is not its open window's). `ItemAction::Work
+///   { stone, opening, op }` (index 16 here, 17 after S6b's `PlanCopy` at the merge), ops append-only: `Pick(id)`,
+///   `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer,
+///   thanks_slot, cell, face }`, `RaiseAgain`. `ItemNote` 34 `LookAgain` (S6b-1's number and meaning), then 35
+///   `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41
+///   `NotRaising`.
 pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
@@ -3393,6 +3419,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         82 => PacketType::HearthView,
         83 => PacketType::GateState,
         84 => PacketType::GateEntered,
+        85 => PacketType::WorkView,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -5115,7 +5142,8 @@ mod tests {
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
         assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
         assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");
-        assert_eq!(deserialize_header(&[85, 0]), None, "no tag after the Gate");
+        assert_eq!(deserialize_header(&[85, 0]).map(|(p, _)| p), Some(PacketType::WorkView), "the Great Works window (v111, S9-9)");
+        assert_eq!(deserialize_header(&[86, 0]), None, "no tag after the Works window");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and

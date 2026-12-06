@@ -542,6 +542,12 @@ pub struct RemoteClient {
     /// incarnation of each view this connection asks for, the open view, and what the last
     /// views said of each place. Part of the connection, so a new one starts from 1.
     hearth: crate::hearth_wire::HearthClient,
+    /// Tier 3 S9-9 — the joined Great Works window's state (`works_wire::WorkClient`): the opening counter, the open
+    /// view and its offer. Part of the connection.
+    work: crate::works_wire::WorkClient,
+    /// Test-only: the `WorkReply` packets this client has taken in, whatever they said.
+    #[cfg(test)]
+    work_replies_seen: u32,
     /// Test-only: the `HearthReply` packets this client has taken in, whatever they said.
     #[cfg(test)]
     hearth_replies_seen: u32,
@@ -1052,6 +1058,9 @@ impl RemoteClient {
             own_handle: None,
             keyless: req_keyless,
             hearth: Default::default(),
+            work: Default::default(),
+            #[cfg(test)]
+            work_replies_seen: 0,
             #[cfg(test)]
             hearth_replies_seen: 0,
             pending_joined_world: None,
@@ -1153,6 +1162,9 @@ impl RemoteClient {
             own_handle: None,
             keyless: false,
             hearth: Default::default(),
+            work: Default::default(),
+            #[cfg(test)]
+            work_replies_seen: 0,
             #[cfg(test)]
             hearth_replies_seen: 0,
             pending_joined_world: None,
@@ -1846,6 +1858,20 @@ impl RemoteClient {
                     }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
                     // reply to the open view's own incarnation counts; any other is ignored.
+                    // Tier 3 S9-9: the answer to this client's Great Works window request. Only a reply under the
+                    // open window's own `opening` counts (an old one after a close and reopen is dropped), and a body
+                    // past 8 KiB or one it cannot show is refused.
+                    PacketType::WorkView => {
+                        #[cfg(test)]
+                        {
+                            self.work_replies_seen += 1;
+                        }
+                        if let Ok(reply) = protocol::safe_deserialize::<crate::works_wire::WorkReply>(payload)
+                            && self.work.receive(reply, self.tick) != crate::works_wire::Received::Ignored
+                        {
+                            changed = true;
+                        }
+                    }
                     PacketType::HearthView => {
                         #[cfg(test)]
                         {
@@ -1961,6 +1987,10 @@ impl RemoteClient {
         // Tier 3 S1 (§11.3): an open Hearth view not heard of for a while is asked for again.
         if let Some(req) = self.hearth.refresh_due(self.tick) {
             self.send_hearth_request(&req);
+        }
+        // Tier 3 S9-9: and an open Great Works view.
+        if let Some(req) = self.work.refresh_due(self.tick) {
+            self.send_work_request(&req);
         }
 
         changed
@@ -2425,6 +2455,57 @@ impl RemoteClient {
     pub fn open_hearth(&mut self, cell: [i32; 3]) {
         let req = self.hearth.open(cell, self.tick);
         self.send_hearth_request(&req);
+    }
+
+    /// Tier 3 S9-9 — ask for the Great Works view of `target` (a fresh opening; the old view, if any, is replaced).
+    /// `incarnation`: the Place incarnation the map holds for the target's column (0 unknown).
+    pub fn open_work(&mut self, target: crate::works_wire::WorkTarget) {
+        let c = target.cell();
+        let incarnation = self.remote_places.live_at_column(c[0].div_euclid(16), c[2].div_euclid(16)).map_or(0, |(_, inc, _)| inc);
+        let req = self.work.open(target, incarnation, self.tick);
+        self.send_work_request(&req);
+    }
+
+    /// Tier 3 S9-9 — the Great Works window closed: tell the server, once, if a view was open.
+    pub fn close_work(&mut self) {
+        if let Some(req) = self.work.close() {
+            self.send_work_request(&req);
+        }
+    }
+
+    fn send_work_request(&mut self, req: &crate::works_wire::WorkRequest) {
+        if matches!(self.state, ConnectionState::Connected { .. }) {
+            self.transport.send_to_server(&protocol::serialize_packet(PacketType::WorkView, req));
+        }
+    }
+
+    /// Tier 3 S9-9 — what the Great Works window is open on (shown, or waiting for the first answer).
+    pub fn work_target(&self) -> Option<crate::works_wire::WorkTarget> {
+        self.work.target()
+    }
+
+    /// Tier 3 S9-9 — the body the Great Works window shows, once the server has sent it.
+    pub fn work_body(&self) -> Option<&crate::works_wire::WorkBody> {
+        self.work.body()
+    }
+
+    /// Tier 3 S9-9 — the open window's `(opening, offer)`, which an op that names an offer carries. (S9-9 piece 2's
+    /// joined ops read it; until then only the tests do.)
+    #[cfg(test)]
+    pub fn work_opening_offer(&self) -> Option<(u32, u32)> {
+        self.work.opening_offer()
+    }
+
+    /// Test-only: how many Work replies this client has taken in.
+    #[cfg(test)]
+    pub(crate) fn work_replies_seen(&self) -> u32 {
+        self.work_replies_seen
+    }
+
+    /// Test-only: send a raw Work request, as a modified or lagging client could.
+    #[cfg(test)]
+    pub(crate) fn send_work_request_for_test(&mut self, req: &crate::works_wire::WorkRequest) {
+        self.transport.send_to_server(&protocol::serialize_packet(PacketType::WorkView, req));
     }
 
     /// The window closed: tell the server, once, if a view was open.

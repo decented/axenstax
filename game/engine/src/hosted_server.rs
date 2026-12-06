@@ -75,6 +75,7 @@ mod strict_door;
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
 #[cfg(not(target_arch = "wasm32"))]
 mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
@@ -136,6 +137,8 @@ mod c3d_door_tests;
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
 mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+#[cfg(test)]
+mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
 #[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
@@ -757,6 +760,9 @@ pub struct HostedServer {
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
     hearth_slots: Vec<crate::hearth_wire::HearthSlot>,
+    /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
+    /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
+    work_slots: Vec<crate::works_wire::WorkSlot>,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1364,6 +1370,7 @@ impl HostedServer {
             #[cfg(not(target_arch = "wasm32"))]
             line_reader: Box::new(crate::gates_host::read_line_contacts),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
+            work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -1947,6 +1954,7 @@ impl HostedServer {
         self.place_sent.push(Default::default());
         self.gate_sent.push(Default::default());
         self.hearth_slots.push(Default::default());
+        self.work_slots.push(Default::default());
         self.num_local_players += 1;
     }
 
@@ -2815,6 +2823,7 @@ impl HostedServer {
             self.place_sent[i] = Default::default();
             self.gate_sent[i] = Default::default();
             self.hearth_slots[i] = Default::default();
+            self.work_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -3304,6 +3313,10 @@ impl HostedServer {
             // Tier 3 S2 (v103) — a member's Welcome of a present guest (`hearth_view.rs`).
             protocol::ItemAction::Hearth { cell, op } => {
                 return self.serve_hearth_item(i, req.seq, *cell, *op);
+            }
+            // Tier 3 S9-9 (v111) — a Great Works op from the joined Work window (`works_view.rs`).
+            protocol::ItemAction::Work { stone, opening, op } => {
+                return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
         };
         let (accepted, consume_held, note) = match served {
@@ -5098,6 +5111,7 @@ impl HostedServer {
                 self.place_sent[j] = Default::default();
                 self.gate_sent[j] = Default::default();
                 self.hearth_slots[j] = Default::default();
+                self.work_slots[j] = Default::default();
                 j
             }
             None => {
@@ -5115,6 +5129,7 @@ impl HostedServer {
                 self.place_sent.push(Default::default());
                 self.gate_sent.push(Default::default());
                 self.hearth_slots.push(Default::default());
+                self.work_slots.push(Default::default());
                 self.transports.len() - 1
             }
         };
@@ -5697,6 +5712,7 @@ impl HostedServer {
                         self.place_sent[i] = Default::default();
                         self.gate_sent[i] = Default::default();
                         self.hearth_slots[i] = Default::default();
+                        self.work_slots[i] = Default::default();
 
                         // Record the joining client's announced skin reference
                         // on its (already-created, at transport-accept time)
@@ -6326,6 +6342,16 @@ impl HostedServer {
                         }
                         if let Ok(req) = protocol::safe_deserialize::<crate::hearth_wire::HearthRequest>(payload) {
                             self.handle_hearth_request(i, &req);
+                        }
+                    }
+                    // Tier 3 S9-9 — a joiner's Great Works window request: like the Hearth's, outside the
+                    // typed order, served on arrival in both inventory modes.
+                    protocol::PacketType::WorkView => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        if let Ok(req) = protocol::safe_deserialize::<crate::works_wire::WorkRequest>(payload) {
+                            self.handle_work_request(i, &req);
                         }
                     }
                     protocol::PacketType::Disconnect => {
@@ -8359,11 +8385,15 @@ impl HostedServer {
                 // changed-only and `gone` (`places_wire::PlaceSent::plan`; seq per connection).
                 // Local seats read the table themselves and are sent none.
                 let standing = self.joiner_standing_key(i);
+                // Tier 3 S9-9 — each Place's Works as this joiner's verified key sees them (`works_wire::place_works`).
+                let viewer = crate::works::keys::joiner(self.server.players[i].verified_pubkey);
+                let world = &self.server.world;
                 let planned = self.place_sent[i].plan(
                     self.server_tick,
-                    &self.server.world.places,
+                    &world.places,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     standing.as_ref(),
+                    |p| crate::works_wire::place_works(world, p.key, p.incarnation, viewer.as_ref()),
                 );
                 for packet in planned {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
@@ -8397,6 +8427,8 @@ impl HostedServer {
                 // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
                 // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
                 self.tick_hearth_view(i);
+                // Tier 3 S9-9 — and its open Great Works view, on the same rules (`works_view.rs`).
+                self.tick_work_view(i);
             }
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).

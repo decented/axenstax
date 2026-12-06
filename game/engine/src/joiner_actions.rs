@@ -131,6 +131,11 @@ pub enum Asked {
     /// Tier 3 S2 (v103) — welcome the present guest `token` names at the Hearth window open on
     /// this seat (`ItemAction::Hearth`): claims nothing, takes nothing, answered by an outcome.
     Welcome { token: crate::hearth_wire::GuestToken },
+    /// Tier 3 S9-9 (v111) — a Great Works op from the joined Work window (`ItemAction::Work`): claims nothing, takes
+    /// nothing, answered by an outcome. The game loop's sender comes with S9-9 piece 2 (the joined thanks, Ribbons,
+    /// holds and garlands); until then only the tests build one.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Work { stone: [i32; 3] },
     OpenGrave { cell: [i32; 3] },
     /// Living world Tier 2 S7 — an op on the Site Board at `cell`
     /// (`ItemAction::SiteBoard`): claims nothing. Several may be in flight; the
@@ -520,6 +525,7 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
+        | Asked::Work { .. }
         | Asked::Detach { .. } => 0,
         Asked::UseBlock { claim, .. } => claim,
         Asked::Light { lighter, .. } => u8::from(lighter != crate::block_use::Lighter::Firestarter),
@@ -960,6 +966,7 @@ pub fn apply_outcome(
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
+        | Asked::Work { .. }
         | Asked::Detach { .. } => {}
     }
     applied

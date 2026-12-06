@@ -63,6 +63,9 @@ pub struct PlaceView {
     /// Bit N set while ask N, shown at the previous recount, is closed until the next one
     /// (`Place::closed_asks`, S5 decision 8).
     pub closed_asks: u16,
+    /// Tier 3 S9-9 (v111) — the Place's Great Works, one slot per Work id (id − 1): the stone, a state code and
+    /// per-viewer flags (`works_wire::place_works`). No name, key, count or progress.
+    pub works: [Option<crate::works_wire::WorkView>; crate::works_wire::WORKS_PER_PLACE],
 }
 
 /// A told key whose Place is gone from this joiner's view: removed, forgotten or out of interest.
@@ -115,6 +118,7 @@ pub fn view_of(place: &Place, member: bool) -> PlaceView {
         you_are_member: member,
         asks: place.asks,
         closed_asks: place.closed_asks,
+        works: [None; crate::works_wire::WORKS_PER_PLACE],
     }
 }
 
@@ -172,6 +176,7 @@ impl PlaceSent {
         places: &Places,
         held: impl IntoIterator<Item = (i32, i32)>,
         key: Option<&AuthorKey>,
+        works: impl Fn(&Place) -> [Option<crate::works_wire::WorkView>; crate::works_wire::WORKS_PER_PLACE],
     ) -> Vec<PlaceStatePacket> {
         let mut held = held.into_iter().peekable();
         if !self.snapshot_sent {
@@ -196,12 +201,13 @@ impl PlaceSent {
         let mut gone: Vec<PlaceGone> = Vec::new();
         if !self.snapshot_sent {
             for k in &interest {
-                views.push(view_of(&places.places[k], member(&places.places[k])));
+                let place = &places.places[k];
+                views.push(PlaceView { works: works(place), ..view_of(place, member(place)) });
             }
         } else {
             for k in &interest {
                 let place = &places.places[k];
-                let now = view_of(place, member(place));
+                let now = PlaceView { works: works(place), ..view_of(place, member(place)) };
                 let send = match self.told.get(k) {
                     None => true,
                     Some(t) if t.view.incarnation != now.incarnation => true,
@@ -265,21 +271,26 @@ mod tests {
         t
     }
 
-    /// `PlaceView` has exactly these fields and no name or key among them; it is 29 bincode bytes
-    /// (24 before protocol 105 appended the asks and the closed asks), and it carries the table's asks.
+    const NONE: [Option<crate::works_wire::WorkView>; crate::works_wire::WORKS_PER_PLACE] = [None; crate::works_wire::WORKS_PER_PLACE];
+
+    /// `PlaceView` has exactly these fields and no name or key among them; it is 33 bincode bytes with no Work
+    /// (29 before S9-9 appended the four Work slots, 24 before protocol 105 appended the asks and the closed asks),
+    /// and it carries the table's asks.
     #[test]
-    fn a_place_view_destructures_exhaustively_and_is_29_bytes() {
+    fn a_place_view_destructures_exhaustively_and_is_33_bytes() {
         let mut p = place(1, 2, 7);
         p.asks = [4, 6, 7];
         p.closed_asks = (1 << 5) | (1 << 12);
         let v = view_of(&p, true);
-        let PlaceView { cx, cz, incarnation, hearth_y, stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member, asks, closed_asks } = v;
+        let PlaceView { cx, cz, incarnation, hearth_y, stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member, asks, closed_asks, works } = v;
+        assert_eq!(works, NONE, "a Place with no Work");
         assert_eq!((asks, closed_asks), ([4, 6, 7], (1 << 5) | (1 << 12)), "the table's own asks and ticks");
         assert_eq!((cx, cz, incarnation, hearth_y), (1, 2, 7, 70));
         assert_eq!((stage, village, alive, plentiful, free, safe, fed, turning, step, you_are_member), (0, false, false, 0, 0, false, false, NO_TURNING, 0, true));
         let bytes = bincode::serialize(&v).expect("a view serialises");
-        assert_eq!(bytes.len(), 29);
-        assert_eq!(&bytes[24..], &[4, 6, 7, 0x20, 0x10], "appended last: the three asks, then the ticks as a little-endian u16");
+        assert_eq!(bytes.len(), 33);
+        assert_eq!(&bytes[24..29], &[4, 6, 7, 0x20, 0x10], "the three asks, then the ticks as a little-endian u16");
+        assert_eq!(&bytes[29..], &[0, 0, 0, 0], "appended last: four empty Work slots");
         assert_eq!(bincode::deserialize::<PlaceView>(&bytes).expect("and back"), v);
         let g = PlaceGone { cx: 1, cz: 2, incarnation: 7 };
         assert_eq!(bincode::serialize(&g).unwrap().len(), 12);
@@ -305,13 +316,13 @@ mod tests {
     fn plan_waits_for_a_column_then_sends_one_full_snapshot_in_consecutive_seqs() {
         let t = table((0..100).map(|i| place(i * 9, 0, i as u32 + 1)));
         let mut sent = PlaceSent::default();
-        assert!(sent.plan(0, &t, [], None).is_empty(), "nothing pushed: nothing sent");
+        assert!(sent.plan(0, &t, [], None, |_| NONE).is_empty(), "nothing pushed: nothing sent");
         let held: Vec<(i32, i32)> = (0..100).map(|i| (i * 9, 0)).collect();
-        let first = sent.plan(3, &t, held.clone(), None);
+        let first = sent.plan(3, &t, held.clone(), None, |_| NONE);
         assert_eq!(first.len(), 2, "100 views are two packets");
         assert_eq!((first[0].seq, first[0].full, first[0].places.len()), (1, true, 64));
         assert_eq!((first[1].seq, first[1].full, first[1].places.len()), (2, false, 36));
-        assert!(sent.plan(20, &t, held, None).is_empty(), "no second snapshot, and no change");
+        assert!(sent.plan(20, &t, held, None, |_| NONE).is_empty(), "no second snapshot, and no change");
     }
 
     #[test]
@@ -319,27 +330,27 @@ mod tests {
         let mut t = table([place(0, 0, 1)]);
         let mut sent = PlaceSent::default();
         let held = [(0, 0)];
-        assert_eq!(sent.plan(0, &t, held, None).len(), 1);
+        assert_eq!(sent.plan(0, &t, held, None, |_| NONE).len(), 1);
         // A change to the stage-side fields goes out on the next beat only.
         t.places.get_mut(&PlaceKey::new(0, 0)).unwrap().life_known = true;
         t.places.get_mut(&PlaceKey::new(0, 0)).unwrap().life = 900;
-        assert!(sent.plan(7, &t, held, None).is_empty(), "not a beat");
-        let p = sent.plan(20, &t, held, None);
+        assert!(sent.plan(7, &t, held, None, |_| NONE).is_empty(), "not a beat");
+        let p = sent.plan(20, &t, held, None, |_| NONE);
         assert_eq!((p.len(), p[0].full, p[0].places[0].alive), (1, false, true));
         // Step (and which rung is Turning) alone: held back until 200 ticks since the last view for the key.
         t.places.get_mut(&PlaceKey::new(0, 0)).unwrap().rungs[0] = RungState { progress: 700_000_000, plentiful: false };
         let v = view_of(&t.places[&PlaceKey::new(0, 0)], false);
         assert_eq!(v.step, 1);
-        assert!(sent.plan(40, &t, held, None).is_empty(), "step alone waits");
-        assert!(sent.plan(200, &t, held, None).is_empty(), "199 ticks on");
-        assert_eq!(sent.plan(220, &t, held, None).len(), 1, "200 on");
+        assert!(sent.plan(40, &t, held, None, |_| NONE).is_empty(), "step alone waits");
+        assert!(sent.plan(200, &t, held, None, |_| NONE).is_empty(), "199 ticks on");
+        assert_eq!(sent.plan(220, &t, held, None, |_| NONE).len(), 1, "200 on");
         // Out of interest: one gone under the told incarnation, and the key leaves `told`.
-        let g = sent.plan(240, &t, [(100, 100)], None);
+        let g = sent.plan(240, &t, [(100, 100)], None, |_| NONE);
         assert_eq!((g.len(), g[0].gone.clone()), (1, vec![PlaceGone { cx: 0, cz: 0, incarnation: 1 }]));
         assert_eq!(sent.told_len(), 0);
-        assert!(sent.plan(260, &t, [(100, 100)], None).is_empty(), "once");
+        assert!(sent.plan(260, &t, [(100, 100)], None, |_| NONE).is_empty(), "once");
         // Back in interest: told afresh.
-        assert_eq!(sent.plan(280, &t, held, None)[0].places.len(), 1);
+        assert_eq!(sent.plan(280, &t, held, None, |_| NONE)[0].places.len(), 1);
     }
 
     #[test]
@@ -347,16 +358,16 @@ mod tests {
         let mut t = table([place(0, 0, 1)]);
         let mut sent = PlaceSent::default();
         let held = [(0, 0)];
-        sent.plan(0, &t, held, None);
+        sent.plan(0, &t, held, None, |_| NONE);
         t.places.get_mut(&PlaceKey::new(0, 0)).unwrap().kind = PlaceKind::Removed;
-        let g = sent.plan(20, &t, held, None);
+        let g = sent.plan(20, &t, held, None, |_| NONE);
         assert_eq!(g[0].gone, vec![PlaceGone { cx: 0, cz: 0, incarnation: 1 }]);
         t.places.insert(PlaceKey::new(0, 0), place(0, 0, 5));
-        let v = sent.plan(40, &t, held, None);
+        let v = sent.plan(40, &t, held, None, |_| NONE);
         assert_eq!((v[0].places[0].incarnation, v[0].gone.len()), (5, 0));
         // Forgotten and refounded between two beats: a view under the new incarnation, no gone.
         t.places.insert(PlaceKey::new(0, 0), place(0, 0, 9));
-        let v = sent.plan(60, &t, held, None);
+        let v = sent.plan(60, &t, held, None, |_| NONE);
         assert_eq!((v[0].places[0].incarnation, v[0].gone.len()), (9, 0));
     }
 }

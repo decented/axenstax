@@ -5,7 +5,7 @@
 //!   they are blast-proof, never pushed and never lit);
 //! - which are never items ([`never_an_item`]: the Work Plaque and the Ribbon, which only the authority
 //!   writes; every item path asks this or lists the same ids);
-//! - what a joined seat may not do in S9 ([`joined_placement_refusal`], [`joined_use_refusal`]), with the
+//! - what a joined seat may not do in S9 ([`joined_placement_refusal`]; S9-9's joined window is [`joined_window_target`]), with the
 //!   server's own guard in `HostedServer::validate_block_edit_as`;
 //! - the Work definitions and their stage Plans ([`def`]), linted by `test_integration::works_lint`.
 //!
@@ -44,9 +44,6 @@ use crate::block::{self, BlockId};
 /// joined seat sets either in S9). The block is the "Cornerstone" to the player.
 pub const TOAST_SET_ON_HOST: &str = "Cornerstones and Keystones are set on the host's own screen for now.";
 
-/// The toast a joined seat sees when it uses a Foundation Stone, a Work Plaque or a Ribbon until S9-9 brings
-/// the joined Work window.
-pub const TOAST_RAISED_ON_HOST: &str = "Great Works are raised on the host's own screen for now.";
 
 /// Is this one of the Great Works blocks keyed by its cell (T §7.5): the Foundation Stone, a Keystone and the
 /// Work Plaque? Their state is the Work's record at that cell, so they hold against every blast, are never
@@ -79,11 +76,14 @@ pub fn joined_placement_refusal(placeable: Option<BlockId>, joined: bool) -> Opt
     }
 }
 
-/// What a joined seat's Use on `target` is answered with until S9-9: the Foundation Stone, a Work Plaque or
-/// a Ribbon open nothing for a joiner yet. `None` for a local seat and every other block.
-pub fn joined_use_refusal(target: BlockId, joined: bool) -> Option<&'static str> {
+/// Tier 3 S9-9 — what a joined seat's Use on `target` at `cell` opens: the joined Great Works window (packet 85) on
+/// the Foundation Stone (read-only), a Work Plaque or a Ribbon. `None` for a local seat and every other block.
+pub fn joined_window_target(target: BlockId, joined: bool, cell: [i32; 3]) -> Option<crate::works_wire::WorkTarget> {
+    use crate::works_wire::WorkTarget;
     match target {
-        block::WORK_STONE | block::WORK_PLAQUE | block::RIBBON if joined => Some(TOAST_RAISED_ON_HOST),
+        block::WORK_STONE if joined => Some(WorkTarget::Stone(cell)),
+        block::WORK_PLAQUE if joined => Some(WorkTarget::Plaque(cell)),
+        block::RIBBON if joined => Some(WorkTarget::Ribbon(cell)),
         _ => None,
     }
 }
@@ -162,10 +162,14 @@ mod tests {
             assert_eq!(joined_placement_refusal(Some(id), true), None, "{id}: not this rule");
         }
         assert_eq!(joined_placement_refusal(None, true), None);
+        use crate::works_wire::WorkTarget;
+        let c = [1, 2, 3];
+        assert_eq!(joined_window_target(block::WORK_STONE, true, c), Some(WorkTarget::Stone(c)), "S9-9: the joined stone window");
+        assert_eq!(joined_window_target(block::WORK_PLAQUE, true, c), Some(WorkTarget::Plaque(c)));
+        assert_eq!(joined_window_target(block::RIBBON, true, c), Some(WorkTarget::Ribbon(c)));
         for id in [block::WORK_STONE, block::WORK_PLAQUE, block::RIBBON] {
-            assert_eq!(joined_use_refusal(id, true), Some(TOAST_RAISED_ON_HOST));
-            assert_eq!(joined_use_refusal(id, false), None);
+            assert_eq!(joined_window_target(id, false, c), None, "a local seat opens its own windows");
         }
-        assert_eq!(joined_use_refusal(block::WORK_KEYSTONE, true), None, "a Keystone has no use");
+        assert_eq!(joined_window_target(block::WORK_KEYSTONE, true, c), None, "a Keystone has no use");
     }
 }

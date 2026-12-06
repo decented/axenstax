@@ -337,6 +337,7 @@ mod places_phase; // Living world Tier 3 S1 — the Places system's run, once ev
 mod places_reads; // Living world Tier 3 S1 — what a Places step reads of a real World: scans, Life inputs, counts (Tier 3 spec §3.4, §5.1, §5.6).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod hearth_wire; // Living world Tier 3 S1 — packet 82 HearthView: the private Hearth window's request, reply and per-connection state (Tier 3 spec §11.3).
+mod works_wire; // Tier 3 S9-9 — Great Works on the wire: `PlaceView.works`, packet 85 WorkView (request, reply, per-seat state) and `ItemAction::Work`'s ops.
 mod standing_show; // Living world Tier 3 S2 B5b — how standing shows: the villager greeting, the player's own sign, the lit Hearth (pure rules, Tier 3 spec §7.4).
 mod standing_show_game; // Living world Tier 3 S2 B5b — the client's half of how standing shows: the passes, the lit Hearth, the line over a villager's head.
 mod places_edge; // Living world Tier 3 S1 — what a seat sees at a Place's edge: the two-word toast and Satoshi's three lines (Tier 3 spec §11.4).
@@ -359,6 +360,7 @@ mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decisi
 mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
 mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
 mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
+mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by a joined seat's Use, drawn from the server's body (packet 85).
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).

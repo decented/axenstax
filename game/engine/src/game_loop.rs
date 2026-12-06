@@ -4029,7 +4029,7 @@ impl super::GameState {
         }
         // Tier 3 S9-3 — a new world visit: a Great Works window opened in the last one belongs to nobody now.
         self.works_windows.new_visit();
-        for seat in &mut self.players { seat.open_work_stone = None; seat.open_work_plaque = None; seat.armed_ribbon = None; }
+        for seat in &mut self.players { seat.open_work_stone = None; seat.open_work_plaque = None; seat.open_joined_work = None; seat.armed_ribbon = None; }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
         // …and the per-world fields `World::clear` keeps (meta bytes, hidden
@@ -9487,6 +9487,7 @@ impl super::GameState {
                 || p.open_site_board.is_some()
                 || p.open_work_stone.is_some()
                 || p.open_work_plaque.is_some()
+                || p.open_joined_work.is_some()
                 || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
@@ -9625,6 +9626,11 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_joined_work.is_some() {
+            // Tier 3 S9-9 — a back press closes the joined Work window (the draw tells the server).
+            p.open_joined_work = None;
             return true;
         }
         if p.open_work_plaque.is_some() || p.armed_ribbon.is_some() {
@@ -17128,10 +17134,10 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
-                    } else if let Some(why) = crate::works::joined_use_refusal(target_blk, self.joined()) {
-                        // Tier 3 S9-1 — until S9-9 a joined seat's Use on a Foundation Stone, a Work Plaque or a
-                        // Ribbon opens nothing: it is told so, and nothing is placed against the block.
-                        self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(3)));
+                    } else if let Some(target) = crate::works::joined_window_target(target_blk, self.joined(), [pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 — a joined seat's Use on a Foundation Stone, a Work Plaque or a Ribbon opens the
+                        // joined Work window (packet 85, `works_join_game`); nothing is placed against the block.
+                        self.open_joined_work(pidx, target);
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.world, (pos[0], pos[1], pos[2])).is_some() {
@@ -20413,6 +20419,7 @@ impl super::GameState {
             // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
             // when the place goes, and the server told when a joined seat's window is gone.
             self.sync_hearth_window(pidx);
+            self.sync_joined_work(pidx);
             // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
             #[cfg(not(target_arch = "wasm32"))]
             self.sync_drafting_window(pidx);
@@ -22178,6 +22185,9 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if self.players[pidx].open_joined_work.is_some() {
+                // Tier 3 S9-9 — the joined Great Works window (`works_join_game`): the server's body, read-only here.
+                self.draw_joined_work_window(pidx, &screen.viewport);
             } else if self.players[pidx].open_work_plaque.is_some() {
                 // Tier 3 S9-8 — the Work Plaque window (`works_plaque_game`, `works_plaque_ui`), a local seat's only.
                 self.draw_work_plaque_window(pidx, &screen.viewport);

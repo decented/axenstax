@@ -279,6 +279,10 @@ impl HostedServer {
                         protocol::ItemAction::Hearth { cell, op } => {
                             if !self.serve_strict_hearth(i, packet.action, &req, cell, op) { return; }
                         }
+                        // Tier 3 S9-9 (v111) — a Great Works op (`works_view.rs`, served in `strict_item.rs`).
+                        protocol::ItemAction::Work { stone, opening, op } => {
+                            if !self.serve_strict_work(i, packet.action, &req, stone, opening, op) { return; }
+                        }
                         _ => return self.pause_typed_action(i, StrictTeardown::Untyped, "Typed item handler is awaiting authoritative integration"),
                     }
                 }
@@ -463,7 +467,7 @@ impl HostedServer {
             ActionIntent::Window(op) => matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }),
             // A Welcome reads the authority's Place table and bodies alone (Tier 3 S2): never the
             // client's window, so a protection correction owed does not hold it.
-            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }),
+            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::Work { .. }),
             // The hand's item kind and id, and a break's tool by kind and tier (wear aside: the
             // client's predicted wear is what the owed correction undoes; `ItemRef` names a tool
             // by its tier alone, and the yield reads its kind).

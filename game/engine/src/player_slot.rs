@@ -321,6 +321,9 @@ pub struct PlayerSlot {
     pub open_work_stone: Option<Box<crate::works_game::StoneWindow>>,
     /// Tier 3 S9-8 — the Work Plaque window this local seat has open, with its holder (`works_plaque_game`).
     pub open_work_plaque: Option<Box<crate::works_plaque_game::PlaqueWindow>>,
+    /// Tier 3 S9-9 — the joined Great Works window this seat has open (packet 85, `works_join_game`): what it was
+    /// opened on. The body is the server's (`RemoteClient::work_body`).
+    pub open_joined_work: Option<crate::works_wire::WorkTarget>,
     /// Tier 3 S9-8 — the Ribbon this seat is armed to hang ("Hang a ribbon"): its next place-use writes it. Dropped
     /// on that use, a back press, death, a world change and any holder change (`RibbonArm::holds`).
     pub armed_ribbon: Option<Box<crate::works::plaque::RibbonArm>>,
@@ -476,6 +479,7 @@ impl PlayerSlot {
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
             || self.open_work_plaque.is_some()
+            || self.open_joined_work.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.open_bounty_board.is_some()
@@ -529,6 +533,7 @@ impl PlayerSlot {
         self.open_site_board = None;
         self.open_work_stone = None;
         self.open_work_plaque = None;
+        self.open_joined_work = None;
         self.armed_ribbon = None;
         self.open_arch = None;
         self.open_hearth = None;
@@ -642,6 +647,7 @@ impl PlayerSlot {
             open_site_board: None,
             open_work_stone: None,
             open_work_plaque: None,
+            open_joined_work: None,
             armed_ribbon: None,
             open_arch: None,
             open_hearth: None,
@@ -697,6 +703,7 @@ impl PlayerSlot {
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
             || self.open_work_plaque.is_some()
+            || self.open_joined_work.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.explorer_state.is_some()

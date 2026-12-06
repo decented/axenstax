@@ -183,6 +183,26 @@ pub enum ItemNote {
     /// names no present guest now. The one note: "That traveller isn't here now.". It is shown in
     /// the Hearth window, not as a toast.
     NoSuchGuest = 33,
+    /// Tier 3 S6b-1 (v111) — a `PlanCopy` refused because it no longer matches what the read showed:
+    /// no live offer for it (none, spent, too old, another attachment or life), the plaque or its Plan
+    /// changed, or the price rose. Nothing is paid. Shown in the plaque window ("This changed while
+    /// you were looking. Look again."), not as a toast. Tier 3 S9-9 (v111) reuses it with the same
+    /// meaning: an `ItemAction::Work` op whose `opening` or `offer` is not the seat's open view's.
+    LookAgain = 34,
+    /// Tier 3 S9-9 (v111) — a joined `Pick` or `BuildStage`: a Work is started on the host's own screen.
+    NotYet = 35,
+    /// Tier 3 S9-9 (v111) — a joined `RaiseAgain` (call 7: a raised Work is not raised again).
+    NotAgain = 36,
+    /// Tier 3 S9-9 (v111) — a thanks from a giver who has left theirs.
+    AlreadyThanked = 37,
+    /// Tier 3 S9-9 (v111) — a Ribbon that cannot hang there (or has no thanks behind it).
+    NoRibbonHere = 38,
+    /// Tier 3 S9-9 (v111) — the Work's record has no room for it.
+    NoRoomToRecord = 39,
+    /// Tier 3 S9-9 (v111) — a keyless joiner's op that needs a signed-in person.
+    SignInToHelp = 40,
+    /// Tier 3 S9-9 (v111) — a hold on a Work that is not in its Raise.
+    NotRaising = 41,
 }
 
 impl ItemNote {
@@ -227,6 +247,14 @@ impl ItemNote {
             31 => NeedsFood,
             32 => FeastedToday,
             33 => NoSuchGuest,
+            34 => LookAgain,
+            35 => NotYet,
+            36 => NotAgain,
+            37 => AlreadyThanked,
+            38 => NoRibbonHere,
+            39 => NoRoomToRecord,
+            40 => SignInToHelp,
+            41 => NotRaising,
             _ => None,
         }
     }
@@ -235,7 +263,14 @@ impl ItemNote {
     pub fn toast(self) -> Option<&'static str> {
         use ItemNote::*;
         match self {
-            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest => Option::None,
+            None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest | LookAgain => Option::None,
+            NotYet => Some("Great Works are started on the host's own screen for now."),
+            NotAgain => Some("This Work has been raised. It is not raised again."),
+            AlreadyThanked => Some("You have left your thanks for this Work."),
+            NoRibbonHere => Some("The ribbon can't hang there."),
+            NoRoomToRecord => Some(crate::works::table::NO_ROOM_AT_THE_PLAQUE),
+            SignInToHelp => Some("Sign in to help raise it."),
+            NotRaising => Some("This Work isn't being raised now."),
             NotHungry => Some("You're not hungry."),
             NotFood => Some("You can't eat that."),
             NotNight => Some("You can only sleep at night."),
@@ -821,6 +856,14 @@ mod tests {
             ItemNote::NeedsFood,
             ItemNote::FeastedToday,
             ItemNote::NoSuchGuest,
+            ItemNote::LookAgain,
+            ItemNote::NotYet,
+            ItemNote::NotAgain,
+            ItemNote::AlreadyThanked,
+            ItemNote::NoRibbonHere,
+            ItemNote::NoRoomToRecord,
+            ItemNote::SignInToHelp,
+            ItemNote::NotRaising,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
@@ -830,7 +873,10 @@ mod tests {
         // Tier 3 S2 (v103) — the Welcome's one refusal follows FeastedToday; it has no toast (the Hearth window shows it).
         assert_eq!(ItemNote::NoSuchGuest.to_wire(), 33);
         assert_eq!(ItemNote::NoSuchGuest.toast(), None);
-        assert_eq!(ItemNote::from_wire(34), ItemNote::None);
+        // Tier 3 S9-9 (v111) — LookAgain keeps S6b-1's 34 (the merge is one line); the Works notes follow from 35.
+        assert_eq!((ItemNote::LookAgain.to_wire(), ItemNote::NotYet.to_wire(), ItemNote::NotRaising.to_wire()), (34, 35, 41));
+        assert_eq!(ItemNote::LookAgain.toast(), None, "shown in the window");
+        assert_eq!(ItemNote::from_wire(42), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);
