@@ -536,3 +536,42 @@ fn the_window_shows_the_raise_line_and_no_number_about_a_person() {
     assert_eq!(lines[0], "Hands on the Cornerstone: 4 of 4.");
     assert!(lines.iter().any(|l| l == crate::works_ui::RAISE_HOW_LINE));
 }
+
+// ── Mutation round ───────────────────────────────────────────────────
+
+#[test]
+fn a_home_hold_and_a_persona_hold_bound_together_later_count_once() {
+    // Seat 1 (the home credit) and seat 0 (A, unbound) take holds as two participants; the home credit is then bound to
+    // A by another path: at the beat they are one person.
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 2);
+    let a = at(&w);
+    let stamp = |seat| persona_bound::Stamp::at(seat).0;
+    assert!(raise::take(&mut w, a, 1, stamp(1), WorkKey::Home, &WorkKey::Home, T0 + 390));
+    assert!(raise::take(&mut w, a, 0, stamp(0), person(A), &person(A), T0 + 390));
+    assert!(crate::works::keys::bind_home(&mut w.works, a, &crate::works::state::npub_of(&A)));
+    let bodies = [body(0, Vec3::ZERO), body(1, Vec3::X)];
+    assert_eq!(raise::view(&w, a, T0 + 400, &bodies).map(|v| v.holding), Some(1), "one person");
+    beat(&mut w, T0 + 400, &bodies);
+    assert!(!raised(&w), "one person and two hands are three of four");
+}
+
+#[test]
+fn a_hold_that_does_not_count_with_every_hand_ready_raises_nothing() {
+    let mut w = at_raise();
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| r.hands_ready = 4));
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::new(30.0, 0.0, 0.0))]);
+    assert!(!raised(&w), "a holder walked off: no real holder, hands alone raise nothing");
+}
+
+#[test]
+fn a_halo_answers_only_for_its_sources_incarnation() {
+    let mut w = raised_world(SIZE_FULL);
+    assert!(crate::places::boons::safe_at(&w.places, past_east(2), 8).is_some());
+    // A later Place at the key, before any reindex: the halo already built does not answer for it.
+    w.places.places.get_mut(&PLACE).unwrap().incarnation += 1;
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(2), 8), None, "safe_at checks the incarnation");
+    crate::works::build::reindex(&mut w);
+    assert!(w.places.halos.is_empty(), "and the rebuild gives the later Place no halo");
+}
