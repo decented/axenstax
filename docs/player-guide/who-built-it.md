@@ -2,7 +2,7 @@
 
 In Axe'n'Stax, **blocks are used up** and **ideas are not**. If you give a block away, it is gone from your hands. A Plan, an idea for how to build something, can be built again and again, and it keeps a line that says where it came from.
 
-This page covers how the game keeps track of that: block credit, Plan credit lines and Worn Paths.
+This page covers how the game keeps track of that: block credit, Plan credit lines, a Great Work's plaque and Worn Paths.
 
 ## Block credit
 
@@ -24,6 +24,8 @@ That is all it is used for:
 - It is **never shown per person.** No screen, message, toast or list names who built a block. The refusals say "Someone else built this." or "Only people of this place can change that." and never say who.
 - It is **kept on the computer that holds the world**, your own, or the host's or the server's. No names from it are ever sent to other players.
 - It is **left out when you export a world** or save a copy to share. Who built what is the world owner's own record, and it does not travel with the file.
+
+**One exception: a Great Work's plaque.** When a place raises a Great Work, its plaque names who helped, by deed: someone who laid at least 32 blocks of a stage is listed under "Laid the <stage>". See the next section.
 
 ## Plan credit lines
 
@@ -53,6 +55,16 @@ Walk over the same grass often enough and it wears into a **Worn Path**.
 
 Half-worn grass is not saved. Only the finished path is.
 
+## A Great Work's plaque
+
+When a place raises a **[Great Work](great-works.md)** such as the Lighthouse, a **Work Plaque** appears by its Cornerstone. Its window lists who did what, like the credits of a film: "Chose it", "Laid the <stage>", "Set a keystone", "Grew the garden", "At the raising".
+
+- It shows **names, never a number**. Nobody is ranked and no count of what each person did is shown or sent. A name appears once a line, in the order things happened, and a long line ends "and others".
+- Names are read when the plaque is opened: a signed-in player's name as it is now, "a home player" for the players at the host's computer who are not signed in, and "a traveller" when the name is not known. The plaque stores no names, only the signed-in players' keys.
+- It is seen **only at that plaque, in that world**, by someone who opens it there. It is kept on the computer that holds the world.
+- **Thanks** and **Ribbons** at the plaque are kept the same way. A thanks is picked from the Work's parts; there is no free text.
+- When a world is **exported or copied**, the Work stays and the names, thanks and Ribbons are left out. The plaque then reads "Raised by the people of this place."
+
 ## The Hearth's founder and the people of a place
 
 A place started by a **[Hearth](the-hearth.md)** remembers who set it down and who has become of it since, and its Hearth window lists those people by name. A name there says who belongs to the place, not who built what. That is kept on the computer that holds the world, like block credit, and it goes no further than the window of someone who opens that Hearth. A world exported to a file keeps its places and leaves the founder and the people of the place out. See **[Places and the Turn](places.md)**.
@@ -63,6 +75,7 @@ The world also notes which places people come back to and sleep in, as a count o
 
 ## See also
 
+- **[Great Works](great-works.md)**
 - **[The Hearth](the-hearth.md)**
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)**
 - **[Commons](commons.md)**
