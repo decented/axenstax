@@ -812,6 +812,10 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   the first planter's record (the awake restore accepts any sapling or crop in the cell), so when the replacement
   ripens the first planter is credited. (A ripe crop swapped for an immature one of its family there IS caught: the
   recheck asks for a grown form.)
+- **A raised Work gives nothing in a `--no-lend` process (S9-10b, found reading the code).** Owner call 2 said a
+  finished Work's gift still holds there. As built, a `--no-lend` process carries field 69 without installing its
+  rows (`works::save` restore, `KeepRole::Asleep`), so no halo is built and quiet nights do not reach past the place.
+  It goes with the bridge.
 - **Joined play (S9-9) is the window and the hands.** A joiner lays stage cells by hand (credited by its verified
   persona), reads the Cornerstone's window, holds the Raise, reads the plaque, thanks, hangs Ribbons and leaves a
   garland. It does not choose a Work, start or stop a stage build, set a Keystone or place a Cornerstone (owner call

@@ -110,7 +110,7 @@ A dedicated server cannot start a Great Work: it has no host's screen.
 
 - The Lighthouse's beam is not drawn yet.
 - A world hosted with `--no-lend` raises no Great Work: the Cornerstone says "Great Works can't be raised while this
-  world is hosted this way."
+  world is hosted this way.", and a raised Lighthouse's quiet nights do not reach further there.
 - When you export a world or make a copy of it, the Lighthouse stays but the names, thanks and Ribbons are left out:
   the plaque reads "Raised by the people of this place."
 

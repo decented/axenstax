@@ -196,15 +196,15 @@ safe by default for every player.
 | Thing | Allocation |
 |---|---|
 | Blocks | Taken: 381 Hearth (S1); 382 Sawmill, 383 Stone Mill (S3); 384 Bloomery (S5); 385 Cobbled Deepslate (main 0.2.42, not Tier 3's); 386 Gate Arch, 387 Signal Lamp (S12a, as built); 388 Gas Works (S8a). 389 Cornerstone (the Foundation Stone), 390 Keystone, 391 Work Plaque, 392 Ribbon (S9-1, built on `tier3-s9`). Planned: the Mast (S8b) and the Library block (S18) take the next free id at their merge. An id is final only at merge: a slice that lands first takes the next free one (corrected 2026-12-03: the table had given 392 to both S9 and the Gate Arch, which shipped as 386) |
-| `WorldSave` fields | Taken: 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `plan_makers`, 67 `plan_marks` (S11, as built); 68 `gates` (S12a, as built). Planned: `works` (S9) and `blimps` (S8b) take the next free field at their merge, 69 for whichever lands first. **A field's number is its merge position** (corrected 2026-12-03: 66 and 67 were planned for S8 and S9 but S11 took them) |
+| `WorldSave` fields | Taken: 64 `places` (S1, its whole layout: T §11.2); 65 `plan_keep` (S6a); 66 `plan_makers`, 67 `plan_marks` (S11, as built); 68 `gates` (S12a, as built). 69 `works` (S9, built on `tier3-s9`: layout revision 17, footer 86). Planned: `blimps` (S8b) takes the next free field at its merge (69 if it lands before S9, and then S9 renumbers). **A field's number is its merge position** (corrected 2026-12-03: 66 and 67 were planned for S8 and S9 but S11 took them) |
 | `WorldMeta` | `pace` (S1) |
-| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6b); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 the Work Plaque view (S9), reserved |
-| Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3); `PlaceView.asks` and `PlaceView.closed_asks` appended (S5) |
+| Packet tags | 80 `PlaceState` (S1); 81 `PlanBody` (S6b); 82 `HearthView`, request and reply (S1; voice is parked and no longer holds it); 83 `GateState` and 84 `GateEntered` (S12a, as built); 85 `WorkView`, both ways (S9-9, built on `tier3-s9`; corrected 2026-12-06: 83 had been reserved for the Work Plaque view) |
+| Wire fields | `WorldRules.pace` (S1); `InputPacket.edit_free`, and an appended `free` on `ActionIntent::Edit` and on `ActionIntent::DoorPlace` (S3); `PlaceView.asks` and `PlaceView.closed_asks` appended (S5); `PlaceView.works` and `DiedOf.kept_at_hearth` appended (S9-9) |
 | `EntityKind` | 40 `Blimp` (S8) |
 | `SimSystem` | `Places` (S1), `Blimps` (S8), `Works` (S9) |
 | `PowerDeviceKind` | `Sawmill`, `StoneMill` (S3); `Bloomery` (S5); `GasWorks` (S8a, tag 18), `Winch` (S8b) |
-| `ItemAction` | `Hearth` (S2), `PlanCopy` and `PlanBuild` (S6b), `Blimp` (S8), `Work` (S9), `Gate` (S12; set or clear an arch's destination, B §5.5) |
-| `EditRefusal` | `NotOfThisPlace` (S1); `NotFree`, `NeedsNaturalStone` (S3, appended) |
+| `ItemAction` | `Hearth` (S2), `PlanCopy` and `PlanBuild` (S6b), `Blimp` (S8), `Work` (S9; index 17 on `tier3-s9`, 18 after `PlanCopy` at the merge), `Gate` (S12; set or clear an arch's destination, B §5.5) |
+| `EditRefusal` | `NotOfThisPlace` (S1); `NotFree`, `NeedsNaturalStone` (S3, appended); `WorkLater` (S9-1, host-internal) |
 | `PROTOCOL_VERSION`, save layout revision | one bump each per slice that adds a block, field or wire item; S3 takes protocol 103 to 104, layout revision 10 to 11 and save format 74 to 75; later slices take the next number at merge time |
 
 If slices land in a different order, keep each slice's ids as allocated here.
@@ -224,7 +224,7 @@ If slices land in a different order, keep each slice's ids as allocated here.
 | S7 | Crews | T §8 | S5 (local seats); S6b (joiners) | the `crews` list S1 reserved in field 64 | check |
 | S8a | The Gas Works and Air | W §1 | S5, S2 | block 388, device tag 18, record kind 3, revision 16, protocol 110 | **built 2026-12-03 (branch `tier3-s8a`)** |
 | S8b | The blimp | W §2 | S8a | the Mast block (next free id), entity 40, the next free field (69 if it lands before S9) | **review** |
-| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8a, S2 | blocks 389 to 392, the next free field (69 if it lands before S8b) | **review** |
+| S9 | Great Works engine, the Lighthouse, deeds, plaque, thanks | W §3, §4 | S8a, S2 | blocks 389 to 392, field 69, packet 85, `ItemAction::Work` (as built on `tier3-s9`, protocol 111) | **built, awaiting the gate and merge** |
 | S10 | Machine admin, grants, limits, approved contacts | B §7.3 to §7.5, §7.7, §7.8 | none | none (profile files, an optional system record) | **review** |
 | S11 | Maker's mark, world names, Plan files, folio, refused marks | B §3 | S6a, S10; S6b for the one operation B §3.3 gives a joined player (opening a Plan file uploads its body for the host to decide), which S11 waits for or leaves out of its first merge by its own decision | fields 66, 67 (as built; planned 68, 69) | **review** |
 | S12 | The railway Gate (one arch per world), then the Station Work (a junction) | B §4, §5.1 to §5.5; W §3.7 | S10, S11 for the arch; S9 for the Station (the Keep arch's look and Keep joins follow when the Keep is finished) | blocks 386, 387 and field 68 (S12a as built; planned 392, 393, 70), join field | **review** |
@@ -2267,21 +2267,27 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 - [ ] Client: lines, hull map, entity mirror.
 
 ### S9. Great Works and the Lighthouse
-- [ ] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, the next free
-      `WorldSave` field (69 if S9 lands before S8b; 67 is `plan_marks`).
-- [ ] Blocks 389 to 392 (388 is the Gas Works); the Site Board row; the Foundation Stone window with the two-sizes statement.
-- [ ] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a world day
-      the place stays alive, never more than half of a step for a full Work), the lesser and full outcomes, and
-      "Raise it again together".
-- [ ] `gift_lesser` and `gift_full` in every definition, with `works_lint` failing a Work that lacks either; the
+- [x] `works/` engine: JSON definitions, `works_lint`, the four step kinds, `SimSystem::Works`, `WorldSave` field 69.
+- [x] Blocks 389 to 392 (388 is the Gas Works); the Site Board row; the Foundation Stone window. (The two-sizes
+      statement is not shown in the window: the S9-4 fix round took it out, and it has not come back.)
+- [x] The two-size engine rule (W §3.5): the villager-hand allowance for `Keystones` and `Raise` (one hand a living
+      day, at most `count - 1 - used` and `hands - 1`, never more than half of a step for a full Work), the lesser
+      and full outcomes. "Raise it again together" is **deferred** (owner call 7; `RaiseAgain` answers `NotAgain`).
+- [x] `gift_lesser` and `gift_full` in every definition, with `works_lint` failing a Work that lacks either; the
       Lighthouse's both sizes (W §3.7).
-- [ ] The Lighthouse definition and its three bundled stage Plans; the `SafeNights` gift and the beam.
-- [ ] Deed recording, the Work Plaque, thanks, Ribbons, visitors' garlands; export rule.
-- [ ] "Lent a hand" deed for standing (S2).
-- [ ] An `docs/authoring/works.md` guide in the shape of the trials guide.
+- [x] The Lighthouse definition and its three bundled stage Plans; the `QuietNights` gift (the halo). The beam is
+      **not drawn** (no beam renderer; `beam_blocks` is read by nothing).
+- [x] Deed recording, the Work Plaque, thanks, Ribbons, visitors' garlands; export rule.
+- [x] "Lent a hand" deed for standing (S2): set when a Build, Keystones or Grown step credits a guest.
+- [x] An `docs/authoring/works.md` guide in the shape of the trials guide.
+- [x] Joined play (S9-9): packet 85, `ItemAction::Work`, `PlaceView.works`, joined holds, thanks, Ribbons and
+      garlands, `DiedOf.kept_at_hearth`, halo interest. Joiners set no Keystone or Cornerstone and start no Work
+      (owner calls 10 and 11).
+- [ ] The S9 GPU harness tests and the full gate (S9-10c), then the merge.
 
-**Status (2026-12-03): S9-1 (the four blocks, their recipes, the Lighthouse's definition and stage Plans, and the
-joined refusals) is BUILT on branch `tier3-s9`, protocol 111. S9-2 onward are not built.**
+**Status (2026-12-06): S9-1 to S9-9 are BUILT on branch `tier3-s9`, protocol 111, field 69; the docs and public
+copy are written (S9-10b). Left: the S9-10 carry-in (10a), the GPU tests and the full gate (10c), then the merge.
+What is built, in short: Spec W §8. (Was, 2026-12-03: S9-1 built, S9-2 onward not.)**
 
 **As built (S9-1).** Blocks 389 `WORK_STONE` (registry `genesis:cornerstone`, shown as the **Cornerstone**: "Foundation
 Stone" was already the Construction Anchor's name and `/give foundation_stone`), 390 `WORK_KEYSTONE` (the Keystone),
@@ -3658,9 +3664,13 @@ refusal is broad by design.
 - [ ] The crafted arch and the one-working-arch-per-world rule (B28); this part needs S10 and S11 only, not S9,
       so two friends can join worlds before any Great Work exists.
 - [ ] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
+      S12b reads the gift with `works::raise::live_gift(world, place, 2) -> Option<u8>` (built in S9-7: the size code, lesser or full, while
+      the stone stands and the Place is that incarnation and alive).
 - [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
 - [ ] The host-with-guests refusal, the home line file and the way home (B §5.3).
-- [ ] Blocks 392 and 393, `World.gates` (field 70), destination picked from the host's contacts, per-viewer naming.
+- [x] Blocks 386 and 387, `World.gates` (field 68), destination picked from the host's contacts, per-viewer naming
+      (S12a as built; corrected 2026-12-06 from the planned "Blocks 392 and 393, field 70": 389 to 392 and field 69
+      are S9's).
 - [ ] `arriving_from` in the offer, `NoLine` in the answer, the join field; arrival seating in a cart.
 - [ ] Client `Transit`: background preparation on the run-up, per-viewer lamp, `begin_transit`, the failure path
       back to the lobby with a return button.
