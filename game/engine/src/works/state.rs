@@ -586,6 +586,16 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !w.socket_seats.is_empty() && super::sockets::in_keystones(def, w).is_none() {
         return Err("a seat record outside the Keystones step");
     }
+    // S9-6 — a planted cell once, in a column of the Work's garden ring; a grown column once, by its ring index.
+    let mut planted_seen = std::collections::BTreeSet::new();
+    if !w.planted.iter().all(|(c, _)| super::garden::ring_index(def, w.stone, c.0, c.2).is_some() && planted_seen.insert(*c)) {
+        return Err("a planting twice or outside the garden ring");
+    }
+    let ring = super::garden::ring_len(def);
+    let mut grown_seen = std::collections::BTreeSet::new();
+    if !w.grown.iter().all(|g| usize::from(g.0) < ring && grown_seen.insert(g.0)) {
+        return Err("a grown column twice or outside the garden ring");
+    }
     let mut laid_cells = std::collections::BTreeSet::new();
     if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {
         return Err("a laid cell counted twice");

@@ -270,9 +270,6 @@ pub fn reindex(world: &mut World, old: GardenIndex) {
 
 /// A restore: every entry of every Work in its Grown step is unverified (its blocks were not watched while saved).
 pub fn invalidate_all(world: &mut World) {
-    // RED stub (S9-6): the rule is not built yet.
-    return;
-
     let entries: Vec<(WorkRef, u16)> = world
         .works
         .iter()
@@ -314,9 +311,6 @@ pub fn chunk_changed(world: &mut World, cx: i32, cz: i32) {
 /// is `cell` is dropped, and a planted entry at `cell` is dropped unless `now` is a later stage of the same crop.
 /// Two lookups; an empty index asks nothing.
 pub fn cell_written(world: &mut World, cell: Cell, was: BlockId, now: BlockId) {
-    // RED stub (S9-6): the rule is not built yet.
-    return;
-
     let g = &world.works_cells.garden;
     if g.is_empty() {
         return;
@@ -420,9 +414,6 @@ pub fn commit_planting_local(world: &mut World, judged: &PlantJudged, cell: Cell
 /// its Grown step at or after the step began, `(cell, participant)` goes into `planted` (a refusable append; past
 /// the cap or the reserve it is not recorded, one log line). True when recorded.
 pub fn note_planted(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKey, local_seat: bool, owner: Option<&str>, tick: u64) -> bool {
-    // RED stub (S9-6): the rule is not built yet.
-    return false;
-
     if !is_planting(placed) || world.get_block(cell.0, cell.1, cell.2) != placed {
         return false;
     }
@@ -501,9 +492,6 @@ pub fn grow_crop(world: &mut World, cell: Cell, next: BlockId, tick: u64) {
 /// Record column `top` of row `at` with `kind` and `planter` (once per column; a refusable append, not recorded
 /// past the cap or the reserve). Verified at once: it was just written.
 fn record(world: &mut World, at: usize, top: Cell, kind: u8, planter: Option<WorkKey>) {
-    // RED stub (S9-6): the rule is not built yet.
-    return;
-
     let Some(w) = world.works.get(at) else { return };
     let Some(def) = super::def::work(w.id) else { return };
     let Some(i) = ring_index(def, w.stone, top.0, top.2) else { return };
@@ -541,9 +529,6 @@ fn ring_loaded(world: &World, def: &WorkDef, w: &SavedWork) -> bool {
 /// live waits at the back of the queue), then complete each Work in its Grown step with no unverified entry, its ring
 /// loaded, and at least `kinds` kinds over at least `cells` columns.
 pub fn beat(world: &mut World, tick: u64) {
-    // RED stub (S9-6): the rule is not built yet.
-    return;
-
     world.works_cells.garden.last_checks = 0;
     if world.works_cells.garden.is_empty() {
         return;
@@ -633,9 +618,6 @@ pub fn complete(world: &mut World, at: usize, tick: u64) {
 /// no crop is dropped (a cell not resident is no evidence), and every counted column is marked unverified (after
 /// the reindex, [`invalidate_all`]).
 pub fn reconcile(world: &mut World) {
-    // RED stub (S9-6): the rule is not built yet.
-    return;
-
     let mut gone: Vec<(usize, Cell)> = Vec::new();
     for at in 0..world.works.len() {
         let Some(w) = world.works.get(at) else { continue };
