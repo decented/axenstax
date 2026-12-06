@@ -86,7 +86,7 @@ pub enum StoneOutcome {
 pub fn step_words(step: &StepDef) -> String {
     match step {
         StepDef::Build => "build it".to_string(),
-        StepDef::Keystones { count, .. } => format!("set {count} Keystones, each by someone different"),
+        StepDef::Keystones { count, .. } => format!("set {count} Keystones"),
         StepDef::Grown { .. } => "grow a living garden round it".to_string(),
         StepDef::Raise { hands } => format!("raise it together, {hands} hands on the lamp"),
     }

@@ -640,3 +640,8 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   edit that places one is refused (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative
   palette, pick-block, Plan capture or stamp, or `/we` copy). Until S9-9 a joined seat's Use on a Foundation Stone,
   a Work Plaque or a Ribbon shows "Great Works are raised on the host's own screen for now."
+- **Two accepted `--no-lend` gaps (S9-5 recheck, carried as limits of the bridge).** A `/we` replacement Keystone
+  written over a Set socket of a carried (sleeping) Work keeps the old setter: the awake restore finds a Keystone in
+  the cell and has no way to tell it is another. And a day mark the place takes while Works sleep is judged at the
+  next awake works beat by the place's Life then, not at the mark (a quiet mark can give a hand). Both go with the
+  bridge.

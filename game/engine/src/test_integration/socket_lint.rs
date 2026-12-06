@@ -33,7 +33,14 @@ const MOVERS: &[(&str, &str)] = &[
     ("piston.rs", "retract"),
     ("plan.rs", "tick_build_reporting"),
     ("plan.rs", "complete_build"),
-    ("falling_blocks.rs", "can_fall_into"),
+    ("falling_blocks.rs", "can_fall"),
+];
+
+/// Movers whose guard must name a particular cell (S9-5 carry-in): (file, function, the call it must make). A falling
+/// block asks for its source cell as well as its landing, so a fall never empties a guarded socket.
+const MOVER_CALLS: &[(&str, &str, &str)] = &[
+    ("falling_blocks.rs", "can_fall", "socket_refuses(world, (x, y, z))"),
+    ("falling_blocks.rs", "can_fall", "socket_refuses(world, (x, y - 1, z))"),
 ];
 
 /// The files whose block writers the lint reads.
@@ -191,6 +198,12 @@ fn lint_sources(files: &[(String, String)], writers: &[(&str, &str, &str)]) -> V
                 }
             }
         }
+        // 3b. the movers that must name a particular cell.
+        for (file, func, call) in MOVER_CALLS {
+            if file == rel && !fns_naming(&code, call).iter().any(|g| g == func) {
+                problems.push(format!("{rel}: the mover `{func}` no longer asks works::sockets::{call}"));
+            }
+        }
         // 4. the other writers.
         if MOVER_FILES.contains(&rel.as_str()) {
             for i in 0..code.len() {
@@ -285,11 +298,16 @@ fn the_socket_lint_fails_each_dodge_and_passes_the_tree() {
     // 3. A mover that stops asking.
     for (rel, from) in [
         ("piston.rs", "if lands.into_iter().any(|to| crate::works::sockets::socket_refuses(world, to)) {"),
-        ("falling_blocks.rs", "if crate::works::sockets::socket_refuses(world, (x, y, z)) {"),
+        ("falling_blocks.rs", "if crate::works::sockets::socket_refuses(world, (x, y, z)) || crate::works::sockets::socket_refuses(world, (x, y - 1, z)) {"),
         ("plan.rs", "if crate::works::sockets::socket_refuses(world, (wx, wy, wz)) {"),
     ] {
         let p = with(rel, &|t| t.replace(from, "if false {"));
         assert!(p.iter().any(|m| m.contains("no longer asks")), "{rel}: {p:?}");
+    }
+    // 3b. A fall that stops asking for its source, or for its landing.
+    for half in ["crate::works::sockets::socket_refuses(world, (x, y, z)) || ", " || crate::works::sockets::socket_refuses(world, (x, y - 1, z))"] {
+        let p = with("falling_blocks.rs", &|t| t.replace(half, ""));
+        assert!(p.iter().any(|m| m.contains("no longer asks works::sockets::socket_refuses(world")), "{half}: {p:?}");
     }
     // 4. A new writer in a mover file, and a stale entry.
     let p = extra("piston.rs", "    world.set_block(1, 2, 3, block::STONE);");

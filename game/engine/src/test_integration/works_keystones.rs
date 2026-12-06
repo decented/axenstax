@@ -1025,3 +1025,91 @@ fn a_handover_copy_carries_no_socket_seat_and_the_receiver_refuses_one() {
     let tampered = crate::works::save::encode(&saved);
     assert_eq!(crate::works::save::check_neutral(&tampered), Err("a Work carries a working figure"), "a seat is refused");
 }
+
+// ── S9-5 carry-in (reviews/s9-5-fix-recheck-codex.md) ─────────────────────────────────────────
+
+/// `row` refused by the decode, by the awake restore (the field starts empty) and by a table write to `w`'s row.
+fn refused_everywhere(w: &mut World, bad: &crate::works::state::SavedWork, why: &str) {
+    assert_eq!(crate::works::state::check_row(bad), Err(why));
+    let blob = crate::works::state::SavedWorksBlob { rows: bincode::serialize(&crate::works::testing::field(vec![bad.clone()])).unwrap() };
+    assert!(crate::works::save::decode(&blob).is_err(), "the decode refuses it");
+    let mut s = save::minimal_world_save_for_tests(1);
+    s.works = Some(blob);
+    let mut back = World::new();
+    crate::works::save::restore_rows(&mut back, &s);
+    assert!(back.works.is_empty(), "the restore starts the field empty");
+    let (seats, sockets_now, stage, step) = (bad.socket_seats.clone(), bad.sockets.clone(), bad.stage, bad.step);
+    let before = row(w);
+    assert!(
+        !w.works.grow(at(w), |r| {
+            r.sockets = sockets_now;
+            r.socket_seats = seats;
+            r.stage = stage;
+            r.step = step;
+        }),
+        "the table holds every write to the row check"
+    );
+    assert_eq!(row(w), before, "the row is as it was");
+}
+
+/// Carry-in 1 — a seat record names a seat once (one Person setter per seat per step), and lives only while the
+/// Keystones step is under way. An empty record beside Person setters (a handover's carried setters) stays legal.
+#[test]
+fn a_seat_record_twice_or_outside_the_keystones_step_is_refused_at_decode_restore_and_write() {
+    let _g = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let mut r = row(&w);
+    r.sockets = vec![(0, Setter::Person(WorkKey::Home)), (1, Setter::Person(person([7; 32])))];
+    r.socket_seats = vec![(0, 0), (1, 0)];
+    refused_everywhere(&mut w, &r, "a seat record beside no person's socket");
+    r.socket_seats = vec![(0, 0), (1, 1)];
+    assert!(crate::works::state::check_row(&r).is_ok(), "two seats, two persons");
+    r.socket_seats.clear();
+    assert!(crate::works::state::check_row(&r).is_ok(), "carried setters with no seat record");
+    // Outside the step: before it (the tower's Build step) and after it (the garden).
+    for (stage, step) in [(1, 0), (2, 0)] {
+        let mut out = r.clone();
+        out.stage = stage;
+        out.step = step;
+        assert!(crate::works::state::check_row(&out).is_ok(), "({stage}, {step}): setters with no seat record");
+        out.socket_seats = vec![(0, 0)];
+        refused_everywhere(&mut w, &out, "a seat record outside the Keystones step");
+    }
+}
+
+/// Carry-in 2 — a gravity block in a socket of a Work in its Keystones step (Occupied) does not fall out of it, by the
+/// real falling-block pass; a Keystone stays; a control beside it falls.
+#[test]
+fn sand_in_a_socket_does_not_fall_out_of_it() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let registry = BlockRegistry::new();
+    let mut water = crate::water::WaterSystem::new();
+    let (s, k) = (S[1], S[2]);
+    w.set_block(s.0, s.1, s.2, block::SAND);
+    w.set_block(k.0, k.1, k.2, block::WORK_KEYSTONE);
+    w.set_block(s.0 + 2, s.1, s.2, block::SAND);
+    for c in [s, k, (s.0 + 2, s.1, s.2)] {
+        w.set_block(c.0, c.1 - 1, c.2, block::AIR);
+    }
+    assert_eq!(state(&w, 1), SocketState::Occupied);
+    let pos = [glam::Vec3::new(s.0 as f32, s.1 as f32, s.2 as f32)];
+    for _ in 0..3 {
+        crate::falling_blocks::tick_falling_blocks(&mut w, &registry, &mut water, &pos, (s.1 + 2).div_euclid(16));
+    }
+    assert_eq!(w.get_block(s.0, s.1, s.2), block::SAND, "the sand stays in its socket");
+    assert_eq!(w.get_block(s.0, s.1 - 1, s.2), block::AIR, "nothing fell below it");
+    assert_eq!(state(&w, 1), SocketState::Occupied);
+    assert_eq!(w.get_block(k.0, k.1, k.2), block::WORK_KEYSTONE, "a Keystone stays");
+    assert_eq!(w.get_block(s.0 + 2, s.1, s.2), block::AIR, "the control fell");
+}
+
+/// Carry-in 3 — the stage list makes no claim the rule does not hold: no "each by someone different" (a villager's
+/// hand sets one beside a person's), before and after the Work is picked.
+#[test]
+fn the_stage_list_does_not_claim_each_keystone_is_someone_different() {
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let lines = crate::works_ui::stage_lines(lh).join("\n");
+    assert!(lines.contains("set 4 Keystones"), "{lines}");
+    assert!(!lines.contains("someone different"), "{lines}");
+}

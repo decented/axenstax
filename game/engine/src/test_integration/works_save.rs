@@ -307,9 +307,14 @@ fn validate_refuses_a_twice_recorded_work_a_cell_outside_the_world_and_reservati
 /// The worst row's sockets cut to the Work's own (S9-5 fix round: a row holds no socket index past its Work's
 /// definition; the reservation still counts the global eight).
 fn own_sockets_only(w: &mut SavedWork) {
-    let n = crate::works::def::work(w.id).and_then(crate::works::sockets::keystones_def).map_or(0, |k| k.3.len());
+    let def = crate::works::def::work(w.id);
+    let n = def.and_then(crate::works::sockets::keystones_def).map_or(0, |k| k.3.len());
     w.sockets.truncate(n);
     w.socket_seats.truncate(n);
+    // S9-5 carry-in — a seat record lives only while the Keystones step is under way.
+    if def.and_then(|d| crate::works::sockets::in_keystones(d, w)).is_none() {
+        w.socket_seats.clear();
+    }
 }
 
 fn picked_full() -> Works {
@@ -956,6 +961,7 @@ fn a_raised_work_keeps_room_to_bind_its_home_credit() {
         w.finished_day = Some(9);
         w.size = 1;
         w.raisings = vec![(9, 1)];
+        w.socket_seats.clear();
     }));
     for i in 1..=50 {
         t.pick(testing::chosen(PlaceKey::new(i, 0), (i * 16, Y, 0))).unwrap_or_else(|_| panic!("room for Work {i}"));

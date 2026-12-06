@@ -570,12 +570,21 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !w.sockets.iter().all(|(i, _)| usize::from(*i) < sockets && socket_seen.insert(*i)) {
         return Err("a socket set twice or past the Work's sockets");
     }
-    // A seat record only beside a Person setter of the same socket, once each, naming a local seat.
+    // A seat record only beside a Person setter of the same socket, once each per socket and per seat (one Person
+    // setter per seat per step), naming a local seat; and only while the Keystones step is under way (the step's end,
+    // the wash and the handover drop every one; an empty record beside a carried Person setter stays legal).
     let mut seat_seen = std::collections::BTreeSet::<u8>::new();
+    let mut seat_used = std::collections::BTreeSet::<u8>::new();
     if !w.socket_seats.iter().all(|&(i, seat)| {
-        seat < MAX_LOCAL_SEATS && seat_seen.insert(i) && w.sockets.iter().any(|(j, s)| *j == i && matches!(s, Setter::Person(_)))
+        seat < MAX_LOCAL_SEATS
+            && seat_seen.insert(i)
+            && seat_used.insert(seat)
+            && w.sockets.iter().any(|(j, s)| *j == i && matches!(s, Setter::Person(_)))
     }) {
         return Err("a seat record beside no person's socket");
+    }
+    if !w.socket_seats.is_empty() && super::sockets::in_keystones(def, w).is_none() {
+        return Err("a seat record outside the Keystones step");
     }
     let mut laid_cells = std::collections::BTreeSet::new();
     if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {

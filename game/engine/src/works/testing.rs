@@ -54,6 +54,8 @@ pub(crate) fn raised(place: PlaceKey, stone: Cell) -> SavedWork {
     w.finished_day = Some(9);
     w.size = 1;
     w.raisings = vec![(9, 1)];
+    // A seat record lives only while the Keystones step is under way.
+    w.socket_seats.clear();
     w
 }
 
