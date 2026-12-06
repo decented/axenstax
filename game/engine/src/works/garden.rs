@@ -6,7 +6,8 @@
 //! reaching its last stage ([`grow_crop`], by the growth pass, bone meal or fertiliser, by hand, by a dispenser or
 //! by a joiner's use). Nothing else is growth: exposed grass or water, spread, a placed leaf or log, a placed ripe
 //! crop. A column is recorded once, with its first event: `(ring index, kind, top y, planter)` in
-//! `SavedWork::grown` (at most 456).
+//! `SavedWork::grown` (at most 456). Attribution is by the column that grew (S9-6 carry-in): a canopy topping a ring
+//! column counts wherever its trunk stands, and where two Works' rings overlap a column counts in each.
 //!
 //! **The planter is captured at planting.** An accepted planting of a sapling or a crop seed in a ring column of a
 //! Work in its Grown step records `(cell, participant)` in `SavedWork::planted` (at most 512, a refusable append:
@@ -22,7 +23,8 @@
 //! (felling, decay, harvest, a hand-placed block of the same kind): a replacement never inherits a count or a
 //! credit. Each entry has a runtime verified bit: a restore marks every entry unverified, and a ring chunk arriving
 //! or leaving marks that column's entries unverified. [`beat`] re-reads up to [`RECHECK_BUDGET`] unverified entries
-//! a beat, world-wide, round robin: one whose top no longer holds its kind at its y is dropped, else verified. The
+//! a beat, world-wide, round robin: one whose top no longer holds its kind in a grown form at its y is dropped (a
+//! missing section of a present chunk column reads as air), else verified. The
 //! step completes at the beat when no entry is unverified, every ring chunk column is loaded, and the set has at
 //! least `kinds` kinds over at least `cells` columns (kind counts are kept as entries come and go). "Grew the
 //! garden" (deed 3) goes to each planter with at least [`GREW_NEEDED`] columns in the set; then `grown` and
@@ -66,8 +68,11 @@ pub fn ring_len(def: &WorkDef) -> usize {
 /// The ring index of column `(x, z)` for a Work whose stone is at `stone`: rows by z, columns by x, the footprint
 /// skipped. `None` outside the ring. No allocation.
 pub fn ring_index(def: &WorkDef, stone: Cell, x: i32, z: i32) -> Option<u16> {
+    // S9-6 carry-in — widened: a saved row may name any `i32` column (field 69's row check asks here), and
+    // `i32::MIN - 0` or its `abs` must be a refusal, never an overflow.
     let (hx, hz, r) = dims(def);
-    let (dx, dz) = (x - stone.0, z - stone.2);
+    let (hx, hz, r) = (i64::from(hx), i64::from(hz), i64::from(r));
+    let (dx, dz) = (i64::from(x) - i64::from(stone.0), i64::from(z) - i64::from(stone.2));
     if dx.abs() > hx + r || dz.abs() > hz + r || (dx.abs() <= hx && dz.abs() <= hz) {
         return None;
     }
@@ -104,7 +109,7 @@ pub fn ring_column(def: &WorkDef, stone: Cell, i: u16) -> Option<(i32, i32)> {
     if row > 2 * (hz + r) {
         return None;
     }
-    Some((stone.0 + col - hx - r, stone.2 + row - hz - r))
+    Some((stone.0.checked_add(col - hx - r)?, stone.2.checked_add(row - hz - r)?))
 }
 
 /// Is `w` in its Grown step? `(kinds, cells)` when it is.
@@ -138,6 +143,12 @@ fn later_stage(was: BlockId, now: BlockId) -> bool {
 /// A ripe crop: a crop with no stage after it.
 fn is_ripe(b: BlockId) -> bool {
     crate::growth::is_crop(b) && crate::growth::next_stage(b).is_none()
+}
+
+/// A counted column's top in its grown form (S9-6 carry-in): a ripe crop, or a tree's log or leaf. The recheck asks
+/// this beside the kind, so an immature crop of the same family in a counted cell is no grown column.
+pub fn is_grown_form(b: BlockId) -> bool {
+    is_ripe(b) || crate::bloom::kinds::is_tree_part(b)
 }
 
 fn work_ref(w: &SavedWork) -> WorkRef {
@@ -189,8 +200,10 @@ impl Tally {
 #[derive(Clone, Debug, Default)]
 pub struct GardenIndex {
     works: Vec<WorkRef>,
-    tops: ahash::AHashMap<Cell, (WorkRef, u16)>,
-    planted: ahash::AHashMap<Cell, WorkRef>,
+    /// Every Work whose counted column has this top (two Works' rings may overlap: S9-6 carry-in).
+    tops: ahash::AHashMap<Cell, Vec<(WorkRef, u16)>>,
+    /// Every Work with a planted entry at this cell.
+    planted: ahash::AHashMap<Cell, Vec<WorkRef>>,
     columns: ahash::AHashMap<(i32, i32), Vec<WorkRef>>,
     tallies: ahash::AHashMap<WorkRef, Tally>,
     unverified: ahash::AHashSet<(WorkRef, u16)>,
@@ -243,14 +256,14 @@ pub fn reindex(world: &mut World, old: GardenIndex) {
         let tally = idx.tallies.entry(work).or_default();
         for g in &w.grown {
             let Some(top) = top_of(def, w.stone, g) else { continue };
-            idx.tops.insert(top, (work, g.0));
+            idx.tops.entry(top).or_default().push((work, g.0));
             tally.add(g.1);
             if !known || old.unverified.contains(&(work, g.0)) {
                 idx.unverified.insert((work, g.0));
             }
         }
         for (c, _) in &w.planted {
-            idx.planted.insert(*c, work);
+            idx.planted.entry(*c).or_default().push(work);
         }
         let (hx, hz, r) = dims(def);
         for cx in (w.stone.0 - hx - r).div_euclid(16)..=(w.stone.0 + hx + r).div_euclid(16) {
@@ -307,27 +320,37 @@ pub fn chunk_changed(world: &mut World, cx: i32, cz: i32) {
 
 // ── The funnel ───────────────────────────────────────────────────────
 
-/// `World::set_block` wrote `now` over `was` at `cell` (any write, whatever the block): a counted column whose top
-/// is `cell` is dropped, and a planted entry at `cell` is dropped unless `now` is a later stage of the same crop.
-/// Two lookups; an empty index asks nothing.
+/// `World::set_block` wrote `now` over `was` at `cell` (any write, whatever the block): every counted column whose
+/// top is `cell` is dropped (each Work's whose ring holds it), and every planted entry at `cell` is dropped unless
+/// `now` is a later stage of the same crop. Two lookups; an empty index asks nothing.
 pub fn cell_written(world: &mut World, cell: Cell, was: BlockId, now: BlockId) {
     let g = &world.works_cells.garden;
     if g.is_empty() {
         return;
     }
-    if let Some(&(work, i)) = g.tops.get(&cell) {
-        drop_grown(world, work, i);
+    if let Some(list) = g.tops.get(&cell).cloned() {
+        for (work, i) in list {
+            drop_grown(world, work, i);
+        }
     }
-    if let Some(&work) = world.works_cells.garden.planted.get(&cell)
-        && !later_stage(was, now)
+    if !later_stage(was, now)
+        && let Some(list) = world.works_cells.garden.planted.get(&cell).cloned()
     {
-        take_planted(world, work, cell);
+        for work in list {
+            take_planted(world, work, cell);
+        }
     }
 }
 
-/// Take the planted entry at `cell` out of `work`'s row (and the index): its planter, if there was one.
+/// Take `work`'s planted entry at `cell` out of its row (and the index): its planter, if there was one.
 fn take_planted(world: &mut World, work: WorkRef, cell: Cell) -> Option<WorkKey> {
-    world.works_cells.garden.planted.remove(&cell);
+    let idx = &mut world.works_cells.garden.planted;
+    if let Some(list) = idx.get_mut(&cell) {
+        list.retain(|w| *w != work);
+        if list.is_empty() {
+            idx.remove(&cell);
+        }
+    }
     let at = world.works.find(work.place, work.incarnation, work.id)?;
     let key = world.works.get(at)?.planted.iter().find(|(c, _)| *c == cell).map(|(_, k)| k.clone())?;
     world.works.grow(at, |w| w.planted.retain(|(c, _)| *c != cell));
@@ -341,8 +364,13 @@ fn drop_grown(world: &mut World, work: WorkRef, i: u16) {
     let Some(def) = super::def::work(w.id) else { return };
     let Some(g) = w.grown.iter().find(|g| g.0 == i).cloned() else { return };
     let idx = &mut world.works_cells.garden;
-    if let Some(top) = top_of(def, w.stone, &g) {
-        idx.tops.remove(&top);
+    if let Some(top) = top_of(def, w.stone, &g)
+        && let Some(list) = idx.tops.get_mut(&top)
+    {
+        list.retain(|e| *e != (work, i));
+        if list.is_empty() {
+            idx.tops.remove(&top);
+        }
     }
     if let Some(t) = idx.tallies.get_mut(&work) {
         t.sub(g.1);
@@ -353,14 +381,16 @@ fn drop_grown(world: &mut World, work: WorkRef, i: u16) {
 
 // ── Plantings ────────────────────────────────────────────────────────
 
-/// The Work in its Grown step whose ring holds column `(x, z)`, as of `tick`: its row and ring index.
-fn growing_at(world: &World, x: i32, z: i32, tick: Option<u64>) -> Option<(usize, u16)> {
+/// Every Work in its Grown step whose ring holds column `(x, z)`, as of `tick`: its row and ring index (S9-6
+/// carry-in: two Works' rings may overlap, and a column that grew counts for each). Empty when none; no allocation
+/// then.
+fn growing_at(world: &World, x: i32, z: i32, tick: Option<u64>) -> Vec<(usize, u16)> {
     if world.works_cells.garden.is_empty() {
-        return None;
+        return Vec::new();
     }
     let col = (x.div_euclid(16), z.div_euclid(16));
-    let list = world.works_cells.garden.columns.get(&col)?;
-    list.iter().find_map(|work| {
+    let Some(list) = world.works_cells.garden.columns.get(&col) else { return Vec::new() };
+    list.iter().filter_map(|work| {
         let at = world.works.find(work.place, work.incarnation, work.id)?;
         let w = world.works.get(at)?;
         let def = super::def::work(w.id)?;
@@ -370,6 +400,7 @@ fn growing_at(world: &World, x: i32, z: i32, tick: Option<u64>) -> Option<(usize
         }
         ring_index(def, w.stone, x, z).map(|i| (at, i))
     })
+    .collect()
 }
 
 /// A local planting's stamp, taken before the item is taken: the seat and its sign-in (one read).
@@ -383,10 +414,9 @@ pub struct PlantJudged {
 /// ring of a Work in its Grown step (nothing to record); else the seat's stamp (`Stamp::at`, one read), which
 /// [`commit_planting_local`] records under.
 pub fn judge_planting(world: &World, seat: usize, cell: Cell, placed: BlockId) -> Option<PlantJudged> {
-    if !is_planting(placed) {
+    if !is_planting(placed) || growing_at(world, cell.0, cell.2, None).is_empty() {
         return None;
     }
-    growing_at(world, cell.0, cell.2, None)?;
     Some(PlantJudged { seat, stamp: Stamp::at(seat).0 })
 }
 
@@ -411,13 +441,21 @@ pub fn commit_planting_local(world: &mut World, judged: &PlantJudged, cell: Cell
 
 /// An accepted planting of `placed` at `cell` by the raw key `raw` (a local seat's from [`commit_planting_local`],
 /// or a joiner's verified persona, `keys::joiner`), made after the block is written: in a ring column of a Work in
-/// its Grown step at or after the step began, `(cell, participant)` goes into `planted` (a refusable append; past
-/// the cap or the reserve it is not recorded, one log line). True when recorded.
+/// its Grown step at or after the step began, `(cell, participant)` goes into that Work's `planted` (each such Work's,
+/// where rings overlap; a refusable append; past the cap or the reserve it is not recorded, one log line). True when
+/// recorded in at least one.
 pub fn note_planted(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKey, local_seat: bool, owner: Option<&str>, tick: u64) -> bool {
     if !is_planting(placed) || world.get_block(cell.0, cell.1, cell.2) != placed {
         return false;
     }
-    let Some((at, _)) = growing_at(world, cell.0, cell.2, Some(tick)) else { return false };
+    let mut any = false;
+    for (at, _) in growing_at(world, cell.0, cell.2, Some(tick)) {
+        any |= note_planted_in(world, at, cell, raw, local_seat, owner);
+    }
+    any
+}
+
+fn note_planted_in(world: &mut World, at: usize, cell: Cell, raw: &WorkKey, local_seat: bool, owner: Option<&str>) -> bool {
     let Some(who) = keys::acting(&mut world.works, at, raw, local_seat, owner) else { return false };
     let Some(w) = world.works.get(at) else { return false };
     let work = work_ref(w);
@@ -428,28 +466,47 @@ pub fn note_planted(world: &mut World, cell: Cell, placed: BlockId, raw: &WorkKe
         log::info!("works: a planting at {cell:?} was not recorded (the garden's record is full)");
         return false;
     }
-    world.works_cells.garden.planted.insert(cell, work);
+    world.works_cells.garden.planted.entry(cell).or_default().push(work);
     true
 }
 
 // ── Growth ───────────────────────────────────────────────────────────
 
-/// A sapling at `cell` is about to grow (growth.rs, BEFORE the AIR write over it): take its planted entry. `Some`
-/// with the planter (or `None` for no planter) when the cell is in the ring of a Work in its Grown step at `tick`;
-/// `None` when no Work is growing there. Pass the answer to [`tree_grew`].
-pub fn sapling_grows(world: &mut World, cell: Cell, tick: u64) -> Option<Option<WorkKey>> {
-    let (at, _) = growing_at(world, cell.0, cell.2, Some(tick))?;
-    let work = work_ref(world.works.get(at)?);
-    let planter = world.works_cells.garden.planted.get(&cell).copied().filter(|w| *w == work).and_then(|_| take_planted(world, work, cell));
-    Some(planter)
+/// The planters a growing sapling leaves: each Work (growing at the sapling's column) that recorded its planting, with
+/// its planter. Empty, and no allocation, when there is none.
+pub type SaplingPlanters = Vec<(WorkRef, WorkKey)>;
+
+/// Take the planted entry of each Work at `cell`, the planter in one Work's row and the index.
+fn take_planters_at(world: &mut World, growing: &[(usize, u16)], cell: Cell) -> SaplingPlanters {
+    let mut out = Vec::new();
+    for &(at, _) in growing {
+        let Some(w) = world.works.get(at) else { continue };
+        let work = work_ref(w);
+        if world.works_cells.garden.planted.get(&cell).is_some_and(|l| l.contains(&work))
+            && let Some(key) = take_planted(world, work, cell)
+        {
+            out.push((work, key));
+        }
+    }
+    out
 }
 
-/// A tree grew (growth.rs, after its loop): `written` is every cell it wrote, the sapling's included. Each ring column
-/// (of the Work [`sapling_grows`] found) whose top cell is now one of this growth's log or leaf cells is recorded,
-/// once, with the kind of that top and `planter`.
-pub fn tree_grew(world: &mut World, sapling: Cell, written: &[Cell], planter: Option<Option<WorkKey>>, tick: u64) {
-    let Some(planter) = planter else { return };
-    let Some((at, _)) = growing_at(world, sapling.0, sapling.2, Some(tick)) else { return };
+/// A sapling at `cell` is about to grow (growth.rs, BEFORE the AIR write over it): take its planted entries, one per
+/// Work in its Grown step at `tick` whose ring holds the cell. Pass the answer to [`tree_grew`].
+pub fn sapling_grows(world: &mut World, cell: Cell, tick: u64) -> SaplingPlanters {
+    let growing = growing_at(world, cell.0, cell.2, Some(tick));
+    take_planters_at(world, &growing, cell)
+}
+
+/// A tree grew (growth.rs, after its loop): `written` is every cell it wrote, the sapling's included. Attribution is
+/// by the column that grew (S9-6 carry-in): each column whose top cell is now one of this growth's log or leaf cells is
+/// recorded, once, in every Work in its Grown step at `tick` whose ring holds it, wherever the trunk stands, with the
+/// kind of that top and the planter that Work recorded for the sapling (`planters`, from [`sapling_grows`]; none when
+/// it recorded none).
+pub fn tree_grew(world: &mut World, written: &[Cell], planters: SaplingPlanters, tick: u64) {
+    if world.works_cells.garden.is_empty() {
+        return;
+    }
     // The highest written cell of each column.
     let mut tops: Vec<Cell> = Vec::new();
     for &c in written {
@@ -463,28 +520,34 @@ pub fn tree_grew(world: &mut World, sapling: Cell, written: &[Cell], planter: Op
     for top in tops {
         let b = world.get_block(top.0, top.1, top.2);
         let Some(kind) = crate::bloom::kinds::living_kind(b) else { continue };
+        let growing = growing_at(world, top.0, top.2, Some(tick));
+        if growing.is_empty() {
+            continue;
+        }
         let ceiling = world.column_top_y(top.0, top.2);
         if (top.1 + 1..=ceiling).any(|y| world.get_block(top.0, y, top.2) != block::AIR) {
             continue;
         }
-        record(world, at, top, kind, planter.clone());
+        for (at, _) in growing {
+            let Some(work) = world.works.get(at).map(work_ref) else { continue };
+            let planter = planters.iter().find(|(w, _)| *w == work).map(|(_, k)| k.clone());
+            record(world, at, top, kind, planter);
+        }
     }
 }
 
 /// Write crop stage `next` at `cell` (every crop-growth writer's one call: the growth pass, bone meal and fertiliser
-/// by hand, a dispenser, a joiner's use). When `next` is ripe and `cell` is in the ring of a Work in its Grown step
-/// at `tick`, the planted entry is taken before the write and, after it, the column is recorded with the crop's kind,
-/// the crop cell as its top and that planter.
+/// by hand, a dispenser, a joiner's use). When `next` is ripe, for each Work in its Grown step at `tick` whose ring
+/// holds `cell` (each, where rings overlap), that Work's planted entry is taken before the write and, after it, the
+/// column is recorded with the crop's kind, the crop cell as its top and that planter.
 pub fn grow_crop(world: &mut World, cell: Cell, next: BlockId, tick: u64) {
-    let growing = if is_ripe(next) { growing_at(world, cell.0, cell.2, Some(tick)) } else { None };
-    let planter = growing.and_then(|(at, _)| {
-        let work = work_ref(world.works.get(at)?);
-        world.works_cells.garden.planted.get(&cell).copied().filter(|w| *w == work).and_then(|_| take_planted(world, work, cell))
-    });
+    let growing = if is_ripe(next) { growing_at(world, cell.0, cell.2, Some(tick)) } else { Vec::new() };
+    let planters = take_planters_at(world, &growing, cell);
     world.set_block(cell.0, cell.1, cell.2, next);
-    if let Some((at, _)) = growing
-        && let Some(kind) = crate::bloom::kinds::living_kind(next)
-    {
+    let Some(kind) = crate::bloom::kinds::living_kind(next) else { return };
+    for (at, _) in growing {
+        let Some(work) = world.works.get(at).map(work_ref) else { continue };
+        let planter = planters.iter().find(|(w, _)| *w == work).map(|(_, k)| k.clone());
         record(world, at, cell, kind, planter);
     }
 }
@@ -505,13 +568,14 @@ fn record(world: &mut World, at: usize, top: Cell, kind: u8, planter: Option<Wor
         return;
     }
     let idx = &mut world.works_cells.garden;
-    idx.tops.insert(top, (work, i));
+    idx.tops.entry(top).or_default().push((work, i));
     idx.tallies.entry(work).or_default().add(kind);
 }
 
 // ── The beat and the step's end ──────────────────────────────────────
 
-/// Is every chunk column of `w`'s ring present, and each counted top's section live?
+/// Is every chunk column of `w`'s ring present? (A counted top's section need not be live: a save omits an empty
+/// section, and the recheck reads a missing section of a present column as air. S9-6 carry-in.)
 fn ring_loaded(world: &World, def: &WorkDef, w: &SavedWork) -> bool {
     let (hx, hz, r) = dims(def);
     for cx in (w.stone.0 - hx - r).div_euclid(16)..=(w.stone.0 + hx + r).div_euclid(16) {
@@ -521,12 +585,13 @@ fn ring_loaded(world: &World, def: &WorkDef, w: &SavedWork) -> bool {
             }
         }
     }
-    w.grown.iter().all(|g| top_of(def, w.stone, g).is_some_and(|c| world.get_chunk(c.0.div_euclid(16), c.1.div_euclid(16), c.2.div_euclid(16)).is_some()))
+    true
 }
 
 /// One works beat for the garden (from the works phase): re-read up to [`RECHECK_BUDGET`] unverified entries
-/// world-wide, round robin (an entry whose top does not hold its kind at its y is dropped; one whose section is not
-/// live waits at the back of the queue), then complete each Work in its Grown step with no unverified entry, its ring
+/// world-wide, round robin (an entry whose top does not hold its kind, in a grown form ([`is_grown_form`]), at its y
+/// is dropped; one whose chunk column is not present waits at the back of the queue; a missing section of a present
+/// column is air, so its entry is dropped: S9-6 carry-in, a save omits an empty section), then complete each Work in its Grown step with no unverified entry, its ring
 /// loaded, and at least `kinds` kinds over at least `cells` columns.
 pub fn beat(world: &mut World, tick: u64) {
     world.works_cells.garden.last_checks = 0;
@@ -551,11 +616,12 @@ pub fn beat(world: &mut World, tick: u64) {
             world.works_cells.garden.unverified.remove(&(work, i));
             continue;
         };
-        if world.get_chunk(top.0.div_euclid(16), top.1.div_euclid(16), top.2.div_euclid(16)).is_none() {
+        if world.get_chunk(top.0.div_euclid(16), top.1.div_euclid(16), top.2.div_euclid(16)).is_none() && !world.is_column_present_at(top.0, top.2) {
             waiting.push((work, i));
             continue;
         }
-        if crate::bloom::kinds::living_kind(world.get_block(top.0, top.1, top.2)) == Some(kind) {
+        let b = world.get_block(top.0, top.1, top.2);
+        if crate::bloom::kinds::living_kind(b) == Some(kind) && is_grown_form(b) {
             world.works_cells.garden.unverified.remove(&(work, i));
         } else {
             drop_grown(world, work, i);
@@ -651,9 +717,4 @@ pub fn view(world: &World, at: usize) -> Option<GardenView> {
     let (kinds, cells) = in_grown(def, w)?;
     let t = world.works_cells.garden.tallies.get(&work_ref(w));
     Some(GardenView { columns: t.map_or(0, |t| t.columns), cells, kinds_now: t.map_or(0, |t| t.distinct), kinds })
-}
-
-/// RED stub (S9-6 carry-in): the grown-form rule is not written yet.
-pub fn is_grown_form(_b: BlockId) -> bool {
-    false
 }

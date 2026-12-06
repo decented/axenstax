@@ -505,8 +505,9 @@ pub fn advance_saplings(
                 dirty.push((bx, by, bz));
             }
         }
-        // Tier 3 S9-6 — each ring column this tree tops is grown, with that planter.
-        crate::works::garden::tree_grew(world, (x, y, z), &dirty[from..], planter, tick);
+        // Tier 3 S9-6 — each ring column this tree tops is grown (by the column, wherever the trunk stands), with the
+        // planter each Work recorded for the sapling.
+        crate::works::garden::tree_grew(world, &dirty[from..], planter, tick);
     }
     dirty
 }

@@ -118,7 +118,7 @@ fn the_garden_lint_fails_each_dodge_and_passes_the_tree() {
     for (rel, from) in [
         ("growth.rs", "crate::works::garden::grow_crop(world, (x, y, z), next, tick);"),
         ("growth.rs", "let planter = crate::works::garden::sapling_grows(world, (x, y, z), tick);"),
-        ("growth.rs", "crate::works::garden::tree_grew(world, (x, y, z), &dirty[from..], planter, tick);"),
+        ("growth.rs", "crate::works::garden::tree_grew(world, &dirty[from..], planter, tick);"),
         ("dispenser.rs", "crate::works::garden::grow_crop(ctx.world, (tx, ty, tz), next, ctx.tick);"),
         ("game_loop.rs", "crate::works::garden::grow_crop(&mut self.world, (pos[0], pos[1], pos[2]), next, self.tick_counter);"),
         ("hosted_server.rs", "crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);"),
