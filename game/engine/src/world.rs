@@ -833,6 +833,9 @@ pub struct World {
     pub works_cells: crate::works::build::CellIndex,
     /// Tier 3 S9-7 — the Raise's holds and the last wait each raising met (`works::raise::Holds`). Runtime only.
     pub works_holds: crate::works::raise::Holds,
+    /// Tier 3 S9-8 — the garlands given this session (`works::plaque::Garlands`, owner call 3). Runtime only: never
+    /// saved, checkpointed, sent or digested; emptied at world close.
+    pub works_garlands: crate::works::plaque::Garlands,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1110,6 +1113,7 @@ impl World {
             defer_works_reconcile: false,
             works_cells: crate::works::build::CellIndex::default(),
             works_holds: crate::works::raise::Holds::default(),
+            works_garlands: crate::works::plaque::Garlands::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -2441,6 +2445,7 @@ impl World {
         self.works.clear();
         self.works_cells.clear();
         self.works_holds.clear();
+        self.works_garlands.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;
