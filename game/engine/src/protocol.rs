@@ -2510,7 +2510,13 @@ pub enum PlayerEventType {
     /// lava, a fall …) for the death screen and the client's own records.
     /// The server sends this instead of `Died`. Since v86 every death,
     /// including a client report, is announced once by the inventory hook.
-    DiedOf { cause: WireDamageCause },
+    DiedOf {
+        cause: WireDamageCause,
+        /// Tier 3 S9-9 (v111) — the authority's word on this death: kept at a Hearth (the bag and the off-hand stay,
+        /// no grave), by the footprint of a safe Place or the halo of a raised Great Work. The joined death screen
+        /// reads it rather than its own view of the Places.
+        kept_at_hearth: bool,
+    },
     /// MP-D2b (v70) — `hits` hits the server landed on this player's body
     /// since the last report wear its armour, one durability per worn piece
     /// per hit (`PlayerSlot::wear_armour`, the single-player rule). Sent to
@@ -5537,7 +5543,7 @@ mod tests {
         for event in [
             PlayerEventType::Died,
             PlayerEventType::Respawned { x: 1.5, y: 70.0, z: -3.5, respawns: 1 },
-            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark) },
+            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark), kept_at_hearth: true },
             PlayerEventType::ArmourWorn { hits: 3 },
             PlayerEventType::Bred { offspring: EntityKind::Mule },
             PlayerEventType::ShieldWorn { slot: 3, hand: crate::hands::Hand::Off, durability: 300, amount: 11 },

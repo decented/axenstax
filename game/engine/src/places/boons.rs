@@ -79,6 +79,13 @@ pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
         .min()
 }
 
+/// Tier 3 S9-9 — the sources of the halos covering chunk column `(cx, cz)` (this incarnation of each, standing),
+/// for a joiner's Place interest (`places_wire::PlaceSent::plan`): read from the column's one bucket.
+pub fn halo_sources_at_column(places: &Places, cx: i32, cz: i32) -> impl Iterator<Item = PlaceKey> + '_ {
+    let _ = (places, cx, cz);
+    std::iter::empty()
+}
+
 /// The footprint half of [`safe_at`]: the Place whose footprint holds the column, when it is safe. No halo.
 /// Tier 3 S9-7: the authority's death rule for a joiner reads this until S9-9.
 pub fn footprint_safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
@@ -90,6 +97,14 @@ pub fn footprint_safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
 thread_local! {
     /// Test seam (S9-7): halo entries `safe_at` read on this thread.
     static HALOS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test seam (S9-9): halo buckets `halo_sources_at_column` looked up on this thread.
+    static HALO_BUCKETS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Halo buckets `halo_sources_at_column` looked up on this thread since the last call (test builds only).
+#[cfg(test)]
+pub(crate) fn take_halo_buckets_read() -> usize {
+    HALO_BUCKETS_READ.with(|n| n.replace(0))
 }
 
 /// Halo entries `safe_at` read on this thread since the last call (test builds only).

@@ -370,4 +370,56 @@ mod tests {
         let v = sent.plan(60, &t, held, None, |_| NONE);
         assert_eq!((v[0].places[0].incarnation, v[0].gone.len()), (9, 0));
     }
+
+    /// A safe Place (Hamlet or above, alive) at `(cx, cz)` whose halo runs over columns `min..=max`.
+    fn haloed(t: &mut Places, cx: i32, cz: i32, min: (i32, i32), max: (i32, i32)) {
+        let mut p = place(cx, cz, 4);
+        p.life = 800;
+        p.life_known = true;
+        p.rungs = [RungState { progress: FULL, plentiful: true }; 5];
+        t.places.insert(p.key, p);
+        let mut halos = t.halos.clone();
+        halos.push(crate::places::state::Halo { source: PlaceKey::new(cx, cz), incarnation: 4, min, max });
+        t.set_halos(halos);
+    }
+
+    /// Tier 3 S9-9 — a joiner holding only columns outside every footprint, inside a Great Work's halo, is told of the
+    /// halo's source (so its client can say what covers it); a halo of another incarnation, or one that does not
+    /// cover a held column, adds nothing.
+    #[test]
+    fn a_joiner_outside_every_footprint_but_inside_a_halo_has_the_source_in_interest() {
+        let mut t = Places::default();
+        haloed(&mut t, 20, 0, (5, -5), (35, 5));
+        haloed(&mut t, 60, 0, (50, -5), (70, 5));
+        let mut stale = place(-30, 0, 2);
+        stale.life = 800;
+        t.places.insert(stale.key, stale);
+        let mut halos = t.halos.clone();
+        halos.push(crate::places::state::Halo { source: PlaceKey::new(-30, 0), incarnation: 1, min: (-40, -5), max: (12, 5) });
+        t.set_halos(halos);
+        assert!(t.place_at_column(10, 0).is_none(), "column 10 is in no footprint");
+        let mut sent = PlaceSent::default();
+        let out = sent.plan(0, &t, [(10, 0)], None, |_| NONE);
+        let keys: Vec<PlaceKey> = out.iter().flat_map(|p| p.places.iter().map(|v| v.key())).collect();
+        assert_eq!(keys, vec![PlaceKey::new(20, 0)], "the halo's source alone");
+        // Leaving the halo is interest loss: the source gets its `gone` on the beat.
+        let out = sent.plan(BEAT_TICKS, &t, [(40, 0)], None, |_| NONE);
+        assert_eq!(out[0].gone.len(), 1, "told gone");
+    }
+
+    /// Tier 3 S9-9 — the halo half of interest reads one bucket per held column, never the whole halo list.
+    #[test]
+    fn interest_halo_lookups_are_one_bucket_per_held_column() {
+        let mut t = Places::default();
+        for i in 0..6 {
+            haloed(&mut t, 100 * i, 0, (100 * i - 10, -10), (100 * i + 10, 10));
+        }
+        let held: Vec<(i32, i32)> = (0..7).map(|k| (205 + k, 0)).collect();
+        let _ = crate::places::boons::take_halo_buckets_read();
+        let mut sent = PlaceSent::default();
+        let out = sent.plan(0, &t, held.iter().copied(), None, |_| NONE);
+        assert_eq!(crate::places::boons::take_halo_buckets_read(), held.len(), "one bucket per held column");
+        let keys: Vec<PlaceKey> = out.iter().flat_map(|p| p.places.iter().map(|v| v.key())).collect();
+        assert_eq!(keys, vec![PlaceKey::new(200, 0)]);
+    }
 }

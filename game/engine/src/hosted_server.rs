@@ -5945,7 +5945,8 @@ impl HostedServer {
                         if self.server.players[i].combat.dead {
                             self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent,
                                 &protocol::PlayerEventPacket { player_index: i as u32,
-                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic }, window_event: 0 }));
+                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic,
+                                        kept_at_hearth: false }, window_event: 0 }));
                         }
                         // OC — the join's replacement carries the restored
                         // record's correction debt (a fresh joiner's own
@@ -11583,7 +11584,7 @@ pub(crate) mod tests {
                 _ => {}
             }
         }
-        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
+        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic, .. })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
         for _ in 0..crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN { hs.tick(); }
         assert_eq!(hs.server.world.iter_graves().count(),1);
         assert_eq!(hs.server.world.grave_at(cell).unwrap().slots[0].as_ref().unwrap().count,3);

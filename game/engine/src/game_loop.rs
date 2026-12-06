@@ -24909,7 +24909,7 @@ impl super::GameState {
                         self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
-                    crate::remote_client::OwnLifeEvent::Died(cause) => {
+                    crate::remote_client::OwnLifeEvent::Died(cause, _kept) => {
                         self.players[0].last_grave = None;
                         if !self.is_creative {
                             // Review D2b LOW-7 — names the cause even when our

@@ -347,7 +347,9 @@ pub enum OwnLifeEvent {
     GraveAt([i32; 3]),
     /// The server holds us dead: enter the death screen if not already on it.
     /// MP-D2b — with the cause the server recorded (the death-screen line).
-    Died(crate::survival::DamageCause),
+    /// Tier 3 S9-9 — and the authority's word on whether the death was kept at a Hearth (`DiedOf.kept_at_hearth`;
+    /// `None` for a bare `Died`, which names nothing).
+    Died(crate::survival::DamageCause, Option<bool>),
     /// The server respawned us here (after our `Respawn` request).
     Respawned { at: glam::Vec3, respawns: u32 },
     /// MP-D2b — this many hits the server landed on our body wear our armour
@@ -1468,12 +1470,12 @@ impl RemoteClient {
                                         && self.pending_life_events.len() < MAX_LIFE_EVENTS_PER_POLL
                                     {
                                         let cause = match event.event {
-                                            protocol::PlayerEventType::DiedOf { cause } => {
+                                            protocol::PlayerEventType::DiedOf { cause, .. } => {
                                                 damage_cause_from_wire(cause)
                                             }
                                             _ => crate::survival::DamageCause::Generic,
                                         };
-                                        self.pending_life_events.push(OwnLifeEvent::Died(cause));
+                                        self.pending_life_events.push(OwnLifeEvent::Died(cause, None));
                                         changed = true;
                                     }
                                 }
@@ -4816,7 +4818,7 @@ mod tests {
         assert_eq!(
             std::mem::take(&mut rc.pending_life_events),
             vec![
-                OwnLifeEvent::Died(crate::survival::DamageCause::Generic),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Generic, None),
                 OwnLifeEvent::Respawned { at: glam::Vec3::new(1.5, 70.0, -2.5), respawns: 1 },
             ]
         );
@@ -4834,6 +4836,7 @@ mod tests {
             3,
             protocol::PlayerEventType::DiedOf {
                 cause: protocol::WireDamageCause::Mob(protocol::EntityKind::Brigand),
+                kept_at_hearth: false,
             },
         );
         rc.poll();
@@ -4841,7 +4844,7 @@ mod tests {
             std::mem::take(&mut rc.pending_life_events),
             vec![
                 OwnLifeEvent::ArmourWorn(2, 6),
-                OwnLifeEvent::Died(crate::survival::DamageCause::Mob(crate::mob::MobType::Brigand)),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Mob(crate::mob::MobType::Brigand), Some(false)),
             ]
         );
     }
@@ -4860,18 +4863,18 @@ mod tests {
         // The death screen's Respawn goes out; the echo of the death we
         // already took arrives before the server's answer.
         rc.send_respawn();
-        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall });
+        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall, kept_at_hearth: false });
         rc.poll();
         assert!(rc.pending_life_events.is_empty(), "a stale Died is dropped");
         // The answer, then a genuine new death.
         life_event(&srv, 1, protocol::PlayerEventType::Respawned { x: 0.5, y: 70.0, z: 0.5, respawns: 1 });
-        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Lava });
+        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Lava, kept_at_hearth: true });
         rc.poll();
         assert_eq!(
             std::mem::take(&mut rc.pending_life_events),
             vec![
                 OwnLifeEvent::Respawned { at: glam::Vec3::new(0.5, 70.0, 0.5), respawns: 1 },
-                OwnLifeEvent::Died(crate::survival::DamageCause::Lava),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Lava, Some(true)),
             ]
         );
     }
@@ -5388,7 +5391,7 @@ mod tests {
         rc.poll();
         assert_eq!(rc.pending_outcomes.len(), 300);
         let worn = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::ArmourWorn(..))).count();
-        let died = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(_))).count();
+        let died = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(..))).count();
         assert_eq!(worn, 40, "every numbered wear");
         assert_eq!(died, MAX_LIFE_EVENTS_PER_POLL, "the unnumbered ones keep their cap");
     }

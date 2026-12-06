@@ -1731,7 +1731,7 @@ fn game_harness_joined_map_marks_only_a_confirmed_grave() {
     );
     // An authority can already have a Hamlet while the joined view still
     // knows nothing of it. The death report alone gives no map location.
-    client.pending_life_events.push(OwnLifeEvent::Died(crate::survival::DamageCause::Generic));
+    client.pending_life_events.push(OwnLifeEvent::Died(crate::survival::DamageCause::Generic, None));
     hg.state.remote_client = Some(client);
     hg.state.handover_test_network_receive();
     assert!(hg.state.players[0].combat.just_died);

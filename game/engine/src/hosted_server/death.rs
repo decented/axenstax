@@ -76,7 +76,7 @@ impl HostedServer {
                     protocol::PacketType::PlayerEvent,
                     &protocol::PlayerEventPacket {
                         player_index: i as u32,
-                        event: protocol::PlayerEventType::DiedOf { cause },
+                        event: protocol::PlayerEventType::DiedOf { cause, kept_at_hearth: false },
                         window_event: 0,
                     },
                 ),
