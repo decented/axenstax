@@ -10,12 +10,13 @@
 use super::*;
 use crate::item_actions::ItemNote;
 use crate::works::state::WorkKey;
-use crate::works_wire::{self, text, WorkBody, WorkItemOp, WorkReply, WorkRequest, WorkTarget, WorkViewOp};
+use crate::works::plaque::{GarlandRefusal, RibbonRefusal, ThanksRefusal};
+use crate::works_wire::{self, text, OfferKeys, WorkBody, WorkItemOp, WorkReply, WorkRequest, WorkTarget, WorkViewOp};
 
 /// The stone window's line before a Work is chosen there.
 pub(crate) const NONE_CHOSEN: &str = "No Great Work has been chosen at this stone.";
 
-type Keys = (Vec<WorkKey>, Vec<WorkKey>);
+type Keys = OfferKeys;
 
 fn list<T, const N: usize>(mut v: Vec<T>) -> crate::action_wire::BoundedList<T, N> {
     v.truncate(N);
@@ -83,7 +84,7 @@ impl HostedServer {
                 }
                 let inc = at.and_then(|a| world.works.get(a)).map_or(0, |w| w.incarnation);
                 let body = WorkBody::Stone { name: text(&name), lines: list(lines.iter().map(|l| text(l)).collect()) };
-                (body.trimmed(), (Vec::new(), Vec::new()), inc)
+                (body.trimmed(), OfferKeys::default(), inc)
             }
             WorkTarget::Plaque(_) => {
                 let at = crate::works::plaque::at_plaque(world, cell)?;
@@ -95,6 +96,12 @@ impl HostedServer {
                 let mut thanks = b.thanks.clone();
                 thanks.truncate(works_wire::MAX_THANKS_SHOWN);
                 let parts: Vec<(u8, String)> = b.offer.as_ref().map(|o| o.parts.clone()).unwrap_or_default();
+                // S9-9 piece 2b — a keyless joiner may leave one garland per visit (its connection's slot and attach
+                // generation); a verified one is judged as a local seat's participant is.
+                let may_garland = match viewer {
+                    Some(_) => b.may_garland,
+                    None => crate::works::plaque::may_garland_as(world, at, &crate::works::plaque::Giver::Joined { slot: i, generation: self.server.players.get(i)?.attach_gen }),
+                };
                 let body = WorkBody::Plaque {
                     name: text(&b.name),
                     finished_day: b.finished_day,
@@ -104,14 +111,18 @@ impl HostedServer {
                     to: list(to.iter().map(|(_, l)| text(l)).collect()),
                     parts: list(parts.iter().map(|(p, l)| (*p, text(l))).collect()),
                     garlands: u8::try_from(b.garlands.min(crate::works::plaque::GARLANDS_DRAWN)).unwrap_or(0),
-                    may_garland: b.may_garland,
+                    may_garland,
                 };
-                let keys = (to.into_iter().map(|(k, _)| k).collect(), thanks.into_iter().map(|t| t.from).collect());
+                let keys = OfferKeys {
+                    to: to.into_iter().map(|(k, _)| k).collect(),
+                    thanks_from: thanks.into_iter().map(|t| t.from).collect(),
+                    rev: world.works.rev(at),
+                };
                 (body.trimmed(), keys, w.incarnation)
             }
             WorkTarget::Ribbon(_) => {
                 let t = crate::works::plaque::ribbon_text(world, cell, crate::works::names::Route::Joined);
-                (WorkBody::Ribbon { text: text(&t) }, (Vec::new(), Vec::new()), 0)
+                (WorkBody::Ribbon { text: text(&t) }, OfferKeys::default(), 0)
             }
         })
     }
@@ -212,7 +223,7 @@ impl HostedServer {
         {
             return Err(ItemNote::LookAgain);
         }
-        let (generation, raw) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey));
+        let (generation, raw, eye) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey), sp.player.eye_pos());
         let cell = (stone[0], stone[1], stone[2]);
         match op {
             // S9-9 piece 2a — the joined Raise: one hold per participant, bound to this connection's visit (slot and
@@ -232,11 +243,44 @@ impl HostedServer {
             }
             _ => {}
         }
+        // S9-9 piece 2b — the plaque's ops: judged on the seat's open plaque view under `opening` (`stone` is not
+        // read for them), the Work in it still the incarnation the view was opened on, through the keyed cores a local
+        // seat's window calls (`works::plaque`), as the key the server verified. A keyless joiner counts for nothing:
+        // it may only leave its one garland a visit.
+        if raw.is_none() && matches!(op, WorkItemOp::Thank { .. } | WorkItemOp::HangRibbon { .. }) {
+            return Err(ItemNote::SignInToHelp);
+        }
+        let Some(open) = self.work_slots.get(i).and_then(|s| s.open()).filter(|o| o.opening == opening).cloned() else {
+            return Err(ItemNote::LookAgain);
+        };
+        let Some(target @ WorkTarget::Plaque(p)) = open.target else { return Err(ItemNote::LookAgain) };
+        if !self.work_view_stands(i, target) {
+            return Err(ItemNote::LookAgain);
+        }
+        let world = &mut self.server.world;
+        let Some(at) = crate::works::plaque::at_plaque(world, (p[0], p[1], p[2])).filter(|&at| world.works.get(at).is_some_and(|w| w.incarnation == open.incarnation)) else {
+            return Err(ItemNote::LookAgain);
+        };
         match op {
-            // BRIDGE: the joined thanks, Ribbons and keyless garlands — replace in S9-9 piece 2b, which serves
-            // `Thank`, `ThankWork` and `HangRibbon` through the `works::` functions a local seat calls. Until then the
-            // honest client sends none of them (its plaque window has no buttons yet).
-            WorkItemOp::Thank { .. } | WorkItemOp::ThankWork | WorkItemOp::HangRibbon { .. } => Err(ItemNote::NotYet),
+            WorkItemOp::Thank { to_slot, part, .. } => {
+                let to = open.offered.get(usize::from(to_slot)).ok_or(ItemNote::LookAgain)?;
+                let day = crate::shelf::day_of_tick(self.server.tick_counter);
+                crate::works::plaque::thank_joined(world, at, open.rev, raw.as_ref(), to, part, day).map_err(thanks_note)
+            }
+            WorkItemOp::ThankWork => crate::works::plaque::give_garland_joined(world, at, raw.as_ref(), i, generation).map_err(garland_note),
+            WorkItemOp::HangRibbon { thanks_slot, cell: on, face, .. } => {
+                let from = open.thanks_from.get(usize::from(thanks_slot)).ok_or(ItemNote::LookAgain)?;
+                let c = works_wire::beside(on, face).ok_or(ItemNote::NoRibbonHere)?;
+                if !crate::container_window::container_in_server_reach(eye, c) {
+                    return Err(ItemNote::OutOfReach);
+                }
+                let mode = self.server.play_mode;
+                let gate = crate::works::plaque::RibbonEdit { creative: mode.is_creative(), edit: mode.can_edit_world(), on: (on[0], on[1], on[2]) };
+                crate::works::plaque::place_ribbon_joined(world, at, open.rev, raw.as_ref(), from, (c[0], c[1], c[2]), gate).map_err(ribbon_note)?;
+                // The block goes to joiners and to a lending host's screen, as a raising's cells do.
+                self.server.pending_block_changes.push(protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: crate::block::RIBBON, meta: 0 });
+                Ok(())
+            }
             // Answered above; never served here.
             WorkItemOp::Pick(_) | WorkItemOp::BuildStage | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
         }
@@ -265,5 +309,34 @@ impl HostedServer {
     #[cfg(test)]
     pub(crate) fn work_slot_for_test(&self, slot: usize) -> &crate::works_wire::WorkSlot {
         &self.work_slots[slot]
+    }
+}
+
+/// A joined thanks' refusal as the note it is answered with. Whatever the offer showed and the world no longer
+/// holds is "look again"; the honest client never sends the rest.
+fn thanks_note(r: ThanksRefusal) -> ItemNote {
+    match r {
+        ThanksRefusal::Given => ItemNote::AlreadyThanked,
+        ThanksRefusal::NoRoom => ItemNote::NoRoomToRecord,
+        ThanksRefusal::Keyless => ItemNote::SignInToHelp,
+        ThanksRefusal::LookAgain | ThanksRefusal::SignedIn | ThanksRefusal::NotYours | ThanksRefusal::NotThankable => ItemNote::LookAgain,
+    }
+}
+
+/// A joined Ribbon's refusal as its note: the cell or the edit gate is "it can't hang there".
+fn ribbon_note(r: RibbonRefusal) -> ItemNote {
+    match r {
+        RibbonRefusal::NotHere | RibbonRefusal::ForeignPlot | RibbonRefusal::Commons | RibbonRefusal::NoEdit | RibbonRefusal::OnRail => ItemNote::NoRibbonHere,
+        RibbonRefusal::NoRoom => ItemNote::NoRoomToRecord,
+        RibbonRefusal::Keyless => ItemNote::SignInToHelp,
+        RibbonRefusal::LookAgain | RibbonRefusal::SignedIn | RibbonRefusal::NotYours | RibbonRefusal::Hung => ItemNote::LookAgain,
+    }
+}
+
+/// A joined garland's refusal as its note (one given already reads as the thanks left).
+fn garland_note(r: GarlandRefusal) -> ItemNote {
+    match r {
+        GarlandRefusal::Given => ItemNote::AlreadyThanked,
+        GarlandRefusal::LookAgain | GarlandRefusal::SignedIn | GarlandRefusal::OnTheList => ItemNote::LookAgain,
     }
 }

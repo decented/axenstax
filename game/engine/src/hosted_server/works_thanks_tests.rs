@@ -89,9 +89,14 @@ fn a_joined_thanks_and_ribbon_are_served_in_both_modes_on_a_dedicated_server() {
         assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [(true, 0)], "{mode:?}: thanked");
         let r = row(&j);
         assert!(r.thanks.iter().any(|t| t.from == person(GIVER) && t.to == person(OTHER) && t.part == 0), "{mode:?}: the thanks recorded");
-        assert_eq!(heard(&mut j, mode, 2, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [refused(ItemNote::AlreadyThanked)], "{mode:?}: one per giver");
+        assert!(r.home_as.is_none(), "{mode:?}: a joiner never binds the home credit");
+        assert_eq!(heard(&mut j, mode, 2, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [refused(ItemNote::LookAgain)], "{mode:?}: one per giver (the thanks moved the row, so the offer it was made on is gone)");
         assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}");
         let (opening, offer) = settle(&mut j);
+        let Some(WorkBody::Plaque { to, .. }) = j.rc.work_body().cloned() else { panic!("{mode:?}: the body") };
+        assert!(to.as_slice().is_empty(), "{mode:?}: nobody left to thank");
+        assert_eq!(heard(&mut j, mode, 5, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [refused(ItemNote::LookAgain)], "{mode:?}");
+        assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}");
         let (on, cell) = beside_feet(&j);
         assert_eq!(heard(&mut j, mode, 3, opening, hang(offer, on)), [(true, 0)], "{mode:?}: hung");
         assert_eq!(j.hs.server.world.get_block(cell.0, cell.1, cell.2), crate::block::RIBBON, "{mode:?}: the block is written");
@@ -117,6 +122,11 @@ fn a_joined_ribbon_is_refused_in_adventure_on_a_track_and_out_of_reach() {
         j.hs.server.world.set_block(on[0], on[1], on[2], crate::rail::TRACK);
         assert_eq!(heard(&mut j, mode, 2, opening, hang(offer, on)), [refused(ItemNote::NoRibbonHere)], "{mode:?}: on a track");
         j.hs.server.world.set_block(on[0], on[1], on[2], crate::block::STONE);
+        // Another person's Plot, by the joiner's own npub.
+        let plot = crate::plot::PlotData::from_marker(crate::plot::PlotOwner::Npub(testing::npub(OTHER)), cell.0, 80, cell.2);
+        j.hs.server.world.plots.push(plot);
+        assert_eq!(heard(&mut j, mode, 9, opening, hang(offer, on)), [refused(ItemNote::NoRibbonHere)], "{mode:?}: another's Plot");
+        j.hs.server.world.plots.clear();
         assert_eq!(heard(&mut j, mode, 3, opening, hang(offer, [on[0] + 20, on[1], on[2]])), [refused(ItemNote::OutOfReach)], "{mode:?}: far");
         assert_eq!(j.hs.server.world.get_block(cell.0, cell.1, cell.2), crate::block::AIR, "{mode:?}: nothing hung");
         assert!(row(&j).ribbons.iter().all(|(_, g)| *g != person(OTHER)), "{mode:?}: no row");

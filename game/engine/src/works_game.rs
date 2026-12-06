@@ -36,6 +36,19 @@ pub struct WorksWindows {
     /// S9-9 piece 2a — a joined client's seat-0 hold: the stone and tick of its last `RaiseHold` (dropped, unsent,
     /// at a world change: the server's hold is bound to the old connection's visit and lapses with the lease).
     pub joined_hold: Option<([i32; 3], u64)>,
+    /// S9-9 piece 2b — a joined client's seat 0 armed to hang a Ribbon: the plaque view it was armed from (which stays
+    /// open on the server while armed) and the thanks' slot in that view's offer.
+    pub joined_ribbon: Option<JoinedRibbon>,
+}
+
+/// A joined seat's armed Ribbon (S9-9 piece 2b): dropped when its view's opening or offer changes, at death, at a
+/// back press or Escape, and at a world change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JoinedRibbon {
+    pub plaque: [i32; 3],
+    pub opening: u32,
+    pub offer: u32,
+    pub thanks_slot: u8,
 }
 
 impl WorksWindows {
@@ -44,6 +57,7 @@ impl WorksWindows {
         self.visit = self.visit.wrapping_add(1);
         self.raising_queue = [None; 4];
         self.joined_hold = None;
+        self.joined_ribbon = None;
     }
 }
 

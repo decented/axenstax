@@ -150,7 +150,8 @@ impl GameState {
 
     /// Seat `pidx`'s Back or Escape (S9-9 carry-in, every path): its armed Ribbon drops. `true` when one did.
     pub(crate) fn drop_armed_ribbon(&mut self, pidx: usize) -> bool {
-        self.players.get_mut(pidx).and_then(|p| p.armed_ribbon.take()).is_some()
+        let joined = pidx == 0 && self.works_windows.joined_ribbon.take().is_some();
+        self.players.get_mut(pidx).and_then(|p| p.armed_ribbon.take()).is_some() || joined
     }
 
     /// Each tick (local seats): an armed Ribbon that no longer holds drops; a raising queued since the last tick

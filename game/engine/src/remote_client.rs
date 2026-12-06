@@ -2489,9 +2489,7 @@ impl RemoteClient {
         self.work.body()
     }
 
-    /// Tier 3 S9-9 — the open window's `(opening, offer)`, which an op that names an offer carries. (S9-9 piece 2's
-    /// joined ops read it; until then only the tests do.)
-    #[cfg(test)]
+    /// Tier 3 S9-9 — the open window's `(opening, offer)`, which an op that names an offer carries.
     pub fn work_opening_offer(&self) -> Option<(u32, u32)> {
         self.work.opening_offer()
     }

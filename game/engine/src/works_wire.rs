@@ -274,6 +274,30 @@ pub enum WorkItemOp {
     RaiseAgain,
 }
 
+/// `HangRibbon`'s `face`: the cell the Ribbon goes in is `cell` plus this offset (+X, -X, +Y, -Y, +Z, -Z).
+pub const FACES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+/// The cell beside `cell` on `face` (none for a face this build does not know).
+pub fn beside(cell: [i32; 3], face: u8) -> Option<[i32; 3]> {
+    let d = FACES.get(usize::from(face))?;
+    Some([cell[0].checked_add(d[0])?, cell[1].checked_add(d[1])?, cell[2].checked_add(d[2])?])
+}
+
+/// The face whose offset is `d` (the client's aimed face).
+pub fn face_of(d: [i32; 3]) -> Option<u8> {
+    FACES.iter().position(|f| *f == d).and_then(|i| u8::try_from(i).ok())
+}
+
+/// What stands behind an offer's slots (never sent): the keys behind `to` and `thanks`, and the Work row's runtime
+/// revision the body was read at (S9-9 piece 2b: a wash, a restore or any change of the row makes a new offer, and
+/// an op naming the old one answers `LookAgain`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferKeys {
+    pub to: Vec<WorkKey>,
+    pub thanks_from: Vec<WorkKey>,
+    pub rev: Option<u32>,
+}
+
 impl WorkItemOp {
     /// The offer an op names, if it names one.
     pub const fn offer(self) -> Option<u32> {
@@ -298,9 +322,17 @@ pub struct OpenWork {
     pub offered: Vec<WorkKey>,
     /// The givers behind `thanks`' slots (at most [`MAX_THANKS_SHOWN`]).
     pub thanks_from: Vec<WorkKey>,
+    /// The row's revision the offer was read at.
+    pub rev: Option<u32>,
     pub sent: Option<WorkBody>,
     pub sent_tick: u64,
     pub refreshed_tick: Option<u64>,
+}
+
+impl OpenWork {
+    fn same_keys(&self, keys: &OfferKeys) -> bool {
+        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev
+    }
 }
 
 /// What the authority keeps per joiner connection: its one open view, the highest `opening` taken and the offer
@@ -324,15 +356,16 @@ impl WorkSlot {
     }
 
     /// The `Open` taken is answered with a body; returns the offer number it carries.
-    pub fn begin(&mut self, target: WorkTarget, incarnation: u32, opening: u32, body: WorkBody, keys: (Vec<WorkKey>, Vec<WorkKey>), tick: u64) -> u32 {
+    pub fn begin(&mut self, target: WorkTarget, incarnation: u32, opening: u32, body: WorkBody, keys: OfferKeys, tick: u64) -> u32 {
         self.offers = self.offers.wrapping_add(1);
         self.open = Some(OpenWork {
             target: Some(target),
             incarnation,
             opening,
             offer: self.offers,
-            offered: keys.0,
-            thanks_from: keys.1,
+            offered: keys.to,
+            thanks_from: keys.thanks_from,
+            rev: keys.rev,
             sent: Some(body),
             sent_tick: tick,
             refreshed_tick: None,
@@ -370,18 +403,19 @@ impl WorkSlot {
     }
 
     /// Is `body` (with its keys) different from what was last sent?
-    pub fn changed(&self, body: &WorkBody, keys: &(Vec<WorkKey>, Vec<WorkKey>)) -> bool {
-        self.open.as_ref().is_some_and(|o| o.sent.as_ref() != Some(body) || o.offered != keys.0 || o.thanks_from != keys.1)
+    pub fn changed(&self, body: &WorkBody, keys: &OfferKeys) -> bool {
+        self.open.as_ref().is_some_and(|o| o.sent.as_ref() != Some(body) || !o.same_keys(keys))
     }
 
     /// A body went out; when its keys changed it carries a new offer. Returns the offer number.
-    pub fn record_sent(&mut self, body: WorkBody, keys: (Vec<WorkKey>, Vec<WorkKey>), tick: u64) -> u32 {
+    pub fn record_sent(&mut self, body: WorkBody, keys: OfferKeys, tick: u64) -> u32 {
         let Some(o) = &mut self.open else { return 0 };
-        if o.offered != keys.0 || o.thanks_from != keys.1 {
+        if !o.same_keys(&keys) {
             self.offers = self.offers.wrapping_add(1);
             o.offer = self.offers;
-            o.offered = keys.0;
-            o.thanks_from = keys.1;
+            o.offered = keys.to;
+            o.thanks_from = keys.thanks_from;
+            o.rev = keys.rev;
         }
         o.sent = Some(body);
         o.sent_tick = tick;
@@ -470,9 +504,7 @@ impl WorkClient {
         self.open.as_ref().map(|o| o.target)
     }
 
-    /// The open window's `(opening, offer)`, which an op that names an offer carries. (S9-9 piece 2's joined ops read
-    /// it; until then only the tests do.)
-    #[cfg(test)]
+    /// The open window's `(opening, offer)`, which an op that names an offer carries.
     pub fn opening_offer(&self) -> Option<(u32, u32)> {
         self.open.as_ref().map(|o| (o.opening, o.offer))
     }
@@ -548,7 +580,7 @@ mod tests {
         let t = WorkTarget::Stone([0, 0, 0]);
         let mut s = WorkSlot::default();
         assert!(s.take_open(1));
-        let offer = s.begin(t, 1, 1, stone_body(1), (Vec::new(), Vec::new()), 100);
+        let offer = s.begin(t, 1, 1, stone_body(1), OfferKeys::default(), 100);
         assert!(s.refresh_due(100));
         assert!(!s.refresh_due(119), "a second refresh inside 20 ticks is not answered");
         assert!(s.refresh_due(120));
@@ -557,12 +589,19 @@ mod tests {
         assert!(s.names_open(t, 1) && !s.names_open(t, 2) && !s.names_open(WorkTarget::Plaque([0, 0, 0]), 1));
         assert!(s.offer_stands(1, offer) && !s.offer_stands(1, offer + 1) && !s.offer_stands(2, offer));
         // New keys behind the slots make a new offer; the old one stops standing.
-        let keys = (vec![WorkKey::Npub("npub1x".into())], Vec::new());
+        let keys = OfferKeys { to: vec![WorkKey::Npub("npub1x".into())], ..OfferKeys::default() };
         assert!(s.changed(&stone_body(1), &keys));
         let next = s.record_sent(stone_body(1), keys.clone(), 140);
         assert_ne!(next, offer);
         assert!(!s.offer_stands(1, offer) && s.offer_stands(1, next));
-        assert_eq!(s.record_sent(stone_body(2), keys, 160), next, "a new body with the same keys keeps the offer");
+        assert_eq!(s.record_sent(stone_body(2), keys.clone(), 160), next, "a new body with the same keys keeps the offer");
+        // S9-9 piece 2b — a new revision of the row (a wash, a restore) is a new offer too.
+        let moved = OfferKeys { rev: Some(9), ..keys };
+        assert!(s.changed(&stone_body(2), &moved));
+        assert_ne!(s.record_sent(stone_body(2), moved, 180), next);
+        assert_eq!(beside([1, 2, 3], 2), Some([1, 3, 3]));
+        assert_eq!(beside([1, 2, 3], 6), None, "an unknown face");
+        assert_eq!(face_of([0, 0, -1]), Some(5));
         assert!(s.take_open(2));
         assert!(s.open().is_none(), "a new Open ends the old view (one open view per seat)");
     }

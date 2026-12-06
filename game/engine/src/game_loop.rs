@@ -9570,6 +9570,10 @@ impl super::GameState {
             if !self.pack_window_frozen(0) { self.request_quest(view.target, view.incarnation, crate::quest_wire::QuestOperation::Close); }
             return true;
         }
+        // Tier 3 S9-9 piece 2b — a back press drops a joined seat's armed Ribbon (its view closes at the next sync).
+        if self.works_windows.joined_ribbon.take().is_some() {
+            return true;
+        }
         let Some(p) = self.players.first_mut() else { return false };
         if p.open_pack.take().is_some() { return true; }
         if p.crafting_ui.open {
@@ -15536,6 +15540,21 @@ impl super::GameState {
                 let face = self.players[pidx].target_face;
                 let aimed = self.players[pidx].target_block.map(|pos| ((pos[0], pos[1], pos[2]), (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2])));
                 self.use_armed_ribbon(pidx, aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
+            // Tier 3 S9-9 piece 2b — a joined seat 0 armed with a Ribbon spends its next Use the same way: the server hangs
+            // it (`ItemAction::Work` `HangRibbon`, behind its edit gate) or the arm is put away at the sky.
+            if intent.place_block
+                && intent.cursor_captured
+                && pidx == 0
+                && self.players[pidx].place_cooldown == 0
+                && self.joined()
+                && self.works_windows.joined_ribbon.is_some()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| (pos, face));
+                self.use_joined_ribbon(aimed);
                 self.players[pidx].place_cooldown = 8;
                 continue;
             }

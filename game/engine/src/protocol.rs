@@ -3330,7 +3330,11 @@ pub struct ServerAnnouncePacket {
 ///   `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer,
 ///   thanks_slot, cell, face }`, `RaiseAgain`. `ItemNote` 34 `LookAgain` (S6b-1's number and meaning), then 35
 ///   `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41
-///   `NotRaising`.
+///   `NotRaising`. A `Thank`, `ThankWork` or `HangRibbon` is judged on the seat's open Plaque view under `opening`
+///   (`stone` is not read for them); `HangRibbon`'s `face` is 0..5 = +X, -X, +Y, -Y, +Z, -Z
+///   (`works_wire::FACES`), the Ribbon going in the cell beside `cell` on that face. An offer also goes stale when
+///   the Work row's revision moves (a wash, a restore, any change). A keyless joiner's `Thank` or `HangRibbon` is
+///   `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation).
 pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
