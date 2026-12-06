@@ -2635,14 +2635,24 @@ PlaceStatePacket { seq: u32, full: bool, places: Vec<PlaceView>, gone: Vec<Place
 PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, village: bool, alive: bool, plentiful: u8 (bits),
             free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), step: u8 (0 to 3),
             you_are_member: bool,
-            asks: [u8; 3], closed_asks: u16 }   // asks and closed_asks appended in S5 (protocol 105); 29 bincode bytes
+            asks: [u8; 3], closed_asks: u16,    // asks and closed_asks appended in S5 (protocol 105); 29 bincode bytes
+            works: [Option<WorkView>; 4] }      // appended in Tier 3 S9-9 (protocol 111): 33 bytes with no Work, 47 with one
+WorkView { stone: [i32; 3], state: u8, flags: u8 }   // `works_wire`; slot = Work id - 1 (ids 1 to 4)
 PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 // `plentiful` is the rung bits (`Rung::index()`): Food 1, Wood 2, Stone 4, Iron 8, Air 16. Only `free` is `Material::bit`:
 // Wood 1, Stone 2, Iron 4.
 ```
 
 - **Interest**: the Places with at least one column the joiner has been pushed (`ClientChunkPush::sent_columns`, as
-  `region_people` uses).
+  `region_people` uses). Since Tier 3 S9-9 also the source Place of every Great Work halo over a held column
+  (`places::boons::halo_sources_at_column`, one bucket per column), so a joiner standing in a Lighthouse's halo
+  outside every footprint hears of the Place whose gift covers it.
+- **`works`** (S9-9): one slot per Work id (1 to 4) of this Place's incarnation: the Foundation Stone's cell, a state
+  (Under way 0, Raising 1, Raised lesser 2, Raised full 3) and per-viewer flags (thanks waiting for you 1, has
+  garlands 2, you left a garland 4, a villager hand ready 8). No name, key, count or progress. The joined client
+  draws from it the Site Board's Work row, the waiting-thanks light, a raised Work's halo for its own quiet-nights
+  reading, the raising confetti and the raising-day plaque window. The private windows are packet 85, `WorkView`
+  (Spec W §8, Spec 04 v111).
 - **Incarnation** (saved, `SavedPlace.incarnation`): every newly founded Place, a Hearth's or a village's, takes
   `SavedPlaces.next_incarnation`, and the counter moves on by one. A removed Place restored within its 3 lived days
   (§3.1) keeps its incarnation: it is the same Place. A Place founded at a key whose earlier Place was forgotten gets
@@ -3472,3 +3482,12 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   The Work Plaque (391) and the Ribbon (392) are written by the authority alone (a joined placement is refused
   `Protected`) and are never items. A joined seat sets them in no later S9 step either; joined Work play (S9-9) is the
   window and the hands, not Keystones.
+- **Joined Great Works (Tier 3 S9-9, owner calls 10 and 11).** A joiner lays stage cells by hand, reads the
+  Cornerstone's and the plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. It
+  does not choose a Work or start a stage build (answered `NotYet`), and sets no Keystone or Cornerstone (above). So
+  a host whose only helpers are joiners raises the lesser Work, and a dedicated server, with no local seat, cannot
+  start a Work: one carried to it waits at its Keystones step. A keyless joiner counts for nobody (one garland per
+  connection). Spec W §7.
+- **A raised Work's halo is the authority's for joiners too (S9-9).** A joiner's death in a halo keeps everything and
+  returns at the Hearth (`hearth_return::death_place`, every body), and the joiner is told so by
+  `DiedOf.kept_at_hearth`. The Lighthouse's beam is not drawn.

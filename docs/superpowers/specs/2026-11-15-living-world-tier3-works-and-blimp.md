@@ -1,7 +1,9 @@
 # Living World, Tier 3: Great Works, the blimp, and who did what
 
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` (read that first: Places,
-stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]** owner-decided, **[D]** delegated,
+stages, standing, `Boons`, the calls J1 to J23). **Great Works (§3, §4) are built on branch `tier3-s9` (Tier 3 S9,
+protocol 111, field 69), awaiting merge: §8 says in short what is built and what is not; the "As built" notes in each
+section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is not built.** Tags as there: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default.
 
 ## 0. Calls taken
@@ -224,8 +226,9 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
   ("The work is too far along to abandon.").
 - **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window (a local seat only:
-  standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat is told "Great Works are raised on the
-  host's own screen for now." until S9-9. Before a Work is chosen the window lists each Work with its stages and a
+  standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat was told "Great Works are raised on
+  the host's own screen for now." until S9-9; since S9-9 its Use opens a read-only view of the same window from the
+  authority (packet 85, §8), and it is never offered "Choose" or "Build the <stage>". Before a Work is chosen the window lists each Work with its stages and a
   "Choose" button, enabled when the site passes, else disabled with the line that says why (the two-sizes
   statement of §3.5 is not shown since the S9-4 fix round: the village's hands, the Raise and the further gift it
   promises are not built, and the window says nothing the game does not do; it comes back with them); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
@@ -627,8 +630,8 @@ list sorted by source and an index by 16 x 16-chunk-column bucket (a 21-column h
 `safe_at` reads the one bucket of the queried column, and a halo answers only for its source's own incarnation, so a
 later Place at the same key gets nothing. `raise::live_gift(world, place, id)` (for S12b) is the size while the stone
 stands and the Place is that incarnation and alive. A local seat's death in a halo keeps everything and returns at the
-Hearth (its client's `death_place`); the authority's rule for a joiner reads footprints only
-(`hearth_return::death_place_footprint`) until S9-9.
+Hearth (its client's `death_place`). Since S9-9 the authority's rule for a joiner is the same (`hearth_return::death_place`
+for every body; `death_place_footprint` is gone), and the joiner is told the outcome (`DiedOf.kept_at_hearth`, §8).
 
 ## 4. Who did what (W6, W12)
 
@@ -653,7 +656,8 @@ No deed carries a number. A player appears once per line. The order within a lin
 A finished Work places a **Work Plaque** (block 391, allocated in S9-1; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
 only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
-as one of the block views streamed to everyone holding a chunk. Its packet tag is allocated in S9-9, when the view is built (tag 83 is taken: it is S12a's `GateState`). Names are by current
+as one of the block views streamed to everyone holding a chunk. As built (S9-9): packet tag **85**, `WorkView`, both
+ways (83 and 84 went to S12a's `GateState` and `GateEntered`); §8. Names are by current
 roster name, sanitised as the Hearth's are, capped at 16 names a line and the line "and others" beyond. Players
 without a verified key appear as "a traveller".
 
@@ -678,7 +682,8 @@ against the hard lines.
 - Villagers do not give keepsakes.
 
 **As built (S9-8, local seats; 2026-12-06).** `works::plaque` and `works::names`; the window is `works_plaque_game` /
-`works_plaque_ui`. Joined seats still get "Great Works are raised on the host's own screen for now." until S9-9.
+`works_plaque_ui`. Joined seats got "Great Works are raised on the host's own screen for now." until S9-9; since S9-9
+they read the plaque, thank, hang Ribbons and leave garlands through packet 85 and `ItemAction::Work` (§8).
 - **No stored names.** Field 69 keeps `Thanks { from, to, part, day }` and Ribbon rows `(cell, giver)`: keys only
   (`field_69_holds_no_name`). Every name is drawn at display by one resolver, `works::names::label`: an npub is its
   live roster name, else its Place member or pending row's `last_name`, else "a traveller"; the unbound home credit
@@ -761,6 +766,12 @@ place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`
   and the safety page sentence
   "a world does remember which signed-in player placed each block" are edited when the slice ships, to say that a
   finished Work shows who helped.
+- **As built (S9-10).** Edited on `tier3-s9`, to ship with the merge: `docs/player-guide/who-built-it.md` (a section on
+  the plaque), `docs/player-guide/great-works.md` (new), and on the marketing site the safety page (after that
+  sentence: a finished Great Work's plaque names who helped, by deed, never with a number, seen only by someone who
+  opens it in that world, left out when the world is exported, never sent to us) and the privacy page's block-author
+  row (the plaque is the one place a name is shown beside what was built), each pinned by a site test. The plaque
+  keeps no name (§4.3 as built): field 69 holds keys, and names are drawn when it is opened.
 
 ## 6. Tests
 
@@ -790,7 +801,9 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   stages it: no grant, no refund, no block). A Work Plaque or a Ribbon is placed by the authority alone: a joined
   edit that places one is refused (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative
   palette, pick-block, Plan capture or stamp, or `/we` copy). Until S9-9 a joined seat's Use on a Foundation Stone,
-  a Work Plaque or a Ribbon shows "Great Works are raised on the host's own screen for now."
+  a Work Plaque or a Ribbon showed "Great Works are raised on the host's own screen for now."; since S9-9 it opens
+  the authority's view (§8). A joined seat still never chooses a Work or starts a stage build (`Pick` and
+  `BuildStage` are answered `NotYet`, "Great Works are started on the host's own screen for now.").
 - **Two accepted `--no-lend` gaps (S9-5 recheck, carried as limits of the bridge).** A `/we` replacement Keystone
   written over a Set socket of a carried (sleeping) Work keeps the old setter: the awake restore finds a Keystone in
   the cell and has no way to tell it is another. And a day mark the place takes while Works sleep is judged at the
@@ -799,3 +812,60 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   the first planter's record (the awake restore accepts any sapling or crop in the cell), so when the replacement
   ripens the first planter is credited. (A ripe crop swapped for an immature one of its family there IS caught: the
   recheck asks for a grown form.)
+- **Joined play (S9-9) is the window and the hands.** A joiner lays stage cells by hand (credited by its verified
+  persona), reads the Cornerstone's window, holds the Raise, reads the plaque, thanks, hangs Ribbons and leaves a
+  garland. It does not choose a Work, start or stop a stage build, set a Keystone or place a Cornerstone (owner call
+  10). So a full Work needs two persons setting Keystones at the host's own screen (one Person setter per local
+  seat in the step, and the home credit is one person, the owner once bound), and a host whose only helpers are
+  joiners raises the lesser Work.
+- **A dedicated server cannot start a Work** (owner call 11): it has no local seat. A Work carried to one (a
+  handover, a console upload) shows its state, can be laid by hand up to its Keystones step and waits there
+  (`a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step`). If it had already passed that step, its
+  garden and its Raise go on there.
+- **A keyless joiner counts for nobody**: no deed, no hold, no thanks, no Ribbon ("Sign in to help raise it."). It
+  may leave one garland per connection (its slot and attach generation).
+- **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, so a
+  joiner's thanks and garland work from 12 blocks; a joined Ribbon hangs within container reach of the joiner; the
+  stone and Ribbon views keep container reach.
+- **Not drawn.** The Lighthouse's beam (`beam_blocks` is read by nothing; no beam renderer exists). Garlands are a
+  line in the plaque window only, never drawn in the world, and `PlaceView.works`' garland and hand-ready flags have
+  no drawing yet, for joiners or local seats.
+- **Not built in S9.** "Raise it again together" (§3.5; the wire's `RaiseAgain` is answered `NotAgain`, "This Work
+  has been raised. It is not raised again."); "Worked the winch" (S8b); the Station, the Library and the Aqueduct;
+  player-devised Works.
+- **Tested on the dedicated rig only.** The joined wire's tests run a dedicated server with a joined client in both
+  inventory modes; a lending host with a joiner raising a Work is tested at the `World` level
+  (`a_host_and_a_joiner_raise_a_lesser_lighthouse`), not through a lending host and a real client.
+
+## 8. As built (S9), in short
+
+Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The detail is in the "As built" notes of
+§3.2 to §4.4 and §7; the plan is `s9-plan-final.md` in the internal repo.
+
+- **Numbers on the branch** (final only at merge, when the later slice renumbers): blocks 389 (the Foundation Stone,
+  shown as the Cornerstone), 390 (`WORK_KEYSTONE`), 391 (the Work Plaque), 392 (the Ribbon); protocol 111 (one bump
+  for S9: the blocks in S9-1, extended in place by S9-9); `WorldSave` field 69 `works`, layout revision 17, footer
+  86; `SimSystem::Works` at index 30 (`COUNT` 31); packet 85 `WorkView`; `ItemAction::Work` at index 17 here (18
+  after S6b's `PlanCopy` at 17, at the merge); `ItemNote` 34 to 41; host-internal `EditRefusal::WorkLater`.
+- **Modules.** `works/` (`def`, `site`, `pick`, `keys`, `holder`, `build`, `sockets`, `garden`, `raise`, `plaque`,
+  `names`, `table`, `state`, `save`, `scrub`, `phase`, `lighthouse_gen`), `works_ui.rs`, `works_game.rs`,
+  `works_plaque_ui.rs`, `works_plaque_game.rs`, `works_wire.rs`, `works_join_game.rs`,
+  `hosted_server/works_view.rs`. Lints: `works_lint`, `socket_lint`, `garden_lint`. Authoring guide:
+  `docs/authoring/works.md`.
+- **The Work.** The Lighthouse (id 1): pick at the Cornerstone (§3.3), the footing and tower Build steps (§3.4),
+  four Keystones, the garden, the lamp room and the Raise; two sizes (§3.5); raising day (§3.6); the gift, quiet
+  nights 6 chunks past the place's edge (lesser 3) while the stone stands and the place is alive, a death there kept
+  and returned at the Hearth (§3.7); deeds, the plaque, thanks, Ribbons and garlands (§4); field 69 and its washes
+  (§4.4). "Lent a hand" (T §7.2) is set when a step credits a guest.
+- **The joined wire (S9-9).** `PlaceView.works: [Option<WorkView>; 4]` (by Work id − 1: the stone, a state code,
+  per-viewer flags; no name, key, count or progress); packet 85 (`WorkRequest` with a fresh `opening` at each
+  open, `WorkReply` with labels only, at most 8 KiB, only to the asker, refreshed at most once per 20 ticks per
+  seat); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
+  `HangRibbon` served and `Pick`, `BuildStage` (`NotYet`) and `RaiseAgain` (`NotAgain`) refused; a joined hold is
+  bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);
+  `DiedOf.kept_at_hearth`, the authority's word on a joiner's death; packet 80's interest also takes the source
+  Place of a halo over a held column. Spec 04's v111 entry has the wire detail. The client's packet-85 arm is native
+  only (the web build has no join).
+- **What a joiner does and does not do**: §7.
+- **Not built**: §7 ("Not drawn", "Not built in S9").
+
