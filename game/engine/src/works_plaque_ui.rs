@@ -118,7 +118,7 @@ fn draw_body(ui: &mut egui::Ui, player_index: usize, body: &WorkBody, note: Opti
             d.insert_temp(part_id, part);
         });
         if ui.button("Give thanks").clicked() {
-            *outcome = PlaqueOutcome::Thank { to: offer.to[to].0.clone(), part: offer.parts[part].0 };
+            *outcome = picked(offer, to, part);
         }
     }
     if body.may_garland {
@@ -127,4 +127,12 @@ fn draw_body(ui: &mut egui::Ui, player_index: usize, body: &WorkBody, note: Opti
             *outcome = PlaqueOutcome::Garland;
         }
     }
+}
+
+/// What the picker's "Give thanks" sends for entry `to` and part `part` as listed (S9-9 carry-in: each entry is one
+/// person, two with one label told apart as "Bea (1)", "Bea (2)" by `works::plaque::offer`).
+pub fn picked(offer: &crate::works::plaque::Offer, to: usize, part: usize) -> PlaqueOutcome {
+    let to = &offer.to[to.min(offer.to.len().saturating_sub(1))];
+    let part = &offer.parts[part.min(offer.parts.len().saturating_sub(1))];
+    PlaqueOutcome::Thank { to: to.0.clone(), part: part.0 }
 }

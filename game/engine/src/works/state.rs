@@ -608,6 +608,16 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
         return Err("a size that does not match the finish");
     }
+    // S9-9 carry-in — what the live writers never make: a second thanks from one giver, a Ribbon row whose thanks does
+    // not exist, or two Ribbons for one thanks.
+    let mut givers = std::collections::BTreeSet::new();
+    if !w.thanks.iter().all(|t| givers.insert(&t.from)) {
+        return Err("a second thanks from one giver");
+    }
+    let mut hung = std::collections::BTreeSet::new();
+    if !w.ribbons.iter().all(|(_, g)| givers.contains(g) && hung.insert(g)) {
+        return Err("a Ribbon with no thanks, or twice");
+    }
     if w.deeds.iter().any(|d| d.0 > MAX_DEED_KIND) || w.raisings.iter().any(|r| r.1 == 0 || r.1 > SIZE_FULL) {
         return Err("an unknown deed or raising");
     }

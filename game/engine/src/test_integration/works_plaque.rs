@@ -85,7 +85,12 @@ fn thank_as(w: &mut World, k: [u8; 32], to: &WorkKey, part: u8) -> Result<(), Th
 fn hang_as(w: &mut World, k: [u8; 32], from: [u8; 32], cell: Cell) -> Result<(), RibbonRefusal> {
     let _g = persona_bound::bound_as(1, Some(k));
     let arm = RibbonArm { holder: holder(w, 0, 1), from: person(from) };
-    plaque::place_ribbon(w, 0, &arm, cell, false)
+    plaque::place_ribbon(w, 0, &arm, cell, gate(cell))
+}
+
+/// The ordinary Survival edit gate, aimed at the block under `cell`.
+fn gate(cell: Cell) -> plaque::RibbonEdit {
+    plaque::RibbonEdit { creative: false, edit: true, on: (cell.0, cell.1 - 1, cell.2) }
 }
 
 fn body(w: &World, viewer: Option<&WorkKey>) -> plaque::WorkBody {
@@ -191,7 +196,7 @@ fn two_keys_with_one_label_stay_two_lines_and_route_thanks_by_key() {
     assert!(lines.iter().any(|l| l.starts_with("Set a keystone") && l.contains("Bea")), "{lines:?}");
     let offer = body(&w, Some(&person(A))).offer.unwrap();
     assert_eq!(offer.to.len(), 2, "two keys, two entries");
-    assert!(offer.to.iter().all(|(_, l)| l == "Bea"));
+    assert!(offer.to.iter().all(|(_, l)| l.starts_with("Bea (")), "told apart (S9-9 carry-in)");
     assert_eq!(thank_as(&mut w, A, &person(C), 3), Ok(()));
     assert_eq!(row(&w).thanks[0].to, person(C), "routed by key, not the label");
     assert!(body(&w, Some(&person(B))).thanks.is_empty(), "the other Bea has none");
@@ -307,11 +312,11 @@ fn an_armed_ribbon_drops_on_a_quick_sign_out_and_back_as_a() {
     assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
     let _g = persona_bound::bound_as(1, Some(A));
     let arm = RibbonArm { holder: holder(&w, 0, 7), from: person(B) };
-    assert!(arm.holds(&w, 0, 0, false, 7));
+    assert!(arm.holds(&w, 0, 0, false));
     persona_bound::rebind(2, None);
     persona_bound::rebind(3, Some(A));
-    assert!(!arm.holds(&w, 0, 0, false, 7), "a new sign-in, even as A, drops it");
-    assert_eq!(plaque::place_ribbon(&mut w, 0, &arm, SPOT, false), Err(RibbonRefusal::SignedIn));
+    assert!(!arm.holds(&w, 0, 0, false), "a new sign-in, even as A, drops it");
+    assert_eq!(plaque::place_ribbon(&mut w, 0, &arm, SPOT, gate(SPOT)), Err(RibbonRefusal::SignedIn));
     assert!(row(&w).ribbons.is_empty());
     assert_eq!(w.get_block(SPOT.0, SPOT.1, SPOT.2), block::AIR);
 }
@@ -344,14 +349,13 @@ fn an_armed_ribbon_drops_on_death_world_exit_and_same_frame_reopen() {
     assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
     let _g = persona_bound::bound_as(1, Some(A));
     let arm = RibbonArm { holder: holder(&w, 0, 4), from: person(B) };
-    assert!(arm.holds(&w, 0, 0, false, 4), "armed");
-    assert!(!arm.holds(&w, 0, 0, true, 4), "death");
-    assert!(!arm.holds(&w, 0, 1, false, 4), "a world change or exit (a new visit)");
-    assert!(!arm.holds(&w, 0, 0, false, 5), "the plaque opened again in the same frame");
+    assert!(arm.holds(&w, 0, 0, false), "armed");
+    assert!(!arm.holds(&w, 0, 0, true), "death");
+    assert!(!arm.holds(&w, 0, 1, false), "a world change or exit (a new visit)");
     // The thanks it was armed with is no longer the seat's to hang (B's thanks gone with a wash).
     let a = at(&w);
     assert!(w.works.grow(a, |r| r.thanks.clear()));
-    assert!(!arm.holds(&w, 0, 0, false, 4), "the thanks is gone");
+    assert!(!arm.holds(&w, 0, 0, false), "the thanks is gone");
 }
 
 // ── Ribbons ──────────────────────────────────────────────────────────
@@ -403,16 +407,33 @@ fn a_ribbon_past_the_cap_is_refused() {
     while w.works.pick(crate::works::testing::chosen(crate::places::state::PlaceKey::new(n, 0), (n * 16 + 8, BASE, 8))).is_ok() {
         n += 1;
     }
-    let mut at_row = 1;
-    'fill: while at_row < w.works.len() {
-        while w.works.get(at_row).unwrap().ribbons.len() < crate::works::state::MAX_RIBBONS {
-            let i = w.works.get(at_row).unwrap().ribbons.len() as i32;
-            if w.works.append(at_row, |r| r.ribbons.push(((i, BASE, 0), person(D)))).is_err() {
-                break 'fill;
+    // Thanks first (the reader refuses an orphan Ribbon, S9-9 carry-in), then a Ribbon for each, until the field
+    // refuses one for room; a row the reader would refuse moves on to the next row.
+    let mut givers: Vec<(usize, WorkKey)> = Vec::new();
+    'thanks: for at_row in 1..w.works.len() {
+        for i in 0..crate::works::state::MAX_THANKS {
+            let mut g = D;
+            g[0] = i as u8;
+            g[1] = at_row as u8;
+            match w.works.append(at_row, |r| r.thanks.push(Thanks { from: person(g), to: person(A), part: 0, day: 1 })) {
+                Ok(()) => givers.push((at_row, person(g))),
+                Err(crate::works::table::Refused::NoRoom) => break 'thanks,
+                Err(crate::works::table::Refused::Invalid(_)) => break,
             }
         }
-        at_row += 1;
     }
+    let mut full = false;
+    for (n, (at_row, g)) in givers.into_iter().enumerate() {
+        match w.works.append(at_row, |r| r.ribbons.push(((n as i32, BASE, 0), g))) {
+            Ok(()) => {}
+            Err(crate::works::table::Refused::NoRoom) => {
+                full = true;
+                break;
+            }
+            Err(crate::works::table::Refused::Invalid(_)) => {}
+        }
+    }
+    assert!(full, "the field filled");
     let before = row(&w);
     assert_eq!(hang_as(&mut w, A, B, SPOT), Err(RibbonRefusal::NoRoom));
     assert_eq!(row(&w), before);
@@ -539,4 +560,131 @@ fn ribbon_lint_the_funnel_the_reconcile_and_the_one_writer() {
             }
         }
     }
+}
+
+// ── S9-9 carry-in ────────────────────────────────────────────────────
+
+/// Review major 5 — the Work's row changing under an armed Ribbon (another seat's thanks) drops it: the arm is
+/// bound to the revision its window was opened on.
+#[test]
+fn an_armed_ribbon_drops_when_the_works_row_changes() {
+    let mut w = raised();
+    assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
+    let arm = {
+        let _g = persona_bound::bound_as(1, Some(A));
+        RibbonArm { holder: holder(&w, 0, 4), from: person(B) }
+    };
+    {
+        let _g = persona_bound::bound_as(1, Some(A));
+        assert!(arm.holds(&w, 0, 0, false), "armed");
+    }
+    assert_eq!(thank_as(&mut w, C, &person(B), 0), Ok(()), "another seat leaves a thanks: the row's rev moves");
+    let _g = persona_bound::bound_as(1, Some(A));
+    assert!(!arm.holds(&w, 0, 0, false), "the arm drops with the rev change");
+}
+
+/// Review major 4 — the Ribbon goes through the ordinary edit gate: a world that takes no edits from the seat
+/// (Adventure) refuses it, and so does a track or a cable aimed at; nothing is written either way.
+#[test]
+fn a_ribbon_is_refused_in_adventure_and_on_a_track_or_cable() {
+    let mut w = raised();
+    assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
+    let _g = persona_bound::bound_as(1, Some(A));
+    let arm = RibbonArm { holder: holder(&w, 0, 1), from: person(B) };
+    let adventure = plaque::RibbonEdit { edit: crate::play_mode::PlayMode::Adventure.can_edit_world(), ..gate(SPOT) };
+    assert_eq!(plaque::place_ribbon(&mut w, 0, &arm, SPOT, adventure), Err(RibbonRefusal::NoEdit));
+    for rail in [crate::rail::TRACK, block::CABLE] {
+        w.set_block(SPOT.0, SPOT.1 - 1, SPOT.2, rail);
+        assert_eq!(plaque::place_ribbon(&mut w, 0, &arm, SPOT, gate(SPOT)), Err(RibbonRefusal::OnRail));
+    }
+    assert!(row(&w).ribbons.is_empty());
+    assert_eq!(w.get_block(SPOT.0, SPOT.1, SPOT.2), block::AIR);
+    w.set_block(SPOT.0, SPOT.1 - 1, SPOT.2, block::COBBLESTONE);
+    assert_eq!(plaque::place_ribbon(&mut w, 0, &arm, SPOT, gate(SPOT)), Ok(()));
+}
+
+/// Review minor 6 — two people with one label are told apart in the picker ("Bea (1)", "Bea (2)", deed order), and
+/// the thanks picked through the picker's entry reaches the one picked.
+#[test]
+fn the_picker_tells_two_people_with_one_label_apart() {
+    let mut w = raised();
+    name(&mut w, C, "Bea");
+    let offer = body(&w, Some(&person(A))).offer.unwrap();
+    let labels: Vec<&str> = offer.to.iter().map(|(_, l)| l.as_str()).collect();
+    assert_eq!(labels, vec!["Bea (1)", "Bea (2)"], "B laid the tower before C set a keystone");
+    let i = labels.iter().position(|l| *l == "Bea (2)").unwrap();
+    let crate::works_plaque_ui::PlaqueOutcome::Thank { to, part } = crate::works_plaque_ui::picked(&offer, i, 3) else { panic!("a thanks") };
+    assert_eq!(thank_as(&mut w, A, &to, part), Ok(()));
+    assert_eq!(row(&w).thanks[0].to, person(C), "the second Bea, as picked");
+    let solo = body(&raised(), Some(&person(A))).offer.unwrap();
+    assert!(solo.to.iter().all(|(_, l)| !l.contains('(')), "one person a label: no mark");
+}
+
+/// Review minor 7 — the reader refuses what the live writers never make: a second thanks from one giver, a Ribbon
+/// row whose thanks does not exist, two Ribbons for one thanks.
+#[test]
+fn decode_refuses_a_second_thanks_from_one_giver_and_an_orphan_ribbon() {
+    let mut w = raised();
+    assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
+    let good = row(&w);
+    let check = |r: &SavedWork| {
+        let blob = crate::works::save::encode(&crate::works::testing::field(vec![r.clone()])).unwrap();
+        crate::works::save::decode(&blob).map(|_| ())
+    };
+    assert_eq!(check(&good), Ok(()));
+    let mut twice = good.clone();
+    twice.thanks.push(Thanks { from: person(B), to: person(C), part: 0, day: 13 });
+    assert!(check(&twice).unwrap_err().contains("second thanks"), "two from B");
+    let mut orphan = good.clone();
+    orphan.ribbons.push((SPOT, person(C)));
+    assert!(check(&orphan).unwrap_err().contains("Ribbon"), "C left no thanks");
+    let mut two = good.clone();
+    two.ribbons = vec![(SPOT, person(B)), ((SPOT.0 + 1, SPOT.1, SPOT.2), person(B))];
+    assert!(check(&two).unwrap_err().contains("Ribbon"), "one Ribbon per thanks");
+}
+
+/// Review major 2 — the waiting-thanks light is drawn per viewport (an egui mark in the seat's own viewport), never
+/// into the particle buffer every viewport shares; and seat 1's view of the plaque has no light for seat 0's thanks.
+#[test]
+fn the_waiting_thanks_light_is_the_recipients_viewport_only() {
+    let src = include_str!("../works_plaque_game.rs");
+    let body = &src[src.find("fn draw_plaque_lights").expect("the light")..];
+    let body = &body[..body.find("\n    }\n").unwrap()];
+    assert!(!body.contains("particles"), "no shared particle buffer");
+    assert!(body.contains("viewport"), "drawn in the seat's viewport");
+    let mut w = raised();
+    assert_eq!(thank_as(&mut w, B, &person(A), 1), Ok(()));
+    let _g = persona_bound::bound_as(1, Some(A));
+    let near = glam::Vec3::new(PLAQUE.0 as f32 + 0.5, PLAQUE.1 as f32, PLAQUE.2 as f32 + 2.0);
+    assert_eq!(plaque::lights(&w, 0, near), vec![PLAQUE], "the recipient's seat");
+    assert!(plaque::lights(&w, 1, near).is_empty(), "a second seat at the same spot: no light");
+    let game = include_str!("../game_loop.rs");
+    assert!(!game.contains("self.draw_plaque_lights(pidx);"), "not from the tick");
+}
+
+/// Review majors 3 and 5 — the client wiring: Escape drops seat 0's arm before its action is chosen; the Use branch
+/// for an armed seat sits before every other Use arm and takes a Use at the sky; a seat's own windows drop its arm
+/// (another seat's never: no shared opening counter in `RibbonArm::holds`); raising day queues a seat with another
+/// window open and opens it with the Raise's reach.
+#[test]
+fn the_ribbon_and_raising_day_wiring() {
+    let lib = include_str!("../lib.rs");
+    let esc = lib.find("KeyCode::Escape => {").unwrap();
+    let drop = lib[esc..].find("state.drop_armed_ribbon(0);").expect("Escape drops the arm") + esc;
+    assert!(drop < lib[esc..].find("let esc_action").unwrap() + esc);
+    let game = include_str!("../game_loop.rs");
+    let armed = game.find("self.use_armed_ribbon(pidx, aimed);").expect("the armed Use");
+    let fished = game.find("let mut fished = false;").unwrap();
+    let fresh = game.find("let fresh_use = !self.shield_press").unwrap();
+    let mob = game[fresh..].find("joined_mob_under_crosshair(pidx)").unwrap() + fresh;
+    assert!(armed < fished && armed < game.find("if let Some(pos) = self.players[pidx].target_block {").unwrap());
+    assert!(armed > fresh && armed < mob);
+    let stone = include_str!("../works_game.rs");
+    assert!(stone.contains("self.players[pidx].armed_ribbon = None;"), "the seat's stone window drops its arm");
+    let pg = include_str!("../works_plaque_game.rs");
+    assert!(pg.contains("raising_queue[pidx] = Some(cell)") && pg.contains("self.open_work_plaque_as(pidx, cell, true)"));
+    assert!(pg.contains("if w.raising_day {"), "the raising-day reach");
+    let arm = include_str!("../works/plaque.rs");
+    let holds = &arm[arm.find("pub fn holds(&self").unwrap()..];
+    assert!(!holds[..holds.find("\n    }").unwrap()].contains("opening"), "no shared opening counter");
 }

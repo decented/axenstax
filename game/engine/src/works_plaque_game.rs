@@ -19,6 +19,9 @@ pub struct PlaqueWindow {
     pub holder: Holder,
     pub plaque: Cell,
     pub note: Option<&'static str>,
+    /// Opened on raising day (S9-9 carry-in): it stays while the seat is within the Raise's reach of the stone
+    /// (`raise::HOLD_REACH`, the rule it was opened by), not the ordinary container reach of the plaque.
+    pub raising_day: bool,
 }
 
 /// What a seat sees after hanging a Ribbon, and what it is told when it arms one.
@@ -26,6 +29,8 @@ pub const ARMED_TOAST: &str = "Use an empty space to hang the ribbon.";
 pub const HUNG_TOAST: &str = "The ribbon is hung.";
 pub const THANKED_NOTE: &str = "Your thanks is left at the plaque.";
 pub const GARLAND_NOTE: &str = "You left a garland.";
+/// What a seat is told when its armed Ribbon is put away by a Use that does not hang it.
+pub const PUT_AWAY_TOAST: &str = "The ribbon is put away. Open the plaque to hang it.";
 
 impl GameState {
     /// Local seat `pidx`'s Work participant key now (one sign-in read), for the plaque's body.
@@ -37,11 +42,15 @@ impl GameState {
     /// Local seat `pidx` opens the plaque window at `cell` (a Use on a Work Plaque, or raising day). A new opening:
     /// an armed Ribbon of the seat drops with it (`RibbonArm::holds` reads the opening).
     pub(crate) fn open_work_plaque(&mut self, pidx: usize, cell: Cell) {
+        self.open_work_plaque_as(pidx, cell, false);
+    }
+
+    fn open_work_plaque_as(&mut self, pidx: usize, cell: Cell, raising_day: bool) {
         let Some(stone) = plaque::at_plaque(&self.world, cell).and_then(|at| self.world.works.get(at)).map(|w| w.stone) else { return };
         self.works_windows.openings = self.works_windows.openings.wrapping_add(1);
         let holder = Holder::open(&self.world, pidx, stone, self.works_windows.openings, self.works_windows.visit);
         self.players[pidx].armed_ribbon = None;
-        self.players[pidx].open_work_plaque = Some(Box::new(PlaqueWindow { holder, plaque: cell, note: None }));
+        self.players[pidx].open_work_plaque = Some(Box::new(PlaqueWindow { holder, plaque: cell, note: None, raising_day }));
         if pidx == 0 {
             self.release_cursor();
         }
@@ -61,7 +70,11 @@ impl GameState {
         let p = w.plaque;
         w.holder.holds(&self.world, pidx, self.works_windows.visit, self.players[pidx].combat.dead)
             && plaque::at_plaque(&self.world, p).and_then(|at| self.world.works.get(at)).is_some_and(|r| r.stone == w.holder.stone)
-            && crate::container_window::container_in_reach(self.players[pidx].player.eye_pos(), [p.0, p.1, p.2])
+            && if w.raising_day {
+                self.players[pidx].player.pos.distance(cell_centre(w.holder.stone)) <= crate::works::raise::HOLD_REACH
+            } else {
+                crate::container_window::container_in_reach(self.players[pidx].player.eye_pos(), [p.0, p.1, p.2])
+            }
     }
 
     /// Draw seat `pidx`'s plaque window, or close it when it is no longer the seat's.
@@ -86,8 +99,8 @@ impl GameState {
                 let day = crate::shelf::day_of_tick(self.tick_counter);
                 match plaque::thank(&mut self.world, pidx, &win.holder, &to, part, day, || crate::works::pick::saved_owner(&name)) {
                     Ok(()) => {
-                        // A new holder on the row as it is now: the window goes on.
-                        self.open_work_plaque(pidx, win.plaque);
+                        // A new holder on the row as it is now: the window goes on (by the reach it opened with).
+                        self.open_work_plaque_as(pidx, win.plaque, win.raising_day);
                         THANKED_NOTE
                     }
                     Err(why) => why.line(),
@@ -103,7 +116,7 @@ impl GameState {
                 if pidx == 0 {
                     self.capture_cursor();
                 }
-                self.toast = Some((ARMED_TOAST.to_string(), std::time::Instant::now() + std::time::Duration::from_secs(4)));
+                self.toast = Some((ARMED_TOAST.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(4)));
                 return;
             }
         };
@@ -112,13 +125,16 @@ impl GameState {
         }
     }
 
-    /// Seat `pidx`'s armed Ribbon is hung at `cell` (its place-use), or refused; the arm drops either way.
-    pub(crate) fn hang_armed_ribbon(&mut self, pidx: usize, cell: Cell) {
+    /// Seat `pidx`'s Use while armed (S9-9 carry-in: it takes the seat's next Use, whatever it aims at): aimed at a
+    /// face (`aimed`: the block hit and the cell beside it) the Ribbon is hung there or refused; at nothing (the sky) it is put away. The
+    /// arm drops either way.
+    pub(crate) fn use_armed_ribbon(&mut self, pidx: usize, aimed: Option<(Cell, Cell)>) {
         let Some(arm) = self.players[pidx].armed_ribbon.take() else { return };
-        let line = if !arm.holds(&self.world, pidx, self.works_windows.visit, self.players[pidx].combat.dead, self.works_windows.openings) {
+        let line = if !arm.holds(&self.world, pidx, self.works_windows.visit, self.players[pidx].combat.dead) {
             plaque::RibbonRefusal::LookAgain.line()
-        } else {
-            match plaque::place_ribbon(&mut self.world, pidx, &arm, cell, self.is_creative) {
+        } else if let Some((on, cell)) = aimed {
+            let gate = plaque::RibbonEdit { creative: self.is_creative, edit: self.play_mode.can_edit_world(), on };
+            match plaque::place_ribbon(&mut self.world, pidx, &arm, cell, gate) {
                 Ok(()) => {
                     self.rebuild_chunk_at(cell.0, cell.1, cell.2);
                     self.audio.play_place();
@@ -126,19 +142,27 @@ impl GameState {
                 }
                 Err(why) => why.line(),
             }
+        } else {
+            PUT_AWAY_TOAST
         };
-        self.toast = Some((line.to_string(), std::time::Instant::now() + std::time::Duration::from_secs(3)));
+        self.toast = Some((line.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
+    }
+
+    /// Seat `pidx`'s Back or Escape (S9-9 carry-in, every path): its armed Ribbon drops. `true` when one did.
+    pub(crate) fn drop_armed_ribbon(&mut self, pidx: usize) -> bool {
+        self.players.get_mut(pidx).and_then(|p| p.armed_ribbon.take()).is_some()
     }
 
     /// Each tick (local seats): an armed Ribbon that no longer holds drops; a raising queued since the last tick
-    /// opens its plaque window for each local seat alive within the Raise's reach of the stone (thanks page first).
+    /// opens its plaque window for each local seat alive within the Raise's reach of the stone (thanks page first),
+    /// and a seat with another window open has it waiting until that window closes (S9-9 carry-in).
     pub(crate) fn refresh_work_plaques(&mut self) {
         if self.joined() {
             return;
         }
         for pidx in 0..self.players.len() {
             let drop = self.players[pidx].armed_ribbon.as_ref().is_some_and(|arm| {
-                !arm.holds(&self.world, pidx, self.works_windows.visit, self.players[pidx].combat.dead, self.works_windows.openings)
+                !arm.holds(&self.world, pidx, self.works_windows.visit, self.players[pidx].combat.dead)
             });
             if drop {
                 self.players[pidx].armed_ribbon = None;
@@ -146,24 +170,50 @@ impl GameState {
         }
         for stone in self.world.works_holds.take_raised() {
             let Some(cell) = self.world.works.at_stone(stone).and_then(|at| self.world.works.get(at)).and_then(plaque::plaque_cell) else { continue };
-            let centre = glam::Vec3::new(stone.0 as f32 + 0.5, stone.1 as f32 + 0.5, stone.2 as f32 + 0.5);
-            for pidx in 0..self.players.len() {
+            for pidx in 0..self.players.len().min(self.works_windows.raising_queue.len()) {
                 let p = &self.players[pidx];
-                if !p.combat.dead && p.player.pos.distance(centre) <= crate::works::raise::HOLD_REACH && !self.seat_modal_open(pidx) {
-                    self.open_work_plaque(pidx, cell);
+                if !p.combat.dead && p.player.pos.distance(cell_centre(stone)) <= crate::works::raise::HOLD_REACH {
+                    self.works_windows.raising_queue[pidx] = Some(cell);
+                }
+            }
+        }
+        for pidx in 0..self.players.len().min(self.works_windows.raising_queue.len()) {
+            if self.works_windows.raising_queue[pidx].is_some() && !self.seat_modal_open(pidx) && self.players[pidx].open_work_plaque.is_none() {
+                let Some(cell) = self.works_windows.raising_queue[pidx].take() else { continue };
+                if !self.players[pidx].combat.dead {
+                    self.open_work_plaque_as(pidx, cell, true);
                 }
             }
         }
     }
 
-    /// The plaques local seat `pidx` sees its waiting-thanks light on (draw time), as a few sparkles each.
-    pub(crate) fn draw_plaque_lights(&mut self, pidx: usize) {
-        if self.joined() || self.world.works.is_empty() || !self.tick_counter.is_multiple_of(10) {
+    /// Seat `pidx`'s waiting-thanks light (S9-9 carry-in): a small mark over each plaque with a thanks to the seat's
+    /// person waiting, drawn in that seat's own viewport only (the particle buffer is shared by every viewport).
+    pub(crate) fn draw_plaque_lights(&mut self, pidx: usize, viewport: &crate::screen::ViewportRect) {
+        if self.joined() || self.world.works.is_empty() || self.players[pidx].combat.dead {
             return;
         }
-        for cell in plaque::lights(&self.world, pidx, self.players[pidx].player.pos) {
-            let at = glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32 + 1.1, cell.2 as f32 + 0.5);
-            self.particles.puff(at, glam::Vec3::Y, 1, self.tick_counter ^ (cell.0 as u64).wrapping_mul(0x9E37_79B9));
+        let cells = plaque::lights(&self.world, pidx, self.players[pidx].player.pos);
+        if cells.is_empty() {
+            return;
+        }
+        let ctx = &self.renderer.egui.ctx;
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let (x, y) = (viewport.x as f32 / ppp, viewport.y as f32 / ppp);
+        let (w, h) = (viewport.width as f32 / ppp, viewport.height as f32 / ppp);
+        let view_proj = self.players[pidx].camera.view_projection_matrix();
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::new(("plaque_lights", pidx))))
+            .with_clip_rect(egui::Rect::from_min_size(egui::pos2(x, y), egui::vec2(w, h)));
+        let pulse = 3.0 + (self.tick_counter % 20) as f32 * 0.1;
+        for cell in cells {
+            let at = glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32 + 1.2, cell.2 as f32 + 0.5);
+            let Some((sx, sy)) = crate::standing_show::project_to_viewport(view_proj, at, x, y, w, h) else { continue };
+            painter.circle_filled(egui::pos2(sx, sy), pulse, egui::Color32::from_rgba_unmultiplied(255, 220, 140, 200));
         }
     }
+}
+
+/// The centre of block `c`.
+fn cell_centre(c: Cell) -> glam::Vec3 {
+    glam::Vec3::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5, c.2 as f32 + 0.5)
 }

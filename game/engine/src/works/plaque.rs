@@ -127,6 +127,19 @@ pub enum RibbonRefusal {
     ForeignPlot,
     Commons,
     NoRoom,
+    /// The world takes no edits from this seat (Adventure, a read-only world): `PlayMode::can_edit_world`.
+    NoEdit,
+    /// Aimed at a track or a cable: they are not a surface to hang from (the ordinary placement rule).
+    OnRail,
+}
+
+/// The ordinary edit gate a Ribbon goes through (S9-9 carry-in): Creative (no Plot rule), whether the world takes
+/// edits from the seat at all, and the block the Use aimed at (the Ribbon hangs beside it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RibbonEdit {
+    pub creative: bool,
+    pub edit: bool,
+    pub on: Cell,
 }
 
 impl RibbonRefusal {
@@ -140,6 +153,8 @@ impl RibbonRefusal {
             Self::ForeignPlot => "This land belongs to another player.",
             Self::Commons => "Ribbons are not hung on the Commons.",
             Self::NoRoom => super::table::NO_ROOM_AT_THE_PLAQUE,
+            Self::NoEdit => "You can't change this world.",
+            Self::OnRail => "You can't build on a track or a cable.",
         }
     }
 }
@@ -175,10 +190,12 @@ pub struct RibbonArm {
 
 impl RibbonArm {
     /// Is the seat still armed this frame: the holder still holds (same stamp, visit, stone and Work, alive), the
-    /// plaque was not opened again since (`opening_now`, the game's last opening), and the thanks is still there.
-    pub fn holds(&self, world: &World, seat: usize, visit: u64, dead: bool, opening_now: u64) -> bool {
-        opening_now == self.holder.opening
-            && self.holder.holds(world, seat, visit, dead)
+    /// Work's row is still at the revision the window was opened on (S9-9 carry-in: a thanks or any change since
+    /// drops it), and the thanks is still there. A new window at the same seat drops the arm where it opens
+    /// (`GameState::open_work_plaque`, `open_work_stone`); another seat's window never does.
+    pub fn holds(&self, world: &World, seat: usize, visit: u64, dead: bool) -> bool {
+        self.holder.holds(world, seat, visit, dead)
+            && row_of(world, &self.holder).is_some_and(|at| world.works.rev(at) == self.holder.rev)
             && row_of(world, &self.holder).and_then(|at| world.works.get(at)).is_some_and(|w| w.thanks.iter().any(|t| t.from == self.from))
     }
 }
@@ -297,6 +314,14 @@ pub fn offer(world: &World, at: usize, giver: &WorkKey) -> Option<Offer> {
             to.push((k.clone(), label(world, w.place, k, Route::Local)));
         }
     }
+    // S9-9 carry-in — two people with one label stay told apart in the picker: "Bea (1)", "Bea (2)", in deed order.
+    let labels: Vec<String> = to.iter().map(|(_, l)| l.clone()).collect();
+    for (i, (_, l)) in to.iter_mut().enumerate() {
+        if labels.iter().filter(|o| **o == labels[i]).count() > 1 {
+            let n = labels[..=i].iter().filter(|o| **o == labels[i]).count();
+            *l = format!("{} ({n})", labels[i]);
+        }
+    }
     let stages = super::def::work(w.id).map_or(0, |d| d.stages.len());
     let parts = (0..stages).filter_map(|p| u8::try_from(p).ok()).filter_map(|p| Some((p, part_name(w, p)?))).collect();
     Some(Offer { rev: world.works.rev(at)?, to, parts })
@@ -401,9 +426,17 @@ const RIBBON_WHAT: &str = "works::plaque::place_ribbon";
 /// The one Ribbon writer: local seat `seat`, armed with `arm`, hangs it at `cell` (its next place-use). Inside the
 /// seat's sign-in check: the Work must still be the arm's; the seat's person (the key the commit is handed, through
 /// the participant rule) must be the receiver of a thanks from `arm.from` whose Ribbon is not hanging; the cell must
-/// be empty, in the world and loaded, outside another's Plot (Survival) and outside a Commons; then the row is
+/// be empty, in the world and loaded, outside another's Plot (Survival) and outside a Commons, and the seat must pass
+/// the ordinary edit gate (`gate`: the world takes its edits, the aimed block is no track or cable); then the row is
 /// recorded if it fits, and only then the block is written.
-pub fn place_ribbon(world: &mut World, seat: usize, arm: &RibbonArm, cell: Cell, creative: bool) -> Result<(), RibbonRefusal> {
+pub fn place_ribbon(world: &mut World, seat: usize, arm: &RibbonArm, cell: Cell, gate: RibbonEdit) -> Result<(), RibbonRefusal> {
+    let creative = gate.creative;
+    if !gate.edit {
+        return Err(RibbonRefusal::NoEdit);
+    }
+    if matches!(world.get_block(gate.on.0, gate.on.1, gate.on.2), crate::rail::TRACK | block::CABLE | block::CABLE_LIT) {
+        return Err(RibbonRefusal::OnRail);
+    }
     persona_bound::commit_at(seat, arm.holder.stamp, RIBBON_WHAT, |persona| {
         let at = row_of(world, &arm.holder).ok_or(RibbonRefusal::LookAgain)?;
         let w = world.works.get(at).ok_or(RibbonRefusal::LookAgain)?;
@@ -455,14 +488,16 @@ pub fn ribbon_gone(world: &mut World, cell: Cell) {
     }
 }
 
-/// The restore's Ribbon line: a row whose cell (its chunk loaded) holds no Ribbon is dropped.
+/// The restore's Ribbon line: a row whose cell (its chunk loaded) holds no Ribbon is dropped, and so is a row whose
+/// giver left no thanks (S9-9 carry-in; `state::check_row` refuses one at decode).
 pub fn reconcile(world: &mut World) {
     let mut gone: Vec<(usize, Cell)> = Vec::new();
     for at in 0..world.works.len() {
         let Some(w) = world.works.get(at) else { continue };
-        for (c, _) in &w.ribbons {
+        for (c, g) in &w.ribbons {
             let (cx, cy, cz) = World::block_to_chunk(c.0, c.1, c.2);
-            if world.chunk_for_block_read(cx, cy, cz).is_some() && world.get_block(c.0, c.1, c.2) != block::RIBBON {
+            let orphan = !w.thanks.iter().any(|t| t.from == *g);
+            if orphan || (world.chunk_for_block_read(cx, cy, cz).is_some() && world.get_block(c.0, c.1, c.2) != block::RIBBON) {
                 gone.push((at, *c));
             }
         }

@@ -40,6 +40,8 @@ fn at_raise_with(setters: [Setter; 4], used: u8, ready: u8) -> World {
         r.hands_used_keystones = used;
         r.hands_ready = ready;
     }));
+    // S9-9 carry-in — the lamp room's plinth (the raising waits for a lamp with nothing under it).
+    w.set_block(LAMP.0, LAMP.1 - 1, LAMP.2, block::COBBLESTONE);
     w
 }
 
@@ -767,6 +769,7 @@ fn a_raising_whose_plaque_column_is_absent_writes_nothing() {
     saved.works[0].stage_anchor = None;
     w.works.install(saved);
     w.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    w.set_block(stone.0, stone.1 + 33, stone.2, block::COBBLESTONE);
     assert!(!w.is_column_present_at(stone.0, stone.2 + 4), "the plaque's column is absent");
     let a = w.works.at_stone(stone).unwrap();
     assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400), Err(raise::RaiseWait::PlaqueBlocked));
@@ -788,4 +791,36 @@ fn the_raised_lamp_stands_whatever_meta_its_cell_held() {
     let dropped = crate::support::settle(&mut w, &crate::block::BlockRegistry::new());
     assert!(dropped.is_empty(), "{dropped:?}");
     assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK);
+}
+
+/// S9-9 carry-in (review major 1) — the plinth is taken out after the lamp-room step: the raise waits with the window's
+/// line and writes nothing; the plinth put back, it raises, and the Lantern stands through the support pass.
+#[test]
+fn a_raise_waits_for_the_lamps_plinth_and_the_lamp_stands_once_it_is_back() {
+    let mut w = at_raise();
+    stand_the_stage_plans(&mut w);
+    // The fixture set the row's step by hand: the indexes as a load would build them (no stale footing scan).
+    crate::works::save::reconcile(&mut w);
+    let under = w.get_block(LAMP.0, LAMP.1 - 1, LAMP.2);
+    assert_ne!(under, block::AIR, "the lamp room has a plinth");
+    w.set_block(LAMP.0, LAMP.1 - 1, LAMP.2, block::AIR);
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "held: no plinth");
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), block::AIR, "no lamp written");
+    assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::AIR, "no plaque written");
+    let a = at(&w);
+    assert_eq!(raise::view(&w, a, T0 + 400, &[body(0, Vec3::ZERO)]).and_then(|v| v.wait), Some(raise::LAMP_SUPPORT));
+    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400), Err(raise::RaiseWait::LampUnsupported));
+    w.set_block(LAMP.0, LAMP.1 - 1, LAMP.2, under);
+    assert!(hold(&mut w, 0, T0 + 410));
+    beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w), "the plinth back: raised (stage {}, step {}, ready {})", row(&w).stage, row(&w).step, row(&w).hands_ready);
+    let reg = crate::block::BlockRegistry::new();
+    crate::support::settle(&mut w, &reg);
+    for t in 0..3 {
+        crate::support::tick_support(&mut w, &reg);
+        beat(&mut w, T0 + 440 + t * 20, &[body(0, Vec3::ZERO)]);
+    }
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK, "the lamp stands");
 }

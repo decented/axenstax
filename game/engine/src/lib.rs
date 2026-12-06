@@ -3355,6 +3355,8 @@ impl ApplicationHandler for App {
                             // which would conflict with that match's mutable
                             // borrow of the `mode` field if called from inside it.
                             let any_panel_open = state.p0_ui_modal_open();
+                            // Tier 3 S9-9 carry-in — Escape drops seat 0's armed Ribbon, whatever path it takes next.
+                            state.drop_armed_ribbon(0);
                             // Escape (Android Back) while Settings is open closes Settings and
                             // nothing else: back to the lobby menu or the pause menu it was opened
                             // from. It never quits the app or resumes the game from Settings.

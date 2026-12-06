@@ -64,6 +64,8 @@ pub const LAMP_BLOCK: block::BlockId = block::LANTERN;
 pub const CLEAR_LAMP: &str = "Clear the lamp's place.";
 /// The window's line when the plaque's cell is not clear.
 pub const CLEAR_PLAQUE: &str = "Clear the plaque's place by the stone.";
+/// The window's line when the lamp would have nothing to stand on (S9-9 carry-in: its plinth is gone).
+pub const LAMP_SUPPORT: &str = "The lamp needs its plinth to stand on.";
 /// What a plain Use on the Cornerstone in its Raise step says (S9-7 carry-in: it is a hold, never silent).
 pub const RAISE_USE_TOAST: &str = "Hold Use together to raise it. Sneak and Use opens the window.";
 
@@ -94,6 +96,8 @@ struct Hold {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RaiseWait {
     LampBlocked,
+    /// The lamp's cell is clear, but a Lantern there would not be supported (the plinth under it is gone).
+    LampUnsupported,
     PlaqueBlocked,
 }
 
@@ -101,6 +105,7 @@ impl RaiseWait {
     pub fn line(self) -> &'static str {
         match self {
             RaiseWait::LampBlocked => CLEAR_LAMP,
+            RaiseWait::LampUnsupported => LAMP_SUPPORT,
             RaiseWait::PlaqueBlocked => CLEAR_PLAQUE,
         }
     }
@@ -348,10 +353,14 @@ fn writable(world: &World, cell: Cell) -> bool {
 }
 
 /// Why a raising writing `lamp` and `plaque` would wait now (S9-7 carry-in: the raising and the window read the same
-/// rule, against the cells as they are): each cell must be writable and clear.
+/// rule, against the cells as they are): each cell must be writable and clear, and the lamp supported.
 fn blocked(world: &World, lamp: Cell, plaque: Cell) -> Option<RaiseWait> {
     if !writable(world, lamp) || !clear(world.get_block(lamp.0, lamp.1, lamp.2)) {
         return Some(RaiseWait::LampBlocked);
+    }
+    // S9-9 carry-in — the standing lamp the raising writes must stand (the support pass would drop it as an item).
+    if !crate::support::is_supported(world, crate::plan_wash::blocks(), lamp, LAMP_BLOCK, 0) {
+        return Some(RaiseWait::LampUnsupported);
     }
     if !writable(world, plaque) || !clear(world.get_block(plaque.0, plaque.1, plaque.2)) {
         return Some(RaiseWait::PlaqueBlocked);

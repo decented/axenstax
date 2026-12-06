@@ -30,12 +30,16 @@ pub struct StoneWindow {
 pub struct WorksWindows {
     pub visit: u64,
     pub openings: u64,
+    /// S9-9 carry-in — per local seat, a raising-day plaque window waiting for another window of the seat to close
+    /// (the newest raising wins; dropped at a world change).
+    pub raising_queue: [Option<crate::places::state::Cell>; 4],
 }
 
 impl WorksWindows {
     /// A world change or a leave: a window opened in the last visit belongs to nobody now.
     pub fn new_visit(&mut self) {
         self.visit = self.visit.wrapping_add(1);
+        self.raising_queue = [None; 4];
     }
 }
 
@@ -96,6 +100,8 @@ impl GameState {
         self.works_windows.openings = self.works_windows.openings.wrapping_add(1);
         let stone = (cell[0], cell[1], cell[2]);
         let holder = Holder::open(&self.world, pidx, stone, self.works_windows.openings, self.works_windows.visit);
+        // S9-9 carry-in — a new window at this seat drops its armed Ribbon (another seat's never does).
+        self.players[pidx].armed_ribbon = None;
         let sites = if pick::asleep() { Vec::new() } else { self.work_sites(pidx, stone) };
         self.players[pidx].open_work_stone = Some(Box::new(StoneWindow { holder, sites, note: None }));
         if pidx == 0 {

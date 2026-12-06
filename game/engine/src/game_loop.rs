@@ -8380,12 +8380,9 @@ impl super::GameState {
         // Work is in its Raise step refreshes its hold, before this tick's works phase (standalone, below, or the
         // authority window after this tick); any other seat releases its own.
         self.refresh_raise_holds(&intents);
-        // Tier 3 S9-8 — armed Ribbons that no longer hold drop; raising day opens the plaque for the seats present;
-        // the waiting-thanks light.
+        // Tier 3 S9-8 — armed Ribbons that no longer hold drop; raising day opens the plaque for the seats present
+        // (the waiting-thanks light is drawn per viewport, `draw_plaque_lights`).
         self.refresh_work_plaques();
-        for pidx in 0..self.players.len() {
-            self.draw_plaque_lights(pidx);
-        }
 
         // ── Part B: Per-player physics tick ───────────────────────────────────
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
@@ -15521,6 +15518,21 @@ impl super::GameState {
                 intent.place_block = false;
                 intent.use_held = false;
             }
+            // Tier 3 S9-8 / S9-9 carry-in — a seat armed with a Ribbon spends its next Use on it, before any other arm:
+            // hung against the face it aims at (`works::plaque::place_ribbon`, the one Ribbon writer, behind the
+            // ordinary edit gate), or put away when it aims at nothing; the arm drops whatever happens.
+            if intent.place_block
+                && intent.cursor_captured
+                && self.players[pidx].place_cooldown == 0
+                && self.players[pidx].armed_ribbon.is_some()
+                && !self.joined()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| ((pos[0], pos[1], pos[2]), (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2])));
+                self.use_armed_ribbon(pidx, aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
             // The swing arming in `tick` reads this: a held right-click that
             // routes to the off-hand swings the left hand (first person).
             if intent.place_block && intent.cursor_captured && hand == crate::hands::Hand::Off {
@@ -16571,14 +16583,6 @@ impl super::GameState {
 
                 if let Some(pos) = self.players[pidx].target_block {
                     let target_blk = self.world.get_block(pos[0], pos[1], pos[2]);
-                    // Tier 3 S9-8 — a seat armed with a Ribbon hangs it with this place-use, against the face it aims
-                    // at (`works::plaque::place_ribbon`, the one Ribbon writer); the arm drops whatever happens.
-                    if self.players[pidx].armed_ribbon.is_some() && !self.joined() {
-                        let face = self.players[pidx].target_face;
-                        self.hang_armed_ribbon(pidx, (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2]));
-                        self.players[pidx].place_cooldown = 8;
-                        continue;
-                    }
                     if target_blk == block::CRAFTING_TABLE {
                         // C3a-2a — only a table in reach of the body opens, by
                         // the rule its screen closes by (`window::table_in_reach`):
@@ -23724,6 +23728,8 @@ impl super::GameState {
 
             // Tier 3 S2 B5b (T §7.4) — a villager's greeting, over its head.
             self.draw_villager_greetings(pidx, &screen.viewport);
+            // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
+            self.draw_plaque_lights(pidx, &screen.viewport);
 
             // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
             // when the player's crosshair targets a campfire block within
