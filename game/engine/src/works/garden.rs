@@ -652,3 +652,8 @@ pub fn view(world: &World, at: usize) -> Option<GardenView> {
     let t = world.works_cells.garden.tallies.get(&work_ref(w));
     Some(GardenView { columns: t.map_or(0, |t| t.columns), cells, kinds_now: t.map_or(0, |t| t.distinct), kinds })
 }
+
+/// RED stub (S9-6 carry-in): the grown-form rule is not written yet.
+pub fn is_grown_form(_b: BlockId) -> bool {
+    false
+}

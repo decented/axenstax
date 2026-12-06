@@ -111,6 +111,7 @@ impl GameState {
                 raised: !r.under_way(),
                 build: self.work_build_offer(pidx, r, &w.holder),
                 keystones: self.world.works.at_stone(w.holder.stone).and_then(|at| crate::works::sockets::view(&self.world, at, Some((&w.holder.key, pidx)))),
+                garden: self.world.works.at_stone(w.holder.stone).and_then(|at| crate::works::garden::view(&self.world, at)),
                 note: w.note,
             },
             None => StoneView::Choose {

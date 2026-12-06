@@ -43,6 +43,8 @@ pub enum StoneView {
         build: Option<BuildOffer>,
         /// The Keystones step's row (S9-5), in that step only.
         keystones: Option<crate::works::sockets::KeystonesView>,
+        /// The Grown step's counts (S9-6 carry-in), in that step only.
+        garden: Option<crate::works::garden::GardenView>,
         note: Option<&'static str>,
     },
 }
@@ -120,6 +122,19 @@ pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a
 /// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
 pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
 
+/// The Grown step's line (S9-6 carry-in): the columns of the ring grown since the step began and the kinds among them,
+/// against what the step needs. Numbers about the Work, never about a person; each shown at most at its need (the
+/// step completes at the next works beat once both are met).
+pub fn garden_line(g: &crate::works::garden::GardenView) -> String {
+    format!(
+        "Garden grown: {} of {} columns, {} of {} kinds.",
+        g.columns.min(g.cells),
+        g.cells,
+        g.kinds_now.min(u16::from(g.kinds)),
+        g.kinds
+    )
+}
+
 /// "Build the <stage>" for the stage under way.
 pub fn build_label(def: &WorkDef, stage: u8) -> String {
     let name = def.stages.get(usize::from(stage)).map_or("next stage", |s| s.name.as_str());
@@ -189,7 +204,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                 ui.label(egui::RichText::new(*n).weak());
             }
         }
-        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, note } => {
+        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, garden, note } => {
             ui.heading(name.as_str());
             ui.label(format!("Chosen on day {chosen_day}."));
             if let Some(def) = crate::works::def::work(*id) {
@@ -229,6 +244,10 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                     for line in keystone_lines(k) {
                         ui.label(line);
                     }
+                }
+                if let Some(g) = garden {
+                    ui.add_space(4.0);
+                    ui.label(garden_line(g));
                 }
             }
             if let Some(n) = note {

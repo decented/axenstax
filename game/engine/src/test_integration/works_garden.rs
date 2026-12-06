@@ -510,3 +510,203 @@ fn garden_figures_from_before_the_step_are_cleared_when_it_begins() {
     let r = row(&w);
     assert!(r.planted.is_empty() && r.grown.is_empty(), "nothing from before counts");
 }
+
+// ── S9-6 carry-in (review s9-6-diff-codex; the builder's leftovers) ─────────────────────────
+
+/// Save `w` as `name`; open it in a `--no-lend` session (the Works asleep: the field carried, none in play), run
+/// `asleep` on that world and save it again; open it awake.
+fn through_a_sleeping_session(w: &World, name: &str, asleep: impl FnOnce(&mut World)) -> World {
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
+    save::save_world(name, w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut sleeping = World::new();
+    sleeping.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
+    save::load_world(name, &mut sleeping).unwrap();
+    assert!(sleeping.works.is_empty(), "no Work in play while asleep");
+    asleep(&mut sleeping);
+    save::save_world(name, &sleeping, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
+    let mut back = World::new();
+    save::load_world(name, &mut back).unwrap();
+    back
+}
+
+/// Review major (the deadlock) — a counted crop alone in its section, removed while the Works sleep: the save omits
+/// the empty section, the row still names the column, and the recheck reads the missing section of the present
+/// column as air and drops it. The 24 other columns complete the step.
+#[test]
+fn a_counted_top_in_a_section_the_save_omitted_is_air_and_does_not_hold_completion() {
+    let _g = WorldsRootGuard::new("works-garden-omitted");
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_garden();
+    crops(&mut w, 24, None, 0);
+    // A section bottom above everything else, its support just below the boundary (chunk column (1, -1), present).
+    let y = (BASE + 32).div_euclid(16) * 16;
+    let c = (19, y, -3);
+    w.set_block(c.0, y - 1, c.2, block::DIRT);
+    w.set_block(c.0, y, c.2, block::WHEAT_STAGE_2);
+    garden::grow_crop(&mut w, c, block::WHEAT_STAGE_3, T0);
+    assert_eq!(view(&w).columns, 25);
+    let mut back = through_a_sleeping_session(&w, "garden-omitted", |s| s.set_block(c.0, c.1, c.2, block::AIR));
+    assert!(back.get_chunk(c.0.div_euclid(16), y.div_euclid(16), c.2.div_euclid(16)).is_none(), "the empty section was not saved");
+    assert!(back.is_column_present_at(c.0, c.2), "its column is");
+    assert_eq!(view(&back).columns, 25, "the carried row still names it");
+    beats(&mut back, T0, 3);
+    assert_eq!(stage_step(&back), (3, 0), "the missing section is air: the entry is dropped and 24 complete");
+}
+
+/// Review major (grown form) — a ripe crop replaced by an immature crop of the same family while the Works sleep is
+/// no grown column: the recheck asks for a grown form, not only the kind.
+#[test]
+fn a_ripe_crop_replaced_by_an_immature_one_of_its_family_while_asleep_is_dropped() {
+    let _g = WorldsRootGuard::new("works-garden-immature");
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_garden();
+    let cells = crops(&mut w, 24, None, 0);
+    let c = cells[0];
+    assert_eq!(w.get_block(c.0, c.1, c.2), block::WHEAT_STAGE_3);
+    let mut back = through_a_sleeping_session(&w, "garden-immature", |s| s.set_block(c.0, c.1, c.2, block::WHEAT_STAGE_1));
+    assert_eq!(view(&back).columns, 24);
+    beats(&mut back, T0, 3);
+    assert_eq!(stage_step(&back), (2, 0), "23 grown columns do not complete");
+    assert_eq!(view(&back).columns, 23);
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let i = garden::ring_index(lh, STONE, c.0, c.2).unwrap();
+    assert!(!row(&back).grown.iter().any(|g| g.0 == i), "the immature wheat's column is gone");
+    assert!(garden::is_grown_form(block::WHEAT_STAGE_3) && garden::is_grown_form(block::OAK_LEAVES) && garden::is_grown_form(block::OAK_LOG));
+    assert!(!garden::is_grown_form(block::WHEAT_STAGE_1) && !garden::is_grown_form(block::SAPLING_OAK));
+}
+
+/// Review major (attribution) — a sapling one column beyond the ring's outer edge: the leaves that top a ring column
+/// count, by the column that grew, with no planter (the sapling was planted outside the ring, so nobody's).
+#[test]
+fn leaves_that_top_a_ring_column_count_wherever_the_trunk_stands() {
+    let _p = persona_bound::bound_as(1, Some(A));
+    let mut w = at_garden();
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let c = (21, BASE, -2);
+    assert_eq!(garden::ring_index(lh, STONE, c.0, c.2), None, "the trunk is outside the ring");
+    w.set_block(c.0, c.1 - 1, c.2, block::GRASS);
+    assert!(!plant(&mut w, 0, c, block::SAPLING_OAK, T0), "outside the ring: nothing recorded");
+    grow_tree(&mut w, c, T0);
+    let r = row(&w);
+    let edge: Vec<_> = r.grown.iter().filter(|g| garden::ring_column(lh, STONE, g.0).is_some_and(|(x, _)| x == 20)).collect();
+    assert!(!edge.is_empty(), "the canopy tops ring columns at x = 20: {:?}", r.grown);
+    assert!(r.grown.iter().all(|g| g.3.is_none()), "no planter recorded");
+}
+
+/// Review major (attribution) — two Works whose rings overlap (a second Lighthouse 20 columns east, of another place:
+/// its ring x 16..=40, the first's -4..=20): a crop planted and ripened in the overlap counts in each, with its
+/// planter in each.
+#[test]
+fn a_crop_in_two_overlapping_rings_counts_for_each_work() {
+    let _p = persona_bound::bound_as(1, Some(A));
+    let mut w = at_garden();
+    let east = (28, BASE, 8);
+    let mut second = row(&w);
+    second.place = crate::places::state::PlaceKey::new(9, 0);
+    second.stone = east;
+    w.works.pick(second).expect("a second Work");
+    build::reindex(&mut w);
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let c = ring(18, 0);
+    assert!(garden::ring_index(lh, STONE, c.0, c.2).is_some() && garden::ring_index(lh, east, c.0, c.2).is_some(), "in both rings");
+    assert!(plant(&mut w, 0, c, block::WHEAT_STAGE_0, T0), "recorded");
+    for stone in [STONE, east] {
+        let r = w.works.get(w.works.at_stone(stone).unwrap()).unwrap();
+        assert_eq!(r.planted, vec![(c, WorkKey::Npub(npub(A)))], "{stone:?}: planted in each");
+    }
+    ripen(&mut w, &[c], T0);
+    for stone in [STONE, east] {
+        let r = w.works.get(w.works.at_stone(stone).unwrap()).unwrap();
+        let i = garden::ring_index(lh, stone, c.0, c.2).unwrap();
+        assert_eq!(r.grown.iter().filter(|g| g.0 == i).count(), 1, "{stone:?}: counted in each");
+        assert_eq!(r.grown[0].3, Some(WorkKey::Npub(npub(A))), "{stone:?}: A's in each");
+        assert!(r.planted.is_empty());
+    }
+    // A write to the shared top drops it from both.
+    w.set_block(c.0, c.1, c.2, block::AIR);
+    for stone in [STONE, east] {
+        assert!(w.works.get(w.works.at_stone(stone).unwrap()).unwrap().grown.is_empty(), "{stone:?}: gone from each");
+    }
+}
+
+/// Review minor — field 69's ring check on an extreme column is a refusal, never an overflow: through the row check
+/// and the decode.
+#[test]
+fn an_extreme_column_in_the_ring_check_is_refused_not_an_overflow() {
+    let _p = persona_bound::bound_as(1, None);
+    let w = at_garden();
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    for (stone, cell) in [((0, BASE, 0), (i32::MIN, BASE, 0)), ((i32::MIN, BASE, i32::MAX), (i32::MAX, BASE, i32::MIN))] {
+        let mut r = row(&w);
+        r.stone = stone;
+        r.planted = vec![(cell, WorkKey::Home)];
+        assert_eq!(crate::works::state::check_row(&r), Err("a planting twice or outside the garden ring"), "{cell:?}");
+        let blob = crate::works::save::encode(&crate::works::state::SavedWorks { works: vec![r], spills: vec![] }).unwrap();
+        let e = crate::works::save::decode(&blob).expect_err("the decode refuses it");
+        assert!(e.contains("garden ring"), "{e}");
+    }
+    assert_eq!(garden::ring_index(lh, (i32::MAX, BASE, 0), i32::MIN, 0), None);
+    assert_eq!(garden::ring_column(lh, (i32::MAX, BASE, 0), 455), None, "past i32::MAX: no column");
+}
+
+/// The builder's leftover (restore_unverified) — an in-place restore on a live world (`works::save::reconcile`, as
+/// the Keep restore runs it after pruning) unverifies every counted column the index already followed.
+#[test]
+fn an_in_place_restore_unverifies_every_counted_column_of_a_live_world() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_garden();
+    crops(&mut w, 10, None, 0);
+    beats(&mut w, T0, 2);
+    let work = crate::works::holder::WorkRef { place: PLACE, incarnation: 1, id: def::LIGHTHOUSE };
+    assert_eq!(w.works_cells.garden.unverified_of(work), 0, "recorded verified");
+    crate::works::save::reconcile(&mut w);
+    assert_eq!(w.works_cells.garden.unverified_of(work), 10, "every entry is re-read after the restore");
+    beats(&mut w, T0 + 100, 1);
+    assert_eq!((w.works_cells.garden.unverified_of(work), view(&w).columns), (0, 10));
+}
+
+/// The builder's leftover — a joiner's planting through a real `HostedServer` (its edit on the wire): a verified
+/// joiner's planting records its persona as the planter; a keyless joiner's is placed and records nobody.
+#[test]
+fn a_joiners_planting_records_its_verified_persona_and_a_keyless_ones_nobody() {
+    use super::places_joined::{cell_beside, edit, rig, wire};
+    for signed in [true, false] {
+        let (_g, mut hs, mut j, slot) = rig(if signed { "garden-plant-signed" } else { "garden-plant-keyless" }, signed);
+        let target = cell_beside(&hs, slot, 2, 0, 0);
+        let stone = (target.0 + 10, target.1, target.2);
+        let world = &mut hs.server.world;
+        world.set_block(target.0, target.1 - 1, target.2, block::GRASS);
+        world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+        let mut r = crate::works::testing::chosen(crate::places::state::PlaceKey::new(stone.0.div_euclid(16), stone.2.div_euclid(16)), stone);
+        (r.stage, r.step, r.step_started_tick) = (2, 0, 0);
+        world.works.pick(r).unwrap();
+        build::reindex(world);
+        let lh = def::work(def::LIGHTHOUSE).unwrap();
+        assert!(garden::ring_index(lh, stone, target.0, target.2).is_some(), "the target is a ring column");
+        wire(&mut j, &mut hs, edit(target, block::SAPLING_OAK));
+        assert_eq!(hs.server.world.get_block(target.0, target.1, target.2), block::SAPLING_OAK, "planted");
+        let r = hs.server.world.works.get(0).unwrap().clone();
+        if signed {
+            let me = WorkKey::Npub(super::places_joined::npub());
+            assert_eq!(r.planted, vec![(target, me)], "the verified joiner is the planter");
+        } else {
+            assert!(r.planted.is_empty(), "a keyless joiner records nobody");
+        }
+        assert_eq!(r.home_as, None, "a joiner never binds the home credit");
+    }
+}
+
+/// The builder's leftover — the Grown step's window line: the Work's columns and kinds against the need, nothing
+/// about a person, each at most its need.
+#[test]
+fn the_grown_steps_window_line_counts_columns_and_kinds_for_the_work() {
+    let _p = persona_bound::bound_as(1, Some(A));
+    let mut w = at_garden();
+    crops(&mut w, 5, Some(0), 0);
+    let v = view(&w);
+    assert_eq!(crate::works_ui::garden_line(&v), "Garden grown: 5 of 24 columns, 3 of 3 kinds.");
+    let over = garden::GardenView { columns: 30, cells: 24, kinds_now: 5, kinds: 3 };
+    assert_eq!(crate::works_ui::garden_line(&over), "Garden grown: 24 of 24 columns, 3 of 3 kinds.");
+    let line = crate::works_ui::garden_line(&v);
+    assert!(!line.contains(&npub(A)) && !line.to_lowercase().contains("you"), "nothing about a person");
+}

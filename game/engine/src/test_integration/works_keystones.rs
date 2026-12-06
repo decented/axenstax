@@ -1113,3 +1113,31 @@ fn the_stage_list_does_not_claim_each_keystone_is_someone_different() {
     assert!(lines.contains("set 4 Keystones"), "{lines}");
     assert!(!lines.contains("someone different"), "{lines}");
 }
+
+/// S9-6 carry-in (review minor) — the landing-side refusal through the real mover over several passes: sand two above
+/// an open socket falls one cell (into air that is no socket) and then stays, never entering the socket; a control two
+/// above plain air falls all the way.
+#[test]
+fn sand_falling_onto_an_open_socket_stops_above_it() {
+    let _p = persona_bound::bound_as(1, None);
+    let mut w = at_keystones();
+    let registry = BlockRegistry::new();
+    let mut water = crate::water::WaterSystem::new();
+    let s = S[3];
+    let control = (s.0, s.1, s.2 - 2);
+    assert_eq!(state(&w, 3), SocketState::Open);
+    for c in [s, control] {
+        w.set_block(c.0, c.1 + 2, c.2, block::SAND);
+        w.set_block(c.0, c.1 + 1, c.2, block::AIR);
+        w.set_block(c.0, c.1, c.2, block::AIR);
+    }
+    w.set_block(control.0, control.1 - 1, control.2, block::STONE);
+    let pos = [glam::Vec3::new(s.0 as f32, s.1 as f32, s.2 as f32)];
+    for _ in 0..4 {
+        crate::falling_blocks::tick_falling_blocks(&mut w, &registry, &mut water, &pos, (s.1 + 3).div_euclid(16));
+    }
+    assert_eq!(w.get_block(s.0, s.1 + 1, s.2), block::SAND, "it fell one cell and stopped above the socket");
+    assert_eq!(w.get_block(s.0, s.1, s.2), block::AIR, "the socket stays open");
+    assert_eq!(state(&w, 3), SocketState::Open);
+    assert_eq!(w.get_block(control.0, control.1, control.2), block::SAND, "the control fell to the stone");
+}
