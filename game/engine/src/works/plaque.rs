@@ -268,8 +268,14 @@ pub fn plaque_cell(w: &SavedWork) -> Option<Cell> {
     if w.under_way() {
         return None;
     }
-    let p = super::def::work(w.id)?.plaque;
-    Some((w.stone.0 + i32::from(p[0]), w.stone.1 + i32::from(p[1]), w.stone.2 + i32::from(p[2])))
+    plaque_cell_of(w.id, w.stone)
+}
+
+/// Where Work `id`'s plaque stands for a stone at `stone` (its def's offset), raised or not (S9-9: the joined client
+/// reads it from `PlaceView.works`).
+pub fn plaque_cell_of(id: u8, stone: Cell) -> Option<Cell> {
+    let p = super::def::work(id)?.plaque;
+    Some((stone.0 + i32::from(p[0]), stone.1 + i32::from(p[1]), stone.2 + i32::from(p[2])))
 }
 
 /// The raised Work whose plaque stands at `cell`.

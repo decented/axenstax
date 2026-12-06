@@ -9076,8 +9076,12 @@ impl super::GameState {
                 let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
                 let seat = &mut self.players[i];
                 let kept_at_hearth = if let Some(client) = &self.remote_client {
-                    let kept = self.world.pace != 0 && seat.last_grave.is_none()
-                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some();
+                    // Tier 3 S9-9 — the authority's `DiedOf.kept_at_hearth`, when it came first; else the view's guess
+                    // until it comes.
+                    let kept = seat.death_kept_at_hearth.unwrap_or_else(|| {
+                        self.world.pace != 0 && seat.last_grave.is_none()
+                            && crate::places_client::safe_at(client.remote_places(), x, z).is_some()
+                    });
                     seat.death_kept_at_hearth = Some(kept);
                     kept
                 } else {
@@ -22198,7 +22202,7 @@ impl super::GameState {
                     );
                     let read_only = self.strict_window_connection();
                     // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
-                    let works = crate::site_board_client::work_rows(&self.world, self.joined(), board_pos);
+                    let works = crate::site_board_client::work_rows(&self.world, self.remote_client.as_ref().map(|rc| rc.remote_places()), board_pos);
                     match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
@@ -24909,8 +24913,13 @@ impl super::GameState {
                         self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
-                    crate::remote_client::OwnLifeEvent::Died(cause, _kept) => {
+                    crate::remote_client::OwnLifeEvent::Died(cause, kept) => {
                         self.players[0].last_grave = None;
+                        // Tier 3 S9-9 — the authority's word on the death screen's line, over the client's own view
+                        // of the Places (which can lag a halo or an interest change by a beat).
+                        if kept.is_some() {
+                            self.players[0].death_kept_at_hearth = kept;
+                        }
                         if !self.is_creative {
                             // Review D2b LOW-7 — names the cause even when our
                             // own sim reached the death screen first.

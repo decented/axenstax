@@ -749,13 +749,9 @@ impl ServerPlayer {
         if let Some(kept) = self.hearth_death_kept {
             return kept;
         }
-        // Tier 3 S9-7 — a server-simulated body (a joiner) dies by footprints only until S9-9: a Great Work's
-        // halo keeps a local seat's death (its own client's rule), not a joiner's.
-        let place = if self.server_simulated {
-            crate::hearth_return::death_place_footprint(world, self.player.pos)
-        } else {
-            crate::hearth_return::death_place(world, self.player.pos)
-        };
+        // Tier 3 S9-9 — one rule for every body: a safe footprint, or a raised Great Work's halo (S9-7 held a
+        // joiner to footprints until its client could be told; `DiedOf.kept_at_hearth` now tells it).
+        let place = crate::hearth_return::death_place(world, self.player.pos);
         self.hearth_return = crate::hearth_return::HearthReturn::at_death(
             world, place, self.last_hearth_return_tick, tick,
         );

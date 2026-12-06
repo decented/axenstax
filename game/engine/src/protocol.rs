@@ -3340,7 +3340,13 @@ pub struct ServerAnnouncePacket {
 ///   (`stone` is not read for them); `HangRibbon`'s `face` is 0..5 = +X, -X, +Y, -Y, +Z, -Z
 ///   (`works_wire::FACES`), the Ribbon going in the cell beside `cell` on that face. An offer also goes stale when
 ///   the Work row's revision moves (a wash, a restore, any change). A keyless joiner's `Thank` or `HangRibbon` is
-///   `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation).
+///   `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation). `PlayerEventType::DiedOf`
+///   appends `kept_at_hearth: bool`, the authority's word on a joiner's death (kept by a safe footprint or, since
+///   S9-9, a raised Work's halo, the rule every body now dies by); the joined death screen reads it over its own
+///   view. Packet 80's interest also takes the source of every halo over a held column (one bucket per column). A
+///   joined Plaque view stands within 12 blocks of the plaque (the Raise's reach, so the raising-day window a
+///   joined client opens when a Work in view turns raised stands); other views keep container reach. The client's
+///   packet-85 arm is native only.
 pub const PROTOCOL_VERSION: u32 = 111;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this

@@ -376,11 +376,11 @@ fn a_blocked_lamp_or_plaque_cell_holds_the_raise_with_no_effect() {
 fn the_site_board_ticks_the_finished_work() {
     let mut w = at_raise();
     let board = (PLACE.cx * 16 + 3, BASE, PLACE.cz * 16 + 3);
-    let rows = crate::site_board_client::work_rows(&w, false, board);
+    let rows = crate::site_board_client::work_rows(&w, None, board);
     assert!(rows.iter().all(|(_, done)| !done), "under way: not ticked");
     assert!(hold(&mut w, 0, T0 + 390));
     beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
-    let rows = crate::site_board_client::work_rows(&w, false, board);
+    let rows = crate::site_board_client::work_rows(&w, None, board);
     assert!(!rows.is_empty() && rows.iter().all(|(_, done)| *done), "raised: ticked ({rows:?})");
 }
 
@@ -432,19 +432,18 @@ fn a_halo_of_a_quiet_place_gives_nothing() {
 }
 
 #[test]
-fn a_death_in_the_halo_keeps_everything_on_a_local_seat_and_a_joiner_dies_by_the_ordinary_rule_until_s9_9() {
+fn a_death_in_the_halo_keeps_everything_on_a_local_seat_and_on_a_joiner_since_s9_9() {
     let mut w = raised_world(SIZE_FULL);
     w.pace = 2;
     let pos = Vec3::new(past_east(5) as f32, 80.0, 8.0);
     assert_eq!(crate::hearth_return::death_place(&w, pos), Some(PLACE), "a local seat's death in the halo is kept");
-    assert_eq!(crate::hearth_return::death_place_footprint(&w, pos), None, "the authority's joiner rule reads footprints");
     let mut seat = crate::player_slot::PlayerSlot::new(0, pos, 1.0);
     seat.player.pos = pos;
     assert!(seat.capture_hearth_death(&w, 1_000), "kept: everything stays and the body returns at the Hearth");
     assert!(seat.hearth_return.is_some());
     let mut joiner = crate::server::ServerPlayer::new(pos);
     joiner.server_simulated = true;
-    assert!(!joiner.capture_hearth_death(&w, 1_000), "a joiner dies by the ordinary rule");
+    assert!(joiner.capture_hearth_death(&w, 1_000), "a joiner's death in the halo is kept too (S9-9)");
 }
 
 #[test]

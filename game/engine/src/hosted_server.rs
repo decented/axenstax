@@ -5943,10 +5943,12 @@ impl HostedServer {
                         // A restored dead life needs the fresh client's death screen,
                         // but its already-settled grave must not run the death hook again.
                         if self.server.players[i].combat.dead {
+                            // Tier 3 S9-9 — the restored life's own word on its death, when it holds one.
+                            let kept_at_hearth = self.server.players[i].hearth_death_kept.unwrap_or(false);
                             self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent,
                                 &protocol::PlayerEventPacket { player_index: i as u32,
                                     event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic,
-                                        kept_at_hearth: false }, window_event: 0 }));
+                                        kept_at_hearth }, window_event: 0 }));
                         }
                         // OC — the join's replacement carries the restored
                         // record's correction debt (a fresh joiner's own

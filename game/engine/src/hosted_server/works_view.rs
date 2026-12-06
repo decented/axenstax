@@ -56,7 +56,7 @@ impl HostedServer {
         let block = self.server.world.get_block(c[0], c[1], c[2]);
         sp.server_simulated
             && sp.is_present_and_alive()
-            && crate::container_window::container_in_server_reach(sp.player.eye_pos(), c)
+            && crate::works_wire::view_in_reach(target, sp.player.eye_pos(), true)
             && match target {
                 WorkTarget::Stone(_) => block == crate::block::WORK_STONE,
                 WorkTarget::Plaque(_) => block == crate::block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),

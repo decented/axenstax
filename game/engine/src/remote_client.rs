@@ -1469,13 +1469,13 @@ impl RemoteClient {
                                         && self.respawn_resend_from.is_none()
                                         && self.pending_life_events.len() < MAX_LIFE_EVENTS_PER_POLL
                                     {
-                                        let cause = match event.event {
-                                            protocol::PlayerEventType::DiedOf { cause, .. } => {
-                                                damage_cause_from_wire(cause)
+                                        let (cause, kept) = match event.event {
+                                            protocol::PlayerEventType::DiedOf { cause, kept_at_hearth } => {
+                                                (damage_cause_from_wire(cause), Some(kept_at_hearth))
                                             }
-                                            _ => crate::survival::DamageCause::Generic,
+                                            _ => (crate::survival::DamageCause::Generic, None),
                                         };
-                                        self.pending_life_events.push(OwnLifeEvent::Died(cause, None));
+                                        self.pending_life_events.push(OwnLifeEvent::Died(cause, kept));
                                         changed = true;
                                     }
                                 }
@@ -1863,6 +1863,8 @@ impl RemoteClient {
                     // Tier 3 S9-9: the answer to this client's Great Works window request. Only a reply under the
                     // open window's own `opening` counts (an old one after a close and reopen is dropped), and a body
                     // past 8 KiB or one it cannot show is refused.
+                    // Native only (as packet 84): the web build joins nobody and reads no Work view.
+                    #[cfg(not(target_arch = "wasm32"))]
                     PacketType::WorkView => {
                         #[cfg(test)]
                         {

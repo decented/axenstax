@@ -205,7 +205,7 @@ impl GameState {
         };
         !self.players[pidx].is_dead()
             && block == kind
-            && crate::container_window::container_in_reach(self.players[pidx].player.eye_pos(), c)
+            && crate::works_wire::view_in_reach(target, self.players[pidx].player.eye_pos(), false)
             && self.remote_client.as_ref().is_some_and(|rc| rc.work_target() == Some(target))
     }
 
@@ -292,6 +292,84 @@ impl GameState {
     }
 }
 
+/// The Works a joined client sees turn raised (S9-9 piece 3): each `(stone, id)` in `now` (stone, id, state, read
+/// from `PlaceView.works`) whose last-seen state was Under way or Raising and is now Raised lesser or full. A Work
+/// seen for the first time is not news (a join, a walk into interest). `seen` becomes `now`'s states.
+pub fn newly_raised(seen: &mut Vec<([i32; 3], u8)>, now: &[([i32; 3], u8, u8)]) -> Vec<([i32; 3], u8)> {
+    use crate::works_wire::STATE_RAISED_LESSER;
+    let out = now
+        .iter()
+        .filter(|(stone, _, state)| {
+            *state >= STATE_RAISED_LESSER && seen.iter().any(|(s, was)| s == stone && *was < STATE_RAISED_LESSER)
+        })
+        .map(|(stone, id, _)| (*stone, *id))
+        .collect();
+    seen.clear();
+    seen.extend(now.iter().map(|(stone, _, state)| (*stone, *state)));
+    out
+}
+
+/// Every Work in a joined client's views: (stone, id, state).
+fn view_works(places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>) -> Vec<([i32; 3], u8, u8)> {
+    places
+        .live()
+        .flat_map(|(_, _, v)| {
+            v.works.iter().enumerate().filter_map(|(i, w)| w.map(|w| (w.stone, (i + 1) as u8, w.state)))
+        })
+        .collect()
+}
+
+/// The plaques a joined seat 0 (feet at `feet`) sees a light on: within `works::plaque::LIGHT_REACH` blocks, the
+/// view flagging a thanks to it waiting (`FLAG_THANKS_FOR_YOU`, the server's per-viewer word).
+pub fn joined_lights(
+    places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    feet: glam::Vec3,
+) -> Vec<crate::places::state::Cell> {
+    places
+        .live()
+        .flat_map(|(_, _, v)| v.works.iter().enumerate().filter_map(|(i, w)| w.map(|w| ((i + 1) as u8, w))))
+        .filter(|(_, w)| w.flags & crate::works_wire::FLAG_THANKS_FOR_YOU != 0)
+        .filter_map(|(id, w)| crate::works::plaque::plaque_cell_of(id, (w.stone[0], w.stone[1], w.stone[2])))
+        .filter(|c| glam::Vec3::new(c.0 as f32 + 0.5, c.1 as f32, c.2 as f32 + 0.5).distance(feet) <= crate::works::plaque::LIGHT_REACH)
+        .collect()
+}
+
+impl GameState {
+    /// Each tick on a joined client (S9-9 piece 3): a Work in view that turns raised throws its confetti for anyone
+    /// near, and opens seat 0's plaque window (thanks first) when seat 0 is alive within the Raise's 12 blocks of the
+    /// stone; a seat with another window open has it waiting until that window closes. No push: the client sees the
+    /// state change in its `PlaceView`.
+    pub(crate) fn refresh_joined_plaques(&mut self) {
+        let Some(rc) = self.remote_client.as_ref() else { return };
+        let now = view_works(rc.remote_places());
+        for (stone, id) in newly_raised(&mut self.works_windows.joined_seen, &now) {
+            let at = glam::Vec3::new(stone[0] as f32 + 0.5, stone[1] as f32 + 1.1, stone[2] as f32 + 0.5);
+            if self.players.iter().any(|s| s.player.pos.distance_squared(at) < 96.0 * 96.0) {
+                let seed = (stone[0] as u64).wrapping_mul(0x9E37_79B9) ^ (stone[2] as u64).wrapping_mul(0x85EB_CA6B) ^ self.tick_counter;
+                self.particles.burst_confetti(at, 70, seed);
+            }
+            let centre = glam::Vec3::new(stone[0] as f32 + 0.5, stone[1] as f32 + 0.5, stone[2] as f32 + 0.5);
+            if let Some(p) = self.players.first()
+                && !p.combat.dead
+                && p.player.pos.distance(centre) <= crate::works::raise::HOLD_REACH
+                && let Some(cell) = crate::works::plaque::plaque_cell_of(id, (stone[0], stone[1], stone[2]))
+            {
+                self.works_windows.raising_queue[0] = Some(cell);
+            }
+        }
+        if self.players.is_empty() || self.players[0].combat.dead {
+            self.works_windows.raising_queue[0] = None;
+            return;
+        }
+        if !self.seat_modal_open(0)
+            && self.players[0].open_joined_work.is_none()
+            && let Some(c) = self.works_windows.raising_queue[0].take()
+        {
+            self.open_joined_work(0, WorkTarget::Plaque([c.0, c.1, c.2]));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,5 +418,51 @@ mod tests {
         assert!(game.contains("&& self.works_windows.joined_ribbon.is_some()\n            {\n                let face = self.players[pidx].target_face;"));
         assert!(game.contains("if self.works_windows.joined_ribbon.take().is_some() {\n            return true;"), "a back press drops it");
         assert!(include_str!("works_game.rs").contains("self.joined_ribbon = None;"), "a world change drops it");
+    }
+
+    /// S9-9 piece 3 — a Work seen Under way or Raising that turns Raised is news once; one first seen raised, or
+    /// still raised, is not.
+    #[test]
+    fn a_work_turning_raised_is_seen_once_and_a_first_sight_is_not_news() {
+        use crate::works_wire::{STATE_RAISED_FULL, STATE_RAISED_LESSER, STATE_RAISING, STATE_UNDER_WAY};
+        let (a, b, c) = ([1, 2, 3], [4, 5, 6], [7, 8, 9]);
+        let mut seen = Vec::new();
+        assert!(newly_raised(&mut seen, &[(a, 1, STATE_RAISING), (b, 2, STATE_RAISED_FULL)]).is_empty(), "first sight");
+        assert_eq!(newly_raised(&mut seen, &[(a, 1, STATE_RAISED_LESSER), (b, 2, STATE_RAISED_FULL), (c, 1, STATE_UNDER_WAY)]), vec![(a, 1)]);
+        assert!(newly_raised(&mut seen, &[(a, 1, STATE_RAISED_LESSER), (c, 1, STATE_UNDER_WAY)]).is_empty(), "still raised");
+        assert_eq!(newly_raised(&mut seen, &[(c, 1, STATE_RAISED_FULL)]), vec![(c, 1)], "straight from Under way");
+        assert_eq!(seen, vec![(c, STATE_RAISED_FULL)], "seen holds only what is in view");
+    }
+
+    /// S9-9 piece 3 — the joined client's light and halo read only `PlaceView.works`: a thanks-for-you flag lights the
+    /// plaque within 8 blocks; a raised Work's halo covers the columns its gift reaches; the Site Board ticks it.
+    #[test]
+    fn the_joined_light_halo_and_board_rows_read_place_view_works() {
+        use crate::places::state::PlaceKey;
+        use crate::places_wire::{PlaceStatePacket, PlaceView};
+        use crate::works_wire::{WorkView, FLAG_THANKS_FOR_YOU, STATE_RAISED_FULL, STATE_RAISING};
+        let stone = [40, 80, 40];
+        let def = crate::works::def::work(1).expect("Work 1");
+        let plaque = crate::works::plaque::plaque_cell_of(1, (40, 80, 40)).unwrap();
+        let view = |state, flags| PlaceView {
+            cx: 2, cz: 2, incarnation: 1, hearth_y: 70, stage: 2, village: false, alive: true, plentiful: 0, free: 0,
+            safe: true, fed: false, turning: 0, step: 0, you_are_member: false, asks: [0; 3], closed_asks: 0,
+            works: [Some(WorkView { stone, state, flags }), None, None, None],
+        };
+        let mut places = crate::places_client::RemotePlaces::default();
+        places.receive(crate::places_wire::to_delivery(PlaceStatePacket { seq: 1, full: true, places: vec![view(STATE_RAISING, FLAG_THANKS_FOR_YOU)], gone: vec![] }));
+        let near = glam::Vec3::new(plaque.0 as f32 + 0.5, plaque.1 as f32, plaque.2 as f32 + 2.5);
+        assert_eq!(joined_lights(&places, near), vec![plaque], "the flag lights its plaque");
+        assert!(joined_lights(&places, near + glam::Vec3::new(9.0, 0.0, 0.0)).is_empty(), "not past 8 blocks");
+        let far_x = (2 + 4 + 3) * 16 + 8;
+        assert_eq!(crate::places_client::safe_at(&places, far_x, 40), None, "no halo while raising");
+        let rows = crate::site_board_client::work_rows(&crate::world::World::new(), Some(&places), (40, 80, 40));
+        assert_eq!(rows, vec![(crate::site_board_client::raise_line(&def.name), false)]);
+        places.receive(crate::places_wire::to_delivery(PlaceStatePacket { seq: 2, full: false, places: vec![view(STATE_RAISED_FULL, 0)], gone: vec![] }));
+        let reach = 4 + i32::from(def.gift_full.as_ref().expect("a full gift").extra_chunks);
+        assert_eq!(crate::places_client::safe_at(&places, (2 + reach) * 16 + 8, 40), Some(PlaceKey::new(2, 2)), "the halo's edge");
+        assert_eq!(crate::places_client::safe_at(&places, (3 + reach) * 16 + 8, 40), None, "one past it");
+        assert!(crate::site_board_client::work_rows(&crate::world::World::new(), Some(&places), (40, 80, 40))[0].1, "ticked");
+        assert!(joined_lights(&places, near).is_empty(), "no flag, no light");
     }
 }

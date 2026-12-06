@@ -190,11 +190,15 @@ impl PlaceSent {
         }
         // After the snapshot an empty `held` is real interest loss (the joiner let go of every
         // pushed column): the interest set below is empty and every told key gets its `gone`.
-        let interest: BTreeSet<PlaceKey> = held
-            .filter_map(|(cx, cz)| places.place_at_column(cx, cz))
-            .filter(|p| !p.removed())
-            .map(|p| p.key)
-            .collect();
+        // Tier 3 S9-9 — and the source of every halo over a held column (one bucket per column), so a joiner in a
+        // Great Work's halo is told of the Place whose gift covers it.
+        let mut interest: BTreeSet<PlaceKey> = BTreeSet::new();
+        for (cx, cz) in held {
+            if let Some(p) = places.place_at_column(cx, cz).filter(|p| !p.removed()) {
+                interest.insert(p.key);
+            }
+            interest.extend(crate::places::boons::halo_sources_at_column(places, cx, cz));
+        }
         let member = |p: &Place| key.is_some_and(|k| p.members.contains_key(k));
 
         let mut views: Vec<PlaceView> = Vec::new();

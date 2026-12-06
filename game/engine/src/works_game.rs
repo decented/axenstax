@@ -26,7 +26,7 @@ pub struct StoneWindow {
 
 /// The windows' counters on the game: the world visit (bumped at every world change and leave) and the opening
 /// number (bumped at every opening, so a close and a reopen in one frame is a new holder).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorksWindows {
     pub visit: u64,
     pub openings: u64,
@@ -39,6 +39,9 @@ pub struct WorksWindows {
     /// S9-9 piece 2b — a joined client's seat 0 armed to hang a Ribbon: the plaque view it was armed from (which stays
     /// open on the server while armed) and the thanks' slot in that view's offer.
     pub joined_ribbon: Option<JoinedRibbon>,
+    /// S9-9 piece 3 — a joined client's last-seen Work states from `PlaceView.works` (stone, state), to see a Work
+    /// turn raised (`works_join_game::newly_raised`). Bounded by the views in interest (four Works each).
+    pub joined_seen: Vec<([i32; 3], u8)>,
 }
 
 /// A joined seat's armed Ribbon (S9-9 piece 2b): dropped when its view's opening or offer changes, at death, at a
@@ -58,6 +61,7 @@ impl WorksWindows {
         self.raising_queue = [None; 4];
         self.joined_hold = None;
         self.joined_ribbon = None;
+        self.joined_seen.clear();
     }
 }
 

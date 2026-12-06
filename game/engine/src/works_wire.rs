@@ -277,6 +277,22 @@ pub enum WorkItemOp {
 /// `HangRibbon`'s `face`: the cell the Ribbon goes in is `cell` plus this offset (+X, -X, +Y, -Y, +Z, -Z).
 pub const FACES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
+/// Is a joined view's `target` in reach of `eye` (S9-9 piece 3): a Work Plaque within the Raise's 12 blocks of its
+/// centre (`works::raise::HOLD_REACH`, so a raising-day window that opens at 12 blocks stands), anything else the
+/// container reach a chest uses; `server` reads the server's verdict (its slack).
+pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, server: bool) -> bool {
+    let c = target.cell();
+    match target {
+        WorkTarget::Plaque(_) => {
+            let slack = if server { 1.0 } else { 0.0 };
+            eye.distance(glam::Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5))
+                <= crate::works::raise::HOLD_REACH + slack
+        }
+        _ if server => crate::container_window::container_in_server_reach(eye, c),
+        _ => crate::container_window::container_in_reach(eye, c),
+    }
+}
+
 /// The cell beside `cell` on `face` (none for a face this build does not know).
 pub fn beside(cell: [i32; 3], face: u8) -> Option<[i32; 3]> {
     let d = FACES.get(usize::from(face))?;

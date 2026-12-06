@@ -37,7 +37,7 @@
 //! **The gift** ([`rebuild_halos`], from `build::reindex`, so at every pick, step, removal, completion, restore and
 //! wash): each raised Work of a standing Place (this incarnation) gives that Place a halo of its footprint plus
 //! `extra_chunks` (full 6, lesser 3), answered by `places::boons::safe_at` through its bucket index. A joiner's death
-//! on the authority reads footprints only until S9-9 (`hearth_return::death_place_footprint`).
+//! on the authority reads the halo too since S9-9 (`DiedOf.kept_at_hearth` tells the joiner).
 
 use glam::Vec3;
 

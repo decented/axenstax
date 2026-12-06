@@ -740,20 +740,21 @@ fn the_site_board_shows_the_derived_row_and_it_cannot_be_edited() {
     let mut w = site_world(s);
     let board = (s.0 + 30, s.1, s.2 + 3);
     w.set_block(board.0, board.1, board.2, block::SITE_BOARD);
-    assert!(work_rows(&w, false, board).is_empty(), "no Work, no row");
+    assert!(work_rows(&w, None, board).is_empty(), "no Work, no row");
     let at = pick_as(&mut w, 0, None, None, s).unwrap();
-    assert_eq!(work_rows(&w, false, board), vec![("Raise the Lighthouse".to_string(), false)]);
-    assert!(work_rows(&w, true, board).is_empty(), "a joined client keeps no Works");
+    assert_eq!(work_rows(&w, None, board), vec![("Raise the Lighthouse".to_string(), false)]);
+    let none = crate::places_client::RemotePlaces::default();
+    assert!(work_rows(&w, Some(&none), board).is_empty(), "a joined client reads its views (none here), never the table");
     // The row is not a task: the board's list is empty, and no op reaches it.
     assert!(w.site_boards.get(&board).is_none_or(|b| b.tasks.is_empty()));
     assert!(use_board(&mut w, board, Op::toggle(0, crate::site_board::Job::PlantTrees), 0).is_err(), "nothing to tick");
     assert!(use_board(&mut w, board, Op::remove(0, crate::site_board::Job::PlantTrees), 0).is_err(), "nothing to remove");
-    assert_eq!(work_rows(&w, false, board).len(), 1, "still there");
+    assert_eq!(work_rows(&w, None, board).len(), 1, "still there");
     // A board in another Place shows nothing; the raised Work is ticked.
     w.works.remove(at);
     w.works.pick(testing::raised(PLACE, s)).expect("a raised Lighthouse");
-    assert_eq!(work_rows(&w, false, board), vec![("Raise the Lighthouse".to_string(), true)]);
-    assert!(work_rows(&w, false, (300, BASE, 300)).is_empty());
+    assert_eq!(work_rows(&w, None, board), vec![("Raise the Lighthouse".to_string(), true)]);
+    assert!(work_rows(&w, None, (300, BASE, 300)).is_empty());
     // Drawn as a disabled row, never an op.
     let mut rig = crate::site_board_ui::tests::Rig::new(
         crate::screen::ViewportRect { x: 0, y: 0, width: 1280, height: 720 },
@@ -764,7 +765,7 @@ fn the_site_board_shows_the_derived_row_and_it_cannot_be_edited() {
         0,
         false,
     );
-    rig.works = work_rows(&w, false, board);
+    rig.works = work_rows(&w, None, board);
     rig.redraw();
     let drawn = rig.drawn();
     assert_eq!(drawn.works.len(), 1);

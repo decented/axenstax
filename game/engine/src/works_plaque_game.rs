@@ -159,6 +159,7 @@ impl GameState {
     /// and a seat with another window open has it waiting until that window closes (S9-9 carry-in).
     pub(crate) fn refresh_work_plaques(&mut self) {
         if self.joined() {
+            self.refresh_joined_plaques();
             return;
         }
         for pidx in 0..self.players.len() {
@@ -191,10 +192,16 @@ impl GameState {
     /// Seat `pidx`'s waiting-thanks light (S9-9 carry-in): a small mark over each plaque with a thanks to the seat's
     /// person waiting, drawn in that seat's own viewport only (the particle buffer is shared by every viewport).
     pub(crate) fn draw_plaque_lights(&mut self, pidx: usize, viewport: &crate::screen::ViewportRect) {
-        if self.joined() || self.world.works.is_empty() || self.players[pidx].combat.dead {
+        if self.players[pidx].combat.dead {
             return;
         }
-        let cells = plaque::lights(&self.world, pidx, self.players[pidx].player.pos);
+        let cells = match self.remote_client.as_ref() {
+            // S9-9 piece 3 — a joined seat 0: the plaques its views flag "thanks for you" (`FLAG_THANKS_FOR_YOU`).
+            Some(rc) if pidx == 0 => crate::works_join_game::joined_lights(rc.remote_places(), self.players[0].player.pos),
+            Some(_) => Vec::new(),
+            None if self.world.works.is_empty() => Vec::new(),
+            None => plaque::lights(&self.world, pidx, self.players[pidx].player.pos),
+        };
         if cells.is_empty() {
             return;
         }

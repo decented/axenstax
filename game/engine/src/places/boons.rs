@@ -82,12 +82,20 @@ pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
 /// Tier 3 S9-9 — the sources of the halos covering chunk column `(cx, cz)` (this incarnation of each, standing),
 /// for a joiner's Place interest (`places_wire::PlaceSent::plan`): read from the column's one bucket.
 pub fn halo_sources_at_column(places: &Places, cx: i32, cz: i32) -> impl Iterator<Item = PlaceKey> + '_ {
-    let _ = (places, cx, cz);
-    std::iter::empty()
+    #[cfg(test)]
+    HALO_BUCKETS_READ.with(|n| n.set(n.get() + 1));
+    places
+        .halo_buckets
+        .get(&crate::places::state::halo_bucket(cx, cz))
+        .into_iter()
+        .flatten()
+        .filter_map(|&i| places.halos.get(i))
+        .filter(move |h| h.min.0 <= cx && cx <= h.max.0 && h.min.1 <= cz && cz <= h.max.1)
+        .filter(|h| places.places.get(&h.source).is_some_and(|p| !p.removed() && p.incarnation == h.incarnation))
+        .map(|h| h.source)
 }
 
 /// The footprint half of [`safe_at`]: the Place whose footprint holds the column, when it is safe. No halo.
-/// Tier 3 S9-7: the authority's death rule for a joiner reads this until S9-9.
 pub fn footprint_safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
     let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
     places.place_at_column(cx, cz).filter(|p| is_safe(p)).map(|p| p.key)
