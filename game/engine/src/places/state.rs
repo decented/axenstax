@@ -305,6 +305,8 @@ pub struct ShelfDay {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Halo {
     pub source: PlaceKey,
+    /// The source Place's incarnation (S9-7): a later Place at the same key gets nothing from it.
+    pub incarnation: u32,
     pub min: (i32, i32),
     pub max: (i32, i32),
 }
@@ -348,6 +350,13 @@ pub struct Place {
 }
 
 impl Place {
+    /// Tier 3 S9-7 — the raising's people surge on the authority: `life` raised by `surge`, clamped to
+    /// `LIFE_MAX`, the easing remainder cleared. The place's ordinary easing carries it from there.
+    pub fn lift_life(&mut self, surge: u16) {
+        self.life = (u32::from(self.life) + u32::from(surge)).min(super::scan::LIFE_MAX as u32) as u16;
+        self.life_rem = 0;
+    }
+
     pub fn new(key: PlaceKey, kind: PlaceKind, incarnation: u32) -> Self {
         Self {
             key,
@@ -480,8 +489,12 @@ pub struct Places {
     /// gone off. `sim_machines::step` fills it and empties it around its detonations, so a blast
     /// leaves such a keg alone (it is not unlit, and is not primed again by the chain, T §7.5).
     pub due_kegs: BTreeSet<Cell>,
-    /// Runtime: the halo list `safe_at` consults. Empty until S9.
+    /// Runtime: the halo list `safe_at` consults, sorted by source (Tier 3 S9-7: the raised Works' gifts,
+    /// `works::raise::rebuild_halos`). Set only through [`Places::set_halos`], which keeps [`Places::halo_buckets`].
     pub halos: Vec<Halo>,
+    /// Runtime: the halo index by 16 x 16-chunk-column bucket (S9-7): each bucket a halo touches holds its index in
+    /// `halos`, in source order. A halo of 21 columns spans at most 3 buckets an axis, so at most nine.
+    pub halo_buckets: std::collections::BTreeMap<(i32, i32), Vec<usize>>,
 }
 
 impl Default for Places {
@@ -500,11 +513,35 @@ impl Default for Places {
             lighters: BTreeMap::new(),
             due_kegs: BTreeSet::new(),
             halos: Vec::new(),
+            halo_buckets: std::collections::BTreeMap::new(),
         }
     }
 }
 
+/// The side of a halo bucket, in chunk columns (S9-7).
+pub const HALO_BUCKET: i32 = 16;
+
+/// The halo bucket of a chunk column.
+pub const fn halo_bucket(cx: i32, cz: i32) -> (i32, i32) {
+    (cx.div_euclid(HALO_BUCKET), cz.div_euclid(HALO_BUCKET))
+}
+
 impl Places {
+    /// Replace the halo list (sorted by source, then incarnation) and rebuild its bucket index (S9-7).
+    pub fn set_halos(&mut self, mut halos: Vec<Halo>) {
+        halos.sort_by_key(|h| (h.source, h.incarnation));
+        self.halo_buckets.clear();
+        for (i, h) in halos.iter().enumerate() {
+            let (lo, hi) = (halo_bucket(h.min.0, h.min.1), halo_bucket(h.max.0, h.max.1));
+            for bx in lo.0..=hi.0 {
+                for bz in lo.1..=hi.1 {
+                    self.halo_buckets.entry((bx, bz)).or_default().push(i);
+                }
+            }
+        }
+        self.halos = halos;
+    }
+
     /// The Place (of any kind) whose footprint holds a chunk column.
     pub fn place_at_column(&self, cx: i32, cz: i32) -> Option<&Place> {
         let lo = PlaceKey::new(cx.saturating_sub(HALF as i32), i32::MIN);

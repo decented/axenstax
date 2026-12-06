@@ -45,6 +45,8 @@ pub enum StoneView {
         keystones: Option<crate::works::sockets::KeystonesView>,
         /// The Grown step's counts (S9-6 carry-in), in that step only.
         garden: Option<crate::works::garden::GardenView>,
+        /// The Raise step's row (S9-7), in that step only.
+        raise: Option<crate::works::raise::RaiseView>,
         note: Option<&'static str>,
     },
 }
@@ -135,6 +137,23 @@ pub fn garden_line(g: &crate::works::garden::GardenView) -> String {
     )
 }
 
+/// How a Raise is held (S9-7): the line under the count.
+pub const RAISE_HOW_LINE: &str = "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this window.";
+
+/// The Raise step's lines (S9-7): hands holding now and villager hands ready, against what the step needs (numbers
+/// about the Work, never about a person), how to hold, and a waiting raising's line.
+pub fn raise_lines(r: &crate::works::raise::RaiseView) -> Vec<String> {
+    let mut out = vec![format!("Hands on the Cornerstone: {} of {}.", (r.holding.saturating_add(r.ready)).min(r.hands), r.hands)];
+    if r.ready > 0 {
+        out.push(format!("Villager hands ready: {}.", r.ready.min(r.hands.saturating_sub(1))));
+    }
+    out.push(RAISE_HOW_LINE.to_string());
+    if let Some(w) = r.wait {
+        out.push(w.to_string());
+    }
+    out
+}
+
 /// "Build the <stage>" for the stage under way.
 pub fn build_label(def: &WorkDef, stage: u8) -> String {
     let name = def.stages.get(usize::from(stage)).map_or("next stage", |s| s.name.as_str());
@@ -204,7 +223,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                 ui.label(egui::RichText::new(*n).weak());
             }
         }
-        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, garden, note } => {
+        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, garden, raise, note } => {
             ui.heading(name.as_str());
             ui.label(format!("Chosen on day {chosen_day}."));
             if let Some(def) = crate::works::def::work(*id) {
@@ -248,6 +267,12 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
                 if let Some(g) = garden {
                     ui.add_space(4.0);
                     ui.label(garden_line(g));
+                }
+                if let Some(r) = raise {
+                    ui.add_space(4.0);
+                    for line in raise_lines(r) {
+                        ui.label(line);
+                    }
                 }
             }
             if let Some(n) = note {

@@ -609,7 +609,7 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
     let src = include_str!("../game_loop.rs");
     let tick = src.find("let player_positions: Vec<glam::Vec3> =\n                    self.players.iter().map(|s| s.player.pos).collect();\n                let falling_changes").expect("the falling block");
     let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle}"));
-    let works = at("crate::works::phase::run(&mut self.world, self.tick_counter);");
+    let works = at("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);");
     let machines = tick + src[tick..].find("self.tick_machines();").expect("the machines");
     assert!(at("slot.player.tick(intent, &slot.camera") < works, "physics first");
     assert!(at("crate::places_phase::run(\n                &mut self.world,") < works, "the Places phase first");
@@ -617,7 +617,8 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
     assert!(works < at("if self.tick_bloom() {"), "bloom after");
     assert!(works < at("crate::sim_mobs::mob_ai(&mut self.ecs, &self.world, &self.registry, &player_positions, &targets);"), "the mobs after");
     assert!(works < at("        self.tick_deaths();\n"), "the death sweep after");
-    assert_eq!(src.matches("crate::works::phase::run(").count(), 1, "one standalone call");
+    assert_eq!(src.matches("crate::works::phase::run_with(").count(), 1, "one standalone call");
+    assert_eq!(src.matches("crate::works::phase::run(").count(), 0, "and no call without the bodies");
 }
 
 #[test]

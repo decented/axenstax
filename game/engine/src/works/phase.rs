@@ -15,7 +15,7 @@
 //! funnel, `World::set_block`, tells it for every write): a Work is dropped only on evidence, its stone's own
 //! section resident (live, or in the evicted store, which block reads see through) and holding no Foundation Stone
 //! ([`stone_gone`]). An absent section is no evidence, whatever else of the column is resident. Later steps add theirs (S9-4 the Build pass, S9-5 hands, S9-6 the garden, S9-7
-//! the Raise). Idle cost: one `is_empty`.
+//! the Raise, [`run_with`], which takes the local seats' bodies). Idle cost: one `is_empty`.
 
 use crate::world::World;
 
@@ -36,8 +36,14 @@ pub fn runs_here(world: &World) -> bool {
 /// One run of the works phase on `world`, the authority's. Call it on [`is_step_tick`] ticks only, where
 /// [`runs_here`] says so.
 pub fn run(world: &mut World, tick_counter: u64) {
+    let _ = run_with(world, tick_counter, &[]);
+}
+
+/// [`run`] with the local seats' bodies the Raise reads (S9-7), returning the cells a raising wrote: the authority
+/// pushes them as block changes (`pending_block_changes`), standalone remeshes them.
+pub fn run_with(world: &mut World, tick_counter: u64, bodies: &[super::raise::SeatBody]) -> Vec<crate::places::state::Cell> {
     if world.works.is_empty() {
-        return;
+        return Vec::new();
     }
     let gone: Vec<crate::places::state::Cell> = world
         .works
@@ -54,6 +60,8 @@ pub fn run(world: &mut World, tick_counter: u64) {
     super::sockets::beat(world, tick_counter);
     // S9-6 — the garden's recheck, and a Grown step whose set is complete.
     super::garden::beat(world, tick_counter);
+    // S9-7 — the Raise: holds counted after this beat's hands (`sockets::beat` above), and raising day.
+    super::raise::beat(world, tick_counter, bodies)
 }
 
 /// Is the stone at `c` gone, on evidence (fix round, review minor)? Its own section must be resident, live or evicted

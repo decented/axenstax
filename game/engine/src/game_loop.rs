@@ -8376,6 +8376,11 @@ impl super::GameState {
             self.net_local_intent = p0.clone();
         }
 
+        // Tier 3 S9-7 — the Raise's holds: each local seat holding Use (not sneaking) on a Foundation Stone whose
+        // Work is in its Raise step refreshes its hold, before this tick's works phase (standalone, below, or the
+        // authority window after this tick); any other seat releases its own.
+        self.refresh_raise_holds(&intents);
+
         // ── Part B: Per-player physics tick ───────────────────────────────────
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
         let tick_dt = 1.0 / 20.0;
@@ -8625,7 +8630,12 @@ impl super::GameState {
             && crate::works::phase::runs_here(&self.world)
             && self.sim_runs(SimSystem::Works)
         {
-            crate::works::phase::run(&mut self.world, self.tick_counter);
+            // S9-7 — the local seats' bodies the Raise reads; the cells a raising wrote are remeshed here.
+            let bodies = self.works_seat_bodies();
+            let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
+            if !written.is_empty() {
+                self.remesh_runtime_edits(written);
+            }
         }
 
         // Living-world bloom (presentation; the rule is `places/`; reads the world, never writes).
@@ -17096,6 +17106,14 @@ impl super::GameState {
                         // Tier 3 S9-1 — until S9-9 a joined seat's Use on a Foundation Stone, a Work Plaque or a
                         // Ribbon opens nothing: it is told so, and nothing is placed against the block.
                         self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && !intent.sneak
+                        && crate::works::raise::raising_at(&self.world, (pos[0], pos[1], pos[2]))
+                    {
+                        // Tier 3 S9-7 — in a Raise step a plain Use on the stone is a hold (`refresh_raise_holds`,
+                        // every tick it is held); sneak + Use opens the window.
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::WORK_STONE

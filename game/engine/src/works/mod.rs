@@ -24,6 +24,7 @@ pub mod holder;
 pub mod keys;
 pub mod phase;
 pub mod pick;
+pub mod raise;
 pub mod save;
 pub mod scrub;
 pub mod site;

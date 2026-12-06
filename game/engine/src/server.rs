@@ -749,7 +749,13 @@ impl ServerPlayer {
         if let Some(kept) = self.hearth_death_kept {
             return kept;
         }
-        let place = crate::hearth_return::death_place(world, self.player.pos);
+        // Tier 3 S9-7 — a server-simulated body (a joiner) dies by footprints only until S9-9: a Great Work's
+        // halo keeps a local seat's death (its own client's rule), not a joiner's.
+        let place = if self.server_simulated {
+            crate::hearth_return::death_place_footprint(world, self.player.pos)
+        } else {
+            crate::hearth_return::death_place(world, self.player.pos)
+        };
         self.hearth_return = crate::hearth_return::HearthReturn::at_death(
             world, place, self.last_hearth_return_tick, tick,
         );
@@ -2611,7 +2617,20 @@ impl GameServer {
             && crate::works::phase::runs_here(&self.world)
             && self.runs(SimSystem::Works)
         {
-            crate::works::phase::run(&mut self.world, self.tick_counter);
+            // S9-7 — the Raise reads the local seats' bodies (a lending host's own seats; a dedicated server has
+            // none), and the cells a raising wrote go to joiners and to a lending host's screen.
+            let bodies: Vec<crate::works::raise::SeatBody> = self
+                .players
+                .iter()
+                .enumerate()
+                .filter(|(_, sp)| !sp.server_simulated && sp.is_in_world())
+                .map(|(seat, sp)| crate::works::raise::SeatBody { seat, feet: sp.player.pos, alive: sp.is_present_and_alive() })
+                .collect();
+            let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
+            for (x, y, z) in written {
+                let new_block = self.world.get_block(x, y, z);
+                self.pending_block_changes.push(crate::protocol::BlockChange { x, y, z, new_block, meta: 0 });
+            }
         }
 
         // D4 slice 3 — the mob simulation (`sim_mobs`), phases 1-7 here and

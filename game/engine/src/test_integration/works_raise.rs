@@ -1,0 +1,538 @@
+//! Tier 3 S9-7 — the Raise, the two sizes, raising day and the gift (plan §S9-7; Spec W §3.4 Raise, §3.5-§3.7).
+//!
+//! The Lighthouse at `STONE` (8, BASE, 8) in the Town at `PLACE` (seats 0 and 1 are its people); its Raise step is
+//! stage 3, step 1, `hands` 4; its lamp is 34 above the stone and its plaque one above and four south.
+
+use glam::Vec3;
+
+use super::works_build::{alive, picked, row, A, B, BASE, PLACE, STONE};
+use crate::block;
+use crate::persona_bound;
+use crate::places::state::{Cell, Halo, PlaceKey};
+use crate::works::raise::{self, SeatBody, DEED_AT_RAISING, HOLD_LEASE, RAISE_SURGE, SIZE_LESSER};
+use crate::works::state::{Setter, WorkKey, SIZE_FULL};
+use crate::world::World;
+
+const LAMP: Cell = (8, BASE + 34, 8);
+const PLAQUE: Cell = (8, BASE + 1, 12);
+/// The tick the Raise step began.
+const T0: u64 = 10_000;
+
+fn at(w: &World) -> usize {
+    w.works.at_stone(STONE).expect("the Work")
+}
+
+fn person(k: [u8; 32]) -> WorkKey {
+    WorkKey::Npub(crate::works::state::npub_of(&k))
+}
+
+/// The Lighthouse in its Raise step (stage 3, step 1, begun at `T0`), its four Keystones set by `setters`, with
+/// `ready` villager hands and `used` hands spent in the Keystones step; the Town alive.
+fn at_raise_with(setters: [Setter; 4], used: u8, ready: u8) -> World {
+    let (mut w, _) = picked();
+    alive(&mut w);
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| {
+        r.stage = 3;
+        r.step = 1;
+        r.step_started_tick = T0;
+        r.sockets = setters.into_iter().enumerate().map(|(i, s)| (i as u8, s)).collect();
+        r.hands_used_keystones = used;
+        r.hands_ready = ready;
+    }));
+    w
+}
+
+/// A lone player's Lighthouse: one Person Keystone and three hands, three hands ready for the Raise.
+fn at_raise() -> World {
+    at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3)
+}
+
+/// A body at the stone's centre plus `off`, alive.
+fn body(seat: usize, off: Vec3) -> SeatBody {
+    SeatBody { seat, feet: Vec3::new(STONE.0 as f32 + 0.5, STONE.1 as f32 + 0.5, STONE.2 as f32 + 0.5) + off, alive: true }
+}
+
+fn hold(w: &mut World, seat: usize, tick: u64) -> bool {
+    raise::hold_local(w, seat, STONE, tick, || None)
+}
+
+fn beat(w: &mut World, tick: u64, bodies: &[SeatBody]) -> Vec<Cell> {
+    crate::works::phase::run_with(w, tick, bodies)
+}
+
+fn raised(w: &World) -> bool {
+    !row(w).under_way()
+}
+
+// ── Holds ────────────────────────────────────────────────────────────
+
+#[test]
+fn a_hold_refreshed_200_ticks_ago_counts_and_201_does_not() {
+    let beat_tick = T0 + 400;
+    for (age, counts) in [(HOLD_LEASE, true), (HOLD_LEASE + 1, false)] {
+        let mut w = at_raise();
+        assert!(hold(&mut w, 0, beat_tick - age), "the hold is taken");
+        beat(&mut w, beat_tick, &[body(0, Vec3::ZERO)]);
+        assert_eq!(raised(&w), counts, "a hold {age} ticks old");
+    }
+}
+
+#[test]
+fn twelve_blocks_counts_and_twelve_point_zero_one_does_not() {
+    for (d, counts) in [(12.0f32, true), (12.01, false)] {
+        let mut w = at_raise();
+        assert!(hold(&mut w, 0, T0 + 390));
+        beat(&mut w, T0 + 400, &[body(0, Vec3::new(d, 0.0, 0.0))]);
+        assert_eq!(raised(&w), counts, "feet {d} blocks off");
+    }
+}
+
+#[test]
+fn a_released_hold_counts_for_nothing() {
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    raise::release_local(&mut w, 0);
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "released");
+    assert!(hold(&mut w, 0, T0 + 410), "held again");
+    beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w), "held again, it counts");
+}
+
+#[test]
+fn a_dead_body_or_one_missing_at_the_works_phase_does_not_count() {
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    let dead = SeatBody { alive: false, ..body(0, Vec3::ZERO) };
+    beat(&mut w, T0 + 400, &[dead]);
+    assert!(!raised(&w), "a dead body");
+    beat(&mut w, T0 + 400, &[body(1, Vec3::ZERO)]);
+    assert!(!raised(&w), "the holding seat has no body");
+}
+
+#[test]
+fn a_sign_in_change_ends_seat_0s_hold() {
+    let _g = persona_bound::bound_as(1, Some(A));
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    persona_bound::rebind(2, Some(A));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "the stamp it was taken under is gone");
+}
+
+#[test]
+fn a_hold_needs_the_raise_step_and_belongs_to_it() {
+    let mut w = at_raise();
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| r.step = 0), "the lamp room's Build step");
+    assert!(!hold(&mut w, 0, T0 + 390), "no hold outside the Raise step");
+    assert!(w.works.grow(a, |r| r.step = 1));
+    assert!(hold(&mut w, 0, T0 + 390));
+    // The step begins again (a later tick): the hold belonged to the step it was taken in.
+    assert!(w.works.grow(a, |r| r.step_started_tick = T0 + 395));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "a hold of another step counts for nothing");
+    assert_eq!(w.works_holds.held_for(crate::works::holder::WorkRef { place: PLACE, incarnation: row(&w).incarnation, id: 1 }), 0, "and is gone");
+}
+
+#[test]
+fn home_and_its_bound_persona_hold_once() {
+    // A raise of 4 with no hands ready: seat 0 signed in as the owner A (proven) and seat 1 (the home credit, bound to
+    // A) are one participant.
+    let _g = persona_bound::bound_as(1, Some(A));
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
+    let owner = crate::works::state::npub_of(&A);
+    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())));
+    assert_eq!(row(&w).home_as, Some(person(A)), "the owner's proven persona binds the home credit");
+    assert!(hold(&mut w, 1, T0 + 391));
+    let bodies = [body(0, Vec3::ZERO), body(1, Vec3::X)];
+    assert_eq!(raise::view(&w, at(&w), T0 + 400, &bodies).map(|v| v.holding), Some(1), "one person holding");
+    // Three hands ready make four only with one person, never with the couch counted twice.
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| r.hands_ready = 2));
+    beat(&mut w, T0 + 400, &bodies);
+    assert!(!raised(&w), "one person and two hands are three of four");
+}
+
+#[test]
+fn a_hand_accrued_in_the_same_beat_counts() {
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 2);
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| r.last_hand_day = 3));
+    w.places.places.get_mut(&PLACE).unwrap().day_marked = 4;
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w), "the hand this beat accrued is the fourth");
+    assert_eq!(row(&w).hands_used_raise, 3);
+}
+
+#[test]
+fn the_raise_needs_one_real_holder() {
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3);
+    let a = at(&w);
+    assert!(w.works.grow(a, |r| r.hands_ready = 4), "even with every hand ready");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "no holder, no raising");
+}
+
+#[test]
+fn the_raise_beat_order_holds_before_the_works_phase_on_standalone_and_the_authority_reads_local_bodies() {
+    let src = include_str!("../game_loop.rs");
+    let at = |n: &str| src.find(n).unwrap_or_else(|| panic!("{n}"));
+    assert!(at("self.refresh_raise_holds(&intents);") < at("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);"), "holds first");
+    assert!(at("self.refresh_raise_holds(&intents);") < at("self.tick_hosted_server(tally_before);"), "and before the authority window");
+    let server = include_str!("../server.rs");
+    let w = server.find("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);").expect("the authority's call");
+    assert!(server[..w].rfind(".filter(|(_, sp)| !sp.server_simulated && sp.is_in_world())").is_some_and(|b| w - b < 800), "local seats only");
+    assert!(server[w..].find("self.pending_block_changes.push").is_some_and(|d| d < 400), "the raising's cells go out");
+}
+
+// ── Sizes ────────────────────────────────────────────────────────────
+
+fn raised_size(setters: [Setter; 4], used: u8, ready: u8, holders: &[(usize, Option<[u8; 32]>)]) -> u8 {
+    let mut w = at_raise_with(setters, used, ready);
+    let mut bodies = Vec::new();
+    for &(seat, persona) in holders {
+        let _g = persona_bound::bound_as(1, persona);
+        assert!(hold(&mut w, seat, T0 + 390), "seat {seat} holds");
+        bodies.push(body(seat, Vec3::ZERO));
+    }
+    let _g = persona_bound::bound_as(1, holders.iter().find(|(s, _)| *s == 0).and_then(|(_, p)| *p));
+    beat(&mut w, T0 + 400, &bodies);
+    assert!(raised(&w), "raised");
+    row(&w).size
+}
+
+#[test]
+fn a_work_raised_alone_is_the_lesser_work() {
+    let size = raised_size([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3, &[(0, None)]);
+    assert_eq!(size, SIZE_LESSER);
+}
+
+#[test]
+fn a_couch_of_two_unverified_seats_is_one_person() {
+    let size = raised_size([Setter::Person(WorkKey::Home), Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand], 2, 3, &[(0, None), (1, None)]);
+    assert_eq!(size, SIZE_LESSER, "Home and Home are one person");
+}
+
+#[test]
+fn two_npubs_and_halves_of_hands_raise_a_full_work_and_three_of_four_hands_do_not() {
+    let two = [Setter::Person(person(A)), Setter::Person(person(B)), Setter::Hand, Setter::Hand];
+    let def = crate::works::def::work(1).unwrap();
+    let mut w = at_raise_with(two.clone(), 2, 2);
+    let a = at(&w);
+    let r = w.works.get(a).unwrap().clone();
+    assert_eq!(raise::size_of(def, &r, &[person(A)], 2, 4), SIZE_FULL, "two persons, half and half");
+    assert_eq!(raise::size_of(def, &r, &[person(A)], 3, 4), SIZE_LESSER, "three of four Raise hands");
+    let mut three = r.clone();
+    three.hands_used_keystones = 3;
+    assert_eq!(raise::size_of(def, &three, &[person(A)], 0, 4), SIZE_LESSER, "three of four Keystone hands");
+    let mut washed = r.clone();
+    washed.sockets[1].1 = Setter::Washed;
+    assert_eq!(raise::size_of(def, &washed, &[person(A)], 2, 4), SIZE_LESSER, "a washed setter is no one");
+    assert_eq!(raise::size_of(def, &washed, &[person(A), person(B)], 2, 4), SIZE_FULL, "a second holder is");
+    // Driven: A holds at seat 0, B's Keystone stands, two hands.
+    let _g = persona_bound::bound_as(1, Some(A));
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "one holder and two hands are three of four");
+    assert!(w.works.grow(a, |r| r.hands_ready = 3));
+    beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w));
+    assert_eq!((row(&w).size, row(&w).hands_used_raise), (SIZE_LESSER, 3), "three hands at the Raise is past half");
+}
+
+#[test]
+fn two_local_personas_raise_a_full_work() {
+    // On O's world, A signed in at seat 0 (proven, not the owner) and the home credit at seat 1 (unbound) are two
+    // people; with B's Keystone and two hands at each step the Work is full.
+    let _g = persona_bound::bound_as(1, Some(A));
+    let mut w = at_raise_with([Setter::Person(person(A)), Setter::Person(person(B)), Setter::Hand, Setter::Hand], 2, 2);
+    let owner = crate::works::state::npub_of(&super::works_build::O);
+    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())));
+    assert!(hold(&mut w, 1, T0 + 390));
+    assert_eq!(row(&w).home_as, None, "A is not the owner: the home credit stays its own person");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO), body(1, Vec3::X)]);
+    assert!(raised(&w));
+    assert_eq!((row(&w).size, row(&w).hands_used_raise), (SIZE_FULL, 2));
+}
+
+#[test]
+fn two_npubs_with_one_visible_name_are_two_persons() {
+    let def = crate::works::def::work(1).unwrap();
+    let w = at_raise_with([Setter::Person(person(A)), Setter::Hand, Setter::Hand, Setter::Hand], 1, 2);
+    let mut r = w.works.get(at(&w)).unwrap().clone();
+    r.hands_used_keystones = 2;
+    assert_eq!(raise::size_of(def, &r, &[person(B)], 2, 4), SIZE_FULL, "keys, never names, are compared");
+}
+
+// ── Raising day ──────────────────────────────────────────────────────
+
+#[test]
+fn the_raising_sets_the_lamp_feasts_once_and_places_the_plaque_in_one_tick() {
+    let mut w = at_raise();
+    let life = w.places.places[&PLACE].life;
+    assert!(hold(&mut w, 0, T0 + 390));
+    let written = beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert_eq!(written, vec![LAMP, PLAQUE], "two block changes, this tick");
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK);
+    assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::WORK_PLAQUE);
+    assert_eq!(w.feast_events.iter().filter(|e| (e.0, e.1, e.2) == STONE).count(), 1, "one Feast effect");
+    let r = row(&w);
+    assert_eq!(r.finished_day, Some(w.places.places[&PLACE].day_marked));
+    assert_eq!(r.raisings, vec![(w.places.places[&PLACE].day_marked, SIZE_LESSER)]);
+    assert!(r.deeds.contains(&(DEED_AT_RAISING, 3, WorkKey::Home)), "at the raising: seat 0 is of the place");
+    assert_eq!(w.places.places[&PLACE].life, (life + RAISE_SURGE).min(1_000));
+    // A second beat does nothing more.
+    beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+    assert_eq!(w.feast_events.iter().filter(|e| (e.0, e.1, e.2) == STONE).count(), 1);
+    assert_eq!(row(&w).raisings.len(), 1);
+}
+
+#[test]
+fn a_holder_not_of_the_place_counts_but_has_no_raising_deed() {
+    let mut w = at_raise();
+    assert!(hold(&mut w, 2, T0 + 390), "seat 2 is no person of the Town");
+    beat(&mut w, T0 + 400, &[body(2, Vec3::ZERO)]);
+    assert!(raised(&w));
+    assert!(!row(&w).deeds.iter().any(|d| d.0 == DEED_AT_RAISING), "not of the place");
+}
+
+#[test]
+fn the_raising_lifts_the_places_life_once_on_the_authority() {
+    // Standalone: the works phase in the world it plays in.
+    let mut w = at_raise();
+    w.places.places.get_mut(&PLACE).unwrap().life = 500;
+    w.places.places.get_mut(&PLACE).unwrap().life_rem = 7;
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    let p = &w.places.places[&PLACE];
+    assert_eq!((p.life, p.life_rem), (500 + RAISE_SURGE, 0), "standalone: lifted once, the remainder cleared");
+    beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+    assert_eq!(w.places.places[&PLACE].life, 500 + RAISE_SURGE, "a second beat lifts nothing");
+    // The cap.
+    let mut w = at_raise();
+    w.places.places.get_mut(&PLACE).unwrap().life = 990;
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert_eq!(w.places.places[&PLACE].life, 1_000, "clamped to LIFE_MAX");
+}
+
+#[test]
+fn the_raising_on_a_dedicated_server_lifts_life_through_its_tick() {
+    use crate::hosted_server::{HostedServer, RemoteTransport};
+    let mut hs = HostedServer::start(0, format!("works-raise-dedicated-{}", std::process::id()), 42, 0, RemoteTransport::WebSocket { port: 0 })
+        .expect("dedicated server starts");
+    let w = at_raise();
+    let life = w.places.places[&PLACE].life;
+    hs.server.world = w;
+    hs.server.world.pace = 2;
+    hs.server.tick_counter = T0 + 380;
+    // A dedicated server has no local seat: a hold taken there has no body at its beats, and nothing is raised.
+    assert!(hold(&mut hs.server.world, 0, T0 + 380));
+    for _ in 0..40 {
+        hs.tick();
+    }
+    assert!(!raised(&hs.server.world), "no local body on a dedicated server");
+    assert_eq!(hs.server.world.places.places[&PLACE].life, life, "no lift");
+    // The commit itself, on the server's world: lifted once.
+    let a = at(&hs.server.world);
+    raise::raise(&mut hs.server.world, a, &[(WorkKey::Home, 0)], 3, T0 + 420).expect("raised");
+    assert_eq!(hs.server.world.places.places[&PLACE].life, (life + RAISE_SURGE).min(1_000));
+}
+
+#[test]
+fn a_blocked_lamp_or_plaque_cell_holds_the_raise_with_no_effect() {
+    for (cell, line) in [(LAMP, raise::CLEAR_LAMP), (PLAQUE, raise::CLEAR_PLAQUE)] {
+        let mut w = at_raise();
+        w.set_block(cell.0, cell.1, cell.2, block::COBBLESTONE);
+        let life = w.places.places[&PLACE].life;
+        assert!(hold(&mut w, 0, T0 + 390));
+        let written = beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+        assert!(written.is_empty() && !raised(&w), "{line}: nothing happens");
+        assert_eq!(w.places.places[&PLACE].life, life);
+        assert!(w.feast_events.is_empty());
+        let other = if cell == LAMP { PLAQUE } else { LAMP };
+        assert_eq!(w.get_block(other.0, other.1, other.2), block::AIR, "the other cell is not written");
+        assert_eq!(raise::view(&w, at(&w), T0 + 400, &[body(0, Vec3::ZERO)]).and_then(|v| v.wait), Some(line));
+        // Cleared, the holds still there: the next beat raises it.
+        w.set_block(cell.0, cell.1, cell.2, block::AIR);
+        assert!(hold(&mut w, 0, T0 + 410));
+        beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
+        assert!(raised(&w), "{line}: raised once clear");
+    }
+}
+
+#[test]
+fn the_site_board_ticks_the_finished_work() {
+    let mut w = at_raise();
+    let board = (PLACE.cx * 16 + 3, BASE, PLACE.cz * 16 + 3);
+    let rows = crate::site_board_client::work_rows(&w, false, board);
+    assert!(rows.iter().all(|(_, done)| !done), "under way: not ticked");
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    let rows = crate::site_board_client::work_rows(&w, false, board);
+    assert!(!rows.is_empty() && rows.iter().all(|(_, done)| *done), "raised: ticked ({rows:?})");
+}
+
+// ── The gift ─────────────────────────────────────────────────────────
+
+fn raised_world(size: u8) -> World {
+    let mut w = at_raise();
+    let a = at(&w);
+    let holders: &[(WorkKey, usize)] = &[(WorkKey::Home, 0)];
+    raise::raise(&mut w, a, holders, if size == SIZE_FULL { 0 } else { 3 }, T0).expect("raised");
+    if size == SIZE_FULL {
+        assert!(w.works.grow(a, |r| {
+            r.size = SIZE_FULL;
+            r.raisings = vec![(r.finished_day.unwrap(), SIZE_FULL)];
+        }));
+        crate::works::build::reindex(&mut w);
+    }
+    w
+}
+
+/// The block x of the column `chunks` chunk columns past the Town's east edge (its footprint is columns -4..=4).
+fn past_east(chunks: i32) -> i32 {
+    (4 + chunks) * 16 + 8
+}
+
+#[test]
+fn the_lighthouse_makes_the_country_round_quiet_at_night() {
+    let w = raised_world(SIZE_FULL);
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(6), 8), Some(PLACE), "6 chunks past the edge");
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(7), 8), None, "7 is past the halo");
+    assert_eq!(crate::places::boons::safe_at(&w.places, 8, -10 * 16), Some(PLACE), "every side: column -10");
+    assert_eq!(crate::places::boons::safe_at(&w.places, 8, -10 * 16 - 1), None, "and not -11");
+}
+
+#[test]
+fn a_lesser_lighthouse_reaches_three_chunks() {
+    let w = raised_world(SIZE_LESSER);
+    assert_eq!(row(&w).size, SIZE_LESSER);
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(3), 8), Some(PLACE));
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(4), 8), None);
+}
+
+#[test]
+fn a_halo_of_a_quiet_place_gives_nothing() {
+    let mut w = raised_world(SIZE_FULL);
+    w.places.places.get_mut(&PLACE).unwrap().life = 0;
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(2), 8), None);
+    assert_eq!(raise::live_gift(&w, PLACE, 1), None, "and no live gift");
+}
+
+#[test]
+fn a_death_in_the_halo_keeps_everything_on_a_local_seat_and_a_joiner_dies_by_the_ordinary_rule_until_s9_9() {
+    let mut w = raised_world(SIZE_FULL);
+    w.pace = 2;
+    let pos = Vec3::new(past_east(5) as f32, 80.0, 8.0);
+    assert_eq!(crate::hearth_return::death_place(&w, pos), Some(PLACE), "a local seat's death in the halo is kept");
+    assert_eq!(crate::hearth_return::death_place_footprint(&w, pos), None, "the authority's joiner rule reads footprints");
+    let mut seat = crate::player_slot::PlayerSlot::new(0, pos, 1.0);
+    seat.player.pos = pos;
+    assert!(seat.capture_hearth_death(&w, 1_000), "kept: everything stays and the body returns at the Hearth");
+    assert!(seat.hearth_return.is_some());
+    let mut joiner = crate::server::ServerPlayer::new(pos);
+    joiner.server_simulated = true;
+    assert!(!joiner.capture_hearth_death(&w, 1_000), "a joiner dies by the ordinary rule");
+}
+
+#[test]
+fn live_gift_is_none_for_a_lost_stone_a_quiet_place_or_a_later_place_at_the_key() {
+    let mut w = raised_world(SIZE_LESSER);
+    assert_eq!(raise::live_gift(&w, PLACE, 1), Some(SIZE_LESSER));
+    w.places.places.get_mut(&PLACE).unwrap().incarnation += 1;
+    assert_eq!(raise::live_gift(&w, PLACE, 1), None, "a later Place at the key");
+    crate::works::build::reindex(&mut w);
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(2), 8), None, "and no halo for it");
+    w.places.places.get_mut(&PLACE).unwrap().incarnation -= 1;
+    crate::works::build::reindex(&mut w);
+    assert!(crate::places::boons::safe_at(&w.places, past_east(2), 8).is_some());
+    w.set_block(STONE.0, STONE.1, STONE.2, block::AIR);
+    assert_eq!(raise::live_gift(&w, PLACE, 1), None, "a lost stone");
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(2), 8), None, "the halo goes with the row");
+}
+
+#[test]
+fn a_full_halo_across_a_bucket_corner_is_found_from_all_nine_buckets() {
+    let mut places = crate::places::state::Places::default();
+    // A Place whose 21-column halo runs from column 14 to 34 on both axes: buckets 0, 1 and 2 an axis.
+    let key = PlaceKey::new(24, 24);
+    let mut p = crate::places::state::Place::new(key, crate::places::state::PlaceKind::Village, 3);
+    p.life = 800;
+    p.life_known = true;
+    p.rungs = [crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true }; 5];
+    places.places.insert(key, p);
+    places.set_halos(vec![Halo { source: key, incarnation: 3, min: (14, 14), max: (34, 34) }]);
+    let mut seen = 0;
+    for bx in 0..3 {
+        for bz in 0..3 {
+            let (cx, cz) = ((14 + bx * 10).clamp(14, 34), (14 + bz * 10).clamp(14, 34));
+            assert_eq!(crate::places::state::halo_bucket(cx, cz), (bx, bz));
+            assert_eq!(crate::places::boons::safe_at(&places, cx * 16 + 1, cz * 16 + 1), Some(key), "bucket ({bx}, {bz})");
+            seen += 1;
+        }
+    }
+    assert_eq!(seen, 9);
+    assert_eq!(places.halo_buckets.len(), 9, "entered in nine buckets");
+    assert_eq!(crate::places::boons::safe_at(&places, 35 * 16, 20 * 16), None, "one past its edge");
+}
+
+#[test]
+fn safe_at_reads_one_halo_bucket() {
+    let mut places = crate::places::state::Places::default();
+    let mut halos = Vec::new();
+    for i in 0..5 {
+        let key = PlaceKey::new(100 * i, 0);
+        let mut p = crate::places::state::Place::new(key, crate::places::state::PlaceKind::Village, 1);
+        p.life = 800;
+        p.life_known = true;
+        p.rungs = [crate::places::state::RungState { progress: crate::places::state::FULL, plentiful: true }; 5];
+        places.places.insert(key, p);
+        halos.push(Halo { source: key, incarnation: 1, min: (100 * i - 10, -10), max: (100 * i + 10, 10) });
+    }
+    places.set_halos(halos);
+    let _ = crate::places::boons::take_halos_read();
+    assert_eq!(crate::places::boons::safe_at(&places, 205 * 16, 8), Some(PlaceKey::new(200, 0)));
+    assert_eq!(crate::places::boons::take_halos_read(), 1, "one bucket, one halo read of five");
+}
+
+#[test]
+fn the_halo_index_is_rebuilt_after_every_restore_path_and_a_restore_mid_raise_drops_holds() {
+    let w = raised_world(SIZE_FULL);
+    // Restore: the field's rows and a fresh world's Places, then the reconcile.
+    let mut fresh = World::new();
+    fresh.places = w.places.clone();
+    fresh.places.set_halos(Vec::new());
+    for x in STONE.0 - 1..=STONE.0 + 1 {
+        fresh.set_block(x, STONE.1 - 1, STONE.2, block::STONE);
+    }
+    fresh.set_block(STONE.0, STONE.1, STONE.2, block::WORK_STONE);
+    fresh.works.install(w.works.to_saved());
+    crate::works::save::reconcile(&mut fresh);
+    assert_eq!(crate::places::boons::safe_at(&fresh.places, past_east(6), 8), Some(PLACE), "the halo is back");
+
+    // Mid-Raise: step and hands come back, the holds do not.
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    let saved = w.works.to_saved();
+    crate::works::save::reconcile(&mut w);
+    assert!(w.works_holds.is_empty(), "holds are runtime");
+    let r = row(&w);
+    assert_eq!((r.stage, r.step, r.hands_ready), (3, 1, 3));
+    assert_eq!(saved.works[0].hands_ready, 3);
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "no hold survived the restore");
+}
+
+#[test]
+fn the_window_shows_the_raise_line_and_no_number_about_a_person() {
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    let v = raise::view(&w, at(&w), T0 + 395, &[body(0, Vec3::ZERO)]).expect("in the Raise step");
+    let lines = crate::works_ui::raise_lines(&v);
+    assert_eq!(lines[0], "Hands on the Cornerstone: 4 of 4.");
+    assert!(lines.iter().any(|l| l == crate::works_ui::RAISE_HOW_LINE));
+}

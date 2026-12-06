@@ -17,6 +17,16 @@ pub(crate) fn death_place(world: &World, pos: glam::Vec3) -> Option<PlaceKey> {
     )
 }
 
+/// Tier 3 S9-7 — the death place by footprints only (no Great Work halo): the authority's rule for a joiner
+/// until S9-9 brings the halo to joined play.
+pub(crate) fn death_place_footprint(world: &World, pos: glam::Vec3) -> Option<PlaceKey> {
+    if world.pace == 0 {
+        return None;
+    }
+    // RED: the halo still answers.
+    crate::places::boons::safe_at(&world.places, pos.x.floor() as i32, pos.z.floor() as i32)
+}
+
 impl HearthReturn {
     pub(crate) fn at_death(world: &World, place: Option<PlaceKey>, last: Option<u64>, now: u64) -> Option<Self> {
         if last.is_some_and(|tick| now.saturating_sub(tick) < RETURN_INTERVAL) {

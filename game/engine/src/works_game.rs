@@ -40,6 +40,40 @@ impl WorksWindows {
 }
 
 impl GameState {
+    /// Tier 3 S9-7 — the local seats' bodies the Raise reads at a works beat.
+    pub(crate) fn works_seat_bodies(&self) -> Vec<crate::works::raise::SeatBody> {
+        self.players
+            .iter()
+            .enumerate()
+            .map(|(seat, p)| crate::works::raise::SeatBody { seat, feet: p.player.pos, alive: !p.combat.dead && p.combat.health > 0.0 })
+            .collect()
+    }
+
+    /// Tier 3 S9-7 — each local seat's hold this tick: holding Use (the press or the held button, cursor captured,
+    /// not sneaking, alive, no panel open) with the crosshair on a Foundation Stone whose Work is in its Raise step
+    /// takes or refreshes its hold (`works::raise::hold_local`); any other seat releases its own. A joined client keeps
+    /// no Works (its server does), and holds nothing until S9-9.
+    pub(crate) fn refresh_raise_holds(&mut self, intents: &[crate::player_intent::PlayerIntent]) {
+        if self.joined() || self.world.works.is_empty() {
+            return;
+        }
+        for (pidx, intent) in intents.iter().enumerate().take(self.players.len()) {
+            let p = &self.players[pidx];
+            let holding = (intent.place_block || intent.use_held) && intent.cursor_captured && !intent.sneak && !p.combat.dead && !self.seat_modal_open(pidx);
+            let stone = p.target_block.map(|b| (b[0], b[1], b[2])).filter(|c| self.world.get_block(c.0, c.1, c.2) == crate::block::WORK_STONE);
+            let held = match stone {
+                Some(stone) if holding => {
+                    let name = self.world_name.clone();
+                    crate::works::raise::hold_local(&mut self.world, pidx, stone, self.tick_counter, || pick::saved_owner(&name))
+                }
+                _ => false,
+            };
+            if !held {
+                crate::works::raise::release_local(&mut self.world, pidx);
+            }
+        }
+    }
+
     /// Each Work's site rule at `stone`, for local seat `pidx`.
     fn work_sites(&self, pidx: usize, stone: Cell) -> Vec<(u8, Option<&'static str>)> {
         let Ok(seat) = u8::try_from(pidx) else { return Vec::new() };
@@ -112,6 +146,11 @@ impl GameState {
                 build: self.work_build_offer(pidx, r, &w.holder),
                 keystones: self.world.works.at_stone(w.holder.stone).and_then(|at| crate::works::sockets::view(&self.world, at, Some((&w.holder.key, pidx)))),
                 garden: self.world.works.at_stone(w.holder.stone).and_then(|at| crate::works::garden::view(&self.world, at)),
+                raise: self
+                    .world
+                    .works
+                    .at_stone(w.holder.stone)
+                    .and_then(|at| crate::works::raise::view(&self.world, at, self.tick_counter, &self.works_seat_bodies())),
                 note: w.note,
             },
             None => StoneView::Choose {

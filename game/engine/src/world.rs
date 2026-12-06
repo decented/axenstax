@@ -831,6 +831,8 @@ pub struct World {
     /// Tier 3 S9-4 — the Works in a Build step, by the chunk columns their stage volumes touch, with each scan's
     /// epoch and pass (`works::build::CellIndex`). Runtime only: rebuilt at every pick, step, removal and restore.
     pub works_cells: crate::works::build::CellIndex,
+    /// Tier 3 S9-7 — the Raise's holds and the last wait each raising met (`works::raise::Holds`). Runtime only.
+    pub works_holds: crate::works::raise::Holds,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -1107,6 +1109,7 @@ impl World {
             works: crate::works::table::Works::default(),
             defer_works_reconcile: false,
             works_cells: crate::works::build::CellIndex::default(),
+            works_holds: crate::works::raise::Holds::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -2437,6 +2440,7 @@ impl World {
         self.gates.clear();
         self.works.clear();
         self.works_cells.clear();
+        self.works_holds.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;

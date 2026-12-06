@@ -540,17 +540,17 @@ fn a_safe_footprint_wins_over_any_halo_and_the_lowest_key_wins_between_halos() {
     }
     // An unsafe Place with a halo never answers.
     t.places.insert(key(60, 0), Place::new(key(60, 0), PlaceKind::Village, 10));
-    let cover = |source: (i32, i32)| Halo { source: key(source.0, source.1), min: (-10, -10), max: (50, 10) };
-    t.halos = vec![cover((40, 0)), cover((30, 0)), cover((60, 0))];
+    let cover = |source: (i32, i32)| Halo { source: key(source.0, source.1), incarnation: if source.0 == 60 { 10 } else { 9 }, min: (-10, -10), max: (50, 10) };
+    t.set_halos(vec![cover((40, 0)), cover((30, 0)), cover((60, 0))]);
     // Column (0,0): the footprint of a safe Place wins over both halos.
     assert_eq!(safe_at(&t, 8, 8), Some(key(0, 0)));
     // Column (10,0) is in no footprint: of the safe halos, the lowest key.
     assert_eq!(safe_at(&t, 10 * 16, 8), Some(key(30, 0)));
     // The halo of an unsafe source does not count.
-    t.halos = vec![cover((60, 0))];
+    t.set_halos(vec![cover((60, 0))]);
     assert_eq!(safe_at(&t, 10 * 16, 8), None);
     // A halo covers a column of an unsafe footprint's Place too.
-    t.halos = vec![cover((30, 0))];
+    t.set_halos(vec![cover((30, 0))]);
     t.places.get_mut(&key(0, 0)).unwrap().life = 100;
     assert_eq!(safe_at(&t, 8, 8), Some(key(30, 0)));
 }

@@ -237,6 +237,8 @@ pub fn reindex(world: &mut World) {
     world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default() };
     // S9-6 — and the garden's (a Work still in its Grown step keeps its verified bits).
     super::garden::reindex(world, garden);
+    // S9-7 — and the halos of the raised Works (the gift), with their bucket index.
+    super::raise::rebuild_halos(world);
 }
 
 /// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again, and a Build

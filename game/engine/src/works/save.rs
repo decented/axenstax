@@ -102,9 +102,14 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
 /// S9-5's line (`works::sockets::reconcile`): in a Work's Keystones step, a Set socket whose resident cell holds no
 /// Keystone loses its setter.
 ///
+/// S9-7's line (`works::raise::rebuild_halos`, through the reindex): the halo index is rebuilt from the raised
+/// Works of standing Places, and every hold is dropped.
+///
 /// S9-6's line (`works::garden::reconcile`, `invalidate_all`): a planted entry whose resident cell holds no sapling
 /// and no crop is dropped, and every counted garden column is unverified until the works beat re-reads it.
 pub fn reconcile(world: &mut World) {
+    // S9-7 — holds are runtime: a restore comes back with step and `hands_ready` and no holds.
+    world.works_holds.clear();
     if world.works.is_empty() {
         super::build::reindex(world);
         return;
