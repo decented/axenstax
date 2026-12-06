@@ -201,5 +201,5 @@ mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tos
 mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
 mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
 mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
-mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
+pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
 mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.

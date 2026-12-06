@@ -5,7 +5,7 @@
 
 use glam::Vec3;
 
-use super::works_build::{alive, picked, row, A, B, BASE, PLACE, STONE};
+use super::works_build::{alive, picked, row, A, B, BASE, C, PLACE, STONE};
 use crate::block;
 use crate::persona_bound;
 use crate::places::state::{Cell, Halo, PlaceKey};
@@ -16,7 +16,9 @@ use crate::world::World;
 const LAMP: Cell = (8, BASE + 34, 8);
 const PLAQUE: Cell = (8, BASE + 1, 12);
 /// The tick the Raise step began.
-const T0: u64 = 10_000;
+pub(crate) const T0: u64 = 10_000;
+/// The Lighthouse's stone, for the joined Raise tests on the wire (S9-9 piece 2a).
+pub(crate) const RAISE_STONE: Cell = STONE;
 
 fn at(w: &World) -> usize {
     w.works.at_stone(STONE).expect("the Work")
@@ -28,7 +30,7 @@ fn person(k: [u8; 32]) -> WorkKey {
 
 /// The Lighthouse in its Raise step (stage 3, step 1, begun at `T0`), its four Keystones set by `setters`, with
 /// `ready` villager hands and `used` hands spent in the Keystones step; the Town alive.
-fn at_raise_with(setters: [Setter; 4], used: u8, ready: u8) -> World {
+pub(crate) fn at_raise_with(setters: [Setter; 4], used: u8, ready: u8) -> World {
     let (mut w, _) = picked();
     alive(&mut w);
     let a = at(&w);
@@ -52,7 +54,7 @@ fn at_raise() -> World {
 
 /// A body at the stone's centre plus `off`, alive.
 fn body(seat: usize, off: Vec3) -> SeatBody {
-    SeatBody { seat, feet: Vec3::new(STONE.0 as f32 + 0.5, STONE.1 as f32 + 0.5, STONE.2 as f32 + 0.5) + off, alive: true }
+    SeatBody { seat, feet: Vec3::new(STONE.0 as f32 + 0.5, STONE.1 as f32 + 0.5, STONE.2 as f32 + 0.5) + off, alive: true, joined: None }
 }
 
 fn hold(w: &mut World, seat: usize, tick: u64) -> bool {
@@ -186,7 +188,11 @@ fn the_raise_beat_order_holds_before_the_works_phase_on_standalone_and_the_autho
     assert!(at("self.refresh_raise_holds(&intents);") < at("self.tick_hosted_server(tally_before);"), "and before the authority window");
     let server = include_str!("../server.rs");
     let w = server.find("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);").expect("the authority's call");
-    assert!(server[..w].rfind(".filter(|(_, sp)| !sp.server_simulated && sp.is_in_world())").is_some_and(|b| w - b < 800), "local seats only");
+    // S9-9 piece 2a: the authority reads every body in the world (`works_bodies`), a joiner's with its connection's
+    // attach generation (a joined hold is bound to that visit).
+    assert!(server[..w].rfind("let bodies = self.works_bodies();").is_some_and(|b| w - b < 200), "the authority's bodies");
+    let wb = server.find("pub fn works_bodies(&self)").expect("works_bodies");
+    assert!(server[wb..wb + 800].contains("joined: sp.server_simulated.then_some(sp.attach_gen)"), "a joiner's body carries its visit");
     assert!(server[w..].find("self.pending_block_changes.push").is_some_and(|d| d < 400), "the raising's cells go out");
 }
 
@@ -340,7 +346,7 @@ fn the_raising_on_a_dedicated_server_lifts_life_through_its_tick() {
     assert_eq!(hs.server.world.places.places[&PLACE].life, life, "no lift");
     // The commit itself, on the server's world: lifted once.
     let a = at(&hs.server.world);
-    raise::raise(&mut hs.server.world, a, &[(WorkKey::Home, 0)], 3, T0 + 420).expect("raised");
+    raise::raise(&mut hs.server.world, a, &[(WorkKey::Home, Some(crate::authorship::AuthorKey::Local(0)))], 3, T0 + 420).expect("raised");
     assert_eq!(hs.server.world.places.places[&PLACE].life, (life + RAISE_SURGE).min(1_000));
 }
 
@@ -383,7 +389,7 @@ fn the_site_board_ticks_the_finished_work() {
 fn raised_world(size: u8) -> World {
     let mut w = at_raise();
     let a = at(&w);
-    let holders: &[(WorkKey, usize)] = &[(WorkKey::Home, 0)];
+    let holders: &[raise::Present] = &[(WorkKey::Home, Some(crate::authorship::AuthorKey::Local(0)))];
     raise::raise(&mut w, a, holders, if size == SIZE_FULL { 0 } else { 3 }, T0).expect("raised");
     if size == SIZE_FULL {
         assert!(w.works.grow(a, |r| {
@@ -667,7 +673,7 @@ fn a_raising_whose_lamp_is_outside_the_world_writes_nothing() {
     w.set_block(high.0, high.1, high.2, block::WORK_STONE);
     let a = w.works.at_stone(high).unwrap();
     let life = w.places.places[&PLACE].life;
-    assert!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400).is_err(), "nothing is raised");
+    assert!(raise::raise(&mut w, a, &[(WorkKey::Home, Some(crate::authorship::AuthorKey::Local(0)))], 3, T0 + 400).is_err(), "nothing is raised");
     assert_eq!(w.get_block(high.0, high.1 + 1, high.2 + 4), block::AIR, "no plaque");
     assert!(w.works.get(a).unwrap().under_way(), "the row is not finished");
     assert_eq!(w.places.places[&PLACE].life, life);
@@ -772,7 +778,7 @@ fn a_raising_whose_plaque_column_is_absent_writes_nothing() {
     w.set_block(stone.0, stone.1 + 33, stone.2, block::COBBLESTONE);
     assert!(!w.is_column_present_at(stone.0, stone.2 + 4), "the plaque's column is absent");
     let a = w.works.at_stone(stone).unwrap();
-    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400), Err(raise::RaiseWait::PlaqueBlocked));
+    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, Some(crate::authorship::AuthorKey::Local(0)))], 3, T0 + 400), Err(raise::RaiseWait::PlaqueBlocked));
     assert_eq!(w.get_block(stone.0, stone.1 + 34, stone.2), block::AIR, "no lamp");
     assert!(!w.is_column_present_at(stone.0, stone.2 + 4), "no chunk conjured");
     assert!(w.works.get(a).unwrap().under_way());
@@ -811,7 +817,7 @@ fn a_raise_waits_for_the_lamps_plinth_and_the_lamp_stands_once_it_is_back() {
     assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::AIR, "no plaque written");
     let a = at(&w);
     assert_eq!(raise::view(&w, a, T0 + 400, &[body(0, Vec3::ZERO)]).and_then(|v| v.wait), Some(raise::LAMP_SUPPORT));
-    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400), Err(raise::RaiseWait::LampUnsupported));
+    assert_eq!(raise::raise(&mut w, a, &[(WorkKey::Home, Some(crate::authorship::AuthorKey::Local(0)))], 3, T0 + 400), Err(raise::RaiseWait::LampUnsupported));
     w.set_block(LAMP.0, LAMP.1 - 1, LAMP.2, under);
     assert!(hold(&mut w, 0, T0 + 410));
     beat(&mut w, T0 + 420, &[body(0, Vec3::ZERO)]);
@@ -823,4 +829,101 @@ fn a_raise_waits_for_the_lamps_plinth_and_the_lamp_stands_once_it_is_back() {
         beat(&mut w, T0 + 440 + t * 20, &[body(0, Vec3::ZERO)]);
     }
     assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK, "the lamp stands");
+}
+
+// ── S9-9 piece 2a: joined holds ──────────────────────────────────────
+
+/// A joiner's body at server `slot`, held by the connection of attach generation `generation`.
+fn jbody(slot: usize, generation: u32, off: Vec3) -> SeatBody {
+    SeatBody { joined: Some(generation), ..body(slot, off) }
+}
+
+fn hold_joined(w: &mut World, slot: usize, generation: u32, key: Option<[u8; 32]>, tick: u64) -> Result<(), raise::JoinedHoldRefusal> {
+    raise::hold_joined(w, slot, generation, STONE, key.map(person), tick)
+}
+
+#[test]
+fn a_joined_hold_lapses_without_refresh_after_200_ticks() {
+    let beat_tick = T0 + 400;
+    for (age, counts) in [(HOLD_LEASE, true), (HOLD_LEASE + 1, false)] {
+        let mut w = at_raise();
+        assert_eq!(hold_joined(&mut w, 2, 7, Some(B), beat_tick - age), Ok(()), "the hold is taken");
+        beat(&mut w, beat_tick, &[jbody(2, 7, Vec3::ZERO)]);
+        assert_eq!(raised(&w), counts, "a joined hold {age} ticks old");
+    }
+    // Refreshed inside the lease, it keeps counting.
+    let mut w = at_raise();
+    assert_eq!(hold_joined(&mut w, 2, 7, Some(B), T0 + 100), Ok(()));
+    assert_eq!(hold_joined(&mut w, 2, 7, Some(B), T0 + 200), Ok(()), "refreshed");
+    beat(&mut w, T0 + 400, &[jbody(2, 7, Vec3::ZERO)]);
+    assert!(raised(&w), "the refresh 200 ticks before the beat counts");
+}
+
+#[test]
+fn a_joined_hold_is_bound_to_its_connections_visit() {
+    let mut w = at_raise();
+    assert_eq!(hold_joined(&mut w, 0, 7, Some(B), T0 + 390), Ok(()));
+    beat(&mut w, T0 + 400, &[jbody(0, 8, Vec3::ZERO)]);
+    assert!(!raised(&w), "the slot re-attached by another connection does not count the old hold");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "a local seat of the same number is not the joiner");
+    raise::release_local(&mut w, 0);
+    beat(&mut w, T0 + 400, &[jbody(0, 7, Vec3::ZERO)]);
+    assert!(raised(&w), "a local seat's release leaves the joiner's hold; its own body counts it");
+    // A new connection at the slot replaces the old one's hold before the cap.
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
+    assert_eq!(hold_joined(&mut w, 0, 7, Some(B), T0 + 390), Ok(()));
+    assert_eq!(hold_joined(&mut w, 0, 8, Some(C), T0 + 390), Ok(()));
+    assert_eq!(w.works_holds.held_for(crate::works::holder::WorkRef { place: row(&w).place, incarnation: row(&w).incarnation, id: row(&w).id }), 1, "the old visit's hold went");
+}
+
+#[test]
+fn a_joined_let_go_releases_and_a_keyless_or_idle_hold_is_refused() {
+    let mut w = at_raise();
+    assert_eq!(hold_joined(&mut w, 2, 7, None, T0 + 390), Err(raise::JoinedHoldRefusal::NoKey), "no verified key, no hold");
+    assert_eq!(
+        raise::hold_joined(&mut w, 2, 7, (STONE.0 + 1, STONE.1, STONE.2), Some(person(B)), T0 + 390),
+        Err(raise::JoinedHoldRefusal::NotRaising),
+        "no Work there"
+    );
+    assert_eq!(hold_joined(&mut w, 2, 7, Some(B), T0 + 390), Ok(()));
+    raise::release_joined(&mut w, 2, 8);
+    raise::release_joined(&mut w, 2, 7);
+    beat(&mut w, T0 + 400, &[jbody(2, 7, Vec3::ZERO)]);
+    assert!(!raised(&w), "let go");
+    let mut w = at_raise();
+    assert_eq!(hold_joined(&mut w, 2, 7, Some(B), T0 + 390), Ok(()));
+    raise::release_joined(&mut w, 2, 8);
+    beat(&mut w, T0 + 400, &[jbody(2, 7, Vec3::ZERO)]);
+    assert!(raised(&w), "another connection's let-go is not this one's");
+}
+
+/// Plan §S9-9: the host's own seat and a joiner hold the Raise together; the Keystones were three villager hands
+/// of four, so it is raised lesser (call 10). (The footing laid by hand is S9-4's joined placement, already served.)
+#[test]
+fn a_host_and_a_joiner_raise_a_lesser_lighthouse() {
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 2);
+    assert!(hold(&mut w, 0, T0 + 390), "the host's seat holds");
+    assert_eq!(hold_joined(&mut w, 1, 7, Some(B), T0 + 390), Ok(()), "the joiner holds");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(!raised(&w), "the host alone is three of four");
+    beat(&mut w, T0 + 400, &[jbody(1, 7, Vec3::X)]);
+    assert!(!raised(&w), "the joiner alone is three of four");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO), jbody(1, 7, Vec3::X)]);
+    assert!(raised(&w), "together they raise it");
+    assert_eq!(row(&w).size, SIZE_LESSER, "three Keystone hands of four: lesser");
+}
+
+#[test]
+fn a_joined_client_sends_its_hold_on_press_every_100_ticks_and_lets_go_on_release() {
+    use crate::works_wire::WorkItemOp::{RaiseHold, RaiseLetGo};
+    let (c, d) = ([1, 2, 3], [4, 5, 6]);
+    let mut s = None;
+    assert_eq!(raise::joined_hold_step(&mut s, Some(c), 10), Some((c, RaiseHold)), "the press");
+    assert_eq!(raise::joined_hold_step(&mut s, Some(c), 109), None, "held, inside the refresh");
+    assert_eq!(raise::joined_hold_step(&mut s, Some(c), 110), Some((c, RaiseHold)), "the refresh");
+    assert_eq!(raise::joined_hold_step(&mut s, Some(d), 111), Some((d, RaiseHold)), "another stone");
+    assert_eq!(raise::joined_hold_step(&mut s, None, 112), Some((d, RaiseLetGo)), "the release");
+    assert_eq!(raise::joined_hold_step(&mut s, None, 113), None, "nothing more");
+    assert!(raise::JOINED_REFRESH * 2 <= HOLD_LEASE, "a refresh always lands inside the lease");
 }

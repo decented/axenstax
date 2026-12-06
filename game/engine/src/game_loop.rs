@@ -17134,6 +17134,12 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
+                    } else if target_blk == block::WORK_STONE && self.joined() && !intent.sneak && self.joined_raising_at([pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 piece 2a — as at a local seat, in a Raise step a joined plain Use on the stone is
+                        // a hold (`refresh_joined_hold` asks the server); sneak + Use opens the joined window.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
                     } else if let Some(target) = crate::works::joined_window_target(target_blk, self.joined(), [pos[0], pos[1], pos[2]]) {
                         // Tier 3 S9-9 — a joined seat's Use on a Foundation Stone, a Work Plaque or a Ribbon opens the
                         // joined Work window (packet 85, `works_join_game`); nothing is placed against the block.
@@ -25298,7 +25304,7 @@ impl super::GameState {
     /// creative give: ONE reserved typed `ActionIntent::Item` on a Strict
     /// seat (`strict_requests::route_item`), Mirror's legacy request,
     /// unchanged, otherwise.
-    fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
+    pub(crate) fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
         if self.pack_window_frozen(pidx) { return; }
         if crate::strict_requests::shot_goes_typed(self.remote_client.as_ref()) {
             let packet = crate::protocol::ItemActionPacket { seq: 0, action, events_applied: 0, hand: pending.hand };

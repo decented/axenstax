@@ -39,12 +39,17 @@ fn items(j: &mut Joined) -> Vec<(bool, u8)> {
 
 /// Send `op` the way the seat's mode sends it: Mirror's legacy request, Strict's typed item intent.
 fn send_op(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) {
-    let action = protocol::ItemAction::Work { stone: STONE, opening, op };
+    send_op_at(j, mode, seq, STONE, opening, op);
+}
+
+/// [`send_op`] for the Work whose stone is at `stone`.
+fn send_op_at(j: &mut Joined, mode: InventoryMode, seq: u32, stone: [i32; 3], opening: u32, op: WorkItemOp) {
+    let action = protocol::ItemAction::Work { stone, opening, op };
     if mode == InventoryMode::Mirror {
         j.rc.send_item_action(&protocol::ItemActionPacket { seq, action, events_applied: u32::MAX, hand: crate::hands::Hand::Main });
         return;
     }
-    let pending = Pending { kind: Asked::Work { stone: STONE }, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
+    let pending = Pending { kind: Asked::Work { stone }, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
     let packet = protocol::ItemActionPacket { seq: 0, action, events_applied: 0, hand: crate::hands::Hand::Main };
     route_item(Some(&mut j.rc), &mut j.ui, &j.inv, &j.armour, &None, &mut j.actions, pending, packet)
         .expect("routed")
@@ -202,4 +207,78 @@ fn mirror_and_strict_work_actions_go_through_their_production_dispatchers() {
     let src = include_str!("actions.rs");
     assert!(src.contains("protocol::ItemAction::Work { stone, opening, op } => {\n                            if !self.serve_strict_work("), "the typed arm");
     assert!(src.contains("protocol::ItemAction::Hearth { .. } | protocol::ItemAction::Work { .. }),"), "listed as window-free");
+}
+
+// ── S9-9 piece 2a: the joined Raise on the wire ──────────────────────
+
+/// A joiner standing three blocks from a Lighthouse in its Raise step (`ready` villager hands, four needed), on the
+/// fixture's site floor, between two works beats.
+fn raising_rig(tag: &str, mode: InventoryMode, ready: u8, key: Option<[u8; 32]>) -> Joined {
+    use crate::test_integration::works_raise as fx;
+    let mut j = joined_in(tag, &[], false, mode);
+    j.hs.server.world = fx::at_raise_with([crate::works::state::Setter::Person(crate::works::state::WorkKey::Home), crate::works::state::Setter::Hand, crate::works::state::Setter::Hand, crate::works::state::Setter::Hand], 3, ready);
+    let s = fx::RAISE_STONE;
+    j.hs.server.loaded_columns.insert((s.0.div_euclid(16), s.2.div_euclid(16)));
+    j.hs.server.tick_counter = fx::T0 + 301;
+    let sp = &mut j.hs.server.players[j.i];
+    sp.player.pos = glam::Vec3::new(s.0 as f32 + 0.5, s.1 as f32, s.2 as f32 + 3.5);
+    sp.verified_pubkey = key;
+    j
+}
+
+fn raise_stone() -> [i32; 3] {
+    let s = crate::test_integration::works_raise::RAISE_STONE;
+    [s.0, s.1, s.2]
+}
+
+/// The Raise's count of hands holding, as the server's beat would read it `ahead` ticks from now.
+fn holding(j: &Joined, ahead: u64) -> u8 {
+    let w = &j.hs.server.world;
+    let s = crate::test_integration::works_raise::RAISE_STONE;
+    let at = w.works.at_stone(s).expect("the Work");
+    crate::works::raise::view(w, at, j.hs.server.tick_counter + ahead, &j.hs.server.works_bodies()).map_or(0, |v| v.holding)
+}
+
+fn stage_step(j: &Joined) -> (u8, u8, bool) {
+    let w = &j.hs.server.world;
+    let r = w.works.get(w.works.at_stone(crate::test_integration::works_raise::RAISE_STONE).expect("the Work")).expect("the row");
+    (r.stage, r.step, r.under_way())
+}
+
+fn raise_heard(j: &mut Joined, mode: InventoryMode, seq: u32, stone: [i32; 3], op: WorkItemOp) -> Vec<(bool, u8)> {
+    let _ = items(j);
+    send_op_at(j, mode, seq, stone, 0, op);
+    hear(j)
+}
+
+#[test]
+fn a_joined_raise_hold_is_served_lapses_and_lets_go_in_both_modes() {
+    use crate::item_actions::ItemNote;
+    for mode in modes() {
+        let mut j = raising_rig(&format!("wv-hold-{mode:?}"), mode, 2, None);
+        let stone = raise_stone();
+        assert_eq!(raise_heard(&mut j, mode, 1, stone, WorkItemOp::RaiseHold), [refused(ItemNote::SignInToHelp)], "{mode:?}: keyless");
+        assert_eq!(holding(&j, 0), 0, "{mode:?}");
+        j.hs.server.players[j.i].verified_pubkey = Some([0x5A; 32]);
+        assert_eq!(raise_heard(&mut j, mode, 2, STONE, WorkItemOp::RaiseHold), [refused(ItemNote::NotRaising)], "{mode:?}: no Work there");
+        assert_eq!(raise_heard(&mut j, mode, 3, stone, WorkItemOp::RaiseHold), [(true, 0)], "{mode:?}: held");
+        assert_eq!(holding(&j, 0), 1, "{mode:?}: one hand on the stone");
+        assert_eq!(holding(&j, 190), 1, "{mode:?}: inside the lease");
+        assert_eq!(holding(&j, 210), 0, "{mode:?}: a silent hold lapses");
+        assert_eq!(stage_step(&j), (3, 1, true), "{mode:?}: one of the two hands needed; not raised");
+        assert_eq!(raise_heard(&mut j, mode, 4, stone, WorkItemOp::RaiseLetGo), [(true, 0)], "{mode:?}: let go");
+        assert_eq!(holding(&j, 0), 0, "{mode:?}: released");
+    }
+}
+
+#[test]
+fn a_joiner_raises_a_lighthouse_on_a_dedicated_server_by_its_hold() {
+    for mode in modes() {
+        let mut j = raising_rig(&format!("wv-raise-{mode:?}"), mode, 3, Some([0x5B; 32]));
+        assert_eq!(raise_heard(&mut j, mode, 1, raise_stone(), WorkItemOp::RaiseHold), [(true, 0)], "{mode:?}");
+        for _ in 0..40 {
+            j.hs.tick();
+        }
+        assert!(!stage_step(&j).2, "{mode:?}: the joiner's hand and three villager hands raise it at a beat");
+    }
 }

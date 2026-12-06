@@ -2617,15 +2617,10 @@ impl GameServer {
             && crate::works::phase::runs_here(&self.world)
             && self.runs(SimSystem::Works)
         {
-            // S9-7 — the Raise reads the local seats' bodies (a lending host's own seats; a dedicated server has
-            // none), and the cells a raising wrote go to joiners and to a lending host's screen.
-            let bodies: Vec<crate::works::raise::SeatBody> = self
-                .players
-                .iter()
-                .enumerate()
-                .filter(|(_, sp)| !sp.server_simulated && sp.is_in_world())
-                .map(|(seat, sp)| crate::works::raise::SeatBody { seat, feet: sp.player.pos, alive: sp.is_present_and_alive() })
-                .collect();
+            // S9-7 — the Raise reads the bodies in the world: a lending host's own seats, and (S9-9) every joiner,
+            // by its slot and the attach generation of the connection holding it (a joined hold is bound to that
+            // visit). The cells a raising wrote go to joiners and to a lending host's screen.
+            let bodies = self.works_bodies();
             let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
             for (x, y, z) in written {
                 let new_block = self.world.get_block(x, y, z);
@@ -3618,6 +3613,22 @@ impl GameServer {
         {
             self.players[slot].struck_hostile_tick = Some(self.tick_counter);
         }
+    }
+
+    /// Tier 3 S9-7 / S9-9 — the bodies the Raise reads: every player in the world by slot, a joiner with the attach
+    /// generation of the connection holding the slot (a joined hold is bound to that visit).
+    pub fn works_bodies(&self) -> Vec<crate::works::raise::SeatBody> {
+        self.players
+            .iter()
+            .enumerate()
+            .filter(|(_, sp)| sp.is_in_world())
+            .map(|(seat, sp)| crate::works::raise::SeatBody {
+                seat,
+                feet: sp.player.pos,
+                alive: sp.is_present_and_alive(),
+                joined: sp.server_simulated.then_some(sp.attach_gen),
+            })
+            .collect()
     }
 
     /// Is `slot` held by the joiner connection of generation `generation` — the one

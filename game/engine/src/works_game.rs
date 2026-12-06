@@ -33,6 +33,9 @@ pub struct WorksWindows {
     /// S9-9 carry-in — per local seat, a raising-day plaque window waiting for another window of the seat to close
     /// (the newest raising wins; dropped at a world change).
     pub raising_queue: [Option<crate::places::state::Cell>; 4],
+    /// S9-9 piece 2a — a joined client's seat-0 hold: the stone and tick of its last `RaiseHold` (dropped, unsent,
+    /// at a world change: the server's hold is bound to the old connection's visit and lapses with the lease).
+    pub joined_hold: Option<([i32; 3], u64)>,
 }
 
 impl WorksWindows {
@@ -40,25 +43,38 @@ impl WorksWindows {
     pub fn new_visit(&mut self) {
         self.visit = self.visit.wrapping_add(1);
         self.raising_queue = [None; 4];
+        self.joined_hold = None;
     }
 }
 
 impl GameState {
-    /// Tier 3 S9-7 — the local seats' bodies the Raise reads at a works beat.
+    /// Tier 3 S9-7 — the local seats' bodies the Raise reads at a works beat; on a host (S9-9 piece 2a) also its
+    /// joiners' bodies as its server holds them, so the window's count matches what the server's beat counts.
     pub(crate) fn works_seat_bodies(&self) -> Vec<crate::works::raise::SeatBody> {
-        self.players
+        #[allow(unused_mut)]
+        let mut bodies: Vec<crate::works::raise::SeatBody> = self
+            .players
             .iter()
             .enumerate()
-            .map(|(seat, p)| crate::works::raise::SeatBody { seat, feet: p.player.pos, alive: !p.combat.dead && p.combat.health > 0.0 })
-            .collect()
+            .map(|(seat, p)| crate::works::raise::SeatBody { seat, feet: p.player.pos, alive: !p.combat.dead && p.combat.health > 0.0, joined: None })
+            .collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(hs) = self.network_host() {
+            bodies.extend(hs.server.works_bodies().into_iter().filter(|b| b.joined.is_some()));
+        }
+        bodies
     }
 
     /// Tier 3 S9-7 — each local seat's hold this tick: holding Use (the press or the held button, cursor captured,
     /// not sneaking, alive, no panel open) with the crosshair on a Foundation Stone whose Work is in its Raise step
     /// takes or refreshes its hold (`works::raise::hold_local`); any other seat releases its own. A joined client keeps
-    /// no Works (its server does), and holds nothing until S9-9.
+    /// no Works (its server does): its seat 0 asks the server instead (S9-9 piece 2a, `refresh_joined_hold`).
     pub(crate) fn refresh_raise_holds(&mut self, intents: &[crate::player_intent::PlayerIntent]) {
-        if self.joined() || self.world.works.is_empty() {
+        if self.joined() {
+            self.refresh_joined_hold(intents);
+            return;
+        }
+        if self.world.works.is_empty() {
             return;
         }
         for (pidx, intent) in intents.iter().enumerate().take(self.players.len()) {

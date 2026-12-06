@@ -3,7 +3,13 @@
 //! it is sent, labels only. The stone's view is read-only. The window closes when the seat dies, walks out of the reach
 //! a container open uses, the block goes, or the server answers `None`; closing it tells the server once.
 //!
-//! Piece 1 draws the body's lines; the plaque's thanks, Ribbon and garland buttons come with S9-9 piece 2.
+//! Piece 1 draws the body's lines; the plaque's thanks, Ribbon and garland buttons come with S9-9 piece 2b.
+//!
+//! **The joined Raise (piece 2a).** In a Raise step (the stone's `PlaceView.works` state is `STATE_RAISING`) a joined
+//! seat 0 holding Use on the stone, not sneaking, asks the server for a hold (`ItemAction::Work` `RaiseHold`) on the
+//! press and every `works::raise::JOINED_REFRESH` ticks while held, and lets go (`RaiseLetGo`) on release
+//! (`works::raise::joined_hold_step`); the server's 200-tick lease ends a hold whose refreshes stop. The window's
+//! stone view shows the Raise's count and how to hold.
 
 use crate::works_wire::WorkTarget;
 use crate::GameState;
@@ -58,6 +64,52 @@ pub fn draw_joined_work_ui(ctx: &egui::Context, viewport: &crate::screen::Viewpo
 }
 
 impl GameState {
+    /// Is the Work whose stone is at `stone` in its Raise step, as the joined client's Places say (`PlaceView.works`)?
+    pub(crate) fn joined_raising_at(&self, stone: [i32; 3]) -> bool {
+        self.remote_client.as_ref().is_some_and(|rc| {
+            rc.remote_places()
+                .live()
+                .any(|(_, _, v)| v.works.iter().flatten().any(|w| w.stone == stone && w.state == crate::works_wire::STATE_RAISING))
+        })
+    }
+
+    /// The joined Raise (S9-9 piece 2a): seat 0 (the connection's) holding Use on a raising stone, as a local seat
+    /// would (`refresh_raise_holds`), asks the server for its hold; a release lets go.
+    pub(crate) fn refresh_joined_hold(&mut self, intents: &[crate::player_intent::PlayerIntent]) {
+        let held = intents.first().zip(self.players.first()).and_then(|(intent, p)| {
+            let holding = (intent.place_block || intent.use_held) && intent.cursor_captured && !intent.sneak && !p.combat.dead && !self.seat_modal_open(0);
+            let stone = p.target_block.filter(|c| holding && self.world.get_block(c[0], c[1], c[2]) == crate::block::WORK_STONE)?;
+            self.joined_raising_at(stone).then_some(stone)
+        });
+        if let Some((stone, op)) = crate::works::raise::joined_hold_step(&mut self.works_windows.joined_hold, held, self.tick_counter) {
+            self.send_work_op(0, stone, 0, op);
+        }
+    }
+
+    /// Send joined seat `pidx`'s Great Works op (`ItemAction::Work`; seat 0 is the connection's). `opening` is the
+    /// open window's (0 for an op that names no offer, like a hold). Claims nothing, takes nothing.
+    pub(crate) fn send_work_op(&mut self, pidx: usize, stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp) -> bool {
+        if pidx != 0 || !self.joined() || self.pack_window_frozen(pidx) {
+            return false;
+        }
+        let pending = crate::joiner_actions::Pending {
+            kind: crate::joiner_actions::Asked::Work { stone },
+            mob: None,
+            hotbar_slot: self.players[pidx].hotbar_slot,
+            held: None,
+            hand: crate::hands::Hand::Main,
+        };
+        let action = crate::protocol::ItemAction::Work { stone, opening, op };
+        let no_prediction = {
+            let p = &self.players[pidx];
+            crate::strict_requests::NoPrediction::begin(self.remote_client.as_ref(), &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand, "work")
+        };
+        self.route_item_request(pidx, pending, action);
+        let p = &self.players[pidx];
+        crate::strict_requests::NoPrediction::check(no_prediction, &p.crafting_ui, &p.inventory, &p.armour_slots, &p.offhand);
+        true
+    }
+
     /// Joined seat `pidx` uses a Great Works block: its window opens and asks the server (seat 0 is the connection's).
     pub(crate) fn open_joined_work(&mut self, pidx: usize, target: WorkTarget) {
         self.players[pidx].open_joined_work = Some(target);

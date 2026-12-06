@@ -69,13 +69,64 @@ pub const LAMP_SUPPORT: &str = "The lamp needs its plinth to stand on.";
 /// What a plain Use on the Cornerstone in its Raise step says (S9-7 carry-in: it is a hold, never silent).
 pub const RAISE_USE_TOAST: &str = "Hold Use together to raise it. Sneak and Use opens the window.";
 
-/// A local seat's body as the works phase sees it.
+/// A body as the works phase sees it: a local seat (`joined: None`, `seat` its index), or (S9-9) a joiner on the
+/// authority (`seat` its server slot, `joined` the attach generation of the connection holding the slot now).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SeatBody {
     pub seat: usize,
     pub feet: Vec3,
     pub alive: bool,
+    pub joined: Option<u32>,
 }
+
+/// Who took a hold (S9-9 piece 2a): a local seat under the sign-in stamp it was taken under, or a joiner's
+/// connection (its server slot and the attach generation of that connection, so a hold is bound to the visit: a
+/// slot re-attached by another connection never counts the old hold).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HoldBy {
+    Seat { seat: usize, stamp: Stamp },
+    Joined { slot: usize, generation: u32 },
+}
+
+impl HoldBy {
+    /// Do `self` and `other` hold at the same place (seat or slot) as different takers (another stamp, another
+    /// connection)? Such a hold can never count again.
+    fn superseded_by(self, other: HoldBy) -> bool {
+        match (self, other) {
+            (HoldBy::Seat { seat: a, stamp: s }, HoldBy::Seat { seat: b, stamp: t }) => a == b && s != t,
+            (HoldBy::Joined { slot: a, generation: g }, HoldBy::Joined { slot: b, generation: h }) => a == b && g != h,
+            _ => false,
+        }
+    }
+
+    /// The standing key a raising deed is judged by: a local seat, or the joiner's npub (`raw`).
+    fn author(self, raw: &WorkKey) -> Option<crate::authorship::AuthorKey> {
+        match (self, raw) {
+            (HoldBy::Seat { seat, .. }, _) => u8::try_from(seat).ok().map(crate::authorship::AuthorKey::Local),
+            (HoldBy::Joined { .. }, WorkKey::Npub(n)) => Some(crate::authorship::AuthorKey::Npub(n.clone())),
+            (HoldBy::Joined { .. }, _) => None,
+        }
+    }
+
+    /// Is `b` this taker's body now (alive or not)?
+    fn is(self, b: &SeatBody) -> bool {
+        match self {
+            HoldBy::Seat { seat, .. } => b.joined.is_none() && b.seat == seat,
+            HoldBy::Joined { slot, generation } => b.joined == Some(generation) && b.seat == slot,
+        }
+    }
+
+    /// Is the taker still who took it: a seat's stamp now, or (for a joiner) always (the body check binds the visit).
+    fn still_stamped(self) -> bool {
+        match self {
+            HoldBy::Seat { seat, stamp } => Stamp::at(seat).0 == stamp,
+            HoldBy::Joined { .. } => true,
+        }
+    }
+}
+
+/// A participant counted at a beat, and the standing key its raising deed is judged by.
+pub type Present = (WorkKey, Option<crate::authorship::AuthorKey>);
 
 /// The step a hold belongs to: (stage, step, the tick it began).
 type StepId = (u8, u8, u64);
@@ -84,10 +135,9 @@ type StepId = (u8, u8, u64);
 struct Hold {
     work: WorkRef,
     step: StepId,
-    /// The raw key it was taken with (`keys::local`); its participant is recomputed at the beat.
+    /// The raw key it was taken with (`keys::local`, `keys::joiner`); its participant is recomputed at the beat.
     raw: WorkKey,
-    seat: usize,
-    stamp: Stamp,
+    by: HoldBy,
     refreshed: u64,
     released: bool,
 }
@@ -193,59 +243,122 @@ pub fn raising_at(world: &World, stone: Cell) -> bool {
 
 const HOLD_WHAT: &str = "works::hold";
 
+/// The row of the Work at `stone` when it is in its Raise step and Works are awake: the one gate every hold passes.
+fn raising_row(world: &World, stone: Cell) -> Option<usize> {
+    if super::pick::asleep() || !raising_at(world, stone) {
+        return None;
+    }
+    world.works.at_stone(stone)
+}
+
 /// Local seat `seat` holds Use on the stone at `stone` this tick: inside the seat's sign-in commit under one
 /// `Stamp::at` read, its participant (`keys::acting`, which binds an unbound home credit for a proven persona;
 /// `owner` is read only then) takes or refreshes its hold. Nothing when the Work there is not in its Raise step,
 /// Works sleep, or the Work already keeps [`MAX_HOLDS`] holds of others. True when a hold was taken or refreshed.
 pub fn hold_local(world: &mut World, seat: usize, stone: Cell, tick: u64, owner: impl FnOnce() -> Option<String>) -> bool {
-    if super::pick::asleep() || !raising_at(world, stone) {
-        return false;
-    }
-    let Some(at) = world.works.at_stone(stone) else { return false };
+    let Some(at) = raising_row(world, stone) else { return false };
     let (stamp, _) = Stamp::at(seat);
     persona_bound::commit_at(seat, stamp, HOLD_WHAT, |persona| {
         let raw = keys::local(seat, persona);
         let unbound = world.works.get(at).is_some_and(|w| w.home_as.is_none());
         let owner = if unbound && matches!(raw, WorkKey::Npub(_)) { owner() } else { None };
         let Some(who) = keys::acting(&mut world.works, at, &raw, true, owner.as_deref()) else { return false };
-        take(world, at, seat, stamp, raw, &who, tick)
+        take_as(world, at, HoldBy::Seat { seat, stamp }, raw, &who, tick)
     })
     .unwrap_or(false)
 }
 
-/// Take or refresh the hold of participant `who` (raw key `raw`, at `seat` under `stamp`) on row `at`.
+/// Why a joined hold was refused (S9-9 piece 2a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinedHoldRefusal {
+    /// The Work at the stone is not in its Raise step (or Works sleep, or there is no Work).
+    NotRaising,
+    /// The joiner has no verified key: it holds nothing (the participant rule).
+    NoKey,
+    /// The Work keeps [`MAX_HOLDS`] holds of others.
+    Full,
+}
+
+/// The keyed core for a joiner (S9-9 piece 2a): the connection at server `slot` (attach generation `generation`),
+/// whose verified key is `raw` (`keys::joiner`), takes or refreshes its hold on the Work at `stone`. A joiner never
+/// binds the home credit (`keys::acting` with `local_seat` false). Bound to the visit: the beat counts it only while
+/// the body at `slot` is that generation's, alive and within [`HOLD_REACH`].
+pub fn hold_joined(world: &mut World, slot: usize, generation: u32, stone: Cell, raw: Option<WorkKey>, tick: u64) -> Result<(), JoinedHoldRefusal> {
+    let Some(at) = raising_row(world, stone) else { return Err(JoinedHoldRefusal::NotRaising) };
+    let Some(raw) = raw else { return Err(JoinedHoldRefusal::NoKey) };
+    let Some(who) = keys::acting(&mut world.works, at, &raw, false, None) else { return Err(JoinedHoldRefusal::NoKey) };
+    if take_as(world, at, HoldBy::Joined { slot, generation }, raw, &who, tick) { Ok(()) } else { Err(JoinedHoldRefusal::Full) }
+}
+
+/// The joiner's connection at `slot` lets go: its holds are released (any Work).
+pub fn release_joined(world: &mut World, slot: usize, generation: u32) {
+    let by = HoldBy::Joined { slot, generation };
+    for h in world.works_holds.holds.iter_mut().filter(|h| h.by == by) {
+        h.released = true;
+    }
+}
+
+/// A joined client re-sends its hold at least this often while Use stays held (half the lease).
+pub const JOINED_REFRESH: u64 = HOLD_LEASE / 2;
+
+/// What a joined client sends this tick for its seat's hold (S9-9 piece 2a): `held` is the raising stone the seat
+/// holds Use on now, if any; `sent` is the stone and tick of its last `RaiseHold`. A press sends `RaiseHold` at
+/// once, a held Use every [`JOINED_REFRESH`] ticks (or at once on another stone), a release sends `RaiseLetGo`.
+pub fn joined_hold_step(sent: &mut Option<([i32; 3], u64)>, held: Option<[i32; 3]>, tick: u64) -> Option<([i32; 3], crate::works_wire::WorkItemOp)> {
+    use crate::works_wire::WorkItemOp;
+    match (held, *sent) {
+        (Some(stone), Some((was, at))) if was == stone && tick.saturating_sub(at) < JOINED_REFRESH && at <= tick => None,
+        (Some(stone), _) => {
+            *sent = Some((stone, tick));
+            Some((stone, WorkItemOp::RaiseHold))
+        }
+        (None, Some((was, _))) => {
+            *sent = None;
+            Some((was, WorkItemOp::RaiseLetGo))
+        }
+        (None, None) => None,
+    }
+}
+
+/// Take or refresh the hold of participant `who` (raw key `raw`, at local `seat` under `stamp`) on row `at`.
 pub(crate) fn take(world: &mut World, at: usize, seat: usize, stamp: Stamp, raw: WorkKey, who: &WorkKey, tick: u64) -> bool {
+    take_as(world, at, HoldBy::Seat { seat, stamp }, raw, who, tick)
+}
+
+/// Take or refresh the hold of participant `who` (raw key `raw`, taken `by`) on row `at`.
+fn take_as(world: &mut World, at: usize, by: HoldBy, raw: WorkKey, who: &WorkKey, tick: u64) -> bool {
     let Some(w) = world.works.get(at) else { return false };
     let (work, step) = (work_ref(w), step_id(w));
     let row = w.clone();
     let holds = &mut world.works_holds.holds;
     // S9-7 carry-in — before the cap, this Work's holds that can never count again go: released, past the lease, of
-    // another step, or taken at this seat under another stamp (another persona or sign-in). The cap counts only holds
-    // that still might.
+    // another step, or taken at this seat under another stamp (another persona or sign-in) or at this slot by another
+    // connection (S9-9). The cap counts only holds that still might.
     holds.retain(|h| {
         h.work != work
-            || !(h.released || h.step != step || tick.saturating_sub(h.refreshed) > HOLD_LEASE || h.refreshed > tick || (h.seat == seat && h.stamp != stamp))
+            || !(h.released || h.step != step || tick.saturating_sub(h.refreshed) > HOLD_LEASE || h.refreshed > tick || h.by.superseded_by(by))
     });
     if let Some(h) = holds
         .iter_mut()
         .find(|h| h.work == work && h.step == step && keys::participant(&row, &h.raw).as_ref() == Some(who))
     {
-        *h = Hold { work, step, raw, seat, stamp, refreshed: tick, released: false };
+        *h = Hold { work, step, raw, by, refreshed: tick, released: false };
         return true;
     }
     if holds.iter().filter(|h| h.work == work && h.step == step).count() >= MAX_HOLDS {
         return false;
     }
-    holds.push(Hold { work, step, raw, seat, stamp, refreshed: tick, released: false });
+    holds.push(Hold { work, step, raw, by, refreshed: tick, released: false });
     true
 }
 
-/// Local seat `seat` is not holding Use on a raising stone this tick: the holds it last refreshed are released.
+/// Local seat `seat` is not holding Use on a raising stone this tick: the holds it last refreshed are released (a
+/// joiner's holds at a server slot of the same number are not the seat's).
 pub fn release_local(world: &mut World, seat: usize) {
     if world.works_holds.holds.is_empty() {
         return;
     }
-    for h in world.works_holds.holds.iter_mut().filter(|h| h.seat == seat) {
+    for h in world.works_holds.holds.iter_mut().filter(|h| matches!(h.by, HoldBy::Seat { seat: s, .. } if s == seat)) {
         h.released = true;
     }
 }
@@ -256,14 +369,14 @@ fn counts(h: &Hold, w: &SavedWork, tick: u64, bodies: &[SeatBody]) -> bool {
         return false;
     }
     let centre = Vec3::new(w.stone.0 as f32 + 0.5, w.stone.1 as f32 + 0.5, w.stone.2 as f32 + 0.5);
-    let near = bodies.iter().any(|b| b.seat == h.seat && b.alive && (b.feet - centre).length_squared() <= HOLD_REACH * HOLD_REACH);
-    near && Stamp::at(h.seat).0 == h.stamp
+    let near = bodies.iter().any(|b| h.by.is(b) && b.alive && (b.feet - centre).length_squared() <= HOLD_REACH * HOLD_REACH);
+    near && h.by.still_stamped()
 }
 
-/// The distinct participants counted on row `w` now, in order, with the seats they hold at.
-fn counted(holds: &[Hold], w: &SavedWork, tick: u64, bodies: &[SeatBody]) -> Vec<(WorkKey, usize)> {
+/// The distinct participants counted on row `w` now, in order, with the standing key each holds by.
+fn counted(holds: &[Hold], w: &SavedWork, tick: u64, bodies: &[SeatBody]) -> Vec<Present> {
     let work = work_ref(w);
-    let mut out: Vec<(WorkKey, usize)> = Vec::new();
+    let mut out: Vec<Present> = Vec::new();
     for h in holds.iter().filter(|h| h.work == work) {
         if !counts(h, w, tick, bodies) {
             continue;
@@ -271,7 +384,7 @@ fn counted(holds: &[Hold], w: &SavedWork, tick: u64, bodies: &[SeatBody]) -> Vec
         if let Some(p) = keys::participant(w, &h.raw)
             && !out.iter().any(|(k, _)| *k == p)
         {
-            out.push((p, h.seat));
+            out.push((p, h.by.author(&h.raw)));
         }
     }
     out
@@ -288,7 +401,7 @@ pub fn beat(world: &mut World, tick: u64, bodies: &[SeatBody]) -> Vec<Cell> {
     }
     let holds = std::mem::take(&mut world.works_holds.holds);
     let mut kept = Vec::with_capacity(holds.len());
-    let mut due: Vec<(usize, Vec<(WorkKey, usize)>, u8)> = Vec::new();
+    let mut due: Vec<(usize, Vec<Present>, u8)> = Vec::new();
     for at in 0..world.works.len() {
         let Some(w) = world.works.get(at) else { continue };
         let Some(def) = super::def::work(w.id) else { continue };
@@ -372,7 +485,7 @@ fn blocked(world: &World, lamp: Cell, plaque: Cell) -> Option<RaiseWait> {
 /// then the lamp and the Work Plaque written, the row finished with its size and raising, "At the raising" for each
 /// of `present` whose seat is of the place, the Place's Life lifted, the Feast effect noted, and the indexes (the
 /// halos among them) rebuilt.
-pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_raise: u8, tick: u64) -> Result<RaiseOutcome, RaiseWait> {
+pub fn raise(world: &mut World, at: usize, present: &[Present], used_raise: u8, tick: u64) -> Result<RaiseOutcome, RaiseWait> {
     let Some(w) = world.works.get(at).cloned() else { return Err(RaiseWait::LampBlocked) };
     let Some(def) = super::def::work(w.id) else { return Err(RaiseWait::LampBlocked) };
     let hands = in_raise(def, &w).unwrap_or(0);
@@ -387,10 +500,7 @@ pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_ra
         let place = world.places.places.get(&w.place).filter(|p| p.incarnation == w.incarnation);
         present
             .iter()
-            .filter(|(_, seat)| {
-                let key = u8::try_from(*seat).ok().map(crate::authorship::AuthorKey::Local);
-                place.is_some_and(|p| crate::places::standing::is_member(p, key.as_ref()))
-            })
+            .filter(|(_, key)| place.is_some_and(|p| crate::places::standing::is_member(p, key.as_ref())))
             .map(|(k, _)| k.clone())
             .collect()
     };

@@ -76,7 +76,11 @@ impl HostedServer {
         Some(match target {
             WorkTarget::Stone(_) => {
                 let at = world.works.at_stone(cell);
-                let (name, lines) = stone_lines(world, at);
+                let (name, mut lines) = stone_lines(world, at);
+                // S9-9 piece 2a — in a Raise step, the count of hands (about the Work, never a person) and how to hold.
+                if let Some(r) = at.and_then(|a| crate::works::raise::view(world, a, self.server.tick_counter, &self.server.works_bodies())) {
+                    lines.extend(crate::works_ui::raise_lines(&r));
+                }
                 let inc = at.and_then(|a| world.works.get(a)).map_or(0, |w| w.incarnation);
                 let body = WorkBody::Stone { name: text(&name), lines: list(lines.iter().map(|l| text(l)).collect()) };
                 (body.trimmed(), (Vec::new(), Vec::new()), inc)
@@ -191,7 +195,7 @@ impl HostedServer {
     }
 
     /// Joiner `i`'s Work op, judged by the one authority function for Mirror and Strict alike. `Err` is the note.
-    pub(super) fn work_op_for_joiner(&mut self, i: usize, _stone: [i32; 3], opening: u32, op: WorkItemOp) -> Result<(), ItemNote> {
+    pub(super) fn work_op_for_joiner(&mut self, i: usize, stone: [i32; 3], opening: u32, op: WorkItemOp) -> Result<(), ItemNote> {
         let Some(sp) = self.server.players.get(i) else { return Err(ItemNote::LookAgain) };
         if !sp.server_simulated || !sp.is_present_and_alive() {
             return Err(ItemNote::LookAgain);
@@ -208,9 +212,32 @@ impl HostedServer {
         {
             return Err(ItemNote::LookAgain);
         }
-        // BRIDGE: the joined holds, thanks, Ribbons and keyless garlands — replace in S9-9 piece 2, which serves
-        // `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork` and `HangRibbon` through the `works::` functions a local
-        // seat calls. Until then the honest client sends none of them (its window is read-only).
+        if matches!(op, WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo) {
+            return Err(ItemNote::NotYet); // RED-STUB: piece 2a GREEN serves the joined holds below.
+        }
+        let (generation, raw) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey));
+        let cell = (stone[0], stone[1], stone[2]);
+        match op {
+            // S9-9 piece 2a — the joined Raise: one hold per participant, bound to this connection's visit (slot and
+            // attach generation), kept by the 200-tick lease (the client refreshes every 100 ticks while held).
+            WorkItemOp::RaiseHold => {
+                let tick = self.server.tick_counter;
+                return crate::works::raise::hold_joined(&mut self.server.world, i, generation, cell, raw, tick).map_err(|r| match r {
+                    crate::works::raise::JoinedHoldRefusal::NotRaising => ItemNote::NotRaising,
+                    crate::works::raise::JoinedHoldRefusal::NoKey => ItemNote::SignInToHelp,
+                    // Eight others hold it: nothing to say about them.
+                    crate::works::raise::JoinedHoldRefusal::Full => ItemNote::LookAgain,
+                });
+            }
+            WorkItemOp::RaiseLetGo => {
+                crate::works::raise::release_joined(&mut self.server.world, i, generation);
+                return Ok(());
+            }
+            _ => {}
+        }
+        // BRIDGE: the joined thanks, Ribbons and keyless garlands — replace in S9-9 piece 2b, which serves `Thank`,
+        // `ThankWork` and `HangRibbon` through the `works::` functions a local seat calls. Until then the honest
+        // client sends none of them (its plaque window has no buttons yet).
         Err(ItemNote::NotYet)
     }
 

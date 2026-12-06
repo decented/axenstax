@@ -1141,3 +1141,28 @@ fn sand_falling_onto_an_open_socket_stops_above_it() {
     assert_eq!(state(&w, 3), SocketState::Open);
     assert_eq!(w.get_block(control.0, control.1, control.2), block::SAND, "the control fell to the stone");
 }
+
+/// Bold plan test (§S9-9, call 11): a Work carried to a dedicated server at its Keystones step (its rows through the
+/// save field and a restore) waits there: a dedicated server keeps no village population, so no villager hand comes,
+/// and a joiner places no Keystone (S9-1's guard), so the step never completes.
+#[test]
+fn a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step() {
+    use crate::hosted_server::{HostedServer, RemoteTransport};
+    let mut w = at_keystones();
+    let blob = crate::works::save::capture(&w).expect("a keeping world writes its Works");
+    w.works.clear();
+    w.works.install(crate::works::save::decode(&blob).expect("the carried rows decode"));
+    crate::works::save::reconcile(&mut w);
+    assert_eq!((row(&w).stage, row(&w).step), (1, 1), "carried at its Keystones step");
+    let mut hs = HostedServer::start(0, format!("works-keystones-dedicated-{}", std::process::id()), 42, 0, RemoteTransport::WebSocket { port: 0 })
+        .expect("dedicated server starts");
+    hs.server.world = w;
+    hs.server.tick_counter = 40_000;
+    for _ in 0..2_000 {
+        hs.tick();
+    }
+    let r = row(&hs.server.world);
+    assert_eq!((r.stage, r.step), (1, 1), "still at its Keystones step after a hundred beats");
+    assert_eq!(r.hands_ready, 0, "no villager hand came");
+    assert!(r.sockets.iter().all(|(_, s)| !matches!(s, Setter::Hand)), "no socket set by a hand");
+}

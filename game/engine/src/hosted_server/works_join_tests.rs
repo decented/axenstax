@@ -229,3 +229,14 @@ fn keystone_rig(tag: &str) -> Joined {
     assert!(crate::works::sockets::break_refusal(&j.hs.server.world, (socket[0], socket[1], socket[2])).is_some());
     j
 }
+
+/// Plan §S9-9: S9-1's joined Keystone and stone pins rerun on the protocol that serves joined holds (v111 on this
+/// branch): still refused, with no free item.
+#[test]
+fn a_joined_keystone_and_stone_are_still_refused_with_no_free_item_after_s9_9() {
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 111, "the branch's protocol, with ItemAction::Work served");
+    a_joined_client_refuses_a_keystone_or_stone_placement_before_taking_it();
+    a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unchanged();
+    a_forced_strict_keystone_is_refused_before_staging_and_its_window_is_unchanged();
+    a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused();
+}
