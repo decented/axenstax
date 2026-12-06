@@ -710,3 +710,28 @@ fn the_grown_steps_window_line_counts_columns_and_kinds_for_the_work() {
     let line = crate::works_ui::garden_line(&v);
     assert!(!line.contains(&npub(A)) && !line.to_lowercase().contains("you"), "nothing about a person");
 }
+
+/// Mutation round (tree_planter_per_work) — a sapling planted in one Work's ring only, whose canopy tops columns of
+/// a second Work's overlapping ring: the first Work credits its planter, the second records the same columns with no
+/// planter (the planter is each Work's own record, never another's).
+#[test]
+fn a_canopy_into_a_second_ring_carries_only_that_works_own_planter() {
+    let _p = persona_bound::bound_as(1, Some(A));
+    let mut w = at_garden();
+    let east = (28, BASE, 8);
+    let mut second = row(&w);
+    second.place = crate::places::state::PlaceKey::new(9, 0);
+    second.stone = east;
+    w.works.pick(second).expect("a second Work");
+    build::reindex(&mut w);
+    let lh = def::work(def::LIGHTHOUSE).unwrap();
+    let c = ring(15, 2);
+    assert!(garden::ring_index(lh, STONE, c.0, c.2).is_some() && garden::ring_index(lh, east, c.0, c.2).is_none(), "the first ring only");
+    assert!(plant(&mut w, 0, c, block::SAPLING_OAK, T0));
+    grow_tree(&mut w, c, T0);
+    let get = |stone: Cell| w.works.get(w.works.at_stone(stone).unwrap()).unwrap().clone();
+    let (first, other) = (get(STONE), get(east));
+    assert!(!first.grown.is_empty() && first.grown.iter().all(|g| g.3 == Some(WorkKey::Npub(npub(A)))), "A's in the first: {:?}", first.grown);
+    assert!(!other.grown.is_empty(), "the canopy tops the second ring's columns at x 16 and 17: {:?}", other.grown);
+    assert!(other.grown.iter().all(|g| g.3.is_none()), "no planter in the second: {:?}", other.grown);
+}
