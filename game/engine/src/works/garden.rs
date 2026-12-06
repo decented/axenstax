@@ -58,6 +58,16 @@ fn dims(def: &WorkDef) -> (i32, i32, i32) {
     (i32::from(def.footprint[0]) / 2, i32::from(def.footprint[1]) / 2, i32::from(def.site.clear_radius))
 }
 
+/// The chunk columns the site square round `stone` touches, x then z, by checked arithmetic: `None` when a bound
+/// passes `i32` (S9-7 carry-in; `state::check_row` refuses such a stone, through `def::fits_world`).
+fn ring_chunks(def: &WorkDef, stone: Cell) -> Option<(std::ops::RangeInclusive<i32>, std::ops::RangeInclusive<i32>)> {
+    let (hx, hz, r) = dims(def);
+    let (ex, ez) = (hx.checked_add(r)?, hz.checked_add(r)?);
+    let xs = stone.0.checked_sub(ex)?.div_euclid(16)..=stone.0.checked_add(ex)?.div_euclid(16);
+    let zs = stone.2.checked_sub(ez)?.div_euclid(16)..=stone.2.checked_add(ez)?.div_euclid(16);
+    Some((xs, zs))
+}
+
 /// The ring's columns: the site square less the footprint (456 for the Lighthouse).
 pub fn ring_len(def: &WorkDef) -> usize {
     let (hx, hz, r) = dims(def);
@@ -265,9 +275,9 @@ pub fn reindex(world: &mut World, old: GardenIndex) {
         for (c, _) in &w.planted {
             idx.planted.entry(*c).or_default().push(work);
         }
-        let (hx, hz, r) = dims(def);
-        for cx in (w.stone.0 - hx - r).div_euclid(16)..=(w.stone.0 + hx + r).div_euclid(16) {
-            for cz in (w.stone.2 - hz - r).div_euclid(16)..=(w.stone.2 + hz + r).div_euclid(16) {
+        let Some((xs, zs)) = ring_chunks(def, w.stone) else { continue };
+        for cx in xs {
+            for cz in zs.clone() {
                 idx.columns.entry((cx, cz)).or_default().push(work);
             }
         }
@@ -577,9 +587,9 @@ fn record(world: &mut World, at: usize, top: Cell, kind: u8, planter: Option<Wor
 /// Is every chunk column of `w`'s ring present? (A counted top's section need not be live: a save omits an empty
 /// section, and the recheck reads a missing section of a present column as air. S9-6 carry-in.)
 fn ring_loaded(world: &World, def: &WorkDef, w: &SavedWork) -> bool {
-    let (hx, hz, r) = dims(def);
-    for cx in (w.stone.0 - hx - r).div_euclid(16)..=(w.stone.0 + hx + r).div_euclid(16) {
-        for cz in (w.stone.2 - hz - r).div_euclid(16)..=(w.stone.2 + hz + r).div_euclid(16) {
+    let Some((xs, zs)) = ring_chunks(def, w.stone) else { return false };
+    for cx in xs {
+        for cz in zs.clone() {
             if !world.is_column_present_at(cx * 16, cz * 16) {
                 return false;
             }

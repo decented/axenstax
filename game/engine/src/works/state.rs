@@ -600,6 +600,11 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     if !w.laid.iter().flat_map(|(_, cs)| cs.iter()).all(|c| laid_cells.insert(*c)) {
         return Err("a laid cell counted twice");
     }
+    // S9-7 carry-in — every cell the Work writes or reads lies inside the world (its height, and no column sum past
+    // `i32`): the raising never half-writes, and the garden ring's arithmetic never overflows.
+    if !super::def::fits_world(w.id, w.stone) {
+        return Err("a Work that reaches outside the world");
+    }
     if w.size > SIZE_FULL || (w.size > 0) == w.under_way() {
         return Err("a size that does not match the finish");
     }

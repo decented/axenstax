@@ -159,6 +159,31 @@ fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<()
             }
         }
     }
+    // S9-7 carry-in — the lamp and the plaque stand on what their blocks need (`BlockRegistry::attachment`, meta 0 as
+    // the raising writes them) in the finished stages: a solid block of a stage Plan, or the stone itself. A support
+    // pass drops an attached block with nothing under it, so a lamp in mid-air would fall as an item.
+    let solid = |c: [i32; 3]| -> bool {
+        if c == [0, 0, 0] {
+            return reg.is_solid(crate::block::WORK_STONE);
+        }
+        let (Ok(x), Ok(y), Ok(z)) = (i16::try_from(c[0]), i16::try_from(c[1]), i16::try_from(c[2])) else { return false };
+        let wc: WorkCell = [x, y, z];
+        staged.iter().any(|(offset, plan, _)| in_stage(wc, *offset, plan).and_then(|p| filled(plan, p)).is_some_and(|b| reg.is_solid(b)))
+    };
+    for (what, cell, id) in [("lamp", w.lamp, crate::works::raise::LAMP_BLOCK), ("plaque", w.plaque, crate::block::WORK_PLAQUE)] {
+        let at = |d: (i32, i32, i32)| [i32::from(cell[0]) + d.0, i32::from(cell[1]) + d.1, i32::from(cell[2]) + d.2];
+        const SIDES: [(i32, i32, i32); 6] = [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)];
+        let held = match reg.attachment(id, 0) {
+            None => true,
+            Some(crate::block::Attachment::Below) => solid(at((0, -1, 0))),
+            Some(crate::block::Attachment::Above) => solid(at((0, 1, 0))),
+            Some(crate::block::Attachment::Toward(d)) => solid(at(d)),
+            Some(crate::block::Attachment::AnySide) => SIDES.iter().any(|&d| solid(at(d))),
+        };
+        if !held {
+            problems.push(format!("{}: the {what} cell {cell:?} has no support in the finished stage Plans (its block would drop)", w.name));
+        }
+    }
     if problems.is_empty() { Ok(()) } else { Err(problems.join("\n")) }
 }
 
@@ -396,4 +421,24 @@ fn works_lint_fails_a_second_keystones_step() {
     let mut w = lighthouse();
     w.stages[3].steps.insert(0, StepDef::Keystones { count: 1, sockets: vec![[0, 33, 3]] });
     assert!(check_def(&w, &bundled_plans).unwrap_err().contains("a second Keystones step"));
+}
+
+/// S9-7 carry-in (Codex blocker) — a lamp with nothing under it in the finished stages would drop at the next support
+/// pass: the lint asks for the support its block needs.
+#[test]
+fn works_lint_fails_a_lamp_with_no_support() {
+    let mut w = lighthouse();
+    w.lamp = [0, 35, 0]; // above the plinth's lamp cell: AIR under it
+    assert!(check_def(&w, &bundled_plans).unwrap_err().contains("no support"));
+    // The plinth gone from the lamp room: the bundled lamp cell itself has nothing under it.
+    let no_plinth = |name: &str| {
+        let mut p = bundled_plans(name)?;
+        if name == "lighthouse_lamp" {
+            p.cells.retain(|c| (c.rx, c.ry, c.rz) != (6, 1, 6));
+        }
+        Some(p)
+    };
+    assert!(check_def(&lighthouse(), &no_plinth).unwrap_err().contains("no support"));
+    // A plaque has no attachment: it stands anywhere AIR.
+    assert!(check_def(&lighthouse(), &bundled_plans).is_ok());
 }

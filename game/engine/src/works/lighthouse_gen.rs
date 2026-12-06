@@ -7,10 +7,11 @@
 //!   within the wall is AIR up to the platform), and a cobblestone platform on top.
 //! - Tower: a round cobblestone wall, glass windows on the four sides at two heights, and four Keystone
 //!   sockets (holes in the wall, AIR in the Plan) on the four sides.
-//! - Lamp room: a cobblestone gallery, a glass room round the lamp cell (AIR), a roof and a finial.
+//! - Lamp room: a cobblestone gallery, a plinth under the lamp cell, a glass room round the lamp cell (AIR), a roof
+//!   and a finial.
 //!
 //! The lamp, plaque and socket cells are in `assets/works/lighthouse.json`; `works_lint` checks each is AIR in
-//! every stage Plan that covers it.
+//! every stage Plan that covers it, and that the lamp and the plaque stand on what their blocks need.
 
 use crate::block::{self, BlockId};
 use crate::plan::{CapturedCell, DevelopState, PlanData, PlanKind, PlanLicense};
@@ -105,6 +106,8 @@ fn lamp_room() -> PlanData {
         let d = r2(x, z);
         match y {
             0 => (d <= 25).then_some(block::COBBLESTONE),
+            // S9-7 carry-in — the lamp's plinth: the lamp (Work layer 34, this Plan's layer 2) stands on it.
+            1 if d == 0 => Some(block::COBBLESTONE),
             1..=4 => (5..=10).contains(&d).then_some(block::GLASS),
             5 => (d <= 13).then_some(block::COBBLESTONE),
             6 => (d <= 5).then_some(block::COBBLESTONE),

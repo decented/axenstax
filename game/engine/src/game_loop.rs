@@ -17113,7 +17113,8 @@ impl super::GameState {
                         && crate::works::raise::raising_at(&self.world, (pos[0], pos[1], pos[2]))
                     {
                         // Tier 3 S9-7 — in a Raise step a plain Use on the stone is a hold (`refresh_raise_holds`,
-                        // every tick it is held); sneak + Use opens the window.
+                        // every tick it is held); sneak + Use opens the window. S9-7 carry-in: it says so.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::WORK_STONE

@@ -151,6 +151,64 @@ pub fn work(id: u8) -> Option<&'static WorkDef> {
     WORKS.iter().find(|w| w.id == id)
 }
 
+/// Tier 3 S9-7 carry-in — the box, relative to the stone, of every cell a Work of this definition writes or reads
+/// as its own: the stone, each stage Plan's volume and its build anchor (one below the Plan), the sockets, the lamp,
+/// the plaque, and the site square (the footprint and the garden ring round it, every layer of the box).
+/// `([min x, y, z], [max x, y, z])`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Reach {
+    pub min: [i32; 3],
+    pub max: [i32; 3],
+}
+
+fn reach_of(def: &WorkDef) -> Reach {
+    let mut r = Reach { min: [0; 3], max: [0; 3] };
+    let mut take = |c: [i32; 3]| {
+        for i in 0..3 {
+            r.min[i] = r.min[i].min(c[i]);
+            r.max[i] = r.max[i].max(c[i]);
+        }
+    };
+    let cell = |c: &WorkCell| [i32::from(c[0]), i32::from(c[1]), i32::from(c[2])];
+    take(cell(&def.lamp));
+    take(cell(&def.plaque));
+    let (hx, hz, ring) = (i32::from(def.footprint[0]) / 2, i32::from(def.footprint[1]) / 2, i32::from(def.site.clear_radius));
+    take([-hx - ring, 0, -hz - ring]);
+    take([hx + ring, 0, hz + ring]);
+    for stage in &def.stages {
+        let o = cell(&stage.offset);
+        if let Some(plan) = stage.plan.as_deref().and_then(stage_plan) {
+            take([o[0], o[1] - 1, o[2]]);
+            take([o[0] + i32::from(plan.width) - 1, o[1] + i32::from(plan.height) - 1, o[2] + i32::from(plan.depth) - 1]);
+        }
+        for step in &stage.steps {
+            if let StepDef::Keystones { sockets, .. } = step {
+                for s in sockets {
+                    take(cell(s));
+                }
+            }
+        }
+    }
+    r
+}
+
+static REACHES: LazyLock<Vec<(u8, Reach)>> = LazyLock::new(|| WORKS.iter().map(|w| (w.id, reach_of(w))).collect());
+
+/// The [`Reach`] of the bundled Work with this id.
+pub fn reach(id: u8) -> Option<Reach> {
+    REACHES.iter().find(|(i, _)| *i == id).map(|(_, r)| *r)
+}
+
+/// Does every cell of a Work `id` whose stone is at `stone` lie inside the world: its layers within the world's
+/// height and its columns within `i32` (no sum overflows)? `false` for an unknown Work.
+pub fn fits_world(id: u8, stone: (i32, i32, i32)) -> bool {
+    let Some(r) = reach(id) else { return false };
+    let s = [i64::from(stone.0), i64::from(stone.1), i64::from(stone.2)];
+    let low = [i64::from(i32::MIN), 0, i64::from(i32::MIN)];
+    let high = [i64::from(i32::MAX), i64::from(crate::world::WORLD_HEIGHT) - 1, i64::from(i32::MAX)];
+    (0..3).all(|i| s[i] + i64::from(r.min[i]) >= low[i] && s[i] + i64::from(r.max[i]) <= high[i])
+}
+
 /// A bundled stage Plan by name, parsed.
 pub fn stage_plan(name: &str) -> Option<crate::plan::PlanData> {
     let (_, json) = STAGE_PLAN_SOURCES.iter().find(|(n, _)| *n == name)?;

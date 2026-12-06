@@ -64,6 +64,8 @@ pub const LAMP_BLOCK: block::BlockId = block::LANTERN;
 pub const CLEAR_LAMP: &str = "Clear the lamp's place.";
 /// The window's line when the plaque's cell is not clear.
 pub const CLEAR_PLAQUE: &str = "Clear the plaque's place by the stone.";
+/// What a plain Use on the Cornerstone in its Raise step says (S9-7 carry-in: it is a hold, never silent).
+pub const RAISE_USE_TOAST: &str = "Hold Use together to raise it. Sneak and Use opens the window.";
 
 /// A local seat's body as the works phase sees it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -201,6 +203,13 @@ pub(crate) fn take(world: &mut World, at: usize, seat: usize, stamp: Stamp, raw:
     let (work, step) = (work_ref(w), step_id(w));
     let row = w.clone();
     let holds = &mut world.works_holds.holds;
+    // S9-7 carry-in — before the cap, this Work's holds that can never count again go: released, past the lease, of
+    // another step, or taken at this seat under another stamp (another persona or sign-in). The cap counts only holds
+    // that still might.
+    holds.retain(|h| {
+        h.work != work
+            || !(h.released || h.step != step || tick.saturating_sub(h.refreshed) > HOLD_LEASE || h.refreshed > tick || (h.seat == seat && h.stamp != stamp))
+    });
     if let Some(h) = holds
         .iter_mut()
         .find(|h| h.work == work && h.step == step && keys::participant(&row, &h.raw).as_ref() == Some(who))
@@ -321,6 +330,24 @@ fn clear(id: block::BlockId) -> bool {
     id == block::AIR || id == block::SNOW_LAYER
 }
 
+/// Is `cell` one a write lands in: inside the world's height and in a column this world holds (`World::set_block`
+/// drops a write past the height, and conjures an empty chunk for an absent column)?
+fn writable(world: &World, cell: Cell) -> bool {
+    (0..crate::world::WORLD_HEIGHT).contains(&cell.1) && world.is_column_present_at(cell.0, cell.2)
+}
+
+/// Why a raising writing `lamp` and `plaque` would wait now (S9-7 carry-in: the raising and the window read the same
+/// rule, against the cells as they are): each cell must be writable and clear.
+fn blocked(world: &World, lamp: Cell, plaque: Cell) -> Option<RaiseWait> {
+    if !writable(world, lamp) || !clear(world.get_block(lamp.0, lamp.1, lamp.2)) {
+        return Some(RaiseWait::LampBlocked);
+    }
+    if !writable(world, plaque) || !clear(world.get_block(plaque.0, plaque.1, plaque.2)) {
+        return Some(RaiseWait::PlaqueBlocked);
+    }
+    None
+}
+
 /// Raising day, one commit (plan §S9-7): the lamp and plaque cells checked first (a blocked one: nothing happens),
 /// then the lamp and the Work Plaque written, the row finished with its size and raising, "At the raising" for each
 /// of `present` whose seat is of the place, the Place's Life lifted, the Feast effect noted, and the indexes (the
@@ -331,11 +358,8 @@ pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_ra
     let hands = in_raise(def, &w).unwrap_or(0);
     let lamp = at_stone(w.stone, &def.lamp);
     let plaque = at_stone(w.stone, &def.plaque);
-    if !clear(world.get_block(lamp.0, lamp.1, lamp.2)) {
-        return Err(RaiseWait::LampBlocked);
-    }
-    if !clear(world.get_block(plaque.0, plaque.1, plaque.2)) {
-        return Err(RaiseWait::PlaqueBlocked);
+    if let Some(wait) = blocked(world, lamp, plaque) {
+        return Err(wait);
     }
     let holders: Vec<WorkKey> = present.iter().map(|(k, _)| k.clone()).collect();
     let size = size_of(def, &w, &holders, used_raise, hands);
@@ -350,11 +374,10 @@ pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_ra
             .map(|(k, _)| k.clone())
             .collect()
     };
-    world.set_block(lamp.0, lamp.1, lamp.2, LAMP_BLOCK);
-    world.set_block(plaque.0, plaque.1, plaque.2, block::WORK_PLAQUE);
     let day = super::build::place_day(world, &w);
     let stage = w.stage;
-    world.works.grow(at, |row| {
+    // S9-7 carry-in — the row first: a row the table would refuse writes no block (all or nothing).
+    let finished = world.works.grow(at, |row| {
         row.finished_day = Some(day);
         row.size = size;
         row.hands_used_raise = used_raise;
@@ -369,6 +392,15 @@ pub fn raise(world: &mut World, at: usize, present: &[(WorkKey, usize)], used_ra
             }
         }
     });
+    if !finished {
+        log::warn!("works: a raising was not recorded (the row was refused); nothing was written");
+        return Err(RaiseWait::LampBlocked);
+    }
+    // Both cells were checked in the world and writable above, so both writes land. A standing lamp (meta 0).
+    world.set_block(lamp.0, lamp.1, lamp.2, LAMP_BLOCK);
+    world.set_meta(lamp, 0);
+    world.set_block(plaque.0, plaque.1, plaque.2, block::WORK_PLAQUE);
+    world.set_meta(plaque, 0);
     if let Some(p) = world.places.places.get_mut(&w.place).filter(|p| p.incarnation == w.incarnation) {
         p.lift_life(RAISE_SURGE);
     }
@@ -438,5 +470,7 @@ pub fn view(world: &World, at: usize, tick: u64, bodies: &[SeatBody]) -> Option<
     let def = super::def::work(w.id)?;
     let hands = in_raise(def, w)?;
     let holding = counted(&world.works_holds.holds, w, tick, bodies).len() as u8;
-    Some(RaiseView { holding, ready: w.hands_ready, hands, wait: world.works_holds.wait(work_ref(w)).map(RaiseWait::line) })
+    // S9-7 carry-in — the wait line reads the cells now (re-checked every time the window draws), not the last attempt.
+    let wait = blocked(world, at_stone(w.stone, &def.lamp), at_stone(w.stone, &def.plaque)).map(RaiseWait::line);
+    Some(RaiseView { holding, ready: w.hands_ready, hands, wait })
 }

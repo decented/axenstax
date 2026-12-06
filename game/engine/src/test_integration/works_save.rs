@@ -287,8 +287,10 @@ fn validate_refuses_a_twice_recorded_work_a_cell_outside_the_world_and_reservati
     let err = state::validate(&testing::field(vec![one.clone(), one.clone()])).unwrap_err();
     assert!(err.contains("twice"), "{err}");
 
-    let top = crate::world::WORLD_HEIGHT;
-    for (y, ok) in [(top - 1, true), (top, false), (0, true), (-1, false)] {
+    // S9-7 carry-in — the whole Work inside the world: its tallest cell (the lamp room's top, 39 above the stone) at
+    // most the top layer, and its footing's anchor (one below the stone) at least layer 0.
+    let top = crate::world::WORLD_HEIGHT - 1 - 39;
+    for (y, ok) in [(top, true), (top + 1, false), (1, true), (0, false), (-1, false)] {
         let w = testing::chosen(PLACE, (8, y, 8));
         assert_eq!(state::validate(&testing::field(vec![w])).is_ok(), ok, "a stone at y {y}");
     }
@@ -859,8 +861,12 @@ fn the_keep_restore_reconciles_the_works_against_the_pruned_layout() {
     let (cx, cz) = *a.server.loaded_columns.iter().min().expect("a column is held");
     let held = (-1..=crate::world::MAX_CHUNK_Y).find(|cy| a.server.world.get_chunk(cx, *cy, cz).is_some_and(|c| !c.is_empty()));
     let held = held.expect("a section with blocks");
-    // A free section inside the world's height (a stone row outside it is not a field this build keeps).
-    let free = (0..crate::world::WORLD_HEIGHT / 16).rev().find(|cy| !a.server.world.has_chunk(cx, *cy, cz)).expect("a free section");
+    // A free section where the whole Work fits the world's height (a row reaching outside it is not a field this build
+    // keeps).
+    let free = (0..crate::world::WORLD_HEIGHT / 16)
+        .rev()
+        .find(|cy| !a.server.world.has_chunk(cx, *cy, cz) && crate::works::def::fits_world(crate::works::def::LIGHTHOUSE, (0, cy * 16 + 1, 0)))
+        .expect("a free section");
     a.server.world.insert_chunk(cx, free, cz, crate::chunk::Chunk::new());
     let standing = (cx * 16 + 2, held * 16 + 2, cz * 16 + 2);
     a.server.world.set_block(standing.0, standing.1, standing.2, block::WORK_STONE);
