@@ -206,7 +206,13 @@ keep every key), an unknown step kind, a block that is unknown or never an item,
 sockets above 8 (`MAX_SOCKETS`) or fewer sockets than Keystones, a missing gift size, a stage Plan over 32
 (`MAX_STAGE_SIDE`) or not bundled, a socket outside its stage's volume, not AIR in its Plan or marked twice, a lamp or plaque cell
 filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `current_owner_pubkey` in code under
-`works/`. Each check has a test that hands it a bad fixture.
+`works/`. Each check has a test that hands it a bad fixture. **S9-7 carry-in:** the lint also fails a lamp or plaque
+cell without the support its block needs (`BlockRegistry::attachment`, meta 0 as the raising writes it) in the
+finished stage Plans (a solid Plan block, or the stone): the first Lamp Room left the Lantern at layer 34 over air at
+layer 33, so the next support pass dropped it as an item. The lamp room now has a cobblestone plinth under the lamp
+cell (Plan layer 1, the centre). `works::def::reach` is the box of every cell a Work writes or reads as its own (the
+stone, each stage Plan and its anchor one below, the sockets, the lamp, the plaque, the site square with the garden
+ring), and `def::fits_world` asks it to lie inside the world's height and within `i32` columns.
 
 ### 3.3 Starting one
 - A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
@@ -501,6 +507,9 @@ the cell:
   for a proven persona). Sneak + Use still opens the window. Any other seat releases its own holds. Holds are runtime
   only (`World::works_holds`): never saved, never sent, never shown as a number about a person. The ItemAction the
   first draft named is not built: a joined seat holds nothing until S9-9.
+- **Stale holds never fill the cap** (S9-7 carry-in): before the cap is counted, a seat's hold takes away this Work's
+  holds that can never count again (released, past the lease, of another step, or taken at the same seat under another
+  stamp), so eight personas holding in turn at one seat never lock out a ninth.
 - **When a hold counts** (at a works beat, `raise::beat`, after `sockets::beat` so a hand accrued in the same beat
   counts): its last refresh at most 200 ticks before the beat (`HOLD_LEASE`: 200 counts, 201 does not); not released;
   its seat's body alive at the works phase with feet within 12.0 blocks of the stone's centre (squared, at most 144;
@@ -522,11 +531,18 @@ the cell:
   (`Place::lift_life(RAISE_SURGE)`, 150 of 1,000, clamped, the easing remainder cleared, then carried by the ordinary
   easing; saved with field 64 and digested), the Feast effect once (`World::note_feast(stone, SURGE_GUESTS)`), the
   indexes and the halos rebuilt (`build::reindex`), `rev` bumped. The Site Board's Work row ticks (it is derived from
-  the finished row).
+  the finished row). **All or nothing** (S9-7 carry-in): each cell must also be writable (inside the world's height,
+  in a column the world holds) and the row's change is accepted by the table before either block is written; the lamp
+  is written standing (meta 0). A row whose Work reaches outside the world is refused by `state::check_row` ("a Work
+  that reaches outside the world", through `def::fits_world`), so the decode, the restore and every table write refuse
+  it.
 - **Restore mid-Raise.** Every restore (`works::save::reconcile`) drops every hold; step and `hands_ready` come back.
 - **Window.** "Hands on the Cornerstone: n of 4." (holders now plus villager hands ready, at most `hands`), "Villager
   hands ready: k." when any, "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this
-  window.", and a waiting raising's line. Wording: owner-note candidates.
+  window.", and the line of a cell that blocks the raising now (S9-7 carry-in: read from the cells each time the
+  window draws, so a cleared cell clears the line before the next attempt). A plain Use on the stone in its Raise step
+  shows "Hold Use together to raise it. Sneak and Use opens the window." (`raise::RAISE_USE_TOAST`). Wording:
+  owner-note candidates.
 - **Not built in S9-7:** the beam (a client-side presentation pass from the lamp cell, 256 / 128 blocks), joined holds
   (S9-9), "Raise it again together" (deferred with call 7), the halo of a Work carried asleep in a `--no-lend`
   process (its rows are not installed there, so its gift does not hold in that process).
