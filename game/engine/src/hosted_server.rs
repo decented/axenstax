@@ -140,6 +140,8 @@ mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or 
 #[cfg(test)]
 mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
 #[cfg(test)]
+mod works_thanks_tests; // Tier 3 S9-9 piece 2b: joined thanks, Ribbons and keyless garlands.
+#[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
 mod c3d_door_review_tests;

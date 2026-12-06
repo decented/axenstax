@@ -12,9 +12,9 @@ use crate::strict_requests::route_item;
 use crate::works::testing;
 use crate::works_wire::{WorkBody, WorkItemOp, WorkRequest, WorkTarget, WorkViewOp};
 
-const STONE: [i32; 3] = [42, 80, 40];
+pub(super) const STONE: [i32; 3] = [42, 80, 40];
 
-fn modes() -> [InventoryMode; 2] {
+pub(super) fn modes() -> [InventoryMode; 2] {
     [InventoryMode::Mirror, InventoryMode::Strict]
 }
 
@@ -38,7 +38,7 @@ fn items(j: &mut Joined) -> Vec<(bool, u8)> {
 }
 
 /// Send `op` the way the seat's mode sends it: Mirror's legacy request, Strict's typed item intent.
-fn send_op(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) {
+pub(super) fn send_op(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) {
     send_op_at(j, mode, seq, STONE, opening, op);
 }
 
@@ -67,13 +67,13 @@ fn hear(j: &mut Joined) -> Vec<(bool, u8)> {
     out
 }
 
-fn heard(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) -> Vec<(bool, u8)> {
+pub(super) fn heard(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) -> Vec<(bool, u8)> {
     let _ = items(j);
     send_op(j, mode, seq, opening, op);
     hear(j)
 }
 
-const fn refused(note: crate::item_actions::ItemNote) -> (bool, u8) {
+pub(super) const fn refused(note: crate::item_actions::ItemNote) -> (bool, u8) {
     (false, note as u8)
 }
 
