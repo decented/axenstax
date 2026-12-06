@@ -493,6 +493,44 @@ the cell:
   grown: n of 24 columns, k of 3 kinds." (the Work's set, each number at most its need; nothing about a person;
   wording an owner-note candidate).
 
+**As built (Tier 3 S9-7): the Raise step.** `works/raise.rs`.
+- **The hold.** In a Raise step a local seat holding Use on the Foundation Stone (the press or the held button,
+  cursor captured, not sneaking, alive, no panel open) takes or refreshes a hold every tick it holds
+  (`GameState::refresh_raise_holds`, before the works phase on every path; `raise::hold_local` inside the seat's
+  sign-in commit under one `Stamp::at` read, the participant from `keys::acting`, which binds an unbound home credit
+  for a proven persona). Sneak + Use still opens the window. Any other seat releases its own holds. Holds are runtime
+  only (`World::works_holds`): never saved, never sent, never shown as a number about a person. The ItemAction the
+  first draft named is not built: a joined seat holds nothing until S9-9.
+- **When a hold counts** (at a works beat, `raise::beat`, after `sockets::beat` so a hand accrued in the same beat
+  counts): its last refresh at most 200 ticks before the beat (`HOLD_LEASE`: 200 counts, 201 does not); not released;
+  its seat's body alive at the works phase with feet within 12.0 blocks of the stone's centre (squared, at most 144;
+  the authority reads its local, not server-simulated, players, a dedicated server has none); its seat's `Stamp::at`
+  still the one it was taken under; and it belongs to the step current now (stage, step and the tick it began: every
+  step change ends every hold). At most 8 holds a Work, one per participant, the participant recomputed at the beat
+  (so the home credit and its bound persona hold once).
+- **The step completes** when distinct counted participants plus `hands_ready` reach `hands`, with at least one real
+  holder. `hands_used_raise` records the hands used (`hands - holders`, at most those ready).
+- **Two sizes** (`raise::size_of`): full when distinct participants among the Keystone `Person` setters and the counted
+  holders are at least 2, `hands_used_keystones * 2 <= count` and `hands_used_raise * 2 <= hands`; else lesser. A
+  `Washed` setter fills its socket and is no one. Keys are compared, never names.
+- **Raising day, one commit** (`raise::raise`): the lamp cell and the plaque cell must hold air or a snow layer, else
+  nothing happens, the holds stay and the window shows "Clear the lamp's place." or "Clear the plaque's place by the
+  stone."; then the lamp (the Lantern, block 380) and the Work Plaque through `World::set_block` (pushed as block
+  changes on the authority, remeshed standalone, in the same tick), `finished_day` (the Place's day mark), `size`,
+  `raisings`, "At the raising" (deed 5) for each counted holder whose seat is one of the place's people
+  (`AuthorKey::Local(seat)`; a guest's hold counts toward the hands but has no deed), the people surge
+  (`Place::lift_life(RAISE_SURGE)`, 150 of 1,000, clamped, the easing remainder cleared, then carried by the ordinary
+  easing; saved with field 64 and digested), the Feast effect once (`World::note_feast(stone, SURGE_GUESTS)`), the
+  indexes and the halos rebuilt (`build::reindex`), `rev` bumped. The Site Board's Work row ticks (it is derived from
+  the finished row).
+- **Restore mid-Raise.** Every restore (`works::save::reconcile`) drops every hold; step and `hands_ready` come back.
+- **Window.** "Hands on the Cornerstone: n of 4." (holders now plus villager hands ready, at most `hands`), "Villager
+  hands ready: k." when any, "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this
+  window.", and a waiting raising's line. Wording: owner-note candidates.
+- **Not built in S9-7:** the beam (a client-side presentation pass from the lamp cell, 256 / 128 blocks), joined holds
+  (S9-9), "Raise it again together" (deferred with call 7), the halo of a Work carried asleep in a `--no-lend`
+  process (its rows are not installed there, so its gift does not hold in that process).
+
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
 still gives what cannot be had alone. (The first draft required two real players for every Work; the owner
@@ -546,6 +584,10 @@ gets the existing Feast effect once (a Feast surge at the spot through `World::n
 number present), the place's Life gains a people surge of one fixed size, and each player present who is of the
 place is recorded "at the raising".
 
+As built (S9-7): see "As built (Tier 3 S9-7): the Raise step" in §3.4. "Present" is a counted holder at the completing
+beat; "of the place" is the holder's seat among the place's people. The surge is a direct lift of `Place.life` on the
+authority (`RAISE_SURGE` = 150 of 1,000), not a bloom-only effect.
+
 ### 3.7 Gifts
 A gift is a rule that holds while the Work stands and the place is alive.
 
@@ -562,6 +604,16 @@ the seam S1 builds (with an empty halo list; S9 fills it), which returns the sou
 when it lands: a safe footprint
 wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
 
+As built (S9-7): `works::raise::rebuild_halos` (from `build::reindex`, so at every pick, step, removal, raising,
+restore and wash) gives each raised Work of a standing Place, in that Place's incarnation, a halo of the footprint
+plus `extra_chunks` from its gift (full 6: 21 x 21 chunk columns; lesser 3: 15 x 15). `Places::set_halos` keeps the
+list sorted by source and an index by 16 x 16-chunk-column bucket (a 21-column halo is entered in up to nine buckets);
+`safe_at` reads the one bucket of the queried column, and a halo answers only for its source's own incarnation, so a
+later Place at the same key gets nothing. `raise::live_gift(world, place, id)` (for S12b) is the size while the stone
+stands and the Place is that incarnation and alive. A local seat's death in a halo keeps everything and returns at the
+Hearth (its client's `death_place`); the authority's rule for a joiner reads footprints only
+(`hearth_return::death_place_footprint`) until S9-9.
+
 ## 4. Who did what (W6, W12)
 
 ### 4.1 Deeds
@@ -577,7 +629,7 @@ happens, deduplicated.
 | Grew the garden | each player who planted at least 4 of the cells that counted (as built S9-6: deed kind 3, the planter captured at planting, at least 4 counted columns at the step's end) |
 | Worked the winch | each player who set a blimp target or held a crank while a stage of this Work was under way within the rig's reach, at least 10 times |
 | Reworked the design | (later, with player-devised Works) the maker of a Plan in the lineage |
-| At the raising | each member present at a Raise |
+| At the raising | each member present at a Raise (as built S9-7: deed kind 5, each counted holder at the completing beat whose seat is one of the place's people) |
 
 No deed carries a number. A player appears once per line. The order within a line is the order the deeds happened.
 

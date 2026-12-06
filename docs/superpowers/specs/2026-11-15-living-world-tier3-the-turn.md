@@ -352,7 +352,9 @@ it answers in this order:
 1. the Place whose footprint holds the column, when that Place is safe (§6.3);
 2. otherwise, among the safe Places whose halo covers the column, the one with the lowest key [P].
 A safe footprint wins over any halo; where only halos overlap, the lowest key wins. S1 builds this function with the
-halo list empty, and S9 fills the halo list and changes no caller. Every caller that asks "is this safe" (`Boons.safe`
+halo list empty, and S9 fills the halo list and changes no caller (as built S9-7: the raised Works' halos, read through a
+bucket index by 16 x 16 chunk columns, each halo answering only for its source's own incarnation; the authority's death
+rule for a joiner reads footprints only until S9-9, W §3.7). Every caller that asks "is this safe" (`Boons.safe`
 and S4's spawning, targets, contact and raids) uses `safe_at(..).is_some()`; S4's death rule (§6.3) uses the Place it
 returns.
 
