@@ -677,6 +677,39 @@ against the hard lines.
   garland (up to 8 garlands drawn; no number shown, and nothing is recorded but a count capped at 255).
 - Villagers do not give keepsakes.
 
+**As built (S9-8, local seats; 2026-12-06).** `works::plaque` and `works::names`; the window is `works_plaque_game` /
+`works_plaque_ui`. Joined seats still get "Great Works are raised on the host's own screen for now." until S9-9.
+- **No stored names.** Field 69 keeps `Thanks { from, to, part, day }` and Ribbon rows `(cell, giver)`: keys only
+  (`field_69_holds_no_name`). Every name is drawn at display by one resolver, `works::names::label`: an npub is its
+  live roster name, else its Place member or pending row's `last_name`, else "a traveller"; the unbound home credit
+  is "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
+  window therefore shows the giver's name as it is now, not as it was on the day (the design text above said "as it
+  was that day"; changed so no name is stored).
+- **The plaque** (`view_body`, the one body both routes will use): the Work's name, "Raised on day N." and a size
+  line; "A work of the old builders"; a lesser Work adds "<chooser> and the hands of the village"; then one line per
+  deed kind ("Laid the <stage>" one per stage), names in deed order, a person once a line, at most 16 names and then
+  "and others". A washed Work (no deeds) reads "Raised by the people of this place." and names nobody.
+- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** (an npub) on the
+  list (never itself, never the unbound home credit or `Someone`), for one **part**: a stage of the Work ("the
+  footing", "the tower", "the garden", "the lamp room"; the design's deed-kind parts such as "the winch" are not
+  offered). Final. Committed inside the seat's sign-in check against the row and `rev` the window opened on (refused
+  "The plaque changed. Open it again." or "You signed in as someone else. Open it again."), and only if it fits field
+  69's cap ("This plaque has no room for more.").
+- **The light**: a local seat whose feet are within 8.0 blocks of the plaque, with a thanks to its person whose
+  Ribbon is not hung, sees a small sparkle on it (draw time, read from one sign-in read).
+- **Ribbons**: "Hang a ribbon" on a waiting thanks arms the seat ("Use an empty space to hang the ribbon."); its next
+  Use hangs it at the face it aims at (`place_ribbon`, the one writer): an empty (AIR) loaded cell in the world, not in
+  another's Plot in Survival, not in a Commons; the row is recorded first and the block written after. One per thanks;
+  a Ribbon broken by any path drops its row (the `World::set_block` funnel), so it can be hung again from the plaque.
+  The arm drops on that Use, a back press, death, a world change and any new opening of the plaque. Using a Ribbon
+  shows "Thanks from <name>, for the <part> of <work>." (a toast), or "A ribbon." with no record. The restore drops a
+  Ribbon row whose loaded cell holds no Ribbon.
+- **Garlands** (owner call 3): a visitor (not on the deed list) may leave one per session ("Leave a garland"); a
+  runtime set per Work (`World::works_garlands`, at most 255 givers), never saved, checkpointed, sent or digested,
+  cleared at world close; at most 8 drawn, never shown as a number.
+- **Raising day**: each local seat alive within 12 blocks of the stone when the Work is raised gets the plaque window
+  (thanks page first).
+
 ### 4.4 State
 **As built (S9-2, 2026-12-04).** The field is **69**, `works: Option<SavedWorksBlob>` (fields 67 and 68 went to Plan
 marks and Gates first), layout revision 17, footer 86 (Spec 02). It is one blob, the bincode of
