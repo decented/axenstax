@@ -123,7 +123,6 @@ impl HostedServer {
         if i < self.num_local_players || i >= self.work_slots.len() {
             return;
         }
-        if req.opening > 0 { return; } // RED-STUB
         let tick = self.server_tick;
         match req.op {
             WorkViewOp::Open => {
@@ -193,7 +192,6 @@ impl HostedServer {
 
     /// Joiner `i`'s Work op, judged by the one authority function for Mirror and Strict alike. `Err` is the note.
     pub(super) fn work_op_for_joiner(&mut self, i: usize, _stone: [i32; 3], opening: u32, op: WorkItemOp) -> Result<(), ItemNote> {
-        if i > 0 { return Err(ItemNote::None); } // RED-STUB
         let Some(sp) = self.server.players.get(i) else { return Err(ItemNote::LookAgain) };
         if !sp.server_simulated || !sp.is_present_and_alive() {
             return Err(ItemNote::LookAgain);

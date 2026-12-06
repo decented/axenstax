@@ -493,9 +493,11 @@ fn garlands_are_in_no_save_no_checkpoint_and_no_digest() {
     assert!(w.works_garlands.give(work, person(D)));
     assert_eq!(w.works_garlands.drawn(work), 1);
     assert_eq!(crate::works::save::capture(&w), before, "field 69 (the save, the checkpoint and the digest read it) is unchanged");
-    // No saved, checkpointed, sent or digested path names them.
+    // No saved, checkpointed or digested path names them. (S9-9, per the plan: a joiner is sent two per-viewer bits,
+    // `works_wire::FLAG_GARLANDS` and `FLAG_YOU_GARLANDED`, and the plaque body's drawn marks, never a count of givers;
+    // so `protocol.rs`'s v111 entry names them and is no longer in this list.)
     let src = super::pace_lint::src_dir();
-    for f in ["save.rs", "sim_digest.rs", "protocol.rs", "works/save.rs", "works/state.rs", "handover/checkpoint/mod.rs"] {
+    for f in ["save.rs", "sim_digest.rs", "works/save.rs", "works/state.rs", "handover/checkpoint/mod.rs"] {
         let text = std::fs::read_to_string(src.join(f)).unwrap();
         assert!(!text.contains("garland"), "{f} names garlands");
     }

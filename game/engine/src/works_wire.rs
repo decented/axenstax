@@ -80,7 +80,6 @@ pub fn state_of(w: &SavedWork) -> u8 {
 /// The Works of Place `place` (its incarnation `incarnation`) as `viewer` (a participant key, or none) sees them.
 pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Option<&WorkKey>) -> [Option<WorkView>; WORKS_PER_PLACE] {
     let mut out = [None; WORKS_PER_PLACE];
-    if true { return out; } // RED-STUB
     if world.works.is_empty() {
         return out;
     }
@@ -540,7 +539,8 @@ mod tests {
             may_garland: false,
         };
         assert!(bad.validate().is_err(), "more garlands than are ever drawn");
-        assert_eq!(text::<4>("héllo").as_str().unwrap(), "hé", "cut at a character boundary");
+        assert_eq!(text::<3>("héllo").as_str().unwrap(), "hé", "cut at a character boundary");
+        assert_eq!(text::<2>("héllo").as_str().unwrap(), "h", "never inside é");
     }
 
     #[test]

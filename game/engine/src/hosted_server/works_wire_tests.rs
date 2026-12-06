@@ -51,13 +51,21 @@ fn send_op(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: Work
         .expect("a Strict seat sends the Work op typed");
 }
 
+/// Ticks that read the outcomes before `Joined::pump` would hand them to its inbox.
+fn hear(j: &mut Joined) -> Vec<(bool, u8)> {
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        j.hs.tick();
+        j.rc.poll();
+        out.extend(items(j));
+    }
+    out
+}
+
 fn heard(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u32, op: WorkItemOp) -> Vec<(bool, u8)> {
     let _ = items(j);
     send_op(j, mode, seq, opening, op);
-    for _ in 0..3 {
-        j.pump();
-    }
-    items(j)
+    hear(j)
 }
 
 const fn refused(note: crate::item_actions::ItemNote) -> (bool, u8) {
@@ -190,10 +198,7 @@ fn mirror_and_strict_work_actions_go_through_their_production_dispatchers() {
         events_applied: u32::MAX,
         hand: crate::hands::Hand::Main,
     });
-    for _ in 0..3 {
-        j.pump();
-    }
-    assert!(items(&mut j).is_empty(), "a Strict seat's legacy Work op is not served");
+    assert!(hear(&mut j).is_empty(), "a Strict seat's legacy Work op is not served");
     let src = include_str!("actions.rs");
     assert!(src.contains("protocol::ItemAction::Work { stone, opening, op } => {\n                            if !self.serve_strict_work("), "the typed arm");
     assert!(src.contains("protocol::ItemAction::Hearth { .. } | protocol::ItemAction::Work { .. }),"), "listed as window-free");
