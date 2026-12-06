@@ -212,9 +212,6 @@ impl HostedServer {
         {
             return Err(ItemNote::LookAgain);
         }
-        if matches!(op, WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo) {
-            return Err(ItemNote::NotYet); // RED-STUB: piece 2a GREEN serves the joined holds below.
-        }
         let (generation, raw) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey));
         let cell = (stone[0], stone[1], stone[2]);
         match op {

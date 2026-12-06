@@ -7,6 +7,12 @@
 //! participant). A seat that stops holding releases its holds ([`release_local`]). Holds are runtime only
 //! (`World::works_holds`): never saved, never sent, never shown as a number about a person.
 //!
+//! **Joined holds (S9-9 piece 2a).** A joiner asks by `ItemAction::Work` `RaiseHold` (on the press and every
+//! [`JOINED_REFRESH`] ticks while held) and `RaiseLetGo` (on release); the server takes it through the same keyed core
+//! ([`hold_joined`]: `keys::joiner`, never binding the home credit; no verified key, no hold). A hold is taken
+//! `by` a [`HoldBy`]: a local seat under its stamp, or a joiner's connection (server slot and attach generation), so a
+//! joined hold counts only while that slot's body is that connection's (`GameServer::works_bodies`).
+//!
 //! A hold counts at a works beat ([`beat`]) when its last refresh is within [`HOLD_LEASE`] ticks of the beat (200
 //! counts, 201 does not), it is not released, its seat's body is alive at the works phase with its feet within
 //! [`HOLD_REACH`] blocks of the stone's centre (squared, at most 144), its seat's stamp is the one it was taken under,
@@ -320,7 +326,8 @@ pub fn joined_hold_step(sent: &mut Option<([i32; 3], u64)>, held: Option<[i32; 3
     }
 }
 
-/// Take or refresh the hold of participant `who` (raw key `raw`, at local `seat` under `stamp`) on row `at`.
+/// Take or refresh the hold of participant `who` (raw key `raw`, at local `seat` under `stamp`) on row `at` (tests).
+#[cfg(test)]
 pub(crate) fn take(world: &mut World, at: usize, seat: usize, stamp: Stamp, raw: WorkKey, who: &WorkKey, tick: u64) -> bool {
     take_as(world, at, HoldBy::Seat { seat, stamp }, raw, who, tick)
 }
