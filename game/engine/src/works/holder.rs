@@ -18,7 +18,7 @@ use crate::world::World;
 use super::state::WorkKey;
 
 /// The Work a window was opened on: its Place, that Place's incarnation, and the definition.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkRef {
     pub place: PlaceKey,
     pub incarnation: u32,

@@ -317,6 +317,13 @@ fn own_sockets_only(w: &mut SavedWork) {
     }
 }
 
+/// The `k`th distinct garden cell of a Lighthouse at `stone` (S9-6: a planting is in the ring, once).
+fn ring_cell(stone: Cell, k: usize) -> Cell {
+    let lh = crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap();
+    let (x, z) = crate::works::garden::ring_column(lh, stone, (k % 456) as u16).unwrap();
+    (x, stone.1 + 1 + (k / 456) as i32, z)
+}
+
 fn picked_full() -> Works {
     let mut t = Works::default();
     let mut n = 0;
@@ -340,7 +347,7 @@ fn a_pick_or_a_refusable_append_without_room_is_refused_and_growth_is_never_aske
     // refused for room: the row's own cap (512) is never what refuses it, since the room left is less than one
     // reservation and 512 entries need more.
     let mut planted = 0;
-    while t.append(0, |w| w.planted.push(((0, Y, 0), WorkKey::Home))).is_ok() {
+    while t.append(0, |w| w.planted.push((ring_cell(w.stone, w.planted.len()), WorkKey::Home))).is_ok() {
         planted += 1;
         assert!(t.committed_bytes() <= MAX_WORKS_BYTES, "every append that lands is inside the cap");
     }
@@ -400,7 +407,7 @@ fn the_largest_legal_field_fits_the_cap_and_the_handover_budget() {
             for i in 0..cap {
                 let ok = t.append(at, |w| match kind {
                     0 => w.laid.push((if i == 0 { WorkKey::Home } else { testing::person((i % 200) as u8) }, (0..i32::from(state::LAID_CAP)).map(|j| (i as i32, Y, j)).collect())),
-                    1 => w.planted.push((c, WorkKey::Home)),
+                    1 => w.planted.push((ring_cell(w.stone, w.planted.len()), WorkKey::Home)),
                     2 => w.grown.push((i as u16, 1, Y as i16, Some(WorkKey::Home))),
                     3 => w.thanks.push(state::Thanks { from: WorkKey::Home, to: WorkKey::Home, part: 0, day: 1 }),
                     _ => w.ribbons.push((c, WorkKey::Home)),
@@ -481,7 +488,10 @@ fn random_write(t: &mut Works, r: &mut Rng) {
         0 => { let _ = t.append(at, |w| w.laid.extend((0..many).map(|j| (WorkKey::Home, vec![(j as i32, Y, 1)])))); }
         1 => {
             let k = key(r);
-            let _ = t.append(at, |w| w.planted.extend((0..many).map(|_| ((0, Y, 0), k.clone()))));
+            let _ = t.append(at, |w| {
+                let (n0, s) = (w.planted.len(), w.stone);
+                w.planted.extend((0..many).map(|j| (ring_cell(s, n0 + j), k.clone())))
+            });
         }
         2 => { let _ = t.append(at, |w| w.grown.extend((0..many).map(|i| (i as u16, 1, Y as i16, Some(WorkKey::Home))))); }
         3 => {
@@ -556,7 +566,10 @@ fn no_write_sequence_takes_field_69_past_its_cap() {
     let full = picked_full();
     let mut filled = picked_full();
     for at in 0..filled.len() / 2 {
-        while filled.append(at, |w| w.planted.extend((0..64).map(|_| ((0, Y, 0), WorkKey::Home)))).is_ok() {}
+        while filled.append(at, |w| {
+            let (n0, s) = (w.planted.len(), w.stone);
+            w.planted.extend((0..64).map(|j| (ring_cell(s, n0 + j), WorkKey::Home)))
+        }).is_ok() {}
     }
     for seed in 0..10_000u64 {
         let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
@@ -969,7 +982,7 @@ fn a_raised_work_keeps_room_to_bind_its_home_credit() {
     assert_eq!(t.len(), 51);
     // The room left, filled: `Home` planting records on a Work under way, then entries of five bytes.
     let mut planted = 0;
-    while t.append(1, |w| w.planted.push(((16, Y, 0), WorkKey::Home))).is_ok() {
+    while t.append(1, |w| w.planted.push((ring_cell(w.stone, w.planted.len()), WorkKey::Home))).is_ok() {
         planted += 1;
     }
     // (About 150: 51 rows' reservations come first; the S9-5 fix round's socket seats took 24 bytes a row.)

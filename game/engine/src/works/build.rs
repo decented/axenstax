@@ -157,12 +157,14 @@ pub struct CellIndex {
     /// S9-5 — the cells no mover may write (`works::sockets::guarded_cells`): the sockets of a Work in its
     /// Keystones step, a Work's lamp and plaque cells while it is under way.
     guarded: ahash::AHashSet<Cell>,
+    /// S9-6 — the garden's index (`works::garden::GardenIndex`): the Works in their Grown step.
+    pub garden: super::garden::GardenIndex,
 }
 
 impl CellIndex {
-    /// The idle check every hook makes first.
+    /// The idle check every hook makes first: no Build step and no Grown step under way.
     pub fn is_empty(&self) -> bool {
-        self.scans.is_empty()
+        self.scans.is_empty() && self.garden.is_empty()
     }
 
     /// Empty (a world change).
@@ -231,7 +233,10 @@ pub fn reindex(world: &mut World) {
     }
     let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
     let guarded = super::sockets::guarded_cells(world);
-    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded };
+    let garden = std::mem::take(&mut world.works_cells.garden);
+    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default() };
+    // S9-6 — and the garden's (a Work still in its Grown step keeps its verified bits).
+    super::garden::reindex(world, garden);
 }
 
 /// `World::set_block` wrote `cell` (a real change): a stage volume that holds it starts its pass again, and a Build
@@ -311,6 +316,8 @@ pub fn prune_laid(world: &mut World) {
 /// A chunk of column `(cx, cz)` arrived or left (`insert_chunk`, `remove_chunk`, `evict_column`, a restore of the
 /// column): every stage volume in it starts its pass again. One lookup.
 pub fn volume_chunk_changed(world: &mut World, cx: i32, cz: i32) {
+    // S9-6 — and a garden ring's entries in that column are unverified until re-read.
+    super::garden::chunk_changed(world, cx, cz);
     let idx = &mut world.works_cells;
     let Some(list) = idx.columns.get(&(cx, cz)) else { return };
     for &i in list {
@@ -388,6 +395,10 @@ pub fn scan_beat(world: &mut World, tick: u64) {
 
 /// Advance `w` past its current step (the next step of the stage, or the next stage's first).
 pub(super) fn advance(def: &WorkDef, w: &mut SavedWork) {
+    // S9-6 — the garden's working figures belong to one Grown step: whatever a row held before it is not "grown since
+    // the step began", and nothing is kept after it.
+    w.planted.clear();
+    w.grown.clear();
     let steps = def.stages.get(usize::from(w.stage)).map_or(0, |s| s.steps.len());
     w.step = w.step.saturating_add(1);
     if usize::from(w.step) >= steps && usize::from(w.stage) + 1 < def.stages.len() {

@@ -52,6 +52,8 @@ pub fn run(world: &mut World, tick_counter: u64) {
     super::build::scan_beat(world, tick_counter);
     // S9-5 — villager hands, and a Keystones step whose sockets are all set.
     super::sockets::beat(world, tick_counter);
+    // S9-6 — the garden's recheck, and a Grown step whose set is complete.
+    super::garden::beat(world, tick_counter);
 }
 
 /// Is the stone at `c` gone, on evidence (fix round, review minor)? Its own section must be resident, live or evicted

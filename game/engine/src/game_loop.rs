@@ -17921,6 +17921,11 @@ impl super::GameState {
                             let above = [pos[0], pos[1] + 1, pos[2]];
                             let above_blk = self.world.get_block(above[0], above[1], above[2]);
                             let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::Sow, above);
+                            // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the
+                            // seed is taken, and the planter recorded under it after the write.
+                            let planting_judged = (!self.joined())
+                                .then(|| crate::works::garden::judge_planting(&self.world, pidx, (above[0], above[1], above[2]), stage_0))
+                                .flatten();
                             if self.play_mode.can_edit_world()
                                 && above_blk == block::AIR
                                 && self.hand_may_spend(pidx, hand)
@@ -17933,6 +17938,10 @@ impl super::GameState {
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
                                 self.note_local_author(pidx, above, false);
+                                if let Some(j) = &planting_judged {
+                                    let name = self.world_name.clone();
+                                    crate::works::garden::commit_planting_local(&mut self.world, j, (above[0], above[1], above[2]), stage_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                                }
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -17987,7 +17996,8 @@ impl super::GameState {
                             && self.hand_may_spend(pidx, hand)
                             && self.players[pidx].consume_one_material_for(hand, material)
                             {
-                                self.world.set_block(pos[0], pos[1], pos[2], next);
+                                // Tier 3 S9-6 — through the garden's hook (a crop ripened in a Great Work's ring counts).
+                                crate::works::garden::grow_crop(&mut self.world, (pos[0], pos[1], pos[2]), next, self.tick_counter);
                                 self.push_use_edit(pos, next, tag, None, 0);
                                 self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                                 self.audio.play_place();
@@ -18015,6 +18025,11 @@ impl super::GameState {
                         // papyrus module so the rules stay testable in isolation.
                         let reed_cell = [pos[0], pos[1] + 1, pos[2]];
                         let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::PlantPapyrus, reed_cell);
+                        // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the item is
+                        // taken (`works::garden::judge_planting`), and the planter recorded under it after the write.
+                        let planting_judged = (!self.joined())
+                            .then(|| crate::works::garden::judge_planting(&self.world, pidx, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0))
+                            .flatten();
                         if self.play_mode.can_edit_world()
                             && crate::papyrus::is_valid_planting_base(&self.world, pos[0], pos[1], pos[2])
                             && self.hand_may_spend(pidx, hand)
@@ -18024,6 +18039,10 @@ impl super::GameState {
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
                             self.note_local_author(pidx, reed_cell, false);
+                            if let Some(j) = &planting_judged {
+                                let name = self.world_name.clone();
+                                crate::works::garden::commit_planting_local(&mut self.world, j, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                            }
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -18564,6 +18583,13 @@ impl super::GameState {
                                 // or a sign-in published since the judge, refuses the whole placement (nothing taken,
                                 // written or recorded). Nothing below reads a sign-in before the debit.
                                 let keystone_refusal = crate::works::sockets::placement_refusal(&keystone_judged);
+                                // Tier 3 S9-6 — a sapling planted in a Great Work's garden ring: the seat's stamp, before
+                                // the item is taken (`works::garden::judge_planting`); the planter is recorded under it
+                                // after the write, and nothing when the sign-in changed in between.
+                                let planting_judged = self.players[pidx]
+                                    .placeable_id_for(hand)
+                                    .filter(|_| !self.joined())
+                                    .and_then(|b| crate::works::garden::judge_planting(&self.world, pidx, (place_x, place_y, place_z), b));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
                                     // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
                                     // Keystone in S9: refused here, before anything is taken or predicted (the
@@ -18779,6 +18805,10 @@ impl super::GameState {
                                         && let Some(Ok(judged)) = &keystone_judged
                                     {
                                         crate::works::sockets::commit_setter(&mut self.world, judged);
+                                    }
+                                    if let Some(j) = &planting_judged {
+                                        let name = self.world_name.clone();
+                                        crate::works::garden::commit_planting_local(&mut self.world, j, (place_x, place_y, place_z), block_to_place, self.tick_counter, || crate::works::pick::saved_owner(&name));
                                     }
                                     if free_place && !self.joined() {
                                         self.place_edges.placed_free(pidx, block_to_place, Instant::now());

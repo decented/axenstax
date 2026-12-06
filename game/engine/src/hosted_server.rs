@@ -6786,7 +6786,13 @@ impl HostedServer {
         // head the server derives?
         // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
         let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
-        self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        // Tier 3 S9-6 — a joiner's bone meal or fertiliser on a crop is growth: through the garden's hook (a crop ripened
+        // in a Great Work's ring counts). Every other edit is a plain write.
+        if transformed && judged_use.is_some_and(|(kind, _)| kind == crate::use_edits::UseKind::GrowCrop) {
+            crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);
+        } else {
+            self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        }
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
         // sections round it (`take_lent_stamp_cells`), not only the cell's own.
@@ -6850,6 +6856,13 @@ impl HostedServer {
                         && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
                     {
                         crate::works::build::note_laid(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None);
+                    }
+                    // Tier 3 S9-6 — a joiner's planting in a Great Work's garden ring records its verified persona as the
+                    // planter (a keyless joiner's records nobody; growth later takes the entry, never a seat).
+                    if !self.server.world.works_cells.garden.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::garden::note_planted(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None, self.server.tick_counter);
                     }
                 }
             }

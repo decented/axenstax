@@ -101,6 +101,9 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
 ///
 /// S9-5's line (`works::sockets::reconcile`): in a Work's Keystones step, a Set socket whose resident cell holds no
 /// Keystone loses its setter.
+///
+/// S9-6's line (`works::garden::reconcile`, `invalidate_all`): a planted entry whose resident cell holds no sapling
+/// and no crop is dropped, and every counted garden column is unverified until the works beat re-reads it.
 pub fn reconcile(world: &mut World) {
     if world.works.is_empty() {
         super::build::reindex(world);
@@ -116,9 +119,11 @@ pub fn reconcile(world: &mut World) {
     }
     super::build::reconcile(world, &gone);
     super::sockets::reconcile(world);
+    super::garden::reconcile(world);
     world.works.refresh_revs();
     super::build::reindex(world);
     super::build::prune_laid(world);
+    super::garden::invalidate_all(world);
 }
 
 /// The fork, export and import wash (owner calls 4, 5): the Lighthouse stays, no person does. A field that

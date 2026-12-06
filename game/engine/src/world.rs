@@ -2965,6 +2965,12 @@ impl World {
         if was != block && !self.works_cells.is_empty() {
             crate::works::build::cell_written(self, (x, y, z));
         }
+        // Tier 3 S9-6 — any write to a counted garden column's top drops the column, and any write to a planted cell
+        // but a later stage of its crop drops the planting (`works::garden::cell_written`). Outside the change test on
+        // purpose; an empty garden index asks nothing more.
+        if !self.works_cells.garden.is_empty() {
+            crate::works::garden::cell_written(self, (x, y, z), was, block);
+        }
         // Tier 3 S6a (decision 4 a) — a binding never outlives its plaque block: a plaque block that leaves
         // the cell, by any path (a break by any seat, a blast, a command, a received change, and world-gen
         // too: a generated block written over a plaque), takes the cell's binding, lineage row and generated

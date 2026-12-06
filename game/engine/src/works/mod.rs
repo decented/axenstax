@@ -19,6 +19,7 @@
 
 pub mod build;
 pub mod def;
+pub mod garden;
 pub mod holder;
 pub mod keys;
 pub mod phase;

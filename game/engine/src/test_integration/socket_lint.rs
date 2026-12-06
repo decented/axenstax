@@ -49,8 +49,7 @@ const MOVER_FILES: &[&str] =
 
 /// The other non-AIR writers in [`MOVER_FILES`], and why each may at most make a socket Occupied: (file, function, why).
 const WRITERS: &[(&str, &str, &str)] = &[
-    ("falling_blocks.rs", "tick_falling_blocks", "lands only where can_fall_into allows (a mover)"),
-    ("dispenser.rs", "realise_order", "bonemeal advances a crop in its own cell"),
+    ("falling_blocks.rs", "tick_falling_blocks", "moves only where can_fall allows: never out of nor into a guarded cell (a mover)"),
     ("sim_machines.rs", "tick_campfires", "a campfire's own cell changes state"),
     ("fire.rs", "ignite", "fire goes only into AIR: an Open socket stays one a Keystone cannot reach until it burns out"),
     ("fire.rs", "tick", "fire spreads only into AIR (as ignite)"),
