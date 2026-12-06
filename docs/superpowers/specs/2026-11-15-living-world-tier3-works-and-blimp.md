@@ -449,14 +449,19 @@ the cell:
   columns by x, the footprint skipped). The step asks `kinds` kinds over `cells` columns (the Lighthouse: 3 over 24).
 - **Growth events, never a scan.** Counted are (a) a sapling becoming a tree (`growth::advance_saplings`:
   `sapling_grows` takes the sapling's planting BEFORE the cell is cleared, `tree_grew` after the tree loop records
-  each ring column whose topmost block is one of this growth's log or leaf cells, with that block's living kind), and
+  each ring column whose topmost block is one of this growth's log or leaf cells, with that block's living kind;
+  since the S9-6 carry-in by the column that grew, wherever the trunk stands: a canopy that tops a ring column counts
+  even when the sapling stood outside the ring, with no planter when no Work recorded the sapling), and
   (b) a crop reaching its last stage (`grow_crop`, the one call of every crop writer: the growth pass, bone meal and
   fertiliser by hand, a dispenser's bone meal and a joiner's crop accelerator on the authority), recorded with the
   crop family's kind and the crop cell as its top. Each counts only in a ring column of a Work in its Grown step and
-  at or after `step_started_tick`. Nothing else is growth: grass or water exposed, spread, a placed leaf, log or ripe
+  at or after `step_started_tick`; where two Works' rings overlap (two adjacent Towns), in each Work whose ring holds
+  the column, and a planting there is recorded in each (S9-6 carry-in). Nothing else is growth: grass or water exposed, spread, a placed leaf, log or ripe
   crop. A column is recorded once (`grown`: ring index, kind, top y, planter; at most 456, a refusable append).
-  `test_integration/garden_lint.rs` pins every growth write site to its hook and fails a new function that advances
-  a crop or grows a tree without it.
+  `test_integration/garden_lint.rs` pins each known growth write site to its hook, and fails an unlisted function
+  that names `next_stage(`, `bonemeal_advance(` or `place_tree(`. It finds writers by those call spellings only: a
+  new growth writer spelled otherwise, or a hook left in the wrong branch of a listed function, passes the lint, and
+  the behaviour tests are what cover the listed sites (S9-6 carry-in, review minor).
 - **The planter is captured at planting.** An accepted planting (a sapling, or a crop seed or reed: a crop with a
   stage still to grow) in the ring of a Work in its Grown step records `(cell, participant)` in `planted` (at most
   512, a refusable append; past it the planting is not recorded and its growth counts with no planter). A local seat
@@ -470,9 +475,11 @@ the cell:
   written again), and a planting on any write to its cell but a later stage of the same crop. Each entry has a
   runtime verified bit: a restore marks every entry unverified, a ring chunk arriving or leaving marks its columns'
   entries unverified, and each works beat re-reads at most 64 unverified entries world-wide (a queue, round robin): a
-  top that no longer holds its kind at its y drops the column; a section not live waits. The step completes at the
-  beat when no entry of the Work is unverified, every chunk column of the ring is present and every counted top's
-  section is live, and the kept kind tally reaches `kinds` and `cells`. So no single beat needs a full recheck: 456
+  top that no longer holds its kind, in a grown form (a ripe crop, or a log or leaf: `is_grown_form`; an immature crop
+  of the same family is not), at its y drops the column; a top whose chunk column is not present waits; a missing
+  section of a present column is air, so its column is dropped (a save omits an empty section: S9-6 carry-in, review
+  major, which had re-queued it for ever and held the step). The step completes at the beat when no entry of the Work
+  is unverified, every chunk column of the ring is present, and the kept kind tally reaches `kinds` and `cells`. So no single beat needs a full recheck: 456
   entries are verified within 8 beats of the last invalidation.
 - **The end.** "Grew the garden" (deed 3) for each planter's participant with at least 4 columns in the set; a
   guest so named has lent the place a hand; `grown` and `planted` clear and the step advances. Both also clear at
@@ -480,8 +487,11 @@ the cell:
 - **The restore** (`garden::reconcile`): a planting whose resident cell holds no sapling and no crop is dropped (a
   cell not resident is no evidence); every counted column is unverified (`invalidate_all`, after the reindex).
 - **Row check.** A planting once, in a ring column; a grown column once, below the ring's length. `planted` and
-  `grown` stay working figures: never shown, never sent, dropped at every boundary. The window has no garden line
-  yet (a `garden::view` with the Work's columns and kinds exists for it).
+  `grown` stay working figures: never shown, never sent, dropped at every boundary. The ring check's arithmetic is
+  widened (`ring_index` in `i64`, `ring_column` checked), so an extreme saved column is a refusal at decode, never an
+  overflow (S9-6 carry-in). The window shows the Grown step's line (S9-6 carry-in, `works_ui::garden_line`): "Garden
+  grown: n of 24 columns, k of 3 kinds." (the Work's set, each number at most its need; nothing about a person;
+  wording an owner-note candidate).
 
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
@@ -684,4 +694,7 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   written over a Set socket of a carried (sleeping) Work keeps the old setter: the awake restore finds a Keystone in
   the cell and has no way to tell it is another. And a day mark the place takes while Works sleep is judged at the
   next awake works beat by the place's Life then, not at the mark (a quiet mark can give a hand). Both go with the
-  bridge.
+  bridge. A third (S9-6 carry-in): a garden planting swapped for a crop of another family while Works sleep keeps
+  the first planter's record (the awake restore accepts any sapling or crop in the cell), so when the replacement
+  ripens the first planter is credited. (A ripe crop swapped for an immature one of its family there IS caught: the
+  recheck asks for a grown form.)
