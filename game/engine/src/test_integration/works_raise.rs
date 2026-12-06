@@ -500,7 +500,7 @@ fn safe_at_reads_one_halo_bucket() {
 }
 
 #[test]
-fn the_halo_index_is_rebuilt_after_every_restore_path_and_a_restore_mid_raise_drops_holds() {
+fn the_reconcile_rebuilds_the_halo_index_and_a_reconcile_mid_raise_drops_holds() {
     let w = raised_world(SIZE_FULL);
     // Restore: the field's rows and a fresh world's Places, then the reconcile.
     let mut fresh = World::new();
@@ -574,4 +574,169 @@ fn a_halo_answers_only_for_its_sources_incarnation() {
     assert_eq!(crate::places::boons::safe_at(&w.places, past_east(2), 8), None, "safe_at checks the incarnation");
     crate::works::build::reindex(&mut w);
     assert!(w.places.halos.is_empty(), "and the rebuild gives the later Place no halo");
+}
+
+// ── S9-7 carry-in (Codex S9-7 review) ────────────────────────────────
+
+/// Every stage Plan of the Lighthouse stands, cell for cell, at `STONE` (the finished stages, as the Build left them).
+fn stand_the_stage_plans(w: &mut World) {
+    let def = crate::works::def::work(crate::works::def::LIGHTHOUSE).expect("the Lighthouse");
+    for stage in &def.stages {
+        let Some(name) = &stage.plan else { continue };
+        let plan = crate::works::def::stage_plan(name).expect("bundled");
+        let o = stage.offset;
+        for c in &plan.cells {
+            w.set_block(
+                STONE.0 + i32::from(o[0]) + i32::from(c.rx),
+                STONE.1 + i32::from(o[1]) + i32::from(c.ry),
+                STONE.2 + i32::from(o[2]) + i32::from(c.rz),
+                c.block_id,
+            );
+        }
+    }
+}
+
+/// Blocker — the lamp stands on real support in the finished lamp room: raised, then the real support pass (and a few
+/// works beats), the Lantern is still there, with the plaque.
+#[test]
+fn the_raised_lamp_stands_through_the_support_pass() {
+    let mut w = at_raise();
+    stand_the_stage_plans(&mut w);
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w));
+    let reg = crate::block::BlockRegistry::new();
+    let dropped = crate::support::settle(&mut w, &reg);
+    assert!(dropped.is_empty(), "nothing drops: {dropped:?}");
+    for t in 0..5 {
+        beat(&mut w, T0 + 420 + t * 20, &[body(0, Vec3::ZERO)]);
+        crate::support::tick_support(&mut w, &reg);
+    }
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK, "the lamp stands");
+    assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::WORK_PLAQUE, "and the plaque");
+}
+
+/// Major — holds that no longer count (another persona's at the same seat, released, expired) never fill the cap:
+/// eight personas hold in turn at seat 0, then the owner, the ninth, holds and counts.
+#[test]
+fn stale_holds_never_lock_out_the_cap() {
+    let _g = persona_bound::bound_as(1, Some([1; 32]));
+    let mut w = at_raise();
+    for i in 1..=8u8 {
+        persona_bound::rebind(u64::from(i), Some([i; 32]));
+        assert!(hold(&mut w, 0, T0 + 300 + u64::from(i)), "persona {i} holds");
+    }
+    persona_bound::rebind(9, Some(super::works_build::O));
+    let owner = crate::works::state::npub_of(&super::works_build::O);
+    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())), "the owner, ninth, can hold");
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    assert!(raised(&w), "and the hold counts");
+    // Released and expired holds of other seats make room too.
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
+    for seat in 1..=4usize {
+        assert!(hold(&mut w, seat, T0 + 10));
+        raise::release_local(&mut w, seat);
+    }
+    for seat in 5..=8usize {
+        assert!(hold(&mut w, seat, T0 + 10), "seat {seat}");
+    }
+    assert!(hold(&mut w, 0, T0 + 10 + HOLD_LEASE + 1), "four released and four expired: room for seat 0");
+}
+
+/// Major (a) — a row whose Work would reach past the world's height (the lamp 34 above a stone at 230) or below it
+/// (the footing's anchor under a stone at 0) is refused by the row check, and so by the decode.
+#[test]
+fn a_row_whose_work_reaches_outside_the_world_is_refused() {
+    let w = at_raise();
+    for y in [230, 0] {
+        let mut r = row(&w);
+        r.stone = (STONE.0, y, STONE.2);
+        r.stage_anchor = None;
+        assert!(crate::works::state::check_row(&r).is_err(), "a stone at {y}");
+        let blob = crate::works::save::encode(&crate::works::state::SavedWorks { works: vec![r], spills: vec![] }).unwrap();
+        assert!(crate::works::save::decode(&blob).is_err(), "the decode refuses a stone at {y}");
+    }
+    let mut r = row(&w);
+    r.stone = (STONE.0, crate::world::WORLD_HEIGHT - 1 - 39, STONE.2);
+    r.stage_anchor = None;
+    assert_eq!(crate::works::state::check_row(&r), Ok(()), "the tallest cell at the world's top layer");
+}
+
+/// Major (b) — the raising writes every cell or none: a row whose lamp falls past the world's height (installed
+/// whole, as a restore would without the row check) raises nothing, writes no plaque and finishes nothing.
+#[test]
+fn a_raising_whose_lamp_is_outside_the_world_writes_nothing() {
+    let mut w = at_raise();
+    let mut saved = w.works.to_saved();
+    let high = (STONE.0, 230, STONE.2);
+    saved.works[0].stone = high;
+    saved.works[0].stage_anchor = None;
+    w.works.install(saved);
+    w.set_block(high.0, high.1, high.2, block::WORK_STONE);
+    let a = w.works.at_stone(high).unwrap();
+    let life = w.places.places[&PLACE].life;
+    assert!(raise::raise(&mut w, a, &[(WorkKey::Home, 0)], 3, T0 + 400).is_err(), "nothing is raised");
+    assert_eq!(w.get_block(high.0, high.1 + 1, high.2 + 4), block::AIR, "no plaque");
+    assert!(w.works.get(a).unwrap().under_way(), "the row is not finished");
+    assert_eq!(w.places.places[&PLACE].life, life);
+    assert!(w.feast_events.is_empty());
+}
+
+/// Minor — the window's wait line reads the cells now, not the last failed attempt.
+#[test]
+fn the_window_wait_line_reads_the_cells_now() {
+    let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3);
+    w.set_block(PLAQUE.0, PLAQUE.1, PLAQUE.2, block::COBBLESTONE);
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
+    let wait = |w: &World| raise::view(w, at(w), T0 + 400, &[body(0, Vec3::ZERO)]).and_then(|v| v.wait);
+    assert_eq!(wait(&w), Some(raise::CLEAR_PLAQUE));
+    w.set_block(PLAQUE.0, PLAQUE.1, PLAQUE.2, block::AIR);
+    assert_eq!(wait(&w), None, "cleared: the window asks nothing");
+    w.set_block(LAMP.0, LAMP.1, LAMP.2, block::GLASS);
+    assert_eq!(wait(&w), Some(raise::CLEAR_LAMP), "blocked since: the window says so before any attempt");
+}
+
+/// Minor — a plain Use on the Cornerstone in its Raise step says how to raise it (the arm in the placement loop).
+#[test]
+fn a_plain_use_on_a_raising_stone_says_how_to_raise_it() {
+    let src = include_str!("../game_loop.rs");
+    let arm = src.find("crate::works::raise::raising_at(&self.world, (pos[0], pos[1], pos[2]))").expect("the arm");
+    let body = &src[arm..arm + 800];
+    let end = body.find("continue;").expect("the arm ends");
+    assert!(body[..end].contains("RAISE_USE_TOAST"), "the arm toasts: {}", &body[..end]);
+}
+
+/// Minor (garden ring) — a stone whose ring bounds pass `i32` is refused at the decode, never reaching the reindex.
+#[test]
+fn a_stone_whose_ring_passes_i32_is_refused_at_the_decode() {
+    let w = at_raise();
+    for stone in [(i32::MAX, BASE, 0), (0, BASE, i32::MIN), (i32::MAX - 6, BASE, 8)] {
+        let mut r = row(&w);
+        r.stone = stone;
+        r.stage_anchor = None;
+        r.stage = 2;
+        r.step = 0;
+        assert!(crate::works::state::check_row(&r).is_err(), "{stone:?}");
+        let blob = crate::works::save::encode(&crate::works::state::SavedWorks { works: vec![r], spills: vec![] }).unwrap();
+        assert!(crate::works::save::decode(&blob).is_err(), "{stone:?}: the decode refuses it");
+    }
+}
+
+/// Minor (tests) — a real save and reopen of a raised Work: the row, the plaque and the halo come back through the
+/// dedicated server's writer and opener.
+#[test]
+fn a_raised_work_comes_back_after_a_real_save_and_reopen() {
+    let _g = crate::save::WorldsRootGuard::new("works-raise-reopen");
+    let mut h = super::plan_keep_save::fresh("w");
+    h.server.world = raised_world(SIZE_FULL);
+    h.server.world.pace = 2;
+    h.server.try_save().unwrap();
+    let back = super::plan_keep_save::reopen("w");
+    let w = &back.server.world;
+    let a = w.works.at_stone(STONE).expect("the Work is back");
+    assert_eq!(w.works.get(a).unwrap().size, SIZE_FULL);
+    assert_eq!(w.get_block(PLAQUE.0, PLAQUE.1, PLAQUE.2), block::WORK_PLAQUE, "the plaque");
+    assert_eq!(w.get_block(LAMP.0, LAMP.1, LAMP.2), raise::LAMP_BLOCK, "the lamp");
+    assert_eq!(crate::places::boons::safe_at(&w.places, past_east(6), 8), Some(PLACE), "the halo is back");
 }
