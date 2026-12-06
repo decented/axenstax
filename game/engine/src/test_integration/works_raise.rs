@@ -870,6 +870,11 @@ fn a_joined_hold_is_bound_to_its_connections_visit() {
     raise::release_local(&mut w, 0);
     beat(&mut w, T0 + 400, &[jbody(0, 7, Vec3::ZERO)]);
     assert!(raised(&w), "a local seat's release leaves the joiner's hold; its own body counts it");
+    // And the other way (a dedicated server's slot 0 is a joiner): a seat's hold is not counted by a joiner's body.
+    let mut w = at_raise();
+    assert!(hold(&mut w, 0, T0 + 390));
+    beat(&mut w, T0 + 400, &[jbody(0, 7, Vec3::ZERO)]);
+    assert!(!raised(&w), "a joiner at slot 0 is not local seat 0");
     // A new connection at the slot replaces the old one's hold before the cap.
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
     assert_eq!(hold_joined(&mut w, 0, 7, Some(B), T0 + 390), Ok(()));

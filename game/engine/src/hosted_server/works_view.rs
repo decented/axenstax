@@ -232,10 +232,14 @@ impl HostedServer {
             }
             _ => {}
         }
-        // BRIDGE: the joined thanks, Ribbons and keyless garlands — replace in S9-9 piece 2b, which serves `Thank`,
-        // `ThankWork` and `HangRibbon` through the `works::` functions a local seat calls. Until then the honest
-        // client sends none of them (its plaque window has no buttons yet).
-        Err(ItemNote::NotYet)
+        match op {
+            // BRIDGE: the joined thanks, Ribbons and keyless garlands — replace in S9-9 piece 2b, which serves
+            // `Thank`, `ThankWork` and `HangRibbon` through the `works::` functions a local seat calls. Until then the
+            // honest client sends none of them (its plaque window has no buttons yet).
+            WorkItemOp::Thank { .. } | WorkItemOp::ThankWork | WorkItemOp::HangRibbon { .. } => Err(ItemNote::NotYet),
+            // Answered above; never served here.
+            WorkItemOp::Pick(_) | WorkItemOp::BuildStage | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
+        }
     }
 
     /// A Mirror joiner's `ItemAction::Work`: answered with an `ItemActionOutcome`, accepted or refused with the note.
