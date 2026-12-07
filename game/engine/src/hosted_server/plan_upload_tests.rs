@@ -55,6 +55,8 @@ struct Up {
     seen: Seen,
     outcomes: Outcomes,
     queued: Arc<AtomicUsize>,
+    /// A lending host's own world and ECS: `run` lends them to the server for every tick.
+    host: Option<crate::sim_lend::OwnedSimParts>,
 }
 
 impl Up {
@@ -63,7 +65,7 @@ impl Up {
         let outcomes: Outcomes = Default::default();
         let inner = std::mem::replace(&mut hs.transports[j.slot], Box::new(crate::transport::ClosedTransport));
         hs.transports[j.slot] = Box::new(Cap { inner, seen: seen.clone(), outcomes: outcomes.clone(), queued: queued.clone() });
-        Up { j, seen, outcomes, queued }
+        Up { j, seen, outcomes, queued, host: None }
     }
     fn send(&self, up: &PlanUploadUp) {
         self.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanUpload, up));
@@ -78,7 +80,10 @@ fn run(hs: &mut HostedServer, us: &mut [&mut Up], n: u32) {
         for u in us.iter_mut() {
             u.j.ack();
         }
-        hs.tick();
+        match us.iter_mut().find_map(|u| u.host.as_mut()) {
+            Some(host) => host.lend_tick(hs),
+            None => hs.tick(),
+        }
         for u in us.iter_mut() {
             u.j.take_in();
         }
@@ -129,6 +134,17 @@ fn acks(r: &[PlanUploadDown]) -> usize {
 
 /// A small Plan in its file form, deflated as the client sends it, and its form marker.
 fn body() -> (Vec<u8>, [u8; 32]) {
+    body_of(
+        (2, 1, 1),
+        vec![
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+        ],
+    )
+}
+
+/// A Plan of `cells` in a `(width, depth, height)` box, in its file form as the client sends it, and its form marker.
+fn body_of((width, depth, height): (u8, u8, u8), cells: Vec<CapturedCell>) -> (Vec<u8>, [u8; 32]) {
     let plan = PlanData {
         mark: None,
         version: 1,
@@ -137,13 +153,10 @@ fn body() -> (Vec<u8>, [u8; 32]) {
         license: PlanLicense::default(),
         derivation_chain: Vec::new(),
         is_master: false,
-        width: 2,
-        depth: 1,
-        height: 1,
-        cells: vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
-        ],
+        width,
+        depth,
+        height,
+        cells,
         authored_in: "survival".into(),
         develop_state: DevelopState::Developed,
         kind: PlanKind::Building,
@@ -301,14 +314,18 @@ fn retained_bytes_follow_the_admitted_body() {
     assert_eq!(hs.upload_charged_for_test(), 0, "released at expiry");
 }
 
+/// Rewritten by Agent 2a-finish from 1b's stub-era `a_build_before_the_judge_lands_is_not_now_and_holds_nothing`:
+/// the real judge refuses an admitted body (here its anchor is the joiner's own feet cell, a `Placement`), and a
+/// refusal after admission holds nothing.
 #[test]
-fn a_build_before_the_judge_lands_is_not_now_and_holds_nothing() {
-    let (_g, mut hs, mut u) = setup("stub-judge");
+fn a_build_the_judge_refuses_after_admission_holds_nothing() {
+    let (_g, mut hs, mut u) = setup("judge-refuses");
     let (blob, form) = body();
     upload(&mut hs, &mut u, 1, &blob, form);
     let r = u.take();
     assert_eq!(acks(&r), blob.len().div_ceil(CHUNK));
-    assert_eq!(nones(&r), vec![(1, UploadRefusal::NotNow)]);
+    assert_eq!(nones(&r), vec![(1, UploadRefusal::Placement)]);
+    assert!(hs.upload_seat_for_test(u.j.slot).and_then(|s| s.offer.as_ref()).is_none(), "no offer");
     assert_eq!(hs.upload_decodes_for_test().1, 1, "admitted once");
     assert_eq!(hs.upload_charged_for_test(), 0);
 }

@@ -2078,7 +2078,7 @@ pub fn stamp_destination(anchor: (i32, i32, i32), cell: &CapturedCell) -> (i32, 
 /// (Tier 3 S6b-2: a joined build's Plot and Commons rule is asked once per column). `None` on any
 /// overflow, a `rot` above 3, a footprint over [`MAX_FOOTPRINT`] or a cell outside the Plan's own
 /// footprint (which [`rotate_cells`] cannot turn), all checked before any arithmetic that could wrap.
-#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: S6b-2 Agent 1 — first caller is Agent 2's judge (§4.3 step 6).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // native only: the joined build's judge (the web build hosts no joiner)
 pub fn footprint_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> Option<Vec<(i32, i32)>> {
     if rot > 3 || i32::from(plan.width) > MAX_FOOTPRINT || i32::from(plan.depth) > MAX_FOOTPRINT {
         return None;
@@ -2379,7 +2379,7 @@ fn spill_stacks_at(ecs: &mut hecs::World, at: glam::Vec3, stacks: Vec<crate::ite
 /// build never used (see [`CompletedBuild`]).
 /// Tier 3 S6b-2 (plan final §R.4c) — where [`complete_build`] would put the completion plaque of `plan` stamped at
 /// `anchor` with `rot`: its column and its candidate heights.
-#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 2 — the quote judges the plaque column; remove when it lands.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // native only: the joined build's judge (the web build hosts no joiner)
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlaqueReach {
     /// The (x, z) of the plaque's column: the most-central floor cell, rotation-aware (`complete_build`'s rule).
@@ -2391,7 +2391,7 @@ pub struct PlaqueReach {
 /// [`PlaqueReach`] for `plan` at `anchor` with `rot`, with `checked_add` throughout; `None` on `rot > 3` or any
 /// overflow (the caller's `Malformed`). Judged at the quote like a footprint column (a sparse rotated Plan's
 /// plaque column may lie outside every stamp column).
-#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 2 — read by the quote (§4.3 step 6); remove when it lands.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // native only: the joined build's judge (the web build hosts no joiner)
 pub fn plaque_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> Option<PlaqueReach> {
     if rot > 3 {
         return None;

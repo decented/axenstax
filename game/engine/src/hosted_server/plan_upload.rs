@@ -1,5 +1,4 @@
 //! Tier 3 S6b-2 (Agent 1) — the authority's half of packet 86, `PlanUpload`: per-seat state and the frame gate
-#![allow(dead_code)] // BRIDGE: Tier 3 S6b-2 — the offer's body, rows and quote are read by the serve (Agent 2), the scan budget and pending cap by capture (Agent 4); remove when they land.
 //! that runs before any decode. Native only. Plan final §3.2 to §3.4, with the Codex recheck's two fixes:
 //!
 //! * **The sequence floor holds retired sequences only.** `retired_floor` is the highest seq retired (an upload
@@ -35,8 +34,10 @@ pub(crate) const UPLOAD_REFILL_TICKS: u32 = 200;
 pub(crate) const CAPTURE_SCANS_DEEP: u32 = 4;
 pub(crate) const CAPTURE_REFILL_TICKS: u32 = 200;
 /// Volume scans the whole host runs in one tick.
+#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
 pub(crate) const CAPTURE_SCANS_PER_TICK: u32 = 2;
 /// Pending captures a seat holds (the oldest is replaced).
+#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
 pub(crate) const PENDING_CAPTURES: usize = 2;
 
 /// Completed uploads inflated, decoded and admitted in one tick, host-wide.
@@ -122,6 +123,7 @@ pub(crate) struct UploadSeat {
     pub(crate) pending: Vec<PendingCapture>,
     pub(crate) strikes: u8,
     pub(crate) bucket: UploadBucket,
+    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
     pub(crate) scans: ScanBucket,
     /// The highest seq retired (ended, cancelled, struck, retired at a freeze). Recheck fix: never the live seq.
     pub(crate) retired_floor: u32,

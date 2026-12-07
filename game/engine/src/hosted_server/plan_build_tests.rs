@@ -37,7 +37,25 @@ fn key_of(hs: &HostedServer, slot: usize) -> AuthorKey {
 
 /// Upload [`body`] as a Build at `anchor` turned `rot`, holding `slot`: its `Ready` (marker, rows), or the refusal.
 fn quote(hs: &mut HostedServer, u: &mut Up, seq: u32, anchor: [i32; 3], rot: u8, slot: u8) -> Result<([u8; 32], Vec<(u16, u32)>), UploadRefusal> {
-    let (blob, form) = body();
+    quote_with(hs, u, seq, anchor, rot, slot, body())
+}
+
+/// A 1 x 1 x 8 stone column: at two cells a tick it is still building after `press`'s ticks.
+fn tall() -> (Vec<u8>, [u8; 32]) {
+    body_of((1, 1, 8), (0..8).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE }).collect())
+}
+
+/// A stone column four high with one plank beside its top: the plank is the last of five cells, so at two a beat
+/// the build is still under way after `press`'s ticks (a two-cell Plan can finish inside them).
+fn spill_body() -> (Vec<u8>, [u8; 32]) {
+    let mut cells: Vec<_> = (0..4).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE }).collect();
+    cells.push(crate::plan::CapturedCell { rx: 1, ry: 3, rz: 0, block_id: crate::block::OAK_PLANKS });
+    body_of((2, 1, 4), cells)
+}
+
+/// [`quote`] for the body `(blob, form)`.
+#[allow(clippy::too_many_arguments)]
+fn quote_with(hs: &mut HostedServer, u: &mut Up, seq: u32, anchor: [i32; 3], rot: u8, slot: u8, (blob, form): (Vec<u8>, [u8; 32])) -> Result<([u8; 32], Vec<(u16, u32)>), UploadRefusal> {
     let chunks = crate::plan_upload_wire::chunk_count(blob.len()) as u16;
     u.send(&PlanUploadUp::Head(UploadHead { seq, purpose: UploadPurpose::Build { anchor, rot, hotbar_slot: slot }, form_marker: form, len: blob.len() as u32, chunks }));
     run(hs, &mut [u], 1);
@@ -240,15 +258,25 @@ fn the_anchor_reach_is_the_edit_rule() {
     hs.server.players[slot].player.pos.x -= 40.0;
     let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
     assert_eq!(refused(&out), Some(ItemNote::LookAgain), "out of reach at the press");
-    // At the edge: the same pure rule as a block edit.
+    // At the edge, plus or minus 0.01: the same limit as a block edit (reach, its margin and the held item's bonus).
     let admitted = crate::plan_file::Admitted { plan: crate::plan::PlanData::debug_3x3_stone(), mark: None, ancestors: Vec::new() };
-    hs.server.players[slot].player.pos.x += 40.0;
-    let eye = hs.server.players[slot].player.eye_pos();
     let centre = glam::Vec3::new(a[0] as f32 + 0.5, a[1] as f32 + 0.5, a[2] as f32 + 0.5);
-    let empty = protocol::ItemRef::Empty.to_wire();
-    let edge = (centre - eye).length_squared();
-    let within = crate::hosted_server::block_change_within_reach(edge, empty.0, empty.1, false);
-    assert_eq!(hs.judge_build(slot, a, 0, 0, &admitted).err() == Some((UploadRefusal::OutOfReach, 0)), !within);
+    let edge = crate::REACH_DISTANCE + 0.87 + 0.5;
+    let claw = edge + crate::REACH_CLAW_BONUS;
+    hs.server.players[slot].inventory.set_slot(3, Some(ItemStack::new_material(crate::item::MaterialId::ReachClaw, 1)));
+    // Stand so the eye is `d` from the anchor's centre, and judge holding `hotbar`: within reach?
+    let at = |hs: &mut HostedServer, d: f32, hotbar: u8| {
+        let p = &mut hs.server.players[slot].player;
+        let lift = p.eye_pos() - p.pos;
+        p.pos = centre - lift - glam::Vec3::new(d, 0.0, 0.0);
+        assert!(((centre - p.eye_pos()).length() - d).abs() < 1e-3);
+        hs.judge_build(slot, a, 0, hotbar, &admitted).err() != Some((UploadRefusal::OutOfReach, 0))
+    };
+    assert!(at(&mut hs, edge - 0.01, 0), "just inside the reach, empty hand");
+    assert!(!at(&mut hs, edge + 0.01, 0), "just outside the reach, empty hand");
+    assert!(at(&mut hs, claw - 0.01, 3), "a Reach Claw in the copy's hotbar slot counts");
+    assert!(!at(&mut hs, claw + 0.01, 3), "just outside the Claw's reach");
+    assert!(!at(&mut hs, edge + 0.01, 0), "the Claw in another slot does not count");
 }
 
 #[test]
@@ -293,31 +321,37 @@ fn a_mode_change_between_ready_and_build_is_look_again() {
 
 #[test]
 fn a_creative_joined_build_is_a_creative_anchor_and_builds_per_key_counts_exactly() {
+    // A tall Plan (eight cells at two a beat outlives `press`'s ticks: a two-cell Plan can finish inside them, which
+    // is what failed here at 4b6e3e90), and each accepted build held on its first beat so the count sees it
+    // unfinished.
     let (_g, mut hs, mut u, a) = ready_rig("b-creative");
-    let slot = u.j.slot;
     hs.server.set_play_mode(crate::play_mode::PlayMode::Creative);
     let mut anchors = Vec::new();
     for (k, dz) in [-2, 0, 2].into_iter().enumerate() {
         let at = [a[0], a[1], a[2] + dz];
         let seq = k as u32 * 2 + 1;
-        let (marker, rows) = quote(&mut hs, &mut u, seq, at, 0, 0).expect("Ready");
+        let (marker, rows) = quote_with(&mut hs, &mut u, seq, at, 0, 0, tall()).expect("Ready");
         assert!(rows.is_empty(), "Creative quotes nothing");
         let out = press(&mut hs, &mut u, seq + 1, seq, at, 0, marker, 0, &rows);
         if k < 2 {
             assert!(out.accepted, "{:?}", refused(&out));
             assert_eq!(out.window_event, 0, "Creative numbers no event");
-            let data = anchor_at(&hs, at).expect("an anchor");
+            let data = hs.server.world.construction_anchors.get_mut(&(at[0], at[1], at[2])).expect("an anchor");
             assert!(data.is_creative_build && data.locked_materials.is_empty());
+            data.pace_divider = u8::MAX; // held unfinished (its next beat is 255 ticks away)
             anchors.push(at);
         } else {
             assert_eq!(refused(&out), Some(ItemNote::TooManyBuilds), "the third unfinished build of one key");
+            assert!(anchor_at(&hs, at).is_none());
         }
     }
     // A finished build frees a place.
     hs.server.world.construction_anchors.remove(&(anchors[0][0], anchors[0][1], anchors[0][2]));
     let at = [a[0], a[1], a[2] + 2];
-    let (marker, rows) = quote(&mut hs, &mut u, 9, at, 0, 0).expect("Ready");
-    assert!(press(&mut hs, &mut u, 10, 9, at, 0, marker, 0, &rows).accepted);
+    let (marker, rows) = quote_with(&mut hs, &mut u, 9, at, 0, 0, tall()).expect("Ready");
+    let out = press(&mut hs, &mut u, 10, 9, at, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    assert!(anchor_at(&hs, at).is_some_and(|d| d.is_creative_build));
 }
 
 #[test]
@@ -367,10 +401,11 @@ fn plan_build_queued_in_a_freeze_is_look_again() {
 fn a_joined_build_spills_its_unused_lock_at_the_anchor() {
     let (_g, mut hs, mut u, a) = ready_rig("b-spill");
     let slot = u.j.slot;
-    give(&mut hs, slot, crate::block::STONE, 1);
+    give(&mut hs, slot, crate::block::STONE, 4);
     give(&mut hs, slot, crate::block::OAK_PLANKS, 1);
-    let (marker, rows) = quote(&mut hs, &mut u, 1, a, 0, 0).expect("Ready");
+    let (marker, rows) = quote_with(&mut hs, &mut u, 1, a, 0, 0, spill_body()).expect("Ready");
     assert!(press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows).accepted);
+    assert!(anchor_at(&hs, a).is_some_and(|d| d.placed_index < 5), "the plank is not stamped yet");
     // A Plot claimed after the start over the plank's column: that cell is skipped and its item spills.
     foreign_plot(&mut hs, a[0] + 1, a[2]);
     // The starter leaves with a full bag; the build finishes anyway.
@@ -386,8 +421,8 @@ fn a_joined_build_spills_its_unused_lock_at_the_anchor() {
         }
     }
     assert!(anchor_at(&hs, a).is_none(), "the build completed");
-    assert_eq!(hs.server.world.get_block(a[0], a[1] + 1, a[2]), crate::block::STONE, "the stone was stamped");
-    assert_ne!(hs.server.world.get_block(a[0] + 1, a[1] + 1, a[2]), crate::block::OAK_PLANKS, "the Plot cell was skipped");
+    assert!((1..=4).all(|dy| hs.server.world.get_block(a[0], a[1] + dy, a[2]) == crate::block::STONE), "the stone was stamped");
+    assert_ne!(hs.server.world.get_block(a[0] + 1, a[1] + 4, a[2]), crate::block::OAK_PLANKS, "the Plot cell was skipped");
     let spilt: u32 = hs
         .server
         .ecs
@@ -397,5 +432,138 @@ fn a_joined_build_spills_its_unused_lock_at_the_anchor() {
         .map(|(_, e)| u32::from(e.stack.count))
         .sum();
     assert_eq!(spilt, 1, "the unused lock lies at the anchor");
-    assert_eq!(hs.server.players[slot].inventory.slots_iter().count(), bag.slots_iter().count(), "no bag was touched");
+    assert!(hs.server.players[slot].inventory.slots_iter().eq(bag.slots_iter()), "no bag was touched");
 }
+
+/// Press a paid tall build for the rig's joiner and return its anchor still building.
+fn a_tall_build_under_way(hs: &mut HostedServer, u: &mut Up, a: [i32; 3]) {
+    give(hs, u.j.slot, crate::block::STONE, 8);
+    let (marker, rows) = quote_with(hs, u, 1, a, 0, 0, tall()).expect("Ready");
+    let out = press(hs, u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    assert!(anchor_at(hs, a).is_some_and(|d| d.placed_index < 8), "still building");
+}
+
+/// Everything a Stop could change: the anchor's progress and lock, the column's blocks, every bag.
+fn snapshot(hs: &HostedServer, a: [i32; 3]) -> (Option<(usize, Vec<ItemStack>)>, Vec<u16>, Vec<Vec<Option<ItemStack>>>) {
+    let anchor = anchor_at(hs, a).map(|d| (d.placed_index, d.locked_materials.clone()));
+    let column = (0..=9).map(|dy| hs.server.world.get_block(a[0], a[1] + dy, a[2])).collect();
+    let bags = hs.server.players.iter().map(|sp| (0..36).map(|s| sp.inventory.slot(s).cloned()).collect()).collect();
+    (anchor, column, bags)
+}
+
+/// O-B14: there is no Stop for an ordinary auto-build. No packet asks for one (the only Stop is the Works stage
+/// Stop, a local window's), and that Stop needs a Work stone's `stage_anchor`, so at a joined build's anchor it is
+/// `LookAgain` for the host, another joiner and the starter alike, and reaches no `cancel_build`.
+#[test]
+fn no_one_can_stop_a_joined_auto_build() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-nostop");
+    let other = another(&mut hs, u.j.slot, 9);
+    a_tall_build_under_way(&mut hs, &mut u, a);
+    let cell = (a[0], a[1], a[2]);
+    let starter = key_of(&hs, u.j.slot);
+    let other_key = key_of(&hs, other.j.slot);
+    let before = snapshot(&hs, a);
+    let mut bag = crate::inventory::Inventory::new();
+    let host = crate::works::keys::local(0, None);
+    let raw = |k: &AuthorKey| match k {
+        AuthorKey::Npub(n) => crate::works::state::WorkKey::Npub(n.clone()),
+        _ => unreachable!(),
+    };
+    for (who, payer, raw_key) in [("the host", AuthorKey::Local(0), host), ("another joiner", other_key.clone(), raw(&other_key)), ("the starter", starter.clone(), raw(&starter))] {
+        assert_eq!(crate::works::build::may_stop(&hs.server.world, cell, &payer, &raw_key), None, "{who}: no stage build here");
+        assert_eq!(crate::works::build::stop(&mut hs.server.world, cell, &payer, &raw_key, &mut bag).err(), Some(crate::works::build::StopRefusal::LookAgain), "{who}'s Stop");
+    }
+    assert_eq!(snapshot(&hs, a), before, "nothing reached cancel_build: the anchor, its lock, the world and every bag unchanged");
+    assert!(bag.slots_iter().flatten().next().is_none(), "nothing refunded");
+}
+
+#[test]
+fn a_repeated_stop_changes_nothing() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-stop-twice");
+    a_tall_build_under_way(&mut hs, &mut u, a);
+    let starter = key_of(&hs, u.j.slot);
+    let AuthorKey::Npub(n) = &starter else { unreachable!() };
+    let raw = crate::works::state::WorkKey::Npub(n.clone());
+    let before = snapshot(&hs, a);
+    let mut bag = crate::inventory::Inventory::new();
+    for _ in 0..2 {
+        assert_eq!(crate::works::build::stop(&mut hs.server.world, (a[0], a[1], a[2]), &starter, &raw, &mut bag).err(), Some(crate::works::build::StopRefusal::LookAgain));
+        assert_eq!(snapshot(&hs, a), before, "the world unchanged");
+    }
+    assert!(bag.slots_iter().flatten().next().is_none());
+}
+
+/// §R.4b: the mode is read once, at the quote; a Survival anchor always carries exactly its quote's lock.
+#[test]
+fn a_survival_anchor_never_has_an_empty_lock_for_a_paid_quote() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-paid-lock");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 20);
+    let (marker, rows) = quote_with(&mut hs, &mut u, 1, a, 0, 0, tall()).expect("Ready");
+    assert_eq!(rows, vec![(crate::block::STONE, 8)], "a paid quote");
+    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    let data = anchor_at(&hs, a).expect("still building");
+    assert!(!data.is_creative_build, "a Survival anchor");
+    let stamped = data.placed_index as u32;
+    let locked: u32 = data.locked_materials.iter().filter(|s| s.item == crate::item::Item::Block(crate::block::STONE)).map(|s| u32::from(s.count)).sum();
+    assert!(locked > 0, "never an empty lock for a paid quote");
+    assert_eq!(locked + stamped, 8, "the lock is the quote, less what has been stamped");
+    assert_eq!(held(&hs, slot, crate::block::STONE), 12, "the quote was taken from the bag");
+}
+
+/// [`a_joined_build_spills_its_unused_lock_at_the_anchor`] on a lending host: the same upload, press and commit,
+/// served inside the lent window on the host's own world; the starter disconnects and the build completes and
+/// spills at the anchor in the host's world (§6, the authority on dedicated and lent alike).
+#[test]
+fn a_joined_build_spills_its_unused_lock_at_the_anchor_on_a_lent_world() {
+    let _g = crate::save::WorldsRootGuard::new("pu-b-spill-lent");
+    let (mut hs, mut host) = crate::test_integration::gate_join::start_lent("pu-b-spill-lent");
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let mut j = Joiner::join_signed_with(&mut hs, 2, [0x41; 32], |hs| host.lend_tick(hs));
+    j.settle_with(&mut hs, |hs| host.lend_tick(hs));
+    let mut u = Up::tap(&mut hs, j);
+    let slot = u.j.slot;
+    // The rig's site, in the host's world (the server holds none of it outside the window).
+    let (x, y, z) = cell_beside(&hs, slot, 2, -1, 0);
+    for dx in -1..=4 {
+        for dz in -3..=3 {
+            host.world.set_block(x + dx, y, z + dz, crate::block::STONE);
+            for dy in 1..=9 {
+                host.world.set_block(x + dx, y + dy, z + dz, crate::block::AIR);
+            }
+        }
+    }
+    let a = [x, y, z];
+    u.host = Some(host);
+    give(&mut hs, slot, crate::block::STONE, 4);
+    give(&mut hs, slot, crate::block::OAK_PLANKS, 1);
+    let (marker, rows) = quote_with(&mut hs, &mut u, 1, a, 0, 0, spill_body()).expect("Ready on a lent world");
+    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    let mut host = u.host.take().expect("the host");
+    assert!(host.world.construction_anchors.get(&(x, y, z)).is_some_and(|d| d.placed_index < 5 && !d.is_creative_build), "the build is under way in the host's world");
+    // A Plot over the plank's column after the start, then the starter leaves.
+    host.world.plots.push(PlotData { owner: PlotOwner::Npub("npub1someoneelse".into()), marker: (x + 1, 0, z), min_x: x + 1, max_x: x + 1, min_z: z, max_z: z });
+    drop(u);
+    for _ in 0..200 {
+        host.lend_tick(&mut hs);
+        if !host.world.construction_anchors.contains_key(&(x, y, z)) {
+            break;
+        }
+    }
+    assert!(!host.world.construction_anchors.contains_key(&(x, y, z)), "the build completed with its starter gone");
+    assert!((1..=4).all(|dy| host.world.get_block(x, y + dy, z) == crate::block::STONE), "the stone was stamped");
+    assert_ne!(host.world.get_block(x + 1, y + 4, z), crate::block::OAK_PLANKS, "the Plot cell was skipped");
+    let spilt: Vec<(glam::Vec3, u32)> = host
+        .ecs
+        .query::<(&crate::entity::ItemEntity, &crate::entity::Position)>()
+        .iter()
+        .filter(|(_, (e, _))| e.stack.item == crate::item::Item::Block(crate::block::OAK_PLANKS))
+        .map(|(_, (e, p))| (p.0, u32::from(e.stack.count)))
+        .collect();
+    assert_eq!(spilt.iter().map(|s| s.1).sum::<u32>(), 1, "the unused lock spilt once, in the host's world");
+    assert!(spilt.iter().all(|(p, _)| (p.x - (x as f32 + 0.5)).abs() < 2.0 && (p.z - (z as f32 + 0.5)).abs() < 2.0), "at the anchor: {spilt:?}");
+}
+
