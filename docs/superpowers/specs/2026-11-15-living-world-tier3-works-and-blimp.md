@@ -768,8 +768,10 @@ place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`
   finished Work shows who helped.
 - **As built (S9-10).** Edited on `tier3-s9`, to ship with the merge: `docs/player-guide/who-built-it.md` (a section on
   the plaque), `docs/player-guide/great-works.md` (new), and on the marketing site the safety page (after that
-  sentence: a finished Great Work's plaque names who helped, by deed, never with a number, seen only by someone who
-  opens it in that world, left out when the world is exported, never sent to us) and the privacy page's block-author
+  sentence: a finished Great Work's plaque names who helped, by deed, never with a number, and a ribbon hung for a
+  thanks names its giver; those names are seen by anyone in that world who opens the plaque or uses the ribbon, stay
+  in that world, are left out when the world is exported, and are never sent to us; corrected by the S9 merge
+  review, which found the first wording said only the plaque's opener sees a name) and the privacy page's block-author
   row (the plaque is the one place a name is shown beside what was built), each pinned by a site test. The plaque
   keeps no name (§4.3 as built): field 69 holds keys, and names are drawn when it is opened.
 
@@ -828,14 +830,22 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   garden and its Raise go on there.
 - **A keyless joiner counts for nobody**: no deed, no hold, no thanks, no Ribbon ("Sign in to help raise it."). It
   may leave one garland per connection (its slot and attach generation).
-- **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, so a
-  joiner's thanks and garland work from 12 blocks; a joined Ribbon hangs within container reach of the joiner; the
+- **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, or
+  with the joiner's feet within 12 blocks of its Work's stone (S9 merge review: the raising-day window opens for
+  anyone within 12 blocks of the stone, so it stands on the side opposite the plaque too, as a local seat's
+  raising-day window does; the server allows one block of slack), so a joiner's thanks and garland work from 12 blocks; a joined Ribbon hangs within container reach of the joiner; the
   stone and Ribbon views keep container reach.
 - **What a player sees from the S9-10a carry-in.** A hold from beyond 12 blocks of the stone (local or joined) is
   refused and takes nothing (a joiner is told "That's too far away.", `OutOfReach`). A plaque whose joined body
   would pass 8 KiB keeps the last of the longer list (thanks received, or people to thank) for a later opening. A
   joined plaque op the plaque has moved past (`LookAgain`) shows "The plaque changed. Open it again." A keyless
   joiner's own garland is flagged to it (`FLAG_YOU_GARLANDED`, by its slot and attach generation).
+- **What a player sees from the S9 merge review.** A joiner who leaves takes its Raise hold with it at once, so
+  eight who held and left never keep a ninth from holding. A plaque cut to 8 KiB turns a page at each opening (the
+  cut list, labels and slots together, rotated by what fitted), so reopening it reaches the thanks and the people
+  left out; a refresh under the same opening keeps its page. A refused joined plaque op says "The plaque changed.
+  Open it again." even when the plaque has gone by the time the refusal arrives (the toast follows the op sent).
+  Leaving the world closes a joined Work window with the connection.
 - **Not drawn.** The Lighthouse's beam (`beam_blocks` is read by nothing; no beam renderer exists). Garlands are a
   line in the plaque window only, never drawn in the world, and `PlaceView.works`' garland and hand-ready flags have
   no drawing yet, for joiners or local seats.
@@ -873,10 +883,12 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
   `HangRibbon` served and `Pick`, `BuildStage` (`NotYet`) and `RaiseAgain` (`NotAgain`) refused; a joined hold is
   bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);
   `DiedOf.kept_at_hearth`, the authority's word on a joiner's death; packet 80's interest also takes the source
-  Place of a halo over a held column. Spec 04's v111 entry has the wire detail. The client's packet-85 arm is native
+  Place of a halo over a held column. Spec 04's v113 entry has the wire detail (v111 on `tier3-s9`, renumbered at the merge; Spec 04's v111 entry is S6b-1's PlanBody). The client's packet-85 arm is native
   only (the web build has no join).
 - **S9-10a carry-in**: holds only within 12 blocks (`OutOfReach` for a joiner), the plaque body fitted to 8 KiB
   (the rest of the longer list waits for a later opening), the joined `LookAgain` toast, the keyless garland flag: §7.
+- **S9 merge review**: a leave releases its holds, the raising-day reach from the stone, the plaque's page turns at
+  each opening, the toast by the op sent, the privacy and safety copy names the Ribbon: §7 and §5.
 - **What a joiner does and does not do**: §7.
 - **Not built**: §7 ("Not drawn", "Not built in S9").
 
