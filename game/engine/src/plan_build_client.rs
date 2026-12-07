@@ -123,12 +123,6 @@ impl PlanBuildsClient {
         true
     }
 
-    /// The anchors of the records waiting.
-    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel shows the waiting anchors; remove when it lands.
-    pub fn anchors(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
-        self.records.iter().map(|r| r.anchor)
-    }
-
     /// An outcome at its turn in the window inbox, with the inbox's `canonical_frontier` and `canonical_installs`.
     pub fn on_outcome(&mut self, out: &ItemActionOutcomePacket, inv: &mut Inventory, frontier: u32, installs: u64) -> BuildAnswered {
         let Some(at) = self.records.iter().position(|r| r.seq == out.seq) else { return BuildAnswered::NotOurs };
@@ -193,12 +187,12 @@ impl crate::GameState {
         }
         let (frontier, installs) = (self.window_inbox.canonical_frontier, self.window_inbox.canonical_installs);
         let answered = self.plan_builds_client.on_outcome(out, &mut self.players[0].inventory, frontier, installs);
+        self.joined_build_answered(out.seq, &answered);
         settle_ledger(&answered, &mut self.joiner_actions, out.seq)
     }
 
     /// Start a Build upload at `anchor` (§4.3 step 2: the client's own reach check first; nothing is uploaded when
     /// it fails). The upload's seq, or why not.
-    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel starts builds; remove when it lands.
     pub(crate) fn start_plan_build_upload(&mut self, blob: Vec<u8>, form_marker: [u8; 32], anchor: [i32; 3], rot: u8, hotbar_slot: u8) -> Result<Option<u32>, NotSent> {
         let Some(p) = self.players.first() else { return Ok(None) };
         self.plan_builds_client.may_build(p.player.eye_pos(), anchor, &p.inventory, hotbar_slot)?;
@@ -209,7 +203,6 @@ impl crate::GameState {
 
     /// Press `PlanBuild` for a `Ready` (§5.3): the request goes out after the window ops logged before it, and the
     /// record predicts the lock at once. The request's seq, or `None` (nothing sent).
-    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel presses Build; remove when it lands.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_plan_build(&mut self, upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, rows: Vec<(BlockId, u32)>) -> Option<u32> {
         if self.players.is_empty() || self.plan_builds_client.len() >= MAX_BUILD_RECORDS {

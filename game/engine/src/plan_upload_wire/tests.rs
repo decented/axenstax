@@ -119,3 +119,19 @@ fn refusal_codes_round_trip_and_unknown_reads_not_now() {
     assert_eq!((UploadRefusal::ForeignPlot.to_wire(), UploadRefusal::SignIn.to_wire(), UploadRefusal::NoRoomForBuilder.to_wire()), (15, 16, 17));
     assert!(UploadRefusal::Malformed.is_strike() && !UploadRefusal::Busy.is_strike() && !UploadRefusal::Unsound.is_strike());
 }
+
+/// Plan final §R.5b (A3) — 16 and 17 render notes 44's and 45's own words, through one function.
+#[test]
+fn upload_refusals_16_and_17_render_notes_44_and_45() {
+    use crate::item_actions::ItemNote;
+    assert_eq!(Some(UploadRefusal::SignIn.words()), ItemNote::SignInToBuild.toast());
+    assert_eq!(Some(UploadRefusal::NoRoomForBuilder.words()), ItemNote::NoRoomForBuilder.toast());
+    assert_eq!(UploadRefusal::SignIn.words(), "Sign in to build in someone else's world.");
+    for code in 0..=17u8 {
+        let why = UploadRefusal::from_wire(code);
+        if why.is_strike() {
+            assert_eq!(why.words(), COULD_NOT_READ, "a strike is never announced as one");
+        }
+        assert!(!why.words().is_empty());
+    }
+}

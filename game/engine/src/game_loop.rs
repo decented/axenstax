@@ -5346,12 +5346,12 @@ impl super::GameState {
         self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
     }
 
-    /// The Plan Build panel's "Auto" choice. C3c-3r — refused while joined
-    /// (the build locks the bag's blocks and places cells with no server
-    /// mirror yet): the panel stays open, so Guided is one click away.
+    /// The Plan Build panel's "Auto" choice. Tier 3 S6b-2 (§11) — while joined the panel asks the host
+    /// (`plan_build_panel`: the press is decided at the end of the frame; the web build has no joined play).
     pub(crate) fn choose_auto_build(&mut self, pidx: usize, plan: &crate::plan::PlanData, anchor: [i32; 3], rot: u8) {
         if self.joined() {
-            self.refuse_joined(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.choose_joined_auto_build(pidx);
             return;
         }
         let player_positions: Vec<(i32, i32, i32)> = self
@@ -24716,6 +24716,9 @@ impl super::GameState {
         self.plan_take_frame();
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_build_frame();
+        // Tier 3 S6b-2 (§11) — the joined Plan Build panel: its close, its Auto press, the host's answers.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.joined_build_frame();
 
         // ── Toast notification ────────────────────────────────────────────────
         self.draw_toast();

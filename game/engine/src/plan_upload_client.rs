@@ -7,8 +7,6 @@
 //! and a handover drain (the caller: [`PlanUploadClient::cancel`]), a sign-in generation change, the link not
 //! being live, and the deadline. It writes nothing durable: the body is already in the seat's own store.
 
-#![allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel starts uploads and reads the answers; remove when it lands.
-
 use crate::plan_upload_wire::{
     chunk_count, chunk_len, head_in_bounds, PlanUploadDown, PlanUploadUp, UploadHead, UploadPurpose, UploadRefusal, CHUNK,
     UPLOAD_WINDOW_CHUNKS,
@@ -76,7 +74,8 @@ impl PlanUploadClient {
         Some(head)
     }
 
-    /// The live upload's seq, if any.
+    /// The live upload's seq, if any (tests read it).
+    #[cfg(test)]
     pub fn live_seq(&self) -> Option<u32> {
         self.live.as_ref().map(|s| s.head.seq)
     }

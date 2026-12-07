@@ -43,6 +43,9 @@ impl RemoteClient {
         // Tier 3 S6b-1 (B5): a Plan read does not cross a handover.
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_read.cancel();
+        // Tier 3 S6b-2 (§11) — nor does a Plan upload: its cancel goes while the link is still live.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.cancel_plan_upload();
         self.handover_drain = Some(Drain {
             transfer,
             authority,

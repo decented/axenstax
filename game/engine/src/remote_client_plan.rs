@@ -77,7 +77,6 @@ impl RemoteClient {
     /// Tier 3 S6b-2 — start an upload of `blob` (the deflated `Incoming` in file form) for `purpose`, under the
     /// sign-in generation `generation`: its head goes now. `None`, and nothing sent, unless joined and neither
     /// parked nor draining for a handover, or when the body is outside the wire's bounds.
-    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel calls it; remove when it lands.
     pub(crate) fn open_plan_upload(
         &mut self,
         purpose: crate::plan_upload_wire::UploadPurpose,

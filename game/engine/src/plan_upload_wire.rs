@@ -169,6 +169,28 @@ impl UploadRefusal {
         }
     }
 
+    /// The joined Plan Build panel's line for this refusal (plan final §11, §R.5b): a strike is only ever
+    /// [`COULD_NOT_READ`]; `SignIn` (16) and `NoRoomForBuilder` (17) are notes 44's and 45's own words.
+    pub fn words(self) -> &'static str {
+        use crate::item_actions::ItemNote;
+        use UploadRefusal::*;
+        match self {
+            TooLarge | Malformed | WrongMarker | NotFileForm | Unsound => COULD_NOT_READ,
+            NotNow => "The host can't take that now.",
+            Busy => "The host is busy. Try again in a moment.",
+            RefusedMark => "This world doesn't take that Plan.",
+            KeepFull | DesignTooLong => "This world has no room for that Plan.",
+            Placement => "It doesn't fit there.",
+            OutOfReach => "Move closer to where it will stand.",
+            TimedOut => "That took too long. Try again.",
+            Changed => "Something here changed. Look again.",
+            NoUploads => "This world isn't taking Plans.",
+            ForeignPlot => "This land belongs to another player.",
+            SignIn => ItemNote::SignInToBuild.toast().unwrap_or(COULD_NOT_READ),
+            NoRoomForBuilder => ItemNote::NoRoomForBuilder.toast().unwrap_or(COULD_NOT_READ),
+        }
+    }
+
     /// Whether this refusal is a strike against the connection (the host's own judgement of a body it
     /// could not read; never sent or shown as such).
     pub fn is_strike(self) -> bool {

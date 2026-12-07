@@ -558,8 +558,6 @@ pub const JOINED_PLAN_DROP_TOAST: &str = "A Plan stays with you here.";
 pub const JOINED_PLAN_LAY_TOAST: &str = "Lay Plans flat in your own worlds.";
 /// The first-strike peel of a laid Blueprint while joined.
 pub const JOINED_BLUEPRINT_LIFT_TOAST: &str = "Only the one who laid it can lift it here.";
-/// Plan Build's Auto choice while joined (Guided build-along still works).
-pub const JOINED_AUTO_BUILD_TOAST: &str = "Auto build works in your own worlds. Use Guided here.";
 /// Opening or using a vendor, tip jar, auction, market hub, bazaar, bounty
 /// board, commission or repair bench while joined.
 pub const JOINED_ECONOMY_TOAST: &str = "Shops and markets work in your own worlds for now.";
