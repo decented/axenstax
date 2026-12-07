@@ -567,3 +567,16 @@ fn a_joined_build_spills_its_unused_lock_at_the_anchor_on_a_lent_world() {
     assert!(spilt.iter().all(|(p, _)| (p.x - (x as f32 + 0.5)).abs() < 2.0 && (p.z - (z as f32 + 0.5)).abs() < 2.0), "at the anchor: {spilt:?}");
 }
 
+
+/// `fold_probe` judges the lock itself first: a lock the raw copy cannot cover is short with nothing waiting (the
+/// commit's own guard would only catch it later, after the probe let it through).
+#[test]
+fn the_probe_refuses_a_lock_the_raw_copy_cannot_cover() {
+    let (_g, mut hs, u, _a) = ready_rig("b-probe-short");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 1);
+    let sp = &hs.server.players[slot];
+    assert!(crate::window_events::fold_probe(sp, &[(crate::block::STONE, 1)]).is_ok(), "a lock the copy holds");
+    assert!(crate::window_events::fold_probe(sp, &[(crate::block::STONE, 2)]).is_err(), "one more than the copy holds");
+    assert!(crate::window_events::fold_probe(sp, &[(crate::block::STONE, 1), (crate::block::OAK_PLANKS, 1)]).is_err(), "a row the copy lacks");
+}
