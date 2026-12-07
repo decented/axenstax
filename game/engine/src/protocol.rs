@@ -5360,7 +5360,8 @@ mod tests {
         assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
         assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");
         assert_eq!(deserialize_header(&[85, 0]).map(|(p, _)| p), Some(PacketType::WorkView), "the Great Works window (v113, S9-9)");
-        assert_eq!(deserialize_header(&[86, 0]), None, "no tag after the Works window");
+        assert_eq!(deserialize_header(&[86, 0]).map(|(p, _)| p), Some(PacketType::PlanUpload), "the Plan upload (v114, S6b-2)");
+        assert_eq!(deserialize_header(&[87, 0]), None, "no tag after the Plan upload");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and
