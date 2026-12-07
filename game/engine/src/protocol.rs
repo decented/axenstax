@@ -4525,7 +4525,8 @@ mod tests {
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
-        assert_eq!(PROTOCOL_VERSION, 113);
+        // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
+        assert_eq!(PROTOCOL_VERSION, 114);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

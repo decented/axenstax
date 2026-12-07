@@ -1,0 +1,271 @@
+//! Tier 3 S6b-2 (Agent 1) — the authority's half of packet 86, `PlanUpload`: per-seat state and the frame gate
+#![allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 1 — the seat state is not wired into HostedServer yet; remove when the tag-86 arm lands.
+//! that runs before any decode. Native only. Plan final §3.2 to §3.4, with the Codex recheck's two fixes:
+//!
+//! * **The sequence floor holds retired sequences only.** `retired_floor` is the highest seq retired (an upload
+//!   that ended, was cancelled, struck or retired at a freeze); `last_head_seq` is the highest head accepted, kept
+//!   apart. A head at or below either is dropped silently. A chunk or cancel of the **live** seq always reaches
+//!   its own checks (so `Head(7)` then `Chunk(7, 0)` and `Cancel(7)` are served); one of any other seq is dropped.
+//! * **The gate reads a bounded prefix only** ([`peek`]: the variant and the seq, the first 8 bytes of every
+//!   variant), never the whole frame.
+//!
+//! Strikes, counts and tokens live here, in memory, per connection: never shown, sent or saved.
+//!
+//! NOT BUILT YET (Agent 1 handoff, `s6b2-notes.md`): the head's checks (§3.2 steps 3 to 6), chunk intake,
+//! admission, replies under the headroom, retained bytes, the freeze extract and the stub `judge_build`.
+
+use crate::plan_upload_wire::{UploadHead, UploadPurpose};
+
+/// Frames of packet 86 a seat may send in one tick; past it every frame is dropped before decode.
+pub(crate) const UPLOAD_FRAMES_PER_TICK: u8 = 6;
+/// Heads a seat may send in one tick.
+pub(crate) const HEADS_PER_TICK: u8 = 1;
+/// Chunks a seat may have accepted in one tick (the client sends at most 4 a tick, 2 under credit).
+pub(crate) const CHUNKS_PER_SEAT_TICK: u8 = 4;
+/// Chunks the whole host accepts in one tick.
+pub(crate) const HOST_CHUNKS_PER_TICK: u32 = 24;
+/// Strikes before every frame of the connection is dropped at the tag.
+pub(crate) const STRIKES_TO_CLOSE: u8 = 3;
+/// Retained bytes across every seat's upload buffer, admitted body and offer (plan final §3.4).
+pub(crate) const HOST_UPLOAD_BYTES: usize = 4 << 20;
+/// Uploads a seat may start at once, one back every [`UPLOAD_REFILL_TICKS`] (spent per head that reaches §3.2 step 5).
+pub(crate) const UPLOADS_DEEP: u32 = 6;
+pub(crate) const UPLOAD_REFILL_TICKS: u32 = 200;
+/// Volume scans a seat's captures may cost, one back every [`CAPTURE_REFILL_TICKS`] (plan final §7.1).
+pub(crate) const CAPTURE_SCANS_DEEP: u32 = 4;
+pub(crate) const CAPTURE_REFILL_TICKS: u32 = 200;
+/// Volume scans the whole host runs in one tick.
+pub(crate) const CAPTURE_SCANS_PER_TICK: u32 = 2;
+/// Pending captures a seat holds (the oldest is replaced).
+pub(crate) const PENDING_CAPTURES: usize = 2;
+
+pub(crate) type UploadBucket = crate::window_ops::Bucket<UPLOADS_DEEP, UPLOAD_REFILL_TICKS>;
+pub(crate) type ScanBucket = crate::window_ops::Bucket<CAPTURE_SCANS_DEEP, CAPTURE_REFILL_TICKS>;
+
+/// The variant and seq of a packet-86 frame from its first 8 bytes, without decoding the rest. Every variant
+/// of `PlanUploadUp` puts its `u32` seq first, after the `u32` variant.
+pub(crate) fn peek(payload: &[u8]) -> Option<(u32, u32)> {
+    let v = u32::from_le_bytes(payload.get(0..4)?.try_into().ok()?);
+    let seq = u32::from_le_bytes(payload.get(4..8)?.try_into().ok()?);
+    (v <= 2).then_some((v, seq))
+}
+
+/// What the gate lets through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gate {
+    /// No reply and no work.
+    Drop,
+    Head,
+    Chunk,
+    Cancel,
+}
+
+/// An upload being received.
+#[derive(Clone, Debug)]
+pub(crate) struct LiveUpload {
+    pub(crate) head: UploadHead,
+    pub(crate) next: u16,
+    pub(crate) buf: Vec<u8>,
+    pub(crate) started: u64,
+    pub(crate) last_chunk: u64,
+}
+
+/// A build quote this seat may press (one-use).
+#[derive(Clone, Debug)]
+pub(crate) struct BuildOffer {
+    pub(crate) upload_seq: u32,
+    pub(crate) purpose: UploadPurpose,
+    pub(crate) plan: crate::plan::PlanData,
+    pub(crate) marker: [u8; 32],
+    pub(crate) rows: Vec<(u16, u32)>,
+    pub(crate) quote: [u8; 32],
+    pub(crate) reserved: usize,
+    pub(crate) at: u64,
+}
+
+/// A capture the authority scanned and paid for, waiting for its body (plan final §7.1). 32 bytes of hash.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PendingCapture {
+    pub(crate) attach_gen: u32,
+    pub(crate) life: u32,
+    pub(crate) mint_seq: u32,
+    pub(crate) design_hash: [u8; 32],
+    pub(crate) at: u64,
+}
+
+/// One seat's uploads, for the connection `attach_gen` and the life `life`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct UploadSeat {
+    pub(crate) attach_gen: u32,
+    pub(crate) life: u32,
+    pub(crate) live: Option<LiveUpload>,
+    pub(crate) offer: Option<BuildOffer>,
+    pub(crate) pending: Vec<PendingCapture>,
+    pub(crate) strikes: u8,
+    pub(crate) bucket: UploadBucket,
+    pub(crate) scans: ScanBucket,
+    /// The highest seq retired (ended, cancelled, struck, retired at a freeze). Recheck fix: never the live seq.
+    pub(crate) retired_floor: u32,
+    /// The highest head accepted past the gate, kept apart from the floor.
+    pub(crate) last_head_seq: Option<u32>,
+    tick: u64,
+    frames: u8,
+    heads: u8,
+    pub(crate) chunks: u8,
+}
+
+impl UploadSeat {
+    pub(crate) fn new(attach_gen: u32, life: u32) -> Self {
+        UploadSeat { attach_gen, life, ..Self::default() }
+    }
+
+    /// The seq of the upload being received (plan final §R.A1 `live_seq`), derived from `live` so the two never drift.
+    pub(crate) fn live_seq(&self) -> Option<u32> {
+        self.live.as_ref().map(|l| l.head.seq)
+    }
+
+    /// The frame gate (plan final §3.2 steps 1 and 2): counts the frame, then drops it unless it may be decoded.
+    pub(crate) fn gate(&mut self, payload: &[u8], now: u64) -> Gate {
+        if self.tick != now {
+            (self.tick, self.frames, self.heads, self.chunks) = (now, 0, 0, 0);
+        }
+        if self.strikes >= STRIKES_TO_CLOSE || self.frames >= UPLOAD_FRAMES_PER_TICK {
+            return Gate::Drop;
+        }
+        self.frames += 1;
+        let Some((variant, seq)) = peek(payload) else { return Gate::Drop };
+        match variant {
+            0 => {
+                if (self.retired_floor != 0 && seq <= self.retired_floor) || self.last_head_seq.is_some_and(|h| seq <= h) || self.heads >= HEADS_PER_TICK {
+                    return Gate::Drop;
+                }
+                self.heads += 1;
+                self.last_head_seq = Some(seq);
+                Gate::Head
+            }
+            _ if self.live_seq() == Some(seq) => {
+                if variant == 1 {
+                    Gate::Chunk
+                } else {
+                    Gate::Cancel
+                }
+            }
+            _ => Gate::Drop,
+        }
+    }
+
+    /// Retire `seq`: the live upload of that seq ends and the floor rises to it. Returns the bytes released.
+    pub(crate) fn retire(&mut self, seq: u32) -> usize {
+        self.retired_floor = self.retired_floor.max(seq);
+        match self.live.take() {
+            Some(l) if l.head.seq == seq => l.head.len as usize,
+            other => {
+                self.live = other;
+                0
+            }
+        }
+    }
+
+    /// A strike (a body or frame the host could not read): the live upload ends.
+    pub(crate) fn strike(&mut self) -> usize {
+        self.strikes = self.strikes.saturating_add(1);
+        match self.live.as_ref().map(|l| l.head.seq) {
+            Some(seq) => self.retire(seq),
+            None => 0,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan_upload_wire::PlanUploadUp;
+
+    fn head(seq: u32) -> Vec<u8> {
+        bincode::serialize(&PlanUploadUp::Head(UploadHead {
+            seq,
+            purpose: UploadPurpose::Capture { mint_seq: 1 },
+            form_marker: [0; 32],
+            len: 10,
+            chunks: 1,
+        }))
+        .unwrap()
+    }
+    fn chunk(seq: u32) -> Vec<u8> {
+        bincode::serialize(&PlanUploadUp::Chunk { seq, index: 0, bytes: vec![0; 10] }).unwrap()
+    }
+    fn cancel(seq: u32) -> Vec<u8> {
+        bincode::serialize(&PlanUploadUp::Cancel { seq }).unwrap()
+    }
+    fn go_live(s: &mut UploadSeat, seq: u32) {
+        s.live = Some(LiveUpload {
+            head: UploadHead { seq, purpose: UploadPurpose::Capture { mint_seq: 1 }, form_marker: [0; 32], len: 10, chunks: 1 },
+            next: 0,
+            buf: Vec::new(),
+            started: 0,
+            last_chunk: 0,
+        });
+    }
+
+    #[test]
+    fn the_live_seqs_chunk_and_cancel_pass_the_floor() {
+        // Codex recheck blocker: after Head(7) is accepted, Chunk(7, 0) and Cancel(7) must reach their checks.
+        let mut s = UploadSeat::new(1, 0);
+        assert_eq!(s.gate(&head(7), 1), Gate::Head);
+        go_live(&mut s, 7);
+        assert_eq!(s.gate(&chunk(7), 1), Gate::Chunk);
+        assert_eq!(s.gate(&cancel(7), 1), Gate::Cancel);
+        assert_eq!(s.retire(7), 10, "the live upload's bytes come back");
+        assert_eq!(s.gate(&chunk(7), 2), Gate::Drop, "retired: below the floor now");
+        assert_eq!(s.gate(&head(7), 2), Gate::Drop, "a retired seq never heads again");
+        assert_eq!(s.gate(&head(8), 2), Gate::Head);
+    }
+
+    #[test]
+    fn frames_past_the_tick_cap_are_not_decoded() {
+        let mut s = UploadSeat::new(1, 0);
+        go_live(&mut s, 3);
+        let passed = (0..20).filter(|_| s.gate(&chunk(3), 5) != Gate::Drop).count();
+        assert_eq!(passed, usize::from(UPLOAD_FRAMES_PER_TICK));
+        assert_eq!(s.gate(&chunk(3), 6), Gate::Chunk, "a new tick");
+    }
+
+    #[test]
+    fn one_head_a_tick_and_heads_must_rise() {
+        let mut s = UploadSeat::new(1, 0);
+        assert_eq!(s.gate(&head(4), 1), Gate::Head);
+        assert_eq!(s.gate(&head(5), 1), Gate::Drop, "a second head this tick");
+        assert_eq!(s.gate(&head(4), 2), Gate::Drop, "not rising");
+        assert_eq!(s.gate(&head(5), 2), Gate::Head);
+    }
+
+    #[test]
+    fn a_chunk_or_cancel_of_another_seq_is_dropped() {
+        let mut s = UploadSeat::new(1, 0);
+        go_live(&mut s, 9);
+        assert_eq!(s.gate(&chunk(10), 1), Gate::Drop);
+        assert_eq!(s.gate(&cancel(8), 1), Gate::Drop);
+        assert_eq!(s.gate(&[2, 0, 0, 0, 9, 0, 0], 1), Gate::Drop, "a short prefix");
+        assert_eq!(s.gate(&[3, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "an unknown variant");
+    }
+
+    #[test]
+    fn three_strikes_silence_the_seat_at_the_tag() {
+        let mut s = UploadSeat::new(1, 0);
+        go_live(&mut s, 1);
+        assert_eq!(s.strike(), 10);
+        s.strike();
+        s.strike();
+        let passed = (0..100u32).filter(|&k| s.gate(&head(100 + k), u64::from(k)) != Gate::Drop).count();
+        assert_eq!(passed, 0, "100 heads after 3 strikes: no decode");
+    }
+
+    #[test]
+    fn the_buckets_are_concrete() {
+        let mut b = UploadBucket::default();
+        assert_eq!((0..10).filter(|_| b.try_take(1, 0)).count(), 6);
+        assert!(b.try_take(1, 200), "one back every 200 ticks");
+        let mut sc = ScanBucket::default();
+        assert_eq!((0..10).filter(|_| sc.try_take(1, 0)).count(), 4);
+    }
+}

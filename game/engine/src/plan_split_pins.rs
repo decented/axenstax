@@ -120,3 +120,47 @@ const PINNED_STARTS: [&str; 5] = [
     "f2c2baabc278da619c61357578622b85c610dde4af1ff44e98a20f8ed59f49dc",
 ];
 const PINNED_CAPTURE: &str = "dcad4a776e33cccb81a86a57952ddaaefe7ade0be76b1bdc0a0c8bc1096c0c9a";
+
+#[test]
+fn lock_rows_takes_sorted_rows_or_nothing() {
+    let mut bag = inv(&[(block::STONE, 300), (block::OAK_PLANKS, 3)]);
+    let locked = lock_rows(&[(block::STONE, 300), (block::OAK_PLANKS, 3)], &mut bag).unwrap();
+    assert_eq!(locked.iter().map(|s| u32::from(s.count)).collect::<Vec<_>>(), vec![255, 45, 3], "split at 255");
+    assert!((0..36).all(|i| bag.slot(i).is_none()));
+    let mut bag = inv(&[(block::STONE, 4)]);
+    let before = format!("{:?}", (0..36).map(|i| bag.slot(i).cloned()).collect::<Vec<_>>());
+    assert!(matches!(lock_rows(&[(block::STONE, 5)], &mut bag), Err(BuildStartError::MissingMaterials(_, 5, 4))));
+    assert_eq!(format!("{:?}", (0..36).map(|i| bag.slot(i).cloned()).collect::<Vec<_>>()), before, "nothing taken");
+}
+
+#[test]
+fn footprint_columns_turn_with_the_plan_and_refuse_overflow() {
+    let (_, plan) = scene(); // 3 wide, 2 deep
+    let c0 = footprint_columns(&plan, (10, 60, 20), 0).unwrap();
+    assert_eq!(c0.len(), 6);
+    assert_eq!((c0[0], c0[5]), ((10, 20), (12, 21)));
+    let c1 = footprint_columns(&plan, (10, 60, 20), 1).unwrap();
+    assert_eq!(c1.len(), 6);
+    assert_eq!(c1.iter().map(|c| c.0).max(), Some(11), "turned: 2 wide");
+    assert_eq!(c1.iter().map(|c| c.1).max(), Some(22), "and 3 deep");
+    assert_eq!(footprint_columns(&plan, (i32::MAX - 1, 60, 0), 0), None, "x overflow");
+    assert_eq!(footprint_columns(&plan, (0, i32::MAX, 0), 0), None, "y overflow");
+    assert_eq!(footprint_columns(&plan, (0, 60, 0), 4), None, "rot 4");
+    let mut bad = plan.clone();
+    bad.cells.push(CapturedCell { rx: 3, ry: 0, rz: 0, block_id: block::STONE });
+    assert_eq!(footprint_columns(&bad, (0, 60, 0), 1), None, "a cell outside its own footprint");
+}
+
+#[test]
+fn capture_from_tiles_is_capture_after_the_flood_fill() {
+    let (mut w, _) = scene();
+    let top = crate::mesh::Face::Top.index();
+    for x in 0..2 {
+        w.set_face_attachment((x, 60, 0), top, crate::world::FaceAttachment::BlueprintBlank);
+        w.set_block(x, 61, 0, block::STONE);
+    }
+    let a = capture(&w, (0, 60, 0), "survival").unwrap();
+    let b = capture_from_tiles(&w, &flood_fill_tiles(&w, (0, 60, 0)), "survival").unwrap();
+    assert_eq!(bincode::serialize(&a.data).unwrap(), bincode::serialize(&b.data).unwrap());
+    assert!(matches!(capture_from_tiles(&w, &[], "survival"), Err(CaptureRefusal::Disconnected)));
+}

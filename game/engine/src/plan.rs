@@ -861,6 +861,18 @@ pub fn capture(
     authored_in: &str,
 ) -> Result<PlanCaptureCandidate, CaptureRefusal> {
     let tiles = flood_fill_tiles(world, click_pos);
+    capture_from_tiles(world, &tiles, authored_in)
+}
+
+/// The half of [`capture`] after the flood fill (Tier 3 S6b-2, a mechanical split): the Plan the volume
+/// above `tiles` holds, read from exactly those tiles, so the host's capture of a joiner's paper
+/// (`capture_and_take`) scans the same tiles it then removes. `capture` is `flood_fill_tiles` and this.
+pub fn capture_from_tiles(
+    world: &World,
+    tiles: &[(i32, i32, i32)],
+    authored_in: &str,
+) -> Result<PlanCaptureCandidate, CaptureRefusal> {
+    let tiles = tiles.to_vec();
     if tiles.is_empty() {
         return Err(CaptureRefusal::Disconnected);
     }
@@ -1611,8 +1623,19 @@ pub fn lock_materials_for_mode(
     // material a refund throws where (and which short material a refusal names first).
     let mut ordered: Vec<(BlockId, u32)> = counts.iter().map(|(&b, &n)| (b, n)).collect();
     ordered.sort_unstable_by_key(|&(b, _)| b);
+    lock_rows(&ordered, inventory)
+}
+
+/// The survival half of [`lock_materials_for_mode`] (Tier 3 S6b-2, a mechanical split): verify, then take
+/// `rows` (already sorted by block id) from slots 0..36 of `inventory`, and return the locked stacks
+/// (at most 255 a stack). Nothing is taken when any row is short. The joined auto-build's host commit and
+/// its client `BuildRecord` call this with the quoted rows, in the same order a local start takes them.
+pub fn lock_rows(
+    ordered: &[(BlockId, u32)],
+    inventory: &mut crate::inventory::Inventory,
+) -> Result<Vec<crate::item::ItemStack>, BuildStartError> {
     // Verify before mutating so a partial decrement can't leak.
-    for &(block_id, needed) in &ordered {
+    for &(block_id, needed) in ordered {
         let owned = inventory_block_count(inventory, block_id);
         if owned < needed {
             return Err(BuildStartError::MissingMaterials(block_id, needed, owned));
@@ -1620,7 +1643,7 @@ pub fn lock_materials_for_mode(
     }
     // Decrement + build snapshot.
     let mut locked = Vec::new();
-    for &(block_id, needed) in &ordered {
+    for &(block_id, needed) in ordered {
         let mut remaining = needed;
         // Walk slots until decrement satisfied.
         for i in 0..36 {
@@ -1701,7 +1724,21 @@ pub fn start_build_for(
     // Tier 3 S9-4 — under the Work rule a cell that already settles as its planned block is not paid for either.
     let paid = crate::places::paid_cells_for(world, &plan, anchor, rotations, rule);
     let locked_materials = lock_materials_for_mode(mode, &paid, inventory)?;
-    let is_creative_build = mode == "creative";
+    insert_build(world, plan, rotations, anchor, locked_materials, mode == "creative");
+    Ok(anchor)
+}
+
+/// The half of [`start_build_for`] after the lock (Tier 3 S6b-2, a mechanical split): write the
+/// construction anchor at `anchor` holding `locked`, with nothing presettled and no crew. Judges
+/// nothing; the caller has validated the placement and taken the lock.
+pub fn insert_build(
+    world: &mut World,
+    plan: PlanData,
+    rotations: u8,
+    anchor: (i32, i32, i32),
+    locked_materials: Vec<crate::item::ItemStack>,
+    is_creative_build: bool,
+) {
     // Place the anchor block at (anchor.x, anchor.y, anchor.z) — but
     // the foundation cell at anchor.y is already solid (Phase 9 confirmed).
     // Spec 24 §10 puts the anchor on top of the foundation. So the
@@ -1737,7 +1774,6 @@ pub fn start_build_for(
             builder_credit: None,
         },
     );
-    Ok(anchor)
 }
 
 /// Advance one ConstructionAnchor by BLOCKS_PER_BUILD_TICK cells (a crew's build: `CREW_CELLS_PER_BEAT`).
@@ -2036,6 +2072,30 @@ fn consume_locked(locked: &mut Vec<crate::item::ItemStack>, block: BlockId) -> b
 /// and the ghost's wireframe all take a cell's position from [D] (S3, review of C3b, 2026-11-18).
 pub fn stamp_destination(anchor: (i32, i32, i32), cell: &CapturedCell) -> (i32, i32, i32) {
     (anchor.0 + i32::from(cell.rx), anchor.1 + 1 + i32::from(cell.ry), anchor.2 + i32::from(cell.rz))
+}
+
+/// The distinct `(x, z)` columns of every [`stamp_destination`] of `plan` turned `rot` at `anchor`, sorted
+/// (Tier 3 S6b-2: a joined build's Plot and Commons rule is asked once per column). `None` on any
+/// overflow, a `rot` above 3, a footprint over [`MAX_FOOTPRINT`] or a cell outside the Plan's own
+/// footprint (which [`rotate_cells`] cannot turn), all checked before any arithmetic that could wrap.
+#[cfg_attr(not(test), allow(dead_code))] // BRIDGE: S6b-2 Agent 1 — first caller is Agent 2's judge (§4.3 step 6).
+pub fn footprint_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> Option<Vec<(i32, i32)>> {
+    if rot > 3 || i32::from(plan.width) > MAX_FOOTPRINT || i32::from(plan.depth) > MAX_FOOTPRINT {
+        return None;
+    }
+    if plan.cells.iter().any(|c| c.rx >= plan.width || c.rz >= plan.depth) {
+        return None;
+    }
+    let mut cols: Vec<(i32, i32)> = Vec::new();
+    for c in rotate_cells(&plan.cells, rot, plan.width, plan.depth) {
+        let x = anchor.0.checked_add(i32::from(c.rx))?;
+        let z = anchor.2.checked_add(i32::from(c.rz))?;
+        anchor.1.checked_add(1)?.checked_add(i32::from(c.ry))?;
+        cols.push((x, z));
+    }
+    cols.sort_unstable();
+    cols.dedup();
+    Some(cols)
 }
 
 /// Does a cell holding `standing` already hold what the Plan would stamp for `planned` [D] (S3, review of

@@ -286,7 +286,8 @@ fn protocol_version_is_the_pinned_value() {
     // `StateUpdatePacket`.
     // v113 — Tier 3 S9 (built as 111, renumbered at its merge above v112): blocks 389 to 392, packet 85
     // (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
-    assert_eq!(protocol::PROTOCOL_VERSION, 113);
+    // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45.
+    assert_eq!(protocol::PROTOCOL_VERSION, 114);
 }
 
 #[test]
