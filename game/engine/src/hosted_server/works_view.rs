@@ -56,7 +56,7 @@ impl HostedServer {
         let block = self.server.world.get_block(c[0], c[1], c[2]);
         sp.server_simulated
             && sp.is_present_and_alive()
-            && crate::works_wire::view_in_reach(target, sp.player.eye_pos(), true)
+            && crate::works_wire::view_in_reach(target, sp.player.eye_pos(), sp.player.pos, self.plaque_stone(target), true)
             && match target {
                 WorkTarget::Stone(_) => block == crate::block::WORK_STONE,
                 WorkTarget::Plaque(_) => block == crate::block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),
@@ -64,9 +64,17 @@ impl HostedServer {
             }
     }
 
+    /// The stone of the raised Work whose plaque `target` names (none for any other target).
+    fn plaque_stone(&self, target: WorkTarget) -> Option<[i32; 3]> {
+        let WorkTarget::Plaque(c) = target else { return None };
+        let world = &self.server.world;
+        let w = world.works.get(crate::works::plaque::at_plaque(world, (c[0], c[1], c[2]))?)?;
+        Some([w.stone.0, w.stone.1, w.stone.2])
+    }
+
     /// The body joiner `i` is shown for `target`, the keys behind its slots and the Work's Place incarnation (0 none),
     /// or `None` when it cannot look.
-    pub(crate) fn work_body_for(&self, i: usize, target: WorkTarget) -> Option<(WorkBody, Keys, u32)> {
+    pub(crate) fn work_body_for(&self, i: usize, target: WorkTarget, opening: u32) -> Option<(WorkBody, Keys, u32)> {
         if !self.work_view_stands(i, target) {
             return None;
         }
@@ -118,8 +126,9 @@ impl HostedServer {
                     thanks_from: thanks.into_iter().map(|t| t.from).collect(),
                     rev: world.works.rev(at),
                 };
-                // S9-10a — the lists and the slots behind them are fitted to 8 KiB together.
-                let body = body.fitted(&mut keys);
+                // S9-10a — the lists and the slots behind them are fitted to 8 KiB together; a cut list turns a
+                // page with each opening (S9 merge review), so a reopening reaches what was left out.
+                let body = body.fitted(&mut keys, opening);
                 (body, keys, w.incarnation)
             }
             WorkTarget::Ribbon(_) => {
@@ -146,7 +155,7 @@ impl HostedServer {
                 if !self.work_slots[i].take_open(req.opening) {
                     return;
                 }
-                let (body, offer, incarnation) = match self.work_body_for(i, req.target) {
+                let (body, offer, incarnation) = match self.work_body_for(i, req.target, req.opening) {
                     Some((body, keys, inc)) => {
                         let offer = self.work_slots[i].begin(req.target, inc, req.opening, body.clone(), keys, tick);
                         (Some(body), offer, inc)
@@ -159,7 +168,7 @@ impl HostedServer {
                 if !self.work_slots[i].names_open(req.target, req.opening) || !self.work_slots[i].refresh_due(tick) {
                     return;
                 }
-                match self.work_body_for(i, req.target) {
+                match self.work_body_for(i, req.target, req.opening) {
                     // S9-10a — the Work under the view is another incarnation's now: the opening closes.
                     Some((_, _, inc)) if self.incarnation_moved(i, inc) => self.close_work_view(i),
                     Some((body, keys, inc)) => {
@@ -228,7 +237,8 @@ impl HostedServer {
         if !self.work_slots[i].push_window_open(tick) {
             return;
         }
-        let Some((body, keys, inc)) = self.work_body_for(i, target) else {
+        let opening = self.work_slots[i].open().map_or(0, |o| o.opening);
+        let Some((body, keys, inc)) = self.work_body_for(i, target, opening) else {
             self.close_work_view(i);
             return;
         };
@@ -239,7 +249,6 @@ impl HostedServer {
             return;
         }
         if self.work_slots[i].changed(&body, &keys) {
-            let opening = self.work_slots[i].open().map_or(0, |o| o.opening);
             let offer = self.work_slots[i].record_sent(body.clone(), keys, tick);
             self.send_work_reply(i, &WorkReply { target, incarnation: inc, opening, offer, body: Some(body) });
         }

@@ -132,8 +132,9 @@ pub enum Asked {
     /// this seat (`ItemAction::Hearth`): claims nothing, takes nothing, answered by an outcome.
     Welcome { token: crate::hearth_wire::GuestToken },
     /// Tier 3 S9-9 (v113) — a Great Works op (`ItemAction::Work`, sent by `GameState::send_work_op`): claims
-    /// nothing, takes nothing, answered by an outcome.
-    Work { stone: [i32; 3] },
+    /// nothing, takes nothing, answered by an outcome. `plaque`: the op sent was a plaque op (a thanks, a garland, a
+    /// Ribbon; `WorkItemOp::at_plaque`), so its refusal is told by the op, not by what stands at the cell now.
+    Work { stone: [i32; 3], plaque: bool },
     OpenGrave { cell: [i32; 3] },
     /// Living world Tier 2 S7 — an op on the Site Board at `cell`
     /// (`ItemAction::SiteBoard`): claims nothing. Several may be in flight; the

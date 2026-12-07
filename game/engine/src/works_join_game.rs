@@ -76,8 +76,8 @@ pub fn joined_outcome(body: &crate::works::plaque::WorkBody, offer: u32, outcome
 }
 
 /// The window's title for what it was opened on.
-/// S9-10a carry-in (Codex S9-9 major 4) — the toast for a refused joined Work op: a plaque op (`on_plaque`: the cell
-/// it named is a Work Plaque on this client's world) refused `LookAgain` says the plaque changed; any other note
+/// S9-10a carry-in (Codex S9-9 major 4) — the toast for a refused joined Work op: a plaque op (`on_plaque`: the op
+/// sent was one, `WorkItemOp::at_plaque`, whatever stands at its cell when the refusal lands) refused `LookAgain` says the plaque changed; any other note
 /// its own toast. A hold refused `LookAgain` (eight others hold) says nothing.
 pub fn work_note_toast(note: crate::item_actions::ItemNote, on_plaque: bool) -> Option<&'static str> {
     match note {
@@ -164,7 +164,7 @@ impl GameState {
             return false;
         }
         let pending = crate::joiner_actions::Pending {
-            kind: crate::joiner_actions::Asked::Work { stone },
+            kind: crate::joiner_actions::Asked::Work { stone, plaque: op.at_plaque() },
             mob: None,
             hotbar_slot: self.players[pidx].hotbar_slot,
             held: None,
@@ -215,7 +215,13 @@ impl GameState {
         };
         !self.players[pidx].is_dead()
             && block == kind
-            && crate::works_wire::view_in_reach(target, self.players[pidx].player.eye_pos(), false)
+            && crate::works_wire::view_in_reach(
+                target,
+                self.players[pidx].player.eye_pos(),
+                self.players[pidx].player.pos,
+                self.remote_client.as_ref().and_then(|rc| joined_plaque_stone(rc.remote_places(), target)),
+                false,
+            )
             && self.remote_client.as_ref().is_some_and(|rc| rc.work_target() == Some(target))
     }
 
@@ -329,6 +335,19 @@ fn view_works(places: &crate::places_client::RemotePlaces<crate::places_wire::Pl
         .collect()
 }
 
+/// The stone of the Work in view whose plaque `target` names, as the server's `PlaceView` tells it (none for any
+/// other target).
+pub fn joined_plaque_stone(
+    places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
+    target: WorkTarget,
+) -> Option<[i32; 3]> {
+    let WorkTarget::Plaque(c) = target else { return None };
+    view_works(places)
+        .into_iter()
+        .find(|(stone, id, _)| crate::works::plaque::plaque_cell_of(*id, (stone[0], stone[1], stone[2])) == Some((c[0], c[1], c[2])))
+        .map(|(stone, _, _)| stone)
+}
+
 /// The plaques a joined seat 0 (feet at `feet`) sees a light on: within `works::plaque::LIGHT_REACH` blocks, the
 /// view flagging a thanks to it waiting (`FLAG_THANKS_FOR_YOU`, the server's per-viewer word).
 pub fn joined_lights(
@@ -394,6 +413,26 @@ mod tests {
         assert_eq!(work_note_toast(ItemNote::LookAgain, true), Some("The plaque changed. Open it again."));
         assert_eq!(work_note_toast(ItemNote::LookAgain, false), None);
         assert_eq!(work_note_toast(ItemNote::OutOfReach, false), Some("That's too far away."));
+    }
+
+    /// S9 merge review (Codex minor 5): the toast is keyed to the op that was sent, never to what stands at its cell
+    /// when the refusal lands, so a stale thanks or Ribbon whose plaque has gone still says to look again.
+    #[test]
+    fn a_stale_plaque_op_whose_plaque_has_gone_still_says_look_again() {
+        use crate::item_actions::ItemNote;
+        for op in [WorkItemOp::Thank { offer: 1, to_slot: 0, part: 0 }, WorkItemOp::ThankWork, WorkItemOp::HangRibbon { offer: 1, thanks_slot: 0, cell: [0; 3], face: 0 }] {
+            assert!(op.at_plaque(), "{op:?}");
+            assert_eq!(work_note_toast(ItemNote::LookAgain, op.at_plaque()), Some("The plaque changed. Open it again."));
+        }
+        for op in [WorkItemOp::RaiseHold, WorkItemOp::RaiseLetGo, WorkItemOp::Pick(1), WorkItemOp::BuildStage, WorkItemOp::RaiseAgain] {
+            assert!(!op.at_plaque(), "{op:?}");
+        }
+        let src = include_str!("game_loop.rs");
+        let arm = src.find("crate::joiner_actions::Asked::Work { plaque, .. } => {").expect("the Work arm reads the op's kind");
+        let body = &src[arm..arm + 200];
+        assert!(body.contains("work_note_toast(note, plaque)") && !body.contains("get_block"), "not the cell");
+        let send = include_str!("works_join_game.rs");
+        assert!(send.contains("Asked::Work { stone, plaque: op.at_plaque() }"), "the kind is stamped where the op is sent");
     }
 
     fn list<T, const N: usize>(v: Vec<T>) -> crate::action_wire::BoundedList<T, N> {

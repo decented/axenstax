@@ -227,10 +227,46 @@ impl WorkBody {
     /// still past [`MAX_BODY_BYTES`], the last entry of the longer of the plaque's actionable lists (its received
     /// thanks, its people to thank) goes, and `keys` lose the slots behind it, so every slot sent still names the
     /// key it did. A legal full plaque (64 thanks, 64 people, every label at its cap) always fits once this returns.
-    pub fn fitted(self, keys: &mut OfferKeys) -> Self {
-        let mut b = self.trimmed();
-        while b.encoded_len() > MAX_BODY_BYTES {
-            let Self::Plaque { thanks, to, .. } = &mut b else { break };
+    ///
+    /// S9 merge review (Codex minor 4) — when a list had to be cut, the opening `page` turns it: each list is rotated
+    /// (labels and keys together) by `page` pages of what fitted, so reopening the plaque shows the entries left out
+    /// before. The same opening always shows the same page, so a refresh never moves a slot under the viewer.
+    pub fn fitted(self, keys: &mut OfferKeys, page: u32) -> Self {
+        let base = self.trimmed();
+        let mut probe_keys = keys.clone();
+        let probe = base.clone().fit_lists(&mut probe_keys);
+        let (Self::Plaque { thanks: bt, to: bto, .. }, Self::Plaque { thanks: pt, to: pto, .. }) = (&base, &probe) else {
+            *keys = probe_keys;
+            return probe;
+        };
+        let (nt, nto, kt, kto) = (bt.as_slice().len(), bto.as_slice().len(), pt.as_slice().len(), pto.as_slice().len());
+        let turn = |n: usize, kept: usize, slots: usize| {
+            if kept == 0 || kept >= n || slots != n { 0 } else { (page as usize % n.div_ceil(kept)) * kept }
+        };
+        let (ot, oto) = (turn(nt, kt, keys.thanks_from.len()), turn(nto, kto, keys.to.len()));
+        if ot == 0 && oto == 0 {
+            *keys = probe_keys;
+            return probe;
+        }
+        let mut b = base;
+        if let Self::Plaque { thanks, to, .. } = &mut b {
+            let mut v = std::mem::replace(thanks, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+            v.rotate_left(ot);
+            *thanks = BoundedList::new(v).expect("the same length");
+            keys.thanks_from.rotate_left(ot);
+            let mut v = std::mem::replace(to, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+            v.rotate_left(oto);
+            *to = BoundedList::new(v).expect("the same length");
+            keys.to.rotate_left(oto);
+        }
+        b.fit_lists(keys)
+    }
+
+    /// The list cut behind [`Self::fitted`]: from the tail of the longer actionable list until the body fits, the
+    /// keys truncated to match.
+    fn fit_lists(mut self, keys: &mut OfferKeys) -> Self {
+        while self.encoded_len() > MAX_BODY_BYTES {
+            let Self::Plaque { thanks, to, .. } = &mut self else { break };
             let (nt, nto) = (thanks.as_slice().len(), to.as_slice().len());
             if nt == 0 && nto == 0 {
                 break;
@@ -245,11 +281,11 @@ impl WorkBody {
                 *to = BoundedList::new(v).expect("shorter than before");
             }
         }
-        if let Self::Plaque { thanks, to, .. } = &b {
+        if let Self::Plaque { thanks, to, .. } = &self {
             keys.thanks_from.truncate(thanks.as_slice().len());
             keys.to.truncate(to.as_slice().len());
         }
-        b
+        self
     }
 
     /// The lines a window draws, in order (title first).
@@ -312,16 +348,18 @@ pub enum WorkItemOp {
 /// `HangRibbon`'s `face`: the cell the Ribbon goes in is `cell` plus this offset (+X, -X, +Y, -Y, +Z, -Z).
 pub const FACES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
 
-/// Is a joined view's `target` in reach of `eye` (S9-9 piece 3): a Work Plaque within the Raise's 12 blocks of its
-/// centre (`works::raise::HOLD_REACH`, so a raising-day window that opens at 12 blocks stands), anything else the
-/// container reach a chest uses; `server` reads the server's verdict (its slack).
-pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, server: bool) -> bool {
+/// Is a joined view's `target` in reach (S9-9 piece 3): a Work Plaque within the Raise's 12 blocks of the plaque's
+/// centre (from `eye`), or with the body's `feet` within the Raise's 12 blocks of its Work's `stone` (S9 merge review,
+/// Codex major 2: so a raising-day window, which opens for anyone within 12 blocks of the stone, stands on any side
+/// of it, as a local seat's `PlaqueWindow.raising_day` reach does); anything else the container reach a chest uses.
+/// `server` reads the server's verdict (its slack).
+pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, feet: glam::Vec3, stone: Option<[i32; 3]>, server: bool) -> bool {
     let c = target.cell();
+    let centre = |c: [i32; 3]| glam::Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5);
     match target {
         WorkTarget::Plaque(_) => {
-            let slack = if server { 1.0 } else { 0.0 };
-            eye.distance(glam::Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5))
-                <= crate::works::raise::HOLD_REACH + slack
+            let reach = crate::works::raise::HOLD_REACH + if server { 1.0 } else { 0.0 };
+            eye.distance(centre(c)) <= reach || stone.is_some_and(|s| feet.distance(centre(s)) <= reach)
         }
         _ if server => crate::container_window::container_in_server_reach(eye, c),
         _ => crate::container_window::container_in_reach(eye, c),
@@ -350,6 +388,11 @@ pub struct OfferKeys {
 }
 
 impl WorkItemOp {
+    /// Is this a plaque op (a thanks, a garland, a Ribbon), judged on the seat's open plaque view?
+    pub const fn at_plaque(self) -> bool {
+        matches!(self, Self::Thank { .. } | Self::ThankWork | Self::HangRibbon { .. })
+    }
+
     /// The offer an op names, if it names one.
     pub const fn offer(self) -> Option<u32> {
         match self {
@@ -643,6 +686,30 @@ mod tests {
         assert_eq!(text::<2>("héllo").as_str().unwrap(), "h", "never inside é");
     }
 
+    /// S9 merge review (Codex major 2): a raising day opens the plaque window for anyone within 12 blocks of the
+    /// stone. The Lighthouse's plaque stands four blocks the other way, so a player 11.5 blocks out opposite it is
+    /// 15.5 from the plaque: the window stands by the stone's reach, on the client and the server; past 12 (13 with
+    /// the server's slack) from both it does not.
+    #[test]
+    fn a_raising_day_plaque_stands_for_a_player_opposite_it_within_the_raises_reach() {
+        let stone = [40, 80, 40];
+        let p = crate::works::plaque::plaque_cell_of(crate::works::def::LIGHTHOUSE, (stone[0], stone[1], stone[2])).expect("the Lighthouse has a plaque");
+        let t = WorkTarget::Plaque([p.0, p.1, p.2]);
+        let at = |dz: f32| glam::Vec3::new(40.5, 80.0, 40.5 - dz);
+        let eye = |dz: f32| at(dz) + glam::Vec3::new(0.0, 1.62, 0.0);
+        assert!(eye(11.5).distance(glam::Vec3::new(p.0 as f32 + 0.5, p.1 as f32 + 0.5, p.2 as f32 + 0.5)) > 13.0, "out of the plaque's own reach");
+        for server in [false, true] {
+            assert!(view_in_reach(t, eye(11.5), at(11.5), Some(stone), server), "server {server}: within 12 of the stone");
+            assert!(!view_in_reach(t, eye(11.5), at(11.5), None, server), "server {server}: with no stone known, the plaque's reach alone");
+        }
+        assert!(view_in_reach(t, eye(11.9), at(11.9), Some(stone), false), "just inside 12 blocks of the stone's centre is in");
+        assert!(!view_in_reach(t, eye(12.2), at(12.2), Some(stone), false), "past 12 the client closes it");
+        assert!(view_in_reach(t, eye(12.9), at(12.9), Some(stone), true), "the server's slack");
+        assert!(!view_in_reach(t, eye(13.2), at(13.2), Some(stone), true), "past 13 the server closes it");
+        // Another target never reads the stone.
+        assert!(!view_in_reach(WorkTarget::Ribbon([40, 80, 40]), eye(11.5), at(11.5), Some(stone), true));
+    }
+
     /// S9-10a carry-in (Codex S9-9 major 3): the worst legal plaque, every list full and every label at its cap, is
     /// fitted under 8 KiB with its slots and their keys trimmed together, and the client takes it.
     #[test]
@@ -661,7 +728,7 @@ mod tests {
         };
         assert!(full.clone().trimmed().encoded_len() > MAX_BODY_BYTES, "dropping every deed line alone does not fit it");
         let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
-        let fitted = full.clone().fitted(&mut keys);
+        let fitted = full.clone().fitted(&mut keys, 0);
         assert!(fitted.encoded_len() <= MAX_BODY_BYTES, "the fitted body is within the bound");
         assert!(fitted.validate().is_ok());
         let WorkBody::Plaque { thanks, to, parts, .. } = &fitted else { panic!("a plaque") };
@@ -684,8 +751,51 @@ mod tests {
         // A body that already fits is untouched, keys and all.
         let small = WorkBody::Ribbon { text: text("r") };
         let mut k = OfferKeys { to: vec![key(1)], thanks_from: vec![], rev: None };
-        assert_eq!(small.clone().fitted(&mut k), small);
+        assert_eq!(small.clone().fitted(&mut k, 3), small);
         assert_eq!(k.to.len(), 1);
+    }
+
+    /// S9 merge review (Codex minor 4): a plaque cut to 8 KiB shows, over successive openings, every received
+    /// thanks and every person to thank; on each page every slot still names its own label and key, and the same
+    /// opening always shows the same page.
+    #[test]
+    fn reopening_a_cut_plaque_turns_to_the_entries_left_out() {
+        let key = |n: usize| WorkKey::Npub(crate::works::state::npub_of(&[u8::try_from(n % 251).unwrap(); 32]));
+        let full = WorkBody::Plaque {
+            name: text(&"n".repeat(LINE_LEN)),
+            finished_day: Some(999_999),
+            size_line: text(&"s".repeat(LINE_LEN)),
+            lines: BoundedList::new((0..MAX_LINES).map(|_| text(&"d".repeat(LINE_LEN))).collect()).unwrap(),
+            thanks: BoundedList::new((0..MAX_THANKS_SHOWN).map(|i| (text(&format!("{i:03}{}", "t".repeat(LINE_LEN))), false)).collect()).unwrap(),
+            to: BoundedList::new((0..MAX_OFFER).map(|i| text(&format!("{i:03}{}", "p".repeat(NAME_LEN)))).collect()).unwrap(),
+            parts: BoundedList::new((0..MAX_PARTS).map(|i| (u8::try_from(i).unwrap(), text(&"q".repeat(NAME_LEN)))).collect()).unwrap(),
+            garlands: 3,
+            may_garland: true,
+        };
+        let keys = || OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
+        let (mut seen_thanks, mut seen_to) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        for page in 1..=8u32 {
+            let mut k = keys();
+            let b = full.clone().fitted(&mut k, page);
+            assert!(b.encoded_len() <= MAX_BODY_BYTES && b.validate().is_ok(), "page {page} fits");
+            let mut again = keys();
+            assert_eq!(full.clone().fitted(&mut again, page), b, "page {page}: the same opening, the same page");
+            assert_eq!(again, k);
+            let WorkBody::Plaque { thanks, to, .. } = &b else { panic!("a plaque") };
+            assert_eq!((k.thanks_from.len(), k.to.len()), (thanks.as_slice().len(), to.as_slice().len()), "a key per slot");
+            for (slot, (l, _)) in thanks.as_slice().iter().enumerate() {
+                let n: usize = l.as_str().unwrap()[..3].parse().unwrap();
+                assert_eq!(k.thanks_from[slot], key(100 + n), "page {page}: thanks slot {slot} names its own giver");
+                seen_thanks.insert(n);
+            }
+            for (slot, l) in to.as_slice().iter().enumerate() {
+                let n: usize = l.as_str().unwrap()[..3].parse().unwrap();
+                assert_eq!(k.to[slot], key(n), "page {page}: person slot {slot} names its own key");
+                seen_to.insert(n);
+            }
+        }
+        assert_eq!(seen_thanks.len(), MAX_THANKS_SHOWN, "every received thanks is reachable by reopening");
+        assert_eq!(seen_to.len(), MAX_OFFER, "every person to thank is reachable by reopening");
     }
 
     #[test]

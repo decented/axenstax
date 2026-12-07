@@ -49,7 +49,7 @@ fn send_op_at(j: &mut Joined, mode: InventoryMode, seq: u32, stone: [i32; 3], op
         j.rc.send_item_action(&protocol::ItemActionPacket { seq, action, events_applied: u32::MAX, hand: crate::hands::Hand::Main });
         return;
     }
-    let pending = Pending { kind: Asked::Work { stone }, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
+    let pending = Pending { kind: Asked::Work { stone, plaque: op.at_plaque() }, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
     let packet = protocol::ItemActionPacket { seq: 0, action, events_applied: 0, hand: crate::hands::Hand::Main };
     route_item(Some(&mut j.rc), &mut j.ui, &j.inv, &j.armour, &None, &mut j.actions, pending, packet)
         .expect("routed")
@@ -345,5 +345,25 @@ fn eight_departed_joiners_leave_no_hold_and_a_ninth_on_site_is_accepted() {
         assert_eq!(holding(&j, 0), 0, "{mode:?}: the departed hold nothing");
         assert_eq!(raise_heard(&mut j, mode, 1, raise_stone(), WorkItemOp::RaiseHold), [(true, 0)], "{mode:?}: the ninth is accepted");
         assert_eq!(holding(&j, 0), 1, "{mode:?}: and counted");
+    }
+}
+
+/// S9 merge review (Codex major 2): a joiner 11.5 blocks from a raised Lighthouse's stone on the side opposite its
+/// plaque (15.5 blocks from the plaque) opens the plaque window and is given a body, in both modes; past the Raise's
+/// reach of the stone (plus the server's slack) it is not.
+#[test]
+fn a_joiner_opposite_the_plaque_within_the_raises_reach_is_given_the_plaque() {
+    for mode in modes() {
+        let (mut j, plaque) = rig(&format!("wv-opposite-{mode:?}"), mode);
+        for z in 24..=48 {
+            for x in 36..=46 {
+                j.hs.server.world.set_block(x, 79, z, crate::block::STONE);
+            }
+        }
+        let feet = |dz: f32| glam::Vec3::new(STONE[0] as f32 + 0.5, 80.0, STONE[2] as f32 + 0.5 - dz);
+        j.hs.server.players[j.i].player.pos = feet(11.5);
+        assert!(j.hs.work_body_for(j.i, WorkTarget::Plaque(plaque), 1).is_some(), "{mode:?}: within 12 of the stone");
+        j.hs.server.players[j.i].player.pos = feet(14.0);
+        assert!(j.hs.work_body_for(j.i, WorkTarget::Plaque(plaque), 1).is_none(), "{mode:?}: beyond the reach of both");
     }
 }
