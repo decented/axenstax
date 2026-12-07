@@ -78,7 +78,9 @@ pub fn state_of(w: &SavedWork) -> u8 {
 }
 
 /// The Works of Place `place` (its incarnation `incarnation`) as `viewer` (a participant key, or none) sees them.
-pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Option<&WorkKey>) -> [Option<WorkView>; WORKS_PER_PLACE] {
+/// `visit` is a keyless joiner's visit token (S9-10a carry-in, Codex S9-9 minor 2): with no key, its own garland of
+/// this visit sets [`FLAG_YOU_GARLANDED`], as its plaque body already hides the button by it.
+pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Option<&WorkKey>, visit: Option<&crate::works::plaque::Giver>) -> [Option<WorkView>; WORKS_PER_PLACE] {
     let mut out = [None; WORKS_PER_PLACE];
     if world.works.is_empty() {
         return out;
@@ -94,6 +96,10 @@ pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Opt
             if world.works_garlands.gave(work, me) {
                 flags |= FLAG_YOU_GARLANDED;
             }
+        } else if let Some(giver) = visit
+            && world.works_garlands.gave_as(work, giver)
+        {
+            flags |= FLAG_YOU_GARLANDED;
         }
         if world.works_garlands.drawn(work) > 0 {
             flags |= FLAG_GARLANDS;
@@ -215,6 +221,35 @@ impl WorkBody {
             *lines = BoundedList::new(v).expect("shorter than before");
         }
         self
+    }
+
+    /// S9-10a carry-in (Codex S9-9 major 3) — the server's whole fit: [`Self::trimmed`], then, while the body is
+    /// still past [`MAX_BODY_BYTES`], the last entry of the longer of the plaque's actionable lists (its received
+    /// thanks, its people to thank) goes, and `keys` lose the slots behind it, so every slot sent still names the
+    /// key it did. A legal full plaque (64 thanks, 64 people, every label at its cap) always fits once this returns.
+    pub fn fitted(self, keys: &mut OfferKeys) -> Self {
+        let mut b = self.trimmed();
+        while b.encoded_len() > MAX_BODY_BYTES {
+            let Self::Plaque { thanks, to, .. } = &mut b else { break };
+            let (nt, nto) = (thanks.as_slice().len(), to.as_slice().len());
+            if nt == 0 && nto == 0 {
+                break;
+            }
+            if nt >= nto {
+                let mut v = std::mem::replace(thanks, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+                v.pop();
+                *thanks = BoundedList::new(v).expect("shorter than before");
+            } else {
+                let mut v = std::mem::replace(to, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+                v.pop();
+                *to = BoundedList::new(v).expect("shorter than before");
+            }
+        }
+        if let Self::Plaque { thanks, to, .. } = &b {
+            keys.thanks_from.truncate(thanks.as_slice().len());
+            keys.to.truncate(to.as_slice().len());
+        }
+        b
     }
 
     /// The lines a window draws, in order (title first).
@@ -343,6 +378,10 @@ pub struct OpenWork {
     pub sent: Option<WorkBody>,
     pub sent_tick: u64,
     pub refreshed_tick: Option<u64>,
+    /// S9-10a carry-in (Codex S9-9 major 4) — the client closed the view while a typed op under it still waited in
+    /// the seat's action queue: the offer stands for that op, nothing more is sent, and the view ends once no op
+    /// under this opening waits.
+    pub closing: bool,
 }
 
 impl OpenWork {
@@ -385,6 +424,7 @@ impl WorkSlot {
             sent: Some(body),
             sent_tick: tick,
             refreshed_tick: None,
+            closing: false,
         });
         self.offers
     }
@@ -413,9 +453,21 @@ impl WorkSlot {
         true
     }
 
-    /// A push of a change is allowed at most once per [`REFRESH_TICKS`] since the last body.
+    /// A push of a change is allowed at most once per [`REFRESH_TICKS`] since the last body (never to a closing view).
     pub fn push_window_open(&self, tick: u64) -> bool {
-        self.open.as_ref().is_some_and(|o| tick.saturating_sub(o.sent_tick) >= REFRESH_TICKS)
+        self.open.as_ref().is_some_and(|o| !o.closing && tick.saturating_sub(o.sent_tick) >= REFRESH_TICKS)
+    }
+
+    /// The client closed the view while an op under it waits: keep the offer for that op only.
+    pub fn close_after_queue(&mut self) {
+        if let Some(o) = &mut self.open {
+            o.closing = true;
+        }
+    }
+
+    /// Is the open view one the client already closed?
+    pub fn closing(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.closing)
     }
 
     /// Is `body` (with its keys) different from what was last sent?
@@ -591,6 +643,51 @@ mod tests {
         assert_eq!(text::<2>("héllo").as_str().unwrap(), "h", "never inside é");
     }
 
+    /// S9-10a carry-in (Codex S9-9 major 3): the worst legal plaque, every list full and every label at its cap, is
+    /// fitted under 8 KiB with its slots and their keys trimmed together, and the client takes it.
+    #[test]
+    fn a_full_plaque_with_every_label_at_its_cap_fits_with_its_slots() {
+        let key = |n: usize| WorkKey::Npub(crate::works::state::npub_of(&[u8::try_from(n % 251).unwrap(); 32]));
+        let full = WorkBody::Plaque {
+            name: text(&"n".repeat(LINE_LEN)),
+            finished_day: Some(999_999),
+            size_line: text(&"s".repeat(LINE_LEN)),
+            lines: BoundedList::new((0..MAX_LINES).map(|_| text(&"d".repeat(LINE_LEN))).collect()).unwrap(),
+            thanks: BoundedList::new((0..MAX_THANKS_SHOWN).map(|i| (text(&format!("{i:03}{}", "t".repeat(LINE_LEN))), false)).collect()).unwrap(),
+            to: BoundedList::new((0..MAX_OFFER).map(|i| text(&format!("{i:03}{}", "p".repeat(NAME_LEN)))).collect()).unwrap(),
+            parts: BoundedList::new((0..MAX_PARTS).map(|i| (u8::try_from(i).unwrap(), text(&"q".repeat(NAME_LEN)))).collect()).unwrap(),
+            garlands: 3,
+            may_garland: true,
+        };
+        assert!(full.clone().trimmed().encoded_len() > MAX_BODY_BYTES, "dropping every deed line alone does not fit it");
+        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
+        let fitted = full.clone().fitted(&mut keys);
+        assert!(fitted.encoded_len() <= MAX_BODY_BYTES, "the fitted body is within the bound");
+        assert!(fitted.validate().is_ok());
+        let WorkBody::Plaque { thanks, to, parts, .. } = &fitted else { panic!("a plaque") };
+        assert!(!thanks.as_slice().is_empty() && !to.as_slice().is_empty(), "both lists keep entries");
+        assert_eq!(parts.as_slice().len(), MAX_PARTS, "the parts stay");
+        assert_eq!(keys.to.len(), to.as_slice().len(), "a key for every person slot");
+        assert_eq!(keys.thanks_from.len(), thanks.as_slice().len(), "a key for every thanks slot");
+        for (i, l) in to.as_slice().iter().enumerate() {
+            assert!(l.as_str().unwrap().starts_with(&format!("{i:03}")), "slot {i} is still its own label");
+            assert_eq!(keys.to[i], key(i), "and its own key");
+        }
+        for (i, (l, _)) in thanks.as_slice().iter().enumerate() {
+            assert!(l.as_str().unwrap().starts_with(&format!("{i:03}")), "thanks slot {i}");
+            assert_eq!(keys.thanks_from[i], key(100 + i));
+        }
+        let t = WorkTarget::Plaque([0, 0, 0]);
+        let mut c = WorkClient::default();
+        let req = c.open(t, 0, 0);
+        assert_eq!(c.receive(reply(t, req.opening, Some(fitted)), 1), Received::Updated, "the client takes it");
+        // A body that already fits is untouched, keys and all.
+        let small = WorkBody::Ribbon { text: text("r") };
+        let mut k = OfferKeys { to: vec![key(1)], thanks_from: vec![], rev: None };
+        assert_eq!(small.clone().fitted(&mut k), small);
+        assert_eq!(k.to.len(), 1);
+    }
+
     #[test]
     fn work_view_refresh_is_bounded_per_seat() {
         let t = WorkTarget::Stone([0, 0, 0]);
@@ -645,12 +742,23 @@ mod tests {
         let mut world = World::new();
         let row = testing::raised(key, (3, 70, 3));
         world.works.pick(row).expect("the row fits");
-        let mut w = place_works(&world, key, 1, Some(&testing::person(9)));
+        let mut w = place_works(&world, key, 1, Some(&testing::person(9)), None);
         assert_eq!(w[0], Some(WorkView { stone: [3, 70, 3], state: STATE_RAISED_LESSER, flags: FLAG_HAND_READY }), "the Lighthouse is id 1, slot 0");
         assert!(w[1..].iter().all(Option::is_none));
-        let home = place_works(&world, key, 1, Some(&WorkKey::Home));
+        let home = place_works(&world, key, 1, Some(&WorkKey::Home), None);
         assert_eq!(home[0].map(|v| v.flags & FLAG_THANKS_FOR_YOU), Some(0), "the home thanks has its Ribbon hung");
-        assert_eq!(place_works(&world, key, 2, None), [None; WORKS_PER_PLACE], "another incarnation's Work is not this Place's");
+        assert_eq!(place_works(&world, key, 2, None, None), [None; WORKS_PER_PLACE], "another incarnation's Work is not this Place's");
+        // S9-10a — a keyless joiner's garland of this visit is its own "you left a garland", and only this visit's.
+        let visit = crate::works::plaque::Giver::Joined { slot: 2, generation: 7 };
+        let work = crate::works::holder::WorkRef { place: key, incarnation: 1, id: 1 };
+        assert_eq!(place_works(&world, key, 1, None, Some(&visit))[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "none given yet");
+        assert!(world.works_garlands.give_as(work, visit.clone()));
+        let kl = place_works(&world, key, 1, None, Some(&visit))[0].expect("the Work").flags;
+        assert_eq!(kl & (FLAG_YOU_GARLANDED | FLAG_GARLANDS), FLAG_YOU_GARLANDED | FLAG_GARLANDS, "its own garland, by its visit token");
+        let next = crate::works::plaque::Giver::Joined { slot: 2, generation: 8 };
+        assert_eq!(place_works(&world, key, 1, None, Some(&next))[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "the next visit gave none");
+        assert_eq!(place_works(&world, key, 1, None, None)[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "no token, no bit");
+        world.works_garlands.clear();
         let one = crate::places_wire::PlaceView { works: w, ..empty };
         let bytes = bincode::serialize(&one).unwrap();
         assert_eq!(bytes.len(), 47, "one Work: 33 + 14");

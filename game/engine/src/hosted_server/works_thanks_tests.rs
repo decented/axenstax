@@ -191,35 +191,90 @@ fn a_stale_offer_after_a_wash_or_restore_answers_look_again() {
     }
 }
 
+/// S9-10a carry-in (Codex S9-9 minor 3): a served thanks' body-bearing reply is in flight when the seat dies (the
+/// server's own view lifecycle closes it and says so once) or its world changes (the client's window closes as a
+/// world change closes it); arriving after, it attaches nothing.
 #[test]
 fn a_thanks_reply_arriving_after_death_or_world_change_attaches_nothing() {
     for mode in modes() {
-        // Death: the seat's window goes (the client closes its view) and the server refuses the thanks it sent.
+        // Death: the thanks is served and its new body sent; the body dies before the client reads it.
         let (mut j, plaque) = rig(&format!("wt-death-{mode:?}"), mode, Some(GIVER));
         let (opening, offer) = open_plaque(&mut j, plaque);
-        j.hs.server.players[j.i].combat.dead = true;
-        send_op(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 });
-        j.rc.close_work();
-        for _ in 0..30 {
-            j.pump();
+        assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [(true, 0)], "{mode:?}: served");
+        for _ in 0..25 {
+            j.hs.tick();
         }
-        assert_eq!(thanks_from(&j, GIVER), 0, "{mode:?}: a dead seat leaves no thanks");
-        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: and nothing comes back to a window");
+        let sent = j.hs.work_slots[j.i].open().map(|o| o.offer);
+        assert!(sent.is_some_and(|o| o != offer), "{mode:?}: the new body went out under a new offer, unread");
+        let sp = &mut j.hs.server.players[j.i];
+        sp.combat.health = 0.0;
+        sp.combat.dead = true;
+        j.hs.tick();
+        assert!(j.hs.work_slots[j.i].open().is_none(), "{mode:?}: the server's view lifecycle closed the dead seat's view");
+        j.rc.poll();
+        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: the body arrived, then the close; no window");
+        assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}: the thanks itself stands");
 
-        // A world change in the frame the thanks went: the accepted thanks' new body is for an opening no window has.
+        // A world change: the client's window closes (as `close_joined_work` does at a world change) while the
+        // served thanks' body-bearing reply is in flight.
         let (mut j, plaque) = rig(&format!("wt-change-{mode:?}"), mode, Some(GIVER));
         let (opening, offer) = open_plaque(&mut j, plaque);
-        let _ = heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 });
-        assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}: the thanks itself was served");
+        assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [(true, 0)], "{mode:?}: served");
+        for _ in 0..25 {
+            j.hs.tick();
+        }
+        assert!(j.hs.work_slots[j.i].open().is_some_and(|o| o.offer != offer), "{mode:?}: a body-bearing reply in flight");
         j.rc.close_work();
+        j.rc.poll();
+        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: nothing attaches to a closed window");
         for _ in 0..30 {
             j.pump();
         }
-        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: nothing attaches to a closed window");
-        // The next connection's window state never takes the old connection's reply.
-        let mut fresh = crate::works_wire::WorkClient::default();
-        let old = crate::works_wire::WorkReply { target: WorkTarget::Plaque(plaque), incarnation: 1, opening, offer, body: None };
-        assert_eq!(fresh.receive(old, 0), crate::works_wire::Received::Ignored, "{mode:?}");
-        assert!(fresh.target().is_none(), "{mode:?}");
+        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: nor later");
+        assert!(j.hs.work_slots[j.i].open().is_none(), "{mode:?}: the server's view ended with the close");
+    }
+}
+
+/// S9-10a carry-in (Codex S9-9 major 4): a Strict `HangRibbon` queued behind a spent item budget keeps the view it
+/// was made under past the client's `Close` at the next sync, is judged on it and hangs; the view then ends.
+#[test]
+fn a_queued_strict_ribbon_keeps_its_view_past_the_close() {
+    let mode = crate::action_identity::InventoryMode::Strict;
+    let (mut j, plaque) = rig("wt-queued-ribbon", mode, Some(GIVER));
+    let (opening, offer) = open_plaque(&mut j, plaque);
+    let (on, cell) = beside_feet(&j);
+    for seq in 1..=6 {
+        send_op(&mut j, mode, seq, opening, WorkItemOp::RaiseLetGo);
+    }
+    send_op(&mut j, mode, 7, opening, hang(offer, on));
+    j.rc.close_work();
+    j.hs.tick();
+    assert!(j.hs.work_slots[j.i].open().is_some(), "the Close waits for the queued ops under its opening");
+    for _ in 0..10 {
+        j.pump();
+    }
+    assert_eq!(j.hs.server.world.get_block(cell.0, cell.1, cell.2), crate::block::RIBBON, "the queued Ribbon hung");
+    assert!(row(&j).ribbons.iter().any(|(c, g)| *c == cell && *g == person(OTHER)));
+    assert!(j.hs.work_slots[j.i].open().is_none(), "and the view ended once it was judged");
+    assert!(j.rc.work_target().is_none(), "the client's window stays closed");
+}
+
+/// S9-10a carry-in (Codex S9-9 minor 1): a replacement Work under a new Place incarnation at the same plaque cell
+/// closes the open opening (told once, `None`), never shows under it.
+#[test]
+fn a_new_incarnation_under_an_open_view_closes_the_opening() {
+    for mode in modes() {
+        let (mut j, plaque) = rig(&format!("wt-incarnation-{mode:?}"), mode, Some(GIVER));
+        let _ = open_plaque(&mut j, plaque);
+        let mut saved = j.hs.server.world.works.to_saved();
+        for r in &mut saved.works {
+            r.incarnation += 1;
+        }
+        j.hs.server.world.works.install(saved);
+        for _ in 0..30 {
+            j.pump();
+        }
+        assert!(j.hs.work_slots[j.i].open().is_none(), "{mode:?}: the opening closed");
+        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: and the client was told");
     }
 }

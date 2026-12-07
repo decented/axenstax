@@ -102,7 +102,7 @@ impl GameState {
             let held = match stone {
                 Some(stone) if holding => {
                     let name = self.world_name.clone();
-                    crate::works::raise::hold_local(&mut self.world, pidx, stone, self.tick_counter, || pick::saved_owner(&name))
+                    crate::works::raise::hold_local(&mut self.world, pidx, stone, self.players[pidx].player.pos, self.tick_counter, || pick::saved_owner(&name))
                 }
                 _ => false,
             };

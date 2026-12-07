@@ -26156,6 +26156,11 @@ impl super::GameState {
             crate::joiner_actions::Asked::UseBlock { cell, .. } => {
                 crate::block_use::rack_note_toast(note, self.world.drying_racks.get(&(cell[0], cell[1], cell[2])))
             }
+            // Tier 3 S9-10a — a plaque op's `LookAgain` is shown (the Ribbon went unhung, the thanks unrecorded).
+            crate::joiner_actions::Asked::Work { stone } => {
+                let on_plaque = self.world.get_block(stone[0], stone[1], stone[2]) == crate::block::WORK_PLAQUE;
+                crate::works_join_game::work_note_toast(note, on_plaque).map(str::to_string)
+            }
             _ => note.toast().map(str::to_string),
         };
         if let Some(msg) = msg {

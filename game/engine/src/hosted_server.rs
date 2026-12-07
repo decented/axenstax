@@ -8392,13 +8392,15 @@ impl HostedServer {
                 let standing = self.joiner_standing_key(i);
                 // Tier 3 S9-9 — each Place's Works as this joiner's verified key sees them (`works_wire::place_works`).
                 let viewer = crate::works::keys::joiner(self.server.players[i].verified_pubkey);
+                // S9-10a — a keyless joiner's garland is known by its visit (slot and attach generation).
+                let visit = crate::works::plaque::Giver::Joined { slot: i, generation: self.server.players[i].attach_gen };
                 let world = &self.server.world;
                 let planned = self.place_sent[i].plan(
                     self.server_tick,
                     &world.places,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     standing.as_ref(),
-                    |p| crate::works_wire::place_works(world, p.key, p.incarnation, viewer.as_ref()),
+                    |p| crate::works_wire::place_works(world, p.key, p.incarnation, viewer.as_ref(), Some(&visit)),
                 );
                 for packet in planned {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);

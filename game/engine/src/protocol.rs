@@ -1523,7 +1523,8 @@ pub enum ItemAction {
     /// names an `offer` is served only when `opening` and `offer` both match the seat's open view,
     /// else `ItemNote::LookAgain`. A joined `Pick` or `BuildStage` is refused `NotYet`, a
     /// `RaiseAgain` `NotAgain`. Served by the same `works::` functions a local seat calls. Moves no
-    /// item and predicts nothing. Index 16 on `tier3-s9`; 17 after `PlanCopy` at the merge.
+    /// item and predicts nothing. Index 17 on `tier3-s9` (after `Hearth` = 16); at the merge with
+    /// journey-spec, where `PlanCopy` is 17, `Work` goes after it as 18, under the next protocol (113).
     Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
 }
 
@@ -3332,7 +3333,7 @@ pub struct ServerAnnouncePacket {
 ///   incarnation, opening, offer: u32, body: Option<WorkBody> }` (labels only, at most 8 KiB, only to the asker,
 ///   reach-checked, a refresh at most once per 20 ticks per seat, one open view per seat, `None` once when the
 ///   view can no longer stand; the client drops a reply whose `opening` is not its open window's). `ItemAction::Work
-///   { stone, opening, op }` (index 16 here, 17 after S6b's `PlanCopy` at the merge), ops append-only: `Pick(id)`,
+///   { stone, opening, op }` (index 17 here, after `Hearth` = 16; 18 at the merge, after S6b's `PlanCopy` = 17, under protocol 113), ops append-only: `Pick(id)`,
 ///   `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer,
 ///   thanks_slot, cell, face }`, `RaiseAgain`. `ItemNote` 34 `LookAgain` (S6b-1's number and meaning), then 35
 ///   `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41
@@ -4883,6 +4884,21 @@ mod tests {
             assert_eq!(&payload[end..end + 4], &9u32.to_le_bytes(), "events_applied");
             assert_eq!(&payload[end + 4..], &0u32.to_le_bytes(), "and the hand closes it");
         }
+        // v111 (Tier 3 S9-9) — Work = 17 on tier3-s9 (after Hearth = 16). At the merge with
+        // journey-spec (PlanCopy = 17) it becomes 18 under protocol 113; this pin moves with it.
+        let work = ItemActionPacket {
+            seq: 26,
+            action: ItemAction::Work { stone: [1, 2, 3], opening: 7, op: crate::works_wire::WorkItemOp::RaiseHold },
+            events_applied: 0,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &work);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), work);
+        assert_eq!(&payload[4..8], &17u32.to_le_bytes(), "Work = 17 on tier3-s9");
+        assert_eq!(&payload[8..12], &1i32.to_le_bytes(), "the stone");
+        assert_eq!(&payload[20..24], &7u32.to_le_bytes(), "the opening");
+        assert_eq!(&payload[24..28], &2u32.to_le_bytes(), "WorkItemOp::RaiseHold = 2");
 
         let outcome = ItemActionOutcomePacket {
             seq: 12,

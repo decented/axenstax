@@ -271,6 +271,23 @@ fn a_joined_raise_hold_is_served_lapses_and_lets_go_in_both_modes() {
     }
 }
 
+/// S9-10a carry-in (Codex S9-9 major 2): the server reads its own body's feet; from beyond 12 blocks a hold is
+/// refused `OutOfReach` and takes nothing, in both modes.
+#[test]
+fn a_joined_hold_from_beyond_twelve_blocks_is_refused_in_both_modes() {
+    use crate::item_actions::ItemNote;
+    for mode in modes() {
+        let mut j = raising_rig(&format!("wv-far-{mode:?}"), mode, 2, Some([0x5A; 32]));
+        let s = crate::test_integration::works_raise::RAISE_STONE;
+        j.hs.server.players[j.i].player.pos = glam::Vec3::new(s.0 as f32 + 0.5, s.1 as f32 + 0.5, s.2 as f32 + 13.0);
+        assert_eq!(raise_heard(&mut j, mode, 1, raise_stone(), WorkItemOp::RaiseHold), [refused(ItemNote::OutOfReach)], "{mode:?}: from afar");
+        j.hs.server.players[j.i].player.pos = glam::Vec3::new(s.0 as f32 + 0.5, s.1 as f32, s.2 as f32 + 3.5);
+        assert_eq!(holding(&j, 0), 0, "{mode:?}: walked in, nothing was kept");
+        assert_eq!(raise_heard(&mut j, mode, 2, raise_stone(), WorkItemOp::RaiseHold), [(true, 0)], "{mode:?}: on site");
+        assert_eq!(holding(&j, 0), 1, "{mode:?}");
+    }
+}
+
 #[test]
 fn a_joiner_raises_a_lighthouse_on_a_dedicated_server_by_its_hold() {
     for mode in modes() {

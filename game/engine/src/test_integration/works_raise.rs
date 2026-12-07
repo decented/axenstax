@@ -52,13 +52,16 @@ fn at_raise() -> World {
     at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3)
 }
 
+/// The stone's centre: feet here are within reach.
+const CENTRE: Vec3 = Vec3::new(STONE.0 as f32 + 0.5, STONE.1 as f32 + 0.5, STONE.2 as f32 + 0.5);
+
 /// A body at the stone's centre plus `off`, alive.
 fn body(seat: usize, off: Vec3) -> SeatBody {
     SeatBody { seat, feet: Vec3::new(STONE.0 as f32 + 0.5, STONE.1 as f32 + 0.5, STONE.2 as f32 + 0.5) + off, alive: true, joined: None }
 }
 
 fn hold(w: &mut World, seat: usize, tick: u64) -> bool {
-    raise::hold_local(w, seat, STONE, tick, || None)
+    raise::hold_local(w, seat, STONE, CENTRE, tick, || None)
 }
 
 fn beat(w: &mut World, tick: u64, bodies: &[SeatBody]) -> Vec<Cell> {
@@ -147,7 +150,7 @@ fn home_and_its_bound_persona_hold_once() {
     let _g = persona_bound::bound_as(1, Some(A));
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
     let owner = crate::works::state::npub_of(&A);
-    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())));
+    assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 390, || Some(owner.clone())));
     assert_eq!(row(&w).home_as, Some(person(A)), "the owner's proven persona binds the home credit");
     assert!(hold(&mut w, 1, T0 + 391));
     let bodies = [body(0, Vec3::ZERO), body(1, Vec3::X)];
@@ -258,7 +261,7 @@ fn two_local_personas_raise_a_full_work() {
     let _g = persona_bound::bound_as(1, Some(A));
     let mut w = at_raise_with([Setter::Person(person(A)), Setter::Person(person(B)), Setter::Hand, Setter::Hand], 2, 2);
     let owner = crate::works::state::npub_of(&super::works_build::O);
-    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())));
+    assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 390, || Some(owner.clone())));
     assert!(hold(&mut w, 1, T0 + 390));
     assert_eq!(row(&w).home_as, None, "A is not the owner: the home credit stays its own person");
     beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO), body(1, Vec3::X)]);
@@ -635,7 +638,7 @@ fn stale_holds_never_lock_out_the_cap() {
     }
     persona_bound::rebind(9, Some(super::works_build::O));
     let owner = crate::works::state::npub_of(&super::works_build::O);
-    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 390, || Some(owner.clone())), "the owner, ninth, can hold");
+    assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 390, || Some(owner.clone())), "the owner, ninth, can hold");
     beat(&mut w, T0 + 400, &[body(0, Vec3::ZERO)]);
     assert!(raised(&w), "and the hold counts");
 }
@@ -751,12 +754,12 @@ fn released_holds_alone_and_expired_holds_alone_are_pruned() {
     let owner = crate::works::state::npub_of(&super::works_build::O);
     let work = |w: &World| crate::works::holder::WorkRef { place: PLACE, incarnation: row(w).incarnation, id: 1 };
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
-    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 10, || Some(owner.clone())));
+    assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 10, || Some(owner.clone())));
     raise::release_local(&mut w, 0);
     assert!(hold(&mut w, 1, T0 + 11));
     assert_eq!(w.works_holds.held_for(work(&w)), 1, "the released hold is gone, though not expired");
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
-    assert!(raise::hold_local(&mut w, 0, STONE, T0 + 10, || Some(owner.clone())));
+    assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 10, || Some(owner.clone())));
     assert!(hold(&mut w, 1, T0 + 10 + HOLD_LEASE));
     assert_eq!(w.works_holds.held_for(work(&w)), 2, "a hold exactly a lease old stays");
     assert!(hold(&mut w, 1, T0 + 11 + HOLD_LEASE));
@@ -838,7 +841,39 @@ fn jbody(slot: usize, generation: u32, off: Vec3) -> SeatBody {
 }
 
 fn hold_joined(w: &mut World, slot: usize, generation: u32, key: Option<[u8; 32]>, tick: u64) -> Result<(), raise::JoinedHoldRefusal> {
-    raise::hold_joined(w, slot, generation, STONE, key.map(person), tick)
+    raise::hold_joined(w, slot, generation, STONE, CENTRE, key.map(person), tick)
+}
+
+/// S9-10a carry-in (Codex S9-9 major 2): a hold is taken or refreshed only from within 12 blocks of the stone, so
+/// eight joiners from afar cannot fill the cap and lock out a player on site, and a hold refused from afar does not
+/// count after its body walks in without a fresh hold.
+#[test]
+fn a_hold_from_afar_takes_no_place_under_the_cap() {
+    let far = CENTRE + Vec3::new(12.5, 0.0, 0.0);
+    let mut w = at_raise();
+    for slot in 1..=8 {
+        let key = [slot as u8; 32];
+        assert_eq!(
+            raise::hold_joined(&mut w, slot, 7, STONE, far, Some(person(key)), T0 + 390),
+            Err(raise::JoinedHoldRefusal::TooFar),
+            "joiner {slot} from 12.5 blocks"
+        );
+    }
+    let wr = crate::works::holder::WorkRef { place: row(&w).place, incarnation: row(&w).incarnation, id: row(&w).id };
+    assert_eq!(w.works_holds.held_for(wr), 0, "nothing from afar is kept");
+    assert!(!raise::hold_local(&mut w, 0, STONE, far, T0 + 390, || None), "a local seat from afar holds nothing either");
+    assert_eq!(raise::hold_joined(&mut w, 9, 7, STONE, CENTRE + Vec3::new(12.0, 0.0, 0.0), Some(person(B)), T0 + 390), Ok(()), "on site at 12 blocks");
+    // Refused from afar, then walked in with no fresh hold: nothing counts.
+    let mut w = at_raise();
+    assert_eq!(raise::hold_joined(&mut w, 2, 7, STONE, far, Some(person(B)), T0 + 390), Err(raise::JoinedHoldRefusal::TooFar));
+    beat(&mut w, T0 + 400, &[jbody(2, 7, Vec3::ZERO)]);
+    assert!(!raised(&w), "a hold refused from afar does not count when its body walks in");
+    // A refresh from afar keeps nothing new either: the hold taken on site lapses with its lease.
+    let mut w = at_raise();
+    assert_eq!(hold_joined(&mut w, 2, 7, Some(B), T0 + 100), Ok(()));
+    assert_eq!(raise::hold_joined(&mut w, 2, 7, STONE, far, Some(person(B)), T0 + 250), Err(raise::JoinedHoldRefusal::TooFar));
+    beat(&mut w, T0 + 400, &[jbody(2, 7, Vec3::ZERO)]);
+    assert!(!raised(&w), "the refresh from afar did not renew the lease");
 }
 
 #[test]
@@ -886,7 +921,7 @@ fn a_joined_let_go_releases_and_a_keyless_or_idle_hold_is_refused() {
     let mut w = at_raise();
     assert_eq!(hold_joined(&mut w, 2, 7, None, T0 + 390), Err(raise::JoinedHoldRefusal::NoKey), "no verified key, no hold");
     assert_eq!(
-        raise::hold_joined(&mut w, 2, 7, (STONE.0 + 1, STONE.1, STONE.2), Some(person(B)), T0 + 390),
+        raise::hold_joined(&mut w, 2, 7, (STONE.0 + 1, STONE.1, STONE.2), CENTRE, Some(person(B)), T0 + 390),
         Err(raise::JoinedHoldRefusal::NotRaising),
         "no Work there"
     );

@@ -113,12 +113,14 @@ impl HostedServer {
                     garlands: u8::try_from(b.garlands.min(crate::works::plaque::GARLANDS_DRAWN)).unwrap_or(0),
                     may_garland,
                 };
-                let keys = OfferKeys {
+                let mut keys = OfferKeys {
                     to: to.into_iter().map(|(k, _)| k).collect(),
                     thanks_from: thanks.into_iter().map(|t| t.from).collect(),
                     rev: world.works.rev(at),
                 };
-                (body.trimmed(), keys, w.incarnation)
+                // S9-10a — the lists and the slots behind them are fitted to 8 KiB together.
+                let body = body.fitted(&mut keys);
+                (body, keys, w.incarnation)
             }
             WorkTarget::Ribbon(_) => {
                 let t = crate::works::plaque::ribbon_text(world, cell, crate::works::names::Route::Joined);
@@ -158,6 +160,8 @@ impl HostedServer {
                     return;
                 }
                 match self.work_body_for(i, req.target) {
+                    // S9-10a — the Work under the view is another incarnation's now: the opening closes.
+                    Some((_, _, inc)) if self.incarnation_moved(i, inc) => self.close_work_view(i),
                     Some((body, keys, inc)) => {
                         let offer = self.work_slots[i].record_sent(body.clone(), keys, tick);
                         self.send_work_reply(i, &WorkReply { target: req.target, incarnation: inc, opening: req.opening, offer, body: Some(body) });
@@ -167,10 +171,32 @@ impl HostedServer {
             }
             WorkViewOp::Close => {
                 if self.work_slots[i].names_open(req.target, req.opening) {
-                    self.work_slots[i].end();
+                    // S9-10a — a typed op under this opening still waiting in the seat's queue (a Strict
+                    // `HangRibbon` behind a spent item budget) keeps its view until it is judged.
+                    if self.queued_work_under(i, req.opening) {
+                        self.work_slots[i].close_after_queue();
+                    } else {
+                        self.work_slots[i].end();
+                    }
                 }
             }
         }
+    }
+
+    /// Is joiner `i`'s open view on another incarnation than `inc`, the one its target reads now (S9-10a)?
+    fn incarnation_moved(&self, i: usize, inc: u32) -> bool {
+        self.work_slots.get(i).and_then(|s| s.open()).is_some_and(|o| o.incarnation != inc)
+    }
+
+    /// Does joiner `i`'s typed action queue still hold an `ItemAction::Work` under `opening` (S9-10a)?
+    fn queued_work_under(&self, i: usize, opening: u32) -> bool {
+        let Some(q) = self.server.players.get(i).and_then(|sp| sp.action_queue.as_ref()) else { return false };
+        q.iter().any(|queued| {
+            crate::action_wire::ActionPacket::decode(&queued.payload).is_ok_and(|p| {
+                matches!(&p.intent, crate::action_wire::ActionIntent::Item(req)
+                    if matches!(req.action, protocol::ItemAction::Work { opening: o, .. } if o == opening))
+            })
+        })
     }
 
     /// The open view ends and the joiner is told once (`None`).
@@ -186,6 +212,14 @@ impl HostedServer {
     /// anything in it changed, at most once per 20 ticks.
     pub(super) fn tick_work_view(&mut self, i: usize) {
         let Some(target) = self.work_slots.get(i).and_then(|s| s.open()).and_then(|o| o.target) else { return };
+        // S9-10a — a view the client closed stands only while an op under it waits; it ends silently after.
+        if self.work_slots[i].closing() {
+            let opening = self.work_slots[i].open().map_or(0, |o| o.opening);
+            if !self.queued_work_under(i, opening) {
+                self.work_slots[i].end();
+            }
+            return;
+        }
         if !self.work_view_stands(i, target) {
             self.close_work_view(i);
             return;
@@ -198,6 +232,12 @@ impl HostedServer {
             self.close_work_view(i);
             return;
         };
+        // S9-10a carry-in (Codex S9-9 minor 1) — a replacement Work under a new Place incarnation is never shown
+        // under the old opening (its buttons would fail the incarnation check): the opening closes, told once.
+        if self.incarnation_moved(i, inc) {
+            self.close_work_view(i);
+            return;
+        }
         if self.work_slots[i].changed(&body, &keys) {
             let opening = self.work_slots[i].open().map_or(0, |o| o.opening);
             let offer = self.work_slots[i].record_sent(body.clone(), keys, tick);
@@ -223,18 +263,20 @@ impl HostedServer {
         {
             return Err(ItemNote::LookAgain);
         }
-        let (generation, raw, eye) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey), sp.player.eye_pos());
+        let (generation, raw, eye, feet) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey), sp.player.eye_pos(), sp.player.pos);
         let cell = (stone[0], stone[1], stone[2]);
         match op {
             // S9-9 piece 2a — the joined Raise: one hold per participant, bound to this connection's visit (slot and
             // attach generation), kept by the 200-tick lease (the client refreshes every 100 ticks while held).
             WorkItemOp::RaiseHold => {
                 let tick = self.server.tick_counter;
-                return crate::works::raise::hold_joined(&mut self.server.world, i, generation, cell, raw, tick).map_err(|r| match r {
+                return crate::works::raise::hold_joined(&mut self.server.world, i, generation, cell, feet, raw, tick).map_err(|r| match r {
                     crate::works::raise::JoinedHoldRefusal::NotRaising => ItemNote::NotRaising,
                     crate::works::raise::JoinedHoldRefusal::NoKey => ItemNote::SignInToHelp,
                     // Eight others hold it: nothing to say about them.
                     crate::works::raise::JoinedHoldRefusal::Full => ItemNote::LookAgain,
+                    // S9-10a — a hold from beyond 12 blocks is never taken or refreshed.
+                    crate::works::raise::JoinedHoldRefusal::TooFar => ItemNote::OutOfReach,
                 });
             }
             WorkItemOp::RaiseLetGo => {

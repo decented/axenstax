@@ -249,6 +249,13 @@ pub fn raising_at(world: &World, stone: Cell) -> bool {
 
 const HOLD_WHAT: &str = "works::hold";
 
+/// Are `feet` within [`HOLD_REACH`] of the stone's centre (the reach a hold is counted by)? S9-10a carry-in: a hold is
+/// taken or refreshed only from here, so a hold from afar never takes a place under the cap or replaces one.
+pub fn within_hold_reach(stone: Cell, feet: Vec3) -> bool {
+    let centre = Vec3::new(stone.0 as f32 + 0.5, stone.1 as f32 + 0.5, stone.2 as f32 + 0.5);
+    (feet - centre).length_squared() <= HOLD_REACH * HOLD_REACH
+}
+
 /// The row of the Work at `stone` when it is in its Raise step and Works are awake: the one gate every hold passes.
 fn raising_row(world: &World, stone: Cell) -> Option<usize> {
     if super::pick::asleep() || !raising_at(world, stone) {
@@ -260,9 +267,13 @@ fn raising_row(world: &World, stone: Cell) -> Option<usize> {
 /// Local seat `seat` holds Use on the stone at `stone` this tick: inside the seat's sign-in commit under one
 /// `Stamp::at` read, its participant (`keys::acting`, which binds an unbound home credit for a proven persona;
 /// `owner` is read only then) takes or refreshes its hold. Nothing when the Work there is not in its Raise step,
-/// Works sleep, or the Work already keeps [`MAX_HOLDS`] holds of others. True when a hold was taken or refreshed.
-pub fn hold_local(world: &mut World, seat: usize, stone: Cell, tick: u64, owner: impl FnOnce() -> Option<String>) -> bool {
+/// Works sleep, the seat's `feet` are beyond [`HOLD_REACH`], or the Work already keeps [`MAX_HOLDS`] holds of others.
+/// True when a hold was taken or refreshed.
+pub fn hold_local(world: &mut World, seat: usize, stone: Cell, feet: Vec3, tick: u64, owner: impl FnOnce() -> Option<String>) -> bool {
     let Some(at) = raising_row(world, stone) else { return false };
+    if !within_hold_reach(stone, feet) {
+        return false;
+    }
     let (stamp, _) = Stamp::at(seat);
     persona_bound::commit_at(seat, stamp, HOLD_WHAT, |persona| {
         let raw = keys::local(seat, persona);
@@ -283,14 +294,20 @@ pub enum JoinedHoldRefusal {
     NoKey,
     /// The Work keeps [`MAX_HOLDS`] holds of others.
     Full,
+    /// The body is beyond [`HOLD_REACH`] of the stone (S9-10a): no hold is taken or refreshed from afar.
+    TooFar,
 }
 
 /// The keyed core for a joiner (S9-9 piece 2a): the connection at server `slot` (attach generation `generation`),
 /// whose verified key is `raw` (`keys::joiner`), takes or refreshes its hold on the Work at `stone`. A joiner never
 /// binds the home credit (`keys::acting` with `local_seat` false). Bound to the visit: the beat counts it only while
-/// the body at `slot` is that generation's, alive and within [`HOLD_REACH`].
-pub fn hold_joined(world: &mut World, slot: usize, generation: u32, stone: Cell, raw: Option<WorkKey>, tick: u64) -> Result<(), JoinedHoldRefusal> {
+/// the body at `slot` is that generation's, alive and within [`HOLD_REACH`]. The authoritative body's `feet` must be
+/// within that reach now, or nothing is taken or refreshed (S9-10a carry-in).
+pub fn hold_joined(world: &mut World, slot: usize, generation: u32, stone: Cell, feet: Vec3, raw: Option<WorkKey>, tick: u64) -> Result<(), JoinedHoldRefusal> {
     let Some(at) = raising_row(world, stone) else { return Err(JoinedHoldRefusal::NotRaising) };
+    if !within_hold_reach(stone, feet) {
+        return Err(JoinedHoldRefusal::TooFar);
+    }
     let Some(raw) = raw else { return Err(JoinedHoldRefusal::NoKey) };
     let Some(who) = keys::acting(&mut world.works, at, &raw, false, None) else { return Err(JoinedHoldRefusal::NoKey) };
     if take_as(world, at, HoldBy::Joined { slot, generation }, raw, &who, tick) { Ok(()) } else { Err(JoinedHoldRefusal::Full) }

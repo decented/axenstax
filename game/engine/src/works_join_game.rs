@@ -76,6 +76,16 @@ pub fn joined_outcome(body: &crate::works::plaque::WorkBody, offer: u32, outcome
 }
 
 /// The window's title for what it was opened on.
+/// S9-10a carry-in (Codex S9-9 major 4) — the toast for a refused joined Work op: a plaque op (`on_plaque`: the cell
+/// it named is a Work Plaque on this client's world) refused `LookAgain` says the plaque changed; any other note
+/// its own toast. A hold refused `LookAgain` (eight others hold) says nothing.
+pub fn work_note_toast(note: crate::item_actions::ItemNote, on_plaque: bool) -> Option<&'static str> {
+    match note {
+        crate::item_actions::ItemNote::LookAgain if on_plaque => Some(crate::works::plaque::RibbonRefusal::LookAgain.line()),
+        n => n.toast(),
+    }
+}
+
 pub fn title(target: WorkTarget) -> &'static str {
     match target {
         WorkTarget::Stone(_) => crate::works_ui::TITLE,
@@ -375,6 +385,16 @@ mod tests {
     use super::*;
     use crate::works_plaque_ui::PlaqueOutcome;
     use crate::works_wire::{text, WorkBody};
+
+    /// S9-10a carry-in (Codex S9-9 major 4): a refused plaque op's `LookAgain` reaches the joined player as a toast;
+    /// a hold's (eight others hold the stone) stays quiet; other notes keep their own toast.
+    #[test]
+    fn a_refused_plaque_op_says_look_again() {
+        use crate::item_actions::ItemNote;
+        assert_eq!(work_note_toast(ItemNote::LookAgain, true), Some("The plaque changed. Open it again."));
+        assert_eq!(work_note_toast(ItemNote::LookAgain, false), None);
+        assert_eq!(work_note_toast(ItemNote::OutOfReach, false), Some("That's too far away."));
+    }
 
     fn list<T, const N: usize>(v: Vec<T>) -> crate::action_wire::BoundedList<T, N> {
         crate::action_wire::BoundedList::new(v).expect("in bound")
