@@ -191,21 +191,31 @@ pub(crate) fn vouched_for(design: &DesignHash, key: Option<crate::plan_mark::Mar
 /// Decision 6 — the `.axeplan` bytes for the Plan item `plan` held in a world with `tables`. Refused for a
 /// body that is not sound (a joined client's stand-in among them) or a file past [`MAX_FILE_BYTES`].
 pub fn encode(plan: &PlanData, tables: &PlanTables) -> Result<Vec<u8>, FileRefusal> {
-    encode_incoming(&incoming_for(plan, tables)?)
+    encode_incoming(&incoming_for(plan, tables, Keyed::OnBody)?)
+}
+
+/// Whether the vouched mark's key goes on the body too: a `.axeplan` file's does ([`encode`], unchanged); a
+/// packet-86 upload's never does ([`upload_body`]): the host admits only file form, and the key travels in
+/// `Incoming.mark` alone (S6b-2 fix F1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keyed {
+    OnBody,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    MarkOnly,
 }
 
 /// Tier 3 S6b-2 (Agent 3) — a joined Auto's upload body (plan final §11): [`encode`]'s `Incoming`, as
 /// `plan_keep::deflate(bincode(..))` the host inflates, and the form marker its head carries.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn upload_body(plan: &PlanData, tables: &PlanTables) -> Result<(Vec<u8>, [u8; 32]), FileRefusal> {
-    let incoming = incoming_for(plan, tables)?;
+    let incoming = incoming_for(plan, tables, Keyed::MarkOnly)?;
     let form = crate::plan::marker(&incoming.plan);
     let bytes = bincode::serialize(&incoming).map_err(|_| FileRefusal::Malformed)?;
     Ok((crate::plan_keep::deflate(&bytes).to_vec(), form))
 }
 
 /// The `Incoming` [`encode`] writes for `plan` held in a world with `tables`.
-fn incoming_for(plan: &PlanData, tables: &PlanTables) -> Result<Incoming, FileRefusal> {
+fn incoming_for(plan: &PlanData, tables: &PlanTables, keyed: Keyed) -> Result<Incoming, FileRefusal> {
     // Tier 3 S9-1 fix round — written without a Work Plaque or a Ribbon cell, as admission strips them.
     let mut stripped = plan.clone();
     crate::works::scrub::strip_cells(&mut stripped.cells);
@@ -220,7 +230,7 @@ fn incoming_for(plan: &PlanData, tables: &PlanTables) -> Result<Incoming, FileRe
         _ => (None, Vec::new()),
     };
     let mut body = file_form(plan, &ancestors);
-    if let Some(m) = mark {
+    if let Some(m) = mark.filter(|_| keyed == Keyed::OnBody) {
         body.set_mark(m.key);
     }
     Ok(Incoming { plan: body, mark, ancestors })

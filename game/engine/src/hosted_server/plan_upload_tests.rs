@@ -467,3 +467,51 @@ fn a_plan_build_press_spends_the_offer() {
     run(&mut hs, &mut [&mut u], 2);
     assert_eq!(hs.upload_charged_for_test(), 0, "the press spent the offer (BRIDGE: LookAgain until Agent 2's serve)");
 }
+
+/// S6b-2 fix F1 (review major 2) — a verified marked copy taken in a friend's world keeps its mark row through
+/// the take (`plan_copy::receive_marked_rows`, recorded in the seat's tables as `plan_take_game` does), so its
+/// later upload for a Build is still marked: in file form, the key in `Incoming.mark` only, admitted with its
+/// mark (never `NotFileForm`).
+#[test]
+fn a_marked_copy_taken_then_uploaded_for_a_build_keeps_its_mark() {
+    let (_g, mut hs, mut u) = setup("marked-copy");
+    let _judge = Judge::ready(vec![(1, 1), (4, 1)]);
+    // The body a host's packet 81 hands a marked copy: file form, the mark beside it.
+    let mut b = [0u8; 32];
+    b[0] = 5;
+    b[31] = 1;
+    let secret = crate::plan_mark::MarkSecret::from_bytes(b);
+    let mut kept = PlanData::from_imported(
+        "Kept".into(),
+        2,
+        1,
+        1,
+        vec![
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+        ],
+    );
+    kept.authored_in = "survival".into();
+    kept.set_mark(secret.key().unwrap());
+    let m = crate::plan_mark::sign_mark(&secret, &crate::plan_wash::design_hash(&kept)).unwrap();
+    let sent = crate::plan_file::Incoming { plan: crate::plan_file::file_form(&kept, &[]), mark: Some(m), ancestors: Vec::new() };
+    let head_marker = crate::plan::marker(&sent.plan);
+    // The client's receive and take.
+    let (copy, (key, row)) = crate::plan_copy::receive_marked_rows(sent, head_marker).expect("a verified marked copy");
+    assert_eq!((copy.mark, key), (Some(m.key), m.key));
+    let mut seat_tables = crate::plan_tables::PlanTables::default();
+    seat_tables.marks.insert(key, row);
+    // Its upload for a Build.
+    let (blob, form) = crate::plan_file::upload_body(&copy, &seat_tables).expect("an upload body");
+    upload(&mut hs, &mut u, 1, &blob, form);
+    let r = u.take();
+    assert!(nones(&r).is_empty(), "admitted, not refused: {r:?}");
+    assert!(r.iter().any(|d| matches!(d, PlanUploadDown::Ready { seq: 1, .. })), "a Ready: {r:?}");
+    let offer = hs.upload_seat_for_test(u.j.slot).and_then(|s| s.offer.clone()).expect("an offer");
+    assert_eq!(offer.mark, Some(m), "the offer keeps the copy's mark");
+    // Without the row (the take dropped it) the same copy goes unmarked.
+    let (blob, form) = crate::plan_file::upload_body(&copy, &crate::plan_tables::PlanTables::default()).unwrap();
+    upload(&mut hs, &mut u, 2, &blob, form);
+    let offer = hs.upload_seat_for_test(u.j.slot).and_then(|s| s.offer.clone()).expect("an offer");
+    assert_eq!(offer.mark, None);
+}

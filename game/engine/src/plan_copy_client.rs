@@ -68,6 +68,9 @@ pub struct Verified {
     pub cell: [i32; 3],
     pub quote: Quote,
     pub body: PlanData,
+    /// A marked body's verified mark row (its key, signature and checked ancestors), kept through the take so a
+    /// later upload of the copy is still marked (S6b-2 fix F1); `None` for an unmarked copy.
+    pub row: Option<(crate::plan_mark::MarkKey, crate::plan_tables::MarkRow)>,
     /// The sign-in generation at the press (`native_signer::generation`).
     pub generation: u64,
     /// When the last chunk arrived (the take waits at most the host's offer life from here).
@@ -224,18 +227,20 @@ impl PlanReadClient {
         let (Phase::Chunks { blob, .. }, Some(quote)) = (open.phase, open.quote) else { return };
         let bytes = crate::plan_keep::inflate_bounded(&blob, MAX_BODY);
         let body = if open.marked {
-            // Tier 3 S6b-2 (§9, §R.3): file form exactly, admitted, marked, the head's marker.
+            // Tier 3 S6b-2 (§9, §R.3): file form exactly, admitted, marked, the head's marker; its row kept (F1).
             bytes
                 .and_then(|bytes| crate::bounded::decode::<crate::plan_file::Incoming>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
-                .and_then(|incoming| crate::plan_copy::receive_marked(incoming, quote.marker))
+                .and_then(|incoming| crate::plan_copy::receive_marked_rows(incoming, quote.marker))
+                .map(|(body, row)| (body, Some(row)))
         } else {
             bytes
                 .and_then(|bytes| crate::bounded::decode::<PlanData>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
                 .filter(|body| crate::plan::marker(body) == quote.marker && crate::plan_copy::is_canonical_copy(body))
+                .map(|body| (body, None))
         };
         match body {
-            Some(body) => {
-                self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, generation: open.generation, at: now, opening: open.opening })
+            Some((body, row)) => {
+                self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, row, generation: open.generation, at: now, opening: open.opening })
             }
             None => {
                 // Fix round 3: the host made an offer for it; tell it to go.

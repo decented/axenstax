@@ -253,6 +253,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_more.rs"]
     mod plaque_window_more;
+    // Tier 3 S6b-2 fix F1 — a joined seat's confirmed capture earns its maker credit on the host.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "joined_capture_credit.rs"]
+    mod joined_capture_credit;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_reach.rs"]
     mod plaque_window_reach;

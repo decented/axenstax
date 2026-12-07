@@ -94,6 +94,12 @@ impl RemoteClient {
         Some(head.seq)
     }
 
+    /// S6b-2 fix F1 — hold a joined capture's file-form upload (`blob`, `form_marker`) for the mint `mint_seq`
+    /// (the `PlanMinted` request's seq): it goes from [`Self::plan_upload_frame`] once that request has left.
+    pub(crate) fn queue_capture_upload(&mut self, mint_seq: u32, blob: Vec<u8>, form_marker: [u8; 32], generation: u64) {
+        self.plan_upload.queue_capture(mint_seq, blob, form_marker, self.tick, generation);
+    }
+
     /// Each frame: the upload's chunks under the host's credit, or its cancel (generation changed, link not live,
     /// deadline).
     pub fn plan_upload_frame(&mut self) {
@@ -103,6 +109,15 @@ impl RemoteClient {
     /// [`Self::plan_upload_frame`] with the sign-in generation `generation` now (read by the caller).
     pub(crate) fn plan_upload_frame_at(&mut self, generation: u64) {
         let live = self.plan_read_live();
+        // S6b-2 fix F1 — a joined capture's upload goes once its `PlanMinted` has left (it parks the host's
+        // pending capture, which the head needs) and no other upload is live.
+        if live {
+            let queued = &self.queued_requests;
+            let due = self.plan_upload.due_capture(self.tick, generation, |mint| queued.iter().any(|(_, r)| r.seq() == Some(mint)));
+            if let Some((purpose, blob, form)) = due {
+                let _ = self.open_plan_upload(purpose, blob, form, generation);
+            }
+        }
         for up in self.plan_upload.frame(self.tick, generation, live) {
             self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanUpload, &up));
         }

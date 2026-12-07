@@ -25740,6 +25740,10 @@ impl super::GameState {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut pending = self.players[pidx].pending_capture.take().unwrap();
         let consume_paper = !self.joined();
+        // Tier 3 S6b-2 fix F1 — a joined seat's capture is marked here, as a local seat's is
+        // (`plan_tables::prepare_capture`), only when the Plan will fit; its row is recorded once it is in the bag.
+        #[cfg(not(target_arch = "wasm32"))]
+        let joined_mark = self.joined().then(|| self.mark_joined_capture(pidx, &mut pending, parent_plan.as_ref())).flatten();
         // Tier 3 S11 — a local seat's capture is marked and its maker and mark rows written (`plan_tables`);
         // a joined client's world keeps no table, so its capture stays unmarked (S6b). The web makes no marks.
         #[cfg(not(target_arch = "wasm32"))]
@@ -25771,7 +25775,15 @@ impl super::GameState {
             let hot = self.players[pidx].hotbar_slot;
             let plan = crate::inventory::plan_to_wire(&result.committed_plan);
             let source = crate::plan_mint::MintSource::CaptureCommit;
-            self.send_plan_minted(source, cell, crate::mesh::Face::Top, (hot, crate::hands::Hand::Main), None, plan);
+            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+            let mint_seq = self.send_plan_minted(source, cell, crate::mesh::Face::Top, (hot, crate::hands::Hand::Main), None, plan);
+            // Tier 3 S6b-2 fix F1 (Spec 04 §4.2k) — the joined capture's credit: its verified mark row is
+            // recorded, and its file-form Capture upload follows the ordered mint, named by the mint's seq.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((key, row)) = joined_mark {
+                self.world.plan_tables.marks.insert(key, row);
+                self.queue_joined_capture_upload(mint_seq, &result.committed_plan);
+            }
         }
         // Attachment-only change — re-mesh locally to drop
         // the consumed decal. NOT broadcast as a BlockChange:
@@ -25811,6 +25823,51 @@ impl super::GameState {
         if pidx == 0 { self.capture_cursor(); }
     }
 
+    /// Tier 3 S6b-2 fix F1 — mark joined seat `pidx`'s pending capture (`plan_mark::mark_plan`, under its own
+    /// stores) when the Plan will fit: the verified row its upload is vouched by, or `None` (left unmarked).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mark_joined_capture(
+        &mut self,
+        pidx: usize,
+        pending: &mut crate::plan::PendingCapture,
+        parent: Option<&crate::plan::PlanData>,
+    ) -> Option<(crate::plan_mark::MarkKey, crate::plan_tables::MarkRow)> {
+        if !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
+            return None;
+        }
+        let ancestors = parent
+            .filter(|_| pending.mark_as_derivative)
+            .map(|p| self.world.plan_tables.ancestors_for_child(p))
+            .unwrap_or_default();
+        let owner = crate::plan_tables::seat_owner(pidx);
+        match crate::plan_mark::mark_plan(&mut pending.candidate.data, &crate::data_dir::data_root(), owner) {
+            Ok(minted) => {
+                let design_hash = crate::plan_wash::design_hash(&pending.candidate.data);
+                Some((minted.mark.key, crate::plan_tables::MarkRow { design_hash, sig: minted.mark.sig, ancestors }))
+            }
+            Err(e) => {
+                log::warn!("plan marks: no mark for this joined capture: {e:?}");
+                None
+            }
+        }
+    }
+
+    /// Tier 3 S6b-2 fix F1 — queue `plan`'s (a joined capture's) file-form Capture upload for the mint
+    /// `mint_seq`; it goes once that `PlanMinted` has left (`RemoteClient::plan_upload_frame`). A Strict seat
+    /// parks no capture credit on the host, so nothing is queued for one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn queue_joined_capture_upload(&mut self, mint_seq: u32, plan: &crate::plan::PlanData) {
+        let Ok((blob, form)) = crate::plan_file::upload_body(plan, &self.world.plan_tables) else {
+            log::warn!("plan upload: this capture's body could not be made; no credit is asked");
+            return;
+        };
+        let Some(rc) = self.remote_client.as_mut() else { return };
+        if rc.inventory_mode == crate::action_identity::InventoryMode::Strict {
+            return;
+        }
+        rc.queue_capture_upload(mint_seq, blob, form, crate::signet::native_signer::generation());
+    }
+
     /// C3c-3a (v83) — tell the server this joined client minted `plan` (its
     /// `inventory::plan_to_wire`) in its own window (it already holds it)
     /// from hotbar slot `slot`, spending
@@ -25829,7 +25886,7 @@ impl super::GameState {
         (slot, hand): (usize, crate::hands::Hand),
         spent: Option<&crate::item::ItemStack>,
         plan: crate::protocol::WireItem,
-    ) {
+    ) -> u32 {
         let seq = self.joiner_actions.unanswered();
         // Stamped by `RemoteClient::send_item_action`: `events_applied`. The packet
         // carries the hand the paper was spent with (the server pays the mint from
@@ -25837,6 +25894,7 @@ impl super::GameState {
         self.send_request(crate::remote_client::Request::Item(crate::plan_mint::plan_minted_request(
             seq, source, cell, face, (slot, hand), spent, plan,
         )));
+        seq
     }
 
     /// C2a — ask the server to let player `pidx` (a joiner) sleep in the bed

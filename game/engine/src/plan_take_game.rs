@@ -70,6 +70,12 @@ impl crate::GameState {
             Answered::NotOurs => false,
             Answered::Accepted { .. } => {
                 let _ = self.joiner_actions.take(out.seq);
+                // S6b-2 fix F1 — the copy's verified mark row, so its later upload is still marked
+                // (`plan_file::upload_body` vouches it from these tables). A key already bound to another design
+                // is left as it is.
+                for (key, row) in self.plan_takes.take_rows() {
+                    self.world.plan_tables.marks.entry(key).or_insert(row);
+                }
                 true
             }
             Answered::Refused(words) => {

@@ -87,6 +87,8 @@ struct Record {
     cell: [i32; 3],
     marker: [u8; 32],
     body: PlanData,
+    /// A marked body's verified row (S6b-2 fix F1).
+    row: Option<MarkedRow>,
     paid: bool,
     hotbar_slot: usize,
     checked: Checked,
@@ -116,7 +118,12 @@ pub struct PlanTakes {
     /// Accepted takes whose held mark could not be written yet: tried again each frame, the pin kept meanwhile
     /// (fix round 2). Kept across connections.
     hold_due: Vec<(PlanData, crate::plan_store::SentPin)>,
+    /// Accepted marked copies' verified rows, for the seat's tables ([`Self::take_rows`]; S6b-2 fix F1).
+    rows_due: Vec<MarkedRow>,
 }
+
+/// A marked copy's verified mark row: its key and the row.
+pub type MarkedRow = (crate::plan_mark::MarkKey, crate::plan_tables::MarkRow);
 
 /// The words a refused take's note shows in the plaque window (a silent note says nothing).
 pub fn note_words(note: crate::item_actions::ItemNote) -> &'static str {
@@ -210,7 +217,7 @@ impl PlanTakes {
         };
         // Round 2 fix 5, with the fix round (B4-B9 review): the sign-in is read again AT the send, under its lock
         // ([`Self::dispatch`]), so no sign-in is published between that check and the take going out.
-        let Some(Verified { seq, cell, quote, body, .. }) = read.take_verified() else {
+        let Some(Verified { seq, cell, quote, body, row, .. }) = read.take_verified() else {
             let _ = crate::plan_store::unpin(&pin, wrote);
             return Gate::Wait;
         };
@@ -220,6 +227,7 @@ impl PlanTakes {
             cell,
             marker: quote.marker,
             body,
+            row,
             paid,
             hotbar_slot,
             checked,
@@ -322,7 +330,14 @@ impl PlanTakes {
             }
         }
         let r = &self.records[at];
-        let entry = crate::folio::entry_for(&r.body, None, &crate::plan_tables::PlanTables::default());
+        // S6b-2 fix F1 — a marked copy keeps its verified row: the seat's tables vouch it on a later upload, and
+        // the folio entry carries its mark.
+        let mut vouch = crate::plan_tables::PlanTables::default();
+        if let Some((key, row)) = r.row.clone() {
+            vouch.marks.insert(key, row.clone());
+            self.rows_due.push((key, row));
+        }
+        let entry = crate::folio::entry_for(&r.body, r.body.mark, &vouch);
         let folio = r
             .checked
             .commit("plan copy folio", |b| {
@@ -331,6 +346,12 @@ impl PlanTakes {
             })
             .unwrap_or(false);
         Answered::Accepted { paper, folio }
+    }
+
+    /// The verified rows of marked copies accepted since the last call: the caller records them in the seat's
+    /// tables (S6b-2 fix F1).
+    pub fn take_rows(&mut self) -> Vec<MarkedRow> {
+        std::mem::take(&mut self.rows_due)
     }
 
     /// A grant, at its turn in the window.

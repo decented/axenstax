@@ -427,13 +427,29 @@ fn ancestry_digest(ancestors: &[crate::plan_wash::Ancestor]) -> [u8; 32] {
 /// before `admit`, which normalises: a body that carries its key is not), admitted, its mark verified and its
 /// marker the head's. `None` is "Look again", and nothing is written.
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: [u8; 32]) -> Option<PlanData> {
+    receive_marked_rows(incoming, head_marker).map(|(plan, _)| plan)
+}
+
+/// [`receive_marked`], with the verified mark row the body came with (S6b-2 fix F1): its key, signature and
+/// checked ancestors, so the copy's later upload is still marked (`plan_file::upload_body` vouches it from the
+/// row the take records in the seat's tables).
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub(crate) fn receive_marked_rows(
+    incoming: crate::plan_file::Incoming,
+    head_marker: [u8; 32],
+) -> Option<(PlanData, (crate::plan_mark::MarkKey, crate::plan_tables::MarkRow))> {
     if incoming.plan != crate::plan_file::file_form(&incoming.plan, &incoming.ancestors) {
         return None;
     }
     let admitted = crate::plan_file::admit(incoming).ok()?;
-    admitted.mark?;
-    (crate::plan::marker(&admitted.plan) == head_marker).then_some(admitted.plan)
+    let mark = admitted.mark?;
+    if crate::plan::marker(&admitted.plan) != head_marker {
+        return None;
+    }
+    let row = crate::plan_tables::MarkRow { design_hash: crate::plan_wash::design_hash(&admitted.plan), sig: mark.sig, ancestors: admitted.ancestors };
+    Some((admitted.plan, (mark.key, row)))
 }
 
 /// Tier 3 S6b-1 (O8) — the canonical UNMARKED copy of a kept body: what a joined seat is handed. A washed body's

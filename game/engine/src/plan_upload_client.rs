@@ -56,6 +56,19 @@ pub struct PlanUploadClient {
     live: Option<Sending>,
     answers: Vec<UploadAnswer>,
     cancels: Vec<u32>,
+    /// A capture's upload waiting for its `PlanMinted` to go out (S6b-2 fix F1).
+    queued_capture: Option<QueuedCapture>,
+}
+
+/// A joined capture's file-form upload, held until the ordered `PlanMinted` it names (`mint_seq`) has left the
+/// client and no other upload is live (it never cancels a Build's).
+#[derive(Debug)]
+struct QueuedCapture {
+    mint_seq: u32,
+    blob: Vec<u8>,
+    form_marker: [u8; 32],
+    queued: u64,
+    generation: u64,
 }
 
 impl PlanUploadClient {
@@ -139,6 +152,34 @@ impl PlanUploadClient {
         std::mem::take(&mut self.cancels)
     }
 
+    /// S6b-2 fix F1 — hold a capture's upload (`blob` in file form, its form marker) for the mint `mint_seq` until
+    /// [`Self::due_capture`] lets it go; a later capture replaces it (the host keeps only the newest pending ones).
+    pub fn queue_capture(&mut self, mint_seq: u32, blob: Vec<u8>, form_marker: [u8; 32], tick: u64, generation: u64) {
+        self.queued_capture = Some(QueuedCapture { mint_seq, blob, form_marker, queued: tick, generation });
+    }
+
+    /// The queued capture's (purpose, blob, form marker), taken out, once its mint is no longer waiting
+    /// (`mint_waiting` false) and no upload is live. Dropped, and `None`, past the client deadline or when the
+    /// sign-in generation changed.
+    pub fn due_capture(&mut self, tick: u64, generation: u64, mint_waiting: impl FnOnce(u32) -> bool) -> Option<(UploadPurpose, Vec<u8>, [u8; 32])> {
+        let q = self.queued_capture.as_ref()?;
+        if q.generation != generation || tick.saturating_sub(q.queued) > UPLOAD_CLIENT_DEADLINE_TICKS {
+            self.queued_capture = None;
+            return None;
+        }
+        if self.live.is_some() || mint_waiting(q.mint_seq) {
+            return None;
+        }
+        let q = self.queued_capture.take()?;
+        Some((UploadPurpose::Capture { mint_seq: q.mint_seq }, q.blob, q.form_marker))
+    }
+
+    /// Is a capture's upload queued (tests)?
+    #[cfg(test)]
+    pub fn capture_queued(&self) -> bool {
+        self.queued_capture.is_some()
+    }
+
     /// The answers taken in since the last call (the panel reads them).
     pub fn take_answers(&mut self) -> Vec<UploadAnswer> {
         std::mem::take(&mut self.answers)
@@ -204,5 +245,24 @@ mod tests {
         c.start(capture(), vec![1; 10], [0; 32], 0, 1);
         assert_eq!(c.take_cancels(), vec![4], "a new start ends the live one");
         assert!(c.start(capture(), Vec::new(), [0; 32], 0, 1).is_none(), "an empty body is out of bounds");
+    }
+
+    /// S6b-2 fix F1 — a joined capture's upload waits for its mint to leave and for a live upload to end (it
+    /// never cancels one), then goes as `Capture { mint_seq }`; past the deadline or a sign-in change it is dropped.
+    #[test]
+    fn a_queued_capture_waits_for_its_mint_and_the_live_upload() {
+        let mut c = PlanUploadClient::default();
+        c.queue_capture(7, vec![1; 10], [2; 32], 0, 1);
+        assert!(c.due_capture(1, 1, |m| m == 7).is_none(), "its PlanMinted is still queued");
+        c.start(UploadPurpose::Build { anchor: [0; 3], rot: 0, hotbar_slot: 0 }, vec![1; 10], [0; 32], 1, 1);
+        assert!(c.due_capture(2, 1, |_| false).is_none(), "a live Build is not cancelled for it");
+        assert!(c.take_cancels().is_empty());
+        c.receive(PlanUploadDown::Taken { seq: 1 });
+        assert_eq!(c.due_capture(3, 1, |_| false), Some((UploadPurpose::Capture { mint_seq: 7 }, vec![1; 10], [2; 32])));
+        assert!(!c.capture_queued(), "taken once");
+        c.queue_capture(8, vec![1; 10], [2; 32], 0, 1);
+        assert!(c.due_capture(4, 2, |_| false).is_none() && !c.capture_queued(), "a sign-in change drops it");
+        c.queue_capture(9, vec![1; 10], [2; 32], 0, 1);
+        assert!(c.due_capture(UPLOAD_CLIENT_DEADLINE_TICKS + 1, 1, |_| true).is_none() && !c.capture_queued(), "the deadline drops it");
     }
 }

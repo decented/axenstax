@@ -188,3 +188,42 @@ fn the_file_words_carry_no_money_word() {
         assert!(banned_in(r.words(), BANNED_MONEY_WORDS).is_empty(), "{}", r.words());
     }
 }
+
+/// A marked `body(2, ..)` and the tables that vouch for its mark (`secret` byte `n`).
+fn vouched_marked(n: u8) -> (PlanData, PlanTables, crate::plan_mark::Mark) {
+    let mut b = [0u8; 32];
+    b[0] = n;
+    b[31] = 1;
+    let secret = crate::plan_mark::MarkSecret::from_bytes(b);
+    let mut plan = body(2, "Marked");
+    plan.set_mark(secret.key().unwrap());
+    let design = crate::plan_wash::design_hash(&plan);
+    let m = crate::plan_mark::sign_mark(&secret, &design).unwrap();
+    let mut tables = PlanTables::default();
+    tables.marks.insert(m.key, crate::plan_tables::MarkRow { design_hash: design, sig: m.sig, ancestors: Vec::new() });
+    (plan, tables, m)
+}
+
+/// S6b-2 fix F1 (review major 2) — the `.axeplan` bytes are unchanged: a vouched mark's key still goes on the
+/// file's body (pinned against the bytes built by hand), and only the packet-86 body leaves it off.
+#[test]
+fn a_files_body_keeps_its_key_and_an_uploads_body_carries_none() {
+    let (plan, tables, m) = vouched_marked(3);
+    let mut keyed = file_form(&plan, &[]);
+    keyed.set_mark(m.key);
+    let by_hand = encode_incoming(&Incoming { plan: keyed, mark: Some(m), ancestors: Vec::new() }).unwrap();
+    assert_eq!(encode(&plan, &tables).unwrap(), by_hand, "the local file's bytes are byte-unchanged");
+    let (blob, form) = upload_body(&plan, &tables).unwrap();
+    let payload = crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES as usize).unwrap();
+    let up: Incoming = bincode::deserialize(&payload).unwrap();
+    assert_eq!(up.mark, Some(m), "the key and signature travel in Incoming.mark");
+    assert_eq!(up.plan.mark, None, "the uploaded body carries no key");
+    assert_eq!(up.plan, file_form(&up.plan, &up.ancestors), "file form exactly");
+    assert_eq!(form, crate::plan::marker(&up.plan));
+    // An unmarked Plan's two bodies are the same.
+    let bare = body(2, "Bare");
+    let (blob, _) = upload_body(&bare, &PlanTables::default()).unwrap();
+    let up: Incoming = bincode::deserialize(&crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES as usize).unwrap()).unwrap();
+    let file = encode(&bare, &PlanTables::default()).unwrap();
+    assert_eq!(file[MAGIC.len() + 1..], bincode::serialize(&up).unwrap()[..]);
+}
