@@ -89,7 +89,6 @@ impl HostedServer {
     /// A tag-86 frame from slot `i` (the dispatch arm): the gate first (no decode past the tag and the bounded
     /// prefix), then the one variant the gate let through.
     pub(in crate::hosted_server) fn handle_plan_upload(&mut self, i: usize, payload: &[u8]) {
-        if true { return; } // RED-STUB
         let now = self.server_tick;
         let Some(seat) = self.upload_seat(i) else { return };
         let gate = seat.gate(payload, now);
@@ -222,7 +221,6 @@ impl HostedServer {
 
     /// The per-tick work after the broadcast: deadlines, offer lives, then [`ADMIT_PER_TICK`] admissions.
     pub(in crate::hosted_server) fn tick_plan_uploads(&mut self) {
-        if true { return; } // RED-STUB
         if !self.plan_uploads.busy() {
             return;
         }
@@ -349,7 +347,6 @@ impl HostedServer {
     /// §10 at the freeze: every live upload, queued body, offer and pending capture of every seat is retired, and
     /// one `None { NotNow }` a seat goes where it fits.
     pub(in crate::hosted_server) fn freeze_plan_uploads(&mut self) {
-        if true { return; } // RED-STUB
         let mut told: Vec<(usize, u32)> = self.plan_uploads.fifo.drain(..).map(|c| (c.slot, c.head.seq)).collect();
         for (&i, seat) in self.plan_uploads.seats.iter_mut() {
             if let Some(seq) = seat.live_seq() {
@@ -372,7 +369,6 @@ impl HostedServer {
     /// (`retired_floor` rises to the highest), never served; at most one `NotNow` goes for the seat per fill, only
     /// if it fits; chunks and cancels are dropped. Read by the bounded prefix only.
     pub(in crate::hosted_server) fn absorb_plan_uploads(&mut self, i: usize) {
-        if true { return; } // RED-STUB
         let Some(queue) = self.inbound.get_mut(i) else { return };
         let taken = queue.extract(|p| matches!(protocol::deserialize_header(p), Some((PacketType::PlanUpload, _))));
         if taken.is_empty() {

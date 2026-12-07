@@ -662,6 +662,9 @@ mod remote_client;
 // Tier 3 S6b-1 (B5) — a joined seat's read of a plaque's Plan (packet 81). Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_copy_client;
+// Tier 3 S6b-2 (Agent 1b) — a joined seat's sender for packet 86 (uploads). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_upload_client;
 // Tier 3 S6b-1 (B6) — a joined seat's take of the copy it read, its outcome and grant. Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_take_client;

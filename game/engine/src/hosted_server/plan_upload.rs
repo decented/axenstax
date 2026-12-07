@@ -1,5 +1,5 @@
 //! Tier 3 S6b-2 (Agent 1) — the authority's half of packet 86, `PlanUpload`: per-seat state and the frame gate
-#![allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 1 — the seat state is not wired into HostedServer yet; remove when the tag-86 arm lands.
+#![allow(dead_code)] // BRIDGE: Tier 3 S6b-2 — the offer's body, rows and quote are read by the serve (Agent 2), the scan budget and pending cap by capture (Agent 4); remove when they land.
 //! that runs before any decode. Native only. Plan final §3.2 to §3.4, with the Codex recheck's two fixes:
 //!
 //! * **The sequence floor holds retired sequences only.** `retired_floor` is the highest seq retired (an upload

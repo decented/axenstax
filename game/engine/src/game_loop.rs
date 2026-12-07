@@ -24821,6 +24821,8 @@ impl super::GameState {
                     .and_then(|p| p.pending_plaque)
                     .map(|c| [c.0, c.1, c.2]);
                 client.plan_read_frame(window);
+                // Tier 3 S6b-2 — this connection's upload: chunks under the host's credit, or its cancel.
+                client.plan_upload_frame();
                 // Fix round (B4-B9 review; plan §5.2 step 2): once the head has come, a read the window cannot
                 // take (paid and no paper, no free bag slot) stops before the body streams.
                 if let Some(p) = self.players.first() {

@@ -1964,7 +1964,7 @@ pub fn tick_build_reporting(
         // build whose starter is unknown (an older save, a commission with no
         // commissioner) keeps the old behaviour: no Plot gate.
         if let Some(key) = starter.as_ref()
-            && crate::plot::is_in_plot_foreign_to_author(&world.plots, wx, wz, key)
+            && stamp_plot_refuses(world, wx, wz, key)
         {
             skipped.push(cell.block_id);
             next_index += 1;
@@ -2377,6 +2377,40 @@ fn spill_stacks_at(ecs: &mut hecs::World, at: glam::Vec3, stacks: Vec<crate::ite
 /// the build's floor (y = anchor.y + 1). Returns the plaque position
 /// so the caller can broadcast + rebuild, and the locked materials the
 /// build never used (see [`CompletedBuild`]).
+/// Tier 3 S6b-2 (plan final §R.4c) — where [`complete_build`] would put the completion plaque of `plan` stamped at
+/// `anchor` with `rot`: its column and its candidate heights.
+#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 2 — the quote judges the plaque column; remove when it lands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaqueReach {
+    /// The (x, z) of the plaque's column: the most-central floor cell, rotation-aware (`complete_build`'s rule).
+    pub column: (i32, i32),
+    /// The heights `complete_build` tries, lowest first: `anchor.y + 1 ..= anchor.y + 8`.
+    pub heights: std::ops::RangeInclusive<i32>,
+}
+
+/// [`PlaqueReach`] for `plan` at `anchor` with `rot`, with `checked_add` throughout; `None` on `rot > 3` or any
+/// overflow (the caller's `Malformed`). Judged at the quote like a footprint column (a sparse rotated Plan's
+/// plaque column may lie outside every stamp column).
+#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 2 — read by the quote (§4.3 step 6); remove when it lands.
+pub fn plaque_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> Option<PlaqueReach> {
+    if rot > 3 {
+        return None;
+    }
+    let (w, d) = if rot % 2 == 1 { (plan.depth, plan.width) } else { (plan.width, plan.depth) };
+    let x = anchor.0.checked_add(i32::from(w / 2))?;
+    let z = anchor.2.checked_add(i32::from(d / 2))?;
+    let low = anchor.1.checked_add(1)?;
+    let high = anchor.1.checked_add(8)?;
+    Some(PlaqueReach { column: (x, z), heights: low..=high })
+}
+
+/// Tier 3 S6b-2 (plan final §R.4d) — the stamp's own Plot predicate: does a Plot foreign to `key` hold column
+/// `(x, z)`? The stamp and `complete_build` skip such a column; the joined build's quote refuses it
+/// (`ForeignPlot`), in Creative as in Survival.
+pub fn stamp_plot_refuses(world: &World, x: i32, z: i32, key: &crate::authorship::AuthorKey) -> bool {
+    crate::plot::is_in_plot_foreign_to_author(&world.plots, x, z, key)
+}
+
 pub fn complete_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
@@ -2430,7 +2464,7 @@ pub fn complete_build(
     // every cell there too; a plaque would overwrite whatever the Plot's owner
     // built on that cell). A build whose starter is unknown keeps the old behaviour.
     if let Some(key) = starter.as_ref()
-        && crate::plot::is_in_plot_foreign_to_author(&world.plots, plaque_x, plaque_z, key)
+        && stamp_plot_refuses(world, plaque_x, plaque_z, key)
     {
         return Some(CompletedBuild { plaque: None, leftovers, recovered: Vec::new() });
     }

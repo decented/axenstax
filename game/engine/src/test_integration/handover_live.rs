@@ -202,6 +202,50 @@ fn handover_frozen_guest_plan_ack_is_absorbed() {
     hs.handover_release();
 }
 
+/// Tier 3 S6b-2 (plan final §10) — the guest fill takes every tag-86 frame out: a head is retired (one `NotNow`
+/// at most), a chunk and a cancel are dropped; nothing tag-86 is left to be served after an abort.
+#[test]
+fn handover_guest_fill_extracts_tag_86() {
+    use crate::plan_upload_wire::{PlanUploadUp, UploadHead, UploadPurpose};
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-upload");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5c; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5d; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let head = PlanUploadUp::Head(UploadHead { seq: 5, purpose: UploadPurpose::Capture { mint_seq: 1 }, form_marker: [0; 32], len: 10, chunks: 1 });
+    for up in [PlanUploadUp::Cancel { seq: 4 }, head, PlanUploadUp::Chunk { seq: 5, index: 0, bytes: vec![0; 10] }] {
+        guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanUpload, &up));
+    }
+    hs.handover_take_frames().unwrap();
+    assert_eq!(hs.handover_test_inbound_packets(guest_slot).count(), 0, "every tag-86 frame was taken out");
+    hs.handover_release();
+}
+
+/// Tier 3 S6b-2 (plan final §10, the S6b-1 helper's own regression) — a Plan read request and its cancel queued
+/// together in a guest fill keep their order: both wait, request first.
+#[test]
+fn tag_81_request_then_cancel_in_a_guest_fill_keeps_order() {
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-plan-order");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5e; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5f; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0] };
+    let cancel = crate::plan_body_wire::PlanBodyCancel { seq: 1 };
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &request));
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &cancel));
+    hs.handover_take_frames().unwrap();
+    let plan: Vec<usize> = hs
+        .handover_test_inbound_packets(guest_slot)
+        .filter_map(|q| match protocol::deserialize_header(q) {
+            Some((protocol::PacketType::PlanBody, payload)) => Some(payload.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plan, vec![16, 4], "the request and then its cancel both wait, in order");
+    hs.handover_release();
+}
+
 /// A world frozen for a handover releases nobody; a policy change made
 /// meanwhile lands on the first tick after the freeze ends.
 #[test]

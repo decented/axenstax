@@ -387,6 +387,22 @@ fn ordered_park_a_late_plan_ack_never_blocks_the_precommit() {
     assert_eq!(p.hs.handover_test_inbound_packets(p.seat.slot).count(), 0, "and it was absorbed");
 }
 
+/// Tier 3 S6b-2 (plan final §10) — a packet-86 head queued before the park is taken out at the precommit fill
+/// and retired: it never blocks the precommit and is never served after.
+#[test]
+fn ordered_park_a_queued_upload_head_is_extracted_at_the_precommit() {
+    use crate::plan_upload_wire::{PlanUploadUp, UploadHead, UploadPurpose};
+    let mut p = pair("park-plan-upload");
+    awaiting(&mut p);
+    let head = PlanUploadUp::Head(UploadHead { seq: 3, purpose: UploadPurpose::Capture { mint_seq: 1 }, form_marker: [0; 32], len: 10, chunks: 1 });
+    p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanUpload, &head));
+    queued_actual_park(&mut p);
+    p.src.pump(&mut p.hs, p.live, now()).unwrap();
+    assert_eq!(p.src.stage(), SourceStage::Frozen);
+    assert!(p.hs.handover_park_precommit().is_ok(), "a queued upload head is no recipient work");
+    assert_eq!(p.hs.handover_test_inbound_packets(p.seat.slot).count(), 0, "and it was taken out");
+}
+
 /// Tier 3 S6b-1 fix round 3 (recheck major) — a read request and its cancel, both queued before the freeze, keep
 /// their order: the cancel is never absorbed from behind the request it cancels (it would find no read yet and do
 /// nothing, and an abort would then serve the cancelled request). Both stay, request first.

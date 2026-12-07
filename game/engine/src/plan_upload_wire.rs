@@ -13,8 +13,8 @@
 //! leaves the joiner's machine; the host refuses a body that is not its own file form. The head
 //! carries no marker of the held Plan (that would be title-derived; plan final §8). Every bound is
 //! checked by the host before it allocates, with packet 81's own constants.
+#![allow(dead_code, unused_imports)] // BRIDGE: Tier 3 S6b-2 — `COULD_NOT_READ`, `is_strike` and `MAX_CHUNKS` are read by the panel (Agent 3) and the judge (Agent 2); remove when they land.
 
-#![allow(dead_code, unused_imports)] // BRIDGE: Tier 3 S6b-2 Agent 1 — the wire is defined before its server and client arms; remove when the tag-86 arm and the client sender land.
 
 use serde::de::{SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};

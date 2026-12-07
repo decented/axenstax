@@ -73,4 +73,63 @@ impl RemoteClient {
     pub fn plan_read_mut(&mut self) -> &mut crate::plan_copy_client::PlanReadClient {
         &mut self.plan_read
     }
+
+    /// Tier 3 S6b-2 — start an upload of `blob` (the deflated `Incoming` in file form) for `purpose`, under the
+    /// sign-in generation `generation`: its head goes now. `None`, and nothing sent, unless joined and neither
+    /// parked nor draining for a handover, or when the body is outside the wire's bounds.
+    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel calls it; remove when it lands.
+    pub(crate) fn open_plan_upload(
+        &mut self,
+        purpose: crate::plan_upload_wire::UploadPurpose,
+        blob: Vec<u8>,
+        form_marker: [u8; 32],
+        generation: u64,
+    ) -> Option<u32> {
+        if !self.plan_read_live() {
+            return None;
+        }
+        let head = self.plan_upload.start(purpose, blob, form_marker, self.tick, generation)?;
+        self.send_plan_upload_cancels();
+        let up = crate::plan_upload_wire::PlanUploadUp::Head(head);
+        self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanUpload, &up));
+        Some(head.seq)
+    }
+
+    /// Each frame: the upload's chunks under the host's credit, or its cancel (generation changed, link not live,
+    /// deadline).
+    pub fn plan_upload_frame(&mut self) {
+        self.plan_upload_frame_at(crate::signet::native_signer::generation());
+    }
+
+    /// [`Self::plan_upload_frame`] with the sign-in generation `generation` now (read by the caller).
+    pub(crate) fn plan_upload_frame_at(&mut self, generation: u64) {
+        let live = self.plan_read_live();
+        for up in self.plan_upload.frame(self.tick, generation, live) {
+            self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanUpload, &up));
+        }
+        self.send_plan_upload_cancels();
+    }
+
+    /// End this connection's upload (the panel closed, a handover drain); its cancel goes now if the link is live.
+    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel calls it; remove when it lands.
+    pub(crate) fn cancel_plan_upload(&mut self) {
+        self.plan_upload.cancel();
+        self.send_plan_upload_cancels();
+    }
+
+    fn send_plan_upload_cancels(&mut self) {
+        let live = self.plan_read_live();
+        for seq in self.plan_upload.take_cancels() {
+            if live {
+                let up = crate::plan_upload_wire::PlanUploadUp::Cancel { seq };
+                self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanUpload, &up));
+            }
+        }
+    }
+
+    /// This connection's upload (the panel reads its answers).
+    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel calls it; remove when it lands.
+    pub(crate) fn plan_upload_mut(&mut self) -> &mut crate::plan_upload_client::PlanUploadClient {
+        &mut self.plan_upload
+    }
 }

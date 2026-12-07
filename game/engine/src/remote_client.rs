@@ -560,6 +560,10 @@ pub struct RemoteClient {
     /// connection: a new one starts with no read. Native only.
     #[cfg(not(target_arch = "wasm32"))]
     plan_read: crate::plan_copy_client::PlanReadClient,
+    /// Tier 3 S6b-2 — this connection's upload (packet 86, `plan_upload_client`). Part of the connection: a new
+    /// one starts with none. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_upload: crate::plan_upload_client::PlanUploadClient,
     /// Tier 3 S6b-1 fix round (B4-B9 review) — this connection's number in this process: a joined Plan copy's
     /// record belongs to the connection it was sent on (`plan_take_client`). Native only.
     #[cfg(not(target_arch = "wasm32"))]
@@ -1090,6 +1094,8 @@ impl RemoteClient {
             #[cfg(not(target_arch = "wasm32"))]
             plan_read: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            plan_upload: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::Sent,
@@ -1200,6 +1206,8 @@ impl RemoteClient {
             hearth_replies_seen: 0,
             #[cfg(not(target_arch = "wasm32"))]
             plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_upload: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
@@ -1523,6 +1531,9 @@ impl RemoteClient {
                                         // Tier 3 S6b-1 (B5): the seat's own death drops its Plan read.
                                         #[cfg(not(target_arch = "wasm32"))]
                                         self.plan_read.cancel();
+                                        // Tier 3 S6b-2: and its upload (the cancel goes at the next frame).
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        self.plan_upload.cancel();
                                         changed = true;
                                     }
                                 }
@@ -1950,6 +1961,15 @@ impl RemoteClient {
                             if let Some(ack) = self.plan_read.receive(reply, self.tick) {
                                 self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &ack));
                             }
+                            changed = true;
+                        }
+                    }
+                    // Tier 3 S6b-2: a reply to this connection's upload (an ack gives credit back; an answer is
+                    // kept for the panel). `Ready`'s rows decode through the bounded visitor. Native only.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::PlanUpload => {
+                        if let Ok(down) = protocol::safe_deserialize::<crate::plan_upload_wire::PlanUploadDown>(payload) {
+                            self.plan_upload.receive(down);
                             changed = true;
                         }
                     }
