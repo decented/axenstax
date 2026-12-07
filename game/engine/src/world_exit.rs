@@ -680,6 +680,9 @@ impl crate::GameState {
         // Tier 3 S6b-1 fix round (B4-B9 review): a joined Plan copy's records end with the connection.
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_takes.end_connection();
+        // Tier 3 S6b-2 (Agent 2b2a): and so do its joined build records (unapplied; the host's copy is the truth).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_builds_client.end_connection();
         self.sent_uses.clear();
         self.remote_players.clear();
         self.remote_swing.clear();
@@ -1224,6 +1227,20 @@ mod tests {
         std::fs::create_dir_all(&tmp).unwrap();
         // SAFETY: every harness test sets the same pid-scoped value.
         unsafe { std::env::set_var("AXENSTAX_WORLDS_DIR", &tmp) };
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas — run: cargo test -- --ignored game_harness"]
+    fn game_harness_leave_world_ends_the_joined_build_records() {
+        isolate_saves();
+        let mut hg = crate::test_game_harness::HeadlessGame::boot_into_world("exit-ends-builds");
+        let mut inv = crate::inventory::Inventory::new();
+        inv.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 2));
+        assert!(hg.state.plan_builds_client.sent(7, [0, 0, 0], vec![(crate::block::STONE, 1)], &mut inv, 1, 1, 0));
+        assert_eq!(hg.state.plan_builds_client.len(), 1);
+        hg.state.leave_world(SaveChoice::Discard, ExitTo::Lobby);
+        assert_eq!(hg.state.plan_builds_client.len(), 0, "leaving ends every build record, unapplied");
     }
 
     #[test]

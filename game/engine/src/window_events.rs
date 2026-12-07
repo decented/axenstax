@@ -1014,6 +1014,7 @@ pub fn effective_window_and_debt(sp: &ServerPlayer) -> EffectiveFold {
 /// then fall short where it would not without the lock (a shortfall already there is not the lock's), or when a
 /// whole-window install (`Replace`, an installing `PackCanonical`) is waiting: applied after the commit it would put
 /// the locked units back into the raw copy, so the build waits for the ack. Changes nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // native only: the host build judge calls it
 pub fn fold_probe(sp: &ServerPlayer, lock: &[(crate::block::BlockId, u32)]) -> Result<(), Short> {
     let installs = sp.window_events.waiting.iter().any(|w| match &w.event {
         WindowEvent::Replace { .. } => true,

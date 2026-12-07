@@ -1,6 +1,7 @@
 //! Tier 3 S6b-2 (Agent 2b1) — the client half of a joined build's settlement against the real host: the build
 //! record (`plan_build_client`) on a client bag that mirrors the joiner's copy, cut after the commit and before the
-//! outcome or ack. Plan final §5.2 to §5.4 rows C1, C2, C3, C8, C9, §R.1, §R.2. Dedicated only (lent: Agent 2b2).
+//! outcome or ack. Plan final §5.2 to §5.4 rows C1, C2, C3, C8, C9, §R.1, §R.2. Each row runs on a dedicated server and
+//! on a lending host (Agent 2b2a), where the anchor, graves and items are in the host's own world.
 
 use super::*;
 use crate::inventory::Inventory;
@@ -51,6 +52,49 @@ fn assert_twins(hs: &HostedServer, slot: usize, c: &Client, why: &str) {
     }
 }
 
+/// [`ready_rig`], or its lending-host twin: the same signed Survival joiner, tapped, with the rig's site in the
+/// host's own world (the server holds none of it outside the window) and `u.host` set, so `run` lends every tick.
+fn rig_for(tag: &str, lent: bool) -> (crate::save::WorldsRootGuard, HostedServer, Up, [i32; 3]) {
+    if !lent {
+        return ready_rig(tag);
+    }
+    let tag = format!("{tag}-lent");
+    let g = crate::save::WorldsRootGuard::new(&tag);
+    let (mut hs, mut host) = crate::test_integration::gate_join::start_lent(&tag);
+    hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    let mut j = Joiner::join_signed_with(&mut hs, 2, [0x41; 32], |hs| host.lend_tick(hs));
+    j.settle_with(&mut hs, |hs| host.lend_tick(hs));
+    let mut u = Up::tap(&mut hs, j);
+    let (x, y, z) = cell_beside(&hs, u.j.slot, 2, -1, 0);
+    for dx in -1..=4 {
+        for dz in -3..=3 {
+            host.world.set_block(x + dx, y, z + dz, crate::block::STONE);
+            for dy in 1..=9 {
+                host.world.set_block(x + dx, y + dy, z + dz, crate::block::AIR);
+            }
+        }
+    }
+    u.host = Some(host);
+    (g, hs, u, [x, y, z])
+}
+
+/// The world the build stands in: the host's own on a lending host, else the server's.
+fn world_of<'a>(hs: &'a HostedServer, u: &'a Up) -> &'a crate::world::World {
+    u.host.as_ref().map_or(&hs.server.world, |h| &h.world)
+}
+
+fn ecs_of<'a>(hs: &'a HostedServer, u: &'a Up) -> &'a hecs::World {
+    u.host.as_ref().map_or(&hs.server.ecs, |h| &h.ecs)
+}
+
+/// One bare authority tick (no ack, no intake): lent through the window on a lending host.
+fn bare_tick(hs: &mut HostedServer, u: &mut Up) {
+    match u.host.as_mut() {
+        Some(h) => h.lend_tick(hs),
+        None => hs.tick(),
+    }
+}
+
 /// Press the rig's two-cell body (1 stone, 1 plank) with the client's record made at the send.
 fn press_recorded(hs: &mut HostedServer, u: &mut Up, c: &mut Client, seq: u32, a: [i32; 3]) -> protocol::ItemActionOutcomePacket {
     let (marker, rows) = quote(hs, u, 1, a, 0, 0).expect("Ready");
@@ -65,7 +109,16 @@ fn press_recorded(hs: &mut HostedServer, u: &mut Up, c: &mut Client, seq: u32, a
 /// lock at N and the bags are equal.
 #[test]
 fn c1_an_evicted_ledger_entry_still_settles_by_the_record() {
-    let (_g, mut hs, mut u, a) = ready_rig("s-c1");
+    c1(false);
+}
+
+#[test]
+fn c1_an_evicted_ledger_entry_still_settles_by_the_record_on_a_lent_world() {
+    c1(true);
+}
+
+fn c1(lent: bool) {
+    let (_g, mut hs, mut u, a) = rig_for("s-c1", lent);
     let slot = u.j.slot;
     give(&mut hs, slot, STONE, 3);
     give(&mut hs, slot, PLANK, 2);
@@ -91,7 +144,16 @@ fn c1_an_evicted_ledger_entry_still_settles_by_the_record() {
 /// C2 — 300 unnumbered carriers ahead of the lock in the client's inbox: the lock lands at N on both copies.
 #[test]
 fn c2_unnumbered_carriers_ahead_of_the_lock_leave_it_at_n() {
-    let (_g, mut hs, mut u, a) = ready_rig("s-c2");
+    c2(false);
+}
+
+#[test]
+fn c2_unnumbered_carriers_ahead_of_the_lock_leave_it_at_n_on_a_lent_world() {
+    c2(true);
+}
+
+fn c2(lent: bool) {
+    let (_g, mut hs, mut u, a) = rig_for("s-c2", lent);
     let slot = u.j.slot;
     give(&mut hs, slot, STONE, 1);
     give(&mut hs, slot, PLANK, 1);
@@ -127,8 +189,17 @@ fn c2_unnumbered_carriers_ahead_of_the_lock_leave_it_at_n() {
 /// is not applied twice, whichever of the two it hears first.
 #[test]
 fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once() {
+    c3(false);
+}
+
+#[test]
+fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once_on_a_lent_world() {
+    c3(true);
+}
+
+fn c3(lent: bool) {
     for replace_first in [false, true] {
-        let (_g, mut hs, mut u, a) = ready_rig(if replace_first { "s-c3b" } else { "s-c3a" });
+        let (_g, mut hs, mut u, a) = rig_for(if replace_first { "s-c3b" } else { "s-c3a" }, lent);
         let slot = u.j.slot;
         give(&mut hs, slot, STONE, 8 + 3);
         let mut c = Client::mirror(&hs, slot);
@@ -137,10 +208,14 @@ fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once() {
         c.send(2, a, &rows);
         let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
         assert!(out.accepted, "{:?}", refused(&out));
-        hs.server.world.construction_anchors.get_mut(&(a[0], a[1], a[2])).expect("building").pace_divider = u8::MAX;
+        let anchors = match u.host.as_mut() {
+            Some(h) => &mut h.world.construction_anchors,
+            None => &mut hs.server.world.construction_anchors,
+        };
+        anchors.get_mut(&(a[0], a[1], a[2])).expect("building").pace_divider = u8::MAX;
         hs.server.players[slot].combat.health = 0.0;
         hs.server.players[slot].combat.dead = true;
-        hs.tick();
+        bare_tick(&mut hs, &mut u);
         let sp = &hs.server.players[slot];
         let (m, window) = sp
             .window_events
@@ -149,12 +224,12 @@ fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once() {
             .expect("a death Replace");
         assert!(m > out.window_event, "the Replace is numbered after the lock");
         // The bag goes to a grave (or spills on the ground when no cell takes one): count both.
-        let ground: u32 = hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == crate::item::Item::Block(STONE)).map(|(_, e)| u32::from(e.stack.count)).sum();
-        let graved: u32 = hs.server.world.iter_graves().flat_map(|(_, g)| g.slots.iter().flatten()).filter(|s| s.item == crate::item::Item::Block(STONE)).map(|s| u32::from(s.count)).sum();
+        let ground: u32 = ecs_of(&hs, &u).query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == crate::item::Item::Block(STONE)).map(|(_, e)| u32::from(e.stack.count)).sum();
+        let graved: u32 = world_of(&hs, &u).iter_graves().flat_map(|(_, g)| g.slots.iter().flatten()).filter(|s| s.item == crate::item::Item::Block(STONE)).map(|s| u32::from(s.count)).sum();
         let dropped = ground + graved;
         assert_eq!(dropped, 3, "the stone the lock did not take went with the death");
-        let locked: u32 = anchor_at(&hs, a).map_or(0, |d| d.locked_materials.iter().map(|s| u32::from(s.count)).sum());
-        let stamped = (1..=8).filter(|dy| hs.server.world.get_block(a[0], a[1] + dy, a[2]) == STONE).count() as u32;
+        let locked: u32 = world_of(&hs, &u).construction_anchors.get(&(a[0], a[1], a[2])).map_or(0, |d| d.locked_materials.iter().map(|s| u32::from(s.count)).sum());
+        let stamped = (1..=8).filter(|dy| world_of(&hs, &u).get_block(a[0], a[1] + dy, a[2]) == STONE).count() as u32;
         assert_eq!(dropped + locked + stamped + crate::plan::inventory_block_count(&window, STONE), before, "conserved through the death");
         if replace_first {
             c.install(m, &window);
@@ -171,7 +246,16 @@ fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once() {
 /// C8 — the `MAX_PENDING_EVENTS` valve forces N before the ack: raw equals effective, no double take.
 #[test]
 fn c8_the_valve_forcing_n_takes_nothing_twice() {
-    let (_g, mut hs, mut u, a) = ready_rig("s-c8");
+    c8(false);
+}
+
+#[test]
+fn c8_the_valve_forcing_n_takes_nothing_twice_on_a_lent_world() {
+    c8(true);
+}
+
+fn c8(lent: bool) {
+    let (_g, mut hs, mut u, a) = rig_for("s-c8", lent);
     let slot = u.j.slot;
     give(&mut hs, slot, STONE, 2);
     give(&mut hs, slot, PLANK, 2);
@@ -193,7 +277,16 @@ fn c8_the_valve_forcing_n_takes_nothing_twice() {
 /// corrects it; the host's copy is untouched.
 #[test]
 fn c9_a_drifted_client_takes_what_is_there_and_the_next_window_corrects_it() {
-    let (_g, mut hs, mut u, a) = ready_rig("s-c9");
+    c9(false);
+}
+
+#[test]
+fn c9_a_drifted_client_takes_what_is_there_and_the_next_window_corrects_it_on_a_lent_world() {
+    c9(true);
+}
+
+fn c9(lent: bool) {
+    let (_g, mut hs, mut u, a) = rig_for("s-c9", lent);
     let slot = u.j.slot;
     give(&mut hs, slot, STONE, 1);
     give(&mut hs, slot, PLANK, 1);
