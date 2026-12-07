@@ -806,7 +806,7 @@ fn egui_ui_literals_have_no_money_or_earning_words() {
 /// Words player copy about a Place never uses (T §12, the plan's copy rule): "abundance",
 /// "scarcity", "economy", "anonymous", "untraceable", and "safe" or "harmed" of a place (it says
 /// "quiet nights"; identifiers such as `safe_at` are not string literals and stay).
-const PLACE_COPY_BANNED: &[&str] =
+pub(crate) const PLACE_COPY_BANNED: &[&str] =
     &["abundance", "scarcity", "economy", "anonymous", "untraceable", "safe", "safely", "harmed"];
 
 #[test]

@@ -1,0 +1,31 @@
+{
+  "id": 1,
+  "name": "The Lighthouse",
+  "needs_stage": "Town",
+  "site": { "kind": "HighGround", "min_height_above_sea": 12, "clear_radius": 6 },
+  "footprint": [13, 13],
+  "height": 40,
+  "stages": [
+    { "name": "Footing", "plan": "lighthouse_footing", "offset": [-6, 0, -6], "steps": [{ "kind": "Build" }] },
+    {
+      "name": "Tower",
+      "plan": "lighthouse_tower",
+      "offset": [-6, 8, -6],
+      "steps": [
+        { "kind": "Build" },
+        { "kind": "Keystones", "count": 4, "sockets": [[0, 19, -4], [4, 19, 0], [0, 19, 4], [-4, 19, 0]] }
+      ]
+    },
+    { "name": "Garden", "steps": [{ "kind": "Grown", "kinds": 3, "cells": 24 }] },
+    {
+      "name": "Lamp room",
+      "plan": "lighthouse_lamp",
+      "offset": [-6, 32, -6],
+      "steps": [{ "kind": "Build" }, { "kind": "Raise", "hands": 4 }]
+    }
+  ],
+  "lamp": [0, 34, 0],
+  "plaque": [0, 1, 4],
+  "gift_lesser": { "kind": "QuietNights", "extra_chunks": 3, "beam_blocks": 128 },
+  "gift_full": { "kind": "QuietNights", "extra_chunks": 6, "beam_blocks": 256 }
+}

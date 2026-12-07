@@ -20,14 +20,23 @@ use crate::world::World;
 /// Scan radius around each player position (blocks).
 const SCAN_RADIUS: i32 = 16;
 
-/// Can a gravity block fall into the cell `(x, y, z)`: air, or water (which it displaces) unless a
+/// Can a gravity block at `(x, y, z)` fall into the cell below it: air, or water (which it displaces) unless a
 /// place spares it (Tier 3 S2, review of B3)? A falling block is a process with no actor, so it
 /// does not displace a water source a player built inside a place in Survival (`places::protect::
 /// spares`, T §7.5, the table's Falling row): it lands on top of it, as on any cell it cannot enter.
-fn can_fall_into(world: &World, x: i32, y: i32, z: i32) -> bool {
-    match world.get_block(x, y, z) {
+///
+/// Tier 3 S9-5 — nor into a Great Work's socket (in its Keystones step) or its lamp or plaque cell (while it is
+/// under way): `works::sockets::socket_refuses`. Both the scan and the move ask here, and a refused fall `continue`s
+/// before either write, so the block stays where it is and no item is made. S9-5 carry-in: nor out of one: a
+/// gravity block sitting in a guarded cell (sand in an Occupied socket) stays there, as a piston's sticky pull does
+/// not take it, so a fall never empties a socket it could not fill.
+fn can_fall(world: &World, x: i32, y: i32, z: i32) -> bool {
+    if crate::works::sockets::socket_refuses(world, (x, y, z)) || crate::works::sockets::socket_refuses(world, (x, y - 1, z)) {
+        return false;
+    }
+    match world.get_block(x, y - 1, z) {
         block::AIR => true,
-        block::WATER => !crate::places::protect::spares(world, (x, y, z), None),
+        block::WATER => !crate::places::protect::spares(world, (x, y - 1, z), None),
         _ => false,
     }
 }
@@ -70,7 +79,7 @@ pub fn tick_falling_blocks(
                         continue;
                     }
                     let b = world.get_block(x, y, z);
-                    if registry.has_gravity(b) && can_fall_into(world, x, y - 1, z) {
+                    if registry.has_gravity(b) && can_fall(world, x, y, z) {
                         to_fall.push((x, y, z));
                     }
                 }
@@ -86,7 +95,7 @@ pub fn tick_falling_blocks(
         if !registry.has_gravity(b) {
             continue;
         }
-        if !can_fall_into(world, x, y - 1, z) {
+        if !can_fall(world, x, y, z) {
             continue;
         }
         let below = world.get_block(x, y - 1, z);

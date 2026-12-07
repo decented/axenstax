@@ -252,6 +252,12 @@ impl Authorship {
         }
     }
 
+    /// Would [`Self::set_starter`] record `key` (it is in the key table, or the table has room)? A start that
+    /// must record its starter asks before it takes anything (Tier 3 S9-4 fix round 2).
+    pub fn can_record(&self, key: &AuthorKey) -> bool {
+        self.ids.contains_key(key) || self.keys.len() < MAX_KEYS
+    }
+
     /// Who started the build at `anchor`, if known.
     pub fn starter(&self, anchor: (i32, i32, i32)) -> Option<&AuthorKey> {
         self.keys.get(*self.starters.get(&anchor)? as usize)

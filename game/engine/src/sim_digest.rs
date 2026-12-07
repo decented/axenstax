@@ -400,6 +400,10 @@ impl GameServer {
             e.u64(l.ordinal);
         }
         e.u64(gates.next_ordinal);
+        // Tier 3 S9-2 — the Works (field 69) as a save would write them: present or not, then the blob.
+        let works = crate::works::save::capture(w);
+        e.u8(u8::from(works.is_some()));
+        e.bytes(&works.unwrap_or_default().rows);
         // Free provenance (S3 fills it): a sorted map of 4,096-bit masks.
         e.u64(w.free_cells.len() as u64);
         for (cell, mask) in &w.free_cells {

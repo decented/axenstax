@@ -1174,7 +1174,7 @@ fn server_landed_hits_wear_armour_and_a_death_names_its_cause() {
     rig.tick(2);
     assert!(rig.hs.server.players[slot].combat.dead);
     let cause = rig.joiners[0].inbox.events.iter().find_map(|e| match e {
-        PlayerEventType::DiedOf { cause } => Some(*cause),
+        PlayerEventType::DiedOf { cause, .. } => Some(*cause),
         _ => None,
     });
     assert_eq!(cause, Some(WireDamageCause::Mob(protocol::EntityKind::Brigand)));
@@ -1215,7 +1215,7 @@ fn a_species_hit_lands_on_a_joiners_body_wears_its_armour_and_names_the_species(
     ));
     rig.tick(1);
     assert!(rig.joiners[0].inbox.events.contains(&PlayerEventType::DiedOf {
-        cause: WireDamageCause::Mob(protocol::EntityKind::Shark),
+        cause: WireDamageCause::Mob(protocol::EntityKind::Shark), kept_at_hearth: false,
     }));
     // The dead take no more hits.
     assert!(!rig.hs.server.land_hit_on_joiner(

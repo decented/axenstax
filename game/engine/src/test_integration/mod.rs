@@ -199,3 +199,14 @@ mod authority_checkpoint_rope; // Tier 3 S8g-2 step 5: the rope and the queued g
 mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.
 mod grapple_joined; // Tier 3 S8g-2 step 3: a joined seat's rope, client and server together.
 mod grapple_peers; // Tier 3 S8g-2 step 4: other players' ropes and the host's seats' ropes.
+mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
+mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
+mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
+mod garden_lint; // Tier 3 S9-6: every growth write site calls the garden's hook.
+mod socket_lint; // Tier 3 S9-5: only a judged commit counts a socket; every mover asks socket_refuses.
+mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
+mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
+mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
+mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
+pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
+mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.

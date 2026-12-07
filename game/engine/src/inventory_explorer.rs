@@ -396,7 +396,8 @@ pub fn enumerate_all_items(registry: &BlockRegistry) -> Vec<ExplorerEntry> {
     for id in 0u16..registry.len() as u16 {
         // Living world S3 (review L7) — a Feast Marker is a record of a feast
         // held, never an item: breaking one gives back a table.
-        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || variants.is_new(id) {
+        // Tier 3 S9-1 — nor a Work Plaque or a Ribbon (`works::never_an_item`).
+        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || crate::works::never_an_item(id) || variants.is_new(id) {
             continue;
         }
         for id in std::iter::once(id).chain(variants.after(id)) {
@@ -801,8 +802,9 @@ mod tests {
             .count();
         // Every block but air, the Feast Marker (a record, never an item), the
         // Worn Path (trodden ground; it breaks to dirt, never an item) and the
-        // Blighted Crop (a sickness; it breaks to nothing).
-        assert_eq!(block_count, registry.len() - 4);
+        // Blighted Crop (a sickness; it breaks to nothing), and (Tier 3 S9-1) the Work Plaque and the Ribbon,
+        // which only the authority writes.
+        assert_eq!(block_count, registry.len() - 4 - crate::works::NEVER_AN_ITEM.len());
         assert!(entries.iter().all(|e| !matches!(&e.item, Item::Block(b) if *b == crate::block::FEAST_MARKER || *b == crate::block::WORN_PATH || *b == crate::block::BLIGHTED_CROP)));
         assert!(entries.iter().any(|e| e.item == Item::Block(crate::block::COBBLED_DEEPSLATE)), "Cobbled Deepslate is listed");
     }

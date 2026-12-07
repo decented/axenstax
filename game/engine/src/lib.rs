@@ -339,6 +339,7 @@ mod places_phase; // Living world Tier 3 S1 — the Places system's run, once ev
 mod places_reads; // Living world Tier 3 S1 — what a Places step reads of a real World: scans, Life inputs, counts (Tier 3 spec §3.4, §5.1, §5.6).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod hearth_wire; // Living world Tier 3 S1 — packet 82 HearthView: the private Hearth window's request, reply and per-connection state (Tier 3 spec §11.3).
+mod works_wire; // Tier 3 S9-9 — Great Works on the wire: `PlaceView.works`, packet 85 WorkView (request, reply, per-seat state) and `ItemAction::Work`'s ops.
 mod standing_show; // Living world Tier 3 S2 B5b — how standing shows: the villager greeting, the player's own sign, the lit Hearth (pure rules, Tier 3 spec §7.4).
 mod standing_show_game; // Living world Tier 3 S2 B5b — the client's half of how standing shows: the passes, the lit Hearth, the line over a villager's head.
 mod places_edge; // Living world Tier 3 S1 — what a seat sees at a Place's edge: the two-word toast and Satoshi's three lines (Tier 3 spec §11.4).
@@ -360,6 +361,12 @@ mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken th
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_body_wire; // Tier 3 S6b-1 — packet 81 PlanBody: a joined seat's read of a plaque's Plan, exact chunks, bounded before allocation. Native only.
+mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
+mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
+mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
+mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by a joined seat's Use, drawn from the server's body (packet 85).
+mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
+pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
@@ -1838,6 +1845,8 @@ pub(crate) struct GameState {
     /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plan_files: crate::plan_file_game::PlanFiles,
+    /// Tier 3 S9-3 — the Great Works windows' world visit and opening counter (`works_game`).
+    pub(crate) works_windows: crate::works_game::WorksWindows,
     /// Tier 3 S11 H4 (decision 11) — the host's `plans_from_outside`: who may open a Plan file or draw from
     /// their folio here. A runtime choice set on the hosting panel (default `anyone` on a home host), never
     /// world state; handed to the world's authority each tick as `standing_deeds` is.
@@ -2673,6 +2682,7 @@ impl GameState {
             pending_skin_save_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             plan_files: Default::default(),
+            works_windows: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
             #[cfg(not(target_arch = "wasm32"))]
@@ -3416,6 +3426,8 @@ impl ApplicationHandler for App {
                             // which would conflict with that match's mutable
                             // borrow of the `mode` field if called from inside it.
                             let any_panel_open = state.p0_ui_modal_open();
+                            // Tier 3 S9-9 carry-in — Escape drops seat 0's armed Ribbon, whatever path it takes next.
+                            state.drop_armed_ribbon(0);
                             // Escape (Android Back) while Settings is open closes Settings and
                             // nothing else: back to the lobby menu or the pause menu it was opened
                             // from. It never quits the app or resumes the game from Settings.

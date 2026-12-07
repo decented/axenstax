@@ -253,6 +253,7 @@ fn place_view(key: PlaceKey, incarnation: u32, stage: u8, village: bool, you_are
         you_are_member,
         asks: [0; 3],
         closed_asks: 0,
+        works: [None; 4],
     }
 }
 

@@ -175,6 +175,9 @@ pub fn tick_dispensers(world: &mut World) -> Vec<EjectOrder> {
         if !rising {
             continue;
         }
+        // Tier 3 S9-1 fix round — a Work Plaque or a Ribbon is never an item: a stack of either (made before the
+        // fix) is dropped, never ejected (`works::scrub`).
+        crate::works::scrub::scrub_stacks(&mut d.chest.slots);
         let Some(idx) = d.first_occupied() else { continue };
         let Some(stack) = d.take_one(idx) else { continue };
         let kind = eject_decision(block_id, &stack.item);
@@ -294,7 +297,8 @@ pub fn realise_order(
             seed = seed.wrapping_mul(0xff51_afd7_ed55_8ccd);
             seed ^= seed >> 33;
             if let Some(next) = crate::growth::bonemeal_advance(target_blk, seed) {
-                ctx.world.set_block(tx, ty, tz, next);
+                // Tier 3 S9-6 — through the garden's hook (a crop ripened in a Great Work's ring counts).
+                crate::works::garden::grow_crop(ctx.world, (tx, ty, tz), next, ctx.tick);
                 changes.push(crate::game_loop::broadcast_change(ctx.world, tx, ty, tz, next));
                 // Consumed on success (already taken from the slot).
                 EjectEffect::Bonemealed { cell: (tx, ty, tz), seed }

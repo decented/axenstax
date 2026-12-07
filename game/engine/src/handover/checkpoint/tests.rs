@@ -218,6 +218,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         plan_makers: None,
         plan_marks: None,
         gates: None,
+        works: None,
     }
 }
 
@@ -2244,6 +2245,37 @@ fn a_handover_never_carries_a_kept_body_that_names_an_author() {
     }
 }
 
+/// Tier 3 S9-1 fix round (Codex major) — a received `world.dat` whose containers hold a Work Plaque or a Ribbon
+/// (a sender from before the fix) lands without them: the receiver's one transform drops them before it writes
+/// the `received` and `working` copies (read here by the bounded decoder, which does not scrub), the stones beside
+/// them stay, and the receipt binds the scrubbed `world.dat` on resume.
+#[test]
+fn a_received_never_item_stack_lands_scrubbed() {
+    use crate::works::fixtures::{plant_containers, planted_left};
+    let mut save = neutral_save(42);
+    plant_containers(&mut save);
+    assert_eq!(planted_left(&save), (8, 7), "planted");
+    let dat = world_dat_bytes(&save);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let back = bounded_decode::world(&fs::read(dir.join("world.dat")).unwrap()).expect("world.dat decodes");
+        assert_eq!(planted_left(&back), (0, 7), "{dir:?}: no never item, every stone");
+    }
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the scrubbed world.dat");
+}
+
 /// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
 /// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
 /// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The
@@ -2420,6 +2452,44 @@ fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
     fs::write(directory.join("receipt.dat"), rewritten).unwrap();
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the unwashed signed world");
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
+}
+
+/// Tier 3 S9-2 fix round (review M3) — a signed `world.dat` member whose Works field is past the cap is refused,
+/// measured before the blob is copied (`works::state::blob`): a source never sends one (its `neutralise` drops a
+/// field it cannot read), so only a hand-made member holds one. A member within the cap keeps its field.
+#[test]
+fn a_checkpoint_member_with_a_works_field_past_the_cap_is_refused() {
+    use crate::places::state::PlaceKey;
+    use crate::works::state::{SavedWorksBlob, MAX_WORKS_BYTES};
+    let over = Some(SavedWorksBlob { rows: vec![0u8; MAX_WORKS_BYTES as usize + 1] });
+    let small = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(PlaceKey::new(0, 0), (8, 64, 8))]));
+    for (what, works, kept) in [("past the cap", over, false), ("within the cap", small, true)] {
+        let (t, f) = (Temp::new(), Fixture::new());
+        let packed = simple_pack(&f, &t.0);
+        let works2 = works.clone();
+        let (file, manifest) = altered_archive(
+            &packed,
+            |rows| {
+                let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+                let mut save = neutral_save(42);
+                save.works = works2.clone();
+                rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+            },
+            true,
+        );
+        let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+        feed(&mut importer, &file);
+        crate::works::state::blob::take_largest_copy();
+        let completed = importer.complete(0, &mut import::NoFault);
+        assert!(crate::works::state::blob::take_largest_copy() as u64 <= MAX_WORKS_BYTES, "{what}: no blob past the cap copied");
+        if !kept {
+            assert!(completed.is_err(), "{what}: refused");
+            continue;
+        }
+        let receipt = completed.unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
+        let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
+        assert_eq!(got.works, works, "{what}");
+    }
 }
 
 /// S11b G1, S11-11 (T9) — the checkpoint receiver holds the Plan tables to the same 2 MiB cap as an archive

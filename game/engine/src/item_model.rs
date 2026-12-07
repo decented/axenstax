@@ -948,6 +948,10 @@ mod tests {
         let n = ICON as i32;
         let mut bad = Vec::new();
         for id in 0..reg.len() as BlockId {
+            // Tier 3 S9-1 — a block that is never an item (the Ribbon) has no item look to show.
+            if crate::works::never_an_item(id) {
+                continue;
+            }
             let ItemLook::Sprite { layer } = block_look(id, &reg) else { continue };
             let mask = layer_mask(layer);
             let art = opaque_count(&mask);

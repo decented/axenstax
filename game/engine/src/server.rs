@@ -859,6 +859,8 @@ impl ServerPlayer {
         if let Some(kept) = self.hearth_death_kept {
             return kept;
         }
+        // Tier 3 S9-9 — one rule for every body: a safe footprint, or a raised Great Work's halo (S9-7 held a
+        // joiner to footprints until its client could be told; `DiedOf.kept_at_hearth` now tells it).
         let place = crate::hearth_return::death_place(world, self.player.pos);
         self.hearth_return = crate::hearth_return::HearthReturn::at_death(
             world, place, self.last_hearth_return_tick, tick,
@@ -2191,6 +2193,9 @@ impl GameServer {
         self.world_time = seed.world_time;
         self.world_time_step = seed.world_time_step;
         self.tick_counter = seed.tick_counter;
+        // The machine beat keeps the clock's phase (`beat_counter_for`, as every clock restore): a lend begun off the
+        // beat would otherwise never land a works beat (every 20) on a falling-blocks and machine beat (S9-3 fix round).
+        self.falling_tick_counter = crate::sim_clock::beat_counter_for(seed.tick_counter);
         self.weather = seed.weather;
         self.weather_lock_applied = seed.weather_lock_applied.clone();
         self.night_calendar = seed.night_calendar;
@@ -2612,6 +2617,8 @@ impl GameServer {
         // — Task 1d. Local players skip this branch and continue to have
         // their position set directly from InputPacket by hosted_server.rs.
         self.tick_player_physics();
+        #[cfg(test)]
+        crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
 
         // Living world Tier 2 S3 — the use record and path wear, on every
         // present, living body (a lending host's own seats are among them,
@@ -2715,6 +2722,24 @@ impl GameServer {
                 &present,
                 self.tick_counter,
             );
+        }
+
+        // Tier 3 S9-3 — the works phase, every 20 ticks in a world with a pace, right after the Places phase
+        // and before the mobs (plan §S9-3): on a dedicated server, a Keep's world, and inside a lending host's
+        // window. Asleep in a `--no-lend` process.
+        if crate::works::phase::is_step_tick(self.tick_counter)
+            && crate::works::phase::runs_here(&self.world)
+            && self.runs(SimSystem::Works)
+        {
+            // S9-7 — the Raise reads the bodies in the world: a lending host's own seats, and (S9-9) every joiner,
+            // by its slot and the attach generation of the connection holding it (a joined hold is bound to that
+            // visit). The cells a raising wrote go to joiners and to a lending host's screen.
+            let bodies = self.works_bodies();
+            let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
+            for (x, y, z) in written {
+                let new_block = self.world.get_block(x, y, z);
+                self.pending_block_changes.push(crate::protocol::BlockChange { x, y, z, new_block, meta: 0 });
+            }
         }
 
         // D4 slice 3 — the mob simulation (`sim_mobs`), phases 1-7 here and
@@ -3730,6 +3755,22 @@ impl GameServer {
         }
     }
 
+    /// Tier 3 S9-7 / S9-9 — the bodies the Raise reads: every player in the world by slot, a joiner with the attach
+    /// generation of the connection holding the slot (a joined hold is bound to that visit).
+    pub fn works_bodies(&self) -> Vec<crate::works::raise::SeatBody> {
+        self.players
+            .iter()
+            .enumerate()
+            .filter(|(_, sp)| sp.is_in_world())
+            .map(|(seat, sp)| crate::works::raise::SeatBody {
+                seat,
+                feet: sp.player.pos,
+                alive: sp.is_present_and_alive(),
+                joined: sp.server_simulated.then_some(sp.attach_gen),
+            })
+            .collect()
+    }
+
     /// Is `slot` held by the joiner connection of generation `generation` — the one
     /// a stamp names (review D2b MEDIUM-1)? A slot released and re-attached
     /// since holds another generation; a local slot is never a joiner.
@@ -4406,6 +4447,7 @@ impl GameServer {
             plan_makers: crate::plan_tables::capture_makers(&self.world),
             plan_marks: crate::plan_tables::capture_marks(&self.world),
             gates: crate::gates::capture(&self.world),
+            works: crate::works::save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

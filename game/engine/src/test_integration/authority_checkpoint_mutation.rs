@@ -123,6 +123,7 @@ save_fields! {
             lines: vec![crate::gates::SavedLine { x: 4, y: 64, z: 4, destination: [5; 32], ordinal: 0 }],
             next_ordinal: 1,
         }),
+        works: |s| s.works = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (4, 64, 4))])),
     ],
 }
 
@@ -435,8 +436,10 @@ fn a_record_from_an_older_build_is_no_mismatch() {
     save.plan_makers = None;
     save.plan_marks = None;
     save.gates = None;
+    save.works = None;
     let mut body = bincode::serialize(&save).unwrap();
-    body.pop(); // The lines' `None`: a format 59 writer had none,
+    body.pop(); // The Works' `None`: a format 59 writer had none,
+    body.pop(); // nor the lines',
     body.pop(); // nor the mark table's,
     body.pop(); // nor the maker table's,
     body.pop(); // nor the keep's,

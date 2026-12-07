@@ -75,6 +75,7 @@ mod strict_door;
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use plan_body::OFFER_LIFE_TICKS;
@@ -139,6 +140,12 @@ mod c3d_wear_target_tests;
 mod c3d_door_tests;
 #[cfg(test)]
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
+#[cfg(test)]
+mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+#[cfg(test)]
+mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
+#[cfg(test)]
+mod works_thanks_tests; // Tier 3 S9-9 piece 2b: joined thanks, Ribbons and keyless garlands.
 #[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
@@ -764,6 +771,9 @@ pub struct HostedServer {
     /// In memory only; per slot by connection generation, dropped at release and at a handover freeze.
     #[cfg(not(target_arch = "wasm32"))]
     plan_bodies: plan_body::PlanBodies,
+    /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
+    /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
+    work_slots: Vec<crate::works_wire::WorkSlot>,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1373,6 +1383,7 @@ impl HostedServer {
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             #[cfg(not(target_arch = "wasm32"))]
             plan_bodies: Default::default(),
+            work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -2008,6 +2019,7 @@ impl HostedServer {
         self.place_sent.push(Default::default());
         self.gate_sent.push(Default::default());
         self.hearth_slots.push(Default::default());
+        self.work_slots.push(Default::default());
         self.num_local_players += 1;
     }
 
@@ -2878,6 +2890,7 @@ impl HostedServer {
             self.hearth_slots[i] = Default::default();
             #[cfg(not(target_arch = "wasm32"))]
             self.release_plan_body(i);
+            self.work_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -3377,6 +3390,10 @@ impl HostedServer {
             #[cfg(target_arch = "wasm32")]
             protocol::ItemAction::PlanCopy { .. } => {
                 return self.refuse_item_action(i, req.seq, ItemNote::NotNow);
+            }
+            // Tier 3 S9-9 (v113) — a Great Works op from the joined Work window (`works_view.rs`).
+            protocol::ItemAction::Work { stone, opening, op } => {
+                return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
         };
         let (accepted, consume_held, note) = match served {
@@ -5197,6 +5214,7 @@ impl HostedServer {
                 self.place_sent[j] = Default::default();
                 self.gate_sent[j] = Default::default();
                 self.hearth_slots[j] = Default::default();
+                self.work_slots[j] = Default::default();
                 j
             }
             None => {
@@ -5214,6 +5232,7 @@ impl HostedServer {
                 self.place_sent.push(Default::default());
                 self.gate_sent.push(Default::default());
                 self.hearth_slots.push(Default::default());
+                self.work_slots.push(Default::default());
                 self.transports.len() - 1
             }
         };
@@ -5796,6 +5815,7 @@ impl HostedServer {
                         self.place_sent[i] = Default::default();
                         self.gate_sent[i] = Default::default();
                         self.hearth_slots[i] = Default::default();
+                        self.work_slots[i] = Default::default();
 
                         // Record the joining client's announced skin reference
                         // on its (already-created, at transport-accept time)
@@ -6024,9 +6044,12 @@ impl HostedServer {
                         // A restored dead life needs the fresh client's death screen,
                         // but its already-settled grave must not run the death hook again.
                         if self.server.players[i].combat.dead {
+                            // Tier 3 S9-9 — the restored life's own word on its death, when it holds one.
+                            let kept_at_hearth = self.server.players[i].hearth_death_kept.unwrap_or(false);
                             self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent,
                                 &protocol::PlayerEventPacket { player_index: i as u32,
-                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic }, window_event: 0 }));
+                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic,
+                                        kept_at_hearth }, window_event: 0 }));
                         }
                         // OC — the join's replacement carries the restored
                         // record's correction debt (a fresh joiner's own
@@ -6445,6 +6468,16 @@ impl HostedServer {
                             self.handle_plan_body_ack(i, &ack);
                         } else if let Ok(cancel) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyCancel>(payload) {
                             self.handle_plan_body_cancel(i, cancel.seq);
+                        }
+                    }
+                    // Tier 3 S9-9 — a joiner's Great Works window request: like the Hearth's, outside the
+                    // typed order, served on arrival in both inventory modes.
+                    protocol::PacketType::WorkView => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        if let Ok(req) = protocol::safe_deserialize::<crate::works_wire::WorkRequest>(payload) {
+                            self.handle_work_request(i, &req);
                         }
                     }
                     protocol::PacketType::Disconnect => {
@@ -6905,7 +6938,13 @@ impl HostedServer {
         // head the server derives?
         // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
         let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
-        self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        // Tier 3 S9-6 — a joiner's bone meal or fertiliser on a crop is growth: through the garden's hook (a crop ripened
+        // in a Great Work's ring counts). Every other edit is a plain write.
+        if transformed && judged_use.is_some_and(|(kind, _)| kind == crate::use_edits::UseKind::GrowCrop) {
+            crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);
+        } else {
+            self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        }
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
         // sections round it (`take_lent_stamp_cells`), not only the cell's own.
@@ -6962,6 +7001,20 @@ impl HostedServer {
                     if deed && let Some(key) = author.as_ref() {
                         let name = self.server.players[i].display_name.clone();
                         crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, free);
+                    }
+                    // Tier 3 S9-4 — a joiner's hand-laid Build cell of a Great Work's stage counts for its verified
+                    // persona (`laid`); a joiner never binds the home credit, and a keyless one counts for nobody.
+                    if !self.server.world.works_cells.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::build::note_laid(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None);
+                    }
+                    // Tier 3 S9-6 — a joiner's planting in a Great Work's garden ring records its verified persona as the
+                    // planter (a keyless joiner's records nobody; growth later takes the entry, never a seat).
+                    if !self.server.world.works_cells.garden.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::garden::note_planted(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None, self.server.tick_counter);
                     }
                 }
             }
@@ -7733,6 +7786,36 @@ impl HostedServer {
         if sp.server_simulated && bc.new_block == crate::block::FEAST_MARKER {
             return Err(EditRefusal::Protected);
         }
+        // Tier 3 S9-1 (owner call 10, plan M12/M22) — no joined seat sets a Foundation Stone or a Keystone in
+        // S9, in any play mode: refused here, before Mirror's `settle_joiner_placement` and Strict's staging, so
+        // nothing is taken, granted or written. And a Work Plaque or a Ribbon is written only by the authority
+        // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
+        // modified client's placement through without this authority-only guard.
+        if sp.server_simulated {
+            if matches!(bc.new_block, crate::block::WORK_STONE | crate::block::WORK_KEYSTONE) {
+                return Err(EditRefusal::WorkLater);
+            }
+            if crate::works::never_an_item(bc.new_block) {
+                return Err(EditRefusal::Protected);
+            }
+            // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds against a joiner's
+            // edit as against a local seat's break ("The work is too far along to abandon.").
+            if current == crate::block::WORK_STONE
+                && bc.new_block != crate::block::WORK_STONE
+                && crate::works::pick::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
+            {
+                return Err(EditRefusal::Protected);
+            }
+            // Tier 3 S9-5 — a Keystone in a Set or Frozen socket holds against a joiner's Survival edit as against a
+            // local seat's Survival break ("The keystones hold the work now.").
+            if current == crate::block::WORK_KEYSTONE
+                && bc.new_block != crate::block::WORK_KEYSTONE
+                && !self.server.play_mode.is_creative()
+                && crate::works::sockets::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
+            {
+                return Err(EditRefusal::Protected);
+            }
+        }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's
         // edit that carries any other byte than the server's own for that cell
@@ -8438,11 +8521,17 @@ impl HostedServer {
                 // changed-only and `gone` (`places_wire::PlaceSent::plan`; seq per connection).
                 // Local seats read the table themselves and are sent none.
                 let standing = self.joiner_standing_key(i);
+                // Tier 3 S9-9 — each Place's Works as this joiner's verified key sees them (`works_wire::place_works`).
+                let viewer = crate::works::keys::joiner(self.server.players[i].verified_pubkey);
+                // S9-10a — a keyless joiner's garland is known by its visit (slot and attach generation).
+                let visit = crate::works::plaque::Giver::Joined { slot: i, generation: self.server.players[i].attach_gen };
+                let world = &self.server.world;
                 let planned = self.place_sent[i].plan(
                     self.server_tick,
-                    &self.server.world.places,
+                    &world.places,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     standing.as_ref(),
+                    |p| crate::works_wire::place_works(world, p.key, p.incarnation, viewer.as_ref(), Some(&visit)),
                 );
                 for packet in planned {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
@@ -8476,6 +8565,8 @@ impl HostedServer {
                 // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
                 // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
                 self.tick_hearth_view(i);
+                // Tier 3 S9-9 — and its open Great Works view, on the same rules (`works_view.rs`).
+                self.tick_work_view(i);
             }
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
@@ -9018,6 +9109,11 @@ pub(crate) enum EditRefusal {
     /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
     /// joiner, which predicted them from its own world.
     NoRoom,
+    /// Tier 3 S9-1 (owner call 10) — a joined seat placing a Foundation Stone or a Keystone: in S9 both are
+    /// set on the host's own screen only. Refused before anything is taken: Mirror grants no refund (only
+    /// `NoRoom` does) and writes no block; Strict refuses before staging, a rule refusal (the client
+    /// preflights it, `works::joined_placement_refusal`).
+    WorkLater,
 }
 
 impl EditRefusal {
@@ -9046,7 +9142,8 @@ impl EditRefusal {
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
             | EditRefusal::NeedsNaturalStone
-            | EditRefusal::SomeoneElsesBuild => {
+            | EditRefusal::SomeoneElsesBuild
+            | EditRefusal::WorkLater => {
                 ItemNote::NotHere
             }
             EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,
@@ -11622,7 +11719,7 @@ pub(crate) mod tests {
                 _ => {}
             }
         }
-        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
+        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic, .. })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
         for _ in 0..crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN { hs.tick(); }
         assert_eq!(hs.server.world.iter_graves().count(),1);
         assert_eq!(hs.server.world.grave_at(cell).unwrap().slots[0].as_ref().unwrap().count,3);

@@ -886,7 +886,8 @@ pub fn capture(
     if height > MAX_HEIGHT {
         return Err(CaptureRefusal::TooLarge);
     }
-    // Build relative-coord cells.
+    // Build relative-coord cells. Tier 3 S9-1 — a Work Plaque or a Ribbon is captured as AIR (left out): it is
+    // never an item, so no Plan carries one (`works::never_an_item`).
     let cells: Vec<CapturedCell> = captured
         .iter()
         .map(|&(x, y, z)| CapturedCell {
@@ -895,7 +896,12 @@ pub fn capture(
             rz: (z - min_z) as u8,
             block_id: world.get_block(x, y, z),
         })
+        .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
+    // Tier 3 S9-1 fix round — nothing left once they are left out: empty, refused before any paper is spent.
+    if cells.is_empty() {
+        return Err(CaptureRefusal::EmptyVolume);
+    }
     let data = PlanData {
         mark: None,
         // Tier 3 S11 (ruling R-H1a-1): every new capture is a version-2 Plan, marked or not, so its design
@@ -1043,7 +1049,13 @@ pub fn capture_art(
                 block_id: world.get_block(x, y, z),
             }
         })
+        // Tier 3 S9-1 — never a Work Plaque or a Ribbon (`works::never_an_item`).
+        .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
+    // Tier 3 S9-1 fix round — nothing left once they are left out: empty, refused before any paper is spent.
+    if cells.is_empty() {
+        return Err(CaptureRefusal::EmptyVolume);
+    }
     let data = PlanData {
         mark: None,
         // Tier 3 S11 (R-H1a-1): a version-2 Plan, as `capture`'s.
@@ -1235,13 +1247,31 @@ pub fn start_quoted_build(
     player_positions: &[(i32, i32, i32)],
     quoted: &[(BlockId, u32)],
 ) -> Result<(i32, i32, i32), BuildStartError> {
+    start_quoted_build_for(world, registry, mode, plan, rotations, anchor, inventory, player_positions, quoted, PlacementRule::Flat)
+}
+
+/// [`start_quoted_build`] under a placement `rule` (Tier 3 S9-4): the quote it compares, the placement check and
+/// the lock all read the same rule, so the `PriceChanged` refusal and the lock are unchanged in form.
+#[allow(clippy::too_many_arguments)]
+pub fn start_quoted_build_for(
+    world: &mut World,
+    registry: &crate::block::BlockRegistry,
+    mode: &str,
+    plan: PlanData,
+    rotations: u8,
+    anchor: (i32, i32, i32),
+    inventory: &mut crate::inventory::Inventory,
+    player_positions: &[(i32, i32, i32)],
+    quoted: &[(BlockId, u32)],
+    rule: PlacementRule,
+) -> Result<(i32, i32, i32), BuildStartError> {
     if mode != "creative" {
-        let current = quote_rows(&crate::places::paid_cells(world, &plan, anchor, rotations));
+        let current = quote_rows(&crate::places::paid_cells_for(world, &plan, anchor, rotations, rule));
         if current != quoted {
             return Err(BuildStartError::PriceChanged(current));
         }
     }
-    start_build(world, registry, mode, plan, rotations, anchor, inventory, player_positions)
+    start_build_for(world, registry, mode, plan, rotations, anchor, inventory, player_positions, rule)
 }
 
 /// Tier 3 S6a (decision 5) — the Auto choice's start (`GameState::choose_auto_build`): the keep's admission
@@ -1630,7 +1660,9 @@ pub fn lock_materials_for_mode(
 /// Spec 24 Phase 10 — set up a ConstructionAnchor at the player's
 /// chosen position. Validates placement first; locks materials per
 /// the mode chokepoint; writes the CONSTRUCTION_ANCHOR block + anchor
-/// data entry. Returns the anchor position on success.
+/// data entry. Returns the anchor position on success. Production starts go through
+/// [`start_quoted_build`] (and so [`start_build_for`]); tests call this directly.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn start_build(
     world: &mut World,
     registry: &crate::block::BlockRegistry,
@@ -1641,7 +1673,24 @@ pub fn start_build(
     inventory: &mut crate::inventory::Inventory,
     player_positions: &[(i32, i32, i32)],
 ) -> Result<(i32, i32, i32), BuildStartError> {
-    let check = validate_placement(world, registry, &plan, anchor, rotations, player_positions);
+    start_build_for(world, registry, mode, plan, rotations, anchor, inventory, player_positions, PlacementRule::Flat)
+}
+
+/// [`start_build`] under a placement `rule` (Tier 3 S9-4: a Great Work's stage build passes
+/// [`PlacementRule::Work`]; every other build is [`PlacementRule::Flat`]).
+#[allow(clippy::too_many_arguments)]
+pub fn start_build_for(
+    world: &mut World,
+    registry: &crate::block::BlockRegistry,
+    mode: &str,
+    plan: PlanData,
+    rotations: u8,
+    anchor: (i32, i32, i32),
+    inventory: &mut crate::inventory::Inventory,
+    player_positions: &[(i32, i32, i32)],
+    rule: PlacementRule,
+) -> Result<(i32, i32, i32), BuildStartError> {
+    let check = validate_placement_for(world, registry, &plan, anchor, rotations, player_positions, rule);
     if check != PlacementCheck::Valid {
         return Err(BuildStartError::Placement(check));
     }
@@ -1649,7 +1698,8 @@ pub fn start_build(
     // anchor block doesn't get placed.
     // Tier 3 S3 (T §6.2, C3b) — only the cells whose destination is not free now are paid for at the
     // start; each cell is decided again when the stamp reaches it (`tick_build_reporting`).
-    let paid = crate::places::paid_cells(world, &plan, anchor, rotations);
+    // Tier 3 S9-4 — under the Work rule a cell that already settles as its planned block is not paid for either.
+    let paid = crate::places::paid_cells_for(world, &plan, anchor, rotations, rule);
     let locked_materials = lock_materials_for_mode(mode, &paid, inventory)?;
     let is_creative_build = mode == "creative";
     // Place the anchor block at (anchor.x, anchor.y, anchor.z) — but
@@ -1763,6 +1813,9 @@ pub fn tick_build_reporting(
     // Tier 3 S7 (T §8) — a crew's build stamps `CREW_CELLS_PER_BEAT` cells a beat; every cell is still
     // decided below exactly as at the ordinary pace (only the loop bound changes).
     let crew = crate::places::crews::boosted(world, anchor_pos, &data);
+    // Tier 3 S9-4 — a Great Work's stage anchor: a cell that already stands as designed is settled at no cost,
+    // whatever its bit says (`settle_by_standing_bit`), so a hand-laid block never spends the starter's lock.
+    let work = crate::works::build::is_work_anchor(world, anchor_pos);
     let per_beat = if crew { crate::places::crews::CREW_CELLS_PER_BEAT } else { BLOCKS_PER_BUILD_TICK };
     for _ in 0..per_beat {
         if next_index >= ordered.len() {
@@ -1799,14 +1852,14 @@ pub fn tick_build_reporting(
         let standing = world.get_block(wx, wy, wz);
         if crate::places::works::is_works_block(cell.block_id) && standing == cell.block_id {
             crate::places::works::ensure_device_and_record(world, (wx, wy, wz));
-            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), &mut skipped);
+            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), work, &mut skipped);
             next_index += 1;
             continue;
         }
         if settles_as(standing, cell.block_id) && crate::places::protect::holds_stored_items(world, (wx, wy, wz), standing) {
             // A matching container someone else placed there also consumes the Plan's locked one (the Works
             // trade-off, T §11.2); nothing in it is touched.
-            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), &mut skipped);
+            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), work, &mut skipped);
             next_index += 1;
             continue;
         }
@@ -1824,6 +1877,13 @@ pub fn tick_build_reporting(
         // Commons-protected one is. Both cost no material (the item comes back with the
         // leftovers).
         if crate::places::protect::plan_skips(world, cell.block_id, (wx, wy, wz), world.get_block(wx, wy, wz)) {
+            skipped.push(cell.block_id);
+            next_index += 1;
+            continue;
+        }
+        // Tier 3 S9-5 — nor into a Great Work's socket (in its Keystones step) or its lamp or plaque cell (while it
+        // is under way): skipped at no cost, on a direct and a resumed build alike (`works::sockets::socket_refuses`).
+        if crate::works::sockets::socket_refuses(world, (wx, wy, wz)) {
             skipped.push(cell.block_id);
             next_index += 1;
             continue;
@@ -1887,7 +1947,7 @@ pub fn tick_build_reporting(
             // re-noted the starter's hand-placed paid blocks would hand out a Built deed this run never
             // observed (sixteen such cells satisfy it); a live entry survives by itself, and another
             // player's replacement keeps its own author.
-            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), &mut skipped);
+            settle_by_standing_bit(world, (wx, wy, wz), &mut new_locked, cell.block_id, data.is_creative_build, data.builder_credit.is_some(), work, &mut skipped);
             next_index += 1;
             continue;
         }
@@ -1994,6 +2054,7 @@ pub fn settles_as(standing: BlockId, planned: BlockId) -> bool {
 /// cell, so a FREE block standing at one of its cells (a hand placement that cost nothing) took none of them: its
 /// unit is reported once in `skipped`, the list the commission refunds to its commissioner, and nothing is
 /// consumed. A paid block standing there keeps the commission's unit (the self-build rule).
+#[allow(clippy::too_many_arguments)]
 fn settle_by_standing_bit(
     world: &World,
     at: (i32, i32, i32),
@@ -2001,8 +2062,15 @@ fn settle_by_standing_bit(
     planned: BlockId,
     creative_build: bool,
     commission: bool,
+    work: bool,
     skipped: &mut Vec<BlockId>,
 ) -> bool {
+    // Tier 3 S9-4 — a Great Work's stage anchor (`works::build::is_work_anchor`) consumes nothing for a cell that
+    // stands as designed: the block was laid by someone's own hand, and the unit locked for it stays in the lock
+    // and comes back with the leftovers.
+    if work {
+        return false;
+    }
     if commission {
         if world.is_free_cell(at.0, at.1, at.2) {
             skipped.push(planned);
@@ -2046,6 +2114,9 @@ pub fn presettle_on_restore(world: &mut World) {
             continue;
         }
         let ordered = order_cells_for_build(&rotate_cells(&data.plan.cells, data.rotations, data.plan.width, data.plan.depth));
+        // Tier 3 S9-4 — a Great Work's stage anchor presettles its standing cells with no debit (the live stamp's
+        // rule, `settle_by_standing_bit`).
+        let work = crate::works::build::is_work_anchor(world, pos);
         let mut locked = data.locked_materials.clone();
         let mut cells = PresettledCells::new();
         for (index, cell) in ordered.iter().enumerate().skip(data.placed_index) {
@@ -2054,7 +2125,7 @@ pub fn presettle_on_restore(world: &mut World) {
                 continue;
             }
             let free = world.is_free_cell(at.0, at.1, at.2);
-            let debited = !free && consume_locked(&mut locked, cell.block_id);
+            let debited = !work && !free && consume_locked(&mut locked, cell.block_id);
             cells.insert(at, Presettled { planned: cell.block_id, free, debited, index });
         }
         if cells.is_empty() {
@@ -2138,7 +2209,6 @@ fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, ne
 /// this yet (only NPC-commissioned builds can be cancelled today, via
 /// `builder::cancel_commission_refund`) — tested directly.
 #[must_use = "what did not fit the bag is spilled with spill_leftovers"]
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn cancel_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
@@ -2251,6 +2321,11 @@ pub fn complete_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
 ) -> Option<CompletedBuild> {
+    // Tier 3 S9-4 — a Great Work's stage anchor ends here with no plaque, no design count and no keep binding:
+    // its leftovers come back and its Work records the stage (`works::build::finish_stage_anchor`).
+    if let Some(done) = crate::works::build::finish_stage_anchor(world, anchor_pos) {
+        return Some(done);
+    }
     let data = world.construction_anchors.remove(&anchor_pos)?;
     world.presettled.remove(&anchor_pos);
     // Tier 3 S7 (T §8) — the build is done, and its crew with it.
@@ -2309,6 +2384,8 @@ pub fn complete_build(
                 && !crate::places::protect::guest_may_not_break(world, (plaque_x, y, plaque_z), starter.as_ref(), false)
                 // Nor does it replace a Hearth or a Works block, any block keyed by its cell (Tier 3 §7.5).
                 && !crate::places::protect::is_cell_keyed(world.get_block(plaque_x, y, plaque_z))
+                // Nor into a Great Work's socket, lamp or plaque cell (Tier 3 S9-5).
+                && !crate::works::sockets::socket_refuses(world, (plaque_x, y, plaque_z))
                 // Nor does it go over a container: the same rule, a cell the plaque passes over for the
                 // next one up, and no plaque when all eight are taken (C2g, [D] review of C2, 2026-11-18).
                 && !crate::places::protect::holds_stored_items(world, (plaque_x, y, plaque_z), world.get_block(plaque_x, y, plaque_z))
@@ -2400,6 +2477,29 @@ pub fn validate_placement(
     rotations: u8,
     player_positions: &[(i32, i32, i32)],
 ) -> PlacementCheck {
+    validate_placement_for(world, registry, data, anchor, rotations, player_positions, PlacementRule::Flat)
+}
+
+/// Which placement rule a build is checked by (Tier 3 S9-4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacementRule {
+    /// Every Plan build: a flat foundation and an empty volume.
+    Flat,
+    /// A Great Work's stage build: no flat check (the stage stands on the last one), and a cell that already holds
+    /// its planned block (`settles_as`) may stand. Every other check is [`PlacementRule::Flat`]'s.
+    Work,
+}
+
+/// [`validate_placement`] under `rule`.
+pub fn validate_placement_for(
+    world: &World,
+    registry: &crate::block::BlockRegistry,
+    data: &PlanData,
+    anchor: (i32, i32, i32),
+    rotations: u8,
+    player_positions: &[(i32, i32, i32)],
+    rule: PlacementRule,
+) -> PlacementCheck {
     // [D] (S3, review of C3b, 2026-11-18) — a build already under way at this anchor is refused BEFORE any
     // material is taken: its cells are still air, so two seats confirming the same anchor before the first
     // stamp would both validate, both pay, and the second record would replace the first's locked materials.
@@ -2435,8 +2535,8 @@ pub fn validate_placement(
 
     // 1. Flat ground — every (rx, rz) column must have a solid block
     //    at world (ax+rx, ay, az+rz). This mirrors the capture-time
-    //    flat-ground check.
-    for rx in 0..rotated_w {
+    //    flat-ground check. Not asked under the Work rule (S9-4).
+    for rx in (0..rotated_w).filter(|_| rule == PlacementRule::Flat) {
         for rz in 0..rotated_d {
             let wx = ax + rx as i32;
             let wz = az + rz as i32;
@@ -2460,7 +2560,9 @@ pub fn validate_placement(
         let wx = ax + c.rx as i32;
         let wy = ay + 1 + c.ry as i32;
         let wz = az + c.rz as i32;
-        if world.get_block(wx, wy, wz) != block::AIR {
+        let standing = world.get_block(wx, wy, wz);
+        // Under the Work rule a cell already laid as designed may stand (S9-4).
+        if standing != block::AIR && !(rule == PlacementRule::Work && settles_as(standing, c.block_id)) {
             return PlacementCheck::VolumeOccupied;
         }
     }

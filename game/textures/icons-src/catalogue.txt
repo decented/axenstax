@@ -383,6 +383,8 @@
 00182 gate_arch
 00183 signal_lamp
 00184 gas_works
+00185 cornerstone
+00186 keystone
 10000 Stick
 10001 Leather
 10002 Feather

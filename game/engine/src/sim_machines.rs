@@ -328,12 +328,21 @@ fn tick_construction(
     batch: &mut MachineBatch,
     changes: &mut Vec<BlockChange>,
 ) {
+    // Tier 3 S9-4 — a Great Work anchor that ended with no bag (its stone broken in the first stage, a restore that
+    // dropped its Work) spills its lock at the anchor here, on every path, before anything is stamped.
+    crate::works::build::drain_spills(world, ecs);
+    // Tier 3 S9-4 (M20) — in a `--no-lend` process the Works sleep, and neither world copy stamps a Work stage.
+    let no_lend = crate::hosted_server::is_no_lend();
     let mut anchors: Vec<_> = world
         .construction_anchors
         .iter()
         // A commission's every-tick lifecycle is its only owner. Its refund,
         // online-player and status policy stays outside the generic sweep.
-        .filter(|(_, data)| data.builder_credit.is_none() && construction_loaded(world, data))
+        .filter(|&(&pos, data)| {
+            data.builder_credit.is_none()
+                && construction_loaded(world, data)
+                && !(no_lend && crate::works::build::is_work_anchor(world, pos))
+        })
         .map(|(&pos, _)| pos)
         .collect();
     // The anchors live in a hash map: stamp them in cell order, so two Plans that land on the same

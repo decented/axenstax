@@ -79,6 +79,10 @@ is never renumbered or reused, because a saved chunk stores the bare `u16`. Toda
 | `385` | `COBBLED_DEEPSLATE` (pt1124): what mining pure deepslate drops. Drawn with the cobblestone layer darkened by the shader (`mesh::DARK_FLAG`, Spec 03), because the 512-layer atlas is full |
 | `386`, `387` | `GATE_ARCH` and `SIGNAL_LAMP` (Tier 3 S12a, layout revision 15) |
 | `388` | `GAS_WORKS` (Tier 3 S8a, layout revision 16): the Works block of the Air rung, existing atlas layers (iron-block sides, furnace top, cobblestone bottom) |
+| `389` | `WORK_STONE` (Tier 3 S9-1, `genesis:cornerstone`, shown as the Cornerstone): a Great Work's Foundation Stone; solid, pickaxe, hardness 2.0, drops itself; keyed by its cell (`works::is_work_keyed`); 4 cobblestone round a Blueprint Paper (`crafting::WORK_STONE_PATTERN`); existing layers (Architect Plaque top, stone sides, cobblestone bottom) |
+| `390` | `WORK_KEYSTONE` (Tier 3 S9-1, `genesis:keystone`): set in a Work's sockets; solid, pickaxe, hardness 2.0, drops itself; keyed by its cell; 4 cobblestone, any dye and a diamond, amethyst or copper ingot (`crafting::WORK_KEYSTONE_PATTERN`, `KEYSTONE_CORES`); sandstone layers |
+| `391` | `WORK_PLAQUE` (Tier 3 S9-1, `genesis:work_plaque`): written by the authority when a Work is raised; solid, keyed by its cell, drops nothing and is never an item (`works::never_an_item`); the Architect Plaque's layers |
+| `392` | `RIBBON` (Tier 3 S9-1, `genesis:ribbon`): a thanks hung by the authority; not solid, transparent (drawn as a cross like bunting), drops nothing, never an item, not keyed (a keg takes it); the red banner layer |
 
 The variants table is **append-only**: a variant's id is its position, so a new material
 is a new row at the END of the table (new ids after 372), and a new shape for a family is
@@ -2480,11 +2484,11 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (68 since Tier 3 S12a's `gates` field,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (69 since Tier 3 S9-2's `works` field,
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68) +
-      `SAVE_LAYOUT_REVISION` (16 today, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 84. The current `SAVE_FORMAT_VERSION` is `84` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69) +
+      `SAVE_LAYOUT_REVISION` (17 today, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 86. The current `SAVE_FORMAT_VERSION` is `86` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2811,6 +2815,102 @@ against the slice before allocating.
       Main 0.2.43 (the Spyglass) merged in for 0.3.1 at protocol 107 and changes no layout: the Spyglass is
       `ToolType`'s appended variant 13 inside the nested item save, so a 0.2.43 save (footer 73, 63 fields) holding one
       loads with it intact (`a_main_0_2_43_save_holding_a_spyglass_loads_on_the_merged_build`).
+    - **Blocks 389 to 392, the Great Works blocks (Tier 3 S9-1, 2026-12-03; layout revision 17 with field 69, below).** The Foundation Stone
+      (shown as the Cornerstone), the Keystone, the Work Plaque and the Ribbon (rows above). S9-1 adds the ids and the
+      wire (protocol 111) and nothing saved; the layout revision moves to 17 with field 69 (`works`) in S9-2, in the same
+      branch, before any build that places them is released, because an older build would read the ids as AIR and save
+      a hole. The Work Plaque and the Ribbon are never items: no drop, `/give`, Creative palette, pick-block, Plan
+      capture (left AIR), Plan stamp (skipped, at no cost), commission refund or `/we` copy and paste (written AIR) makes
+      or carries one. A stored stack of either (only the unreleased dev branch could write one) is dropped where it is
+      read, counted by slot; a vendor offer with one on either side is dropped whole; a joiner record or checkpoint seed
+      drops the entry, never the record. No build outside the unreleased `tier3-s9` branch has registered 391 or 392, so
+      two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
+      desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
+      any release.
+    - **Layout revision 17 and field 69, `works` (format 86, Tier 3 S9-2, 2026-12-04).** The revision moves for blocks
+      389 to 392 (above) and the field is appended in the same step, so the footer is 86 = 69 fields + revision 17;
+      footer 85 was written by none. `FOOTER_FIELD_COUNTS` gains `(86, [69])`. A footer-84 world opens with no Work and
+      is written back at 86 (`a_genuine_footer_84_world_opens_and_writes_back_86`); the handover's exact checkpoint reader
+      admits only the current footer, so a footer-84 member is refused once 86 is current (the tolerant native reader
+      still opens it).
+      - *Shape.* One blob, `Option<SavedWorksBlob { rows: Vec<u8> }>`, the bincode of
+        `SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
+        (the Place key's two `i32`s), `incarnation`, `stone`, `stage`, `step`, `step_started_tick`, `started_day`,
+        `finished_day`, `size` (0 under way, 1 lesser, 2 full), `home_as`, `stage_anchor`, `stage_starter`,
+        `stage_starter_proven` (a `bool`, S9-4 fix round 2: the starter was a proven persona; true only beside an
+        `Npub` starter), `last_hand_day`, `hands_ready`, `hands_used_keystones`, `hands_used_raise`, `sockets` (≤ 8, `Setter` = `Person(key)`,
+        `Hand` or `Washed`; since the S9-5 fix round each index once and below the Work's OWN socket count, four for
+        the Lighthouse), `socket_seats` (S9-5 fix round: `Vec<(u8, u8)>`, socket index and local seat, ≤ 8, each
+        beside a `Person` setter of the same index, once each, a seat below `MAX_LOCAL_SEATS` = 8; this machine's own,
+        dropped by the wash and the handover's copy, refused by the receiver's check), the working figures `laid` (≤ 64 keys, each with the
+        `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
+        `planted` (≤ 512), `grown` (≤ 456), then
+        `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
+        `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
+        person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
+        lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
+        Work), at most 512 kinds in block-id order, each count above 0 and at most `MAX_SPILL_COUNT` (32,768, a stage
+        Plan's most cells) per kind and in all, at most `MAX_WORKS` spills in a field (S9-4 fix round 2), no person; it is counted against the cap like a
+        row (at most `SPILL_RESERVE` = 3,092 bytes, less than the row a cancel removes) and leaves the field as it is
+        spilled. **The encoding changed in the S9-4 fix round** (the `spills` list after the rows, and `laid`'s cells
+        in place of a count), again in fix round 2 (`stage_starter_proven`), and again in the S9-5 fix round
+        (`socket_seats` after `sockets`; `ROW_RESERVE` 20,654 -> 20,678; the S9-5 carry-in adds two row checks, no encoding: a
+        seat named once, and `socket_seats` empty outside the Keystones step; S9-6 adds two more, no encoding and no
+        `ROW_RESERVE` change, since `planted` and `grown` were in S9-2's row: a `planted` cell once and in a column of the
+        Work's garden ring, a `grown` ring index once and below the ring's length, 456 for the Lighthouse; both lists clear
+        at every step change): no save version moved, because field 69 is still unreleased; a field written by the
+        tier3-s9 branch before either fix round does not decode and starts empty with one warning (accepted as a
+        development-branch limit; the world opens). Field 69 is new in S9-2,
+        so no released build holds one. A footer-86 field written on the development branch before the S9-2 fix round
+        (at or before c108dfc3) can fail today's check and start empty: the fix round's 75-byte home-bind room on a
+        finished Work, or its 1,024-Work cap, can take a field that fitted the old bound past the new one. Accepted as a
+        development-branch limit; the world still opens.
+      - *Cap and reservation.* `MAX_WORKS_BYTES` = 1 MiB of rows. Each row holds a bound: under way, `ROW_RESERVE` (the
+        encoded size of the worst non-refusable row, every `Option` set, every key an npub, 8 sockets and 8 socket seats, 256 deeds, 4
+        raisings; pinned against the encoder by `row_reserve_covers_the_worst_non_refusable_row`) plus its refusable rows
+        in their worst form (a `Home` counted as an npub, which a later bind makes it); finished, the whole row in that
+        form with `home_as` counted as bound (a raised Work's home credit can still bind, and that write never asks;
+        S9-2 fix round, `a_raised_work_keeps_room_to_bind_its_home_credit`). The table keeps
+        `16 + Σ bound + Σ waiting spills ≤ MAX_WORKS_BYTES` (16: the two list lengths) and at most 1,024 Works (`MAX_WORKS`, plan v2), whatever their size. A pick needs room for its whole bound ("This world has
+        no room to record another Work."); a refusable append (a `laid` key, its room asked for as 32 cells, a `planted` or `grown` entry, a thanks, a
+        Ribbon) needs room for its entry ("This plaque has no room for more." or, for a figure, not recorded); the
+        other writes covered today draw on the row's own reservation and never ask: on a Work under way a setter, the
+        anchor and starter, a deed, a raising and the finish; on a finished Work only the home credit's bind. A second
+        raising of a finished Work (another `(day, size)` pair, or a `Hand` setter replaced by an npub; deferred out of
+        S9, plan call 7) is not covered by the finished bound and will need its own admission or reservation rule. Every pick and write is also held to the reader's
+        own row rule (`works::state::check_row`, which `validate` reads too): a write the next load would discard (a
+        second row for one Work of a Place's incarnation, a key that is not an npub, a cell outside the world, an
+        unknown Work, stage, step, size or deed, a row moved onto another Work's identity, a 1,025th Work) is refused
+        and changes nothing (`the_table_refuses_a_write_the_reader_would_discard`). So no legal sequence of writes
+        makes a field the next load drops (`no_write_sequence_takes_field_69_past_its_cap`, 10,000 seeded sequences).
+      - *Intake.* The blob's declared length is measured before anything copies it (S9-2 fix round). The native reader
+        (every open, the autosave, an archive member, owner's or imported) skips a field past the cap unread and opens
+        the rest of the world (`TailReader::works`; its exact-body check allows for the skipped bytes), and the blob's
+        own decoder refuses a length past the cap before it copies a byte (`works::state::blob`), so the handover's
+        exact checkpoint reader refuses such a member whole
+        (`an_over_cap_works_length_is_measured_before_the_blob_is_copied`). A keeping world then decodes the field
+        under the cap with no trailing bytes (`bounded::decode`) and checks it (`works::state::validate`: at most 1,024
+        Works, and each row by `check_row`: caps, npubs, cells inside the world, a known Work, stage and step,
+        `home_as` an npub, sizes and deed kinds; then one row per Work of a Place's incarnation, and the whole field's
+        bounds within the cap). A field that fails starts empty with one warning; the rest of the world opens. A
+        sleeping world (a `--no-lend` host) does not decode the field: it checks only the cap and carries an in-cap
+        field back byte for byte, readable or not, as it does field 65; the next keeping open checks it.
+      - *Writers.* `try_build_world_save` (the folder save, the autosave and the web builder), the dedicated server's
+        `encode_world_dat`, the tolerant decode and its size table, and the test literals; all through `write_atomic`.
+      - *Restore order.* `works::save::restore_rows` right after the Places (reads no block); `works::save::reconcile`
+        once at the end of `apply_world_save_state`, before `plan::presettle_on_restore` (S9-2's line: a row whose
+        stone cell holds no Foundation Stone is dropped). The Keep authority restore loads through
+        `world_open::open_bound_world`, which defers that call (`World::defer_works_reconcile`), and reconciles after it
+        has pruned the unbound sections and applied its layout, before its own presettle.
+      - *Boundaries* (`works::save`). A fork (its `world.dat` and its autosave, always decoded and written again: there
+        is no byte-copy path), an export and an archive import wash the field: a `Person` setter becomes `Washed`;
+        deeds, thanks, Ribbons, `home_as`, the starter and the working figures go; the Work, its progress, sizes, days,
+        hands, filled sockets and raisings stay. An export also writes a Ribbon block as AIR and drops its meta; the
+        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` into `Someone` and drops `home_as`
+        and the figures; the receiver refuses a copy that still holds one, or a field past the cap or that does not read
+        (no source sends either: `neutralise` drops a field it cannot read). A
+        sleeping world (a `--no-lend` host) writes back what it loaded; a joined client's world writes none. The field
+        is in the live digest and rides the Keep checkpoint's `world.dat`.
     - **Layout revision 16 and the Gas Works (format 84, Tier 3 S8a, 2026-12-03).** Block id 388, `GAS_WORKS`
       (`genesis:gas_works`; solid, not transparent, existing atlas layers because the atlas is full; not flammable, not
       falling; hardness 2.0, mined with a pickaxe; drops itself; one block id and no lit look; crafted from 4 iron blocks,

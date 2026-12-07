@@ -4031,6 +4031,9 @@ impl super::GameState {
             self.plan_files.new_visit();
             for seat in &mut self.players { seat.open_drafting = None; }
         }
+        // Tier 3 S9-3 — a new world visit: a Great Works window opened in the last one belongs to nobody now.
+        self.works_windows.new_visit();
+        for seat in &mut self.players { seat.open_work_stone = None; seat.open_work_plaque = None; seat.open_joined_work = None; seat.armed_ribbon = None; }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
         // …and the per-world fields `World::clear` keeps (meta bytes, hidden
@@ -5321,13 +5324,10 @@ impl super::GameState {
     /// (`apply_world_rules`, before any column is generated) and when a hosted server is attached. Not the
     /// `--no-lend` flag itself: a standalone session in a process that carries it keeps as usual.
     pub(crate) fn fix_keep_role(&mut self) {
-        let role = if self.joined() {
-            crate::plan_keep::KeepRole::Off
-        } else if self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots) {
-            crate::plan_keep::KeepRole::Asleep
-        } else {
-            crate::plan_keep::KeepRole::Keeps
-        };
+        let role = crate::plan_keep::KeepRole::for_session(
+            self.joined(),
+            self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots),
+        );
         self.world.plan_keep.set_role(role);
     }
 
@@ -8496,6 +8496,14 @@ impl super::GameState {
             self.net_local_intent = p0.clone();
         }
 
+        // Tier 3 S9-7 — the Raise's holds: each local seat holding Use (not sneaking) on a Foundation Stone whose
+        // Work is in its Raise step refreshes its hold, before this tick's works phase (standalone, below, or the
+        // authority window after this tick); any other seat releases its own.
+        self.refresh_raise_holds(&intents);
+        // Tier 3 S9-8 — armed Ribbons that no longer hold drop; raising day opens the plaque for the seats present
+        // (the waiting-thanks light is drawn per viewport, `draw_plaque_lights`).
+        self.refresh_work_plaques();
+
         // ── Part B: Per-player physics tick ───────────────────────────────────
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
         let tick_dt = 1.0 / 20.0;
@@ -8574,6 +8582,8 @@ impl super::GameState {
             // streamed in held (the server judges it), as the replay of the same input does.
             let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
             slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            #[cfg(test)]
+            crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
             if grapple_fire && slot.player.rope.is_some() {
                 slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
             }
@@ -8771,6 +8781,23 @@ impl super::GameState {
             for (cx, cy, cz) in dirty_chunks {
                 let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
                 self.renderer.upload_chunk((cx, cy, cz), &meshes);
+            }
+        }
+
+        // Tier 3 S9-3 — the works phase (plan §S9-3), every 20 ticks for a world with a pace: after this tick's
+        // falling blocks, fluids and machines (the block above, every 4th tick: 20 is a multiple of 4), player
+        // physics and the Places phase; before bloom, the mobs and the death sweep. A joined client keeps no Works
+        // (its server does); a lent world's is its server's, inside the authority window (`SimSystem::Works`).
+        if !self.joined()
+            && crate::works::phase::is_step_tick(self.tick_counter)
+            && crate::works::phase::runs_here(&self.world)
+            && self.sim_runs(SimSystem::Works)
+        {
+            // S9-7 — the local seats' bodies the Raise reads; the cells a raising wrote are remeshed here.
+            let bodies = self.works_seat_bodies();
+            let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
+            if !written.is_empty() {
+                self.remesh_runtime_edits(written);
             }
         }
 
@@ -9219,8 +9246,12 @@ impl super::GameState {
                 let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
                 let seat = &mut self.players[i];
                 let kept_at_hearth = if let Some(client) = &self.remote_client {
-                    let kept = self.world.pace != 0 && seat.last_grave.is_none()
-                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some();
+                    // Tier 3 S9-9 — the authority's `DiedOf.kept_at_hearth`, when it came first; else the view's guess
+                    // until it comes.
+                    let kept = seat.death_kept_at_hearth.unwrap_or_else(|| {
+                        self.world.pace != 0 && seat.last_grave.is_none()
+                            && crate::places_client::safe_at(client.remote_places(), x, z).is_some()
+                    });
                     seat.death_kept_at_hearth = Some(kept);
                     kept
                 } else {
@@ -9632,6 +9663,9 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_work_stone.is_some()
+                || p.open_work_plaque.is_some()
+                || p.open_joined_work.is_some()
                 || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
@@ -9714,6 +9748,10 @@ impl super::GameState {
             if !self.pack_window_frozen(0) { self.request_quest(view.target, view.incarnation, crate::quest_wire::QuestOperation::Close); }
             return true;
         }
+        // Tier 3 S9-9 piece 2b — a back press drops a joined seat's armed Ribbon (its view closes at the next sync).
+        if self.works_windows.joined_ribbon.take().is_some() {
+            return true;
+        }
         let Some(p) = self.players.first_mut() else { return false };
         if p.open_pack.take().is_some() { return true; }
         if p.crafting_ui.open {
@@ -9770,6 +9808,22 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_joined_work.is_some() {
+            // Tier 3 S9-9 — a back press closes the joined Work window (the draw tells the server).
+            p.open_joined_work = None;
+            return true;
+        }
+        if p.open_work_plaque.is_some() || p.armed_ribbon.is_some() {
+            // Tier 3 S9-8 — a back press closes the plaque window, or drops an armed Ribbon.
+            p.open_work_plaque = None;
+            p.armed_ribbon = None;
+            return true;
+        }
+        if p.open_work_stone.is_some() {
+            p.open_work_stone = None;
+            // The cursor is captured again when the draw finds the window gone (`close_work_stone`).
             return true;
         }
         if p.open_arch.is_some() {
@@ -13338,6 +13392,8 @@ impl super::GameState {
                 // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
                 // when the press is the seat's own (`plaque_back_press`).
                 let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
+                // Tier 3 S9-3 fix round — and the Cornerstone window, which has no controller navigation either.
+                let closed_hearth = closed_hearth || self.work_stone_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
@@ -13347,6 +13403,8 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_work_stone.is_some()
+                    || self.players[pidx].open_work_plaque.is_some()
                     || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
@@ -14257,6 +14315,22 @@ impl super::GameState {
                                     true
                                 }
                             };
+                        // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds
+                        // ("The work is too far along to abandon."); before that a break drops the Work with it
+                        // (`World::set_block`). A joined seat's is the server's to judge.
+                        let work_stone_break_blocked = (blk == block::WORK_STONE || (blk == block::WORK_KEYSTONE && !self.is_creative))
+                            && !self.joined()
+                            && match crate::works::pick::break_refusal(&self.world, (pos[0], pos[1], pos[2]))
+                                .or_else(|| crate::works::sockets::break_refusal(&self.world, (pos[0], pos[1], pos[2])))
+                            {
+                                None => false,
+                                Some(why) => {
+                                    self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(2)));
+                                    self.players[pidx].breaking_pos = None;
+                                    self.players[pidx].break_progress = 0;
+                                    true
+                                }
+                            };
                         // A joined seat's break is the server's to judge (`NotOfThisPlace`): the
                         // attempt is noted, so a Hearth sent back there says why (`hearth_ui`).
                         if blk == block::HEARTH && self.joined() {
@@ -14293,6 +14367,7 @@ impl super::GameState {
                             && !commons_break_blocked
                             && !guest_break_blocked
                             && !hearth_break_blocked
+                            && !work_stone_break_blocked
                             && !plot_marker_break_blocked
                             // pt1124 — bedrock the world made holds; placed
                             // bedrock breaks in Creative (`block::unbreakable`).
@@ -15637,6 +15712,36 @@ impl super::GameState {
             if hold.held_over {
                 intent.place_block = false;
                 intent.use_held = false;
+            }
+            // Tier 3 S9-8 / S9-9 carry-in — a seat armed with a Ribbon spends its next Use on it, before any other arm:
+            // hung against the face it aims at (`works::plaque::place_ribbon`, the one Ribbon writer, behind the
+            // ordinary edit gate), or put away when it aims at nothing; the arm drops whatever happens.
+            if intent.place_block
+                && intent.cursor_captured
+                && self.players[pidx].place_cooldown == 0
+                && self.players[pidx].armed_ribbon.is_some()
+                && !self.joined()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| ((pos[0], pos[1], pos[2]), (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2])));
+                self.use_armed_ribbon(pidx, aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
+            // Tier 3 S9-9 piece 2b — a joined seat 0 armed with a Ribbon spends its next Use the same way: the server hangs
+            // it (`ItemAction::Work` `HangRibbon`, behind its edit gate) or the arm is put away at the sky.
+            if intent.place_block
+                && intent.cursor_captured
+                && pidx == 0
+                && self.players[pidx].place_cooldown == 0
+                && self.joined()
+                && self.works_windows.joined_ribbon.is_some()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| (pos, face));
+                self.use_joined_ribbon(aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
             }
             // The swing arming in `tick` reads this: a held right-click that
             // routes to the off-hand swings the left hand (first person).
@@ -17236,6 +17341,46 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
+                    } else if target_blk == block::WORK_STONE && self.joined() && !intent.sneak && self.joined_raising_at([pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 piece 2a — as at a local seat, in a Raise step a joined plain Use on the stone is
+                        // a hold (`refresh_joined_hold` asks the server); sneak + Use opens the joined window.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if let Some(target) = crate::works::joined_window_target(target_blk, self.joined(), [pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 — a joined seat's Use on a Foundation Stone, a Work Plaque or a Ribbon opens the
+                        // joined Work window (packet 85, `works_join_game`); nothing is placed against the block.
+                        self.open_joined_work(pidx, target);
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.world, (pos[0], pos[1], pos[2])).is_some() {
+                        // Tier 3 S9-8 — a local seat's Use on a Work Plaque opens its window (W §4.2).
+                        self.open_work_plaque(pidx, (pos[0], pos[1], pos[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::RIBBON {
+                        // Tier 3 S9-8 — a Ribbon says whose thanks it holds, the giver's name read now.
+                        let line = crate::works::plaque::ribbon_text(&self.world, (pos[0], pos[1], pos[2]), crate::works::names::Route::Local);
+                        self.toast = Some((line, Instant::now() + Duration::from_secs(4)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && !intent.sneak
+                        && crate::works::raise::raising_at(&self.world, (pos[0], pos[1], pos[2]))
+                    {
+                        // Tier 3 S9-7 — in a Raise step a plain Use on the stone is a hold (`refresh_raise_holds`,
+                        // every tick it is held); sneak + Use opens the window. S9-7 carry-in: it says so.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && crate::hearth_ui::use_opens_hearth(intent.place_block, intent.cursor_captured, self.hearth_open_blocked(pidx), true)
+                    {
+                        // Tier 3 S9-3 — a local seat's Use on a Foundation Stone opens its window (W §3.3): the
+                        // Works to choose, or the one chosen here. A joined seat was answered just above.
+                        self.open_work_stone(pidx, [pos[0], pos[1], pos[2]]);
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
                     } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
                         // Tier 3 S12a (D13) — the host's seat in its own world: the arch window (set or
                         // clear the line). Anyone else's Use falls through, as on any plain block.
@@ -18052,6 +18197,11 @@ impl super::GameState {
                             let above = [pos[0], pos[1] + 1, pos[2]];
                             let above_blk = self.world.get_block(above[0], above[1], above[2]);
                             let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::Sow, above);
+                            // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the
+                            // seed is taken, and the planter recorded under it after the write.
+                            let planting_judged = (!self.joined())
+                                .then(|| crate::works::garden::judge_planting(&self.world, pidx, (above[0], above[1], above[2]), stage_0))
+                                .flatten();
                             if self.play_mode.can_edit_world()
                                 && above_blk == block::AIR
                                 && self.hand_may_spend(pidx, hand)
@@ -18064,6 +18214,10 @@ impl super::GameState {
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
                                 self.note_local_author(pidx, above, false);
+                                if let Some(j) = &planting_judged {
+                                    let name = self.world_name.clone();
+                                    crate::works::garden::commit_planting_local(&mut self.world, j, (above[0], above[1], above[2]), stage_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                                }
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -18118,7 +18272,8 @@ impl super::GameState {
                             && self.hand_may_spend(pidx, hand)
                             && self.players[pidx].consume_one_material_for(hand, material)
                             {
-                                self.world.set_block(pos[0], pos[1], pos[2], next);
+                                // Tier 3 S9-6 — through the garden's hook (a crop ripened in a Great Work's ring counts).
+                                crate::works::garden::grow_crop(&mut self.world, (pos[0], pos[1], pos[2]), next, self.tick_counter);
                                 self.push_use_edit(pos, next, tag, None, 0);
                                 self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                                 self.audio.play_place();
@@ -18146,6 +18301,11 @@ impl super::GameState {
                         // papyrus module so the rules stay testable in isolation.
                         let reed_cell = [pos[0], pos[1] + 1, pos[2]];
                         let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::PlantPapyrus, reed_cell);
+                        // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the item is
+                        // taken (`works::garden::judge_planting`), and the planter recorded under it after the write.
+                        let planting_judged = (!self.joined())
+                            .then(|| crate::works::garden::judge_planting(&self.world, pidx, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0))
+                            .flatten();
                         if self.play_mode.can_edit_world()
                             && crate::papyrus::is_valid_planting_base(&self.world, pos[0], pos[1], pos[2])
                             && self.hand_may_spend(pidx, hand)
@@ -18155,6 +18315,10 @@ impl super::GameState {
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
                             self.note_local_author(pidx, reed_cell, false);
+                            if let Some(j) = &planting_judged {
+                                let name = self.world_name.clone();
+                                crate::works::garden::commit_planting_local(&mut self.world, j, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                            }
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -18688,7 +18852,31 @@ impl super::GameState {
                                 // a joined client leaves it to its server.
                                 let hearth_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::HEARTH) && !self.joined())
                                     .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
+                                // Tier 3 S9-5 (B4) — a Keystone into a Great Work's socket is judged here, before the item
+                                // is taken, and the judged setter is carried to the commit after the write. A joined
+                                // seat sets none in S9 (refused by the next arm).
+                                let keystone_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::WORK_KEYSTONE) && !self.joined())
+                                    .then(|| self.judge_keystone(pidx, (place_x, place_y, place_z)))
+                                    .flatten();
+                                // Fix round (review blocker) — last thing before the item is taken: the judge's refusal,
+                                // or a sign-in published since the judge, refuses the whole placement (nothing taken,
+                                // written or recorded). Nothing below reads a sign-in before the debit.
+                                let keystone_refusal = crate::works::sockets::placement_refusal(&keystone_judged);
+                                // Tier 3 S9-6 — a sapling planted in a Great Work's garden ring: the seat's stamp, before
+                                // the item is taken (`works::garden::judge_planting`); the planter is recorded under it
+                                // after the write, and nothing when the sign-in changed in between.
+                                let planting_judged = self.players[pidx]
+                                    .placeable_id_for(hand)
+                                    .filter(|_| !self.joined())
+                                    .and_then(|b| crate::works::garden::judge_planting(&self.world, pidx, (place_x, place_y, place_z), b));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
+                                    // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
+                                    // Keystone in S9: refused here, before anything is taken or predicted (the
+                                    // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
+                                    placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
+                                        crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
+                                    }
+                                    Some(block::WORK_KEYSTONE) if keystone_refusal.is_some() => keystone_refusal.map(|why| (why.line(), 3)),
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }
@@ -18886,6 +19074,21 @@ impl super::GameState {
                                         free_place && !self.joined(),
                                     );
                                     self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
+                                    // Tier 3 S9-4 — a hand-laid Build cell of a Great Work's stage counts for the
+                                    // seat's participant (`laid`), with the persona a commit hands.
+                                    let joined = self.joined();
+                                    crate::works::build::after_local_placement(&mut self.world, joined, pidx, (place_x, place_y, place_z), block_to_place, &self.world_name);
+                                    // Tier 3 S9-5 — the judged Keystone's setter, exactly as judged, under the judged binding
+                                    // (`placement_refusal` re-checked it before the debit; the commit reads no sign-in).
+                                    if block_to_place == block::WORK_KEYSTONE
+                                        && let Some(Ok(judged)) = &keystone_judged
+                                    {
+                                        crate::works::sockets::commit_setter(&mut self.world, judged);
+                                    }
+                                    if let Some(j) = &planting_judged {
+                                        let name = self.world_name.clone();
+                                        crate::works::garden::commit_planting_local(&mut self.world, j, (place_x, place_y, place_z), block_to_place, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                                    }
                                     if free_place && !self.joined() {
                                         self.place_edges.placed_free(pidx, block_to_place, Instant::now());
                                     }
@@ -20455,6 +20658,7 @@ impl super::GameState {
             // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
             // when the place goes, and the server told when a joined seat's window is gone.
             self.sync_hearth_window(pidx);
+            self.sync_joined_work(pidx);
             // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
             #[cfg(not(target_arch = "wasm32"))]
             self.sync_drafting_window(pidx);
@@ -22211,7 +22415,9 @@ impl super::GameState {
                         board_pos,
                     );
                     let read_only = self.strict_window_connection();
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, read_only) {
+                    // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
+                    let works = crate::site_board_client::work_rows(&self.world, self.remote_client.as_ref().map(|rc| rc.remote_places()), board_pos);
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;
@@ -22222,6 +22428,15 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if self.players[pidx].open_joined_work.is_some() {
+                // Tier 3 S9-9 — the joined Great Works window (`works_join_game`): the server's body, read-only here.
+                self.draw_joined_work_window(pidx, &screen.viewport);
+            } else if self.players[pidx].open_work_plaque.is_some() {
+                // Tier 3 S9-8 — the Work Plaque window (`works_plaque_game`, `works_plaque_ui`), a local seat's only.
+                self.draw_work_plaque_window(pidx, &screen.viewport);
+            } else if self.players[pidx].open_work_stone.is_some() {
+                // Tier 3 S9-3 — the Foundation Stone window (`works_game`, `works_ui`), a local seat's only.
+                self.draw_work_stone_window(pidx, &screen.viewport);
             } else if let Some(keystone) = self.players[pidx].open_arch {
                 // Tier 3 S12a (D13) — the arch window (`gate_travel_ui`).
                 self.draw_arch_window(pidx, keystone, &screen.viewport);
@@ -23766,6 +23981,8 @@ impl super::GameState {
 
             // Tier 3 S2 B5b (T §7.4) — a villager's greeting, over its head.
             self.draw_villager_greetings(pidx, &screen.viewport);
+            // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
+            self.draw_plaque_lights(pidx, &screen.viewport);
 
             // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
             // when the player's crosshair targets a campfire block within
@@ -24964,10 +25181,15 @@ impl super::GameState {
                         self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
-                    crate::remote_client::OwnLifeEvent::Died(cause) => {
+                    crate::remote_client::OwnLifeEvent::Died(cause, kept) => {
                         // Tier 3 S8g-2 (recheck major) — a press after this waits for the new body.
                         self.own_prediction.await_new_body(epoch_before_poll);
                         self.players[0].last_grave = None;
+                        // Tier 3 S9-9 — the authority's word on the death screen's line, over the client's own view
+                        // of the Places (which can lag a halo or an interest change by a beat).
+                        if kept.is_some() {
+                            self.players[0].death_kept_at_hearth = kept;
+                        }
                         if !self.is_creative {
                             // Review D2b LOW-7 — names the cause even when our
                             // own sim reached the death screen first.
@@ -25384,7 +25606,7 @@ impl super::GameState {
     /// creative give: ONE reserved typed `ActionIntent::Item` on a Strict
     /// seat (`strict_requests::route_item`), Mirror's legacy request,
     /// unchanged, otherwise.
-    fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
+    pub(crate) fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
         if self.pack_window_frozen(pidx) { return; }
         if crate::strict_requests::shot_goes_typed(self.remote_client.as_ref()) {
             let packet = crate::protocol::ItemActionPacket { seq: 0, action, events_applied: 0, hand: pending.hand };
@@ -26218,6 +26440,11 @@ impl super::GameState {
         let msg = match request.kind {
             crate::joiner_actions::Asked::UseBlock { cell, .. } => {
                 crate::block_use::rack_note_toast(note, self.world.drying_racks.get(&(cell[0], cell[1], cell[2])))
+            }
+            // Tier 3 S9-10a — a plaque op's `LookAgain` is shown (the Ribbon went unhung, the thanks unrecorded).
+            crate::joiner_actions::Asked::Work { stone } => {
+                let on_plaque = self.world.get_block(stone[0], stone[1], stone[2]) == crate::block::WORK_PLAQUE;
+                crate::works_join_game::work_note_toast(note, on_plaque).map(str::to_string)
             }
             _ => note.toast().map(str::to_string),
         };

@@ -248,6 +248,7 @@ mod tests {
             you_are_member: false,
             asks: [0; 3],
             closed_asks: 0,
+            works: [None; 4],
         }
     }
 

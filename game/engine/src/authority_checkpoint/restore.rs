@@ -131,6 +131,10 @@ impl GameServer {
         crate::plan::unpresettle(&mut server.world);
         server.world.retain_sections(|key| bound.contains(key));
         restored.apply_layout(&mut server);
+        // Tier 3 S9-2 (M9) — the Works are reconciled here, against the pruned layout, before the presettle: a
+        // Foundation Stone in an unbound older file holds no Work. A good checkpoint reconciles to nothing.
+        crate::works::save::reconcile(&mut server.world);
+        server.world.defer_works_reconcile = false;
         crate::plan::presettle_on_restore(&mut server.world);
         let found = super::manifest::entries(&server).map_err(RestoreError::Fault)?;
         // The state records have been checked as they lie, and what they restore is

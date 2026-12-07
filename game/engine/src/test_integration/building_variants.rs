@@ -81,8 +81,9 @@ fn every_variant_is_registered_with_its_shape_and_its_materials_textures() {
     // the Blighted Crop 377 in Tier 2 S8, the Commons Shelf 378 in Tier 2 S6, the Site Board 379 in Tier 2 S7,
     // the hand Lantern 380 in the off-hand release, slice 4, the Hearth 381 in Tier 3 S1, the Sawmill 382 and
     // the Stone Mill 383 in Tier 3 S3, the Bloomery 384 in S5, then main 0.2.42's Cobbled Deepslate 385, then
-    // Tier 3 S12a's Gate Arch 386 and Signal Lamp 387, then Tier 3 S8a's Gas Works 388.)
-    assert_eq!(reg.len(), bv::END_NEW_ID as usize + 16);
+    // Tier 3 S12a's Gate Arch 386 and Signal Lamp 387, then Tier 3 S8a's Gas Works 388, then Tier 3 S9-1's
+    // Cornerstone 389, Keystone 390, Work Plaque 391 and Ribbon 392.)
+    assert_eq!(reg.len(), bv::END_NEW_ID as usize + 20);
     assert_eq!(reg.get(block::WINDMILL_TURNING).name, "electricity:windmill_turning");
     assert_eq!(reg.get(block::STONE_SLAB).name, "genesis:stone_slab");
     assert_eq!(reg.get(block::OAK_DOOR).name, "genesis:oak_door");

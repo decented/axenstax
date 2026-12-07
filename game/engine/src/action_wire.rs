@@ -94,7 +94,7 @@ impl ActionIntent {
     /// refused as a world fact (`strict_item::serve_strict_plan_copy`).
     pub fn predicts_nothing(&self) -> bool {
         matches!(self, ActionIntent::Attack(_) | ActionIntent::Interact(_) | ActionIntent::Device { .. } | ActionIntent::Pack(_) | ActionIntent::Quest(_))
-            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. }))
+            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::Work { .. }))
     }
 }
 
@@ -327,8 +327,9 @@ mod tests {
         assert_eq!(deserialize_header(&[81]).map(|(t, _)| t), Some(PacketType::PlanBody), "the Plan body (v111) takes tag 81");
         assert_eq!(deserialize_header(&[82]).map(|(t, _)| t), Some(PacketType::HearthView), "the Hearth window (v102) keeps tag 82");
         assert_eq!(deserialize_header(&[83]).map(|(t, _)| t), Some(PacketType::GateState), "the Gate's lamps (v109) keep tag 83");
-        assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) is the last tag");
-        assert!(deserialize_header(&[85]).is_none(), "no tag past the Gate's ride");
+        assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) keeps tag 84");
+        assert_eq!(deserialize_header(&[85]).map(|(t, _)| t), Some(PacketType::WorkView), "the Great Works window (v113, S9-9) is the last tag");
+        assert!(deserialize_header(&[86]).is_none(), "no tag past the Works window");
     }
 
     /// C3d run 19 — the `ToggleBlock` layout with its appended

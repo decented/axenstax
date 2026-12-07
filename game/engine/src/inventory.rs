@@ -47,7 +47,7 @@ pub fn item_to_ref(item: &crate::item::Item) -> crate::protocol::ItemRef {
 ///
 /// Returns `None` for anything that can't be reconstructed faithfully:
 /// unknown/hostile ids from the network (the registry's silent AIR fallback
-/// must never mint an item),
+/// must never mint an item), a block that is never an item (Tier 3 S9-1),
 /// `TOOL` refs (the wire collapses tools to a bare
 /// material tier — kind and durability are lost), and `EMPTY`/unknown
 /// discriminators. The server's pickup pass applies the same eligibility rule
@@ -60,7 +60,9 @@ pub fn item_from_ref(
     use crate::item::Item;
     use crate::protocol::item_kind;
     match kind {
-        item_kind::BLOCK if registry.is_known(id) => Some(Item::Block(id)),
+        // Tier 3 S9-1 fix round — the one chokepoint for a joined claim or grant: a block that is never an item
+        // (`works::never_an_item`, the Work Plaque and the Ribbon) is not an item, refused as an unregistered id is.
+        item_kind::BLOCK if registry.is_known(id) && !crate::works::never_an_item(id) => Some(Item::Block(id)),
         item_kind::MATERIAL => crate::item::MaterialId::try_from(id).ok().map(Item::Material),
         _ => None,
     }
@@ -1093,7 +1095,7 @@ mod tests {
     #[test]
     fn tier3_blocks_and_cobbled_deepslate_decode_as_items() {
         let reg = crate::block::BlockRegistry::new();
-        for id in [crate::block::HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY, crate::block::GAS_WORKS] {
+        for id in [crate::block::HEARTH, crate::block::SAWMILL, crate::block::STONE_MILL, crate::block::BLOOMERY, crate::block::GAS_WORKS, crate::block::WORK_STONE, crate::block::WORK_KEYSTONE] {
             assert_eq!(item_from_ref(crate::protocol::item_kind::BLOCK, id, &reg), Some(Item::Block(id)), "{id}");
             let wire = stack_to_wire(&ItemStack { item: Item::Block(id), count: 5 });
             for plan in [PlanDecode::Refuse, PlanDecode::Placeholder, PlanDecode::Marker] {

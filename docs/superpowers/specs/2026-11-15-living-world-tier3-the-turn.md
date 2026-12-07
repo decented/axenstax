@@ -352,7 +352,9 @@ it answers in this order:
 1. the Place whose footprint holds the column, when that Place is safe (§6.3);
 2. otherwise, among the safe Places whose halo covers the column, the one with the lowest key [P].
 A safe footprint wins over any halo; where only halos overlap, the lowest key wins. S1 builds this function with the
-halo list empty, and S9 fills the halo list and changes no caller. Every caller that asks "is this safe" (`Boons.safe`
+halo list empty, and S9 fills the halo list and changes no caller (as built S9-7: the raised Works' halos, read through a
+bucket index by 16 x 16 chunk columns, each halo answering only for its source's own incarnation; the authority's death
+rule for a joiner reads footprints only until S9-9, W §3.7). Every caller that asks "is this safe" (`Boons.safe`
 and S4's spawning, targets, contact and raids) uses `safe_at(..).is_some()`; S4's death rule (§6.3) uses the Place it
 returns.
 
@@ -637,7 +639,9 @@ cell (E5: [O] for blasts and fire, owner, 2026-11-16; [D] for pistons); inside a
 member of 3 lived days may break it (§7.5). Rates below are per Works block.
 
 **One predicate for "keyed by its cell".** `places::protect::is_cell_keyed(id)` is true for the Hearth, `SAWMILL` and
-`STONE_MILL`, `BLOOMERY` and `GAS_WORKS` (S8a). Blast resistance (`explosion::blast_resistance`), the piston's
+`STONE_MILL`, `BLOOMERY` and `GAS_WORKS` (S8a), and since S9-1 for the Great Works blocks keyed by id
+(`works::is_work_keyed`: the Foundation Stone 389, a Keystone 390 and the Work Plaque 391; the Ribbon 392 is a hanging
+and is not keyed). Blast resistance (`explosion::blast_resistance`), the piston's
 pushable check (`piston::is_pushable`) and fire (never ignited, never fuel) read it, and the Works blocks are not
 `block::flammable`, which a test pins. `places::protect::is_place_block` stays "the Hearth only", because the Plan skip
 (a Hearth cell is never stamped, §7.5) reads it [D] (S3 spec check, 2026-11-18).
@@ -979,8 +983,9 @@ other than the one the Plan stamps; a cell holding exactly that block is settled
 record made if missing, locked material consumed, no deed); the stamp and the plaque release the old power device
 before the write (`plan::release_power_device`) and install the new one after it; the plaque runs both. *Restore.*
 `places::works::restore` runs `power::reconcile_devices_with_blocks` first (loaded columns only), then the records.
-*Refusals.* `protect::guest_may_not_break` exempts every `is_cell_keyed` block, so a Works block's own judge answers a
-guest; a Strict seat's refused Stone Mill placement reaches its client as the journaled edit of the `Refused` receipt
+*Refusals.* `protect::guest_may_not_break` exempts every Works machine (`places::works::is_works_block`; as built
+S9-1 it no longer reads `is_cell_keyed`, so the Great Works blocks, which have no judge of their own yet, stay under
+the guest rule), so a Works block's own judge answers a guest; a Strict seat's refused Stone Mill placement reaches its client as the journaled edit of the `Refused` receipt
 (`RemoteClient::refused_stone_mills`) and the game loop shows "This needs natural stone under it.". A Plan's skip stays
 silent. *Operator and harness.* `worldedit::write_cell` returns before any side effect for a cell outside the world's
 height, and a same-block write returns early keeping device and record; the `TestHost` placement keeps both on a
@@ -1502,6 +1507,8 @@ A successful respawn consumes the choice and stamps the anti-loop clock only for
 ### 6.4 To build big (`crews` at Village, `air` at Town)
 `crews` is §8. `air` (the blimp) and the Great Work are the companion spec. Until S8b or S9 reads it, `air` at Town
 is a flag only: S8a makes Town reachable (two working Gas Works) but nothing yet acts on it.
+**The Great Work acts at Town (Tier 3 S9-3).** A Great Work can be chosen only in a Place at Town, by one of its
+people, at a local seat (companion spec §3.3). The blimp does not read `air` yet.
 
 ### 6.5 Guests and the freedoms
 A guest has the first three freedoms in full (J15). `crews` and `air` are for people of the place (§7).
@@ -2389,6 +2396,23 @@ SavedPending { key: AuthorKey, earned: u8, welcomed: bool, gave_day: u32, gave_n
   every seat key in them (founder, member, pending and lighter keys alike) turned into the source's npub as
   `SavedAuthorship::neutralise` does (and refused for a split-screen seat, as there). An invalid row is a warned drop,
   never a refusal.
+- **Identity in the Great Works (field 69, `works`, Tier 3 S9-2; Spec W §4.4, Spec 02).** A Work row names a person
+  only by a `WorkKey`: `Npub` (checked as a bech32 npub at every decode), `Home` (one shared credit for every local
+  seat of this machine that has no verified persona of its own: one participant, never a seat index, bound to an npub
+  by `home_as` once a verified persona acts there: S9-2 builds the saved form and the rewrite, `rewrite_home`; the
+  participant rule and the binding are wired in S9-3: a pick on an owned world binds it to the owner's npub, and on an
+  unowned world the first verified persona to pick or act at a local seat binds it, once, never a joiner; companion
+  spec §3.5) or `Someone` (a home credit carried through a handover); no name and
+  no runtime key. Socket setters are `Person(key)`, `Hand` or `Washed`.
+
+  | Boundary | Person setter | deeds, thanks, Ribbons | `home_as`, starter | `laid`, `planted`, `grown` | Work, progress, sizes, days, raisings |
+  |---|---|---|---|---|---|
+  | Owner's save and autosave | kept | kept | kept | kept | kept |
+  | Fork (both files), export, archive import | `Washed` | dropped (an export also writes a Ribbon block as AIR) | dropped | dropped | kept |
+  | Handover copy | kept, `Home` becomes `Someone` | kept, `Home` becomes `Someone` | dropped | dropped | kept |
+
+  The handover receiver refuses a copy that still holds a `Home`, a `home_as`, a starter or a working figure. The
+  working figures are never shown or sent to any client and are not a score.
 - **Machine runtime state lives here, keyed by cell, not in the power-device record.** `PowerDeviceData` is nested
   inside `WorldSave` field 41 (`power_devices`), and growing it would shift every later byte of every save that holds
   a power device. `PowerDeviceKind` only gains appended variants (`Sawmill`, `StoneMill` in S3; `Bloomery` in S5, bincode tag 17;
@@ -2611,14 +2635,24 @@ PlaceStatePacket { seq: u32, full: bool, places: Vec<PlaceView>, gone: Vec<Place
 PlaceView { cx: i32, cz: i32, incarnation: u32, hearth_y: i16, stage: u8, village: bool, alive: bool, plentiful: u8 (bits),
             free: u8 (bits), safe: bool, fed: bool, turning: u8 (rung or 255), step: u8 (0 to 3),
             you_are_member: bool,
-            asks: [u8; 3], closed_asks: u16 }   // asks and closed_asks appended in S5 (protocol 105); 29 bincode bytes
+            asks: [u8; 3], closed_asks: u16,    // asks and closed_asks appended in S5 (protocol 105); 29 bincode bytes
+            works: [Option<WorkView>; 4] }      // appended in Tier 3 S9-9 (protocol 111): 33 bytes with no Work, 47 with one
+WorkView { stone: [i32; 3], state: u8, flags: u8 }   // `works_wire`; slot = Work id - 1 (ids 1 to 4)
 PlaceGone { cx: i32, cz: i32, incarnation: u32 }
 // `plentiful` is the rung bits (`Rung::index()`): Food 1, Wood 2, Stone 4, Iron 8, Air 16. Only `free` is `Material::bit`:
 // Wood 1, Stone 2, Iron 4.
 ```
 
 - **Interest**: the Places with at least one column the joiner has been pushed (`ClientChunkPush::sent_columns`, as
-  `region_people` uses).
+  `region_people` uses). Since Tier 3 S9-9 also the source Place of every Great Work halo over a held column
+  (`places::boons::halo_sources_at_column`, one bucket per column), so a joiner standing in a Lighthouse's halo
+  outside every footprint hears of the Place whose gift covers it.
+- **`works`** (S9-9): one slot per Work id (1 to 4) of this Place's incarnation: the Foundation Stone's cell, a state
+  (Under way 0, Raising 1, Raised lesser 2, Raised full 3) and per-viewer flags (thanks waiting for you 1, has
+  garlands 2, you left a garland 4, a villager hand ready 8). No name, key, count or progress. The joined client
+  draws from it the Site Board's Work row, the waiting-thanks light, a raised Work's halo for its own quiet-nights
+  reading, the raising confetti and the raising-day plaque window. The private windows are packet 85, `WorkView`
+  (Spec W §8, Spec 04 v111).
 - **Incarnation** (saved, `SavedPlace.incarnation`): every newly founded Place, a Hearth's or a village's, takes
   `SavedPlaces.next_incarnation`, and the counter moves on by one. A removed Place restored within its 3 lived days
   (§3.1) keeps its incarnation: it is the same Place. A Place founded at a key whose earlier Place was forgotten gets
@@ -3098,6 +3132,9 @@ mill fed player-built logs, a free rubber log tapped, cooled and broken); machin
 and a Shelf day closed after an empty spell; and safe death with debt owed and grants pending, across a restart.
 
 ## 15. Known limits at this tier
+- **Great Works under `--no-lend` (S9-3, owner call 2).** A `--no-lend` process raises no Great Work: no works
+  phase, no pick, and the Cornerstone's window says only "Great Works can't be raised while this world is hosted this
+  way." Field 69 is written back as it was loaded.
 - **Machine timing across a restore (S8a, inherited).** A reopen, a live-handover restore or an autosave may shift a
   powered machine's next output (a Gas Works charge, a Bloomery ingot, a mill beat) later, never earlier, and an output
   is never lost or doubled, its timer never reset and its working window never restarted. A machine powered by an
@@ -3439,3 +3476,18 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
   raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
   from its signed member. An import in flight across the upgrade restarts.
+- **Joiners never set Keystones or Foundation Stones in S9 (Tier 3 S9-1, owner call 10).** A joined seat, in either
+  inventory mode, is refused placing block 389 or 390 before anything is taken, and the authority refuses a modified
+  client's edit (`EditRefusal::WorkLater`) before Mirror settles it or Strict stages it: no grant, no refund, no block.
+  The Work Plaque (391) and the Ribbon (392) are written by the authority alone (a joined placement is refused
+  `Protected`) and are never items. A joined seat sets them in no later S9 step either; joined Work play (S9-9) is the
+  window and the hands, not Keystones.
+- **Joined Great Works (Tier 3 S9-9, owner calls 10 and 11).** A joiner lays stage cells by hand, reads the
+  Cornerstone's and the plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. It
+  does not choose a Work or start a stage build (answered `NotYet`), and sets no Keystone or Cornerstone (above). So
+  a host whose only helpers are joiners raises the lesser Work, and a dedicated server, with no local seat, cannot
+  start a Work: one carried to it waits at its Keystones step. A keyless joiner counts for nobody (one garland per
+  connection). Spec W §7.
+- **A raised Work's halo is the authority's for joiners too (S9-9).** A joiner's death in a halo keeps everything and
+  returns at the Hearth (`hearth_return::death_place`, every body), and the joiner is told so by
+  `DiedOf.kept_at_hearth`. The Lighthouse's beam is not drawn.

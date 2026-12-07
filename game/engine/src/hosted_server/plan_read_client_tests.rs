@@ -45,13 +45,13 @@ fn the_seats_own_death_drops_its_read() {
     run(&mut hs, &mut [&mut a], 1);
     assert!(a.j.rc.plan_read().reading().is_some());
     let me = a.j.rc.player_index().unwrap();
-    let ev = protocol::PlayerEventPacket { player_index: me, event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall }, window_event: 0 };
+    let ev = protocol::PlayerEventPacket { player_index: me, event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall, kept_at_hearth: false }, window_event: 0 };
     hs.transports[a.j.slot].send_to_client(&protocol::serialize_packet(PacketType::PlayerEvent, &ev));
     a.j.take_in();
     assert!(a.j.rc.plan_read().reading().is_none(), "dropped at the seat's death");
     // Another player's death is not ours.
     assert!(a.j.rc.open_plan_read_at([cell.0, cell.1, cell.2], GEN));
-    let ev = protocol::PlayerEventPacket { player_index: me + 1, event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall }, window_event: 0 };
+    let ev = protocol::PlayerEventPacket { player_index: me + 1, event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall, kept_at_hearth: false }, window_event: 0 };
     hs.transports[a.j.slot].send_to_client(&protocol::serialize_packet(PacketType::PlayerEvent, &ev));
     a.j.take_in();
     assert!(a.j.rc.plan_read().reading().is_some());

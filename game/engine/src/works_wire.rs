@@ -1,0 +1,787 @@
+//! Tier 3 S9-9 — Great Works on the wire (plan §S9-9; Spec W §4.2, §7; Spec T §11.3; Spec 04 v113, built as v111).
+//!
+//! - **`PlaceView.works`** ([`WorkView`], [`place_works`]): per Place, a slot per Work id (id − 1), each the stone, a
+//!   state code ([`STATE_UNDER_WAY`] to [`STATE_RAISED_FULL`]) and per-viewer flags. No name, key, count or progress.
+//! - **Packet 85 `WorkView`** ([`WorkRequest`], [`WorkReply`]): the private window of a stone, a plaque or a Ribbon,
+//!   on the Hearth pattern (`hearth_wire`): only to the asker, under the client's `opening`, refreshed at most once per
+//!   [`REFRESH_TICKS`] per seat, one open view per seat, a body of at most [`MAX_BODY_BYTES`]. Labels only: a joiner is
+//!   never sent a key, and picks by slot (`to_slot`, `thanks_slot`) against the server's kept `offer` ([`WorkSlot`]).
+//! - **`ItemAction::Work`** ([`WorkItemOp`]): the joiner's Work ops, append-only. An op that names an `offer` is served
+//!   only when its `opening` and `offer` both match the seat's open view; else `ItemNote::LookAgain`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::action_wire::BoundedList;
+use crate::places::state::PlaceKey;
+use crate::quest_wire::Text;
+use crate::works::state::{SavedWork, WorkKey};
+use crate::world::World;
+
+/// Work slots on a `PlaceView`: one per Work id 1 to 4.
+pub const WORKS_PER_PLACE: usize = 4;
+/// Being built (any step before its Raise).
+pub const STATE_UNDER_WAY: u8 = 0;
+/// In its Raise step.
+pub const STATE_RAISING: u8 = 1;
+/// Raised, lesser.
+pub const STATE_RAISED_LESSER: u8 = 2;
+/// Raised, full.
+pub const STATE_RAISED_FULL: u8 = 3;
+/// `WorkView.flags`: a thanks to the viewer waits (no Ribbon hung for it yet).
+pub const FLAG_THANKS_FOR_YOU: u8 = 1;
+/// Someone left a garland this session.
+pub const FLAG_GARLANDS: u8 = 2;
+/// The viewer left a garland this session.
+pub const FLAG_YOU_GARLANDED: u8 = 4;
+/// A villager hand is ready for the Raise.
+pub const FLAG_HAND_READY: u8 = 8;
+
+/// A body is at most this many bincode bytes; the server trims to it and the client refuses a longer one.
+pub const MAX_BODY_BYTES: u64 = 8 * 1024;
+/// A refresh (and a pushed change) is answered at most once per this many ticks per seat.
+pub const REFRESH_TICKS: u64 = 20;
+/// The client asks again after this long without a word.
+pub const CLIENT_REFRESH_TICKS: u64 = 200;
+/// A window line, in bytes.
+pub const LINE_LEN: usize = 160;
+/// A label in a picker, in bytes.
+pub const NAME_LEN: usize = 48;
+/// Lines in one body.
+pub const MAX_LINES: usize = 64;
+/// Thanks lines on one receiver's page (the field's own cap).
+pub const MAX_THANKS_SHOWN: usize = crate::works::state::MAX_THANKS;
+/// People in one offer (the rest wait for a later opening; the wire never carries more).
+pub const MAX_OFFER: usize = 64;
+/// Parts in one offer.
+pub const MAX_PARTS: usize = 8;
+
+pub type Line = Text<LINE_LEN>;
+pub type Name = Text<NAME_LEN>;
+
+/// One Work as a Place's view carries it (15 bincode bytes as `Some`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkView {
+    pub stone: [i32; 3],
+    pub state: u8,
+    pub flags: u8,
+}
+
+/// `w`'s state code.
+pub fn state_of(w: &SavedWork) -> u8 {
+    if !w.under_way() {
+        if w.size == crate::works::raise::SIZE_LESSER { STATE_RAISED_LESSER } else { STATE_RAISED_FULL }
+    } else if crate::works::def::work(w.id).and_then(|d| crate::works::raise::in_raise(d, w)).is_some() {
+        STATE_RAISING
+    } else {
+        STATE_UNDER_WAY
+    }
+}
+
+/// The Works of Place `place` (its incarnation `incarnation`) as `viewer` (a participant key, or none) sees them.
+/// `visit` is a keyless joiner's visit token (S9-10a carry-in, Codex S9-9 minor 2): with no key, its own garland of
+/// this visit sets [`FLAG_YOU_GARLANDED`], as its plaque body already hides the button by it.
+pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Option<&WorkKey>, visit: Option<&crate::works::plaque::Giver>) -> [Option<WorkView>; WORKS_PER_PLACE] {
+    let mut out = [None; WORKS_PER_PLACE];
+    if world.works.is_empty() {
+        return out;
+    }
+    for w in world.works.iter().filter(|w| w.place == place && w.incarnation == incarnation) {
+        let Some(slot) = usize::from(w.id).checked_sub(1).filter(|s| *s < WORKS_PER_PLACE) else { continue };
+        let work = crate::works::holder::WorkRef { place: w.place, incarnation: w.incarnation, id: w.id };
+        let mut flags = 0;
+        if let Some(me) = viewer {
+            if w.thanks.iter().any(|t| t.to == *me && !w.ribbons.iter().any(|(_, g)| *g == t.from)) {
+                flags |= FLAG_THANKS_FOR_YOU;
+            }
+            if world.works_garlands.gave(work, me) {
+                flags |= FLAG_YOU_GARLANDED;
+            }
+        } else if let Some(giver) = visit
+            && world.works_garlands.gave_as(work, giver)
+        {
+            flags |= FLAG_YOU_GARLANDED;
+        }
+        if world.works_garlands.drawn(work) > 0 {
+            flags |= FLAG_GARLANDS;
+        }
+        if w.hands_ready > 0 {
+            flags |= FLAG_HAND_READY;
+        }
+        out[slot] = Some(WorkView { stone: [w.stone.0, w.stone.1, w.stone.2], state: state_of(w), flags });
+    }
+    out
+}
+
+// ── Packet 85 ────────────────────────────────────────────────────────
+
+/// What a window is opened on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkTarget {
+    Stone([i32; 3]),
+    Plaque([i32; 3]),
+    Ribbon([i32; 3]),
+}
+
+impl WorkTarget {
+    pub const fn cell(self) -> [i32; 3] {
+        match self {
+            Self::Stone(c) | Self::Plaque(c) | Self::Ribbon(c) => c,
+        }
+    }
+}
+
+/// What a request asks of the view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkViewOp {
+    Open,
+    Refresh,
+    Close,
+}
+
+/// Client to server: open, refresh or close the view of `target`, under the client's `opening` (a fresh number at
+/// every Open). `incarnation`: the Place incarnation the client's map holds for the target's column (0 unknown).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkRequest {
+    pub target: WorkTarget,
+    pub op: WorkViewOp,
+    pub incarnation: u32,
+    pub opening: u32,
+}
+
+/// The window's content, labels only (no key, no count of a person's deeds).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkBody {
+    /// The Foundation Stone, read-only for a joined seat.
+    Stone { name: Line, lines: BoundedList<Line, MAX_LINES> },
+    /// The Work Plaque as the asker sees it. `thanks` are the asker's received thanks (text, its Ribbon hung), in
+    /// the order a `HangRibbon`'s `thanks_slot` names; `to` are the labels a `Thank`'s `to_slot` names.
+    Plaque {
+        name: Line,
+        finished_day: Option<u32>,
+        size_line: Line,
+        lines: BoundedList<Line, MAX_LINES>,
+        thanks: BoundedList<(Line, bool), MAX_THANKS_SHOWN>,
+        to: BoundedList<Name, MAX_OFFER>,
+        parts: BoundedList<(u8, Name), MAX_PARTS>,
+        /// Garlands drawn, at most `plaque::GARLANDS_DRAWN` (never shown as a number).
+        garlands: u8,
+        may_garland: bool,
+    },
+    /// A Ribbon's one line.
+    Ribbon { text: Line },
+}
+
+/// `s` as a wire line, cut at a character boundary to fit `N` bytes.
+pub fn text<const N: usize>(s: &str) -> Text<N> {
+    let mut end = s.len().min(N);
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    Text::new(&s[..end]).unwrap_or_else(|_| Text::new("").expect("the empty text fits"))
+}
+
+impl WorkBody {
+    /// Its bincode size.
+    pub fn encoded_len(&self) -> u64 {
+        bincode::serialized_size(self).unwrap_or(u64::MAX)
+    }
+
+    /// Is every field one this build can show, within [`MAX_BODY_BYTES`]? A body that is not is dropped by the client.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.encoded_len() > MAX_BODY_BYTES {
+            return Err("a body past 8 KiB");
+        }
+        let ok = match self {
+            Self::Stone { name, lines } => name.as_str().is_ok() && lines.as_slice().iter().all(|l| l.as_str().is_ok()),
+            Self::Plaque { name, size_line, lines, thanks, to, parts, garlands, .. } => {
+                usize::from(*garlands) <= crate::works::plaque::GARLANDS_DRAWN
+                    && name.as_str().is_ok()
+                    && size_line.as_str().is_ok()
+                    && lines.as_slice().iter().all(|l| l.as_str().is_ok())
+                    && thanks.as_slice().iter().all(|(l, _)| l.as_str().is_ok())
+                    && to.as_slice().iter().all(|l| l.as_str().is_ok())
+                    && parts.as_slice().iter().all(|(_, l)| l.as_str().is_ok())
+            }
+            Self::Ribbon { text } => text.as_str().is_ok(),
+        };
+        if ok { Ok(()) } else { Err("a field that is not text or out of range") }
+    }
+
+    /// Drop lines from the end of the deed list until the body fits [`MAX_BODY_BYTES`] (the server's half).
+    pub fn trimmed(mut self) -> Self {
+        while self.encoded_len() > MAX_BODY_BYTES {
+            let lines = match &mut self {
+                Self::Stone { lines, .. } | Self::Plaque { lines, .. } => lines,
+                Self::Ribbon { .. } => return Self::Ribbon { text: text(crate::works::plaque::A_RIBBON) },
+            };
+            let mut v = std::mem::replace(lines, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+            if v.pop().is_none() {
+                break;
+            }
+            *lines = BoundedList::new(v).expect("shorter than before");
+        }
+        self
+    }
+
+    /// S9-10a carry-in (Codex S9-9 major 3) — the server's whole fit: [`Self::trimmed`], then, while the body is
+    /// still past [`MAX_BODY_BYTES`], the last entry of the longer of the plaque's actionable lists (its received
+    /// thanks, its people to thank) goes, and `keys` lose the slots behind it, so every slot sent still names the
+    /// key it did. A legal full plaque (64 thanks, 64 people, every label at its cap) always fits once this returns.
+    pub fn fitted(self, keys: &mut OfferKeys) -> Self {
+        let mut b = self.trimmed();
+        while b.encoded_len() > MAX_BODY_BYTES {
+            let Self::Plaque { thanks, to, .. } = &mut b else { break };
+            let (nt, nto) = (thanks.as_slice().len(), to.as_slice().len());
+            if nt == 0 && nto == 0 {
+                break;
+            }
+            if nt >= nto {
+                let mut v = std::mem::replace(thanks, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+                v.pop();
+                *thanks = BoundedList::new(v).expect("shorter than before");
+            } else {
+                let mut v = std::mem::replace(to, BoundedList::new(Vec::new()).expect("empty")).into_vec();
+                v.pop();
+                *to = BoundedList::new(v).expect("shorter than before");
+            }
+        }
+        if let Self::Plaque { thanks, to, .. } = &b {
+            keys.thanks_from.truncate(thanks.as_slice().len());
+            keys.to.truncate(to.as_slice().len());
+        }
+        b
+    }
+
+    /// The lines a window draws, in order (title first).
+    pub fn texts(&self) -> Vec<String> {
+        let s = |t: &dyn TextLike| t.str_or_blank();
+        match self {
+            Self::Stone { name, lines } => std::iter::once(s(name)).chain(lines.as_slice().iter().map(|l| s(l))).collect(),
+            Self::Plaque { name, size_line, lines, thanks, .. } => std::iter::once(s(name))
+                .chain(std::iter::once(s(size_line)))
+                .chain(lines.as_slice().iter().map(|l| s(l)))
+                .chain(thanks.as_slice().iter().map(|(l, _)| s(l)))
+                .collect(),
+            Self::Ribbon { text } => vec![s(text)],
+        }
+    }
+}
+
+trait TextLike {
+    fn str_or_blank(&self) -> String;
+}
+
+impl<const N: usize> TextLike for Text<N> {
+    fn str_or_blank(&self) -> String {
+        self.as_str().map(str::to_string).unwrap_or_default()
+    }
+}
+
+/// Server to client: the answer to a request, under the `opening` it answers. `body: None` means the view is closed.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkReply {
+    pub target: WorkTarget,
+    pub incarnation: u32,
+    pub opening: u32,
+    /// The offer this body carries; an op that names an offer must name this one.
+    pub offer: u32,
+    pub body: Option<WorkBody>,
+}
+
+/// `ItemAction::Work`'s op. Wire-stable, APPEND ONLY.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorkItemOp {
+    /// Choose Work `id` at the stone: refused `NotYet` (a Work is started on the host's own screen).
+    Pick(u8),
+    /// Start the stage build: refused `NotYet`.
+    BuildStage,
+    /// Take or refresh this participant's hold on the Raise (on press and every 100 ticks while held).
+    RaiseHold,
+    /// Let go of the Raise.
+    RaiseLetGo,
+    /// Thank the person at `to_slot` of offer `offer` for `part`.
+    Thank { offer: u32, to_slot: u8, part: u8 },
+    /// A keyless (or unlisted) visitor's garland.
+    ThankWork,
+    /// Hang the Ribbon of the thanks at `thanks_slot` of offer `offer` on `face` of `cell`.
+    HangRibbon { offer: u32, thanks_slot: u8, cell: [i32; 3], face: u8 },
+    /// Raise a raised Work again: refused `NotNow` (call 7).
+    RaiseAgain,
+}
+
+/// `HangRibbon`'s `face`: the cell the Ribbon goes in is `cell` plus this offset (+X, -X, +Y, -Y, +Z, -Z).
+pub const FACES: [[i32; 3]; 6] = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+
+/// Is a joined view's `target` in reach of `eye` (S9-9 piece 3): a Work Plaque within the Raise's 12 blocks of its
+/// centre (`works::raise::HOLD_REACH`, so a raising-day window that opens at 12 blocks stands), anything else the
+/// container reach a chest uses; `server` reads the server's verdict (its slack).
+pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, server: bool) -> bool {
+    let c = target.cell();
+    match target {
+        WorkTarget::Plaque(_) => {
+            let slack = if server { 1.0 } else { 0.0 };
+            eye.distance(glam::Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5))
+                <= crate::works::raise::HOLD_REACH + slack
+        }
+        _ if server => crate::container_window::container_in_server_reach(eye, c),
+        _ => crate::container_window::container_in_reach(eye, c),
+    }
+}
+
+/// The cell beside `cell` on `face` (none for a face this build does not know).
+pub fn beside(cell: [i32; 3], face: u8) -> Option<[i32; 3]> {
+    let d = FACES.get(usize::from(face))?;
+    Some([cell[0].checked_add(d[0])?, cell[1].checked_add(d[1])?, cell[2].checked_add(d[2])?])
+}
+
+/// The face whose offset is `d` (the client's aimed face).
+pub fn face_of(d: [i32; 3]) -> Option<u8> {
+    FACES.iter().position(|f| *f == d).and_then(|i| u8::try_from(i).ok())
+}
+
+/// What stands behind an offer's slots (never sent): the keys behind `to` and `thanks`, and the Work row's runtime
+/// revision the body was read at (S9-9 piece 2b: a wash, a restore or any change of the row makes a new offer, and
+/// an op naming the old one answers `LookAgain`).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OfferKeys {
+    pub to: Vec<WorkKey>,
+    pub thanks_from: Vec<WorkKey>,
+    pub rev: Option<u32>,
+}
+
+impl WorkItemOp {
+    /// The offer an op names, if it names one.
+    pub const fn offer(self) -> Option<u32> {
+        match self {
+            Self::Thank { offer, .. } | Self::HangRibbon { offer, .. } => Some(offer),
+            _ => None,
+        }
+    }
+}
+
+// ── The authority's per-seat state ───────────────────────────────────
+
+/// The open view a seat holds: what it was opened on, under which `opening`, the offer it was last sent and the
+/// keys behind that offer's slots (never sent).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct OpenWork {
+    pub target: Option<WorkTarget>,
+    pub incarnation: u32,
+    pub opening: u32,
+    pub offer: u32,
+    /// The keys behind `to`'s slots (at most [`MAX_OFFER`]).
+    pub offered: Vec<WorkKey>,
+    /// The givers behind `thanks`' slots (at most [`MAX_THANKS_SHOWN`]).
+    pub thanks_from: Vec<WorkKey>,
+    /// The row's revision the offer was read at.
+    pub rev: Option<u32>,
+    pub sent: Option<WorkBody>,
+    pub sent_tick: u64,
+    pub refreshed_tick: Option<u64>,
+    /// S9-10a carry-in (Codex S9-9 major 4) — the client closed the view while a typed op under it still waited in
+    /// the seat's action queue: the offer stands for that op, nothing more is sent, and the view ends once no op
+    /// under this opening waits.
+    pub closing: bool,
+}
+
+impl OpenWork {
+    fn same_keys(&self, keys: &OfferKeys) -> bool {
+        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev
+    }
+}
+
+/// What the authority keeps per joiner connection: its one open view, the highest `opening` taken and the offer
+/// counter. Reset (`Default`) wherever the Hearth slot is, so a new connection starts again.
+#[derive(Debug, Default)]
+pub struct WorkSlot {
+    open: Option<OpenWork>,
+    highest: u32,
+    offers: u32,
+}
+
+impl WorkSlot {
+    /// An `Open` arrives: taken only above the highest opening taken, and then it ends the view that was open.
+    pub fn take_open(&mut self, opening: u32) -> bool {
+        if opening <= self.highest {
+            return false;
+        }
+        self.highest = opening;
+        self.open = None;
+        true
+    }
+
+    /// The `Open` taken is answered with a body; returns the offer number it carries.
+    pub fn begin(&mut self, target: WorkTarget, incarnation: u32, opening: u32, body: WorkBody, keys: OfferKeys, tick: u64) -> u32 {
+        self.offers = self.offers.wrapping_add(1);
+        self.open = Some(OpenWork {
+            target: Some(target),
+            incarnation,
+            opening,
+            offer: self.offers,
+            offered: keys.to,
+            thanks_from: keys.thanks_from,
+            rev: keys.rev,
+            sent: Some(body),
+            sent_tick: tick,
+            refreshed_tick: None,
+            closing: false,
+        });
+        self.offers
+    }
+
+    pub fn open(&self) -> Option<&OpenWork> {
+        self.open.as_ref()
+    }
+
+    /// Does a request for `(target, opening)` name the open view?
+    pub fn names_open(&self, target: WorkTarget, opening: u32) -> bool {
+        self.open.as_ref().is_some_and(|o| o.target == Some(target) && o.opening == opening)
+    }
+
+    /// Does an op under `opening` naming `offer` name the open view's current offer?
+    pub fn offer_stands(&self, opening: u32, offer: u32) -> bool {
+        self.open.as_ref().is_some_and(|o| o.opening == opening && o.offer == offer)
+    }
+
+    /// A `Refresh`: answered at most once per [`REFRESH_TICKS`].
+    pub fn refresh_due(&mut self, tick: u64) -> bool {
+        let Some(o) = &mut self.open else { return false };
+        if o.refreshed_tick.is_some_and(|t| tick.saturating_sub(t) < REFRESH_TICKS) {
+            return false;
+        }
+        o.refreshed_tick = Some(tick);
+        true
+    }
+
+    /// A push of a change is allowed at most once per [`REFRESH_TICKS`] since the last body (never to a closing view).
+    pub fn push_window_open(&self, tick: u64) -> bool {
+        self.open.as_ref().is_some_and(|o| !o.closing && tick.saturating_sub(o.sent_tick) >= REFRESH_TICKS)
+    }
+
+    /// The client closed the view while an op under it waits: keep the offer for that op only.
+    pub fn close_after_queue(&mut self) {
+        if let Some(o) = &mut self.open {
+            o.closing = true;
+        }
+    }
+
+    /// Is the open view one the client already closed?
+    pub fn closing(&self) -> bool {
+        self.open.as_ref().is_some_and(|o| o.closing)
+    }
+
+    /// Is `body` (with its keys) different from what was last sent?
+    pub fn changed(&self, body: &WorkBody, keys: &OfferKeys) -> bool {
+        self.open.as_ref().is_some_and(|o| o.sent.as_ref() != Some(body) || !o.same_keys(keys))
+    }
+
+    /// A body went out; when its keys changed it carries a new offer. Returns the offer number.
+    pub fn record_sent(&mut self, body: WorkBody, keys: OfferKeys, tick: u64) -> u32 {
+        let Some(o) = &mut self.open else { return 0 };
+        if !o.same_keys(&keys) {
+            self.offers = self.offers.wrapping_add(1);
+            o.offer = self.offers;
+            o.offered = keys.to;
+            o.thanks_from = keys.thanks_from;
+            o.rev = keys.rev;
+        }
+        o.sent = Some(body);
+        o.sent_tick = tick;
+        o.offer
+    }
+
+    /// The view ends; the highest opening taken stays.
+    pub fn end(&mut self) {
+        self.open = None;
+    }
+}
+
+// ── The joined client's half ─────────────────────────────────────────
+
+/// What a received reply did.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Received {
+    /// Not the open window's opening (an old one after a close and reopen), or a body that cannot be shown.
+    Ignored,
+    Updated,
+    Closed,
+}
+
+#[derive(Debug)]
+struct ClientOpen {
+    target: WorkTarget,
+    opening: u32,
+    offer: u32,
+    body: Option<WorkBody>,
+    heard_tick: u64,
+}
+
+/// The joined client's Work window state. Part of the connection.
+#[derive(Debug, Default)]
+pub struct WorkClient {
+    openings: u32,
+    open: Option<ClientOpen>,
+}
+
+impl WorkClient {
+    /// Open the view of `target`: a fresh `opening`, replacing any view that was open.
+    pub fn open(&mut self, target: WorkTarget, incarnation: u32, tick: u64) -> WorkRequest {
+        self.openings = self.openings.wrapping_add(1).max(1);
+        self.open = Some(ClientOpen { target, opening: self.openings, offer: 0, body: None, heard_tick: tick });
+        WorkRequest { target, op: WorkViewOp::Open, incarnation, opening: self.openings }
+    }
+
+    /// The window closes: the `Close` to send, if a view was open.
+    pub fn close(&mut self) -> Option<WorkRequest> {
+        let o = self.open.take()?;
+        Some(WorkRequest { target: o.target, op: WorkViewOp::Close, incarnation: 0, opening: o.opening })
+    }
+
+    /// A `Refresh`, when the view has not been heard of for [`CLIENT_REFRESH_TICKS`].
+    pub fn refresh_due(&mut self, tick: u64) -> Option<WorkRequest> {
+        let o = self.open.as_mut()?;
+        if o.body.is_none() || tick.saturating_sub(o.heard_tick) < CLIENT_REFRESH_TICKS {
+            return None;
+        }
+        o.heard_tick = tick;
+        Some(WorkRequest { target: o.target, op: WorkViewOp::Refresh, incarnation: 0, opening: o.opening })
+    }
+
+    /// Take a reply: only one for the open window's target and `opening` counts.
+    pub fn receive(&mut self, reply: WorkReply, tick: u64) -> Received {
+        let Some(o) = &mut self.open else { return Received::Ignored };
+        if o.target != reply.target || o.opening != reply.opening {
+            return Received::Ignored;
+        }
+        match reply.body {
+            None => {
+                self.open = None;
+                Received::Closed
+            }
+            Some(body) if body.validate().is_ok() => {
+                o.body = Some(body);
+                o.offer = reply.offer;
+                o.heard_tick = tick;
+                Received::Updated
+            }
+            Some(_) => Received::Ignored,
+        }
+    }
+
+    pub fn target(&self) -> Option<WorkTarget> {
+        self.open.as_ref().map(|o| o.target)
+    }
+
+    /// The open window's `(opening, offer)`, which an op that names an offer carries.
+    pub fn opening_offer(&self) -> Option<(u32, u32)> {
+        self.open.as_ref().map(|o| (o.opening, o.offer))
+    }
+
+    pub fn body(&self) -> Option<&WorkBody> {
+        self.open.as_ref().and_then(|o| o.body.as_ref())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every flag this build knows.
+    const FLAGS_KNOWN: u8 = FLAG_THANKS_FOR_YOU | FLAG_GARLANDS | FLAG_YOU_GARLANDED | FLAG_HAND_READY;
+
+    fn stone_body(lines: usize) -> WorkBody {
+        WorkBody::Stone { name: text("The Lighthouse"), lines: BoundedList::new((0..lines).map(|i| text(&format!("line {i}"))).collect()).unwrap() }
+    }
+
+    fn reply(target: WorkTarget, opening: u32, body: Option<WorkBody>) -> WorkReply {
+        WorkReply { target, incarnation: 1, opening, offer: 7, body }
+    }
+
+    /// Bold plan test: a close and a reopen in one frame; the reply to the old opening arrives after and is dropped.
+    #[test]
+    fn a_reply_for_an_old_opening_is_dropped_after_same_frame_close_reopen() {
+        let t = WorkTarget::Plaque([1, 2, 3]);
+        let mut c = WorkClient::default();
+        let first = c.open(t, 1, 0);
+        assert!(c.close().is_some());
+        let second = c.open(t, 1, 0);
+        assert_ne!(first.opening, second.opening, "every Open draws a fresh opening");
+        assert_eq!(c.receive(reply(t, first.opening, Some(stone_body(1))), 1), Received::Ignored, "the old opening's reply is dropped");
+        assert!(c.body().is_none());
+        assert_eq!(c.receive(reply(t, first.opening, None), 1), Received::Ignored, "and its close closes nothing");
+        assert_eq!(c.target(), Some(t));
+        assert_eq!(c.receive(reply(t, second.opening, Some(stone_body(1))), 2), Received::Updated);
+        assert_eq!(c.opening_offer(), Some((second.opening, 7)));
+        assert_eq!(c.receive(reply(WorkTarget::Stone([1, 2, 3]), second.opening, None), 3), Received::Ignored, "another target's reply");
+    }
+
+    #[test]
+    fn an_over_long_work_reply_is_refused_by_the_client() {
+        let t = WorkTarget::Stone([0, 0, 0]);
+        let mut c = WorkClient::default();
+        let req = c.open(t, 0, 0);
+        let long = WorkBody::Stone { name: text("x"), lines: BoundedList::new((0..MAX_LINES).map(|_| text(&"y".repeat(LINE_LEN))).collect()).unwrap() };
+        assert!(long.encoded_len() > MAX_BODY_BYTES, "64 full lines are past 8 KiB");
+        assert_eq!(c.receive(reply(t, req.opening, Some(long.clone())), 1), Received::Ignored, "refused by the client");
+        assert!(c.body().is_none());
+        let trimmed = long.trimmed();
+        assert!(trimmed.encoded_len() <= MAX_BODY_BYTES, "the server trims to the bound");
+        assert_eq!(c.receive(reply(t, req.opening, Some(trimmed)), 1), Received::Updated);
+        let bad = WorkBody::Plaque {
+            name: text("n"),
+            finished_day: None,
+            size_line: text(""),
+            lines: BoundedList::new(Vec::new()).unwrap(),
+            thanks: BoundedList::new(Vec::new()).unwrap(),
+            to: BoundedList::new(Vec::new()).unwrap(),
+            parts: BoundedList::new(Vec::new()).unwrap(),
+            garlands: 9,
+            may_garland: false,
+        };
+        assert!(bad.validate().is_err(), "more garlands than are ever drawn");
+        assert_eq!(text::<3>("héllo").as_str().unwrap(), "hé", "cut at a character boundary");
+        assert_eq!(text::<2>("héllo").as_str().unwrap(), "h", "never inside é");
+    }
+
+    /// S9-10a carry-in (Codex S9-9 major 3): the worst legal plaque, every list full and every label at its cap, is
+    /// fitted under 8 KiB with its slots and their keys trimmed together, and the client takes it.
+    #[test]
+    fn a_full_plaque_with_every_label_at_its_cap_fits_with_its_slots() {
+        let key = |n: usize| WorkKey::Npub(crate::works::state::npub_of(&[u8::try_from(n % 251).unwrap(); 32]));
+        let full = WorkBody::Plaque {
+            name: text(&"n".repeat(LINE_LEN)),
+            finished_day: Some(999_999),
+            size_line: text(&"s".repeat(LINE_LEN)),
+            lines: BoundedList::new((0..MAX_LINES).map(|_| text(&"d".repeat(LINE_LEN))).collect()).unwrap(),
+            thanks: BoundedList::new((0..MAX_THANKS_SHOWN).map(|i| (text(&format!("{i:03}{}", "t".repeat(LINE_LEN))), false)).collect()).unwrap(),
+            to: BoundedList::new((0..MAX_OFFER).map(|i| text(&format!("{i:03}{}", "p".repeat(NAME_LEN)))).collect()).unwrap(),
+            parts: BoundedList::new((0..MAX_PARTS).map(|i| (u8::try_from(i).unwrap(), text(&"q".repeat(NAME_LEN)))).collect()).unwrap(),
+            garlands: 3,
+            may_garland: true,
+        };
+        assert!(full.clone().trimmed().encoded_len() > MAX_BODY_BYTES, "dropping every deed line alone does not fit it");
+        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
+        let fitted = full.clone().fitted(&mut keys);
+        assert!(fitted.encoded_len() <= MAX_BODY_BYTES, "the fitted body is within the bound");
+        assert!(fitted.validate().is_ok());
+        let WorkBody::Plaque { thanks, to, parts, .. } = &fitted else { panic!("a plaque") };
+        assert!(!thanks.as_slice().is_empty() && !to.as_slice().is_empty(), "both lists keep entries");
+        assert_eq!(parts.as_slice().len(), MAX_PARTS, "the parts stay");
+        assert_eq!(keys.to.len(), to.as_slice().len(), "a key for every person slot");
+        assert_eq!(keys.thanks_from.len(), thanks.as_slice().len(), "a key for every thanks slot");
+        for (i, l) in to.as_slice().iter().enumerate() {
+            assert!(l.as_str().unwrap().starts_with(&format!("{i:03}")), "slot {i} is still its own label");
+            assert_eq!(keys.to[i], key(i), "and its own key");
+        }
+        for (i, (l, _)) in thanks.as_slice().iter().enumerate() {
+            assert!(l.as_str().unwrap().starts_with(&format!("{i:03}")), "thanks slot {i}");
+            assert_eq!(keys.thanks_from[i], key(100 + i));
+        }
+        let t = WorkTarget::Plaque([0, 0, 0]);
+        let mut c = WorkClient::default();
+        let req = c.open(t, 0, 0);
+        assert_eq!(c.receive(reply(t, req.opening, Some(fitted)), 1), Received::Updated, "the client takes it");
+        // A body that already fits is untouched, keys and all.
+        let small = WorkBody::Ribbon { text: text("r") };
+        let mut k = OfferKeys { to: vec![key(1)], thanks_from: vec![], rev: None };
+        assert_eq!(small.clone().fitted(&mut k), small);
+        assert_eq!(k.to.len(), 1);
+    }
+
+    #[test]
+    fn work_view_refresh_is_bounded_per_seat() {
+        let t = WorkTarget::Stone([0, 0, 0]);
+        let mut s = WorkSlot::default();
+        assert!(s.take_open(1));
+        let offer = s.begin(t, 1, 1, stone_body(1), OfferKeys::default(), 100);
+        assert!(s.refresh_due(100));
+        assert!(!s.refresh_due(119), "a second refresh inside 20 ticks is not answered");
+        assert!(s.refresh_due(120));
+        assert!(!s.push_window_open(119) && s.push_window_open(120));
+        assert!(!s.take_open(1), "an opening at or below the highest is ignored");
+        assert!(s.names_open(t, 1) && !s.names_open(t, 2) && !s.names_open(WorkTarget::Plaque([0, 0, 0]), 1));
+        assert!(s.offer_stands(1, offer) && !s.offer_stands(1, offer + 1) && !s.offer_stands(2, offer));
+        // New keys behind the slots make a new offer; the old one stops standing.
+        let keys = OfferKeys { to: vec![WorkKey::Npub("npub1x".into())], ..OfferKeys::default() };
+        assert!(s.changed(&stone_body(1), &keys));
+        let next = s.record_sent(stone_body(1), keys.clone(), 140);
+        assert_ne!(next, offer);
+        assert!(!s.offer_stands(1, offer) && s.offer_stands(1, next));
+        assert_eq!(s.record_sent(stone_body(2), keys.clone(), 160), next, "a new body with the same keys keeps the offer");
+        // S9-9 piece 2b — a new revision of the row (a wash, a restore) is a new offer too.
+        let moved = OfferKeys { rev: Some(9), ..keys };
+        assert!(s.changed(&stone_body(2), &moved));
+        assert_ne!(s.record_sent(stone_body(2), moved, 180), next);
+        assert_eq!(beside([1, 2, 3], 2), Some([1, 3, 3]));
+        assert_eq!(beside([1, 2, 3], 6), None, "an unknown face");
+        assert_eq!(face_of([0, 0, -1]), Some(5));
+        assert!(s.take_open(2));
+        assert!(s.open().is_none(), "a new Open ends the old view (one open view per seat)");
+    }
+
+    #[test]
+    fn the_client_refreshes_after_two_hundred_ticks_of_silence() {
+        let t = WorkTarget::Ribbon([0, 0, 0]);
+        let mut c = WorkClient::default();
+        let r = c.open(t, 0, 0);
+        assert!(c.refresh_due(500).is_none(), "nothing to refresh before the first body");
+        c.receive(reply(t, r.opening, Some(WorkBody::Ribbon { text: text("A ribbon.") })), 10);
+        assert!(c.refresh_due(209).is_none());
+        assert_eq!(c.refresh_due(210).map(|q| q.op), Some(WorkViewOp::Refresh));
+    }
+
+    /// Plan test: a Place's view names nobody and is 33 bytes with no Work, 47 with one (measured both ways).
+    #[test]
+    fn place_view_names_nobody_and_pins_33_and_47_bytes() {
+        use crate::works::testing;
+        let key = PlaceKey::new(0, 0);
+        let mut place = crate::places::state::Place::new(key, crate::places::state::PlaceKind::Hearth, 1);
+        place.hearth = Some((0, 70, 0));
+        let empty = crate::places_wire::view_of(&place, false);
+        assert_eq!(bincode::serialize(&empty).unwrap().len(), 33, "no Work: four empty slots");
+        let mut world = World::new();
+        let row = testing::raised(key, (3, 70, 3));
+        world.works.pick(row).expect("the row fits");
+        let mut w = place_works(&world, key, 1, Some(&testing::person(9)), None);
+        assert_eq!(w[0], Some(WorkView { stone: [3, 70, 3], state: STATE_RAISED_LESSER, flags: FLAG_HAND_READY }), "the Lighthouse is id 1, slot 0");
+        assert!(w[1..].iter().all(Option::is_none));
+        let home = place_works(&world, key, 1, Some(&WorkKey::Home), None);
+        assert_eq!(home[0].map(|v| v.flags & FLAG_THANKS_FOR_YOU), Some(0), "the home thanks has its Ribbon hung");
+        assert_eq!(place_works(&world, key, 2, None, None), [None; WORKS_PER_PLACE], "another incarnation's Work is not this Place's");
+        // S9-10a — a keyless joiner's garland of this visit is its own "you left a garland", and only this visit's.
+        let visit = crate::works::plaque::Giver::Joined { slot: 2, generation: 7 };
+        let work = crate::works::holder::WorkRef { place: key, incarnation: 1, id: 1 };
+        assert_eq!(place_works(&world, key, 1, None, Some(&visit))[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "none given yet");
+        assert!(world.works_garlands.give_as(work, visit.clone()));
+        let kl = place_works(&world, key, 1, None, Some(&visit))[0].expect("the Work").flags;
+        assert_eq!(kl & (FLAG_YOU_GARLANDED | FLAG_GARLANDS), FLAG_YOU_GARLANDED | FLAG_GARLANDS, "its own garland, by its visit token");
+        let next = crate::works::plaque::Giver::Joined { slot: 2, generation: 8 };
+        assert_eq!(place_works(&world, key, 1, None, Some(&next))[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "the next visit gave none");
+        assert_eq!(place_works(&world, key, 1, None, None)[0].map(|v| v.flags & FLAG_YOU_GARLANDED), Some(0), "no token, no bit");
+        world.works_garlands.clear();
+        let one = crate::places_wire::PlaceView { works: w, ..empty };
+        let bytes = bincode::serialize(&one).unwrap();
+        assert_eq!(bytes.len(), 47, "one Work: 33 + 14");
+        assert_eq!(bincode::deserialize::<crate::places_wire::PlaceView>(&bytes).unwrap(), one, "and back");
+        // Nothing in the bytes is a name or a key: no npub text appears.
+        let n = testing::npub(1);
+        assert!(!bytes.windows(4).any(|x| x == &n.as_bytes()[..4]), "no npub in the view");
+        w[3] = Some(WorkView { stone: [0; 3], state: 0, flags: FLAGS_KNOWN });
+        assert_eq!(bincode::serialize(&crate::places_wire::PlaceView { works: w, ..empty }).unwrap().len(), 61);
+    }
+
+    #[test]
+    fn the_op_list_is_append_only_and_an_offer_op_names_its_offer() {
+        let tag = |op: WorkItemOp| bincode::serialize(&op).unwrap()[..4].to_vec();
+        assert_eq!(tag(WorkItemOp::Pick(1)), [0, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::BuildStage), [1, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::RaiseHold), [2, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::RaiseLetGo), [3, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::Thank { offer: 0, to_slot: 0, part: 0 }), [4, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::ThankWork), [5, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::HangRibbon { offer: 0, thanks_slot: 0, cell: [0; 3], face: 0 }), [6, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::RaiseAgain), [7, 0, 0, 0]);
+        assert_eq!(WorkItemOp::Thank { offer: 5, to_slot: 0, part: 0 }.offer(), Some(5));
+        assert_eq!(WorkItemOp::RaiseHold.offer(), None);
+    }
+}

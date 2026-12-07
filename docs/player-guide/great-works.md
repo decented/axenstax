@@ -1,0 +1,117 @@
+# Great Works: the Lighthouse
+
+A **Great Work** is a big build that a whole place raises together, one stage at a time. When it is finished it
+gives the place something for good. The first Great Work is **the Lighthouse**: when it is raised, quiet nights
+reach further out from the place.
+
+You can raise one on your own with the help of the village's hands, or with other people. Raised with other people,
+it is the full Lighthouse and its gift reaches further.
+
+## Before you start
+
+- The place must be a **Town** (open its [Hearth](the-hearth.md) and look at the stage in the title), and you must be
+  one of its people.
+- Craft a **Cornerstone**: 4 cobblestone round 1 Blueprint Paper.
+- Pick the spot. Place the Cornerstone on the ground and Use it. Its window lists the Great Works with a
+  **Choose** button. If the spot will not do, the window says why:
+  - **"It needs high ground."** The Cornerstone must be at least 12 blocks above sea level.
+  - **"It needs room above."** The Lighthouse is 40 blocks tall.
+  - **"The whole site must stand inside the place."** All 13 x 13 blocks round the Cornerstone.
+  - **"It needs clear ground round it."** The 13 x 13 square must be empty up to 40 blocks high (grass, flowers and
+    snow are fine), and nothing in the 6 blocks round the square may stand higher than one block above the
+    Cornerstone.
+  - **"Walk closer so the whole site is in view."**
+- A place raises one Great Work at a time, and the Lighthouse once.
+
+You can still change your mind: breaking the Cornerstone during the first stage gives up the Work. After that it says
+**"The work is too far along to abandon."**
+
+## The four stages
+
+The Cornerstone's window always shows the stages, with the one under way marked.
+
+1. **The footing.** Press **Build the footing** in the window. It locks the materials it needs, like building from a
+   Plan, and the place's builders put it up. You can also lay the blocks by hand. The stage is done when every
+   block stands in its place.
+2. **The tower.** Built the same way. Then the tower asks for **4 Keystones**, set in the 4 gaps marked near its
+   top. Craft a Keystone from 4 cobblestone, any dye and a diamond, an amethyst or a copper ingot. Each Keystone is
+   set by a different person. On your own, set one yourself, and each day the place stays lively a villager's hand
+   becomes ready to set another beside yours.
+3. **The garden.** Grow 3 different living things (crops, trees and so on) over 24 columns of the ground round the
+   Lighthouse. Only things that **grow** count: plant a sapling and let it become a tree, sow a crop and let it
+   ripen. A placed leaf block does not count. The window shows how far the garden has grown.
+4. **The lamp room.** Built like the footing. Then comes **the Raise**.
+
+## The Raise
+
+Stand within 12 blocks of the Cornerstone and **hold Use on it**, together. (Sneak and Use opens the window.)
+When the people holding, plus the village's ready hands, reach **4**, with at least one person holding, the
+Lighthouse is raised: its lamp is lit, a **Work Plaque** appears by the Cornerstone, and the place has a Feast.
+
+If it waits, the window says why: **"Clear the lamp's place."**, **"Clear the plaque's place by the stone."** or
+**"The lamp needs its plinth to stand on."**
+
+## Raised alone, or together
+
+- **The full Lighthouse** needs at least two different people among those who set the Keystones and held the Raise,
+  with no more than half of the Keystones, and no more than half of the Raise, done by villager hands. Its gift:
+  quiet nights reach **6 chunks** past the edge of the place.
+- **The lesser Lighthouse** is any other raising, such as one player with the village's hands. Its gift: quiet
+  nights reach **3 chunks** past the edge of the place.
+
+The gift holds while the Cornerstone stands and the place is lively. Inside it, a death keeps everything you
+carried and you wake at the place's Hearth, as in the place itself (see [Quiet nights](quiet-nights.md)).
+
+## The Work Plaque
+
+Use the plaque to read it, like the credits of a film: the Work's name, the day it was raised, and who did what
+("Chose it", "Laid the footing", "Set a keystone", "Grew the garden", "At the raising"). It shows names, never a
+number about anyone. A lesser Lighthouse adds the line "<name> and the hands of the village". See
+[Who Built It](who-built-it.md).
+
+- **Thanks.** If you are on the plaque, you may leave one thanks, once, to someone else on it, for one part of the
+  Work ("for the tower"). It cannot be changed. When the person you thanked comes within 8 blocks of the plaque, they
+  see a small light on it, and the plaque lists **"Someone left you thanks"**.
+- **Ribbons.** For each thanks you receive, press **Hang a ribbon** and Use an empty space where you may build. A
+  Ribbon shows who thanked you and for what. It is never an item and it stays in this world. If it breaks, hang it
+  again from the plaque.
+- **Garlands.** A visitor who is not on the plaque may leave one garland as a thank-you to the Work. Garlands are
+  not saved.
+
+When a Lighthouse is raised, the plaque opens for everyone standing within 12 blocks.
+
+## Playing with friends who join your world
+
+A friend who joins your world can:
+
+- lay the stages' blocks by hand (their blocks count for "Laid the <stage>");
+- read the Cornerstone's window (sneak and Use);
+- **hold the Raise** with you;
+- read the plaque, leave thanks, hang Ribbons and leave a garland.
+
+The Cornerstone and the Keystones are set **on the host's own screen**, and choosing the Work and starting a stage
+build happen there too. A joined player is told **"Cornerstones and Keystones are set on the host's own screen for
+now."**
+
+So the full Lighthouse needs two different people setting Keystones **at the host's computer**. Everyone at that
+computer who is not signed in counts as one person, the household, and on a world whose owner has signed in there
+the household is the owner. For example, on a world you own: a friend signed in as themselves at the first screen
+sets one Keystone, and you, at a second split-screen seat, set another. One screen sets one Keystone in a step,
+whoever signs in there. A host whose only helpers have joined over the network
+raises the lesser Lighthouse; everyone can still hold the Raise and is named on the plaque.
+
+A friend must be signed in for their help to count. A guest who is not signed in can still leave a garland. A
+signed-in guest named for a stage (laying it, setting a Keystone or growing the garden) has lent the place a hand,
+one of the deeds towards becoming one of its people (see [Guests and People of a Place](guests-and-people-of-a-place.md)).
+
+A dedicated server cannot start a Great Work: it has no host's screen.
+
+## Good to know
+
+- The Lighthouse's beam is not drawn yet.
+- A world hosted with `--no-lend` raises no Great Work: the Cornerstone says "Great Works can't be raised while this
+  world is hosted this way.", and a raised Lighthouse's quiet nights do not reach further there.
+- When you export a world or make a copy of it, the Lighthouse stays but the names, thanks and Ribbons are left out:
+  the plaque reads "Raised by the people of this place."
+
+[Places and the Turn](places.md) · [Quiet nights](quiet-nights.md) · [Who Built It](who-built-it.md) · [The Hearth](the-hearth.md)

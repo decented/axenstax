@@ -163,7 +163,7 @@ fn maskless_encodes(text: &str) -> Vec<String> {
 
 /// The name of the function the code line at `idx` sits in: the nearest `fn <name>` on that line or above it
 /// (a function nested inside another is read as the nearer one). `None` outside any function.
-fn enclosing_fn(code: &[(usize, String)], idx: usize) -> Option<String> {
+pub(super) fn enclosing_fn(code: &[(usize, String)], idx: usize) -> Option<String> {
     for (_, line) in code[..=idx].iter().rev() {
         let mut last = None;
         for (at, _) in line.match_indices("fn ") {

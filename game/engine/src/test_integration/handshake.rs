@@ -284,7 +284,9 @@ fn protocol_version_is_the_pinned_value() {
     // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
     // v112 — Tier 3 S8g-2 (built as 111): the rope edges on `InputPacket`, `own_body` and `player_ropes` on
     // `StateUpdatePacket`.
-    assert_eq!(protocol::PROTOCOL_VERSION, 112);
+    // v113 — Tier 3 S9 (built as 111, renumbered at its merge above v112): blocks 389 to 392, packet 85
+    // (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+    assert_eq!(protocol::PROTOCOL_VERSION, 113);
 }
 
 #[test]

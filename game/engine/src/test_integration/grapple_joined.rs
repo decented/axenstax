@@ -215,7 +215,7 @@ impl Joiner {
         let epoch_before = self.pred.epoch();
         for ev in std::mem::take(&mut self.rc.pending_life_events) {
             match ev {
-                OwnLifeEvent::Died(_) => self.pred.await_new_body(epoch_before),
+                OwnLifeEvent::Died(..) => self.pred.await_new_body(epoch_before),
                 OwnLifeEvent::Respawned { at, .. } => {
                     self.pred.await_new_body(epoch_before);
                     self.body = Player::new(at);

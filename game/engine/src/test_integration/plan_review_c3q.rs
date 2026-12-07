@@ -212,6 +212,39 @@ fn a_free_block_standing_at_a_commissioned_cell_is_refunded_once() {
     assert_eq!(refunded, vec![(block::STONE, 1)], "the free block's unit comes back once; the paid block keeps its unit");
 }
 
+/// Tier 3 S9-1 recheck (Codex, item 1) — a saved Plan body holding a Ribbon cell (only the dev build before the
+/// fix could save one reaches a commission without a Plan file's admission). The stamp skips the Ribbon cell, and
+/// neither the skipped-cell refund nor a refund of locked materials hands a Ribbon or a Work Plaque back
+/// (`works::never_an_item`, the shared skip).
+#[test]
+fn a_commission_over_a_ribbon_cell_refunds_no_never_item() {
+    let mut h = free_world();
+    let anchor = (60, 63, 60);
+    let plan = fixture_plan(vec![cell(0, 0, 0, block::STONE), cell(1, 0, 0, block::RIBBON)]);
+    h.server.world.set_block(60, 63, 60, block::DIRT);
+    h.server.world.set_block(61, 63, 60, block::DIRT);
+    h.server.world.construction_anchors.insert(anchor, anchor_data(plan.clone(), anchor, Vec::new(), Some(credit_of("local-player-0"))));
+    let villager = spawn_builder_at(&mut h.server.ecs, glam::Vec3::new(60.5, 64.0, 60.5), [0, 64, 0]);
+    let mut commission = make_commission(plan, [anchor.0, anchor.1, anchor.2], [0, 64, 0]);
+    commission.status = CommissionStatus::Building { progress: 0 };
+    attach(&mut h.server.ecs, villager, commission);
+    let mut refunded: Vec<(block::BlockId, u32)> = Vec::new();
+    for t in 1..=12 {
+        for o in builder::process_builder_commissions(&mut h.server.ecs, &mut h.server.world, t, |_| true) {
+            refunded.extend(o.skipped_materials);
+        }
+    }
+    assert_ne!(h.server.world.get_block(61, Y, 60), block::RIBBON, "the stamp skips the Ribbon cell");
+    assert!(!refunded.iter().any(|(b, _)| crate::works::never_an_item(*b)), "no never item is refunded: {refunded:?}");
+    let mut inv = Inventory::new();
+    let overflow = builder::refund_locked_materials(&[(block::RIBBON, 2), (block::WORK_PLAQUE, 1), (block::STONE, 1)], &mut inv);
+    assert!(overflow.is_empty(), "nothing spills");
+    for b in crate::works::NEVER_AN_ITEM {
+        assert_eq!(plan::inventory_block_count(&inv, b), 0, "{b}: none in the bag");
+    }
+    assert_eq!(plan::inventory_block_count(&inv, block::STONE), 1, "the stone comes back");
+}
+
 /// [D] (S3, review of C3c, 2026-11-19) item 7: the plaque is the Tier 2 plaque again (see
 /// `a_wholly_free_builds_plaque_and_a_paid_builds_plaque_each_drop_exactly_one_masons_mark`, in `plan_review_c3c`).
 /// It converts to nothing: no recipe, Barter table or fuel names `ARCHITECT_PLAQUE` (a source search found none),

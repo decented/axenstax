@@ -101,6 +101,11 @@ pub fn living_kind(id: BlockId) -> Option<u8> {
     })
 }
 
+/// A tree's log or leaf block (what a growing sapling writes; Tier 3 S9-6 carry-in, the garden's grown form).
+pub fn is_tree_part(id: BlockId) -> bool {
+    index_of(&LEAVES, id).is_some() || index_of(&LOGS, id).is_some()
+}
+
 /// A block that is alive.
 pub fn is_living(id: BlockId) -> bool {
     living_kind(id).is_some()

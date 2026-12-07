@@ -205,6 +205,12 @@ pub enum PacketType {
     /// `LitForYou` (D3, D5): a rider the line does not name hears nothing. A server never acts on one a
     /// client sends.
     GateEntered = 84,
+    /// Both ways (protocol v113, Tier 3 S9-9; v111 on its branch): the private Great Works window, on the Hearth pattern.
+    /// Client to server a `works_wire::WorkRequest` (open, refresh or close the view of a stone, a
+    /// plaque or a Ribbon, under the client's fresh `opening`); server to client a
+    /// `works_wire::WorkReply` (a body of labels only, at most 8 KiB, or `None` for closed), sent to
+    /// the asker alone, reach-checked, refreshed at most once per 20 ticks per seat.
+    WorkView = 85,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -1539,6 +1545,14 @@ pub enum ItemAction {
     /// against its own offer and world; a take with no live offer that matches is refused with
     /// `ItemNote::LookAgain` and pays nothing.
     PlanCopy { read_seq: u32, cell: [i32; 3], marker: [u8; 32], free: bool, hotbar_slot: u8 },
+    /// v113 (Tier 3 S9-9, built as v111 on `tier3-s9`) — a joiner's op on the Great Work at the Foundation Stone `stone`
+    /// (`works_wire::WorkItemOp`), from the window it opened under `opening` (packet 85). An op that
+    /// names an `offer` is served only when `opening` and `offer` both match the seat's open view,
+    /// else `ItemNote::LookAgain`. A joined `Pick` or `BuildStage` is refused `NotYet`, a
+    /// `RaiseAgain` `NotAgain`. Served by the same `works::` functions a local seat calls. Moves no
+    /// item and predicts nothing. Index 18, after S6b-1's `PlanCopy` = 17 (it was 17, after `Hearth`
+    /// = 16, on `tier3-s9`, and moved at the merge under protocol 113).
+    Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -2574,7 +2588,13 @@ pub enum PlayerEventType {
     /// lava, a fall …) for the death screen and the client's own records.
     /// The server sends this instead of `Died`. Since v86 every death,
     /// including a client report, is announced once by the inventory hook.
-    DiedOf { cause: WireDamageCause },
+    DiedOf {
+        cause: WireDamageCause,
+        /// Tier 3 S9-9 (v113) — the authority's word on this death: kept at a Hearth (the bag and the off-hand stay,
+        /// no grave), by the footprint of a safe Place or the halo of a raised Great Work. The joined death screen
+        /// reads it rather than its own view of the Places.
+        kept_at_hearth: bool,
+    },
     /// MP-D2b (v70) — `hits` hits the server landed on this player's body
     /// since the last report wear its armour, one durability per worn piece
     /// per hit (`PlayerSlot::wear_armour`, the single-player rule). Sent to
@@ -3398,7 +3418,35 @@ pub struct ServerAnnouncePacket {
 ///   `player_ropes: Option<BoundedList<PeerRope, 256>>` (each rope as an index, a cell and a face,
 ///   in the first packet of a tick only). No packet tag, `ItemAction`, tool byte or block id. A v111
 ///   peer is refused at join (S8g-2 was built as 111 and renumbered at its merge).
-pub const PROTOCOL_VERSION: u32 = 112;
+/// - v113 (2026-12-07, Tier 3 S9 merged above S8g-2's v112; the S9 wire was v111 on `tier3-s9`, from S9-1 through
+///   S9-9 and the S9-10a carry-in, and is renumbered here, the Great Works): blocks 389 to 392 (the Foundation Stone, shown as
+///   the Cornerstone; the Keystone; the Work Plaque; the Ribbon), which a v110 peer would read as unknown. No
+///   packet, field or `ItemAction` changes in S9-1: the joined Work window and its packet are S9-9's. Tier 3 S9-9
+///   extends the same number in place (one bump for S9): `PlaceView`
+///   appends `works: [Option<WorkView>; 4]` (`works_wire`, indexed by Work id − 1: the stone, a state code
+///   Under way 0 / Raising 1 / Raised lesser 2 / Raised full 3, and per-viewer flags thanks-for-you 1, garlands 2,
+///   you-garlanded 4, hand-ready 8; no name, key, count or progress; 33 bincode bytes with no Work, 47 with one).
+///   Packet 85, `WorkView`, both ways: `WorkRequest { target: Stone | Plaque | Ribbon (cell), op: Open | Refresh
+///   | Close, incarnation, opening: u32 }` (a fresh `opening` at every Open) and `WorkReply { target,
+///   incarnation, opening, offer: u32, body: Option<WorkBody> }` (labels only, at most 8 KiB, only to the asker,
+///   reach-checked, a refresh at most once per 20 ticks per seat, one open view per seat, `None` once when the
+///   view can no longer stand; the client drops a reply whose `opening` is not its open window's). `ItemAction::Work
+///   { stone, opening, op }` (= 18, after S6b-1's `PlanCopy` = 17; it was 17 on `tier3-s9`), ops append-only: `Pick(id)`,
+///   `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer,
+///   thanks_slot, cell, face }`, `RaiseAgain`. `ItemNote` 34 `LookAgain` (S6b-1's number and meaning), then 35
+///   `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41
+///   `NotRaising`. A `Thank`, `ThankWork` or `HangRibbon` is judged on the seat's open Plaque view under `opening`
+///   (`stone` is not read for them); `HangRibbon`'s `face` is 0..5 = +X, -X, +Y, -Y, +Z, -Z
+///   (`works_wire::FACES`), the Ribbon going in the cell beside `cell` on that face. An offer also goes stale when
+///   the Work row's revision moves (a wash, a restore, any change). A keyless joiner's `Thank` or `HangRibbon` is
+///   `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation). `PlayerEventType::DiedOf`
+///   appends `kept_at_hearth: bool`, the authority's word on a joiner's death (kept by a safe footprint or, since
+///   S9-9, a raised Work's halo, the rule every body now dies by); the joined death screen reads it over its own
+///   view. Packet 80's interest also takes the source of every halo over a held column (one bucket per column). A
+///   joined Plaque view stands within 12 blocks of the plaque (the Raise's reach, so the raising-day window a
+///   joined client opens when a Work in view turns raised stands); other views keep container reach. The client's
+///   packet-85 arm is native only. A v112 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 113;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3487,6 +3535,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         82 => PacketType::HearthView,
         83 => PacketType::GateState,
         84 => PacketType::GateEntered,
+        85 => PacketType::WorkView,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -3624,7 +3673,8 @@ mod tests {
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
-        assert_eq!(super::PROTOCOL_VERSION, 112);
+        // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+        assert_eq!(super::PROTOCOL_VERSION, 113);
     }
 
     #[test]
@@ -4454,7 +4504,8 @@ mod tests {
         // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
-        assert_eq!(PROTOCOL_VERSION, 112);
+        // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+        assert_eq!(PROTOCOL_VERSION, 113);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4974,6 +5025,20 @@ mod tests {
         assert_eq!(payload[57], 4, "the selected slot");
         assert_eq!(&payload[58..62], &9u32.to_le_bytes(), "events_applied");
         assert_eq!(&payload[62..], &0u32.to_le_bytes(), "and the hand closes it");
+        // v113 (Tier 3 S9-9) — Work = 18, after PlanCopy = 17 (it was 17 on tier3-s9, built as v111).
+        let work = ItemActionPacket {
+            seq: 27,
+            action: ItemAction::Work { stone: [1, 2, 3], opening: 7, op: crate::works_wire::WorkItemOp::RaiseHold },
+            events_applied: 0,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &work);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), work);
+        assert_eq!(&payload[4..8], &18u32.to_le_bytes(), "Work = 18");
+        assert_eq!(&payload[8..12], &1i32.to_le_bytes(), "the stone");
+        assert_eq!(&payload[20..24], &7u32.to_le_bytes(), "the opening");
+        assert_eq!(&payload[24..28], &2u32.to_le_bytes(), "WorkItemOp::RaiseHold = 2");
 
         let outcome = ItemActionOutcomePacket {
             seq: 12,
@@ -5253,7 +5318,8 @@ mod tests {
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
         assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
         assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");
-        assert_eq!(deserialize_header(&[85, 0]), None, "no tag after the Gate");
+        assert_eq!(deserialize_header(&[85, 0]).map(|(p, _)| p), Some(PacketType::WorkView), "the Great Works window (v113, S9-9)");
+        assert_eq!(deserialize_header(&[86, 0]), None, "no tag after the Works window");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and
@@ -5678,7 +5744,7 @@ mod tests {
         for event in [
             PlayerEventType::Died,
             PlayerEventType::Respawned { x: 1.5, y: 70.0, z: -3.5, respawns: 1 },
-            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark) },
+            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark), kept_at_hearth: true },
             PlayerEventType::ArmourWorn { hits: 3 },
             PlayerEventType::Bred { offspring: EntityKind::Mule },
             PlayerEventType::ShieldWorn { slot: 3, hand: crate::hands::Hand::Off, durability: 300, amount: 11 },

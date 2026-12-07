@@ -267,6 +267,26 @@ impl HostedServer {
         self.refuse_item_world_fact(i, action, req, ItemNote::NotHere)
     }
 
+    /// Tier 3 S9-9 (v113) — a Strict seat's typed Great Works op (`ItemAction::Work`): judged by the one authority
+    /// function (`work_op_for_joiner`, the one Mirror's request reaches), then a terminal `Accepted` or `Refused` row
+    /// and an `ItemActionOutcome`, on the pattern of `serve_strict_hearth`. It claims no item and reads no window, and
+    /// the client predicts nothing, so every refusal is a world fact: the note and a `Refused` row, uncorrected.
+    pub(super) fn serve_strict_work(&mut self, i: usize, action: ActionHeader, req: &protocol::ItemActionPacket, stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp) -> bool {
+        let included = self.server.players[i].window_events.last_number();
+        let Some(result) = self.prepare_typed_result(i, action, ActionFate::Accepted, included) else {
+            self.pause_typed_action(i, StrictTeardown::FellBehind, "Work result history is full"); return false;
+        };
+        if let Err(note) = self.work_op_for_joiner(i, stone, opening, op) {
+            drop(result);
+            return self.refuse_item_world_fact(i, action, req, note);
+        }
+        let outcome = protocol::ItemActionOutcomePacket { seq: req.seq, accepted: true, consume_held: 0, note: ItemNote::None.to_wire(), window_event: 0, wear_held: false, bite_after: 0 };
+        let packet = protocol::serialize_packet(protocol::PacketType::ItemActionOutcome, &outcome);
+        self.complete_typed_result(i, action, ActionFate::Accepted, result);
+        self.send_to_joined_slot(i, &packet);
+        true
+    }
+
     /// A world fact refuses joiner `i`'s eat or give: Mirror's
     /// `ItemActionOutcome { accepted: false, note }`, then the `Refused` row
     /// alone, uncorrected (the client predicted nothing).

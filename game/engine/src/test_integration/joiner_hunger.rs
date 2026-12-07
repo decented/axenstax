@@ -193,7 +193,7 @@ fn starvation_on_hard_kills_a_joiner_with_a_starvation_death() {
     assert!(rig.sp().combat.dead, "Hard's floor is 0: starvation kills");
     assert_eq!(
         rig.inbox.events,
-        vec![PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Starvation }],
+        vec![PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Starvation, kept_at_hearth: false }],
         "the server's death, announced like its other hazard deaths"
     );
 }

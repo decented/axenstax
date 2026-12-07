@@ -232,7 +232,9 @@ pub fn cell_block_counts(plan: &PlanData) -> Vec<(BlockId, u32)> {
     let counts = crate::plan::cell_block_counts(&plan.cells);
     let mut out: Vec<(BlockId, u32)> = counts
         .into_iter()
-        .filter(|(id, _)| *id != block::AIR)
+        // Tier 3 S9-1 fix round — the stamp skips a Work Plaque or a Ribbon cell (`commons::placement_refused`,
+        // `works::never_an_item`), so a commission never asks for one, as the Plan quote does not.
+        .filter(|(id, _)| *id != block::AIR && !crate::works::never_an_item(*id))
         .collect();
     // Deterministic ordering for UI + tests.
     out.sort_by_key(|(id, _)| *id);
@@ -326,7 +328,9 @@ pub fn refund_locked_materials(
 ) -> Vec<(BlockId, u32)> {
     let mut overflow = Vec::new();
     for &(id, count) in locked {
-        if count == 0 {
+        // Tier 3 S9-1 recheck (Codex) — a Work Plaque or a Ribbon is never an item (`works::never_an_item`, the
+        // shared skip): a refund hands none back, whatever a saved commission or Plan says.
+        if count == 0 || crate::works::never_an_item(id) {
             continue;
         }
         // ItemStack count is u8; split into multiple stacks if needed.
@@ -736,7 +740,9 @@ pub fn process_builder_commissions(
                 crate::plan::spill_recovered(ecs, step.recovered);
                 // The cells it skipped (a claim, or someone else's work in a
                 // Commons) cost nothing: their materials go back to the commissioner.
-                for block_id in step.skipped {
+                // Tier 3 S9-1 recheck (Codex) — a skipped Work Plaque or Ribbon cell (a saved Plan from the dev
+                // build before the fix) cost nothing and is never an item: nothing comes back for it.
+                for block_id in step.skipped.into_iter().filter(|b| !crate::works::never_an_item(*b)) {
                     match skipped_materials.iter_mut().find(|(b, _)| *b == block_id) {
                         Some((_, n)) => *n += 1,
                         None => skipped_materials.push((block_id, 1)),
