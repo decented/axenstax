@@ -73,7 +73,7 @@ number about anyone. A lesser Lighthouse adds the line "<name> and the hands of 
   Work ("for the tower"). It cannot be changed. When the person you thanked comes within 8 blocks of the plaque, they
   see a small light on it, and the plaque lists **"Someone left you thanks"**.
 - **Ribbons.** For each thanks you receive, press **Hang a ribbon** and Use an empty space where you may build. A
-  Ribbon shows who thanked you and for what. It is never an item and it stays in this world. If it breaks, hang it
+  Ribbon shows anyone in this world who uses it who thanked you and for what. It is never an item and it stays in this world. If it breaks, hang it
   again from the plaque.
 - **Garlands.** A visitor who is not on the plaque may leave one garland as a thank-you to the Work. Garlands are
   not saved.

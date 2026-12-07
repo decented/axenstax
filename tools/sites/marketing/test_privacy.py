@@ -92,7 +92,11 @@ def test_safety_page_says_a_great_works_plaque_names_who_helped():
     assert "A world does remember which signed-in player placed each block" in text
     assert "When a place raises a Great Work, its plaque names who helped" in text
     assert "never with a number" in text
-    assert "seen only by someone who opens that plaque in that world" in text
+    # S9 merge review (Codex major 3): a hung Ribbon shows its giver's name to anyone who uses it, so the page
+    # says so (`works::plaque::ribbon_text`), and never that only a plaque's opener sees a name.
+    assert "a ribbon hung for a thanks names the player who gave it" in text
+    assert "seen by anyone in that world who opens that plaque or uses that ribbon" in text
+    assert "seen only by someone who opens that plaque" not in text
     start = text.index("When a place raises a Great Work")
     sentence = text[start:text.index("</p>", start)].lower()
     assert "left out when the world is exported" in sentence
@@ -111,9 +115,15 @@ def test_privacy_page_discloses_the_great_works_plaque():
     start = text.index("Who helped raise a Great Work.")
     row = text[start:text.index("</li>", start)]
     assert "keeps their keys, not their names" in row
+    # S9 merge review (Codex major 3): a ribbon shows its giver's name too (`works::plaque::ribbon_text`).
+    assert "Names are shown to anyone in that world who opens the plaque or uses a hung ribbon" in row
+    assert "names are shown only to someone who opens" not in row
+    assert "that player can hang a ribbon in the world that names who gave the thanks" in row
     assert "never with a number" in row
     assert "left out when a world is exported" in row
     assert "none of it is sent to us" in row
+    for word in ("safe", "score", "rank", "points", "leaderboard", "social", "follow"):
+        assert word not in row.lower(), word
 
 def test_privacy_page_feedback_is_ended_and_says_what_0_2_18_did():
     """Verified against git 4d445526 (v0.2.18): no on/off gate, one relay
