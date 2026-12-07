@@ -321,6 +321,22 @@ pub fn release_joined(world: &mut World, slot: usize, generation: u32) {
     }
 }
 
+/// The connections in `departed` (server slot, attach generation) have left: every hold they took is released, so
+/// no departed lease counts toward [`MAX_HOLDS`] (S9 merge review, Codex major 1). Run at the leave when the world
+/// is the authority's, and again at the top of the authority's next tick (`GameServer::forget_released_joiners`).
+pub fn release_departed(world: &mut World, departed: &[(usize, u32)]) {
+    if departed.is_empty() || world.works_holds.holds.is_empty() {
+        return;
+    }
+    for h in world.works_holds.holds.iter_mut() {
+        if let HoldBy::Joined { slot, generation } = h.by
+            && departed.contains(&(slot, generation))
+        {
+            h.released = true;
+        }
+    }
+}
+
 /// A joined client re-sends its hold at least this often while Use stays held (half the lease).
 pub const JOINED_REFRESH: u64 = HOLD_LEASE / 2;
 

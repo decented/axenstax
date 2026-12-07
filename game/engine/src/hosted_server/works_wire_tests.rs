@@ -299,3 +299,51 @@ fn a_joiner_raises_a_lighthouse_on_a_dedicated_server_by_its_hold() {
         assert!(!stage_step(&j).2, "{mode:?}: the joiner's hand and three villager hands raise it at a beat");
     }
 }
+
+/// S9 merge review (Codex major 1): eight joiners on site take holds through the keyed core the dispatcher calls and
+/// then leave by the real release path. Their leases go with them: a ninth joiner on site is accepted, in both modes,
+/// with the Raise still waiting (nothing left from the departed counts).
+#[test]
+fn eight_departed_joiners_leave_no_hold_and_a_ninth_on_site_is_accepted() {
+    for mode in modes() {
+        let mut j = raising_rig(&format!("wv-departed-{mode:?}"), mode, 0, Some([0x5A; 32]));
+        let s = crate::test_integration::works_raise::RAISE_STONE;
+        let feet = j.hs.server.players[j.i].player.pos;
+        let mut extras = Vec::new();
+        for n in 0..crate::works::raise::MAX_HOLDS {
+            let mut rc = crate::remote_client::RemoteClient::from_transport(
+                Box::new(j.hs.attach_test_remote()),
+                crate::remote_client::build_join_request_guest(&format!("Helper{n}"), 0),
+                None,
+            );
+            for _ in 0..20 {
+                j.hs.tick();
+                rc.poll();
+                j.rc.poll();
+                if rc.player_index().is_some() {
+                    break;
+                }
+            }
+            extras.push((rc.player_index().expect("the helper joined") as usize, rc));
+        }
+        j.hs.server.tick_counter = crate::test_integration::works_raise::T0 + 301;
+        let tick = j.hs.server.tick_counter;
+        for (n, (slot, _)) in extras.iter().enumerate() {
+            let sp = &mut j.hs.server.players[*slot];
+            sp.player.pos = feet;
+            let key = [0x60 + n as u8; 32];
+            sp.verified_pubkey = Some(key);
+            let generation = sp.attach_gen;
+            let raw = crate::works::keys::joiner(Some(key));
+            assert_eq!(crate::works::raise::hold_joined(&mut j.hs.server.world, *slot, generation, s, feet, raw, tick), Ok(()), "{mode:?}: helper {n} holds");
+        }
+        assert_eq!(holding(&j, 0), crate::works::raise::MAX_HOLDS as u8, "{mode:?}: eight hands on the stone");
+        for (slot, _) in &extras {
+            j.hs.release_slot_for_test(*slot);
+        }
+        drop(extras);
+        assert_eq!(holding(&j, 0), 0, "{mode:?}: the departed hold nothing");
+        assert_eq!(raise_heard(&mut j, mode, 1, raise_stone(), WorkItemOp::RaiseHold), [(true, 0)], "{mode:?}: the ninth is accepted");
+        assert_eq!(holding(&j, 0), 1, "{mode:?}: and counted");
+    }
+}
