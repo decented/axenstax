@@ -831,6 +831,11 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
 - **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, so a
   joiner's thanks and garland work from 12 blocks; a joined Ribbon hangs within container reach of the joiner; the
   stone and Ribbon views keep container reach.
+- **What a player sees from the S9-10a carry-in.** A hold from beyond 12 blocks of the stone (local or joined) is
+  refused and takes nothing (a joiner is told "That's too far away.", `OutOfReach`). A plaque whose joined body
+  would pass 8 KiB keeps the last of the longer list (thanks received, or people to thank) for a later opening. A
+  joined plaque op the plaque has moved past (`LookAgain`) shows "The plaque changed. Open it again." A keyless
+  joiner's own garland is flagged to it (`FLAG_YOU_GARLANDED`, by its slot and attach generation).
 - **Not drawn.** The Lighthouse's beam (`beam_blocks` is read by nothing; no beam renderer exists). Garlands are a
   line in the plaque window only, never drawn in the world, and `PlaceView.works`' garland and hand-ready flags have
   no drawing yet, for joiners or local seats.
@@ -870,6 +875,8 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
   `DiedOf.kept_at_hearth`, the authority's word on a joiner's death; packet 80's interest also takes the source
   Place of a halo over a held column. Spec 04's v111 entry has the wire detail. The client's packet-85 arm is native
   only (the web build has no join).
+- **S9-10a carry-in**: holds only within 12 blocks (`OutOfReach` for a joiner), the plaque body fitted to 8 KiB
+  (the rest of the longer list waits for a later opening), the joined `LookAgain` toast, the keyless garland flag: §7.
 - **What a joiner does and does not do**: §7.
 - **Not built**: §7 ("Not drawn", "Not built in S9").
 
