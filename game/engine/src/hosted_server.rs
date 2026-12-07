@@ -80,7 +80,7 @@ mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Work
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use plan_body::OFFER_LIFE_TICKS;
 #[cfg(not(target_arch = "wasm32"))]
-mod plan_upload; // Tier 3 S6b-2 — packet 86: a joined seat's uploads, the frame gate and per-seat state (Agent 1; not yet wired).
+mod plan_upload; // Tier 3 S6b-2 — packet 86: a joined seat's uploads, the frame gate, per-seat state and the host's half.
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_body; // Tier 3 S6b-1 — packet 81: a joined seat's read of a plaque's Plan, the host's budgets and the one-use offer. Native only.
 #[cfg(not(target_arch = "wasm32"))]
@@ -202,6 +202,17 @@ const MAX_ENTITY_REQUESTS_PER_TICK: usize = 4;
 const MAX_ITEM_ACTIONS_PER_TICK: usize = 4;
 
 /// C2a — is `packet` an `ItemAction` (budgeted by deferral, not dropping)?
+/// Tier 3 S6b-2 — a tag-86 chunk (bounded prefix); `false` on wasm, where there is no packet 86.
+fn plan_upload_chunk(packet: &[u8]) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return plan_upload::is_upload_chunk(packet);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = packet;
+        false
+    }
+}
+
 fn is_item_action(packet: &[u8]) -> bool {
     matches!(protocol::deserialize_header(packet), Some((protocol::PacketType::ItemAction, _)))
 }
@@ -773,6 +784,10 @@ pub struct HostedServer {
     /// In memory only; per slot by connection generation, dropped at release and at a handover freeze.
     #[cfg(not(target_arch = "wasm32"))]
     plan_bodies: plan_body::PlanBodies,
+    /// Tier 3 S6b-2 — joined seats' uploads (packet 86): per-seat gate state, the admission FIFO, offers and
+    /// pending captures. In memory only; dropped at release and retired at a handover freeze.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_uploads: plan_upload::PlanUploads,
     /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
     /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
     work_slots: Vec<crate::works_wire::WorkSlot>,
@@ -1385,6 +1400,8 @@ impl HostedServer {
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             #[cfg(not(target_arch = "wasm32"))]
             plan_bodies: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_uploads: Default::default(),
             work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
@@ -2899,6 +2916,8 @@ impl HostedServer {
             self.hearth_slots[i] = Default::default();
             #[cfg(not(target_arch = "wasm32"))]
             self.release_plan_body(i);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.release_plan_upload(i);
             self.work_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
@@ -3365,7 +3384,7 @@ impl HostedServer {
             // C3c-3a (v83) — a Plan the client minted in its own window,
             // mirrored on the server's copy by marker. Never answered.
             protocol::ItemAction::PlanMinted { source, x, y, z, hotbar_slot, spent, plan, .. } => {
-                return self.mirror_joiner_mint(i, *source, [*x, *y, *z], (*hotbar_slot, req.hand), spent.as_ref(), plan);
+                return self.mirror_joiner_mint(i, *source, [*x, *y, *z], (*hotbar_slot, req.hand), spent.as_ref(), plan, req.seq);
             }
             // C3c-3b (v84) — wallpaper painted, blank paper laid, either
             // peeled: on the server's world, by the shared rule.
@@ -3404,9 +3423,11 @@ impl HostedServer {
             protocol::ItemAction::Work { stone, opening, op } => {
                 return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
-            // BRIDGE: Tier 3 S6b-2 Agent 1 — no build offer exists yet, so every press finds none (`LookAgain`, pays
-            // nothing). Replace when Agent 2 lands the serve (plan final §4.4: Strict arm, offer, rejudge, commit).
+            // BRIDGE: Tier 3 S6b-2 Agent 1 — a press spends the seat's offer (its bytes come back) and is `LookAgain`,
+            // paying nothing. Replace when Agent 2 lands the serve (plan final §4.4: Strict arm, offer, rejudge, commit).
             protocol::ItemAction::PlanBuild { .. } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let _ = self.take_build_offer(i);
                 return self.refuse_item_action(i, req.seq, ItemNote::LookAgain);
             }
         };
@@ -3461,7 +3482,11 @@ impl HostedServer {
         (hotbar_slot, hand): (u8, crate::hands::Hand),
         spent: Option<&protocol::WireStack>,
         plan: &protocol::WireItem,
+        mint_seq: u32,
     ) {
+        // BRIDGE: Tier 3 S6b-2 Agent 4 — the outer `ItemActionPacket.seq` (plan final §R.4e) reaches
+        // `capture_and_take(i, cell, mint_seq)` once Agent 4 lands it; routed here and not read yet.
+        let _ = mint_seq;
         let slot = self.action_slot(i, hotbar_slot);
         let decoded = spent.and_then(|w| {
             crate::inventory::stack_from_wire(w, &self.server.registry, crate::inventory::PlanDecode::Marker)
@@ -5127,6 +5152,9 @@ impl HostedServer {
         // budgets and each seat's queue headroom (`plan_body.rs`). One emptiness check when idle.
         #[cfg(not(target_arch = "wasm32"))]
         self.tick_plan_bodies();
+        // Tier 3 S6b-2 — joined seats' uploads: deadlines, offer lives and one admission a tick (packet 86).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_uploads();
         // Operator Console snapshot (Spec B task 7 / B-7a): stream to the
         // verified-operator player ~every 2s. No-op unless an operator is in-game.
         #[cfg(not(target_arch = "wasm32"))]
@@ -5496,7 +5524,13 @@ impl HostedServer {
                 let now = self.server.tick_counter;
                 let drop_ready = self.server.players.get(i).is_none_or(|sp| sp.drop_bucket.ready(now));
                 let edits_waiting = !self.edit_queues[i].is_empty();
-                if (item_actions_this_tick >= MAX_ITEM_ACTIONS_PER_TICK
+                // Tier 3 S6b-2 (§3.3) — a tag-86 chunk past the host's chunks this tick waits in its queue.
+                #[cfg(not(target_arch = "wasm32"))]
+                let upload_chunks_full = self.plan_uploads.host_chunks_full(self.server_tick);
+                #[cfg(target_arch = "wasm32")]
+                let upload_chunks_full = false;
+                if (upload_chunks_full && self.inbound[i].front().is_some_and(|p| plan_upload_chunk(p)))
+                    || (item_actions_this_tick >= MAX_ITEM_ACTIONS_PER_TICK
                     && self.inbound[i].front().is_some_and(|p| is_item_action(p)))
                     || (window_ops_this_tick >= MAX_WINDOW_OPS_PER_TICK
                         && self.inbound[i].front().is_some_and(|p| is_window_op(p)))
@@ -6483,6 +6517,15 @@ impl HostedServer {
                         } else if let Ok(cancel) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyCancel>(payload) {
                             self.handle_plan_body_cancel(i, cancel.seq);
                         }
+                    }
+                    // Tier 3 S6b-2 — a joiner's upload (packet 86): the frame gate, then the one variant it
+                    // lets through (`plan_upload_serve.rs`). Native only; on wasm the wildcard.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    protocol::PacketType::PlanUpload => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        self.handle_plan_upload(i, payload);
                     }
                     // Tier 3 S9-9 — a joiner's Great Works window request: like the Hearth's, outside the
                     // typed order, served on arrival in both inventory modes.

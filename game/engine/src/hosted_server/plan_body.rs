@@ -204,7 +204,7 @@ impl HostedServer {
 
     /// §4.1 step 1 — a seat that may not read a Plan now: not alive in the world, a Spectator, a Strict seat
     /// (O1), waiting on its death or its first personal window, or the host frozen for a handover.
-    fn plan_read_not_now(&self, i: usize) -> bool {
+    pub(super) fn plan_read_not_now(&self, i: usize) -> bool {
         let Some(sp) = self.server.players.get(i) else { return true };
         !sp.is_present_and_alive()
             || self.server.play_mode.is_spectator()
@@ -278,7 +278,7 @@ impl HostedServer {
     /// Would a `len`-byte frame to slot `i` keep its queue within the headroom? A transport that cannot tell
     /// (an in-process channel, Fray) is paced by the credit window and the per-tick caps alone; one that can
     /// must pass both.
-    fn plan_frame_fits(&self, i: usize, len: usize) -> bool {
+    pub(super) fn plan_frame_fits(&self, i: usize, len: usize) -> bool {
         self.transports.get(i).is_none_or(|t| t.queued_bytes().is_none_or(|q| q.saturating_add(len) <= QUEUE_HEADROOM))
     }
 
@@ -351,6 +351,8 @@ impl HostedServer {
     /// precommit or the settlement, and its credit still comes back.
     pub(super) fn absorb_plan_acks(&mut self, i: usize) {
         use crate::plan_body_wire::PlanBodyCancel;
+        // Tier 3 S6b-2 (§10) — every fill that reads a seat's queue takes every tag-86 frame out too.
+        self.absorb_plan_uploads(i);
         let Some(queue) = self.inbound.get_mut(i) else { return };
         // Fix round 3: a cancel stays in its place behind a queued request for the read it cancels (applied now, it
         // would find no read and do nothing, and that request would be served after an abort). Requests seen so far,

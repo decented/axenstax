@@ -11,8 +11,8 @@
 //!
 //! Strikes, counts and tokens live here, in memory, per connection: never shown, sent or saved.
 //!
-//! NOT BUILT YET (Agent 1 handoff, `s6b2-notes.md`): the head's checks (§3.2 steps 3 to 6), chunk intake,
-//! admission, replies under the headroom, retained bytes, the freeze extract and the stub `judge_build`.
+//! The host's half (dispatch, head checks, chunk intake, admission, replies, retained bytes, the freeze) is in
+//! `plan_upload_serve.rs` (Agent 1b).
 
 use crate::plan_upload_wire::{UploadHead, UploadPurpose};
 
@@ -38,6 +38,17 @@ pub(crate) const CAPTURE_REFILL_TICKS: u32 = 200;
 pub(crate) const CAPTURE_SCANS_PER_TICK: u32 = 2;
 /// Pending captures a seat holds (the oldest is replaced).
 pub(crate) const PENDING_CAPTURES: usize = 2;
+
+/// Completed uploads inflated, decoded and admitted in one tick, host-wide.
+pub(crate) const ADMIT_PER_TICK: usize = 1;
+/// An upload not complete this many ticks after its head is `TimedOut` (no strike).
+pub(crate) const UPLOAD_DEADLINE_TICKS: u64 = 600;
+/// A build offer lives this many ticks after its `Ready`.
+pub(crate) const BUILD_OFFER_TICKS: u64 = 600;
+/// Charged bytes per quote row an offer holds (plan final §R.A2, Agent 1's default: `(u16, u32)` encoded).
+pub(crate) const QUOTE_ROW_CHARGE: usize = 6;
+/// Charged bytes per pending capture (its 32-byte design hash).
+pub(crate) const PENDING_CHARGE: usize = 32;
 
 pub(crate) type UploadBucket = crate::window_ops::Bucket<UPLOADS_DEEP, UPLOAD_REFILL_TICKS>;
 pub(crate) type ScanBucket = crate::window_ops::Bucket<CAPTURE_SCANS_DEEP, CAPTURE_REFILL_TICKS>;
@@ -81,6 +92,8 @@ pub(crate) struct BuildOffer {
     pub(crate) quote: [u8; 32],
     pub(crate) reserved: usize,
     pub(crate) at: u64,
+    /// The connection and life the offer belongs to.
+    pub(crate) who: super::plan_body::Who,
 }
 
 /// A capture the authority scanned and paid for, waiting for its body (plan final §7.1). 32 bytes of hash.
@@ -175,6 +188,78 @@ impl UploadSeat {
         }
     }
 }
+
+/// A completed upload waiting in the host FIFO for admission.
+#[derive(Debug)]
+pub(crate) struct Complete {
+    pub(crate) slot: usize,
+    pub(crate) who: super::plan_body::Who,
+    pub(crate) head: UploadHead,
+    pub(crate) buf: Vec<u8>,
+}
+
+/// The host's uploads: every seat's state, the admission FIFO and the host's per-tick chunk count.
+#[derive(Debug, Default)]
+pub(crate) struct PlanUploads {
+    pub(crate) seats: std::collections::BTreeMap<usize, UploadSeat>,
+    pub(crate) fifo: std::collections::VecDeque<Complete>,
+    host_tick: u64,
+    host_chunks: u32,
+    /// Test only: frames decoded past the gate, and bodies inflated at admission.
+    #[cfg(test)]
+    pub(crate) decodes: u32,
+    #[cfg(test)]
+    pub(crate) inflates: u32,
+}
+
+impl PlanUploads {
+    /// The host's retained bytes (plan final §3.4, §R.A2): **an estimate of held allocations, not an encoded
+    /// length alone** — a live or queued upload's declared `len` (its compressed buffer), an offer's `reserved`
+    /// (the admitted body's bincode length plus [`QUOTE_ROW_CHARGE`] a quote row), and [`PENDING_CHARGE`] a
+    /// pending capture. Owner note candidate: "encoded bytes held".
+    pub(crate) fn charged(&self) -> usize {
+        let seats: usize = self
+            .seats
+            .values()
+            .map(|s| {
+                s.live.as_ref().map_or(0, |l| l.head.len as usize)
+                    + s.offer.as_ref().map_or(0, |o| o.reserved)
+                    + s.pending.len() * PENDING_CHARGE
+            })
+            .sum();
+        seats + self.fifo.iter().map(|c| c.head.len as usize).sum::<usize>()
+    }
+
+    /// Has the host accepted [`HOST_CHUNKS_PER_TICK`] chunks this tick? (A chunk past it waits in its queue.)
+    pub(crate) fn host_chunks_full(&self, now: u64) -> bool {
+        self.host_tick == now && self.host_chunks >= HOST_CHUNKS_PER_TICK
+    }
+
+    pub(crate) fn count_host_chunk(&mut self, now: u64) {
+        if self.host_tick != now {
+            (self.host_tick, self.host_chunks) = (now, 0);
+        }
+        self.host_chunks += 1;
+    }
+
+    /// Anything to do this tick (an idle host checks this and nothing more).
+    pub(crate) fn busy(&self) -> bool {
+        !self.fifo.is_empty() || self.seats.values().any(|s| s.live.is_some() || s.offer.is_some())
+    }
+}
+
+/// Is `packet` a tag-86 chunk (read from its bounded prefix)? The inbound pass leaves one waiting while the host
+/// is past [`HOST_CHUNKS_PER_TICK`].
+pub(crate) fn is_upload_chunk(packet: &[u8]) -> bool {
+    matches!(crate::protocol::deserialize_header(packet), Some((crate::protocol::PacketType::PlanUpload, p)) if peek(p).is_some_and(|(v, _)| v == 1))
+}
+
+#[path = "plan_upload_serve.rs"]
+mod serve;
+
+#[cfg(test)]
+#[path = "plan_upload_tests.rs"]
+mod host_tests;
 
 #[cfg(test)]
 mod tests {
