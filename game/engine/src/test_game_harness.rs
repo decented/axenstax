@@ -329,6 +329,9 @@ mod tests {
     #[path = "works.rs"]
     mod great_works;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "works_raise.rs"]
+    mod great_works_raise;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
     #[cfg(not(target_arch = "wasm32"))]
