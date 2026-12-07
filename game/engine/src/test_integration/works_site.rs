@@ -611,7 +611,7 @@ fn the_works_phase_runs_after_falling_blocks_machines_physics_and_places_on_stan
     let at = |needle: &str| src.find(needle).unwrap_or_else(|| panic!("{needle}"));
     let works = at("crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);");
     let machines = tick + src[tick..].find("self.tick_machines();").expect("the machines");
-    assert!(at("slot.player.tick(intent, &slot.camera") < works, "physics first");
+    assert!(at("slot.player.tick(&intent, &slot.camera") < works, "physics first");
     assert!(at("crate::places_phase::run(\n                &mut self.world,") < works, "the Places phase first");
     assert!(tick < works && machines < works, "falling blocks and machines first");
     assert!(works < at("if self.tick_bloom() {"), "bloom after");
