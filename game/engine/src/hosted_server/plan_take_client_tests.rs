@@ -670,3 +670,42 @@ fn a_pin_whose_folder_sync_failed_is_removed() {
     assert!(crate::plan_store::pin_sent(&body).is_err());
     assert_eq!(crate::plan_store::sent_pins(Some(marker)), 0, "the pin went with the failed take");
 }
+
+/// S6b-2 fix F1 (review major 2) — an accepted take of a MARKED copy hands its verified mark row on
+/// (`PlanTakes::take_rows`, which `plan_take_game` records in the seat's tables) and its folio entry carries the
+/// mark; an unmarked copy hands no row.
+#[test]
+fn an_accepted_marked_take_hands_on_its_verified_row_and_marks_its_folio_entry() {
+    static P: Publication = Publication::new();
+    let persona = signed_in(&P);
+    let kept_in = PlanData { version: crate::plan::MARKED_PLAN_VERSION, ..typed_plan(2) };
+    let (g, mut hs, mut a, cell, kept) = setup("take-marked", &kept_in);
+    let mut b = [0u8; 32];
+    b[0] = 3;
+    b[31] = 1;
+    let s = crate::plan_mark::MarkSecret::from_bytes(b);
+    let design = crate::plan_wash::design_hash(&kept);
+    let m = crate::plan_mark::sign_mark(&s, &design).unwrap();
+    hs.server.world.plan_tables.marks.insert(m.key, crate::plan_tables::MarkRow { design_hash: design, sig: m.sig, ancestors: Vec::new() });
+    hs.server.world.architect_plaques.get_mut(&cell).unwrap().mark = Some(m.key);
+    hs.server.players[a.j.slot].inventory.set_slot(3, Some(ItemStack { item: paper(), count: 2 }));
+    let mut slot = window(2);
+    slot.open_plaque(cell);
+    verify(&mut hs, &mut a, cell, P.generation(), slot.plaque_opening);
+    let mut t = Take { _g: g, hs, a, cell, takes: PlanTakes::default(), ledger: JoinerActions::default(), slot };
+    let marker = t.marker();
+    let gate = t.gate(&P, Some(persona), true);
+    let seq = send(&mut t.a, &mut t.takes, &mut t.ledger, gate);
+    run(&mut t.hs, &mut [&mut t.a], 1);
+    let out = outcome(&t.a, seq);
+    assert!(out.accepted, "{out:?}");
+    let root = crate::save::worlds_root();
+    assert_eq!(t.takes.on_outcome(&out, &mut t.slot, &root), Answered::Accepted { paper: 1, folio: true });
+    let rows = t.takes.take_rows();
+    assert_eq!(rows.len(), 1, "the marked copy's row is handed on");
+    assert_eq!(rows[0].0, m.key);
+    assert_eq!((rows[0].1.design_hash, rows[0].1.sig), (design, m.sig));
+    assert!(t.takes.take_rows().is_empty(), "handed on once");
+    let folio = crate::folio::load(&root, crate::persona_store::Owner::Persona(persona));
+    assert!(folio.entries().iter().any(|e| e.marker == marker && e.mark.is_some()), "a marked folio entry");
+}

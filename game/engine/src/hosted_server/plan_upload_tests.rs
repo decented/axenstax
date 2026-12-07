@@ -492,10 +492,13 @@ fn a_marked_copy_taken_then_uploaded_for_a_build_keeps_its_mark() {
         ],
     );
     kept.authored_in = "survival".into();
+    kept.version = crate::plan::MARKED_PLAN_VERSION;
     kept.set_mark(secret.key().unwrap());
-    let m = crate::plan_mark::sign_mark(&secret, &crate::plan_wash::design_hash(&kept)).unwrap();
-    let sent = crate::plan_file::Incoming { plan: crate::plan_file::file_form(&kept, &[]), mark: Some(m), ancestors: Vec::new() };
-    let head_marker = crate::plan::marker(&sent.plan);
+    let file = crate::plan_file::file_form(&kept, &[]);
+    let m = crate::plan_mark::sign_mark(&secret, &crate::plan_wash::design_hash(&file)).unwrap();
+    let sent = crate::plan_file::Incoming { plan: file, mark: Some(m), ancestors: Vec::new() };
+    // The head names the body as the host keeps it (admitted: washed, its key set), not the file form on the wire.
+    let head_marker = crate::plan::marker(&crate::plan_file::admit(sent.clone()).expect("admits").plan);
     // The client's receive and take.
     let (copy, (key, row)) = crate::plan_copy::receive_marked_rows(sent, head_marker).expect("a verified marked copy");
     assert_eq!((copy.mark, key), (Some(m.key), m.key));

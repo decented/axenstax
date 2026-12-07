@@ -214,7 +214,7 @@ fn a_files_body_keeps_its_key_and_an_uploads_body_carries_none() {
     let by_hand = encode_incoming(&Incoming { plan: keyed, mark: Some(m), ancestors: Vec::new() }).unwrap();
     assert_eq!(encode(&plan, &tables).unwrap(), by_hand, "the local file's bytes are byte-unchanged");
     let (blob, form) = upload_body(&plan, &tables).unwrap();
-    let payload = crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES as usize).unwrap();
+    let payload = crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES).unwrap();
     let up: Incoming = bincode::deserialize(&payload).unwrap();
     assert_eq!(up.mark, Some(m), "the key and signature travel in Incoming.mark");
     assert_eq!(up.plan.mark, None, "the uploaded body carries no key");
@@ -223,7 +223,7 @@ fn a_files_body_keeps_its_key_and_an_uploads_body_carries_none() {
     // An unmarked Plan's two bodies are the same.
     let bare = body(2, "Bare");
     let (blob, _) = upload_body(&bare, &PlanTables::default()).unwrap();
-    let up: Incoming = bincode::deserialize(&crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES as usize).unwrap()).unwrap();
+    let up: Incoming = bincode::deserialize(&crate::plan_keep::inflate_bounded(&blob, MAX_FILE_BYTES).unwrap()).unwrap();
     let file = encode(&bare, &PlanTables::default()).unwrap();
     assert_eq!(file[MAGIC.len() + 1..], bincode::serialize(&up).unwrap()[..]);
 }

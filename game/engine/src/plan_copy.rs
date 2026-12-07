@@ -426,8 +426,7 @@ fn ancestry_digest(ancestors: &[crate::plan_wash::Ancestor]) -> [u8; 32] {
 /// Tier 3 S6b-2 (§9, §R.3) — the joined client's check of a marked copy: the body in file form exactly (checked
 /// before `admit`, which normalises: a body that carries its key is not), admitted, its mark verified and its
 /// marker the head's. `None` is "Look again", and nothing is written.
-#[cfg(not(target_arch = "wasm32"))]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg(test)]
 pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: [u8; 32]) -> Option<PlanData> {
     receive_marked_rows(incoming, head_marker).map(|(plan, _)| plan)
 }
@@ -435,7 +434,7 @@ pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: 
 /// [`receive_marked`], with the verified mark row the body came with (S6b-2 fix F1): its key, signature and
 /// checked ancestors, so the copy's later upload is still marked (`plan_file::upload_body` vouches it from the
 /// row the take records in the seat's tables).
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn receive_marked_rows(
     incoming: crate::plan_file::Incoming,
     head_marker: [u8; 32],
