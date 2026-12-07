@@ -381,3 +381,51 @@ fn a_build_upload_never_credits_the_uploader() {
     assert!(r.iter().any(|d| matches!(d, PlanUploadDown::Ready { .. })), "{r:?}");
     assert!(hs.server.world.plan_tables.makers.is_empty(), "a build upload writes no maker row");
 }
+
+#[test]
+fn a_capture_upload_of_another_design_is_not_credited() {
+    // The pending capture holds the scanned design; an upload of a different Plan, validly marked for that other
+    // design, spends the pending entry and credits nothing (the design-hash compare, §7.2).
+    let (_g, mut hs, mut u, floor) = capture_rig("c-other-design");
+    let slot = u.j.slot;
+    let scanned = client_capture(&hs, floor);
+    let elsewhere = cell_beside(&hs, slot, -2, -1, 2);
+    patch(&mut hs, elsewhere, &[crate::block::OAK_PLANKS, crate::block::STONE, crate::block::OAK_PLANKS]);
+    let other = client_capture(&hs, elsewhere);
+    let (scanned_design, other_design) = (crate::plan_wash::design_hash(&scanned), crate::plan_wash::design_hash(&other));
+    assert_ne!(scanned_design, other_design, "the fixture needs two designs");
+    report(&mut hs, &mut u, 5, floor);
+    assert_eq!(pending(&hs, slot).len(), 1, "the scan parked its design");
+    let r = upload_capture(&mut hs, &mut u, 1, 5, marked_body(&other, Some(signed(&other_design)), Vec::new()));
+    assert!(r.contains(&PlanUploadDown::Taken { seq: 1 }), "{r:?}");
+    assert_eq!(drew(&hs, &other_design), None, "another design is never credited");
+    assert_eq!(drew(&hs, &scanned_design), None);
+    assert!(hs.server.world.plan_tables.marks.is_empty(), "no mark row is written");
+    assert!(pending(&hs, slot).is_empty(), "the pending capture is spent either way");
+}
+
+#[test]
+fn a_report_past_the_host_scans_spends_no_seat_token() {
+    // Three reports in one tick from one seat: the host scans CAPTURE_SCANS_PER_TICK (2); the third must not spend
+    // the seat's own token, because the host budget is asked first (§R.4f).
+    let (_g, mut hs, mut u, floor) = capture_rig("c-host-first");
+    let slot = u.j.slot;
+    let mut floors = vec![floor];
+    for dz in [-2, 2] {
+        let f = cell_beside(&hs, slot, 2, -1, dz);
+        patch(&mut hs, f, &[crate::block::STONE]);
+        floors.push(f);
+    }
+    for (k, f) in floors.iter().enumerate() {
+        send_report(&u, 10 + k as u32, *f);
+    }
+    run(&mut hs, &mut [&mut u], 1);
+    assert_eq!(scans_run(&hs), CAPTURE_SCANS_PER_TICK, "the host scanned its two");
+    let now = hs.server_tick;
+    let seat = hs.upload_seat_mut_for_test(slot).unwrap();
+    let mut left = 0;
+    while seat.scans.try_take(1, now) {
+        left += 1;
+    }
+    assert_eq!(left, CAPTURE_SCANS_DEEP - CAPTURE_SCANS_PER_TICK, "only the two scans the host ran cost the seat");
+}
