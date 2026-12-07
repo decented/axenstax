@@ -194,6 +194,30 @@ fn a_mark_refused_after_ready_starts_nothing() {
     assert_eq!((held(&hs, slot, crate::block::STONE), held(&hs, slot, crate::block::OAK_PLANKS)), (1, 1));
 }
 
+/// S6b-2 review major 3: a mark this world cannot record (here its key is already bound to another design) is
+/// cleared from the Plan before the anchor binds it: the build starts, its Plan carries no mark, and the foreign
+/// row is left as it was (no row written for this design).
+#[test]
+fn a_mark_the_world_cannot_record_is_cleared_before_the_build_binds_it() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-foreign-mark");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 1);
+    give(&mut hs, slot, crate::block::OAK_PLANKS, 1);
+    let (marker, rows) = quote(&mut hs, &mut u, 1, a, 0, 0).expect("Ready");
+    let key = crate::plan_mark::MarkKey([5; 32]);
+    let offer = hs.plan_uploads.seats.get_mut(&slot).unwrap().offer.as_mut().unwrap();
+    offer.mark = Some(crate::plan_mark::Mark { key, sig: [0; 64] });
+    offer.plan.set_mark(key);
+    let foreign = crate::plan_tables::MarkRow { design_hash: [9; 32], sig: [1; 64], ancestors: Vec::new() };
+    hs.server.world.plan_tables.marks.insert(key, foreign.clone());
+    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    let data = anchor_at(&hs, a).expect("an anchor");
+    assert_eq!(data.plan.mark, None, "the anchor's Plan names no row this world could not write");
+    assert_eq!(hs.server.world.plan_tables.marks.get(&key), Some(&foreign), "the foreign row is untouched");
+    assert_eq!(hs.server.world.plan_tables.marks.len(), 1, "no row written");
+}
+
 #[test]
 fn a_fuller_row_refuses_a_thin_upload() {
     let (_g, mut hs, _u, _a) = ready_rig("b-fuller");

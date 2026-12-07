@@ -218,11 +218,16 @@ impl HostedServer {
         // Plan final §5.1 step 4, §7.4 — the offer's verified mark and ancestors join this world's row within the cap
         // (`merge_mark_row`: inserted or extended, never shrunk), before the anchor binds its plaque to it. No maker
         // row: a build never credits the uploader.
+        // A row this world could not write (the table filled since the quote, or the key is bound to another
+        // design) leaves the Plan unmarked, so the plaque never names an unwritten or foreign row (review major 3).
+        let mut plan = offer.plan;
         if offer.mark.is_some() {
-            let admitted = crate::plan_file::Admitted { plan: offer.plan.clone(), mark: offer.mark, ancestors: offer.ancestors.clone() };
-            crate::plan_file::merge_mark_row(&mut self.server.world, &admitted);
+            let admitted = crate::plan_file::Admitted { plan: plan.clone(), mark: offer.mark, ancestors: offer.ancestors.clone() };
+            if !crate::plan_file::merge_mark_row(&mut self.server.world, &admitted) {
+                plan.mark = None;
+            }
         }
-        crate::plan::insert_build(&mut self.server.world, offer.plan, rot, a, locked, offer.creative);
+        crate::plan::insert_build(&mut self.server.world, plan, rot, a, locked, offer.creative);
         self.server.world.authors.set_starter(a, Some(&key));
         crate::places::crews::grant_after_start(&mut self.server.world, a, Some(&key));
         self.send_item_outcome(

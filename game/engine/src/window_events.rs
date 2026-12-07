@@ -1026,12 +1026,16 @@ pub fn fold_probe(sp: &ServerPlayer, lock: &[(crate::block::BlockId, u32)]) -> R
     }
     let base = probe_shortfall(sp, None).ok_or(Short)?;
     let probe = probe_shortfall(sp, Some(lock)).ok_or(Short)?;
-    if probe > base { Err(Short) } else { Ok(()) }
+    // Event by event (and a correction take by take): one the lock leaves worse off is short, whatever another
+    // event gains (a freed slot can let a waiting grant land and a later take succeed; S6b-2 review major 1).
+    let had = |i: usize, key: &Option<Item>| base[i].iter().filter(|(k, _)| k == key).map(|(_, n)| n).sum::<u64>();
+    if probe.iter().enumerate().any(|(i, ev)| ev.iter().any(|(key, n)| *n > had(i, key))) { Err(Short) } else { Ok(()) }
 }
 
-/// The units the waiting events would fall short by over a clone of `sp`'s raw copy, after `lock` is taken from
-/// it (`None`: the lock itself is short).
-fn probe_shortfall(sp: &ServerPlayer, lock: Option<&[(crate::block::BlockId, u32)]>) -> Option<u64> {
+/// The units each waiting event would fall short by over a clone of `sp`'s raw copy, after `lock` is taken from
+/// it (`None`: the lock itself is short): one entry per waiting event, in order, each a list of (item, units)
+/// (`None` item: a take or a mismatched wear; a correction lists its takes by item).
+fn probe_shortfall(sp: &ServerPlayer, lock: Option<&[(crate::block::BlockId, u32)]>) -> Option<Vec<Vec<(Option<Item>, u64)>>> {
     let mut window = EffectiveWindow {
         inv: sp.inventory.clone(),
         armour: sp.armour,
@@ -1050,17 +1054,18 @@ fn probe_shortfall(sp: &ServerPlayer, lock: Option<&[(crate::block::BlockId, u32
         cursor: &mut window.cursor,
         grid: &mut window.grid,
     };
-    let mut short = 0u64;
+    let mut short = Vec::with_capacity(sp.window_events.waiting.len());
     for w in &sp.window_events.waiting {
         if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
+            short.push(Vec::new());
             continue;
         }
-        short += match (apply_to(&mut parts, &mut debt, &w.event), &w.event) {
-            (Effect::Took { taken }, WindowEvent::Take { n, .. }) => u64::from(n.saturating_sub(taken)),
-            (Effect::Corrected(Some(a)), _) => a.short.iter().map(|&(_, n)| u64::from(n)).sum(),
-            (Effect::Weapon(crate::joiner_inventory::WearCheck::Mismatched), _) => 1,
-            _ => 0,
-        };
+        short.push(match (apply_to(&mut parts, &mut debt, &w.event), &w.event) {
+            (Effect::Took { taken }, WindowEvent::Take { n, .. }) => vec![(None, u64::from(n.saturating_sub(taken)))],
+            (Effect::Corrected(Some(a)), _) => a.short.iter().map(|(item, n)| (Some(item.clone()), u64::from(*n))).collect(),
+            (Effect::Weapon(crate::joiner_inventory::WearCheck::Mismatched), _) => vec![(None, 1)],
+            _ => Vec::new(),
+        });
     }
     Some(short)
 }
@@ -2359,5 +2364,28 @@ mod death_replace_tests {
         assert!(sp.inventory.is_locked(4));
         apply_through(&mut sp, n, 202);
         assert!(sp.window_events.death_replace.is_none());
+    }
+
+    /// S6b-2 review major 1: the probe compares event by event. A full bag; the lock takes every stone. A waiting
+    /// stone take now falls one short, while the freed slots let a waiting dirt grant land so a later dirt take
+    /// succeeds: the total shortfall is the same with and without the lock, but the stone take is worse off.
+    #[test]
+    fn the_probe_refuses_a_lock_that_leaves_one_waiting_take_short_even_when_another_gains() {
+        let mut sp = ServerPlayer::new(glam::Vec3::new(0.0, 70.0, 0.0));
+        sp.server_simulated = true;
+        sp.inventory.set_slot(0, Some(ItemStack::new_block(crate::block::STONE, 64)));
+        sp.inventory.set_slot(1, Some(ItemStack::new_block(crate::block::STONE, 1)));
+        for i in 2..36 {
+            let full = Item::Material(crate::item::MaterialId::Bread).max_stack();
+            sp.inventory.set_slot(i, Some(ItemStack::new_material(crate::item::MaterialId::Bread, full)));
+        }
+        assert_eq!(sp.inventory.free_slot_count(), 0, "a full bag");
+        let stone = Item::Block(crate::block::STONE);
+        let dirt = Item::Block(crate::block::DIRT);
+        queue_unwatched(&mut sp, WindowEvent::Take { slot: 0, hand: crate::hands::Hand::Main, item: stone, n: 1, how: "test" }, 1);
+        queue_unwatched(&mut sp, WindowEvent::Grant(ItemStack::new_block(crate::block::DIRT, 1)), 1);
+        queue_unwatched(&mut sp, WindowEvent::Take { slot: 0, hand: crate::hands::Hand::Main, item: dirt, n: 1, how: "test" }, 1);
+        assert!(fold_probe(&sp, &[(crate::block::STONE, 64)]).is_ok(), "a lock that leaves a stone for the take");
+        assert!(fold_probe(&sp, &[(crate::block::STONE, 65)]).is_err(), "the stone take falls short; the dirt gain cannot hide it");
     }
 }
