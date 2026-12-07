@@ -325,29 +325,40 @@ pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
 /// Plan as held is returned.
 pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
     let plan = held_plan(world, &admitted);
-    let Admitted { plan: arrived, mark, ancestors } = admitted;
-    if let (Some(m), Some(_)) = (mark, plan.mark) {
-        let design_hash = crate::plan_wash::design_hash(&arrived);
-        match world.plan_tables.marks.get(&m.key) {
-            None => {
-                world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors });
-            }
-            // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
-            // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
-            // ancestor this world has seen. G3b: [`held_plan`] held the Plan unmarked when the fuller row is past
-            // the table cap, so here it always fits.
-            Some(row) if row.design_hash == design_hash => {
-                if let Ok(Some(fuller)) = extended_row(&world.plan_tables, row, &ancestors) {
-                    world.plan_tables.marks.insert(m.key, fuller);
-                }
-            }
-            Some(_) => {}
-        }
-    } else if mark.is_some() {
+    if !merge_mark_row(world, &admitted) && admitted.mark.is_some() && plan.mark.is_none() {
         log::warn!("plan tables: full, or not kept here; an arriving Plan is held unmarked");
     }
     crate::plan_store::remember(&plan);
     plan
+}
+
+/// Tier 3 S6b-2 (plan final §2, §7.4) — the mark-row half of [`record`]: `admitted`'s verified mark joins a keeping
+/// world's `plan_marks` within the table cap ([`held_plan`]'s rule). A row already there for that key and the same
+/// design is **extended**, never shrunk (S11b G1, R17); a row for another design stays. `true` when the row is (now)
+/// this design's. No maker row is written.
+pub fn merge_mark_row(world: &mut World, admitted: &Admitted) -> bool {
+    let Some(m) = admitted.mark else { return false };
+    if held_plan(world, admitted).mark.is_none() {
+        return false;
+    }
+    let design_hash = crate::plan_wash::design_hash(&admitted.plan);
+    match world.plan_tables.marks.get(&m.key) {
+        None => {
+            world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors: admitted.ancestors.clone() });
+            true
+        }
+        // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
+        // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
+        // ancestor this world has seen. G3b: [`held_plan`] held the Plan unmarked when the fuller row is past
+        // the table cap, so here it always fits.
+        Some(row) if row.design_hash == design_hash => {
+            if let Ok(Some(fuller)) = extended_row(&world.plan_tables, row, &admitted.ancestors) {
+                world.plan_tables.marks.insert(m.key, fuller);
+            }
+            true
+        }
+        Some(_) => false,
+    }
 }
 
 /// S11b G1 (R17) — two lineages of one mark (each oldest first, ending at the parent) laid over each other from

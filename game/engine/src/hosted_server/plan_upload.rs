@@ -34,11 +34,11 @@ pub(crate) const UPLOAD_REFILL_TICKS: u32 = 200;
 pub(crate) const CAPTURE_SCANS_DEEP: u32 = 4;
 pub(crate) const CAPTURE_REFILL_TICKS: u32 = 200;
 /// Volume scans the whole host runs in one tick.
-#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
 pub(crate) const CAPTURE_SCANS_PER_TICK: u32 = 2;
 /// Pending captures a seat holds (the oldest is replaced).
-#[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
 pub(crate) const PENDING_CAPTURES: usize = 2;
+/// A pending capture lives this many ticks after its scan (plan final §7.1; 60 s, Agent 4's default, OWNER NOTE).
+pub(crate) const PENDING_CAPTURE_TICKS: u64 = 1200;
 
 /// Completed uploads inflated, decoded and admitted in one tick, host-wide.
 pub(crate) const ADMIT_PER_TICK: usize = 1;
@@ -123,7 +123,6 @@ pub(crate) struct UploadSeat {
     pub(crate) pending: Vec<PendingCapture>,
     pub(crate) strikes: u8,
     pub(crate) bucket: UploadBucket,
-    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 4 — read by capture; remove when it lands.
     pub(crate) scans: ScanBucket,
     /// The highest seq retired (ended, cancelled, struck, retired at a freeze). Recheck fix: never the live seq.
     pub(crate) retired_floor: u32,
@@ -141,6 +140,11 @@ impl UploadSeat {
     }
 
     /// The seq of the upload being received (plan final §R.A1 `live_seq`), derived from `live` so the two never drift.
+    /// The seat's pending capture for `mint_seq` still alive on tick `now` ([`PENDING_CAPTURE_TICKS`]).
+    pub(crate) fn pending_capture(&self, mint_seq: u32, now: u64) -> Option<PendingCapture> {
+        self.pending.iter().copied().find(|p| p.mint_seq == mint_seq && now.saturating_sub(p.at) <= PENDING_CAPTURE_TICKS)
+    }
+
     pub(crate) fn live_seq(&self) -> Option<u32> {
         self.live.as_ref().map(|l| l.head.seq)
     }
@@ -213,8 +217,13 @@ pub(crate) struct PlanUploads {
     pub(crate) fifo: std::collections::VecDeque<Complete>,
     host_tick: u64,
     host_chunks: u32,
+    scan_tick: u64,
+    host_scans: u32,
     /// The world's refused-marks list, read again at every judge (`refused_marks::Kept::now`).
     pub(crate) refused: crate::refused_marks::Kept,
+    /// Test only: capture volume scans run (plan final §R.4f).
+    #[cfg(test)]
+    pub(crate) scans_run: u32,
     /// Test only: frames decoded past the gate, and bodies inflated at admission.
     #[cfg(test)]
     pub(crate) decodes: u32,
@@ -250,6 +259,24 @@ impl PlanUploads {
             (self.host_tick, self.host_chunks) = (now, 0);
         }
         self.host_chunks += 1;
+    }
+
+    /// A capture volume scan of the host's [`CAPTURE_SCANS_PER_TICK`] this tick (plan final §7.1, §R.4f): `true`
+    /// and charged, or `false` with none left.
+    pub(crate) fn take_host_scan(&mut self, now: u64) -> bool {
+        if !self.host_scan_left(now) {
+            return false;
+        }
+        if self.scan_tick != now {
+            (self.scan_tick, self.host_scans) = (now, 0);
+        }
+        self.host_scans += 1;
+        true
+    }
+
+    /// Has the host a capture scan left this tick (charging nothing)?
+    pub(crate) fn host_scan_left(&self, now: u64) -> bool {
+        self.scan_tick != now || self.host_scans < CAPTURE_SCANS_PER_TICK
     }
 
     /// Anything to do this tick (an idle host checks this and nothing more).

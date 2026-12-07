@@ -816,7 +816,34 @@ pub fn checked_capture_tiles(
 /// Panics if `tiles` is empty. The caller (`capture`) already guards this;
 /// the assert is a defensive precondition for other callers.
 pub fn capture_connected_volume(world: &World, tiles: &[(i32, i32, i32)]) -> Vec<(i32, i32, i32)> {
+    connected_volume_blocks(world, tiles).into_iter().map(|(p, _)| p).collect()
+}
+
+// Tier 3 S6b-2 (plan final §R.4f) — test-only scan counters: cells visited (unique) and `get_block` reads, summed
+// over every `connected_volume_blocks` since the last `take_scan_counts`.
+#[cfg(test)]
+thread_local! {
+    static SCAN_COUNTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// Test only: the (unique cells, block reads) counted since the last call, and reset.
+#[cfg(test)]
+pub(crate) fn take_scan_counts() -> (u64, u64) {
+    SCAN_COUNTS.with(|c| c.replace((0, 0)))
+}
+
+/// [`capture_connected_volume`] with each reached cell's block, read once (Tier 3 S6b-2, §R.4f): a scan reads each
+/// seed once and each visited cell's six neighbours, so at most `tiles + 6 x 32³` reads, never re-reading a cell
+/// it keeps. Same order as `capture_connected_volume`.
+fn connected_volume_blocks(world: &World, tiles: &[(i32, i32, i32)]) -> Vec<((i32, i32, i32), u16)> {
     assert!(!tiles.is_empty(), "capture_connected_volume requires at least one tile");
+    #[cfg(test)]
+    let reads = std::cell::Cell::new(0u64);
+    let read = |x: i32, y: i32, z: i32| {
+        #[cfg(test)]
+        reads.set(reads.get() + 1);
+        world.get_block(x, y, z)
+    };
     use std::collections::{HashSet, VecDeque};
     // Apex bugfix: the captured footprint is the BOUNDING BOX of the laid paper,
     // not only the exact paper cells. You lay paper around a build's base, but a
@@ -835,20 +862,28 @@ pub fn capture_connected_volume(world: &World, tiles: &[(i32, i32, i32)]) -> Vec
     let mut q = VecDeque::new();
     for &(x, _, z) in tiles {
         let s = (x, base_y + 1, z);
-        if world.get_block(s.0, s.1, s.2) != block::AIR && visited.insert(s) {
-            q.push_back(s);
+        let b = read(s.0, s.1, s.2);
+        if b != block::AIR && visited.insert(s) {
+            q.push_back((s, b));
         }
     }
-    while let Some((x, y, z)) = q.pop_front() {
-        found.push((x, y, z));
+    while let Some(((x, y, z), b)) = q.pop_front() {
+        found.push(((x, y, z), b));
         for (dx, dy, dz) in [(-1, 0, 0), (1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, -1), (0, 0, 1)] {
             let (nx, ny, nz) = (x + dx, y + dy, z + dz);
             if ny < base_y + 1 || ny - base_y > MAX_HEIGHT { continue; }
             if nx < min_x || nx > max_x || nz < min_z || nz > max_z { continue; }
-            if world.get_block(nx, ny, nz) == block::AIR { continue; }
-            if visited.insert((nx, ny, nz)) { q.push_back((nx, ny, nz)); }
+            if visited.contains(&(nx, ny, nz)) { continue; }
+            let nb = read(nx, ny, nz);
+            if nb == block::AIR { continue; }
+            if visited.insert((nx, ny, nz)) { q.push_back(((nx, ny, nz), nb)); }
         }
     }
+    #[cfg(test)]
+    SCAN_COUNTS.with(|c| {
+        let (u, r) = c.get();
+        c.set((u + visited.len() as u64, r + reads.get()));
+    });
     found
 }
 
@@ -887,13 +922,13 @@ pub fn capture_from_tiles(
         return Err(CaptureRefusal::TooLarge);
     }
     let base_y = tiles[0].1;
-    let captured = capture_connected_volume(world, &tiles);
+    let captured = connected_volume_blocks(world, &tiles);
     if captured.is_empty() {
         return Err(CaptureRefusal::EmptyVolume);
     }
     // Compute height envelope.
     let min_y = base_y + 1;
-    let max_y = captured.iter().map(|p| p.1).max().unwrap();
+    let max_y = captured.iter().map(|(p, _)| p.1).max().unwrap();
     let height = max_y - min_y + 1;
     if height > MAX_HEIGHT {
         return Err(CaptureRefusal::TooLarge);
@@ -902,11 +937,11 @@ pub fn capture_from_tiles(
     // never an item, so no Plan carries one (`works::never_an_item`).
     let cells: Vec<CapturedCell> = captured
         .iter()
-        .map(|&(x, y, z)| CapturedCell {
+        .map(|&((x, y, z), block_id)| CapturedCell {
             rx: (x - min_x) as u8,
             ry: (y - min_y) as u8,
             rz: (z - min_z) as u8,
-            block_id: world.get_block(x, y, z),
+            block_id,
         })
         .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();

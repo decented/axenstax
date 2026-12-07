@@ -3493,7 +3493,7 @@ impl HostedServer {
     /// server in the client's order with its edits, ops and requests (sent as
     /// a Q-drop is). A placeholder that doesn't fit is dropped, never spilled.
     /// C3c-3b — a capture commit's paper tiles leave the server's world
-    /// ([`Self::take_capture_paper`]).
+    /// ([`Self::capture_and_take`]).
     fn mirror_joiner_mint(
         &mut self,
         i: usize,
@@ -3504,9 +3504,6 @@ impl HostedServer {
         plan: &protocol::WireItem,
         mint_seq: u32,
     ) {
-        // BRIDGE: Tier 3 S6b-2 Agent 4 — the outer `ItemActionPacket.seq` (plan final §R.4e) reaches
-        // `capture_and_take(i, cell, mint_seq)` once Agent 4 lands it; routed here and not read yet.
-        let _ = mint_seq;
         let slot = self.action_slot(i, hotbar_slot);
         let decoded = spent.and_then(|w| {
             crate::inventory::stack_from_wire(w, &self.server.registry, crate::inventory::PlanDecode::Marker)
@@ -3516,8 +3513,10 @@ impl HostedServer {
         let source = crate::plan_mint::MintSource::from_wire(source);
         // C3c-3b — a capture's commit spends its paper tiles in the server's
         // world too, whatever its copy of the window makes of the mint.
+        // Tier 3 S6b-2 (plan final §7.1) — and, scanned before the paper goes, may park its one capture credit,
+        // keyed by the report's outer `ItemActionPacket.seq` (§R.4e).
         if source == Some(crate::plan_mint::MintSource::CaptureCommit) {
-            self.take_capture_paper(i, cell);
+            self.capture_and_take(i, cell, mint_seq);
         }
         // C3c-3-fix (L3a) — a report whose spend isn't its source's (an art
         // capture with no paper, or another item) is tallied, not clean.
@@ -3694,7 +3693,15 @@ impl HostedServer {
     /// bounded whole-component preflight from `cell`, then each tile's
     /// paper removed — logged for every copy). Reach and every tile's
     /// permissions pass before mutation. Mint itself remains log-only.
-    fn take_capture_paper(&mut self, i: usize, cell: [i32; 3]) {
+    ///
+    /// Tier 3 S6b-2 (plan final §7.1, §R.4f) — the one authorised capture operation. Between the preflight and the
+    /// take, a Mirror, signed-in seat with a scan token, on a host with a scan left this tick, has the volume above
+    /// **the same tiles** captured (`plan::capture_from_tiles`); both budgets are charged first, whatever the scan
+    /// returns. The paper goes either way; only then, and only for a scan that made a Plan, a one-use
+    /// `PendingCapture { mint_seq, design_hash }` is parked (at most [`plan_upload::PENDING_CAPTURES`] a seat,
+    /// the oldest replaced, each living [`plan_upload::PENDING_CAPTURE_TICKS`]). Its upload (`Capture { mint_seq
+    /// }`) may then credit the maker (`plan_upload_serve`).
+    fn capture_and_take(&mut self, i: usize, cell: [i32; 3], mint_seq: u32) {
         let Some(sp) = self.server.players.get(i) else { return };
         if !sp.server_simulated || !sp.is_present_and_alive()
             || !crate::container_window::container_in_server_reach(sp.player.eye_pos(), cell) {
@@ -3705,7 +3712,31 @@ impl HostedServer {
             self.remote_may_touch(sp, pos.0, pos.2).is_ok()
                 && economy_owner_allows(&self.server.world, pos, self.server.world.get_block(pos.0, pos.1, pos.2), npub.as_deref())
         }) else { return };
+        let mirror = sp.verified_pubkey.is_some() && !self.strict_slot(i);
+        let now = self.server_tick;
+        let mut design_hash = None;
+        if mirror
+            && self.plan_uploads.host_scan_left(now)
+            && self.upload_seat(i).is_some_and(|seat| seat.scans.try_take(1, now))
+            && self.plan_uploads.take_host_scan(now)
+        {
+            #[cfg(test)]
+            {
+                self.plan_uploads.scans_run += 1;
+            }
+            design_hash = crate::plan::capture_from_tiles(&self.server.world, &tiles, "survival")
+                .ok()
+                .map(|c| crate::plan_wash::design_hash(&c.data));
+        }
         crate::plan::remove_capture_paper(&mut self.server.world, &tiles);
+        let Some(design_hash) = design_hash else { return };
+        let Some(seat) = self.upload_seat(i) else { return };
+        let (attach_gen, life) = (seat.attach_gen, seat.life);
+        seat.pending.retain(|p| now.saturating_sub(p.at) <= plan_upload::PENDING_CAPTURE_TICKS && p.mint_seq != mint_seq);
+        if seat.pending.len() >= plan_upload::PENDING_CAPTURES {
+            seat.pending.remove(0);
+        }
+        seat.pending.push(plan_upload::PendingCapture { attach_gen, life, mint_seq, design_hash, at: now });
     }
 
     /// C3c-2 — the hotbar slot an item action of joiner `i` names, or its

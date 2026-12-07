@@ -215,12 +215,16 @@ impl HostedServer {
             sp.lock_unsaved.set(true);
             (locked, n)
         };
+        // Plan final §5.1 step 4, §7.4 — the offer's verified mark and ancestors join this world's row within the cap
+        // (`merge_mark_row`: inserted or extended, never shrunk), before the anchor binds its plaque to it. No maker
+        // row: a build never credits the uploader.
+        if offer.mark.is_some() {
+            let admitted = crate::plan_file::Admitted { plan: offer.plan.clone(), mark: offer.mark, ancestors: offer.ancestors.clone() };
+            crate::plan_file::merge_mark_row(&mut self.server.world, &admitted);
+        }
         crate::plan::insert_build(&mut self.server.world, offer.plan, rot, a, locked, offer.creative);
         self.server.world.authors.set_starter(a, Some(&key));
         crate::places::crews::grant_after_start(&mut self.server.world, a, Some(&key));
-        // BRIDGE: Tier 3 S6b-2 Agent 4 — `plan_file::merge_mark_row(world, &admitted)` within the cap goes here
-        // (plan final §5.1 step 4: the offer's `mark` and `ancestors`); until then the build's plaque is unmarked
-        // unless this world already holds the row.
         self.send_item_outcome(
             i,
             &protocol::ItemActionOutcomePacket {

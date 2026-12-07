@@ -22,6 +22,9 @@ type Outcomes = Arc<Mutex<Vec<protocol::ItemActionOutcomePacket>>>;
 #[path = "plan_build_tests.rs"]
 mod build;
 
+#[path = "plan_capture_tests.rs"]
+mod capture;
+
 /// The seat's server transport, tapped: every tag-86 frame sent is recorded; `queued` is what it reports.
 struct Cap {
     inner: Box<dyn ServerTransport>,

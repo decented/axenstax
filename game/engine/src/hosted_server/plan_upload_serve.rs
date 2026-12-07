@@ -19,7 +19,7 @@ type Stop = (u32, UploadRefusal, bool /*strike*/);
 impl HostedServer {
     /// Slot `i`'s upload state for the connection and life that hold it now: a new connection starts afresh; a new
     /// life ends the live upload, the offer and the pending captures (retired, no reply).
-    fn upload_seat(&mut self, i: usize) -> Option<&mut UploadSeat> {
+    pub(in crate::hosted_server) fn upload_seat(&mut self, i: usize) -> Option<&mut UploadSeat> {
         if i < self.num_local_players {
             return None;
         }
@@ -126,7 +126,7 @@ impl HostedServer {
             return Err(not_now);
         }
         if let UploadPurpose::Capture { mint_seq } = head.purpose
-            && !self.plan_uploads.seats.get(&i).is_some_and(|s| s.pending.iter().any(|p| p.mint_seq == mint_seq))
+            && !self.plan_uploads.seats.get(&i).is_some_and(|s| s.pending_capture(mint_seq, self.server_tick).is_some())
         {
             return Err(not_now);
         }
@@ -267,11 +267,29 @@ impl HostedServer {
             Err(_) => return self.upload_strike(i, seq, UploadRefusal::Malformed),
         };
         match c.head.purpose {
+            // Plan final §7.2 to §7.4 — the pending capture is taken out (consumed whatever follows); the credit
+            // is written only for the design the authority scanned, a verified mark, a keeping world and no refused
+            // ancestry: the mark row merged (never shrunk), then `drew` for the joiner who parked it, if none.
+            // `Taken` either way.
             UploadPurpose::Capture { mint_seq } => {
-                // BRIDGE: Tier 3 S6b-2 Agent 4 — the pending capture is spent and nothing is written yet; Agent 4
-                // lands the row (`merge_mark_row`, `credit_maker`, plan final §7.4). The reply is the same either way.
-                if let Some(seat) = self.plan_uploads.seats.get_mut(&i) {
-                    seat.pending.retain(|p| p.mint_seq != mint_seq);
+                let pending = self.plan_uploads.seats.get_mut(&i).and_then(|seat| {
+                    let p = seat.pending_capture(mint_seq, now).filter(|p| (p.attach_gen, p.life) == (c.who.attach_gen, c.who.life));
+                    seat.pending.retain(|q| q.mint_seq != mint_seq);
+                    p
+                });
+                let npub = self.server.players.get(i).and_then(|sp| crate::hosted_server::verified_npub(sp.verified_pubkey));
+                if let (Some(p), Some(npub)) = (pending, npub) {
+                    let path = crate::refused_marks::path(&crate::save::world_dir(&self.server.world_name));
+                    let refused = self.plan_uploads.refused.now(&path).clone();
+                    let world = &mut self.server.world;
+                    if crate::plan_wash::design_hash(&admitted.plan) == p.design_hash
+                        && admitted.mark.is_some()
+                        && world.plan_keep.role() == crate::plan_keep::KeepRole::Keeps
+                        && !crate::plan_file::ancestry_refused(world, &admitted, &refused)
+                        && crate::plan_file::merge_mark_row(world, &admitted)
+                    {
+                        world.plan_tables.credit_maker(&p.design_hash, crate::plan_tables::Drew::Key(crate::authorship::AuthorKey::Npub(npub)));
+                    }
                 }
                 self.upload_reply(i, &PlanUploadDown::Taken { seq });
             }
