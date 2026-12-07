@@ -589,18 +589,31 @@ mod settle;
 /// Use Guided."
 #[test]
 fn a_strict_seat_cannot_auto_build() {
-    let (_g, mut hs, mut u, a) = ready_rig("b-strict");
-    let slot = u.j.slot;
-    give(&mut hs, slot, crate::block::STONE, 3);
-    give(&mut hs, slot, crate::block::OAK_PLANKS, 3);
-    let (marker, rows) = quote(&mut hs, &mut u, 1, a, 0, 0).expect("Ready (Mirror)");
-    let seats = hs.server.players.len();
-    hs.server.players[slot].inventory_mode = crate::action_identity::InventoryMode::Strict;
-    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
-    assert_eq!(refused(&out), Some(ItemNote::NotHere));
-    assert_eq!(hs.server.players.len(), seats, "the seat stays");
-    assert!(hs.server.players[slot].verified_pubkey.is_some(), "and is still the signed joiner");
-    assert!(anchor_at(&hs, a).is_none(), "no anchor");
-    assert_eq!((held(&hs, slot, crate::block::STONE), held(&hs, slot, crate::block::OAK_PLANKS)), (3, 3), "nothing debited");
+    // A seat that joined Strict: a legacy packet would tear it down, so the press is the typed `PlanBuild` its
+    // client would send. The Strict arm runs before the offer, so no `Ready` is needed (none is ever given to it).
+    use crate::action_identity::ActionFate;
+    use crate::action_wire::ActionIntent;
+    let mut r = crate::hosted_server::c3d_strict_tests::strict_rig("plan-build-strict");
+    let a = [40, 80, 42];
+    let action = r.next();
+    let quote = crate::plan_upload_wire::quote_digest(&[(crate::block::STONE, 1)]);
+    let req = protocol::ItemActionPacket {
+        seq: action.seq as u32,
+        action: protocol::ItemAction::PlanBuild { upload_seq: 1, anchor: a, rot: 0, marker: [7; 32], hotbar_slot: 0, quote },
+        events_applied: action.events_applied,
+        hand: crate::hands::Hand::Main,
+    };
+    let seats = r.hs.server.players.len();
+    r.send(action, ActionIntent::Item(req));
+    r.hs.tick();
+    let row = r.row(action).expect("a terminal result");
+    assert_eq!(row.fate, ActionFate::Refused);
+    assert_eq!(r.sp().strict_refusals.world_fact, 1, "a world-fact refusal, nothing corrected");
+    assert!(!r.hs.disconnected[r.i] && r.sp().connected, "the seat stays");
+    assert_eq!(r.hs.server.players.len(), seats, "the seat stays");
+    assert!(r.hs.server.world.construction_anchors.get(&(a[0], a[1], a[2])).is_none(), "no anchor");
+    let (outs, _) = crate::hosted_server::c3d_strict_tests::outcomes(&r.client);
+    let out = outs.iter().find(|o| o.seq == action.seq as u32).expect("the outcome");
+    assert_eq!((out.accepted, ItemNote::from_wire(out.note)), (false, ItemNote::NotHere));
     assert_eq!(crate::plan_build_panel::build_refusal_words(ItemNote::from_wire(out.note)), "Auto build isn't open to this seat here. Use Guided.");
 }
