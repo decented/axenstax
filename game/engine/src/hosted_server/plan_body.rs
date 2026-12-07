@@ -80,8 +80,11 @@ struct Prepared {
     read: Read,
     /// The kept body's marker the plaque was bound to when prepared (the cheap recheck compares it).
     source: [u8; 32],
-    /// The canonical copy's marker (what the head names and the take must name).
-    marker: [u8; 32],
+    /// The kept body's design hash (the cheap recheck of the mark and ancestry, §R.4g).
+    design: [u8; 32],
+    /// Tier 3 S6b-2 (§9) — the copy handed: its marker (what the head names and the take must name), mark and
+    /// ancestry.
+    id: crate::plan_copy::JoinedCopyId,
     free: bool,
     blob: Box<[u8]>,
 }
@@ -92,7 +95,8 @@ struct Sending {
     seq: u32,
     cell: [i32; 3],
     source: [u8; 32],
-    marker: [u8; 32],
+    design: [u8; 32],
+    id: crate::plan_copy::JoinedCopyId,
     free: bool,
     blob: Box<[u8]>,
     head_sent: bool,
@@ -107,7 +111,9 @@ pub(crate) struct Offer {
     pub read_seq: u32,
     pub cell: [i32; 3],
     pub source: [u8; 32],
-    pub marker: [u8; 32],
+    pub design: [u8; 32],
+    /// Tier 3 S6b-2 (§9) — the copy offered; the take rebuilds it and compares every field.
+    pub id: crate::plan_copy::JoinedCopyId,
     pub free: bool,
     pub issued_at: u64,
 }
@@ -177,6 +183,17 @@ pub(crate) fn wire_blob(canonical: &crate::plan::PlanData, max_encoded: u64, max
     let bytes = crate::plan_keep::encode(canonical);
     #[cfg(test)]
     WIRE_ENCODES.with(|n| n.set(n.get() + 1));
+    if bytes.len() as u64 > max_encoded {
+        return None;
+    }
+    let blob = crate::plan_keep::deflate(&bytes);
+    (blob.len() as u64 <= max_deflated).then_some(blob)
+}
+
+/// Tier 3 S6b-2 (§9) — [`wire_blob`] for a marked copy: the deflated bincode of its `Incoming`, within the
+/// same bounds.
+pub(crate) fn marked_wire_blob(incoming: &crate::plan_file::Incoming, max_encoded: u64, max_deflated: u64) -> Option<Box<[u8]>> {
+    let bytes = bincode::serialize(incoming).ok()?;
     if bytes.len() as u64 > max_encoded {
         return None;
     }
@@ -258,13 +275,29 @@ impl HostedServer {
     /// a body of another lineage whose canonical copy has the quoted `marker` is the same Plan, so the read, send
     /// or offer goes on under the new source (returned); any other is `Changed`. The take judges the same way, so
     /// what a reader gets never depends on whether the host ticked between the rebuild and the take.
-    fn plan_recheck(&mut self, i: usize, who: Who, cell: [i32; 3], source: [u8; 32], marker: &[u8; 32], refused: &crate::refused_marks::Refused) -> (Still, [u8; 32]) {
+    /// Tier 3 S6b-2 (§9, §R.4g): both arms compare the copy's [`crate::plan_copy::JoinedCopyId`], so a mark row
+    /// added, removed or re-signed, or its ancestry changed, is `Changed` whether or not the binding changed.
+    #[allow(clippy::too_many_arguments)]
+    fn plan_recheck(
+        &mut self,
+        i: usize,
+        who: Who,
+        cell: [i32; 3],
+        source: [u8; 32],
+        design: &[u8; 32],
+        id: &crate::plan_copy::JoinedCopyId,
+        refused: &crate::refused_marks::Refused,
+    ) -> (Still, [u8; 32]) {
+        let c = (cell[0], cell[1], cell[2]);
         match self.plan_still(i, who, cell, &source, refused) {
             Still::Rebound(now) => {
-                let c = (cell[0], cell[1], cell[2]);
-                let same = crate::plan_copy::body_for(&mut self.server.world, c)
-                    .is_ok_and(|body| crate::plan::marker(&crate::plan_copy::canonical_copy(&body)) == *marker);
+                let same = crate::plan_copy::body_for(&mut self.server.world, c).is_ok_and(|body| {
+                    crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, c, body)) == *id
+                });
                 if same { (Still::Good, now) } else { (Still::Stop(NoBody::Changed), source) }
+            }
+            Still::Good if crate::plan_copy::joined_marks(&self.server.world, c, design) != (id.mark, id.ancestry) => {
+                (Still::Stop(NoBody::Changed), source)
             }
             v => (v, source),
         }
@@ -425,12 +458,18 @@ impl HostedServer {
             return Err((read, Some(NoBody::RefusedMark)));
         }
         let source = crate::plan::marker(&body);
-        let canonical = crate::plan_copy::canonical_copy(&body);
-        let Some(blob) = wire_blob(&canonical, MAX_BODY, MAX_BODY) else {
+        let design = crate::plan_wash::design_hash(&body);
+        let copy = crate::plan_copy::joined_copy(&self.server.world, c, body);
+        let id = crate::plan_copy::joined_copy_id(&copy);
+        let blob = match &copy {
+            crate::plan_copy::JoinedCopy::Unmarked(canonical) => wire_blob(canonical, MAX_BODY, MAX_BODY),
+            crate::plan_copy::JoinedCopy::Marked { incoming, .. } => marked_wire_blob(incoming, MAX_BODY, MAX_BODY),
+        };
+        let Some(blob) = blob else {
             return Err((read, Some(NoBody::TooLarge)));
         };
         let free = self.plan_free_here(read.cell);
-        Ok(Prepared { read, source, marker: crate::plan::marker(&canonical), free, blob })
+        Ok(Prepared { read, source, design, id, free, blob })
     }
 
     /// The per-tick work (§4.2), after the broadcast: held refusals, the recheck of every live send and offer,
@@ -456,8 +495,8 @@ impl HostedServer {
         for i in slots {
             let Some(seat) = self.plan_bodies.seats.get(&i) else { continue };
             if let Some(s) = &seat.send {
-                let (who, seq, cell, source, marker, started_at) = (s.who, s.seq, s.cell, s.source, s.marker, s.started_at);
-                let (verdict, source) = match self.plan_recheck(i, who, cell, source, &marker, &refused) {
+                let (who, seq, cell, source, design, id, started_at) = (s.who, s.seq, s.cell, s.source, s.design, s.id, s.started_at);
+                let (verdict, source) = match self.plan_recheck(i, who, cell, source, &design, &id, &refused) {
                     (Still::Good, _) if now.saturating_sub(started_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), source),
                     v => v,
                 };
@@ -479,7 +518,7 @@ impl HostedServer {
                 self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None);
                 continue;
             }
-            let (verdict, source) = match self.plan_recheck(i, offer.who, offer.cell, offer.source, &offer.marker, &refused) {
+            let (verdict, source) = match self.plan_recheck(i, offer.who, offer.cell, offer.source, &offer.design, &offer.id, &refused) {
                 // The price as the take judges it: quoted free and paid now is no longer this offer.
                 (Still::Good, _) if offer.free && !self.plan_free_here(offer.cell) => (Still::Stop(NoBody::Changed), offer.source),
                 v => v,
@@ -524,7 +563,7 @@ impl HostedServer {
             }
             let Some(mut p) = self.plan_bodies.staged.take() else { break };
             // The staged read is rechecked as a send would be (the world moved while it waited).
-            let (verdict, source) = match self.plan_recheck(p.read.slot, p.read.who, p.read.cell, p.source, &p.marker, &refused) {
+            let (verdict, source) = match self.plan_recheck(p.read.slot, p.read.who, p.read.cell, p.source, &p.design, &p.id, &refused) {
                 (Still::Good, _) if now.saturating_sub(p.read.queued_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), p.source),
                 v => v,
             };
@@ -542,14 +581,15 @@ impl HostedServer {
                 self.plan_bodies.staged = Some(p);
                 break;
             }
-            let Prepared { read, source, marker, free, blob } = p;
+            let Prepared { read, source, design, id, free, blob } = p;
             let seat = self.plan_seat(read.slot, read.who.attach_gen);
             seat.send = Some(Sending {
                 who: read.who,
                 seq: read.seq,
                 cell: read.cell,
                 source,
-                marker,
+                design,
+                id,
                 free,
                 blob,
                 head_sent: false,
@@ -585,13 +625,11 @@ impl HostedServer {
                     }
                     PlanBodyReply::Chunk { seq: s.seq, index: s.next, bytes: s.blob[start..end].to_vec() }
                 } else {
-                    PlanBodyReply::Head {
-                        seq: s.seq,
-                        cell: s.cell,
-                        marker: s.marker,
-                        free: s.free,
-                        len: s.blob.len() as u32,
-                        chunks: chunks as u16,
+                    let (seq, cell, marker, free, len, chunks) = (s.seq, s.cell, s.id.marker, s.free, s.blob.len() as u32, chunks as u16);
+                    if s.id.mark.is_some() {
+                        PlanBodyReply::MarkedHead { seq, cell, marker, free, len, chunks }
+                    } else {
+                        PlanBodyReply::Head { seq, cell, marker, free, len, chunks }
                     }
                 };
                 let pkt = protocol::serialize_packet(PacketType::PlanBody, &reply);
@@ -620,7 +658,8 @@ impl HostedServer {
                         read_seq: s.seq,
                         cell: s.cell,
                         source: s.source,
-                        marker: s.marker,
+                        design: s.design,
+                        id: s.id,
                         free: s.free,
                         issued_at: now,
                     });

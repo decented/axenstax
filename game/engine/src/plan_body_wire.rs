@@ -47,7 +47,7 @@ pub struct PlanBodyCancel {
 }
 
 /// Server to client: the answer to the read numbered `seq`. Wire-stable, APPEND ONLY: Head = 0,
-/// Chunk = 1, None = 2.
+/// Chunk = 1, None = 2, MarkedHead = 3 (v114).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanBodyReply {
     /// The copy the host will hand: its marker, whether it is free here now, the deflated length and
@@ -57,6 +57,9 @@ pub enum PlanBodyReply {
     Chunk { seq: u32, index: u16, bytes: Vec<u8> },
     /// No body (or no more of it): `why` is a [`NoBody`] code.
     None { seq: u32, why: u8 },
+    /// Tier 3 S6b-2 (§9, §R.3): as `Head`, for a marked copy. The chunks carry the deflated bincode of a
+    /// `plan_file::Incoming` whose body is in file form exactly; `marker` is the admitted body's.
+    MarkedHead { seq: u32, cell: [i32; 3], marker: [u8; 32], free: bool, len: u32, chunks: u16 },
 }
 
 /// Why a read gets no body. Wire-stable, APPEND ONLY (`to_wire`); an unknown code reads as

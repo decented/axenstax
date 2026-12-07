@@ -92,6 +92,8 @@ struct OpenRead {
     started: u64,
     heard: u64,
     quote: Option<Quote>,
+    /// Tier 3 S6b-2 (§9): the head was a `MarkedHead` (the chunks carry a file-form `Incoming`).
+    marked: bool,
     phase: Phase,
 }
 
@@ -133,7 +135,7 @@ impl PlanReadClient {
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let seq = self.next_seq;
         self.stopped = None;
-        self.open = Some(OpenRead { seq, cell, generation, opening, started: now, heard: now, quote: None, phase: Phase::AwaitHead });
+        self.open = Some(OpenRead { seq, cell, generation, opening, started: now, heard: now, quote: None, marked: false, phase: Phase::AwaitHead });
         PlanBodyRequest { seq, cell }
     }
 
@@ -159,6 +161,7 @@ impl PlanReadClient {
 
     /// A tag-81 reply. `Some(ack)` for every chunk received (the caller sends it), taken or not.
     pub fn receive(&mut self, reply: PlanBodyReply, now: u64) -> Option<PlanBodyAck> {
+        let marked = matches!(reply, PlanBodyReply::MarkedHead { .. });
         match reply {
             PlanBodyReply::None { seq, why } => {
                 if self.open.as_ref().is_some_and(|o| o.seq == seq) {
@@ -170,8 +173,9 @@ impl PlanReadClient {
                 }
                 None
             }
-            PlanBodyReply::Head { seq, cell, marker, free, len, chunks } => {
+            PlanBodyReply::Head { seq, cell, marker, free, len, chunks } | PlanBodyReply::MarkedHead { seq, cell, marker, free, len, chunks } => {
                 let open = self.open.as_mut().filter(|o| o.seq == seq)?;
+                open.marked = marked;
                 if !matches!(open.phase, Phase::AwaitHead) || cell != open.cell || !head_in_bounds(len, chunks) {
                     self.stop(ReadStop::LookAgain);
                     return None;
@@ -218,9 +222,17 @@ impl PlanReadClient {
     fn finish(&mut self, now: u64) {
         let Some(open) = self.open.take() else { return };
         let (Phase::Chunks { blob, .. }, Some(quote)) = (open.phase, open.quote) else { return };
-        let body = crate::plan_keep::inflate_bounded(&blob, MAX_BODY)
-            .and_then(|bytes| crate::bounded::decode::<PlanData>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
-            .filter(|body| crate::plan::marker(body) == quote.marker && crate::plan_copy::is_canonical_copy(body));
+        let bytes = crate::plan_keep::inflate_bounded(&blob, MAX_BODY);
+        let body = if open.marked {
+            // Tier 3 S6b-2 (§9, §R.3): file form exactly, admitted, marked, the head's marker.
+            bytes
+                .and_then(|bytes| crate::bounded::decode::<crate::plan_file::Incoming>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
+                .and_then(|incoming| crate::plan_copy::receive_marked(incoming, quote.marker))
+        } else {
+            bytes
+                .and_then(|bytes| crate::bounded::decode::<PlanData>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
+                .filter(|body| crate::plan::marker(body) == quote.marker && crate::plan_copy::is_canonical_copy(body))
+        };
         match body {
             Some(body) => {
                 self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, generation: open.generation, at: now, opening: open.opening })
@@ -228,7 +240,7 @@ impl PlanReadClient {
             None => {
                 // Fix round 3: the host made an offer for it; tell it to go.
                 self.cancels.push(open.seq);
-                self.stopped = Some((open.cell, ReadStop::NotKept));
+                self.stopped = Some((open.cell, if open.marked { ReadStop::LookAgain } else { ReadStop::NotKept }));
             }
         }
     }

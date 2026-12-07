@@ -266,7 +266,7 @@ fn a_read_gets_a_head_then_exact_chunks_of_the_canonical_copy_then_an_offer() {
     assert_eq!(body, canonical, "the canonical unmarked copy");
     assert!(crate::plan_copy::is_canonical_copy(&body));
     let offer = hs.plan_offer(a.j.slot).expect("the offer opens at the last chunk");
-    assert_eq!((offer.read_seq, offer.cell, offer.marker, offer.free), (seq, [cell.0, cell.1, cell.2], m, false));
+    assert_eq!((offer.read_seq, offer.cell, offer.id.marker, offer.free), (seq, [cell.0, cell.1, cell.2], m, false));
     assert_eq!(offer.source, marker(&kept), "the bound source marker");
     assert_eq!(hs.plan_live_bytes(), 0, "its bytes are freed");
     assert!(nones(&replies).is_empty());
@@ -706,3 +706,6 @@ mod client_take;
 
 #[path = "plan_body_o6_tests.rs"]
 mod o6;
+
+#[path = "plan_body_joined_copy_tests.rs"]
+mod joined_copy;

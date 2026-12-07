@@ -50,7 +50,7 @@ impl HostedServer {
         if self.plan_who(i) != Some(offer.who)
             || offer.read_seq != read_seq
             || offer.cell != cell
-            || offer.marker != marker
+            || offer.id.marker != marker
             || now.saturating_sub(offer.issued_at) > OFFER_LIFE_TICKS
         {
             return Err(ItemNote::LookAgain);
@@ -66,8 +66,8 @@ impl HostedServer {
         if self.plan_bodies.refused.now(&path).refuses_plaque(&self.server.world, c) {
             return Err(ItemNote::LookAgain);
         }
-        let canonical = crate::plan_copy::canonical_copy(&body);
-        if crate::plan::marker(&canonical) != offer.marker {
+        // Tier 3 S6b-2 (§9): the copy rebuilt now must be the one offered (marker, mark and ancestry).
+        if crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, c, body)) != offer.id {
             return Err(ItemNote::LookAgain);
         }
         let placeholder = plan_stack(marker);
