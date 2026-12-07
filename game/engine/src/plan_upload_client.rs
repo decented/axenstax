@@ -93,10 +93,18 @@ impl PlanUploadClient {
         self.live.as_ref().map(|s| s.head.seq)
     }
 
-    /// End the live upload (the panel closed, the seat died, a handover drain): a `Cancel` is owed.
+    /// End the live upload (the panel closed, the seat died, a handover drain, a new start): a `Cancel` is owed.
     pub fn cancel(&mut self) {
+        self.end(UploadRefusal::NotNow);
+    }
+
+    /// S6b-2 fix F2a (review major 5) — every end the host did not answer is still an answer: a `Cancel` is owed
+    /// and `Refused { why }` is kept, so a panel waiting on this seq hears a terminal result and takes a fresh
+    /// press (a panel that cancelled its own upload has already let go of the seq and ignores it).
+    fn end(&mut self, why: UploadRefusal) {
         if let Some(s) = self.live.take() {
             self.cancels.push(s.head.seq);
+            self.answers.push(UploadAnswer::Refused { seq: s.head.seq, why, detail: 0 });
         }
     }
 
@@ -126,8 +134,12 @@ impl PlanUploadClient {
     /// the deadline passed.
     pub fn frame(&mut self, tick: u64, generation: u64, live: bool) -> Vec<PlanUploadUp> {
         let Some(s) = self.live.as_mut() else { return Vec::new() };
-        if !live || s.generation != generation || tick.saturating_sub(s.started) > UPLOAD_CLIENT_DEADLINE_TICKS {
-            self.cancel();
+        if tick.saturating_sub(s.started) > UPLOAD_CLIENT_DEADLINE_TICKS {
+            self.end(UploadRefusal::TimedOut);
+            return Vec::new();
+        }
+        if !live || s.generation != generation {
+            self.end(UploadRefusal::NotNow);
             return Vec::new();
         }
         if s.tick != tick {
@@ -245,6 +257,26 @@ mod tests {
         c.start(capture(), vec![1; 10], [0; 32], 0, 1);
         assert_eq!(c.take_cancels(), vec![4], "a new start ends the live one");
         assert!(c.start(capture(), Vec::new(), [0; 32], 0, 1).is_none(), "an empty body is out of bounds");
+    }
+
+    /// S6b-2 fix F2a (review major 5) — the host dropped `Ready` for lack of headroom: the deadline ends the
+    /// upload with a terminal `TimedOut` answer for its seq (a link or sign-in end says `NotNow`), never silence.
+    #[test]
+    fn a_deadline_or_a_silent_cancel_is_a_terminal_answer() {
+        let mut c = PlanUploadClient::default();
+        c.start(capture(), vec![1; 10], [0; 32], 0, 1);
+        assert!(c.frame(UPLOAD_CLIENT_DEADLINE_TICKS, 1, true).len() == 1 && c.take_answers().is_empty(), "not yet");
+        c.frame(UPLOAD_CLIENT_DEADLINE_TICKS + 1, 1, true);
+        assert_eq!(c.take_answers(), vec![UploadAnswer::Refused { seq: 1, why: UploadRefusal::TimedOut, detail: 0 }]);
+        assert_eq!((c.live_seq(), c.take_cancels()), (None, vec![1]));
+        c.start(capture(), vec![1; 10], [0; 32], 0, 1);
+        c.frame(1, 1, false);
+        assert_eq!(c.take_answers(), vec![UploadAnswer::Refused { seq: 2, why: UploadRefusal::NotNow, detail: 0 }]);
+        c.start(capture(), vec![1; 10], [0; 32], 0, 1);
+        c.cancel();
+        assert_eq!(c.take_answers().len(), 1, "a handover drain's cancel answers too");
+        c.cancel();
+        assert!(c.take_answers().is_empty(), "nothing live, nothing answered");
     }
 
     /// S6b-2 fix F1 — a joined capture's upload waits for its mint to leave and for a live upload to end (it

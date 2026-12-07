@@ -11,6 +11,11 @@
 //! - the build's own outcome closes the panel (accepted) or says why (refused, the panel stays: Guided is still
 //!   one click away).
 //!
+//! A `PlanBuild` decided this way does not go at once (S6b-2 fix F2a): it waits, with its send-time prediction,
+//! until Plan Copy's take rule lets it ([`crate::plan_build_client::build_may_go`]: nothing unsent ahead of it, no
+//! pack flight live), so an older placement is paid first and a press during a pack flight never reaches the
+//! host's disconnect arm. A wait past the host's offer life gives up with [`LOOK_AGAIN_LINE`].
+//!
 //! The panel closing (any way: Cancel, Escape, Guided, death) cancels its upload here; a handover drain cancels it
 //! in `RemoteClient::begin_handover_drain`. The local Auto never comes here.
 
@@ -40,6 +45,51 @@ pub struct JoinedBuildPanel {
     ready: Option<(u32, [u8; 32], Vec<(BlockId, u32)>)>,
     /// The `PlanBuild` sent: (request seq, the Plan's name).
     sent: Option<(u32, String)>,
+    /// A `PlanBuild` decided and waiting for its turn on the link (F2a).
+    deferred: Option<Deferred>,
+}
+
+/// A decided `PlanBuild` waiting for [`crate::plan_build_client::build_may_go`].
+#[derive(Debug, PartialEq, Eq)]
+pub struct Deferred {
+    name: String,
+    upload_seq: u32,
+    marker: [u8; 32],
+    rows: Vec<(BlockId, u32)>,
+    /// Given up once the input seq passes this (the host's offer is gone by then).
+    until: u64,
+}
+
+/// A deferred build's turn this frame.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Turn {
+    /// Nothing deferred, or not yet.
+    Wait,
+    /// It may go now.
+    Go(Deferred),
+    /// It waited past the offer's life and is dropped.
+    Expired,
+}
+
+impl JoinedBuildPanel {
+    /// Hold a decided build until `now + OFFER_LIFE_TICKS`.
+    fn defer(&mut self, name: &str, upload_seq: u32, marker: [u8; 32], rows: Vec<(BlockId, u32)>, now: u64) {
+        let until = now.saturating_add(crate::hosted_server::OFFER_LIFE_TICKS);
+        self.deferred = Some(Deferred { name: name.to_string(), upload_seq, marker, rows, until });
+    }
+
+    /// The deferred build's turn: dropped past its life, out when `ready`, else kept.
+    fn turn(&mut self, ready: bool, now: u64) -> Turn {
+        let Some(d) = self.deferred.as_ref() else { return Turn::Wait };
+        if now > d.until {
+            self.deferred = None;
+            return Turn::Expired;
+        }
+        if !ready {
+            return Turn::Wait;
+        }
+        self.deferred.take().map_or(Turn::Wait, Turn::Go)
+    }
 }
 
 /// Does a `Ready`'s quote equal the one the panel painted (§11: then `PlanBuild` goes in the same frame)?
@@ -83,8 +133,26 @@ impl crate::GameState {
         self.toast = Some((line.into(), std::time::Instant::now() + std::time::Duration::from_secs(4)));
     }
 
-    /// End of frame: the panel closing, the press, and the host's answers.
+    /// End of frame: the panel closing, the press, the host's answers, then a deferred build's turn.
     pub(crate) fn joined_build_frame(&mut self) {
+        self.joined_build_decide();
+        let Some(rc) = self.remote_client.as_ref() else { return };
+        let ready = crate::plan_build_client::build_may_go(rc, !self.pending_block_changes.is_empty());
+        match self.joined_build.turn(ready, rc.next_input_seq()) {
+            Turn::Wait => {}
+            Turn::Expired => self.joined_build_line(LOOK_AGAIN_LINE),
+            Turn::Go(d) => {
+                let (anchor, rot) = self.joined_build.panel.unwrap_or_default();
+                let slot = self.players.first().map_or(0, |p| p.hotbar_slot as u8);
+                match self.send_plan_build(d.upload_seq, anchor, rot, d.marker, slot, d.rows) {
+                    Some(seq) => self.joined_build.sent = Some((seq, d.name)),
+                    None => self.joined_build_line(crate::plan_upload_wire::UploadRefusal::NotNow.words()),
+                }
+            }
+        }
+    }
+
+    fn joined_build_decide(&mut self) {
         let press = std::mem::take(&mut self.joined_build.press);
         let Some(rc) = self.remote_client.as_mut() else {
             self.joined_build = JoinedBuildPanel::default();
@@ -98,12 +166,13 @@ impl crate::GameState {
                 rc.cancel_plan_upload();
             }
             self.joined_build.ready = None;
+            self.joined_build.deferred = None;
             self.joined_build.panel = None;
         }
         let answers = rc.plan_upload_mut().take_answers();
         let (strict, keyless) = (rc.inventory_mode == crate::action_identity::InventoryMode::Strict, rc.is_keyless());
         let Some((plan, anchor, rot, painted)) = choice else { return };
-        if press && self.joined_build.upload.is_none() && self.joined_build.sent.is_none() {
+        if press && self.joined_build.upload.is_none() && self.joined_build.sent.is_none() && self.joined_build.deferred.is_none() {
             let p = &self.players[0];
             let may = self.plan_builds_client.may_build(p.player.eye_pos(), anchor, &p.inventory, p.hotbar_slot as u8);
             if let Some(line) = press_gate(strict, keyless, may) {
@@ -152,12 +221,12 @@ impl crate::GameState {
         }
     }
 
+    /// The build is decided: it waits for its turn ([`Self::joined_build_frame`], F2a); its prediction is made
+    /// when it goes. The panel (anchor, rot) it is for is `joined_build.panel`.
     fn send_joined_build(&mut self, name: &str, upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], rows: Vec<(BlockId, u32)>) {
-        let slot = self.players[0].hotbar_slot as u8;
-        match self.send_plan_build(upload_seq, anchor, rot, marker, slot, rows) {
-            Some(seq) => self.joined_build.sent = Some((seq, name.to_string())),
-            None => self.joined_build_line(crate::plan_upload_wire::UploadRefusal::NotNow.words()),
-        }
+        let now = self.remote_client.as_ref().map_or(0, |rc| rc.next_input_seq());
+        self.joined_build.panel = Some((anchor, rot));
+        self.joined_build.defer(name, upload_seq, marker, rows, now);
     }
 
     /// A build record's answer, for the panel: accepted closes it, refused says why and leaves it open.
@@ -202,6 +271,37 @@ mod tests {
         assert_eq!(build_refusal_words(ItemNote::NotHere), "Auto build isn't open to this seat here. Use Guided.");
         assert_eq!(build_refusal_words(ItemNote::TooManyBuilds), ItemNote::TooManyBuilds.toast().unwrap());
         assert_eq!(build_refusal_words(ItemNote::NeedsMaterials), ItemNote::NeedsMaterials.toast().unwrap());
+    }
+
+    fn deferred_panel(now: u64) -> JoinedBuildPanel {
+        let mut panel = JoinedBuildPanel::default();
+        panel.defer("Hut", 3, [7; 32], vec![(crate::block::STONE, 4)], now);
+        panel
+    }
+
+    /// F2a (review major 4) — a build decided while an older placement is still unsent (or carried over) waits:
+    /// it goes on the first frame nothing is ahead of it, so the placement reaches the host and is paid first.
+    #[test]
+    fn a_build_pressed_while_a_placement_is_pending_goes_after_it() {
+        let mut panel = deferred_panel(10);
+        assert_eq!(panel.turn(false, 11), Turn::Wait, "the placement is still ahead of it");
+        assert_eq!(panel.turn(false, 12), Turn::Wait);
+        let Turn::Go(d) = panel.turn(true, 13) else { panic!("it goes once nothing is ahead") };
+        assert_eq!((d.upload_seq, d.marker, d.rows, d.name.as_str()), (3, [7; 32], vec![(crate::block::STONE, 4)], "Hut"));
+        assert_eq!(panel.turn(true, 14), Turn::Wait, "once only");
+    }
+
+    /// F2a — a press during a pack flight is held (never sent into the host's disconnect arm) until the flight
+    /// retires; held past the offer's life it is dropped with a line, not sent late.
+    #[test]
+    fn a_build_pressed_during_a_pack_flight_waits_for_it_or_gives_up() {
+        let life = crate::hosted_server::OFFER_LIFE_TICKS;
+        let mut panel = deferred_panel(10);
+        assert_eq!(panel.turn(false, 10 + life), Turn::Wait, "the flight is live: held, up to the offer's life");
+        assert!(matches!(panel.turn(true, 10 + life), Turn::Go(_)), "the flight retired: it goes");
+        let mut panel = deferred_panel(10);
+        assert_eq!(panel.turn(false, 11 + life), Turn::Expired);
+        assert_eq!(panel.turn(true, 12 + life), Turn::Wait, "dropped, never sent late");
     }
 
     #[test]

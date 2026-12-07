@@ -202,15 +202,17 @@ impl crate::GameState {
     }
 
     /// Press `PlanBuild` for a `Ready` (§5.3): the request goes out after the window ops logged before it, and the
-    /// record predicts the lock at once. The request's seq, or `None` (nothing sent).
+    /// record predicts the lock at once. Nothing is sent unless [`build_may_go`] (the panel defers the press until
+    /// it does, F2a). The request's seq, or `None` (nothing sent).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_plan_build(&mut self, upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, rows: Vec<(BlockId, u32)>) -> Option<u32> {
         if self.players.is_empty() || self.plan_builds_client.len() >= MAX_BUILD_RECORDS {
             return None;
         }
         let next_input = self.request_input_seq();
+        let edits = !self.pending_block_changes.is_empty();
         let rc = self.remote_client.as_mut()?;
-        if !rc.is_connected() || rc.is_parked() || !rc.personal_ready() {
+        if !build_may_go(rc, edits) {
             return None;
         }
         let p = &mut self.players[0];
@@ -233,6 +235,14 @@ impl crate::GameState {
         self.plan_builds_client.sent(seq, anchor, rows, &mut p.inventory, generation, connection, installs);
         Some(seq)
     }
+}
+
+/// S6b-2 fix F2a (review major 4) — may a `PlanBuild` go on the link now? Plan Copy's take rule
+/// (`plan_take_game`): connected, not parked, the personal window ready, no pack flight live (the host drops a seat
+/// whose item request arrives during one), and nothing unsent ahead of it (`edits`: block changes not yet handed
+/// to the client; its carry-over; its queued requests), so an older placement is paid before the build.
+pub(crate) fn build_may_go(rc: &crate::remote_client::RemoteClient, edits: bool) -> bool {
+    rc.is_connected() && !rc.is_parked() && rc.personal_ready() && !rc.pack_request_pending() && !edits && !rc.has_carry_over() && !rc.has_queued_requests()
 }
 
 /// A build record's answer releases the ledger's entry, if it still has one (`true`: the record answered it).
