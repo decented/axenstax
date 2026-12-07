@@ -124,6 +124,7 @@ impl PlanBuildsClient {
     }
 
     /// The anchors of the records waiting.
+    #[allow(dead_code)] // BRIDGE: Tier 3 S6b-2 Agent 3 — the panel shows the waiting anchors; remove when it lands.
     pub fn anchors(&self) -> impl Iterator<Item = [i32; 3]> + '_ {
         self.records.iter().map(|r| r.anchor)
     }

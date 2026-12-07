@@ -148,7 +148,11 @@ fn c3_a_death_after_the_commit_replaces_and_the_record_applies_once() {
             .find_map(|(seq, e)| if let WindowEvent::Replace { window, .. } = e { Some((seq, window.inv.clone())) } else { None })
             .expect("a death Replace");
         assert!(m > out.window_event, "the Replace is numbered after the lock");
-        let dropped: u32 = hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == crate::item::Item::Block(STONE)).map(|(_, e)| u32::from(e.stack.count)).sum();
+        // The bag goes to a grave (or spills on the ground when no cell takes one): count both.
+        let ground: u32 = hs.server.ecs.query::<&crate::entity::ItemEntity>().iter().filter(|(_, e)| e.stack.item == crate::item::Item::Block(STONE)).map(|(_, e)| u32::from(e.stack.count)).sum();
+        let graved: u32 = hs.server.world.iter_graves().flat_map(|(_, g)| g.slots.iter().flatten()).filter(|s| s.item == crate::item::Item::Block(STONE)).map(|s| u32::from(s.count)).sum();
+        let dropped = ground + graved;
+        assert_eq!(dropped, 3, "the stone the lock did not take went with the death");
         let locked: u32 = anchor_at(&hs, a).map_or(0, |d| d.locked_materials.iter().map(|s| u32::from(s.count)).sum());
         let stamped = (1..=8).filter(|dy| hs.server.world.get_block(a[0], a[1] + dy, a[2]) == STONE).count() as u32;
         assert_eq!(dropped + locked + stamped + crate::plan::inventory_block_count(&window, STONE), before, "conserved through the death");

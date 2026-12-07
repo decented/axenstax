@@ -12,9 +12,6 @@ use crate::hosted_server::plan_body::Who;
 use crate::plan_upload_wire::{chunk_len, head_in_bounds, PlanUploadDown, PlanUploadUp, QuoteRows, UploadHead, UploadPurpose, UploadRefusal, MAX_BODY};
 use crate::protocol::{self, PacketType};
 
-/// An anchor's x and z beyond this are `OutOfReach` before any arithmetic (no body stands there).
-pub(super) const ANCHOR_BOUND: i32 = crate::hosted_server::BUILD_ANCHOR_BOUND;
-
 
 /// The outcome of the head checks that stop.
 type Stop = (u32, UploadRefusal, bool /*strike*/);
