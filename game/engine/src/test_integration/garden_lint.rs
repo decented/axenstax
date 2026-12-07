@@ -17,7 +17,7 @@ const SITES: &[(&str, &str, &[&str])] = &[
     ("growth.rs", "advance_crops_blight", &["works::garden::grow_crop("]),
     ("growth.rs", "advance_saplings", &["works::garden::sapling_grows(", "works::garden::tree_grew("]),
     ("dispenser.rs", "realise_order", &["works::garden::grow_crop("]),
-    ("game_loop.rs", "update_and_render", &["works::garden::grow_crop("]),
+    ("game_loop.rs", "update_and_render_frame", &["works::garden::grow_crop("]),
     ("hosted_server.rs", "apply_edit_world", &["works::garden::grow_crop("]),
 ];
 
