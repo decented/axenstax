@@ -669,6 +669,8 @@ mod plan_upload_client;
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_take_client;
 #[cfg(not(target_arch = "wasm32"))]
+mod plan_build_client; // Tier 3 S6b-2 — a joined seat's build records: the lock predicted at send, settled at the outcome (§5.3, §R.1, §R.2).
+#[cfg(not(target_arch = "wasm32"))]
 mod plan_take_game;
 mod remote_entities;
 mod entity_broadcast;
@@ -1922,6 +1924,9 @@ pub(crate) struct GameState {
     /// and the bodies its takes wrote that wait for an answer. Outlives a connection. Native only.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plan_takes: crate::plan_take_client::PlanTakes,
+    /// Tier 3 S6b-2 (§5.3) — seat 0's joined build records (`plan_build_client`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_builds_client: crate::plan_build_client::PlanBuildsClient,
     /// C3c-1-fix (M-4) — a joiner's records of its recent block-edit uses
     /// (what each spent and what of its product landed), so a use the server
     /// refuses is undone from them (`use_edits::SentUses`). Empty unless
@@ -2715,6 +2720,8 @@ impl GameState {
             joiner_actions: crate::joiner_actions::JoinerActions::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plan_takes: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_builds_client: Default::default(),
             sent_uses: Default::default(),
             pending_block_changes: Default::default(),
             window_inbox: Default::default(),

@@ -181,7 +181,7 @@ impl crate::GameState {
         let mode = remote.inventory_mode;
         let p = &mut self.players[0];
         let installs = install_result_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, packet.fate, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
-        if installs { p.crafting_ui.update_result(); }
+        if installs { p.crafting_ui.update_result(); self.window_inbox.note_canonical(packet.window_event); }
         self.install_pack_view(packet.view.clone(), packet.actor_respawns)?;
         let message = refusal_message(mode, installs, packet.note == PackNote::Updated, packet.note.message());
         if !message.is_empty() { self.toast = Some((message.into(), web_time::Instant::now() + web_time::Duration::from_secs(2))); }

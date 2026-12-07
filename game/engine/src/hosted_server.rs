@@ -1039,6 +1039,23 @@ pub struct RoomStatus {
 /// so a Reach Claw the copy holds counts in both modes. `held_is_claim`
 /// (the old `server_simulated`) still forces the base cap where the item is
 /// only an input's word.
+/// Tier 3 S6b-2 (§4.3 step 2) — a joined build's anchor is in reach of `eye`, by the edit rule for what hotbar
+/// slot `hotbar_slot` of `inv` holds, and inside the world's bounds (checked before any arithmetic). One rule for
+/// the host's judge and the client's own check before it uploads anything.
+pub(crate) fn build_anchor_within_reach(eye: glam::Vec3, anchor: [i32; 3], inv: &crate::inventory::Inventory, hotbar_slot: u8) -> bool {
+    let [x, y, z] = anchor;
+    let bound = BUILD_ANCHOR_BOUND as u32;
+    if x.unsigned_abs() > bound || z.unsigned_abs() > bound || !(0..crate::world::WORLD_HEIGHT).contains(&y) {
+        return false;
+    }
+    let (kind, id) = inv.slot(usize::from(hotbar_slot)).map_or(protocol::ItemRef::Empty.to_wire(), |s| crate::inventory::item_to_ref(&s.item).to_wire());
+    let centre = glam::Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+    block_change_within_reach((centre - eye).length_squared(), kind, id, false)
+}
+
+/// The furthest a joined build's anchor may be from the origin on x and z.
+pub(crate) const BUILD_ANCHOR_BOUND: i32 = 30_000_000;
+
 pub(crate) fn block_change_within_reach(
     dist_sq: f32,
     held_kind: u8,

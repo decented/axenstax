@@ -13,7 +13,7 @@ use crate::plan_upload_wire::{chunk_len, head_in_bounds, PlanUploadDown, PlanUpl
 use crate::protocol::{self, PacketType};
 
 /// An anchor's x and z beyond this are `OutOfReach` before any arithmetic (no body stands there).
-pub(super) const ANCHOR_BOUND: i32 = 30_000_000;
+pub(super) const ANCHOR_BOUND: i32 = crate::hosted_server::BUILD_ANCHOR_BOUND;
 
 
 /// The outcome of the head checks that stop.
@@ -173,14 +173,8 @@ impl HostedServer {
     /// §4.3 step 2's edit rule at the head: the anchor within bounds, then within the reach a block edit has with
     /// the server copy's item at `hotbar_slot`.
     pub(super) fn anchor_in_reach(&self, i: usize, anchor: [i32; 3], hotbar_slot: u8) -> bool {
-        let [x, y, z] = anchor;
-        if x.unsigned_abs() > ANCHOR_BOUND as u32 || z.unsigned_abs() > ANCHOR_BOUND as u32 || !(0..crate::world::WORLD_HEIGHT).contains(&y) {
-            return false;
-        }
         let Some(sp) = self.server.players.get(i) else { return false };
-        let (kind, id) = sp.inventory.slot(usize::from(hotbar_slot)).map_or(protocol::ItemRef::Empty.to_wire(), |s| crate::inventory::item_to_ref(&s.item).to_wire());
-        let centre = glam::Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
-        super::super::block_change_within_reach((centre - sp.player.eye_pos()).length_squared(), kind, id, false)
+        crate::hosted_server::build_anchor_within_reach(sp.player.eye_pos(), anchor, &sp.inventory, hotbar_slot)
     }
 
     /// §3.3 — a chunk of the live upload: the next index, the exact length, at most the 4th of this seat this tick;

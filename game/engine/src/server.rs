@@ -282,6 +282,10 @@ pub struct ServerPlayer {
     /// (`joiner_inventory::PossessionTally`), summarised in the log when it
     /// leaves.
     pub possession: crate::joiner_inventory::PossessionTally,
+    /// Tier 3 S6b-2 (§R.2 b) — a joined build debited this seat's copy and no record captured since has been
+    /// published. A save that cannot capture this seat's record stops before its commit. Memory only; a `Cell` so
+    /// the save paths (which take `&self`) clear it once a record lands.
+    pub lock_unsaved: std::cell::Cell<bool>,
     /// C3d run 12 (S1, Q15) — this seat's Strict refusals by kind.
     pub strict_refusals: crate::strict_admission::RefusalTally,
     /// C3d run 13 (run-12 review LOW-3) — this seat's recent live correction
@@ -732,6 +736,7 @@ impl ServerPlayer {
             death_handled: false,
             drop_bucket: crate::item_actions::DropBucket::default(),
             possession: crate::joiner_inventory::PossessionTally::default(),
+            lock_unsaved: std::cell::Cell::new(false),
             strict_refusals: Default::default(),
             strict_corrections: Default::default(),
             eat_cooldown: 0,
@@ -4157,6 +4162,10 @@ impl GameServer {
         self.stored_records.note_world_dat(&wname);
         self.stored_records.note_handover(&wname);
         committed.and(published)?;
+        // Every connected joiner's record landed with this save (any refusal stopped it above).
+        for sp in &self.players {
+            sp.lock_unsaved.set(false);
+        }
         Ok((encoded, joiner_rows))
     }
 

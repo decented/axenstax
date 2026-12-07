@@ -304,6 +304,11 @@ pub struct WindowEvents {
 }
 
 impl WindowEvents {
+    /// Test only: each waiting event with its number, oldest first.
+    #[cfg(test)]
+    pub fn numbered(&self) -> impl Iterator<Item = (u32, &WindowEvent)> {
+        self.waiting.iter().map(|w| (w.seq, &w.event))
+    }
     /// Test only: the server ticks at which a whole-window `Replace` was queued, oldest first.
     #[cfg(test)]
     pub fn replace_ticks(&self) -> &[u64] {
@@ -1280,6 +1285,20 @@ pub struct WindowInbox {
     /// couldn't pay (`container_window::CorrectionDebt`; the server keeps
     /// the same ledger for its copy, [`WindowEvents::debt`]). Per session.
     pub debt: crate::container_window::CorrectionDebt,
+    /// Tier 3 S6b-2 (§R.2) — the number of the latest canonical window this client installed (a `Replace` sync or
+    /// an installed `PackCanonical`). A `Correction` is not a replacement and never moves it. A build record whose
+    /// lock is numbered at or below it ends without applying (`plan_build_client`).
+    pub canonical_frontier: u32,
+    /// How many canonical windows were installed (each one drops a build record's send-time prediction).
+    pub canonical_installs: u64,
+}
+
+impl WindowInbox {
+    /// A canonical window numbered `event` was installed (§R.2).
+    pub fn note_canonical(&mut self, event: u32) {
+        self.canonical_frontier = self.canonical_frontier.max(event);
+        self.canonical_installs = self.canonical_installs.wrapping_add(1);
+    }
 }
 
 /// All carried WireStack/WireItem fields are inline, including Plan markers.

@@ -210,6 +210,9 @@ impl HostedServer {
                 return self.refuse_item_action(i, seq, ItemNote::NeedsMaterials);
             };
             let n = crate::window_events::queue(sp, crate::window_events::WindowEvent::LockMaterials { rows: offer.rows.clone() }, now);
+            // §R.2 (b): until a record captured after this debit is published, a save that cannot capture this
+            // seat stops before its commit.
+            sp.lock_unsaved.set(true);
             (locked, n)
         };
         crate::plan::insert_build(&mut self.server.world, offer.plan, rot, a, locked, offer.creative);

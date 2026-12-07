@@ -580,3 +580,6 @@ fn the_probe_refuses_a_lock_the_raw_copy_cannot_cover() {
     assert!(crate::window_events::fold_probe(sp, &[(crate::block::STONE, 2)]).is_err(), "one more than the copy holds");
     assert!(crate::window_events::fold_probe(sp, &[(crate::block::STONE, 1), (crate::block::OAK_PLANKS, 1)]).is_err(), "a row the copy lacks");
 }
+
+#[path = "plan_build_settle_tests.rs"]
+mod settle;

@@ -140,6 +140,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         drop_bucket: _,
         // left out: a log-only tally that refills on a restart (handoff section 5)
         possession: _,
+        // left out: memory only (§R.2 b); a checkpoint's record set captures the window after the debit
+        lock_unsaved: _,
         // left out: a tally that refills on a restart (handoff section 5)
         strict_refusals: _,
         // left out: a rate that refills on a restart (handoff section 5)

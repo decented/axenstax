@@ -24714,6 +24714,8 @@ impl super::GameState {
         // drawn window), so a window closed in the very frame the last chunk arrived takes nothing.
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_take_frame();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_build_frame();
 
         // ── Toast notification ────────────────────────────────────────────────
         self.draw_toast();
@@ -26356,6 +26358,11 @@ impl super::GameState {
         if self.plan_take_outcome(out) {
             return;
         }
+        // Tier 3 S6b-2 (§5.3) — and a joined build's answer is its build record's.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plan_build_outcome(out) {
+            return;
+        }
         let Some(request) = self.joiner_actions.take(out.seq) else {
             return;
         };
@@ -26855,6 +26862,8 @@ impl super::GameState {
                         return;
                     }
                     if let Some(client) = self.remote_client.as_mut() { client.note_initial_personal_window_applied(event, pkt.locks); }
+                    // Tier 3 S6b-2 (§R.2) — a whole-window replacement moves the canonical frontier.
+                    self.window_inbox.note_canonical(event);
                 }
                 crate::window_events::InboxItem::Outcome(crate::remote_client::RequestOutcome::Quest(packet)) => {
                     if let Err(reason) = self.apply_quest_result(&packet) {

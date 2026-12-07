@@ -144,6 +144,10 @@ pub enum Asked {
     /// canonical copy `marker`: claims one Blueprint Paper when `paid`. Its outcome and grant are the copy
     /// record's (`plan_take_client`), whatever this ledger still holds.
     PlanCopy { cell: [i32; 3], marker: [u8; 32], paid: bool },
+    /// Tier 3 S6b-2 (§5.3) — start a joined auto-build at `anchor` (`ItemAction::PlanBuild`): claims nothing here.
+    /// Its lock is predicted at send and settled by the build record (`plan_build_client`), whatever this ledger
+    /// still holds.
+    PlanBuild { anchor: [i32; 3] },
 }
 
 impl Asked {
@@ -529,7 +533,8 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
         | Asked::Work { .. }
-        | Asked::Detach { .. } => 0,
+        | Asked::Detach { .. }
+        | Asked::PlanBuild { .. } => 0,
         Asked::UseBlock { claim, .. } => claim,
         Asked::PlanCopy { paid, .. } => u8::from(paid),
         Asked::Light { lighter, .. } => u8::from(lighter != crate::block_use::Lighter::Firestarter),
@@ -971,6 +976,7 @@ pub fn apply_outcome(
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
         | Asked::PlanCopy { .. }
+        | Asked::PlanBuild { .. }
         | Asked::Work { .. }
         | Asked::Detach { .. } => {}
     }

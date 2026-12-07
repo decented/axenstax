@@ -135,6 +135,7 @@ impl crate::GameState {
         )?;
         if installs {
             slot.crafting_ui.update_result();
+            self.window_inbox.note_canonical(packet.window_event);
         }
         let open = packet.view.is_some();
         let remote = self.remote_client.as_mut().expect("connected client");
