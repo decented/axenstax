@@ -391,6 +391,17 @@ fn extended_row(tables: &PlanTables, row: &MarkRow, arrived: &[Ancestor]) -> Res
     }
 }
 
+/// Tier 3 S6b-2 (plan final §2, §4.1) — is `admitted` refused here by the refused-marks list? Its own mark, the
+/// ancestors it carries, AND the ancestors this world's existing row for its mark key holds (whatever design that
+/// row binds), so an upload that strips its ancestry is still refused for an ancestor this world already knows.
+/// Landed by Agent 2a for the joined build's judge (Agent 4 owns the contract and may move it).
+pub fn ancestry_refused(world: &World, admitted: &Admitted, refused: &crate::refused_marks::Refused) -> bool {
+    let key = admitted.mark.as_ref().map(|m| m.key);
+    let carried = admitted.ancestors.iter().flatten().map(|(_, m)| &m.key);
+    let row = key.and_then(|k| world.plan_tables.marks.get(&k)).map(|r| r.ancestors.as_slice()).unwrap_or(&[]);
+    refused.refuses(key.as_ref(), carried.chain(row.iter().flatten().map(|(_, m)| &m.key)))
+}
+
 /// S11b, S11-08 — the ancestors of this world's row for `admitted`'s mark when [`held_plan`] binds the held Plan
 /// to that row (a keeping world that already holds the row for the same design; [`record`] keeps it); none
 /// otherwise. The refused-marks check reads them beside the carried ones.

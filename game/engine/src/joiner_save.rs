@@ -987,7 +987,7 @@ impl crate::server::GameServer {
 
     /// The persona of slot `i` if a save of it is due: `None` for a guest, a local slot or
     /// a joiner not back in the world, `Err` if it must not be saved. Reads no file.
-    fn joiner_slot(&self, i: usize) -> Result<Option<[u8; 32]>, String> {
+    pub(crate) fn joiner_slot(&self, i: usize) -> Result<Option<[u8; 32]>, String> {
         let Some(sp) = self
             .players
             .get(i)

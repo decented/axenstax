@@ -184,7 +184,16 @@ pub enum WindowEvent {
     /// model of the client's mirror. While it waits, its client delta is the
     /// phantom ledger ([`phantom`]).
     Correction(Box<crate::window_ops::Correction>),
+    /// Tier 3 S6b-2 (plan final §5.1, §R.1) — a joined auto-build's lock of `rows` (sorted by block id), for the
+    /// client: its `BuildRecord` takes what its send-time prediction did not. The host debited its raw copy at the
+    /// commit (the lock is the host's earliest write), so applying this here is a no-op, and the effective fold
+    /// skips it.
+    LockMaterials { rows: Vec<(crate::block::BlockId, u32)> },
 }
+
+/// [`fold_probe`]'s refusal: the lock, or an event waiting behind it, would fall short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Short;
 
 /// One event waiting for the client's word.
 #[derive(Debug)]
@@ -547,6 +556,8 @@ fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDeb
             Effect::Weapon(check)
         }
         WindowEvent::ContainerView(_) | WindowEvent::PackView => Effect::Viewed,
+        // Tier 3 S6b-2 (§R.1) — the host took the lock at the commit; at N it changes nothing.
+        WindowEvent::LockMaterials { .. } => Effect::Viewed,
         #[cfg(not(target_arch = "wasm32"))]
         WindowEvent::PersonalSync(_) => Effect::Viewed,
         WindowEvent::Correction(c) => Effect::Corrected(
@@ -990,6 +1001,62 @@ pub fn effective_window_and_debt(sp: &ServerPlayer) -> EffectiveFold {
         }
     }
     EffectiveFold { window, debt, saturated }
+}
+
+/// Tier 3 S6b-2 (plan final §R.1) — may the host take `lock` (sorted by block id) from joiner `sp`'s RAW copy now?
+/// On a clone: `plan::lock_rows` first, then every waiting event folded over what is left by the same `apply_to`
+/// the effective window uses. `Short` when the lock is short, when a waiting take, correction take or wear would
+/// then fall short where it would not without the lock (a shortfall already there is not the lock's), or when a
+/// whole-window install (`Replace`, an installing `PackCanonical`) is waiting: applied after the commit it would put
+/// the locked units back into the raw copy, so the build waits for the ack. Changes nothing.
+pub fn fold_probe(sp: &ServerPlayer, lock: &[(crate::block::BlockId, u32)]) -> Result<(), Short> {
+    let installs = sp.window_events.waiting.iter().any(|w| match &w.event {
+        WindowEvent::Replace { .. } => true,
+        WindowEvent::PackCanonical { installs, actor_respawns, .. } => *installs && *actor_respawns == sp.respawns,
+        _ => false,
+    });
+    if installs {
+        return Err(Short);
+    }
+    let base = probe_shortfall(sp, None).ok_or(Short)?;
+    let probe = probe_shortfall(sp, Some(lock)).ok_or(Short)?;
+    if probe > base { Err(Short) } else { Ok(()) }
+}
+
+/// The units the waiting events would fall short by over a clone of `sp`'s raw copy, after `lock` is taken from
+/// it (`None`: the lock itself is short).
+fn probe_shortfall(sp: &ServerPlayer, lock: Option<&[(crate::block::BlockId, u32)]>) -> Option<u64> {
+    let mut window = EffectiveWindow {
+        inv: sp.inventory.clone(),
+        armour: sp.armour,
+        offhand: sp.offhand.clone(),
+        cursor: sp.cursor.clone(),
+        grid: sp.craft_grid.clone(),
+    };
+    if let Some(rows) = lock {
+        crate::plan::lock_rows(rows, &mut window.inv).ok()?;
+    }
+    let mut debt = sp.window_events.debt.clone();
+    let mut parts = Parts {
+        inv: &mut window.inv,
+        armour: &mut window.armour,
+        offhand: &mut window.offhand,
+        cursor: &mut window.cursor,
+        grid: &mut window.grid,
+    };
+    let mut short = 0u64;
+    for w in &sp.window_events.waiting {
+        if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
+            continue;
+        }
+        short += match (apply_to(&mut parts, &mut debt, &w.event), &w.event) {
+            (Effect::Took { taken }, WindowEvent::Take { n, .. }) => u64::from(n.saturating_sub(taken)),
+            (Effect::Corrected(Some(a)), _) => a.short.iter().map(|&(_, n)| u64::from(n)).sum(),
+            (Effect::Weapon(crate::joiner_inventory::WearCheck::Mismatched), _) => 1,
+            _ => 0,
+        };
+    }
+    Some(short)
 }
 
 /// A copy of a joiner's window with its waiting events applied

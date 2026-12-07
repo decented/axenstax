@@ -2,7 +2,7 @@
 //! over the channel transport, and a server-side tap that records every tag-86 reply (and can hold the seat's
 //! queue at the headroom). Plan final §3.2 to §3.4, §10, §R.A1, §R.A2.
 
-use super::serve::JUDGE_READY;
+use super::build::JUDGE_READY;
 use super::*;
 use crate::hosted_server::plan_body::QUEUE_HEADROOM;
 use crate::hosted_server::HostedServer;
@@ -17,18 +17,25 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 type Seen = Arc<Mutex<Vec<PlanUploadDown>>>;
+type Outcomes = Arc<Mutex<Vec<protocol::ItemActionOutcomePacket>>>;
+
+#[path = "plan_build_tests.rs"]
+mod build;
 
 /// The seat's server transport, tapped: every tag-86 frame sent is recorded; `queued` is what it reports.
 struct Cap {
     inner: Box<dyn ServerTransport>,
     seen: Seen,
+    outcomes: Outcomes,
     queued: Arc<AtomicUsize>,
 }
 
 impl ServerTransport for Cap {
     fn send_to_client(&self, data: &[u8]) {
-        if let Some((PacketType::PlanUpload, payload)) = protocol::deserialize_header(data) {
-            self.seen.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a tag-86 reply decodes"));
+        match protocol::deserialize_header(data) {
+            Some((PacketType::PlanUpload, payload)) => self.seen.lock().unwrap().push(protocol::safe_deserialize(payload).expect("a tag-86 reply decodes")),
+            Some((PacketType::ItemActionOutcome, payload)) => self.outcomes.lock().unwrap().push(protocol::safe_deserialize(payload).expect("an outcome decodes")),
+            _ => {}
         }
         self.inner.send_to_client(data);
     }
@@ -46,15 +53,17 @@ impl ServerTransport for Cap {
 struct Up {
     j: Joiner,
     seen: Seen,
+    outcomes: Outcomes,
     queued: Arc<AtomicUsize>,
 }
 
 impl Up {
     fn tap(hs: &mut HostedServer, j: Joiner) -> Self {
         let (seen, queued): (Seen, _) = (Default::default(), Arc::new(AtomicUsize::new(0)));
+        let outcomes: Outcomes = Default::default();
         let inner = std::mem::replace(&mut hs.transports[j.slot], Box::new(crate::transport::ClosedTransport));
-        hs.transports[j.slot] = Box::new(Cap { inner, seen: seen.clone(), queued: queued.clone() });
-        Up { j, seen, queued }
+        hs.transports[j.slot] = Box::new(Cap { inner, seen: seen.clone(), outcomes: outcomes.clone(), queued: queued.clone() });
+        Up { j, seen, outcomes, queued }
     }
     fn send(&self, up: &PlanUploadUp) {
         self.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanUpload, up));

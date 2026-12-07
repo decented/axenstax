@@ -1,8 +1,7 @@
 //! Tier 3 S6b-2 (Agent 1b) — the authority's half of packet 86 on `HostedServer`: the dispatch behind the frame
 //! gate, the head's checks (plan final §3.2 steps 3 to 6), chunk intake and the host chunk cap (§3.3), the
 //! admission FIFO, replies under the queue headroom, retained bytes (§3.4, §R.A2) and the freeze (§10, §R.A2).
-//! Native only. Judging a Build (§4.3) is Agent 2's: [`HostedServer::judge_build`] is a stub that answers
-//! `NotNow`; a Capture's row is Agent 4's: admission answers `Taken` and spends the pending capture.
+//! Native only. Judging and serving a Build (§4.3, §4.4) is `plan_build.rs` (Agent 2a); a Capture's row is Agent 4's: admission answers `Taken` and spends the pending capture.
 
 use super::super::HostedServer;
 use super::{
@@ -14,13 +13,8 @@ use crate::plan_upload_wire::{chunk_len, head_in_bounds, PlanUploadDown, PlanUpl
 use crate::protocol::{self, PacketType};
 
 /// An anchor's x and z beyond this are `OutOfReach` before any arithmetic (no body stands there).
-const ANCHOR_BOUND: i32 = 30_000_000;
+pub(super) const ANCHOR_BOUND: i32 = 30_000_000;
 
-#[cfg(test)]
-thread_local! {
-    /// Test only: the rows the stub judge answers `Ready` with (`None`: the stub's `NotNow`).
-    pub(crate) static JUDGE_READY: std::cell::RefCell<Option<Vec<(u16, u32)>>> = const { std::cell::RefCell::new(None) };
-}
 
 /// The outcome of the head checks that stop.
 type Stop = (u32, UploadRefusal, bool /*strike*/);
@@ -50,7 +44,7 @@ impl HostedServer {
 
     /// The upload's NotNow (§3.2 step 3, without the capture check): not server-simulated, or a seat that may not
     /// read a Plan now (not alive, Spectator, Strict, blocked, frozen for a handover).
-    fn upload_not_now(&self, i: usize) -> bool {
+    pub(super) fn upload_not_now(&self, i: usize) -> bool {
         !self.server.players.get(i).is_some_and(|sp| sp.server_simulated) || self.plan_read_not_now(i)
     }
 
@@ -178,7 +172,7 @@ impl HostedServer {
 
     /// §4.3 step 2's edit rule at the head: the anchor within bounds, then within the reach a block edit has with
     /// the server copy's item at `hotbar_slot`.
-    fn anchor_in_reach(&self, i: usize, anchor: [i32; 3], hotbar_slot: u8) -> bool {
+    pub(super) fn anchor_in_reach(&self, i: usize, anchor: [i32; 3], hotbar_slot: u8) -> bool {
         let [x, y, z] = anchor;
         if x.unsigned_abs() > ANCHOR_BOUND as u32 || z.unsigned_abs() > ANCHOR_BOUND as u32 || !(0..crate::world::WORLD_HEIGHT).contains(&y) {
             return false;
@@ -290,9 +284,9 @@ impl HostedServer {
                 }
                 self.upload_reply(i, &PlanUploadDown::Taken { seq });
             }
-            UploadPurpose::Build { .. } => match self.judge_build(i, &c.head, &admitted) {
+            UploadPurpose::Build { anchor, rot, hotbar_slot } => match self.judge_build(i, anchor, rot, hotbar_slot, &admitted) {
                 Err((why, detail)) => self.upload_none(i, seq, why, detail),
-                Ok(rows) => {
+                Ok((rows, creative)) => {
                     let reserved = crate::plan_wash::encoded_len(&admitted.plan) as usize + rows.len() * QUOTE_ROW_CHARGE;
                     if self.plan_uploads.charged().saturating_add(reserved) > HOST_UPLOAD_BYTES {
                         return self.upload_none(i, seq, UploadRefusal::Busy, 0);
@@ -308,6 +302,9 @@ impl HostedServer {
                         reserved,
                         at: now,
                         who: c.who,
+                        creative,
+                        mark: admitted.mark,
+                        ancestors: admitted.ancestors,
                     };
                     if let Some(seat) = self.plan_uploads.seats.get_mut(&i) {
                         seat.offer = Some(offer);
@@ -320,17 +317,6 @@ impl HostedServer {
                 }
             },
         }
-    }
-
-    /// BRIDGE: Tier 3 S6b-2 Agent 2 — §4.3's judging (rechecks, reach, refused marks, `would_fit`, placement, the
-    /// Plot per footprint and plaque column, the quote). Until it lands every Build is `NotNow` and no offer
-    /// exists. `Ok` is the quote's rows.
-    fn judge_build(&mut self, _i: usize, _head: &UploadHead, _admitted: &crate::plan_file::Admitted) -> Result<Vec<(u16, u32)>, (UploadRefusal, u8)> {
-        #[cfg(test)]
-        if let Some(rows) = JUDGE_READY.with(|r| r.borrow().clone()) {
-            return Ok(rows);
-        }
-        Err((UploadRefusal::NotNow, 0))
     }
 
     /// Slot `i`'s build offer, taken out (a press spends it, whatever the outcome): its bytes are released.

@@ -94,6 +94,12 @@ pub(crate) struct BuildOffer {
     pub(crate) at: u64,
     /// The connection and life the offer belongs to.
     pub(crate) who: super::plan_body::Who,
+    /// The play mode read once, at the quote (plan final §R.4b): the press must find it unchanged, and the
+    /// commit's anchor is Creative exactly when this is.
+    pub(crate) creative: bool,
+    /// The admitted mark and carried ancestors (the rest of `plan_file::Admitted`), for the commit's mark row.
+    pub(crate) mark: Option<crate::plan_mark::Mark>,
+    pub(crate) ancestors: Vec<crate::plan_wash::Ancestor>,
 }
 
 /// A capture the authority scanned and paid for, waiting for its body (plan final §7.1). 32 bytes of hash.
@@ -205,6 +211,8 @@ pub(crate) struct PlanUploads {
     pub(crate) fifo: std::collections::VecDeque<Complete>,
     host_tick: u64,
     host_chunks: u32,
+    /// The world's refused-marks list, read again at every judge (`refused_marks::Kept::now`).
+    pub(crate) refused: crate::refused_marks::Kept,
     /// Test only: frames decoded past the gate, and bodies inflated at admission.
     #[cfg(test)]
     pub(crate) decodes: u32,
@@ -256,6 +264,9 @@ pub(crate) fn is_upload_chunk(packet: &[u8]) -> bool {
 
 #[path = "plan_upload_serve.rs"]
 mod serve;
+
+#[path = "plan_build.rs"]
+mod build;
 
 #[cfg(test)]
 #[path = "plan_upload_tests.rs"]

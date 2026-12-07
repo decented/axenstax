@@ -159,6 +159,7 @@ fn event_heap_bytes(event: &WindowEvent) -> Result<usize, super::strict::StrictS
         WindowEvent::Grant(stack) | WindowEvent::RewardGrant { stack, .. } => item_heap_bytes(&stack.item),
         WindowEvent::Take { item, .. } => item_heap_bytes(item),
         WindowEvent::WearArmour { .. } | WindowEvent::WearWeapon { .. } | WindowEvent::WearShield { .. } | WindowEvent::PackView => Ok(0),
+        WindowEvent::LockMaterials { rows } => Ok(rows.capacity() * std::mem::size_of::<(crate::block::BlockId, u32)>()),
         #[cfg(not(target_arch = "wasm32"))]
         WindowEvent::PersonalSync(snapshot) => snapshot.bytes.capacity().checked_mul(2).and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<crate::protocol::PersonalSnapshot>())).ok_or(StrictStageError::Fit),
         WindowEvent::ContainerView(view) => view_heap_bytes(view, &item_heap_bytes),

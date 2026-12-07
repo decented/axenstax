@@ -48,7 +48,8 @@ fn marker_event(event: &WindowEvent, registry: &crate::block::BlockRegistry) -> 
         WindowEvent::WearArmour { hits } => WindowEvent::WearArmour { hits: *hits },
         WindowEvent::WearWeapon { hand, slot, tool } => WindowEvent::WearWeapon { hand: *hand, slot: *slot, tool: *tool },
         WindowEvent::WearShield { slot, hand, durability, amount } => WindowEvent::WearShield { slot: *slot, hand: *hand, durability: *durability, amount: *amount },
-        WindowEvent::ContainerView(_) | WindowEvent::PackView => return Ok(None),
+        // Tier 3 S6b-2 — a joined auto-build is Mirror only (a Strict seat's press is `NotHere`).
+        WindowEvent::ContainerView(_) | WindowEvent::PackView | WindowEvent::LockMaterials { .. } => return Ok(None),
         #[cfg(not(target_arch = "wasm32"))]
         WindowEvent::PersonalSync(_) => return Ok(None),
         WindowEvent::Replace { .. } | WindowEvent::PackCanonical { .. } => return Err(StrictStageError::Replacement),
@@ -307,6 +308,7 @@ fn event_heap_bytes(event: &WindowEvent) -> Result<usize, StrictStageError> {
         WindowEvent::Grant(stack) | WindowEvent::RewardGrant { stack, .. } => item_bytes(&stack.item),
         WindowEvent::Take { item, .. } => item_bytes(item),
         WindowEvent::WearArmour { .. } | WindowEvent::WearWeapon { .. } | WindowEvent::WearShield { .. } | WindowEvent::PackView => Ok(0),
+        WindowEvent::LockMaterials { rows } => Ok(rows.capacity() * std::mem::size_of::<(crate::block::BlockId, u32)>()),
         // These require their own complete typed allocation reservation. Never
         // treat unknown correction/view allocations as a zero-byte event.
         WindowEvent::Replace { .. } | WindowEvent::PackCanonical { .. } => Err(StrictStageError::Replacement),

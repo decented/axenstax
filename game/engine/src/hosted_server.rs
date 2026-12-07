@@ -3423,12 +3423,15 @@ impl HostedServer {
             protocol::ItemAction::Work { stone, opening, op } => {
                 return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
-            // BRIDGE: Tier 3 S6b-2 Agent 1 — a press spends the seat's offer (its bytes come back) and is `LookAgain`,
-            // paying nothing. Replace when Agent 2 lands the serve (plan final §4.4: Strict arm, offer, rejudge, commit).
+            // Tier 3 S6b-2 (v114) — a joined seat's auto-build, against its upload's one-use offer
+            // (`hosted_server/plan_build.rs`, plan final §4.4). Native only: the web build has no joined play.
+            #[cfg(not(target_arch = "wasm32"))]
+            protocol::ItemAction::PlanBuild { upload_seq, anchor, rot, marker, hotbar_slot, quote } => {
+                return self.serve_plan_build(i, req.seq, *upload_seq, *anchor, *rot, *marker, *hotbar_slot, *quote);
+            }
+            #[cfg(target_arch = "wasm32")]
             protocol::ItemAction::PlanBuild { .. } => {
-                #[cfg(not(target_arch = "wasm32"))]
-                let _ = self.take_build_offer(i);
-                return self.refuse_item_action(i, req.seq, ItemNote::LookAgain);
+                return self.refuse_item_action(i, req.seq, ItemNote::NotNow);
             }
         };
         let (accepted, consume_held, note) = match served {
