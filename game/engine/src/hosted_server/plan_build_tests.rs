@@ -219,6 +219,25 @@ fn a_mark_the_world_cannot_record_is_cleared_before_the_build_binds_it() {
 }
 
 #[test]
+fn a_mark_the_world_can_record_stays_on_the_anchor() {
+    // Control for the test above: the same press with no foreign row writes the row and keeps the mark.
+    let (_g, mut hs, mut u, a) = ready_rig("b-own-mark");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 1);
+    give(&mut hs, slot, crate::block::OAK_PLANKS, 1);
+    let (marker, rows) = quote(&mut hs, &mut u, 1, a, 0, 0).expect("Ready");
+    let key = crate::plan_mark::MarkKey([5; 32]);
+    let offer = hs.plan_uploads.seats.get_mut(&slot).unwrap().offer.as_mut().unwrap();
+    offer.mark = Some(crate::plan_mark::Mark { key, sig: [0; 64] });
+    offer.plan.set_mark(key);
+    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    let data = anchor_at(&hs, a).expect("an anchor");
+    assert_eq!(data.plan.mark, Some(key), "the anchor's Plan names the row this world wrote");
+    assert!(hs.server.world.plan_tables.marks.get(&key).is_some(), "the row is written");
+}
+
+#[test]
 fn a_fuller_row_refuses_a_thin_upload() {
     let (_g, mut hs, _u, _a) = ready_rig("b-fuller");
     let own = crate::plan_mark::Mark { key: crate::plan_mark::MarkKey([3; 32]), sig: [0; 64] };
