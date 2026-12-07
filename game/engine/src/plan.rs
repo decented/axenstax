@@ -4707,3 +4707,7 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "plan_split_pins.rs"]
+mod split_pins; // Tier 3 S6b-2 — the local start and capture pinned across the mechanical split.

@@ -211,6 +211,12 @@ pub enum PacketType {
     /// `works_wire::WorkReply` (a body of labels only, at most 8 KiB, or `None` for closed), sent to
     /// the asker alone, reach-checked, refreshed at most once per 20 ticks per seat.
     WorkView = 85,
+    /// Both ways (protocol v114, Tier 3 S6b-2): a joined Mirror seat 0 sends the host a Plan body in
+    /// file form. Client to server a `plan_upload_wire::PlanUploadUp` (a head, exact chunks under the
+    /// host's credit, or a cancel); server to client a `plan_upload_wire::PlanUploadDown` (an ack per
+    /// chunk, a build quote, `Taken` for a capture, or why not), to the uploader only. The
+    /// discriminant is on both targets; the payload types are native only.
+    PlanUpload = 86,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -1553,6 +1559,13 @@ pub enum ItemAction {
     /// item and predicts nothing. Index 18, after S6b-1's `PlanCopy` = 17 (it was 17, after `Hearth`
     /// = 16, on `tier3-s9`, and moved at the merge under protocol 113).
     Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
+    /// v114 (Tier 3 S6b-2) — start an auto-build of the Plan this seat uploaded on packet 86 under
+    /// `upload_seq`, at `anchor` turned `rot` (0..=3), spending the one-use offer its `Ready` opened.
+    /// `marker` is the admitted body's marker the `Ready` named, `quote` the
+    /// `plan_upload_wire::quote_digest` of the rows it quoted (the press buys the price it was shown),
+    /// `hotbar_slot` the selected slot. Fixed size: no rows travel. The authority rejudges everything
+    /// and commits in one call; a press with no live matching offer is `ItemNote::LookAgain`.
+    PlanBuild { upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, quote: [u8; 32] },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -3446,7 +3459,12 @@ pub struct ServerAnnouncePacket {
 ///   joined Plaque view stands within 12 blocks of the plaque (the Raise's reach, so the raising-day window a
 ///   joined client opens when a Work in view turns raised stands); other views keep container reach. The client's
 ///   packet-85 arm is native only. A v112 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 113;
+///
+/// v114 (Tier 3 S6b-2): packet 86 `PlanUpload` (a joined Mirror seat's Plan body in file form: up
+///   `Head` 0, `Chunk` 1, `Cancel` 2; down `Ack` 0, `Ready` 1, `None` 2, `Taken` 3), `ItemAction::PlanBuild
+///   { upload_seq, anchor, rot, marker, hotbar_slot, quote }` (= 19, fixed size: the quote travels as its
+///   digest), `ItemNote` 42 to 45, packet 81's reply `MarkedHead` (= 3). A v113 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 114;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3536,6 +3554,7 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         83 => PacketType::GateState,
         84 => PacketType::GateEntered,
         85 => PacketType::WorkView,
+        86 => PacketType::PlanUpload,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -3674,7 +3693,8 @@ mod tests {
         // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
-        assert_eq!(super::PROTOCOL_VERSION, 113);
+        // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
+        assert_eq!(super::PROTOCOL_VERSION, 114);
     }
 
     #[test]
@@ -5039,6 +5059,26 @@ mod tests {
         assert_eq!(&payload[8..12], &1i32.to_le_bytes(), "the stone");
         assert_eq!(&payload[20..24], &7u32.to_le_bytes(), "the opening");
         assert_eq!(&payload[24..28], &2u32.to_le_bytes(), "WorkItemOp::RaiseHold = 2");
+        // v114 (Tier 3 S6b-2) — PlanBuild = 19, fixed size: the upload, anchor, rot, marker, slot, quote digest.
+        let build = ItemActionPacket {
+            seq: 28,
+            action: ItemAction::PlanBuild { upload_seq: 0x0102_0304, anchor: [-7, 64, 9], rot: 3, marker: [0x11; 32], hotbar_slot: 2, quote: [0x22; 32] },
+            events_applied: 5,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &build);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), build);
+        assert_eq!(&payload[4..8], &19u32.to_le_bytes(), "PlanBuild = 19");
+        assert_eq!(&payload[8..12], &0x0102_0304u32.to_le_bytes(), "the upload");
+        assert_eq!(&payload[12..16], &(-7i32).to_le_bytes(), "the anchor");
+        assert_eq!(&payload[20..24], &9i32.to_le_bytes());
+        assert_eq!(payload[24], 3, "rot");
+        assert_eq!(&payload[25..57], &[0x11; 32], "the marker");
+        assert_eq!(payload[57], 2, "the selected slot");
+        assert_eq!(&payload[58..90], &[0x22; 32], "the quote digest");
+        assert_eq!(&payload[90..94], &5u32.to_le_bytes(), "events_applied");
+        assert_eq!(&payload[94..], &0u32.to_le_bytes(), "and the hand closes it");
 
         let outcome = ItemActionOutcomePacket {
             seq: 12,

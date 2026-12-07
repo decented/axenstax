@@ -361,6 +361,8 @@ mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken th
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_body_wire; // Tier 3 S6b-1 — packet 81 PlanBody: a joined seat's read of a plaque's Plan, exact chunks, bounded before allocation. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_upload_wire; // Tier 3 S6b-2 — packet 86 PlanUpload: a joined Mirror seat's Plan body in file form (build quote or capture credit), exact chunks under the host's acks. Native only.
 mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
 mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
 mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.

@@ -3402,6 +3402,11 @@ impl HostedServer {
             protocol::ItemAction::Work { stone, opening, op } => {
                 return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
+            // BRIDGE: Tier 3 S6b-2 Agent 1 — no build offer exists yet, so every press finds none (`LookAgain`, pays
+            // nothing). Replace when Agent 2 lands the serve (plan final §4.4: Strict arm, offer, rejudge, commit).
+            protocol::ItemAction::PlanBuild { .. } => {
+                return self.refuse_item_action(i, req.seq, ItemNote::LookAgain);
+            }
         };
         let (accepted, consume_held, note) = match served {
             Ok(n) => (true, n, ItemNote::None.to_wire()),

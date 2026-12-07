@@ -203,6 +203,14 @@ pub enum ItemNote {
     SignInToHelp = 40,
     /// Tier 3 S9-9 (v113) — a hold on a Work that is not in its Raise.
     NotRaising = 41,
+    /// Tier 3 S6b-2 (v114) — a joined auto-build whose quoted blocks the seat's window does not hold.
+    NeedsMaterials = 42,
+    /// Tier 3 S6b-2 (v114) — the starter already has `BUILDS_PER_KEY` unfinished joined builds.
+    TooManyBuilds = 43,
+    /// Tier 3 S6b-2 (v114) — a joined auto-build needs a signed-in person (O-B16).
+    SignInToBuild = 44,
+    /// Tier 3 S6b-2 (v114) — the world's author table has no room to record the builder.
+    NoRoomForBuilder = 45,
 }
 
 impl ItemNote {
@@ -255,6 +263,10 @@ impl ItemNote {
             39 => NoRoomToRecord,
             40 => SignInToHelp,
             41 => NotRaising,
+            42 => NeedsMaterials,
+            43 => TooManyBuilds,
+            44 => SignInToBuild,
+            45 => NoRoomForBuilder,
             _ => None,
         }
     }
@@ -271,6 +283,10 @@ impl ItemNote {
             NoRoomToRecord => Some(crate::works::table::NO_ROOM_AT_THE_PLAQUE),
             SignInToHelp => Some("Sign in to help raise it."),
             NotRaising => Some("This Work isn't being raised now."),
+            NeedsMaterials => Some("You don't have the blocks this build needs."),
+            TooManyBuilds => Some("You have two builds going here. Let one finish first."),
+            SignInToBuild => Some("Sign in to build in someone else's world."),
+            NoRoomForBuilder => Some("This world can't record another builder."),
             NotHungry => Some("You're not hungry."),
             NotFood => Some("You can't eat that."),
             NotNight => Some("You can only sleep at night."),
@@ -866,6 +882,10 @@ mod tests {
             ItemNote::NoRoomToRecord,
             ItemNote::SignInToHelp,
             ItemNote::NotRaising,
+            ItemNote::NeedsMaterials,
+            ItemNote::TooManyBuilds,
+            ItemNote::SignInToBuild,
+            ItemNote::NoRoomForBuilder,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
@@ -878,7 +898,12 @@ mod tests {
         // Tier 3 S9-9 (v113) — LookAgain keeps S6b-1's 34 (the merge is one line); the Works notes follow from 35.
         assert_eq!((ItemNote::LookAgain.to_wire(), ItemNote::NotYet.to_wire(), ItemNote::NotRaising.to_wire()), (34, 35, 41));
         assert_eq!(ItemNote::LookAgain.toast(), None, "shown in the window");
-        assert_eq!(ItemNote::from_wire(42), ItemNote::None);
+        // Tier 3 S6b-2 (v114) — the joined auto-build's four refusals follow NotRaising.
+        assert_eq!(
+            (ItemNote::NeedsMaterials.to_wire(), ItemNote::TooManyBuilds.to_wire(), ItemNote::SignInToBuild.to_wire(), ItemNote::NoRoomForBuilder.to_wire()),
+            (42, 43, 44, 45)
+        );
+        assert_eq!(ItemNote::from_wire(46), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);
