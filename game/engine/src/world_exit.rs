@@ -586,7 +586,11 @@ impl crate::GameState {
         self.plan_files.new_visit();
         // Tier 3 S9-3 — and a Great Works window opened in it belongs to nobody.
         self.works_windows.new_visit();
-        for seat in &mut self.players { seat.open_work_stone = None; }
+        for seat in &mut self.players {
+            seat.open_work_stone = None;
+            // S9 merge review — and a joined Work window: its view ends with the connection below.
+            seat.open_joined_work = None;
+        }
         let joined = self.remote_client.is_some();
         // Reaching the line after this means any save it asked for landed
         // (and dropped the autosave it superseded).

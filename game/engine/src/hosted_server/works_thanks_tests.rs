@@ -215,8 +215,11 @@ fn a_thanks_reply_arriving_after_death_or_world_change_attaches_nothing() {
         assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: the body arrived, then the close; no window");
         assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}: the thanks itself stands");
 
-        // A world change: the client's window closes (as `close_joined_work` does at a world change) while the
-        // served thanks' body-bearing reply is in flight.
+        // A world change (S9 merge review, Codex minor 6): the client leaves the world as `GameState::leave_world`
+        // tears a joined session down (the client says `Disconnect` and is dropped, unread) while the served
+        // thanks' body-bearing reply is in flight. The server ends the view with the slot and sends nothing more;
+        // the GPU twin `game_harness_a_joined_world_change_with_a_thanks_reply_in_flight_attaches_nothing` drives
+        // `leave_world` itself.
         let (mut j, plaque) = rig(&format!("wt-change-{mode:?}"), mode, Some(GIVER));
         let (opening, offer) = open_plaque(&mut j, plaque);
         assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [(true, 0)], "{mode:?}: served");
@@ -224,14 +227,22 @@ fn a_thanks_reply_arriving_after_death_or_world_change_attaches_nothing() {
             j.hs.tick();
         }
         assert!(j.hs.work_slots[j.i].open().is_some_and(|o| o.offer != offer), "{mode:?}: a body-bearing reply in flight");
-        j.rc.close_work();
-        j.rc.poll();
-        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: nothing attaches to a closed window");
-        for _ in 0..30 {
-            j.pump();
+        j.rc.disconnect();
+        for _ in 0..5 {
+            j.hs.tick();
         }
-        assert!(j.rc.work_target().is_none() && j.rc.work_body().is_none(), "{mode:?}: nor later");
-        assert!(j.hs.work_slots[j.i].open().is_none(), "{mode:?}: the server's view ended with the close");
+        assert!(j.hs.disconnected[j.i], "{mode:?}: the slot is released by the leave");
+        assert!(j.hs.work_slots[j.i].open().is_none(), "{mode:?}: the server's view ended with the slot");
+        assert_eq!(thanks_from(&j, GIVER), 1, "{mode:?}: the thanks itself stands");
+        let src = include_str!("../world_exit.rs");
+        let leave = src.find("pub(crate) fn leave_world(").expect("leave_world");
+        let body = &src[leave..];
+        let (visit, closed, gone) = (
+            body.find("self.works_windows.new_visit();").expect("the visit ends"),
+            body.find("seat.open_joined_work = None;").expect("the joined window goes"),
+            body.find("if let Some(mut client) = self.remote_client.take()").expect("the client is taken and dropped"),
+        );
+        assert!(visit < gone && closed < gone, "{mode:?}: the window and the visit end before the client is dropped");
     }
 }
 

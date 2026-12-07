@@ -479,8 +479,56 @@ fn game_harness_a_joiner_thanks_and_hangs_a_ribbon_at_the_plaque() {
     assert_eq!(work_row(&server.server.world, stone).ribbons, vec![(spot, person(OTHER))]);
 }
 
+/// S9 merge review (Codex minor 6) — a joiner thanks at the plaque and leaves the world (`GameState::leave_world`,
+/// the real teardown) while the served thanks' body-bearing reply is in flight: the joined window and the client go
+/// with the visit, the server's view ends with the slot, and the thanks stands.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_joined_world_change_with_a_thanks_reply_in_flight_attaches_nothing() {
+    const GIVER: u8 = 1;
+    const OTHER: u8 = 3;
+    let (mut hg, mut server, slot, stone) = joined_site("works-joined-leave", GIVER);
+    let place = PlaceKey::new(stone.0.div_euclid(16), stone.2.div_euclid(16));
+    let mut row = testing::raised(place, stone);
+    row.ribbons.clear();
+    row.deeds.push((1, 1, person(OTHER)));
+    let plaque = crate::works::plaque::plaque_cell(&row).expect("a plaque cell");
+    server.server.world.works.pick(row).expect("the row fits");
+    both(&mut hg, &mut server, plaque, block::WORK_PLAQUE);
+    for _ in 0..3 {
+        harness_step(&mut server, &mut hg);
+    }
+    aim(&mut hg, 0, centre(plaque));
+    right_click(&mut hg);
+    for _ in 0..4 {
+        harness_step(&mut server, &mut hg);
+    }
+    hg.frames(1);
+    click_words(&mut hg, "Give thanks", 0);
+    for _ in 0..4 {
+        harness_step(&mut server, &mut hg);
+    }
+    let offer = server.work_slot_for_test(slot).open().map(|o| o.offer).expect("the view is open");
+    // The server alone runs on: the new body goes out under a new offer, unread by the client.
+    for _ in 0..25 {
+        server.tick();
+    }
+    assert!(server.work_slot_for_test(slot).open().is_some_and(|o| o.offer != offer), "a body-bearing reply in flight");
+    assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Abandon, crate::world_exit::ExitTo::Lobby), "left");
+    assert!(hg.state.remote_client.is_none(), "the client went with the world");
+    assert_eq!(hg.state.players.first().and_then(|p| p.open_joined_work), None, "no joined window");
+    for _ in 0..5 {
+        server.tick();
+    }
+    assert!(server.work_slot_for_test(slot).open().is_none(), "the server's view ended with the slot");
+    let r = work_row(&server.server.world, stone);
+    assert_eq!(r.thanks.iter().filter(|t| t.from == person(GIVER)).count(), 1, "the thanks stands");
+}
+
 /// S9-9 — the joined death screen: the authority's `DiedOf.kept_at_hearth` (`OwnLifeEvent::Died(_, Some(true))`)
-/// draws "You kept everything you carried."; a death it says was not kept does not.
+/// draws "You kept everything you carried."; a death it says was not kept does not. The half before this (a real
+/// halo death settled by the authority, its `DiedOf` sent and decoded into `Died(_, Some(true))` by a real client)
+/// is driven without a GPU by `hosted_server::hearth_death_tests::a_joiner_dying_on_the_completion_beat_is_told_what_the_authority_decided`.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_joined_death_kept_by_a_halo_says_so_on_the_death_screen() {
