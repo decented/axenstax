@@ -3712,31 +3712,44 @@ impl HostedServer {
             self.remote_may_touch(sp, pos.0, pos.2).is_ok()
                 && economy_owner_allows(&self.server.world, pos, self.server.world.get_block(pos.0, pos.1, pos.2), npub.as_deref())
         }) else { return };
-        let mirror = sp.verified_pubkey.is_some() && !self.strict_slot(i);
-        let now = self.server_tick;
-        let mut design_hash = None;
-        if mirror
-            && self.plan_uploads.host_scan_left(now)
-            && self.upload_seat(i).is_some_and(|seat| seat.scans.try_take(1, now))
-            && self.plan_uploads.take_host_scan(now)
-        {
-            #[cfg(test)]
+        // The scan, its budgets and the pending capture are native only: the web build has no joiners and no
+        // `plan_uploads` (it only removes the paper).
+        #[cfg(not(target_arch = "wasm32"))]
+        let design_hash = {
+            let mirror = sp.verified_pubkey.is_some() && !self.strict_slot(i);
+            let now = self.server_tick;
+            let mut design_hash = None;
+            if mirror
+                && self.plan_uploads.host_scan_left(now)
+                && self.upload_seat(i).is_some_and(|seat| seat.scans.try_take(1, now))
+                && self.plan_uploads.take_host_scan(now)
             {
-                self.plan_uploads.scans_run += 1;
+                #[cfg(test)]
+                {
+                    self.plan_uploads.scans_run += 1;
+                }
+                design_hash = crate::plan::capture_from_tiles(&self.server.world, &tiles, "survival")
+                    .ok()
+                    .map(|c| crate::plan_wash::design_hash(&c.data));
             }
-            design_hash = crate::plan::capture_from_tiles(&self.server.world, &tiles, "survival")
-                .ok()
-                .map(|c| crate::plan_wash::design_hash(&c.data));
-        }
+            design_hash
+        };
         crate::plan::remove_capture_paper(&mut self.server.world, &tiles);
-        let Some(design_hash) = design_hash else { return };
-        let Some(seat) = self.upload_seat(i) else { return };
-        let (attach_gen, life) = (seat.attach_gen, seat.life);
-        seat.pending.retain(|p| now.saturating_sub(p.at) <= plan_upload::PENDING_CAPTURE_TICKS && p.mint_seq != mint_seq);
-        if seat.pending.len() >= plan_upload::PENDING_CAPTURES {
-            seat.pending.remove(0);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(design_hash) = design_hash {
+            let now = self.server_tick;
+            if let Some(seat) = self.upload_seat(i) {
+                let (attach_gen, life) = (seat.attach_gen, seat.life);
+                seat.pending
+                    .retain(|p| now.saturating_sub(p.at) <= plan_upload::PENDING_CAPTURE_TICKS && p.mint_seq != mint_seq);
+                if seat.pending.len() >= plan_upload::PENDING_CAPTURES {
+                    seat.pending.remove(0);
+                }
+                seat.pending.push(plan_upload::PendingCapture { attach_gen, life, mint_seq, design_hash, at: now });
+            }
         }
-        seat.pending.push(plan_upload::PendingCapture { attach_gen, life, mint_seq, design_hash, at: now });
+        #[cfg(target_arch = "wasm32")]
+        let _ = mint_seq;
     }
 
     /// C3c-2 — the hotbar slot an item action of joiner `i` names, or its

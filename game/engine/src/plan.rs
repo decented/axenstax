@@ -805,19 +805,18 @@ pub fn checked_capture_tiles(
     Ok(tiles)
 }
 
-/// Connectivity flood: from every block sitting directly on a paper tile,
-/// flood through SOLID (non-air) blocks face-to-face (6-connected), staying
-/// in the columns above the paper footprint and under MAX_HEIGHT. Returns
-/// every reached non-air cell. Air breaks the flood (disconnected ceilings /
-/// overhangs excluded).
-///
-/// # Panics
-///
-/// Panics if `tiles` is empty. The caller (`capture`) already guards this;
-/// the assert is a defensive precondition for other callers.
-pub fn capture_connected_volume(world: &World, tiles: &[(i32, i32, i32)]) -> Vec<(i32, i32, i32)> {
-    connected_volume_blocks(world, tiles).into_iter().map(|(p, _)| p).collect()
-}
+// Connectivity flood: from every block sitting directly on a paper tile,
+// flood through SOLID (non-air) blocks face-to-face (6-connected), staying
+// in the columns above the paper footprint and under MAX_HEIGHT. Returns
+// every reached non-air cell. Air breaks the flood (disconnected ceilings /
+// overhangs excluded).
+//
+// # Panics
+//
+// Panics if `tiles` is empty. The caller (`capture`) already guards this;
+// the assert is a defensive precondition for other callers.
+//
+// (The flood is `connected_volume_blocks`, below; S6b-2 removed the cells-only wrapper.)
 
 // Tier 3 S6b-2 (plan final §R.4f) — test-only scan counters: cells visited (unique) and `get_block` reads, summed
 // over every `connected_volume_blocks` since the last `take_scan_counts`.
@@ -832,11 +831,11 @@ pub(crate) fn take_scan_counts() -> (u64, u64) {
     SCAN_COUNTS.with(|c| c.replace((0, 0)))
 }
 
-/// [`capture_connected_volume`] with each reached cell's block, read once (Tier 3 S6b-2, §R.4f): a scan reads each
+/// The connectivity flood above, returning each reached cell with its block, read once (Tier 3 S6b-2, §R.4f): a scan reads each
 /// seed once and each visited cell's six neighbours, so at most `tiles + 6 x 32³` reads, never re-reading a cell
-/// it keeps. Same order as `capture_connected_volume`.
+/// it keeps. Same order as the flood always had.
 fn connected_volume_blocks(world: &World, tiles: &[(i32, i32, i32)]) -> Vec<((i32, i32, i32), u16)> {
-    assert!(!tiles.is_empty(), "capture_connected_volume requires at least one tile");
+    assert!(!tiles.is_empty(), "connected_volume_blocks requires at least one tile");
     #[cfg(test)]
     let reads = std::cell::Cell::new(0u64);
     let read = |x: i32, y: i32, z: i32| {
