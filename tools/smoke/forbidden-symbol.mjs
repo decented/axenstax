@@ -144,6 +144,13 @@ const FORBIDDEN = [
   ["PlanBodyRequest", "packet 81's read request (S6b-1, plan_body_wire) is native only — the web joins nobody"],
   ["PlanBodyReply", "packet 81's head, chunk and refusal (S6b-1, plan_body_wire) are native only — the web joins nobody"],
   ["Taking a copy...", "the joined plaque window's button (S6b-1, B8) is native only — the web joins nobody"],
+  // Tier 3 S6b-2: packet 86 (plan_upload_wire, plan_upload_client, the host's plan_upload*) and packet 81's
+  // marked head are cfg'd off wasm, so their serde names must not reach the bundle. (The client's build record
+  // is `PlanBuildsClient` in plan_build_client.rs, native only, with no serde or Debug name to scan for.)
+  ["PlanUploadUp", "packet 86's head, chunk and cancel (S6b-2, plan_upload_wire) are native only — the web joins nobody"],
+  ["PlanUploadDown", "packet 86's ack, quote and refusal (S6b-2, plan_upload_wire) are native only — the web joins nobody"],
+  ["MarkedHead", "packet 81's marked head (S6b-2, plan_body_wire) is native only — the web joins nobody"],
+  ["Auto build isn't open to this seat here.", "the joined Plan Build panel (S6b-2, plan_build_panel) is native only — the web joins nobody"],
   // Tier 3 S9-9: the joined Great Works window (packet 85). The client's arm is cfg'd off wasm and no web code
   // builds a reply, so the reply type's serde name must not reach the bundle.
   ["WorkReply", "the joined Great Works window (packet 85) is native only — the web joins nobody"],

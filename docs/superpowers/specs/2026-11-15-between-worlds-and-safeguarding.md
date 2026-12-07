@@ -279,7 +279,7 @@ which this section summarises and which wins where they differ.
 - **The `PlanLicense` field** is kept in the data for layout stability and is no longer shown, chosen or read by
   any rule.
 - **A joined seat cannot take a copy until S6b.** Its plaque window says "Copies are taken on the host's own
-  screen for now."
+  screen for now." (Superseded: S6b-1 and S6b-2 below. A Strict seat and the second and later joined seats still see it.)
 
 **As built (S6a, 2026-11-25).** Everything above was built as written, with these differences. The full list is the plan's
 "As built (S6a)" (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`, S6).
@@ -331,6 +331,26 @@ the wire; Spec 05 §16.13 the window.
   it held.
 - **The folio** gains an unmarked entry for an accepted joined copy, only under the press's sign-in (O2).
 - **Limits** are in §10.
+
+**As built (S6b-2, 2026-12-07, branch `tier3-s6b2`, protocol 114).** A signed-in joined Mirror seat uploads a Plan
+body in file form (packet 86) and auto-builds it in the host's world (`ItemAction::PlanBuild`); a joined capture can
+credit its maker on the host; a joined copy of a plaque whose mark row the host vouches for is a **marked** copy
+(packet 81 `MarkedHead`). Spec 04 §4.2k has the wire, Spec 05 §16.13 the play, Spec 08 §9.0.4 the security.
+- **Mirror-only (mode parity, as built).** Copies (S6b-1, owner call O1), auto-build and capture credit are all
+  Mirror-only. A Strict seat's upload head is `NotNow`, its typed `PlanBuild` is refused `NotHere` (a world fact; the
+  seat stays, and the panel says "Auto build isn't open to this seat here. Use Guided."), its capture is never
+  credited, and it keeps Guided build-along. Acceptance: `a_strict_seat_cannot_auto_build`,
+  `the_refused_panel_still_offers_guided` (GPU) and `a_strict_capture_is_never_credited`. The plan's
+  `a_strict_upload_head_is_not_now` was not written as a test of that name (the head's Strict arm is in
+  `plan_upload_serve.rs`'s NotNow check).
+- **What travels.** No typed text and no new title-derived field (the host refuses a body that is not its own file
+  form); the mark key, signature and vouched ancestors when the Plan is marked. The starter and the credited maker
+  are the connection's verified key, never a field of the body. Strikes, counts and tokens are memory only.
+- **No Stop** for any ordinary auto-build, local or joined (O-B14). The unused lock spills at the anchor on
+  completion; an unpicked spill is gone when the world closes (O-B21).
+- **Household limits** `PlansIn` / `PlansOut` are read at the same arms as before (file open, `/import`, Save to
+  file), unchanged. A marked joined copy is a Plan in the bag like any other, so `PlansOut` off refuses its Save to
+  file by the same check; the plan's dedicated test for that case was not written.
 
 ## 3. The maker's mark and where names live (B4, B5, B6, B10)
 
@@ -1371,9 +1391,16 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
+- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. No Stop, for a joined or a local
+  auto-build: a regretted build runs to its end, and its unused lock lands at the anchor, not in the bag, where an
+  unpicked spill is gone when the world closes. At most two builds a key at once. A lock that needs a block still
+  arriving, or that meets a whole-window install still waiting, is refused until the ack ("You don't have the blocks
+  this build needs."). A leave after the debit and a crash before the next world save lose the lock (never
+  duplicate it). A Creative joined build over a foreign Plot is refused at the quote (the stamp's rule). Art
+  captures are never credited. No lent twins through `LentSim` were written for the panel.
 - **Open Plans (S6b-1): a joined seat.** Only seat 0 of a joined game in the Mirror mode takes a copy. A Strict seat, and
   a joined split-screen seat but the first, keeps the small window with "Copies are taken on the host's own screen for
-  now.". A joined copy is unmarked (no maker's mark, no ancestor credit). Its first price line is the client's own guess
+  now.". A joined copy was unmarked in S6b-1; since S6b-2 a plaque whose mark row the host vouches for gives a marked copy. Its first price line is the client's own guess
   until the host's quote arrives; the button is never disabled for want of paper, so a stale guess cannot stop a free
   copy. A read stops "Try again in a moment." after 10 s with no chunk or 30 s with no checked body, and the host's offer
   lives 30 s after the last chunk, so a seat whose window is busy that long is asked to look again. A refused take is

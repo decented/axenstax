@@ -13,6 +13,11 @@
 //! leaves the joiner's machine; the host refuses a body that is not its own file form. The head
 //! carries no marker of the held Plan (that would be title-derived; plan final §8). Every bound is
 //! checked by the host before it allocates, with packet 81's own constants.
+//!
+//! No new title-derived field is in this protocol. One existing value moves (plan final §R.5a, Spec 08
+//! §9.0.4): a joined capture newly marked here is re-reported through `PlanMinted`, and since
+//! `plan::marker` hashes the body and the mark key is part of it, the C3c-3a window marker for that Plan
+//! takes a new value on the same channel. It is saved nowhere new.
 #![allow(dead_code, unused_imports)] // BRIDGE: Tier 3 S6b-2 — `COULD_NOT_READ`, `is_strike` and `MAX_CHUNKS` are read by the panel (Agent 3) and the judge (Agent 2); remove when they land.
 
 

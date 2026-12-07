@@ -1212,7 +1212,7 @@ as an installable npm dependency.
   a new life or connection, by the handover freeze and after `OFFER_LIFE_TICKS` (600). A replayed or forged take is
   answered "Look again" and changes nothing.
 - **What leaves the host.** Only the canonical unmarked copy of a body the host's keep has checked: no mark, no
-  marker, no typed text, lineage rebuilt from its own design hash. Nothing is saved for a read or an offer.
+  marker, no typed text, lineage rebuilt from its own design hash. (Since S6b-2, §9.0.4: a copy of a plaque whose mark row the host vouches for also carries that mark and its vouched ancestors, still with no typed text.) Nothing is saved for a read or an offer.
 - **Memory.** The host bounds a read by its read bucket, one read per seat, a 2 MiB host total by projection, a
   two-chunk credit window per seat and, where the transport reports its queue, a 256 KiB headroom. The window is
   **chunk payload credit** and the connection's, not the read's: the client acks every chunk on receipt (a read it
@@ -1247,6 +1247,64 @@ as an installable npm dependency.
   of chunk payload plus the small frames above, a client acking ahead can let more in, and a link near the cutoff
   can be pushed over by a Plan frame, as by any other frame. A `HostHandle::queued_bytes` accessor in the fray crate (so the 256 KiB headroom could hold
   there too) is later hardening and an owner call.
+
+### 9.0.4 A joiner's upload, auto-build and capture credit (Tier 3 S6b-2, protocol v114)
+
+Built on branch `tier3-s6b2`, awaiting merge. Wire and order of checks: Spec 04 §4.2k.
+
+- **No `held_marker`.** An upload head carries no digest of the Plan the joiner holds: a whole-Plan `plan::marker`
+  hashes the title, so it would be a title-derived field on the wire. The head carries only `form_marker`, the
+  marker of the body in **file form** (no title, author, link names, licence or Master), and the host refuses any
+  body that is not its own file form (`NotFileForm`, a strike). There is **no new title-derived field in the upload
+  protocol** (packet 86, `PlanBuild`, `MarkedHead`). The host does not check that the joiner holds the Plan it
+  uploads: `hotbar_slot` only names the server copy's item for the reach rule (a Reach Claw), and a Plan built from
+  is not consumed. This is within the believed-item debt (C3), not a new path; a plan default had a log-only
+  "slot holds a Plan" tally, which is **not built**.
+- **The C3c-3a window marker, stated.** The existing window marker (`plan::marker` of each Plan a Mirror joiner
+  holds, reported through `PlanMinted` since C3c-3a, v83) keeps its form and channel and is saved nowhere new. Its
+  **value changes** in one case: a joined capture newly marked here is re-reported through `PlanMinted`, and the
+  mark key is part of the body `plan::marker` hashes, so that Plan's window marker takes a new title-derived value
+  on the same channel (owner call O-B15, extended; re-keying the window marker is its own slice).
+- **Upload caps.** Before any decode, a bounded 8-byte prefix gates each tag-86 frame: 6 frames, 1 head and 4 chunks
+  a seat a tick, 24 chunks a host a tick; an upload token bucket per seat (6, one back every 200 ticks); one live or
+  queued upload a seat; 1 MiB a body (deflated and inflated) in at most 64 chunks of 16 384 bytes, checked before
+  allocation; a two-chunk credit window; an ack only while the reply fits the link's headroom; a 600-tick deadline;
+  one admission a tick. `TooLarge`, `Malformed`, `WrongMarker` and `NotFileForm` are strikes, and three strikes
+  close the seat's uploads for its connection. Strikes, tokens and counts are memory only: never shown, sent or
+  saved, and no per-person score.
+- **Retained bytes.** At most 4 MiB a host (`HOST_UPLOAD_BYTES`), counted as encoded bytes held: every live or queued
+  upload's declared `len`, every offer's encoded Plan plus 6 bytes a quote row, and 32 bytes a pending capture,
+  reserved at the head and checked again at the offer. A pending capture is at most 2 a seat for 1 200 ticks; an offer
+  lives 600 ticks; the freeze and a seat's release drop all of it.
+- **The raw-first lock.** At commit the host takes the build's materials from the copy's **raw** window first, then
+  queues `WindowEvent::LockMaterials` at N for the client (a no-op on the host). Between commit and N the locked
+  units are gone from the raw copy, so no placement, use, mint, deposit or Q-drop can spend them twice; a placement of
+  a unit the copy no longer holds is a logged mismatch (the existing C3 debt), never a second debit.
+- **The probe fold.** Before the commit, `window_events::fold_probe` locks the rows on a clone of the raw window and
+  folds every waiting event over it. `NeedsMaterials` when the lock is short, when a waiting event (a take, a
+  correction take, wear) would fall further short than it already does, when the lock needs a `Grant` still waiting
+  (O-B19), and **while a `Replace` or an installing `PackCanonical` is waiting**: such an install applied after the
+  raw debit would put the locked units back, a duplicate.
+- **`canonical_frontier`.** The client's inbox keeps the number of the last canonical window it installed. A build
+  outcome numbered at or below it is already in that window and is not applied again; a `Correction` never moves the
+  frontier. So a death or sync delivered before the outcome cannot take the lock twice.
+- **`lock_unsaved`.** A seat whose lock was debited but whose record has not been published since carries
+  `lock_unsaved` (memory only). A lent world save that meets a refused joiner row for such a seat stops **before its
+  commit**, so the world never saves an anchor beside an undebited record (a duplicate on restart). A `PlanBuild` is
+  also `NotNow` when the seat's record cannot be saved at all. Crash after a leave and before the next world save:
+  the lock is lost, never duplicated (O-B20).
+- **The plaque column.** The Plot check runs on every footprint column **and the plaque's column**
+  (`plan::plaque_columns`), at the quote and again at serve, so a build cannot set its plaque on another player's
+  Plot; Creative too. A Plot claimed after the start skips its cells into the leftovers.
+- **Capture credit.** The host scans the joiner's capture itself (`capture_and_take`): seat and host scan tokens are
+  charged before the scan, a pending capture is parked only if the scan made a Plan, and an upload is credited only
+  when its design hash equals the host's own scan. `credit_maker` never overwrites a maker. A credited key is the
+  connection's verified key, never a field of the body.
+- **Marked copies.** A joined copy carries a mark row only where the host vouches for it; the body carries no key
+  (file form), and the receiver checks the file form explicitly before `admit` verifies the mark. A changed row,
+  ancestry or binding during the send is `Changed`.
+- **Mirror only.** A Strict seat neither uploads (`NotNow`), builds (`NotHere`, a world-fact refusal, the seat
+  stays) nor is credited.
 
 ### 9.1 Authentication Methods
 
