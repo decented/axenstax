@@ -583,3 +583,24 @@ fn the_probe_refuses_a_lock_the_raw_copy_cannot_cover() {
 
 #[path = "plan_build_settle_tests.rs"]
 mod settle;
+
+/// Plan final §8 (Mirror-only) — a Strict seat's `PlanBuild` is refused `NotHere` before the offer is touched,
+/// the seat stays, nothing is debited or anchored, and the panel says "Auto build isn't open to this seat here.
+/// Use Guided."
+#[test]
+fn a_strict_seat_cannot_auto_build() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-strict");
+    let slot = u.j.slot;
+    give(&mut hs, slot, crate::block::STONE, 3);
+    give(&mut hs, slot, crate::block::OAK_PLANKS, 3);
+    let (marker, rows) = quote(&mut hs, &mut u, 1, a, 0, 0).expect("Ready (Mirror)");
+    let seats = hs.server.players.len();
+    hs.server.players[slot].inventory_mode = crate::action_identity::InventoryMode::Strict;
+    let out = press(&mut hs, &mut u, 2, 1, a, 0, marker, 0, &rows);
+    assert_eq!(refused(&out), Some(ItemNote::NotHere));
+    assert_eq!(hs.server.players.len(), seats, "the seat stays");
+    assert!(hs.server.players[slot].verified_pubkey.is_some(), "and is still the signed joiner");
+    assert!(anchor_at(&hs, a).is_none(), "no anchor");
+    assert_eq!((held(&hs, slot, crate::block::STONE), held(&hs, slot, crate::block::OAK_PLANKS)), (3, 3), "nothing debited");
+    assert_eq!(crate::plan_build_panel::build_refusal_words(ItemNote::from_wire(out.note)), "Auto build isn't open to this seat here. Use Guided.");
+}

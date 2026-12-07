@@ -2656,6 +2656,12 @@ impl RemoteClient {
         self.keyless
     }
 
+    /// Test only: this client as a signed joiner (the harness joins as a guest, then signs the server's seat).
+    #[cfg(test)]
+    pub(crate) fn set_keyless_for_test(&mut self, keyless: bool) {
+        self.keyless = keyless;
+    }
+
     /// The same, to sweep regions the client no longer holds.
     pub fn region_people_mut(&mut self) -> &mut crate::region_people::RemotePeople {
         &mut self.region_people

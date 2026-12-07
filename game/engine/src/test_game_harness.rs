@@ -4271,77 +4271,79 @@ mod tests {
         }
     }
 
-    /// C3c-3r (decision 4) — the Plan Build panel's Auto choice while joined:
-    /// refused, nothing locked, no anchor, no cells; the panel's pending
-    /// choice stays so Guided is one click away. Alone it starts a build.
-    /// Tier 3 S7 — in Survival, with the anchor inside a Village whose crew
-    /// rule (`places::crews::panel_line`) would give this body the guest line:
-    /// the joined panel shows no crew line, and the stocked bag (Glass, every
-    /// cell paid) is untouched; alone, the same Auto locks it.
+    /// Tier 3 S6b-2 (§11, §8) — the joined panel's Auto refused on the client (a guest: "Sign in to build in
+    /// someone else's world."): nothing is uploaded or asked, no anchor, the bag untouched, and the panel stays,
+    /// so Guided is one click away; pressing it starts the guided build. Alone, the same Auto starts a build.
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
-    fn game_harness_a_joiner_cannot_auto_build() {
+    fn the_refused_panel_still_offers_guided() {
         isolate_saves();
-        let (mut hg, mut server, _slot) = joined_window_client("auto-build");
-        hg.state.set_play_mode(crate::play_mode::PlayMode::Survival);
+        let (mut hg, mut server, _slot) = joined_window_client("auto-refused");
         let feet = clear_pad(&mut hg, Some(&mut server));
         let anchor = [feet[0], feet[1] - 1, feet[2] - 4];
-        let mut plan = crate::plan::PlanData::debug_3x3_stone();
-        for c in &mut plan.cells {
-            c.block_id = crate::block::GLASS;
-        }
-        // A Village founded by someone else round the anchor, in the client's world.
-        hg.state.world.pace = 2;
-        hg.state.world.places.creative = false;
-        let hearth = (feet[0] + 3, feet[1], feet[2] + 3);
-        crate::test_integration::places::place_hearth(&mut hg.state.world, hearth, &crate::authorship::AuthorKey::Local(7)).expect("a Place");
-        let key = crate::places::state::PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
-        let pin = |hg: &mut HeadlessGame| {
-            let p = hg.state.world.places.places.get_mut(&key).expect("the Place stands");
-            p.life = 800;
-            p.life_rem = 0;
-            p.life_known = true;
-            p.was_alive = true;
-            for c in &mut p.columns {
-                c.eco = 200;
-                c.aim = 200;
-            }
-            for (i, r) in p.rungs.iter_mut().enumerate() {
-                *r = crate::places::state::RungState { progress: if i < 4 { crate::places::state::FULL } else { 0 }, plentiful: i < 4 };
-            }
-        };
-        pin(&mut hg);
-        let at = (anchor[0], anchor[1], anchor[2]);
-        assert_eq!(
-            crate::places::crews::panel_line(&hg.state.world, at, None),
-            Some(crate::places::crews::GUEST_LINE),
-            "control: the rule alone would show this body the guest line"
-        );
-        let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, at, 0));
-        assert_eq!(quote, vec![(crate::block::GLASS, 9)], "every cell is paid");
-        let inv = &mut hg.state.players[0].inventory;
-        *inv = crate::inventory::Inventory::new();
-        assert!(inv.add_item(crate::item::ItemStack::new_block(crate::block::GLASS, 9)).is_none());
-        let glass = |hg: &HeadlessGame| crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::GLASS);
+        let plan = crate::plan::PlanData::debug_3x3_stone();
+        let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, (anchor[0], anchor[1], anchor[2]), 0));
+        assert!(hg.state.players[0].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        let stone = |hg: &HeadlessGame| crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE);
         hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote.clone()));
-        let blocks_before = hg.state.world.get_block(anchor[0], anchor[1], anchor[2]);
         hg.state.choose_auto_build(0, &plan, anchor, 0);
-        assert_eq!(toast_text(&hg).as_deref(), Some(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST));
-        assert!(hg.state.world.construction_anchors.is_empty(), "no build started");
-        // Tier 3 S7 — and no crew row, and no crew line on the panel (joined Crews wait for S6b).
-        assert!(hg.state.world.places.crews.is_empty(), "no crew row");
+        for _ in 0..3 {
+            harness_step(&mut server, &mut hg);
+        }
+        assert_eq!(toast_text(&hg).as_deref(), Some("Sign in to build in someone else's world."));
+        assert_eq!(server.upload_charged_for_test(), 0, "nothing uploaded");
+        assert!(server.server.world.construction_anchors.is_empty() && hg.state.world.construction_anchors.is_empty(), "no build started");
         assert_eq!(hg.state.build_choice_crew_line(0, anchor), None, "the joined panel shows no crew line");
-        assert_eq!(glass(&hg), 9, "the stocked bag is untouched");
-        assert_eq!(hg.state.world.get_block(anchor[0], anchor[1], anchor[2]), blocks_before);
-        assert!(hg.state.players[0].pending_build_choice.is_some(), "the panel stays for Guided");
+        assert_eq!(stone(&hg), 9, "the bag is untouched");
         assert_eq!(hg.state.joiner_actions.len(), 0);
+        assert!(hg.state.players[0].pending_build_choice.is_some(), "the panel stays for Guided");
+        hg.state.choose_guided_build(0, &plan, anchor, 0, crate::build_steps::StepMode::Layers);
+        assert!(hg.state.build_guide.is_some(), "the guided build starts");
+        assert!(hg.state.players[0].pending_build_choice.is_none());
+        assert_eq!(stone(&hg), 9, "Guided takes nothing at the start");
         // Alone, Auto starts the build and locks the bag.
+        hg.state.build_guide = None;
         hg.state.remote_client = None;
-        pin(&mut hg);
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote));
         hg.state.choose_auto_build(0, &plan, anchor, 0);
         assert_eq!(hg.state.world.construction_anchors.len(), 1, "alone, the build starts");
-        assert_eq!(glass(&hg), 0, "alone, the same Auto locks the bag");
-        assert!(hg.state.players[0].pending_build_choice.is_none());
+        assert_eq!(stone(&hg), 0, "alone, the same Auto locks the bag");
+    }
+
+    /// Tier 3 S6b-2 (§11) — a signed Mirror joiner presses Auto: the panel uploads the Plan, the host's `Ready`
+    /// equals the painted quote, so `PlanBuild` goes in the same frame; the host anchors the build with the
+    /// joiner's lock, and the panel closes saying so.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_joiner_auto_builds() {
+        isolate_saves();
+        let (mut hg, mut server, slot) = joined_window_client("auto-builds");
+        server.server.players[slot].verified_pubkey = Some([0x5a; 32]);
+        hg.state.remote_client.as_mut().unwrap().set_keyless_for_test(false);
+        let feet = clear_pad(&mut hg, Some(&mut server));
+        let anchor = [feet[0], feet[1] - 1, feet[2] - 4];
+        let plan = crate::plan::PlanData::debug_3x3_stone();
+        let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, (anchor[0], anchor[1], anchor[2]), 0));
+        assert_eq!(quote, vec![(crate::block::STONE, 9)], "every cell is paid");
+        assert!(hg.state.players[0].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        assert!(server.server.players[slot].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote));
+        hg.state.choose_auto_build(0, &plan, anchor, 0);
+        let at = (anchor[0], anchor[1], anchor[2]);
+        let mut steps = 0;
+        while steps < 120 && !server.server.world.construction_anchors.contains_key(&at) {
+            harness_step(&mut server, &mut hg);
+            steps += 1;
+        }
+        assert!(server.server.world.construction_anchors.contains_key(&at), "the host anchored the joined build (toast {:?})", toast_text(&hg));
+        for _ in 0..6 {
+            harness_step(&mut server, &mut hg);
+        }
+        assert_eq!(crate::plan::inventory_block_count(&server.server.players[slot].inventory, crate::block::STONE), 0, "the host's copy paid");
+        assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE), 0, "the bag paid once");
+        assert!(hg.state.players[0].pending_build_choice.is_none(), "the panel closed");
+        assert_eq!(toast_text(&hg).as_deref(), Some(format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)).as_str()));
+        assert_eq!(hg.state.plan_builds_client.len(), 0, "the record settled");
     }
 
     /// C3c-3-fix (M1) — fuelling a Steam Generator while joined: the fuel

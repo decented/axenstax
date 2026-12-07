@@ -5425,6 +5425,38 @@ impl super::GameState {
         }
     }
 
+    /// The Plan Build panel's Guided build-along (block by block or by layers): local and joined alike.
+    /// Guided build-along — the player places every block
+    /// themselves; the guide sequences it. Block-by-block is
+    /// one cell per step; layer-by-layer groups a whole
+    /// horizontal course into a step (the Lego-instructions
+    /// reading). Nothing is consumed here — the blocks leave
+    /// the bag as they're placed, like any other building.
+    pub(crate) fn choose_guided_build(&mut self, pidx: usize, plan: &crate::plan::PlanData, anchor: [i32; 3], rot: u8, mode: crate::build_steps::StepMode) {
+        let rotated =
+            crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
+        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
+            plan.name.clone(),
+            anchor,
+            rotated,
+            mode,
+        ));
+        if pidx == 0 {
+            self.toast = Some((
+                format!(
+                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
+                    crate::display_text::sanitise_line(&plan.name),
+                    mode.label()
+                ),
+                Instant::now() + std::time::Duration::from_secs(4),
+            ));
+        }
+        self.players[pidx].pending_build_choice = None;
+        if pidx == 0 {
+            self.capture_cursor();
+        }
+    }
+
     /// Tier 3 S7 (T §8) — the Plan Build panel's crew line for seat `pidx` at `anchor` (none while joined:
     /// joined Crews wait for S6b).
     pub(crate) fn build_choice_crew_line(&self, pidx: usize, anchor: [i32; 3]) -> Option<&'static str> {
@@ -21071,39 +21103,12 @@ impl super::GameState {
                     }
                     crate::hud_ui::BuildChoice::GuideBlocks
                     | crate::hud_ui::BuildChoice::GuideLayers => {
-                        // Guided build-along — the player places every block
-                        // themselves; the guide sequences it. Block-by-block is
-                        // one cell per step; layer-by-layer groups a whole
-                        // horizontal course into a step (the Lego-instructions
-                        // reading). Nothing is consumed here — the blocks leave
-                        // the bag as they're placed, like any other building.
                         let mode = if matches!(choice, crate::hud_ui::BuildChoice::GuideBlocks) {
                             crate::build_steps::StepMode::BlockByBlock
                         } else {
                             crate::build_steps::StepMode::Layers
                         };
-                        let rotated =
-                            crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
-                        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
-                            plan.name.clone(),
-                            anchor,
-                            rotated,
-                            mode,
-                        ));
-                        if pidx == 0 {
-                            self.toast = Some((
-                                format!(
-                                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                                    crate::display_text::sanitise_line(&plan.name),
-                                    mode.label()
-                                ),
-                                Instant::now() + std::time::Duration::from_secs(4),
-                            ));
-                        }
-                        self.players[pidx].pending_build_choice = None;
-                        if pidx == 0 {
-                            self.capture_cursor();
-                        }
+                        self.choose_guided_build(pidx, &plan, anchor, rot, mode);
                     }
                     crate::hud_ui::BuildChoice::Cancel => {
                         self.players[pidx].pending_build_choice = None;
