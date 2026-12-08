@@ -12,6 +12,10 @@
 //! The `[lib] crate-type` in Cargo.toml is `["rlib", "cdylib"]` — the rlib is
 //! what this binary links against, the cdylib is what the APK (and the web
 //! bundle, via Trunk's `data-target-name`) ships.
+//!
+//! A Windows release build is a GUI program: no console window opens behind the game.
+//! (A dedicated `--server` started there prints nothing to the terminal.)
+#![cfg_attr(all(target_os = "windows", not(debug_assertions)), windows_subsystem = "windows")]
 
 fn main() {
     // Native desktop + dedicated server: the real entry point.

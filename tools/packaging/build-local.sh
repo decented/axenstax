@@ -37,7 +37,7 @@ echo "== generating THIRD-PARTY-NOTICES.txt =="
 # MUST land in $PKG_DIR itself, not $STAGING: cargo-packager chdirs into the
 # config file's directory before resolving relative `resources` globs (same
 # reason `icons` in packager.toml is relative to that directory, not --out-dir).
-command -v cargo-about >/dev/null 2>&1 || cargo install cargo-about --locked
+command -v cargo-about >/dev/null 2>&1 || cargo install cargo-about --features cli --locked
 (cd "$ROOT/game/engine" && cargo about generate \
   "$PKG_DIR/about.hbs" -c "$PKG_DIR/about.toml" \
   -o "$PKG_DIR/THIRD-PARTY-NOTICES.txt")

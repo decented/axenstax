@@ -1,232 +1,305 @@
-# Axe'n'Stax playtest missions for build 0.3.3
+# Axe'n'Stax playtest missions for build 0.3.5
 
-## The shelter becomes a home
+## Up into the sky, and a light on the hill
 
-**While the player gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.3** at the foot of **Esc → Settings** (it reads **AxeNStax v0.3.3**). Then open the **same Survival world as 1 December**: the one with the underground shelter, the bed, chest, furnace and campfire. Do not make a new world. Keep it in natural Survival with commands off.
+**While the player gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.5** at the foot of **Esc → Settings** (it reads **AxeNStax v0.3.5**). Keep every world in natural Survival with commands off.
 
 **The player’s on-camera handoff** can sound like this. “Hey, I’m [the player's name], and I’m here with my co-adventurer, Chatty. We’re exploring the world of AxeNStax. Chatty, what have you got in store for us today?”
 
-**Chatty**, take that handoff in whatever words the player uses. Answer straight away. Start with the opening for the first unfinished episode, then give the player a moment to act. Use what the player describes in the world today. Keep chat history out of the commentary. The numbered checks under **Fixed since last time** are your reference: weave them into the episodes as the player digs, lights, climbs and fights, and do not read them out as a list.
+**Chatty**, take that handoff in whatever words the player uses. Answer straight away. Start with the opening for the first unfinished episode, then give the player a moment to act. Use what the player describes in the world today. Keep chat history out of the commentary. The numbered checks under **Checks for this build** are your reference: weave them into the episodes as the player crafts, flies and builds, and do not read them out as a list.
 
-**What this build changes.** On 1 December the tester found walls that let you slip inside blocks, a torch that left new space dark, raiders that were too hard early on, and no ladder. This build fixes those. The tester chose today's adventure: make the underground shelter a permanent home with a reliable food supply.
+**What this build brings.** The bed is now two blocks long and points the way you face. There is a **blimp**: a slow airship you fill with gas at a **Gas Works**. A place at Village stage now has a **crew** that raises your Plans with you. And a place at Town stage can raise a **Great Work**, the **Lighthouse**, in four stages.
 
-### Episode 1 — A way up, and a door that stays shut
+### Which world to open
 
-**Opening line.** “The shelter kept us alive. Now let’s make it somewhere we want to wake up. Let’s start with a proper way in and out, and enough light to see what we’re doing.”
+- **Episodes 1 and 2: the home world.** Open the same Survival world as last time, the one with the underground home, the ladder and the food supply. The bed and the blimp work in any world, so there is no need for a new one.
+- **Episodes 3 and 4: the mountain settlement.** Crews and the Lighthouse belong to a **place**, and places only exist in a world made with a **pace** (Sprint, Steady or Saga, picked when the world is made and fixed after that). The mountain settlement from the 0.3.2 missions was made at **Sprint**, so use it. Open its **Hearth** (Use on it) and read the stage in the window's title: Wild, Camp, Hamlet, Village or Town.
+- **How to tell if a world has a pace:** in a world without one, a Hearth is an ordinary block and Use on it opens no window. If the mountain settlement is gone, make a new Survival world and pick **Sprint** on the create screen (it says "An evening. Things change fast."). A new world starts at Wild.
 
-Let the player pick the shape of the home. Good things to follow up on, when the player does them:
-- **Digging a shaft or a staircase to the surface.** A 1-wide shaft or a 1-wide staircase is exactly what failed last time, so encourage the tester to keep it narrow on purpose (checks 1 and 2).
-- **Opening up a room beside a torch.** The new space should light up at once (check 3).
-- **A ladder up the shaft.** Seven sticks make three (check 4). Two planks make 4 sticks, so 4 planks make the 8 sticks that give 3 ladders.
-- **Sleeping.** The bed still always faces north. Say so plainly if the player asks (see Don't report).
+### Episode 1 — A bed that points the right way, and an iron hunt
 
-Close the episode on the player’s own words: what is the best part of the home so far, and what is still missing?
+**Opening line.** “Our home has food and a ladder. Tonight we sleep in a proper bed. Then we start the biggest shopping list yet, because we’re going to fly.”
 
-### Episode 2 — Food that doesn’t run out
+Follow the player. Good things to pick up on:
+- **The new bed** (check 1). Look the way you want the bed to point and place it. The block you click is the foot, and the pillow goes one block further away. Craft a new one if the old bed is a single cube: **3 wool and 3 planks**.
+- **The shopping list for a sky trip.** Say the list out loud when the player asks:
+  - **Gas Works:** 4 **iron blocks** (each is **9 raw iron**, not smelted, so **36 raw iron** in all), 2 **glass**, 2 **copper ingots** and a **Bloomery**.
+  - **Bloomery:** 6 **cobblestone** (stone will not do), 2 **copper ingots** and a **furnace**.
+  - **Blimp Envelope:** 6 **wool**, 1 **iron ingot** and 2 **leads**. A lead is a rope on top of 2 string, and a rope is 3 hemp fibre in a column.
+  - **Power for the Gas Works:** a **Water Wheel** (8 planks round 1 copper ingot) beside running water is the easy one. A pond will not turn it.
+  - **Fuel:** a chest on top of the Gas Works with coal or planks in it.
+  - **Optional, for the rope trick:** a **Grappling Hook** (iron ingot, rope, copper ingot in a column at the workbench).
+- Mining for 36 raw iron and the copper can take more than one sitting. That is fine. Note how far the player got.
 
-**Opening line.** “A home is only a home if there’s dinner. Today we’re making sure the pantry never runs dry. Where do we put the first field?”
+Close on the player’s words: what is still missing from the list?
 
-Let the player choose the food: a crop field, animals in a pen, or both. Follow whichever they pick. Let them plant, replant and put some of each harvest in the chest. Ask what they are saving for seed. If there is a night while they work, the raiders and bears checks (5 to 7) come up on their own. Bears still go for ripe crops and food chests (they have only stopped attacking people), so a bear near the field is a real find: note where it came from and what it ate.
+### Episode 2 — The Gas Works and the first flight
 
-**In Chatty’s notebook.** Jot down what the player describes as it happens. The home shows whether the shaft and ladder feel safe to use. The field shows whether the food holds up from one day to the next. Save unused checks for another day. After the spoken sign-off, use the Feedback section for the written report. Count only what happened on this build.
+**Opening line.** “We’ve got the parts. Now we build a works that makes air for a balloon, and then we see how high we can go.”
 
-**Parked.** The mountain-settlement missions from 0.3.2 (the Hearth, Camp, mills and Plans) were deferred by the tester and are not in this guide. The features are still in the game. The 0.3.2 guide stays in git history.
+Let the player choose where to build. Follow them through:
+1. **The Gas Works** (check 2): craft it, place it, put a chest directly on top with fuel, and power it. Hover over it: it reads "Fuel goes in the chest above. It keeps the place's air." with "powered" or "unpowered" above. After about **100 seconds** of powered, fuelled work it is charged, and it counts as working for **one game day** (20 minutes) after that.
+2. **The Envelope** (check 3): craft it, then right-click the ground near the Gas Works. A blimp needs a **3 by 3 by 3** space of empty air. **A new blimp has no gas.**
+3. **Filling** (check 4): a blimp on the ground within **3 blocks** of a working Gas Works fills by itself. From empty it is full in about **one minute**.
+4. **The flight** (check 4): right-click to get in. **W A S D** steer, **Space** climbs, **Crouch** comes down. Fly somewhere the player has never seen from above. A full blimp has gas for about **20 minutes** of riding.
+5. **The rope trick** (check 5), if the player made a hook.
+
+Ask what the home looks like from up high. Ask where they want to fly next time.
+
+**Tip to pass on:** a blimp is slow on purpose, **2 blocks a second** sideways (walking is about 4.3) and **1 block a second** up. Climbing from sea level to the ceiling takes about three minutes.
+
+### Episode 3 — The crew comes to build (mountain settlement)
+
+**Opening line.** “Back to the mountain. When a place grows into a Village, its people build with you. Let’s find out what our place is now.”
+
+1. Open the Hearth and read the stage. If it is not a **Village** yet, follow its asks (it lists what each material needs). At Sprint, with just enough mills, food and Bloomeries, each step takes about: **Food 12 minutes**, **Wood 12**, **Stone 18**, **Iron 24**, then **Air 30** for Town. A place only turns while someone is in it.
+2. Once it is a Village, build something small to copy: a hut, a tower, a gate. **Capture it as a Plan:** lay **Blueprint Paper** under it (a papyrus sheet, an iron ingot and salt in a column make 3), then right-click the build with a **Drafting Stamp** (an iron ingot on top of a Blueprint Paper). Name it. Lay the Plan out under open sky in daytime for about **90 seconds** until it turns blue.
+3. Hold the blue Plan, place the ghost where the copy should stand, and choose **Build it automatically** (check 6).
+
+Ask the player whether the villagers feel like they are helping.
+
+### Episode 4 — The Lighthouse (the long goal)
+
+**Opening line.** “Every Town can raise one great thing together. Ours is a lighthouse, and when it’s lit, the quiet nights reach further out from the place. It won’t be done today. Let’s lay the first stone.”
+
+This is the multi-day goal (see the next section). Each sitting does one or two stages. Checks 7 to 10 come up as it grows.
+
+**In Chatty’s notebook.** Jot down what the player describes as it happens: the bed’s direction, how far the iron hunt got, the first blimp flight (how high, how long, did the gas run low), the crew, and which Lighthouse stage the place reached. Save unused checks for another day. After the spoken sign-off, use the Feedback section for the written report. Count only what happened on this build.
+
+---
+
+## The long goal: the Lighthouse over several sittings
+
+Use these numbers when the player asks how long or how much.
+
+**Before the first stone.** The place must be a **Town**: Food, Wood, Stone, Iron and **Air** all Plentiful. Air needs working Gas Works in the place: each one adds 3, two count at most. **At Sprint, early on, one Gas Works is usually enough.** At Sprint the Air step takes about **30 minutes** of play in the place once the Gas Works is working. The player must be one of the place’s people (the founder is).
+
+| Stage | What it needs | Roughly how long |
+|---|---|---|
+| **Choosing the spot** | Craft a **Cornerstone** (4 cobblestone round 1 Blueprint Paper). Place it at least **12 blocks above sea level** (y 74 or higher), with a clear **13 by 13** square up to **40 blocks** high, all inside the place, and nothing in the **6 blocks** round the square more than one block above the Cornerstone. A flat hilltop works best. Use it and press **Choose**. | One sitting |
+| **1. The footing** | **543 cobblestone and 2 glass**, 13 by 13 and 8 high. Press **Build the footing**, or lay it by hand. In a Town, cobblestone costs nothing to place. Glass is never free. | Minutes |
+| **2. The tower** | **756 cobblestone and 8 glass**, 24 high. Then **4 Keystones** in the 4 marked gaps near the top. A Keystone is 4 cobblestone, any dye, and a diamond, an amethyst or a copper ingot. | The tower is minutes. The Keystones take **3 game days** alone (below). |
+| **3. The garden** | Grow **3 different living things** (crops, saplings that become trees) over **24 columns** of ground round the Lighthouse. Placed leaves do not count. | As long as crops and trees take to grow |
+| **4. The lamp room** | **149 cobblestone and 96 glass**. Then **the Raise**. | Minutes, then **3 game days** alone |
+
+**Gather glass early: 106 glass in all** (smelted sand). That is the real shopping list.
+
+**Playing alone: the village’s hands.** Each Keystone is set by a different person. The player sets the first one. After that, **each game day (20 minutes)** that the place is lively when the day begins, one villager hand becomes ready to set another, so the other 3 Keystones take about **3 game days**. The Raise needs **4**: people holding Use on the Cornerstone within **12 blocks**, plus ready hands, and at least one person holding. A hand never does the last one alone, so the player holds the Raise with 3 hands, another **3 game days**. Play in or near the place while waiting: the hands come only while the place is alive and someone is there.
+
+**Alone or together.** Raised by one player with the village’s hands it is the **lesser Lighthouse**: quiet nights reach **3 chunks** past the place’s edge. With two different people at the host’s own computer (for example a second split-screen seat signed in as someone else) it can be the **full Lighthouse**: **6 chunks**.
+
+**Co-host, between sittings:** write down the stage the Cornerstone’s window marks, how many Keystones are set, and the garden’s progress. Next time read it back and say which world to load.
 
 ---
 
 ## Taking your time, or stopping and coming back
 
-Do it all in one go if you like, or stop whenever you want and carry on another day. There is no set number of sessions. Save and quit as normal: **Esc**, then **Save and Quit**. Next time load the same world.
+Do it all in one go if you like, or stop whenever you want and carry on another day. There is no set number of sessions. Save and quit as normal: **Esc**, then **Save and Quit**. Places, Works, blimps and their gas are saved with the world. Next time load the same world: the home world for the blimp, the mountain settlement for the crew and the Lighthouse.
 
-**Co-host, when the tester stops:** write down which episode they reached and which checks they tried. Open each recording on the adventure ahead.
+**Co-host, when the player stops:** write down which episode they reached, which checks they tried, how far the shopping list got, and the mountain settlement’s stage. Open each recording on the adventure ahead.
 
 ---
 
 ## Ask first
 
-During setup, check who is playing and which controls they are using today (this guide assumes keyboard and mouse). Ask them to read the full build number at the foot of **Esc → Settings**. If they mention a missing item, ask what they were doing and what the screen showed.
+During setup, check who is playing and which controls they are using today (this guide assumes keyboard and mouse). Ask them to read the full build number at the foot of **Esc → Settings**. Ask which world they are opening and, for the mountain settlement, what its Hearth title says. If they mention a missing item, ask what they were doing and what the screen showed.
 
-If the tester plays with a friend: use **0.3.3 on both computers**. A 0.3.2 player joined to a 0.3.3 host can feel a wall catch them until the game corrects them, and that is not worth reporting.
+If the player plays with a friend: use **0.3.5 on both computers**.
 
 ---
 
-## Fixed since last time
+## For the grown-up at setup (optional)
 
-**Chatty:** these seven things were reported or chosen on 1 December and changed in this build. Check each one when it comes up in play; do not force them. In natural Survival, keep commands off. The one place a test world helps is check 5 (chainmail), see the note there. Mark each in the report: passed, failed, partly checked or untested.
+Only matters if the player will type chat in a multiplayer game. **Co-host: say this to the grown-up during setup only if they ask about chat, then move on.**
 
-### 1. Walls: a 1-wide shaft (was FAIL)
+- On a computer where a grown-up has set up grown-up controls, **Settings → Grown-ups → Open the grown-ups page** has **"Copy this player's chat to me"**. While it is on, the player’s game sends what they said and what they heard in chat to that grown-up.
+- The player always sees **"A grown-up can read your chat."** on the chat panel while it is on. It cannot be dismissed.
+- Other players see a small **grown-up** mark before that player’s chat lines (hover: "A grown-up reads this player's chat.").
+- In a game played alone it changes nothing. It is desktop only.
 
-**What was wrong:** walking against the wall of a one-block-wide shaft put you inside the block, and holding **Space** climbed up through the wall. Enemy hits could push you in too.
+---
 
-**Try it:** dig a shaft 1 block wide and at least 3 deep. Stand at the bottom, walk into each of its four walls, and slide along a wall while holding the key into it. Then hold **Space** against a wall. Also let a mob or a hit shove you into a wall if one comes along (do not seek one out).
+## Checks for this build
 
-**Pass:**
-- You stop at the wall. You do not sink into it.
-- You slide along it and are never snapped back.
-- Holding **Space** against a wall gives you one normal jump (about a block and a third), then you land again. You do not climb the wall.
-- A mob pressed against you on the wall side cannot push you into the wall.
+**Chatty:** check each one when it comes up in play; do not force them. Mark each in the report: passed, failed, partly checked or untested.
 
-### 2. Walls: a 1-wide staircase (was FAIL)
+### 1. The two-block bed (was: always faced north)
 
-**Try it:** dig a staircase one block wide, one step per block, at least 4 steps. Walk up it holding **W**. Hold **Space** going up. Walk down it. Lean into the side walls.
-
-**Pass:** you climb and descend without ever being inside a step or a wall. Holding **Space** while climbing is fine. If the tester widened their old staircase to avoid the bug, ask them to dig a fresh 1-wide one next to it and use that.
-
-### 3. Torch light follows what you dig (was FAIL)
-
-**Try it:** put a torch on a wall in a dark tunnel. Break the block beside it (or the one between the torch and the dark space behind it). Then place a block back in the opening.
+**Try it:** stand facing east and place a bed on flat ground. Then one facing north. Try placing one against a wall with only one free block. Sleep in one at night. Break one half.
 
 **Pass:**
-- The newly opened space is lit at once. You do not need to pick the torch up and put it back.
-- Placing a block in the gap makes the far side dark again.
-- A torch is light level 14 and its light fades with distance, so look for the glow reaching into the new room.
+- The bed is two blocks long. The block you clicked is the foot, and the pillow is one block further the way you faced.
+- With no room it says **"No room for the bed: it needs two free blocks side by side on solid ground."**
+- Right-click either half at night: you sleep, skip to morning and your spawn is set.
+- Breaking either half picks up the whole bed (one bed item).
+- An old bed from before this build stays a single cube, still sleeps and drops one bed.
 
-**If it does not work:** note the block you broke, how far the torch was, and whether picking the torch up and placing it again fixed it. That is what the old bug needed, so say whether it still does.
+### 2. The Gas Works
 
-### 4. The ladder (new: there was no recipe)
-
-**Try it:**
-1. Open the crafting table. Put **sticks** in an **H**: a stick in each of the left and right columns on all three rows, and one in the middle of the middle row. That is **7 sticks**. The output is **3 ladders**. The recipe book has a **Ladder** card.
-2. Click the **side** of a solid block (a shaft wall) to place one. Place a few going up.
-3. Stand in the ladder. Hold **Space** to climb, **Shift** to go down. Let go to stay put.
-4. Try to place one on a floor, under a ceiling, or against another ladder or a torch.
-5. Break the block a ladder is stuck to.
+**Try it:** craft it at a workbench: an **iron block** in each corner, **glass** in the middle of the top and bottom rows, and **copper ingot, Bloomery, copper ingot** across the middle. Place it. Put an ordinary chest directly on top with fuel. Power it (a Water Wheel touching it with running water, a Windmill, or a cable from a source).
 
 **Pass:**
-- 7 sticks in the H make 3 ladders. Six sticks (the middle missing) make nothing.
-- The ladder stands flat against the wall you clicked.
-- Climbing is steady (2.5 blocks a second), you cling in place when you let go, and you do not end up inside the wall.
-- A refused place says **"A ladder goes on the side of a solid block."**
-- Breaking the wall drops the ladder as an item you can pick up.
-- Ladders you placed in an older world keep working.
+- Hovering shows "powered" or "unpowered" and **"Fuel goes in the chest above. It keeps the place's air."**
+- It burns fuel from the chest: one coal lasts about **2.5 charges**, nine planks make one charge.
+- A charge takes about **100 seconds** of powered, fuelled work, then it rests about **10 minutes** without burning anything.
+- In the mountain settlement, the Hearth’s Air row starts to move once Iron is Plentiful.
 
-### 5. Chainmail leggings look like two legs (art)
+**If it does not work:** say whether it reads powered, whether the chest is directly above, and what is in the chest. Breaking a Gas Works loses its charge, even if it goes straight back.
 
-**Try it:** wear chainmail leggings and look at them from the front, the side and the back (**F5** cycles views). Chainmail only drops from **Marauders** (about 1 in 10 kills), so most testers will not have a pair. To see them without waiting, use a **separate test world** (not the real one): `/give chainmail leggings`.
+### 3. The Blimp Envelope and placing a blimp
 
-**Pass:** two separate legs with a gap between them, and a darker band at each knee. They no longer look like one long skirt. Say whether the knee band looks right.
-
-### 6. Raiders: softer hits, and a sprint always gets away
-
-**Try it (when a Brigand or Marauder comes at night):**
-- Note how much health one hit takes with no armour on. At **Normal** a Brigand or Marauder takes **2 points, one heart**, per hit. Every other hostile still takes 3 points (a heart and a half).
-- Sprint away on open ground (hold **Ctrl**, or double-tap **W**). Count 5 seconds.
+**Try it:** craft **Wool Wool Wool / Wool Iron-Ingot Wool / Lead Wool Lead** (it is also on the **Transport** card of the recipe book). Hold it and right-click the ground. Then try a spot with tall grass, snow or water in the way, and a spot overlapping the first blimp.
 
 **Pass:**
-- Brigand and Marauder hits take one heart each at Normal. (Easy is also 2 points. Hard is 3.)
-- A sprinting player pulls clearly away from every raider. After 5 seconds the gap grows by about **7 blocks from a Brigand, 5 from a Marauder and 3 from a Berserker** (Berserkers only come from Brigand Hideouts).
-- Brigands and Marauders move at the same speed as before. **Berserkers are slower than before** (about 4.96 blocks a second, down from about 5.46; a walking player makes 4.32 and a sprinting one 5.61).
+- The blimp stands on the block you clicked: bag, band, gondola and struts.
+- A blocked spot says **"You can't use that here."** and keeps the Envelope.
+- **Punch** a grounded, empty blimp with no rope on it: you get the Envelope back and the gas is lost.
 
-**What to expect when walking:** a Marauder or Berserker still catches a walking player, and a Brigand falls slowly behind one. That is on purpose. Sprinting is the answer to all of them.
+### 4. Riding, gas and the wind
 
-### 7. Night mobs leave at dawn, and bears only fight back
-
-**Try it, dawn:** at night note a Brigand, Marauder, Bear or Hyena nearby (the night spawner makes only these four). Stay close at sunrise and watch.
-
-**Pass, dawn:**
-- After sunrise they disappear one by one over about **30 seconds**, each in a **puff of smoke** with no drops.
-- Raiders that live in a Hideout, and anything on a Lead, stay.
-- A day is 20 minutes long, so ask the tester to say roughly how long after sunrise the last one went.
-
-**Try it, bears:** walk near a **Bear** (forest or taiga) or a **Polar Bear** (snowy tundra) and do **not** hit it. Walk past a grave with a bear beside it. **Only hit a bear if the tester wants to test the fight-back**, because bears are tough (Bear 30 health, Polar Bear 35) and hit hard.
-
-**Pass, bears:**
-- An unprovoked bear or polar bear does nothing to you, including when you stand at your grave.
-- If you hit one, it comes for you, and only you, for about **30 seconds**.
-- Bears still walk to ripe crops and food chests (a Bear eats a ripe crop; a Polar Bear does not). That has not changed.
-
-
-### 8. Play in a window (new, optional)
-
-**Try it:** **Esc → Settings → Display** offers **Fullscreen**, **Window** and **Window without frame**. Pick **Window**, drag it to a screen corner, then quit and start the game again. **F11** still switches between fullscreen and the window choice.
+**Try it:** park the blimp within 3 blocks of the charged Gas Works and wait. Right-click to get in. Steer, climb high, come down. Fly until the gas runs low if there is time (it takes about 18 minutes of riding from full).
 
 **Pass:**
-- Each choice changes the window straight away.
-- The game reopens in the choice you left it in, at the same size (and on X11 in the same place).
-- **Window without frame** has no title bar; **Super + arrow keys** move it into a half or corner.
+- It fills only while on the ground, within **3 blocks** of a working Gas Works: full from empty in about **1 minute**.
+- Getting in shows **"WASD to steer, Space up, Crouch down. Land to get off."**
+- The gas bar at the bottom of the screen shows four parts.
+- About **2 blocks a second** sideways, **1 block a second** up. It stops climbing under a roof and at the top of the world.
+- A ridden blimp drifts slowly in the wind. A blimp nobody rides stays where it is in the air and uses no gas.
+- With about **2 minutes** of gas left it says **"Low on gas: it will come down gently."** It can no longer climb and sinks slowly until it lands. It never drops.
+- **Crouch** on the ground gets you out.
+
+### 5. The hook and the rope down
+
+**Try it:** with a **Grappling Hook** in the off-hand (**F** swaps it there), stand near a blimp and press **G** at it (up to 24 blocks). Then ride, and press **G** in the seat. Press **G** again to let go.
+
+**Pass:**
+- A hooked blimp holds still. The wind does not move it and it does not sink. It cannot be packed away.
+- **G** in the seat climbs you out onto a rope hanging from the middle of the blimp’s underside, and the blimp holds still above you.
+- Without a hook in the off-hand, **G** only reminds you to put one there, and you stay seated.
+
+### 6. A Village crew
+
+**Try it:** in a place at **Village** or above, as one of its people, in Survival, hold a blue Plan, place its ghost and choose **Build it automatically**.
+
+**Pass:**
+- The panel says **"The place's crew will raise it."** and the start reads **"Building «name» with the place's crew…"**
+- It goes up about **twice as fast** as an Auto build without a crew (**4 blocks** every beat instead of 2).
+- Dust and chips at each new block, and a hammer over each of the **four nearest villagers within 24 blocks**. The villagers do not walk over; that is how it is meant to look.
+- Wood and stone (and in a Village, iron blocks, iron bars and track) cost nothing to place when Plentiful in the place. Other blocks still come from the bag.
+- A guest who is not one of the place’s people sees **"People of this place get a crew here."**
+
+### 7. The Cornerstone and the site
+
+**Try it:** place the Cornerstone in a poor spot first (low ground, near a tree), Use it and read the reason. Then the right spot.
+
+**Pass:** the window explains with one of: **"It needs high ground."**, **"It needs room above."**, **"The whole site must stand inside the place."**, **"It needs clear ground round it."**, **"Walk closer so the whole site is in view."** On a good spot the Lighthouse has a **Choose** button. Breaking the Cornerstone in the first stage gives the Work up; later it says **"The work is too far along to abandon."**
+
+### 8. The footing, the tower and the Keystones
+
+**Pass:**
+- **Build the footing** locks the materials and the place’s builders put it up. Blocks laid by hand count too.
+- The window always shows the four stages, with the current one marked.
+- After the player sets one Keystone, another can be set by a villager’s hand about once each game day, never more than 3.
+
+### 9. The garden
+
+**Pass:** the window shows the garden growing as crops ripen and saplings become trees. A placed leaf block does not count. It finishes at **3 different kinds over 24 columns**.
+
+### 10. The Raise and the Work Plaque
+
+**Try it:** stand within 12 blocks of the Cornerstone and **hold Use** on it (Sneak and Use opens the window instead).
+
+**Pass:**
+- With enough holders and ready hands to make 4, the lamp lights, a **Work Plaque** appears by the Cornerstone, and the place has a Feast.
+- If it waits, the window says why: **"Clear the lamp's place."**, **"Clear the plaque's place by the stone."** or **"The lamp needs its plinth to stand on."**
+- The plaque lists the Work’s name, the day it was raised, and who did what, ending “and the hands of the village” for a lesser Lighthouse. Names only, never a number.
+- Afterwards, quiet nights reach further out from the place (3 chunks for the lesser one).
+
+### 11. With a friend: the railway Gate (optional, needs two computers)
+
+Only if the player and a friend each host their own world, signed in, each in the other’s friends list at **Kin** or **Kith**, and each has joined the other’s world once already.
+
+**Try it:** craft a **Gate Arch** (`C I C / C . C / C T C`: cobblestone, iron ingot, Track) and a **Signal Lamp** (glass over a torch). Lay **16 or more straight, flat Track** ending at a buffer cell. Put the lamp beside the far end. Build a frame **3 wide and 4 tall** over the buffer, the arch in the top middle. Use the arch, **Set a line** to the friend. Leave an empty cart at the start. Ride a cart into the arch.
+
+**Pass:** the lamp is green when you can ride out. You arrive on foot under the friend’s arch, with what you had in their world before (nothing from your bag comes with you). Riding back through their arch brings you home.
 
 ---
 
 ## Not worth testing yet
 
-- **Phone and tablet checks** are outside this Linux desktop session.
-- **The browser.** This build is a desktop test.
-- **Bear cubs.** Nothing in the game makes one yet.
+- **The Lighthouse’s beam** is not drawn yet. The lamp lights; no beam.
+- **Phone, tablet and browser.** This build is a desktop test.
+- **A dedicated server** cannot start a Great Work.
 
 ---
 
 ## Don't report these (already known)
 
-**Said plainly:**
-- **The bed always faces north** when you place it, whichever way you face. A two-block bed is coming. Sleeping works.
-- **Chest drag-and-drop is not in this build.** The tester asked to pick up an item with the mouse and drop it on a chosen chest slot. It is on the list, not done. The chest screen works as it did on 1 December.
-- **A Brigand can still catch you by day** if it was already within 16 blocks when the sun came up. Night spawns leave at dawn; Hideout raiders do not.
-- **A Brigand cannot catch a walking player** and a sprinter outruns everything. That is the intended balance.
-- **No quiet place or grace period** in the early game. Raiders are softer, not gone.
-- **A joined player sees a night mob simply vanish at dawn,** with no puff of smoke. The host sees the puff.
-- **A mob pressed against a wall with you in the corner** can stay overlapping you. It cannot push you into the wall.
-- **A ladder with no solid wall behind it** is dropped by the game. For a joined player in the stricter inventory mode there is no warning line when this happens.
-- **Daylight from above** was not part of the light fix. Only the light from torches and lanterns now follows what you dig and place.
-- **A joined player's very large block changes** (an explosion, a big `/we` fill) can make the screen hitch once.
+- **Garlands** a visitor leaves on a Work Plaque are not saved.
+- **There is no Stop for an Auto build.** Its leftover blocks drop where it stands.
+- **A joined friend** cannot set the Cornerstone or Keystones: they are set on the host’s own screen ("Cornerstones and Keystones are set on the host's own screen for now."). A joined friend can lay blocks, hold the Raise and read the plaque.
+- **A blimp only fills on the ground.** Hovering next to a Gas Works does nothing.
+- **A new blimp is always empty**, and packing one away loses its gas. That is on purpose.
+- **Glass is never free to place**, even in a Town.
+- **A friend’s Players window** only lists players who joined after them; the grown-up mark still shows on every chat line.
+- **Chest drag-and-drop** is still on the list, not in this build.
 
-**Carried over from 0.2.42 and 0.3.x**
+**Carried over from 0.3.3**
 - Other players do not see your worn armour, your fishing line or bobber, or you eating.
 - A lowered shield is a thin sliver in third person (**F5**).
-- There is no ranged attack from the shield: it only blocks close hits.
 - A carried light can glow faintly through a thin wall.
-- `/kill` does nothing in Creative.
 - A lantern in an item frame still shows as a small yellow cube.
 - A sealed room built across the edge of a 16 by 16 column can stay lit like daytime inside at night.
-- Cobbled Deepslate looks like plain cobblestone far away.
 - Floating torches and lanterns already in an old world stay until something next to them changes.
-- Use matching builds on both computers when trying a joined game. 0.2.42 and 0.3.0 cannot open a world that has a spyglass in it.
-
-**Good to know:** brigands cannot take or carry your items. Outside a Hamlet or bigger place, if your whole inventory disappears after a death, your things are in a grave block where it happened.
 
 ---
 
 ## Commands used in these missions
 
-Keep commands off in the real world. Use them only in a separate test world made for it (Survival, with commands on).
+Keep commands off in the real worlds. Use them only in a separate test world made for it (Survival, Sprint pace, commands on).
 
 | Command | What it does |
 |---|---|
-| `/gm s` / `/gm c` | Survival / Creative (Creative lets you fly) |
-| `/give <item> [count]` | Gives any block or item by its name, e.g. `/give ladder 3`, `/give stick 8`, `/give torch 4`, `/give chainmail leggings`. Press **Tab** to finish a name. A typo gets "Did you mean ...?" |
-| `/spawn <mob>` | Puts a mob 2 blocks east of you, e.g. `/spawn brigand`, `/spawn marauder`, `/spawn bear` |
+| `/gm s` / `/gm c` | Survival / Creative |
+| `/give <item> [count]` | Gives an item by name, e.g. `/give gas_works`, `/give water_wheel`, `/give grappling_hook`, `/give cornerstone`, `/give keystone 4`. Press **Tab** to finish a name. |
 | `/time set day` / `/time set night` | Daytime / night-time |
-| `/kill` | Defeats you straight away (to test a grave) |
 
 | Key | What it does |
 |---|---|
-| **Space** | Jump; climbs a ladder |
-| **Shift** | Sneak; goes down a ladder |
-| **Ctrl** | Sprint while held (double-tap **W** toggles it) |
-| **F** | Swap what is in your hand with your off-hand |
-| **F5** | Cycles first person, over the shoulder, behind you |
-| **F3** | Debug overlay, including **FPS** |
-| **F11** | Fullscreen on or off (Settings → Display picks the window kind) |
+| **Right-click** | Place a bed or blimp; get into a blimp |
+| **W A S D** | Steer a blimp the way you look |
+| **Space** | Blimp up; climb a ladder |
+| **Shift** (Crouch) | Blimp down; get out on the ground |
+| **F** | Swap the hand item with the off-hand |
+| **G** | Fire the grappling hook from the off-hand; in a blimp seat, climb out onto the rope |
 | **E** | Inventory |
+| **F3** | Debug overlay, including **FPS** |
 | **Esc** | Pause menu (Settings is in it) |
 
 ---
 
 ## Feedback
 
-At wrap-up, Chatty records the build and missions, findings, unprompted observations and re-checks. Mark each check passed, failed, partly checked or untested. Attribute earlier tester results to their own session. For an artwork finding, include the item name, camera view and what the tester saw.
+At wrap-up, Chatty records the build and missions, findings, unprompted observations and checks. Mark each check passed, failed, partly checked or untested.
 
 ```
-Build (bottom of Settings) / same world as 1 December? / solo or second player:
-Episode 1 home (shaft or stairs, light, ladder, bed): what the tester built / best part / what is missing:
-Episode 2 food (field, animals, chest, saved seed, did it last a day): what the tester built / did food run out:
-Fixed 1 Walls, 1-wide shaft (stop at the wall, slide, Space is one jump, no climbing, mob cannot push in): passed / failed / partly / untested:
-Fixed 2 Walls, 1-wide staircase (up and down, Space held, side walls): passed / failed / partly / untested:
-Fixed 3 Torch light (new space lit at once, block back darkens it, did replacing the torch still matter): passed / failed / partly / untested:
-Fixed 4 Ladder (7 sticks in an H make 3, recipe card, flat on wall, Space up, Shift down, refusal line, drops when the wall breaks): passed / failed / partly / untested:
-Fixed 5 Chainmail leggings (two legs, knee band, front / side / back): passed / failed / partly / untested:
-Fixed 6 Raiders (one heart a hit at Normal, sprint gets away, Berserker slower): passed / failed / partly / untested:
-Fixed 7 Dawn and bears (night mobs leave over about 30 s with smoke, unprovoked bear leaves you alone, hit one and it follows only you): passed / failed / partly / untested:
-Anything the tester did without being asked / anything boring, annoying, confusing or great:
+Build (bottom of Settings) / which world (home or mountain settlement) / Hearth title / solo or second player:
+Episode 1 bed and shopping list: how far the list got / what is missing:
+Episode 2 first flight: how high / how long / did the gas run low / best view:
+Episode 3 crew: stage of the place / what was built / did the villagers feel like helpers:
+Episode 4 Lighthouse: stage reached / Keystones set / garden progress:
+Check 1 Two-block bed: passed / failed / partly / untested:
+Check 2 Gas Works: passed / failed / partly / untested:
+Check 3 Envelope and placing: passed / failed / partly / untested:
+Check 4 Riding, gas, wind: passed / failed / partly / untested:
+Check 5 Hook and rope down: passed / failed / partly / untested:
+Check 6 Village crew: passed / failed / partly / untested:
+Check 7 Cornerstone and site: passed / failed / partly / untested:
+Check 8 Footing, tower, Keystones: passed / failed / partly / untested:
+Check 9 Garden: passed / failed / partly / untested:
+Check 10 Raise and plaque: passed / failed / partly / untested:
+Check 11 Gate (friend only): passed / failed / partly / untested:
+Anything the player did without being asked / anything boring, annoying, confusing or great:
 Lag: better / same / worse. If laggy: where, and press F3 and read out FPS, Frame, Tick and Draws:
 Best thing:
 Anything broken:
@@ -234,5 +307,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.3.3. The public missions page can be on a different build.
+- This mission text covers build 0.3.5. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide

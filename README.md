@@ -11,6 +11,28 @@ game is fully playable, and fully fun, with no money involved at all. The
 focus is building, exploring and owning what you make. See `docs/vision/`
 for the full thinking behind that ordering.
 
+## Download
+
+Download the latest release from **[Releases](https://github.com/decented/axenstax/releases/latest)**:
+
+| System | Download | How to install |
+|---|---|---|
+| Linux (Debian, Ubuntu, Mint; 64-bit) | `axenstax-engine_<version>_amd64.deb` | Open it in your software installer, or run `sudo apt install ./axenstax-engine_<version>_amd64.deb`. Then open **AxeNStax** from the menu. |
+| Windows 10 and 11 (64-bit) | `Axe-n-Stax-<version>-Windows-x64-Setup.exe` | Run it. It installs for your account without administrator rights, adds **Axe'n'Stax** to the Start menu and can add a desktop shortcut. To update, run the newer installer; your worlds are kept. Uninstall from Settings → Apps. |
+| Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
+
+On Debian, Ubuntu or Linux Mint you can add the Axe'n'Stax apt repository instead, so new versions arrive with your normal software updates. Run this once; it also upgrades a copy installed from a downloaded `.deb`:
+
+```bash
+curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/axenstax.gpg] https://decented.github.io/axenstax/apt stable main" | sudo tee /etc/apt/sources.list.d/axenstax.list
+sudo apt update && sudo apt install axe-n-stax
+```
+
+Windows may warn about an unrecognised app because the game isn't code-signed: choose **More info** → **Run anyway**. Windows keeps your worlds and settings under `%APPDATA%\axenstax`.
+
+`tools/packaging/build-local.sh deb` builds the `.deb`, `tools/packaging/package-windows.sh` the Windows downloads (cross-built on Linux with MinGW and NSIS), and `tools/packaging/publish-apt.sh <version>` publishes the apt repository.
+
 ## Links
 
 | | |
