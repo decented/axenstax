@@ -432,7 +432,8 @@ pub fn lamp_cells(world: &World, keystone: Cell) -> Vec<Cell> {
 
 /// D4 — the world's one line: the working arch with the lowest ordinal (then y, z, x), the one a world holds
 /// without a Station. `None` in a world that does not keep (a `--no-lend` host's: the Gate is off there), and
-/// when no line qualifies.
+/// when no line qualifies. Tests read it; the game reads the whole set ([`working_arches`]).
+#[cfg(test)]
 pub fn working_arch(world: &World) -> Option<(Cell, Line)> {
     working_arches(world).into_iter().next()
 }
