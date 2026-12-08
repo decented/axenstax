@@ -11421,6 +11421,125 @@ pub(crate) mod tests {
         assert_eq!(crate::chat_ui::ChatState::new().room_notice(), None);
     }
 
+    // ── Guardian copy GC-2: the name mark (protocol 117) ─────────────────────
+
+    /// Every `ChatCopied` event waiting on a host seat's loopback, as (slot, on).
+    fn copied_events(t: &ChannelClientTransport) -> Vec<(u32, bool)> {
+        let mut out = Vec::new();
+        while let Some(pkt) = t.try_recv_from_server() {
+            if let Some((ptype, payload)) = protocol::deserialize_header(&pkt)
+                && ptype == protocol::PacketType::PlayerEvent
+                && let Ok(ev) = protocol::safe_deserialize::<protocol::PlayerEventPacket>(payload)
+                && let protocol::PlayerEventType::ChatCopied { on } = ev.event
+            {
+                out.push((ev.player_index, on));
+            }
+        }
+        out
+    }
+
+    /// The host's own seat says, over its loopback, whether its chat is copied.
+    fn host_says_copied(hs: &mut HostedServer, tick: u64, on: bool) {
+        let input = protocol::InputPacket { tick, health: 20.0, chat_copied: on, ..Default::default() };
+        hs.local_transports[0].send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+        hs.tick();
+    }
+
+    /// A copied joiner's mark reaches the host's seat and every other joiner, a joiner arriving
+    /// later hears of it on join, the host's own seat's mark reaches the joiners, a player who is not
+    /// copied has none, and copy turning off clears it everywhere.
+    #[test]
+    fn the_name_mark_reaches_the_host_seat_and_joiners_and_clears_when_copy_turns_off() {
+        let mut hs = start_room_test_server("gc2-mark", 1);
+        let mut a = notice_joiner(&mut hs);
+        let mut b = notice_joiner(&mut hs);
+        let (ia, ib) = (a.player_index().unwrap(), b.player_index().unwrap());
+        let _ = copied_events(&hs.local_transports[0]);
+        hs.tick();
+        b.poll();
+        assert!(b.copied().is_empty(), "nobody is copied yet");
+
+        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: true, ..Default::default() }).is_some());
+        hs.tick();
+        assert!(hs.server.players[ia as usize].chat_copied);
+        assert!(!hs.server.players[ib as usize].chat_copied, "a player who is not copied has no mark");
+        assert_eq!(copied_events(&hs.local_transports[0]), vec![(ia, true)], "the host's seat hears of it");
+        b.poll();
+        assert!(b.copied().contains(&ia) && !b.copied().contains(&ib), "another joiner hears of it: {:?}", b.copied());
+
+        // The host's own seat, over its loopback.
+        host_says_copied(&mut hs, 1, true);
+        assert!(hs.server.players[0].chat_copied);
+        a.poll();
+        b.poll();
+        assert!(a.copied().contains(&0) && b.copied().contains(&0), "the host's seat's mark reaches the joiners");
+
+        // A joiner arriving now hears of both.
+        let late = notice_joiner(&mut hs);
+        assert!(late.copied().contains(&ia) && late.copied().contains(&0), "a late joiner is told: {:?}", late.copied());
+        assert!(!late.copied().contains(&ib));
+
+        // Copy turns off: the mark clears.
+        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: false, ..Default::default() }).is_some());
+        hs.tick();
+        assert!(!hs.server.players[ia as usize].chat_copied);
+        assert_eq!(copied_events(&hs.local_transports[0]), vec![(ia, false)]);
+        b.poll();
+        assert!(!b.copied().contains(&ia), "the mark clears for the other joiner");
+        host_says_copied(&mut hs, 2, false);
+        b.poll();
+        assert!(b.copied().is_empty(), "the host's mark clears too");
+        // An unchanged flag says nothing more.
+        host_says_copied(&mut hs, 3, false);
+        assert!(copied_events(&hs.local_transports[0]).is_empty());
+    }
+
+    /// A copied speaker's chat lines carry the mark (to a joiner and the host's seat alike), and the
+    /// chat panel's line keeps it; a speaker who is not copied has none; System lines never do.
+    #[test]
+    fn a_copied_speakers_chat_line_carries_the_mark() {
+        let mut hs = start_room_test_server("gc2-line", 1);
+        let mut a = notice_joiner(&mut hs);
+        let ia = a.player_index().unwrap() as usize;
+        hs.server.players[ia].verified_pubkey = Some([5u8; 32]);
+        hs.server.players[0].verified_pubkey = Some([6u8; 32]);
+        hs.tick();
+        a.poll();
+        a.pending_chat.clear();
+        let _ = delivered(&hs.local_transports[0]);
+
+        // Not copied: no mark.
+        hs.handle_chat_say_packet(ia, "hello");
+        a.poll();
+        let lines = std::mem::take(&mut a.pending_chat);
+        let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
+        assert!(!said.from_copied, "a speaker who is not copied has no mark");
+        assert!(!crate::GameState::chat_line_for_delivery(said, 0, None).copied);
+
+        // Copied: the joiner's own line, and the host's seat's line on its loopback.
+        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: true, ..Default::default() }).is_some());
+        hs.tick();
+        hs.server.players[ia].chat_rate = crate::comms::RateLimiter::new();
+        hs.handle_chat_say_packet(ia, "hello again");
+        a.poll();
+        let lines = std::mem::take(&mut a.pending_chat);
+        let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
+        assert!(said.from_copied, "the copied speaker's line carries the mark");
+        assert!(crate::GameState::chat_line_for_delivery(said, 0, None).copied, "the panel line keeps it");
+
+        host_says_copied(&mut hs, 1, true);
+        let _ = delivered(&hs.local_transports[0]);
+        hs.handle_chat_say_packet(0, "from the host");
+        let host = delivered(&hs.local_transports[0]);
+        let said = host.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the host's echo");
+        assert!(said.from_copied, "the host's seat's line carries the mark");
+
+        // System lines never carry it.
+        hs.send_chat_system(0, "a notice");
+        let host = delivered(&hs.local_transports[0]);
+        assert!(host.iter().all(|l| !l.from_copied));
+    }
+
     // ── Join channel binding (audit fix B, protocol v63) ─────────────────────
     //
     // The origin the joiner signs is built by the CLIENT from its own

@@ -116,14 +116,15 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // values exactly (cb5ebf5a.., 8f1bbc4a.., 009ea616..), gives the 114 fence and both messages. Protocol 115 (Tier 3 S8b P1, the blimp): the same Python reproduced all
     // three 114 values exactly (3164ad9d.., 4ccb47f6.., 291270ac..) and gives the 115 fence and both messages. Protocol 116 (Tier 3 S17,
     // the room notice): the same Python reproduced all three 115 values exactly (f8ff9506.., d9330700.., 2367d633..) and gives
-    // the 116 fence and both messages below.
+    // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
+    // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "653bc4ef8441e4bb55bc913247eca1ecaa934feb283286b28f61fea5774afc40"
+        "e4a8ed267f64e6b5c9323473c0017d764f2bf4898494b9762bc9875aa09b2218"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -131,7 +132,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "70d3eb78c0d2f12a1d98c0292358edb2e3d740babcc506ce5a849fe424cbc3d7"
+        "b6abfd0ac86fa325e5d8343cd8d7f09048536d8e49dc0e13352cd0ba6bd9db47"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -148,7 +149,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "c06ff9446e4096622d1e16e5039b2ee60e86eba76e349668ac4c6dbb232868dc"
+        "ac4ddd734f53c7fc569e342be88d8e5034478db2620588758d791dc0f176a92f"
     );
 }
 

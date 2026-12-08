@@ -296,7 +296,25 @@ Stored on the player as `PlayerSlot.charter_comms: CommsLevel`, following the sh
 
 ### 3.4 Guardian copy
 
-> **Status (audit 2026-10-04): module built, NOT WIRED.** `guardian_copy.rs` (payload shaping, batching) exists and is unit-tested, but nothing in the game loop calls it, the persistent child-HUD indicator is not drawn, and the module carries a blanket `#![allow(dead_code)]` BRIDGE. No chat is copied to a guardian today. Do not describe guardian copy as a shipped feature.
+> **Status (2026-12-08, GC-1 and GC-2 on journey-spec, native only): WIRED.** The Charter value
+> this section was written for never shipped; what turns copy on is a signed household record. An
+> admin of this computer ticks "Copy this player's chat to me" on the admin page, which signs a
+> `chat-copy` record (kind 27424, `admin::Body::ChatCopy`, in `grants.json`; `capability::chat_copy`
+> resolves it; an unreadable household copies nothing). While it is on, the child's client sends
+> what the seat said and what it heard (Player and Room lines it kept, never System lines) to the
+> admin's key as NIP-17 (kind 14 rumor, seal, gift wrap, NIP-40 expiry 30 days), in batches of 20,
+> over the admin's own relays (up to 3 `wss://`, never trotters), signed by the install's runtime
+> key, not the persona. The chat panel shows "A grown-up can read your chat." for as long as copy
+> is on (small when closed, no dismiss). **The name mark (GC-2, protocol 117):** the client says
+> its seat is copied on every input (`InputPacket.chat_copied`; client asserted, so it can only add
+> a mark); the server keeps it per player (`ServerPlayer.chat_copied`), stamps it on that player's
+> chat lines (`ChatDeliverPacket.from_copied`) and tells every client when it changes and each
+> newcomer on join (`PlayerEventType::ChatCopied`). Every player then sees a small "grown-up" mark
+> before that player's chat lines (hover: "A grown-up reads this player's chat.") and that line
+> under the name in the Players window. Not built: a live test of a real guardian opening a batch;
+> retry of a failed relay publish (a batch that fails is dropped, nothing is kept on disk). The
+> Players window only lists players who joined after this client (an older gap), so the mark shows
+> there only for them; chat lines carry it for everyone.
 
 When the Charter value says a child's chat is copied to their guardian, the **child's own client**
 sends both directions of the child's conversation to the guardian's key as NIP-17, over the

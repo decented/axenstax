@@ -129,6 +129,8 @@ A handful of other registered commands aren't detailed here — see `/help` for 
 
 - **`/online`** (also `/online copy`) — **native app only.** Shows this world's invite link (or copies it) so a friend in another house can join it. See **[Play with a friend online](play-with-a-friend-online.md)**.
 - **`/room`** — **native app only.** Attaches this world's chat to an outside KithMoot room so it also reaches, say, a parent's phone. `/room join <link>`, `/room leave`, `/room invite`. While a room is attached, everyone in the world sees "Chat here is shared with a room outside the game." on the chat panel (and a small mark when it is closed).
+
+**When a grown-up reads a player's chat (native app only).** A grown-up who looks after this computer can turn on a copy of a player's chat to themselves (on the admin page). While it is on, that player sees "A grown-up can read your chat." on the chat panel, and everyone else sees a small **grown-up** mark before that player's chat lines (point at it: "A grown-up reads this player's chat.") and the same line under their name in the Players window. The copy is what the player said and what was said to them, nothing else. When it is turned off, the mark goes.
 - **`/trial`** — powers the **Challenge Board** (the **J** key, see **[Controls](controls.md)**).
 - **`/waypoint`** — manage map waypoints, see **[Maps & Coordinates](maps-and-coords.md)**.
 - **`/buildguide`** — the build-along guide. `/buildguide <plan> [block|layer|whole]` projects a saved blueprint as a ghost to build along with, `/buildguide mode <block|layer|whole>` switches how an active guide steps you through it, and `/buildguide off` clears it. See **[Build Schematics](build-schematics.md)**.

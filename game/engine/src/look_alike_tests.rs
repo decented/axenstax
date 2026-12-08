@@ -195,7 +195,7 @@ fn inspector(known: &Known, handle: &str, npub: &str) -> Vec<String> {
     open.store(&ctx);
     let mut roster = std::collections::HashMap::new();
     roster.insert(1u32, crate::remote_client::RemoteIdentity { handle: handle.to_string(), npub: npub.to_string() });
-    frames(&ctx, |ctx| crate::hud_ui::draw_player_inspect(ctx, &roster, known, false))
+    frames(&ctx, |ctx| crate::hud_ui::draw_player_inspect(ctx, &roster, &Default::default(), known, false))
 }
 
 /// The operator's Connected list.

@@ -3976,6 +3976,7 @@ mod tests {
             grapple_fire: true,
             grapple_release: false,
             body_epoch: 3,
+            chat_copied: true,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: InputPacket = safe_deserialize(&bytes).unwrap();
@@ -3983,6 +3984,8 @@ mod tests {
         assert_eq!(back.edit_free, vec![true]);
         // v111 (Tier 3 S8g-2) — and so do the rope edges.
         assert_eq!((back.grapple_fire, back.grapple_release, back.body_epoch), (true, false, 3));
+        // v117 (guardian copy GC-2) — and the copy flag.
+        assert!(back.chat_copied);
         // C3c-1 (v80) — the use tags survive the round-trip.
         assert_eq!(back.use_tags, pkt.use_tags);
         assert_eq!(back.column_mismatch, pkt.column_mismatch);
