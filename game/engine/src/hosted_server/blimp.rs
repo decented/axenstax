@@ -38,7 +38,7 @@ impl HostedServer {
             if !held.as_ref().is_some_and(crate::blimp::is_envelope) {
                 return Err(ItemNote::NothingToTake);
             }
-            if !crate::blimp::can_place(&self.server.world, cell) {
+            if !crate::blimp::can_place(&self.server.world, &self.server.ecs, cell) {
                 return Err(ItemNote::NotHere);
             }
             Ok(())

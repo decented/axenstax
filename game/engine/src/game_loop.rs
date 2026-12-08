@@ -17644,7 +17644,7 @@ impl super::GameState {
                             self.send_place_blimp(pidx, cell, hand);
                             continue;
                         }
-                        if crate::blimp::can_place(&self.world, cell)
+                        if crate::blimp::can_place(&self.world, &self.ecs, cell)
                             && self.hand_may_spend(pidx, hand)
                             && self.players[pidx].consume_one_material_for(hand, crate::item::MaterialId::BlimpEnvelope)
                         {

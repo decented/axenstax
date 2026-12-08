@@ -18,6 +18,7 @@ use crate::world::World;
 /// A full tank: one world day of riding (24,000 ridden ticks).
 pub const GAS_FULL: u32 = 24_000;
 /// At or below this (10%) a blimp cannot climb and sinks gently (P2).
+#[allow(dead_code)] // BRIDGE: P2's sink reads it — remove the allow in P2
 pub const GAS_LOW: u32 = 2_400;
 /// The hull: 2 blocks wide, 3 tall.
 pub const HULL_WIDTH: f32 = 2.0;
@@ -51,14 +52,25 @@ fn hull_cells(cell: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
 }
 
 /// May an Envelope make a blimp standing in foot cell `cell`: every chunk of the hull is loaded, every
-/// hull cell is air, and the hull is under the ceiling.
-pub fn can_place(world: &World, cell: [i32; 3]) -> bool {
+/// hull cell is air, the hull is under the ceiling, and no other blimp's hull overlaps it (a hull is not
+/// a block, so the air check alone would let two blimps stand in one place).
+pub fn can_place(world: &World, ecs: &hecs::World, cell: [i32; 3]) -> bool {
     if cell[1] < 0 || cell[1] > CEILING_FOOT_Y {
         return false;
     }
-    hull_cells(cell).all(|c| {
+    let clear = hull_cells(cell).all(|c| {
         let (cx, cy, cz) = World::block_to_chunk(c[0], c[1], c[2]);
         world.has_chunk(cx, cy, cz) && world.get_block(c[0], c[1], c[2]) == crate::block::AIR
+    });
+    clear && !blimp_in_hull(ecs, cell)
+}
+
+/// Does another blimp's hull overlap the hull standing in foot cell `cell`: two 3 x 3 x 3 hulls overlap
+/// when their foot cells are within 2 on every axis.
+fn blimp_in_hull(ecs: &hecs::World, cell: [i32; 3]) -> bool {
+    ecs.query::<(&Position, &BlimpData)>().iter().any(|(_, (p, _))| {
+        let f = p.0.floor();
+        (f.x as i32 - cell[0]).abs() <= 2 && (f.y as i32 - cell[1]).abs() <= 2 && (f.z as i32 - cell[2]).abs() <= 2
     })
 }
 
@@ -144,7 +156,7 @@ mod tests {
     fn an_envelope_places_an_empty_blimp_and_punching_it_grounded_gives_the_envelope_back() {
         let (w, mut ecs) = ground();
         let cell = [0, FLOOR + 1, 0];
-        assert!(can_place(&w, cell), "air above a stone floor holds a hull");
+        assert!(can_place(&w, &ecs, cell), "air above a stone floor holds a hull");
         let b = place(&mut ecs, cell);
         assert_eq!(ecs.get::<&BlimpData>(b).map(|d| d.gas).ok(), Some(0), "a new blimp has no gas");
         assert!(ecs.get::<&crate::combat::Health>(b).is_err(), "no Health");
@@ -154,16 +166,20 @@ mod tests {
         // Place-then-punch is never a refill: the next one placed is empty again.
         let b2 = place(&mut ecs, cell);
         assert_eq!(ecs.get::<&BlimpData>(b2).map(|d| d.gas).ok(), Some(0));
+        // One hull, one blimp: a second hull overlapping it is refused, one clear of it is not.
+        assert!(!can_place(&w, &ecs, cell), "the same cell");
+        assert!(!can_place(&w, &ecs, [cell[0] + 2, cell[1], cell[2] - 2]), "an overlapping corner");
+        assert!(can_place(&w, &ecs, [cell[0] + 3, cell[1], cell[2]]), "the next hull along");
     }
 
     #[test]
     fn a_blimp_needs_a_clear_loaded_hull_under_the_ceiling() {
-        let (mut w, _) = ground();
-        assert!(!can_place(&w, [0, FLOOR, 0]), "inside the floor");
+        let (mut w, ecs) = ground();
+        assert!(!can_place(&w, &ecs, [0, FLOOR, 0]), "inside the floor");
         w.set_block(1, FLOOR + 3, 1, crate::block::STONE);
-        assert!(!can_place(&w, [0, FLOOR + 1, 0]), "a block in the hull's top corner");
-        assert!(!can_place(&w, [500, FLOOR + 1, 500]), "an unloaded column");
-        assert!(!can_place(&w, [0, CEILING_FOOT_Y + 1, 0]), "over the ceiling");
+        assert!(!can_place(&w, &ecs, [0, FLOOR + 1, 0]), "a block in the hull's top corner");
+        assert!(!can_place(&w, &ecs, [500, FLOOR + 1, 500]), "an unloaded column");
+        assert!(!can_place(&w, &ecs, [0, CEILING_FOOT_Y + 1, 0]), "over the ceiling");
     }
 
     #[test]
