@@ -242,6 +242,83 @@ stored anywhere is fetched or deleted by the game on the player's behalf without
 `nothing_is_stored_on_a_server_the_player_does_not_own` (a list of every outbound write, each classed as
 handshake, sign-in, direct to a host, or the player's own Keep).
 
+#### §1a survey (as found, 2026-12-08)
+Read-only survey of `game/engine/src` (native and web) and the web page's scripts on `journey-spec` at 7699f946.
+Paths are under `game/engine/src` unless named. Classes: HS handshake, SI sign-in, DH direct to a host, OK the
+player's own Keep, PS public storage.
+
+**Writes**
+
+| # | Where | What is written | To where | Trigger | Build | Class |
+|---|-------|-----------------|----------|---------|-------|-------|
+| 1 | `online_join.rs:236` | Sealed join offer, kind 20900 (NIP-44, runtime key, persona attestation inside) | player's "Your relays" | player's Join with a contact or invite | native | HS (ephemeral kind) |
+| 2 | `online_host.rs:845` | Sealed join answer, kind 20901 | host's "Your relays" | an offer arriving while the player hosts online | native | HS |
+| 3 | `fray_play.rs:47` (fray `decented-net` `rendezvous.rs`) | Room-code offer/answer, kinds 20910/20911 | player's relays (Fray's defaults switched off) | Host Game / Join by room code, Keep join by code | native | HS |
+| 4 | `nat/stun.rs:174` | STUN binding request | `stun.l.google.com`, `stun.cloudflare.com` | hosting or joining online | native | HS (nothing rests) |
+| 5 | `nat/upnp.rs:123`, `:202` | UPnP port mapping | the player's own router | hosting online | native | HS |
+| 6 | `discovery.rs:34` | LAN beacon, UDP 7705 broadcast | this network only | hosting | native | HS |
+| 7 | `server_card_publish.rs:44` (`server_main.rs:1330`), retract `:74` (`server_main.rs:1308`) | Server Card, kind 30422 (addressable: name, about, region, endpoint, capacity, privacy), 5-minute heartbeat; NIP-09 kind 5 on turning off | `--card-relays`, else `PUBLIC_DEFAULT_RELAYS` | operator's `--announce` or console `announce` (opt-in, off by default) | dedicated server | HS per the brief, but it rests (see doubts) |
+| 8 | `native_signin.rs:236`, `:245`, `:473` (vendored `signet-nip46-client`) | NIP-46 requests, kind 24133, including signing 21236 auth, 31000-bound joins, 30420 player attestation | player's relays / the bunker's relays | player's QR or paste sign-in; restore at start | native | SI (ephemeral) |
+| 9 | `persona_gate.rs:313`, `admin/records.rs` | Local challenge 21236 (audience `axenstax-local-signin`) and admin records 27424, signed over the permissions pairing | the signer's relays (24133 only); the records stay in `profile/admin.json`, `grants.json` | sign-in on an administered machine; admin actions | native | SI (records never published) |
+| 10 | `server_main.rs:813`, `:859` (`admin_relay.rs:144`) | Operator admin command, kind 27422 | `--admin-relay`, default `PUBLIC_DEFAULT_RELAYS[0]` | operator's `--admin-publish` / `--admin-sign` CLI | dedicated server CLI | SI (ephemeral kind) |
+| 11 | `server_identity/pairing.rs:150` | Operator NIP-46 pairing (signs 30420 attestation, 27421 claim locally) | pair relay | operator's `--pair` | dedicated server | SI |
+| 12 | `ws_transport.rs:334`, QUIC (`network.rs`, `online_host.rs`), Fray QUIC | Game traffic, chunk push, personal snapshots (`personal_sync.rs`), Plan uploads (`plan_upload_client.rs`), live handover stream | the host's own machine | joining / hosting | native | DH |
+| 13 | `handover/live/source/publish.rs:153` (`handover/stored.rs:367`, `:486`), `handover/live/resumer.rs:789`, `:804` | Sealed handover Prepared / Committed certificates: **kind 1099, a regular (stored) event**, NIP-44 to the recipient, up to 24 KiB, no NIP-40 expiry tag; the resumer re-publishes ("copy") a retired one to further relays | the relays in the invitation's root context (the host's "Your relays", public by default) | host's "Hand this world to …" plus the recipient's consent; resumer after a crash | native | **PS** (sealed, small, but rests) |
+| 14 | `hosted_server.rs:2477` (`kithmoot_keeper.rs:120`, child `kithmoot-agent`) | World chat bridged to a KithMoot room (messages and room state, written by the Node child) | `AXENSTAX_ROOM_RELAYS` only (no default; trotters refused by `world_room::lint_relays`) | host's `/room join <link>` with the env var set | native host | **PS** if those relays are public (see doubts) |
+| 15 | `keep_world.rs`, `keep_pipe.rs` | The world, as the Keep's child process (stdin/stdout, no socket) | the player's own Keep (Ingle) | Keep starts `--keep-world` | native | OK |
+| 16 | `relays_ui.rs:173` | WebSocket open only (reachability check, no frame) | each listed relay | opening "Your relays" | native | HS (nothing sent) |
+| 17 | `menu.rs:1401` (`world_detail_ui.rs:202`, `save.rs:4164`) | "Keep in your Stash" toggle: writes `WorldMeta.cloud_save` to disk only; hidden while `STASH_UPLOADS = false`, and no uploader exists | this machine | none (entry not drawn) | native | none (dead) |
+| 18 | `open_stash.rs:115`-`125`, `game_loop.rs:6991`-`7074`; `tools/sites/game/static/cloud.js:178` | Beacon follow/publish externs (kind 30820 + Blossom, historically) | nothing: `cloud.js` stubs answer "unavailable"; Beacon/Blossom bundles deleted | web only, inert | web | none (dead) |
+| 19 | `cloud.js:131`, `texturepacks.js`, `world_store.js:305`, `loading-screen.js` | Same-origin GETs (skin proxy, packs, exhibits, tips); saves in IndexedDB/localStorage | the game site | player actions | web | no write |
+
+No other `["EVENT", …]` frame, `EventBuilder` publish, HTTP POST/PUT or Blossom upload was found in the
+built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game.
+
+**Reads of stored data (not writes)**
+
+- `signet_contacts/relay.rs:49` (`sync.rs`, `ack_wait.rs`): reads mySignet's contacts projection, **kind 30078**,
+  and its stored ack copy, written by Signet's rail on public relays (Friends column "Connect", "Sync now").
+- `server_resolve_native.rs:36`: reads Server Cards 30422 and attestations (My Servers resolve).
+- `nostr_release.rs:159`: reads the signed release, kind 30063; `update_check.rs:40` GETs `latest.json`;
+  `self_update.rs:197` downloads the AppImage.
+- `handover/live/resumer.rs:700`, `:731`: lookup and readback of kind 1099 certificates.
+- `mc_import.rs:340`, `:362`: Mojang profile and skin GETs (the username is sent, and the screen says so).
+- `my_servers.rs`, `keeps.rs`, `persona_store.rs`, `profile_bundle.rs`, `postcard.rs`: local files only.
+
+**Doubtful**
+
+- Row 7, the Server Card: an operator's addressable event that rests on public relays for as long as
+  announce is on. It names a server, not a player, and red line 1 allows it as opt-in self-publication, but it is
+  not "nothing rests there". Owner call: keep as handshake, or require it on the operator's own relay.
+- Row 13, kind 1099: the sealed certificates are needed for a crash-safe handover, but they are stored events
+  with no expiry on public relays (a ciphertext and two pubkeys, the host runtime and the recipient).
+- Row 14, KithMoot: what the agent publishes (kinds, whether messages persist) is in the external Node
+  package and was not read; relays are whatever the host puts in the env var, which may be public.
+- Signet's kind 30078 projection (read): stored on a relay the player does not own, but written by Signet, not
+  by the game; B27 says "grant … not stored on a server the player does not own".
+- Rows 8 to 11 rely on the signer's relay choice (mySignet may name trotters for the contacts grant, per
+  CLAUDE.md); the game only uses the player's list.
+- `save::PublishRecord` / `published_to` (lobby badge): no in-game writer was found (`world_archive.rs:31`
+  says so); Publish is the console site's path, outside this survey.
+
+**Proposed edits (smallest first)**
+
+1. Remove the dead Stash surface: `STASH_UPLOADS`, the `ToggleStash` action and words, `KEEP_*` strings, and on
+   the web the `open_stash` Beacon externs and `cloud.js` stubs; keep `WorldMeta.cloud_save` read and ignored
+   (save format unchanged). Where no Keep is set the switch stays absent and the world card says "This world
+   lives on this machine only."
+2. Kind 1099: add a NIP-40 `expiration` tag at the root's expiry, and when the host has a Keep put the Keep's
+   relay first in the root context (or only it). Reclass as handshake once it expires.
+3. KithMoot `/room`: require `AXENSTAX_ROOM_RELAYS` to be the host's own Keep relay (refuse any other), or
+   remove `/room` until the Keep carries rooms.
+4. Server Card: owner call; if B27 applies, default `--card-relays` to the operator's own relay and drop the
+   `PUBLIC_DEFAULT_RELAYS` fallback.
+5. Point the world backup at the Keep ("Back up to my Keep") only when the Keep pipe gains a backup message;
+   until then nothing uploads.
+6. Write `nothing_is_stored_on_a_server_the_player_does_not_own`: a source scan that lists every `EVENT`
+   frame, `EventBuilder` kind and HTTP method and fails on a kind outside 20000-29999 sent to a relay that is
+   not the Keep's, with rows 7, 13 and 14 named until they are settled.
+
 ## 2. Open Plans: the world keeps the Plan behind every plaque (slices S6a and S6b)
 
 **Revised 2026-11-24 (S6's plan, thirty-two rounds of independent review).** The first draft of this section had
