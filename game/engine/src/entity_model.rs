@@ -1069,8 +1069,8 @@ pub fn build_entity_model_vertices_culled(
             &Velocity,
             &MobKind,
             &Hitbox,
-            &MobAi,
-            &Health,
+            Option<&MobAi>,
+            Option<&Health>,
             Option<&crate::breeding::Baby>,
             Option<&crate::satoshi::SatoshiMarker>,
             Option<&crate::entity::Ridden>,
@@ -1098,11 +1098,13 @@ pub fn build_entity_model_vertices_culled(
         };
         let model: &[ModelPart] =
             if is_satoshi { SATOSHI_MODEL.as_slice() } else { mob_model(kind.0) };
-        let flashing = health.is_flashing();
+        let flashing = health.is_some_and(|h| h.is_flashing());
         let speed = (vel.0.x * vel.0.x + vel.0.z * vel.0.z).sqrt();
         // Use AI facing direction (persists when idle) + π/2 offset because
-        // model front is -Z but ai.facing=0 means +X movement.
-        let yaw = ai.facing + std::f32::consts::FRAC_PI_2;
+        // model front is -Z but ai.facing=0 means +X movement. A mob with no AI (a blimp: no MobAi, no
+        // Health) faces where it is moving, and +X when still.
+        let facing = ai.map_or_else(|| if speed > 0.001 { vel.0.z.atan2(vel.0.x) } else { 0.0 }, |a| a.facing);
+        let yaw = facing + std::f32::consts::FRAC_PI_2;
 
         let verts_start = verts.len();
         for (part_idx, part) in model.iter().enumerate() {
