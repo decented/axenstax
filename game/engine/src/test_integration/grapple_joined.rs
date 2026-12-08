@@ -646,3 +646,39 @@ fn a_joiner_hooks_a_blimp_and_hangs_with_no_correction() {
     assert!(j.compared > 90, "compared {}", j.compared);
     assert_eq!(j.corrections(), 0, "{:?}", j.outcomes);
 }
+
+/// Tier 3 S8b P3b — a joiner riding a blimp presses G with the hook in its off-hand: its server
+/// takes it off the seat and hangs it on a rope from the keel, and the server's blimp is hooked.
+#[test]
+fn a_joiner_riding_a_blimp_presses_g_and_hangs_from_its_keel() {
+    let mut hs = start("blimp_seat");
+    let mut j = Joiner::join(&mut hs, ARENA, 1);
+    let foot = Vec3::new(40.5, 86.0, 40.5);
+    let b = crate::blimp::spawn(&mut hs.server.ecs, foot, crate::blimp::GAS_FULL);
+    let keel = crate::blimp::SkyHull::at(foot).keel;
+    hs.server.seat(j.slot, b);
+    for _ in 0..4 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    assert!(hs.server.players[j.slot].riding == Some(b), "seated");
+    // Level and away from the hull: the client's own ray hooks nothing; the seat does it.
+    j.yaw = 0.0;
+    j.pitch = 0.0;
+    j.press();
+    for _ in 0..3 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    let sp = &hs.server.players[j.slot];
+    assert!(sp.riding.is_none(), "off the seat");
+    let rope = j.server_rope(&hs).expect("on a rope");
+    assert_eq!((rope.cell, rope.face), (keel, crate::grapple::FACE_DOWN));
+    for _ in 0..40 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    let sp = &hs.server.players[j.slot];
+    assert_eq!(sp.player.rope.map(|r| r.cell), Some(keel), "still hanging");
+    assert!(sp.player.pos.y < foot.y && sp.player.pos.y > 80.5, "below the keel, off the floor: {}", sp.player.pos.y);
+    assert!(hs.server.ecs.get::<&crate::blimp::BlimpData>(b).unwrap().hooked, "the server's blimp is hooked");
+    assert_eq!(hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0, foot, "and holds still");
+    assert!(hs.server.ecs.get::<&crate::entity::Ridden>(b).is_err(), "nobody rides it");
+}

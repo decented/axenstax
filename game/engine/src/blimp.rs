@@ -194,6 +194,31 @@ impl SkyHull {
     }
 }
 
+/// Is `mount` a blimp?
+pub fn is_blimp(ecs: &hecs::World, mount: hecs::Entity) -> bool {
+    ecs.get::<&BlimpData>(mount).is_ok()
+}
+
+/// Tier 3 S8b P3b — G from a blimp's seat with a Grappling Hook in the off-hand (`off_hook`): the
+/// rider gets off (`riding::unmount`; not `riding::settle`, which would drop the body to ground up to
+/// 8 below) and hangs on a rope from the keel's underside
+/// (`grapple::FACE_DOWN`), its length the hand-to-anchor distance clamped as a fired rope's; the rope
+/// rules then hang the body. With no hook, or a mount that is not a blimp, nothing happens (the rider
+/// stays seated) and it answers `false`. The caller empties its own seat field first (and a server
+/// fences the body before it, since a fence cuts the rope).
+pub fn rope_down(
+    ecs: &mut hecs::World,
+    world: &World,
+    registry: &crate::block::BlockRegistry,
+    mount: hecs::Entity,
+    ride: &mut crate::riding::RideState,
+    body: &mut crate::physics::Player,
+    off_hook: bool,
+) -> bool {
+    let _ = (ecs, world, registry, mount, ride, body, off_hook);
+    false // RED stub
+}
+
 /// The hulls of every blimp in `ecs`, for [`World::sky_hulls`].
 pub fn sky_hulls(ecs: &hecs::World) -> Vec<SkyHull> {
     ecs.query::<(&Position, &BlimpData)>().iter().map(|(_, (p, _))| SkyHull::at(p.0)).collect()
@@ -694,5 +719,56 @@ mod tests {
         assert!(recover(&mut ecs, &world, g), "unhooked: it comes back");
         world.sky_hulls = sky_hulls(&ecs);
         assert_eq!(grapple::anchor_state(&rope, &world, &reg), AnchorState::Broken, "recovered");
+    }
+
+    /// A rider seated on a blimp at foot `y`, its body pinned to the seat as the follow does.
+    fn seated_rider(world: &World, ecs: &mut hecs::World, y: f32) -> (hecs::Entity, RideState, crate::physics::Player) {
+        let b = aloft(world, ecs, y, GAS_FULL);
+        let mut ride = RideState::default();
+        assert_eq!(crate::riding::may_mount(ecs, b), Ok(()));
+        crate::riding::mount(ecs, b, &mut ride);
+        let mut body = crate::physics::Player::new(pos(ecs, b));
+        crate::riding::follow(ecs, b, &mut body);
+        (b, ride, body)
+    }
+
+    #[test]
+    fn g_while_riding_with_a_hook_climbs_out_onto_a_rope() {
+        let reg = crate::block::BlockRegistry::new();
+        let (mut world, mut ecs) = ground();
+        let (b, mut ride, mut body) = seated_rider(&world, &mut ecs, (FLOOR + 14) as f32);
+        let keel = keel_of(&ecs, b);
+        assert!(rope_down(&mut ecs, &world, &reg, b, &mut ride, &mut body, true), "a hook in the off-hand: out onto the rope");
+        assert!(ecs.get::<&crate::entity::Ridden>(b).is_err(), "the blimp is no longer ridden");
+        let rope = body.rope.expect("a rope out");
+        assert_eq!((rope.cell, rope.face, rope.taut), (keel, grapple::FACE_DOWN, false));
+        let hand = body.pos + grapple::HAND;
+        let want = (rope.anchor() - hand).length().clamp(grapple::MIN_LEN, grapple::MAX_LEN);
+        assert!((rope.length - want).abs() < 1e-4, "length {} is the hand-to-keel distance {want}", rope.length);
+        // The rope rules hang the body below the keel, and the rope hooks the blimp.
+        let cam = crate::camera::Camera::new(Vec3::ZERO, 1.0);
+        for t in 0..60 {
+            rest(&mut ecs, &world, t, CALM, &body.rope.map(|r| r.cell).into_iter().collect::<Vec<_>>());
+            world.sky_hulls = sky_hulls(&ecs);
+            body.tick(&crate::player_intent::PlayerIntent::default(), &cam, &world, &reg, crate::play_mode::PlayMode::Survival);
+        }
+        let rope = body.rope.expect("still hanging");
+        assert!(ecs.get::<&BlimpData>(b).unwrap().hooked, "the rope hooks the blimp it came from");
+        assert!(body.pos.y < keel.y as f32, "hanging below the keel: {}", body.pos.y);
+        assert!((rope.anchor() - (body.pos + grapple::HAND)).length() <= rope.length + 0.05, "held by the rope");
+        assert!(body.pos.y > FLOOR as f32 + 2.0, "aloft, not dropped to the floor");
+    }
+
+    #[test]
+    fn without_a_hook_the_rider_stays_seated_aloft() {
+        let reg = crate::block::BlockRegistry::new();
+        let (world, mut ecs) = ground();
+        let (b, mut ride, mut body) = seated_rider(&world, &mut ecs, (FLOOR + 14) as f32);
+        let at = body.pos;
+        assert!(!rope_down(&mut ecs, &world, &reg, b, &mut ride, &mut body, false), "no hook: G does nothing");
+        assert!(ecs.get::<&crate::entity::Ridden>(b).is_ok() && body.rope.is_none() && body.pos == at, "still seated, aloft");
+        // Not a blimp: nothing either.
+        let horse = ecs.spawn((MobKind(MobType::Horse), Position(Vec3::new(0.5, (FLOOR + 1) as f32, 0.5))));
+        assert!(!rope_down(&mut ecs, &world, &reg, horse, &mut ride, &mut body, true) && body.rope.is_none());
     }
 }

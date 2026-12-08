@@ -217,6 +217,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         death_fenced: _,
         // left out: a log-once flag
         grapple_flag_logged: _,
+        // left out: a seat's pending rope-down edge, consumed within the tick
+        seat_rope_down: _,
         // left out: a host seat's rope sample for the peer list, sent again by the host each tick
         trusted_rope: _,
     } = sp;

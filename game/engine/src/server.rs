@@ -410,6 +410,9 @@ pub struct ServerPlayer {
     /// Tier 3 S8g-2 — a grapple fire this joiner's server copy could not back (no hook in its
     /// effective off-hand) was logged; once per attach.
     pub grapple_flag_logged: bool,
+    /// Tier 3 S8b P3b — a grapple fire edge from a seated joiner's input, waiting for
+    /// [`steer_seats`] (on a blimp with a hook in the off-hand it ropes down; otherwise dropped).
+    pub seat_rope_down: bool,
 }
 
 /// Location resolved from the world that actually swept this death. Absence of a
@@ -591,6 +594,15 @@ pub fn steer_seats(players: &mut [ServerPlayer], ecs: &mut hecs::World, world: &
         if !sp.is_present_and_alive() {
             continue;
         }
+        // Tier 3 S8b P3b — G from a blimp's seat with a hook in the server copy's effective
+        // off-hand: off the seat (a body transition, fenced first since a fence cuts the rope)
+        // and onto a rope from the keel. Without one the edge is dropped and the rider stays.
+        if std::mem::take(&mut sp.seat_rope_down) && crate::blimp::is_blimp(ecs, mount) && sp.effective_off_hook() {
+            sp.riding = None;
+            sp.fence_body();
+            crate::blimp::rope_down(ecs, world, registry, mount, &mut sp.ride, &mut sp.player, true);
+            continue;
+        }
         if crate::riding::steer(ecs, world, mount, &sp.seat_input, &mut sp.ride).is_some() {
             sp.dismount(ecs, world, registry);
         }
@@ -769,6 +781,7 @@ impl ServerPlayer {
             death_fenced: false,
             trusted_rope: None,
             grapple_flag_logged: false,
+            seat_rope_down: false,
         }
     }
 
@@ -3278,6 +3291,9 @@ impl GameServer {
                 // seat after physics (`follow_seats`).
                 if sp.riding.is_some() {
                     sp.seat_input = crate::riding::SeatInput::from_intent(&input.intent, input.yaw);
+                    // Tier 3 S8b P3b — a fire edge waits for the seat's next steer (not lost to a
+                    // later input that tick).
+                    sp.seat_rope_down |= input.intent.grapple_fire;
                     continue;
                 }
                 let pre = sp.player.pos;
@@ -3422,6 +3438,7 @@ impl GameServer {
         sp.fence_body();
         sp.riding = Some(mount);
         sp.seat_input = crate::riding::SeatInput::default();
+        sp.seat_rope_down = false;
         crate::riding::mount(&mut self.ecs, mount, &mut sp.ride);
         let _ = crate::riding::follow(&self.ecs, mount, &mut sp.player);
     }

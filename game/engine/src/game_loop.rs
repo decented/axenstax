@@ -5721,8 +5721,16 @@ impl super::GameState {
         }
     }
 
+    /// Tier 3 S8b P3b — is seat `pidx` seated on a blimp (a local seat's mount in this ECS, or a
+    /// joined seat 0's mirrored mount)? G there ropes down from the keel (`blimp::rope_down`).
+    pub(crate) fn blimp_seat(&self, pidx: usize) -> bool {
+        let p = &self.players[pidx];
+        p.riding.is_some_and(|m| crate::blimp::is_blimp(&self.ecs, m))
+            || (pidx == 0 && p.mirror_mount.is_some_and(|id| self.remote_mobs.blimp_gas_band(id).is_some()))
+    }
+
     /// Tier 3 S8g — is seat `pidx` in play for the grapple: its cursor captured, alive, not
-    /// seated, and no screen, chat, the Workshop, the skin painter or the Director over it.
+    /// seated (S8b P3b: or seated on a blimp), and no screen, chat, the Workshop, the skin painter or the Director over it.
     /// Read by the frame path when a press is latched AND by the step that takes it (Codex
     /// S8g-1 diff review, major 3: a screen opened later in the latching frame, after the
     /// frame check, must still drop the press before the next frame's step).
@@ -5730,7 +5738,7 @@ impl super::GameState {
         let p = &self.players[pidx];
         cursor_captured
             && !p.combat.dead
-            && !p.seated()
+            && (!p.seated() || self.blimp_seat(pidx))
             && !self.seat_modal_open(pidx)
             // Every per-seat window (Codex S8g-1 recheck N3: a second seat's dispenser was
             // missing): containers, trades, boards, the bell, Plans, dialogue, the explorer.
@@ -8559,6 +8567,7 @@ impl super::GameState {
             if i == 0 && joined {
                 self.own_prediction.tick_fire_hold();
             }
+            let blimp_seat = self.blimp_seat(i);
             let slot = &mut self.players[i];
             // Off-hand release (slice 5) — count the raise: consecutive ticks the
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
@@ -8574,11 +8583,27 @@ impl super::GameState {
             if grapple_release {
                 slot.let_go_grapple();
             }
+            // Tier 3 S8b P3b — a fire edge on a blimp's seat with the hook in the off-hand ropes
+            // down from the keel: a local seat here (`blimp::rope_down`, then it steps on foot this
+            // same step); a joined seat 0 sends the fire bit and its server does it.
+            let seat_rope = blimp_seat
+                && latched == Some(crate::grapple::Edge::Fire)
+                && grapple_gate.off_hook
+                && !slot.combat.dead
+                && slot.player.rope.is_none();
+            if seat_rope
+                && !joined
+                && let Some(mount) = slot.riding
+                && crate::blimp::rope_down(&mut self.ecs, &self.world, &self.registry, mount, &mut slot.ride, &mut slot.player, true)
+            {
+                slot.riding = None;
+            }
             // Tier 3 S8g-2 (plan §7) — the edges this step made ride seat 0's input: the fire
             // as made (the server's own ray judges it), the release through the fence
             // (`network_send_input`).
             if i == 0 {
-                self.net_local_intent.grapple_fire = grapple_fire && !slot.combat.dead && !slot.seated();
+                self.net_local_intent.grapple_fire =
+                    (grapple_fire && !slot.combat.dead && !slot.seated()) || (seat_rope && joined && slot.seated());
             }
             slot.grapple_flight = slot.grapple_flight.saturating_sub(1);
             if slot.combat.dead {
