@@ -633,6 +633,18 @@ stands and the Place is that incarnation and alive. A local seat's death in a ha
 Hearth (its client's `death_place`). Since S9-9 the authority's rule for a joiner is the same (`hearth_return::death_place`
 for every body; `death_place_footprint` is gone), and the joiner is told the outcome (`DiedOf.kept_at_hearth`, §8).
 
+**As built (S12b, 2026-12-08): the Station (id 2).** `assets/works/station.json`, three stages on a 13 x 13 footprint, 22
+layers: **Hall** (a square cobblestone hall round the stone, walls at distance 5, a three-wide door in each side, glass
+windows, a roof; Build), **Clock tower** (a 5 x 5 tower on the roof, glass east and west; Build, then **Keystones 2**, the
+sockets north and south at Work layer 11), **Clock room** (a floor, the lamp's plinth, a glass room, a roof and a finial;
+Build, then **Raise 2**). The lamp (the hand Lantern) is set at `[0, 18, 0]`, the plaque at `[0, 1, 4]` inside the hall. The
+stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plans`) and pinned by
+`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line still reads
+"It needs high ground.") and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
+`GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
+`places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
+(S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
+
 ## 4. Who did what (W6, W12)
 
 ### 4.1 Deeds

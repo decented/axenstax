@@ -2308,7 +2308,7 @@ impl super::GameState {
     /// Tier 3 S12a (D5, R-J3b2-3, J4) — what each screen seat's Signal Lamps draw: on a joined client what
     /// the authority told it (packet 83, per viewer: `Lit` amber, `LitForYou` green); in a world this machine
     /// owns, the working arch's lamp green or red as the departing host's departure check says (D2, D10,
-    /// `own_lamp_look`), dark on no working arch. The web taster rides no line: its lamps are dark. Cheap (a
+    /// `own_lamp_looks`), dark on no working arch. The web taster rides no line: its lamps are dark. Cheap (a
     /// world holds few lines, the check's file reads are kept two seconds, an unchanged set is not uploaded
     /// again), so every tick: the first tick in a new world replaces the last world's lamps.
     pub(crate) fn refresh_gate_lamps(&mut self) {
@@ -2316,10 +2316,10 @@ impl super::GameState {
             Some(client) => crate::gate_lamp::joined(&self.world, client.remote_gates()),
             None => {
                 #[cfg(not(target_arch = "wasm32"))]
-                let look = self.own_lamp_look();
+                let looks = self.own_lamp_looks();
                 #[cfg(target_arch = "wasm32")]
-                let look = None;
-                crate::gate_lamp::own_world(&self.world, look)
+                let looks: std::collections::BTreeMap<crate::gates::Cell, crate::gate_lamp::Look> = std::collections::BTreeMap::new();
+                crate::gate_lamp::own_world(&self.world, |k| looks.get(&k).copied())
             }
         };
         for pidx in 0..self.players.len() {

@@ -45,12 +45,15 @@ impl Look {
     }
 }
 
-/// The lamps of the world this machine owns, by lamp block: the working arch's lamp drawn `look` (what the
-/// departure check says of it; `None` dark), every other line's dark.
-pub fn own_world(world: &World, look: Option<Look>) -> Vec<(Cell, Look)> {
+/// The lamps of the world this machine owns, by lamp block: each working arch's lamp drawn `look(keystone)`
+/// (what the departure check says of it; `None` dark), every other line's dark. S12b: a Station's place runs
+/// more than one.
+pub fn own_world(world: &World, look: impl Fn(Cell) -> Option<Look>) -> Vec<(Cell, Look)> {
     let mut out = Vec::new();
-    if let (Some((keystone, _)), Some(look)) = (gates::working_arch(world), look) {
-        push_lamp(world, keystone, look, &mut out);
+    for (keystone, _) in gates::working_arches(world) {
+        if let Some(look) = look(keystone) {
+            push_lamp(world, keystone, look, &mut out);
+        }
     }
     out
 }

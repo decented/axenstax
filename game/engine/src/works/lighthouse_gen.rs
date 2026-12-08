@@ -34,7 +34,7 @@ fn sides(d: i32) -> [(u8, u8); 4] {
     [(c(MID), c(MID - d)), (c(MID + d), c(MID)), (c(MID), c(MID + d)), (c(MID - d), c(MID))]
 }
 
-fn plan(name: &str, height: u8, mut cell: impl FnMut(u8, u8, u8) -> Option<BlockId>) -> PlanData {
+pub(super) fn plan(name: &str, height: u8, mut cell: impl FnMut(u8, u8, u8) -> Option<BlockId>) -> PlanData {
     let mut cells = Vec::new();
     for ry in 0..height {
         for rx in 0..SIDE {
@@ -127,7 +127,7 @@ pub(crate) fn file_text(plan: &PlanData) -> String {
     serde_json::to_string(&bundled).expect("a Plan serialises") + "\n"
 }
 
-fn asset_path(name: &str) -> std::path::PathBuf {
+pub(super) fn asset_path(name: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/works").join(format!("{name}.plan.json"))
 }
 

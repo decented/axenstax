@@ -667,7 +667,7 @@ pub fn spawn_cart_from(ecs: &mut hecs::World, mut data: CartData) -> hecs::Entit
 ///
 /// Tier 3 S12a (D11) — and the Gate's trigger, here so it runs on whichever side runs `SimSystem::Carts`
 /// (a plain local world's client, a lending host's or a dedicated server): every hop updates the cart's
-/// run-up count against the working arch's layout (`gates::working_layout`, looked up once a tick, only
+/// run-up count against the working arches' layouts (`gates::working_layouts`, looked up once a tick, only
 /// when a cart hops), a stop clears it, and a cart carrying `Ridden` that enters the buffer with at least
 /// `gates::RUN_UP_CELLS` is returned as a [`GateEntry`]. One hop into the buffer per arrival, so one entry
 /// per arrival; the park (and the rider's dismount, after this tick) comes later.
@@ -676,7 +676,7 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
     let mut just_parked: Vec<(hecs::Entity, Cell)> = Vec::new();
     let mut entries: Vec<GateEntry> = Vec::new();
     {
-        let mut layout: Option<Option<crate::gates::Layout>> = None;
+        let mut layouts: Option<Vec<crate::gates::Layout>> = None;
         let is_track = |cell: Cell| world.get_block(cell.0, cell.1, cell.2) == rail::TRACK;
         // Spec 48 — a TRACK cell is "powered" when its meta state-bit is set (the
         // powered-rail flag `power_tick` rides on an adjacent energised cable).
@@ -693,7 +693,9 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
             let mut run_up = if occupied && !cart.was_ridden { 0 } else { cart.run_up };
             let mut entered = None;
             let moved = advance_with(std::mem::take(cart), is_track, powered, |from, to| {
-                let Some(gate) = *layout.get_or_insert_with(|| crate::gates::working_layout(world)) else {
+                // S12b — a world may run several arches: the hop counts against the one whose run-up it moves in on.
+                let layouts = layouts.get_or_insert_with(|| crate::gates::working_layouts(world));
+                let Some(gate) = layouts.iter().find(|g| g.count_after_hop(1, from, to) > 0).copied() else {
                     run_up = 0;
                     return;
                 };

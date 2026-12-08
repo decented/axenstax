@@ -28,7 +28,7 @@ impl HostedServer {
         let contacts = &contacts;
         let rider = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
         for ride in rides.iter().filter(|r| r.slot == i) {
-            if crate::gates::line_for_rider(&self.server.world, rider.as_ref(), contacts) == Some(ride.keystone) {
+            if crate::gates::names_rider_at(&self.server.world, ride.keystone, rider.as_ref(), contacts) {
                 let (x, y, z) = ride.keystone;
                 let packet = crate::gates_wire::GateEnteredPacket { x, y, z };
                 let pkt = crate::protocol::serialize_packet(crate::protocol::PacketType::GateEntered, &packet);

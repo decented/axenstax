@@ -910,10 +910,10 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     let back = h.hg.state.players[0].player.pos;
     h.hg.state.players[0].player.pos = back + glam::Vec3::new(4000.0, 0.0, 0.0);
     h.hg.state.lamp_reads = None;
-    assert_eq!(h.hg.state.own_lamp_look(), None, "out of sight: the lamp is drawn dark");
+    assert!(h.hg.state.own_lamp_looks().is_empty(), "out of sight: the lamp is drawn dark");
     assert!(h.hg.state.lamp_reads.is_none(), "and nothing was read for it");
     h.hg.state.players[0].player.pos = back;
-    assert_eq!(h.hg.state.own_lamp_look(), Some(Look::Green), "back in sight: green again");
+    assert_eq!(h.hg.state.own_lamp_looks().get(&h.keystone).copied(), Some(Look::Green), "back in sight: green again");
 
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-lamp-far");

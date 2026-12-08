@@ -582,18 +582,18 @@ fn the_signal_lamp_draws_the_working_arch_or_what_the_host_told() {
     let (mut w, _, keystone) = rig();
     let lamp = (BUFFER.0 + 1, BUFFER.1, BUFFER.2 - 16);
     assert_eq!(gates::lamp_cells(&w, keystone), vec![lamp], "the lamp beside the run-up's first cell");
-    assert_eq!(gate_lamp::own_world(&w, Some(Look::Green)), vec![(lamp, Look::Green)], "the working arch's lamp, green");
-    assert_eq!(gate_lamp::own_world(&w, Some(Look::Red)), vec![(lamp, Look::Red)], "or red");
-    assert!(gate_lamp::own_world(&w, None).is_empty(), "or dark, as the departure check says");
+    assert_eq!(gate_lamp::own_world(&w, |_| Some(Look::Green)), vec![(lamp, Look::Green)], "the working arch's lamp, green");
+    assert_eq!(gate_lamp::own_world(&w, |_| Some(Look::Red)), vec![(lamp, Look::Red)], "or red");
+    assert!(gate_lamp::own_world(&w, |_| None).is_empty(), "or dark, as the departure check says");
     let second_buffer = (BUFFER.0 + 20, BUFFER.1, BUFFER.2);
     let second = build_arch(&mut w, second_buffer);
     gates::set_line(&mut w, second, NAMED).unwrap();
-    assert_eq!(gate_lamp::own_world(&w, Some(Look::Green)), vec![(lamp, Look::Green)], "a second line is dark: one line runs from here");
+    assert_eq!(gate_lamp::own_world(&w, |_| Some(Look::Green)), vec![(lamp, Look::Green)], "a second line is dark: one line runs from here");
     w.set_block(keystone.0, keystone.1, keystone.2, block::STONE);
     let second_lamp = (second_buffer.0 + 1, second_buffer.1, second_buffer.2 - 16);
-    assert_eq!(gate_lamp::own_world(&w, Some(Look::Green)), vec![(second_lamp, Look::Green)], "the working arch passed on, and its lamp with it");
+    assert_eq!(gate_lamp::own_world(&w, |_| Some(Look::Green)), vec![(second_lamp, Look::Green)], "the working arch passed on, and its lamp with it");
     w.plan_keep.set_role(crate::plan_keep::KeepRole::Off);
-    assert!(gate_lamp::own_world(&w, Some(Look::Green)).is_empty(), "a world that does not keep has no working arch: its lamps are dark");
+    assert!(gate_lamp::own_world(&w, |_| Some(Look::Green)).is_empty(), "a world that does not keep has no working arch: its lamps are dark");
 
     // A joined client: its world holds the arch's blocks and no line; the authority tells it the lamp.
     let mut client = World::new();
@@ -602,7 +602,7 @@ fn the_signal_lamp_draws_the_working_arch_or_what_the_host_told() {
     let elsewhere = (BUFFER.0 + 40, BUFFER.1, BUFFER.2);
     let view = |k: Cell, lamp: Lamp| ArchView { x: k.0, y: k.1, z: k.2, lamp: lamp.to_wire(), has_line: true };
     let mut told = RemoteGates::default();
-    assert!(gate_lamp::own_world(&client, Some(Look::Green)).is_empty() && gate_lamp::joined(&client, &told).is_empty(), "told nothing: dark");
+    assert!(gate_lamp::own_world(&client, |_| Some(Look::Green)).is_empty() && gate_lamp::joined(&client, &told).is_empty(), "told nothing: dark");
     told.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(keystone, Lamp::LitForYou), view(elsewhere, Lamp::Lit)], gone: vec![] });
     assert_eq!(gate_lamp::joined(&client, &told), vec![(lamp, Look::Green)], "as told, at the lamp block (an arch it cannot see draws nothing)");
     assert_eq!(told.at(keystone), (Lamp::LitForYou, true));

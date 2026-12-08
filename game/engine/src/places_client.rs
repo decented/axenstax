@@ -252,7 +252,8 @@ fn halo_reach(v: &PlaceView) -> Option<i32> {
                 crate::works_wire::STATE_RAISED_FULL => def.gift_full.as_ref(),
                 crate::works_wire::STATE_RAISED_LESSER => def.gift_lesser.as_ref(),
                 _ => None,
-            }?;
+            }
+            .filter(|g| g.kind == crate::works::def::GiftKind::QuietNights)?;
             Some(half + i32::from(gift.extra_chunks))
         })
         .max()

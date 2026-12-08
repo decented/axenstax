@@ -1054,6 +1054,28 @@ rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`
   successful contact or invite join in each direction), their "Your relays" lists must share at least one relay, and each
   leaves an empty cart at the start of their own return run-up.
 
+**As built (S12b, 2026-12-08): the Station, the junction.** The Station is Great Work **id 2** (`assets/works/station.json`,
+Spec W §3.7 as built), raised like the Lighthouse (pick at a Cornerstone in a Town, Build steps, Keystones, the Raise; one
+Work under way in a place at a time, each Work raised once). Its gift (kind `Junction`, field `extra_arches`) is the rule
+of §5.1: **a world holds one working arch on its own footing (the line with the lowest ordinal, wherever it stands); a place
+whose Station stands holds up to 4 more (2 for a lesser Station)**, counted in line order among the arches whose column is
+inside that place (`gates::working_arches`). The gift holds while the Station's stone stands and the place is that
+incarnation and alive (`works::raise::live_gift`), so a quiet place or a lost stone puts the extra arches out and the
+world keeps its one line. An arch outside the Station's place is never one of its extras.
+- *Every reader of "the working arch" now reads the set*: the lamp sent to each viewer (packet 83, `gates_wire::views_for`),
+  the host's own lamps (`GameState::own_lamp_looks`, one departure check per working arch in sight), the departure check
+  (`gate_travel_game::host_side_of`, `gates::is_working`), the cart trigger (`cart::tick_carts` counts a hop against the
+  working arch whose run-up it moves in on, `gates::working_layouts`), the far host's join (`gates::line_for_rider`: the
+  first working arch, in line order, whose lamp is `LitForYou` for the rider) and the way home (packet 84 is sent for a
+  ride into any working arch that names the rider, `gates::names_rider_at`).
+- *No new state and no wire change.* The gift is read from field 69 (the Works) and the Places; field 68 is unchanged, no
+  `WorldSave` field, save layout, protocol version or packet was added (`PlaceView.works` already carries four Work slots, so
+  a joiner sees the Station's state on the Site Board and in the Cornerstone view as it does the Lighthouse's).
+- *The dark arch's line is unchanged:* "One line runs from here. A Station lets a place hold more." (still true in a place
+  whose Station is full: it is the line the window shows for any dark arch with a valid layout).
+- *Still not built (unchanged from S12a):* joiners riding out, `ItemAction::Gate`, `home_lines.json`, a cart on arrival, the
+  Keep arch, letters and visas (S13).
+
 ## 6. Red-line check
 
 - **1, no directory**: there is no list of worlds, stations, Plans or libraries. A line exists only between two

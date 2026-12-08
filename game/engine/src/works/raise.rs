@@ -584,10 +584,15 @@ pub fn raise(world: &mut World, at: usize, present: &[Present], used_raise: u8, 
 
 // ── The gift ─────────────────────────────────────────────────────────
 
-/// How many chunks past the footprint a raised Work of `size` reaches, from its definition.
+/// The gift a raised Work of `size` gives, from its definition (full or lesser).
+pub fn gift_of(def: &WorkDef, size: u8) -> Option<&super::def::GiftDef> {
+    if size == SIZE_FULL { def.gift_full.as_ref() } else { def.gift_lesser.as_ref() }
+}
+
+/// How many chunks past the footprint a raised Work of `size` reaches, from its definition: only a
+/// `QuietNights` gift has a halo (S12b: the Station's `Junction` gift has none).
 fn extra_chunks(def: &WorkDef, size: u8) -> Option<u8> {
-    let gift = if size == SIZE_FULL { def.gift_full.as_ref() } else { def.gift_lesser.as_ref() };
-    gift.map(|g| g.extra_chunks)
+    gift_of(def, size).filter(|g| g.kind == super::def::GiftKind::QuietNights).map(|g| g.extra_chunks)
 }
 
 /// Rebuild the halo list and its bucket index (`Places::set_halos`) from the raised Works of standing Places (this

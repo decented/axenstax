@@ -1,0 +1,27 @@
+{
+  "id": 2,
+  "name": "The Station",
+  "needs_stage": "Town",
+  "site": { "kind": "HighGround", "min_height_above_sea": 2, "clear_radius": 6 },
+  "footprint": [13, 13],
+  "height": 22,
+  "stages": [
+    { "name": "Hall", "plan": "station_hall", "offset": [-6, 0, -6], "steps": [{ "kind": "Build" }] },
+    {
+      "name": "Clock tower",
+      "plan": "station_tower",
+      "offset": [-6, 6, -6],
+      "steps": [{ "kind": "Build" }, { "kind": "Keystones", "count": 2, "sockets": [[0, 11, -2], [0, 11, 2]] }]
+    },
+    {
+      "name": "Clock room",
+      "plan": "station_clock",
+      "offset": [-6, 16, -6],
+      "steps": [{ "kind": "Build" }, { "kind": "Raise", "hands": 2 }]
+    }
+  ],
+  "lamp": [0, 18, 0],
+  "plaque": [0, 1, 4],
+  "gift_lesser": { "kind": "Junction", "extra_arches": 2 },
+  "gift_full": { "kind": "Junction", "extra_arches": 4 }
+}

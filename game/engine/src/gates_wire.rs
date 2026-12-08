@@ -98,14 +98,14 @@ pub fn views_for(
     contacts: &LineContacts,
     honours: bool,
 ) -> BTreeMap<Cell, ArchView> {
-    let working = gates::working_arch(world).map(|(c, _)| c);
+    let working: BTreeSet<Cell> = gates::working_arches(world).into_iter().map(|(c, _)| c).collect();
     world
         .gates
         .lines()
         .filter(|((x, _, z), _)| held.contains(&(x.div_euclid(16), z.div_euclid(16))))
         .map(|(cell, line)| {
             let (lamp, has_line) =
-                if honours { (gates::lamp_for(working, cell, &line, viewer, contacts), true) } else { (Lamp::Dark, false) };
+                if honours { (gates::lamp_for(working.contains(&cell), &line, viewer, contacts), true) } else { (Lamp::Dark, false) };
             (cell, ArchView { x: cell.0, y: cell.1, z: cell.2, lamp: lamp.to_wire(), has_line })
         })
         .collect()

@@ -12,9 +12,10 @@
 //! an arch ([`restore`]). A replaced arch therefore starts with no line. A piston never moves an arch (it
 //! is not on `piston::is_pushable`'s list).
 //!
-//! **The working arch** (D4): one per world, the record with the lowest ordinal whose layout is valid,
-//! ordered by `(ordinal, y, z, x)` for safety ([`working_arch`]). Every other arch is dark. A Station (a
-//! later slice) is what lets a place hold more.
+//! **The working arches** (D4, S12b): the world's one line, the record with the lowest ordinal whose layout
+//! is valid, ordered by `(ordinal, y, z, x)` for safety ([`working_arch`]); then, for each Place whose
+//! Station stands (Great Work id 2, `works::raise::live_gift`), up to its gift's `extra_arches` more arches
+//! inside that Place, in the same order ([`working_arches`]). Every other arch is dark.
 //!
 //! **Which worlds hold lines** (the keep's role, `plan_keep::KeepRole`, as `plan_tables` does): `Keeps` (a
 //! plain local world, `--solo-hosted`, a lending host, a dedicated server) reads, sets, retires and
@@ -201,10 +202,10 @@ impl Lamp {
     }
 }
 
-/// D5 — the lamp of the line `line` at `cell` for `viewer` (its verified persona; `None` a guest), given
-/// the world's working arch `working` and the host's `contacts`.
-pub fn lamp_for(working: Option<Cell>, cell: Cell, line: &Line, viewer: Option<&Persona>, contacts: &LineContacts) -> Lamp {
-    if working != Some(cell) {
+/// D5 — the lamp of the line `line` for `viewer` (its verified persona; `None` a guest), given whether its
+/// arch is one of the world's working arches (`working`, [`is_working`]) and the host's `contacts`.
+pub fn lamp_for(working: bool, line: &Line, viewer: Option<&Persona>, contacts: &LineContacts) -> Lamp {
+    if !working {
         Lamp::Dark
     } else if viewer.is_some_and(|v| *v == line.destination && contacts.holds(v)) {
         Lamp::LitForYou
@@ -409,10 +410,10 @@ pub fn layout_valid(world: &World, keystone: Cell) -> bool {
     layout_of(world, keystone).is_some()
 }
 
-/// D11 — the working arch's layout (`None` when the world has no working arch): what the cart trigger
-/// counts a run-up against.
-pub fn working_layout(world: &World) -> Option<Layout> {
-    working_arch(world).and_then(|(cell, _)| layout_of(world, cell))
+/// D11, S12b — the working arches' layouts (empty when the world has none): what the cart trigger counts a
+/// run-up against.
+pub fn working_layouts(world: &World) -> Vec<Layout> {
+    working_arches(world).into_iter().filter_map(|(cell, _)| layout_of(world, cell)).collect()
 }
 
 /// R-J3b2-3 — the Signal Lamp block(s) of the arch at `keystone`: beside the run-up's first cell, either side
@@ -429,23 +430,63 @@ pub fn lamp_cells(world: &World, keystone: Cell) -> Vec<Cell> {
         .collect()
 }
 
-/// D4 — the world's one working arch: the line with the lowest ordinal (then y, z, x) whose cell holds a
-/// Gate Arch and whose layout is valid. `None` in a world that does not keep (a `--no-lend` host's: the Gate
-/// is off there), and when no line qualifies.
+/// D4 — the world's one line: the working arch with the lowest ordinal (then y, z, x), the one a world holds
+/// without a Station. `None` in a world that does not keep (a `--no-lend` host's: the Gate is off there), and
+/// when no line qualifies.
 pub fn working_arch(world: &World) -> Option<(Cell, Line)> {
-    working_arch_by(world, layout_valid)
+    working_arches(world).into_iter().next()
 }
 
-/// [`working_arch`] with the layout check given (tests, and J3a's own check).
-pub fn working_arch_by(world: &World, valid: impl Fn(&World, Cell) -> bool) -> Option<(Cell, Line)> {
+/// D4, S12b — every working arch of the world, by `(ordinal, y, z, x)`: the lines whose cell holds a Gate Arch
+/// and whose layout is valid, of which the first works anywhere (the world's one line) and each later one only
+/// while the Place holding its column has a standing Station with room left in its gift ([`station_allowance`]).
+/// Empty in a world that does not keep.
+pub fn working_arches(world: &World) -> Vec<(Cell, Line)> {
+    working_arches_by(world, layout_valid)
+}
+
+/// Is the arch at `cell` one of the world's working arches?
+pub fn is_working(world: &World, cell: Cell) -> bool {
+    working_arches(world).iter().any(|(c, _)| *c == cell)
+}
+
+/// [`working_arches`] with the layout check given (tests, and J3a's own check).
+pub fn working_arches_by(world: &World, valid: impl Fn(&World, Cell) -> bool) -> Vec<(Cell, Line)> {
     if world.plan_keep.role() != KeepRole::Keeps {
-        return None;
+        return Vec::new();
     }
-    world
+    let mut lines: Vec<(Cell, Line)> = world
         .gates
         .lines()
         .filter(|(cell, _)| world.get_block(cell.0, cell.1, cell.2) == block::GATE_ARCH && valid(world, *cell))
-        .min_by_key(|((x, y, z), line)| (line.ordinal, *y, *z, *x))
+        .collect();
+    lines.sort_by_key(|((x, y, z), line)| (line.ordinal, *y, *z, *x));
+    let mut out: Vec<(Cell, Line)> = Vec::new();
+    let mut used: BTreeMap<crate::places::state::PlaceKey, u8> = BTreeMap::new();
+    for (cell, line) in lines {
+        if out.is_empty() {
+            out.push((cell, line));
+            continue;
+        }
+        let Some(place) = crate::places::works::place_key_at(world, cell.0, cell.2) else { continue };
+        let n = used.entry(place).or_insert(0);
+        if *n < station_allowance(world, place) {
+            *n += 1;
+            out.push((cell, line));
+        }
+    }
+    out
+}
+
+/// S12b — how many arches past the world's one line the Place `place` may run: its standing Station's gift
+/// (`extra_arches`, full or lesser, Spec W §3.7) while the Work stands and the Place is alive, else 0.
+pub fn station_allowance(world: &World, place: crate::places::state::PlaceKey) -> u8 {
+    use crate::works::def::{GiftKind, STATION};
+    let Some(size) = crate::works::raise::live_gift(world, place, STATION) else { return 0 };
+    crate::works::def::work(STATION)
+        .and_then(|def| crate::works::raise::gift_of(def, size))
+        .filter(|g| g.kind == GiftKind::Junction)
+        .map_or(0, |g| g.extra_arches)
 }
 
 // ── A Gate join (D6, D7) ─────────────────────────────────────────────
@@ -464,14 +505,25 @@ pub const fn buffer_of(keystone: Cell) -> Cell {
     (keystone.0, keystone.1 - KEYSTONE_ABOVE_BUFFER, keystone.2)
 }
 
-/// D6 — the arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at: the world's
-/// working arch, when the lamp there is `LitForYou` for the rider (the same predicate the lamp uses,
+/// D6 — the arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at: the first of the
+/// world's working arches (S12b) whose lamp is `LitForYou` for the rider (the same predicate the lamp uses,
 /// [`lamp_for`], R-J1b-1: the line names them and they are on the host's `contacts`). `None` refuses the
 /// join with [`NO_LINE`].
 pub fn line_for_rider(world: &World, rider: Option<&Persona>, contacts: &LineContacts) -> Option<Cell> {
     let rider = rider?;
-    let (cell, line) = working_arch(world)?;
-    (lamp_for(Some(cell), cell, &line, Some(rider), contacts) == Lamp::LitForYou).then_some(cell)
+    working_arches(world)
+        .into_iter()
+        .find(|(_, line)| lamp_for(true, line, Some(rider), contacts) == Lamp::LitForYou)
+        .map(|(cell, _)| cell)
+}
+
+/// S12b — does the working arch at `keystone` name `rider` (its lamp `LitForYou` for them)? A ride into its
+/// buffer is the rider's way home (packet 84), whichever of the world's working arches it is.
+pub fn names_rider_at(world: &World, keystone: Cell, rider: Option<&Persona>, contacts: &LineContacts) -> bool {
+    let Some(rider) = rider else { return false };
+    working_arches(world)
+        .into_iter()
+        .any(|(cell, line)| cell == keystone && lamp_for(true, &line, Some(rider), contacts) == Lamp::LitForYou)
 }
 
 // ── The trigger (D11) ────────────────────────────────────────────────

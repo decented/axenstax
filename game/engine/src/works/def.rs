@@ -98,24 +98,34 @@ pub enum StepDef {
     Raise { hands: u8 },
 }
 
-/// A gift (Spec W §3.7).
+/// A gift (Spec W §3.7). Each kind reads its own numbers; the others stay 0.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct GiftDef {
     pub kind: GiftKind,
-    /// How many chunks past the place's edge the quiet nights reach.
+    /// `QuietNights`: how many chunks past the place's edge the quiet nights reach.
+    #[serde(default)]
     pub extra_chunks: u8,
-    /// How far off the lamp's beam is seen, in blocks.
+    /// `QuietNights`: how far off the lamp's beam is seen, in blocks.
+    #[serde(default)]
     pub beam_blocks: u16,
+    /// `Junction` (Tier 3 S12b): how many working Gate arches the place may hold past the world's one line.
+    #[serde(default)]
+    pub extra_arches: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum GiftKind {
     /// Quiet nights reach further (the Lighthouse).
     QuietNights,
+    /// The place becomes a junction: more working Gate arches (the Station, Tier 3 S12b, `gates::working_arches`).
+    Junction,
 }
 
 /// The bundled Work definitions: `(file name, JSON)`.
-pub const WORK_SOURCES: &[(&str, &str)] = &[("lighthouse", include_str!("../../assets/works/lighthouse.json"))];
+pub const WORK_SOURCES: &[(&str, &str)] = &[
+    ("lighthouse", include_str!("../../assets/works/lighthouse.json")),
+    ("station", include_str!("../../assets/works/station.json")),
+];
 
 /// The bundled stage Plans: `(name, JSON)`, the `plan_registry::BundledPlan` form. Never in the village
 /// registry.
@@ -123,10 +133,15 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
     ("lighthouse_footing", include_str!("../../assets/works/lighthouse_footing.plan.json")),
     ("lighthouse_tower", include_str!("../../assets/works/lighthouse_tower.plan.json")),
     ("lighthouse_lamp", include_str!("../../assets/works/lighthouse_lamp.plan.json")),
+    ("station_hall", include_str!("../../assets/works/station_hall.plan.json")),
+    ("station_tower", include_str!("../../assets/works/station_tower.plan.json")),
+    ("station_clock", include_str!("../../assets/works/station_clock.plan.json")),
 ];
 
-/// The Lighthouse's id (Spec W §3.7). Ids 2 to 4 are reserved (the Station, the Library, the Aqueduct).
+/// The Lighthouse's id (Spec W §3.7). Ids 3 and 4 are reserved (the Library, the Aqueduct).
 pub const LIGHTHOUSE: u8 = 1;
+/// The Station's id (Spec W §3.7, Tier 3 S12b): its gift makes its place a junction of Gate lines.
+pub const STATION: u8 = 2;
 
 static WORKS: LazyLock<Vec<WorkDef>> = LazyLock::new(|| {
     WORK_SOURCES

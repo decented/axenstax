@@ -10,6 +10,7 @@
 use crate::gate_travel::{self, Crossing, Departure, HostSide, Refused};
 use crate::gate_travel_ui::{ArchPress, ArchView, TravelPress};
 use crate::gates::{Cell, GateTrigger};
+use std::collections::BTreeMap;
 use crate::world_exit::{ExitTo, SaveChoice, WorldKind};
 
 /// D10 — the remote connections live in a hosted world (none when not hosting): one of the two occupancy
@@ -32,7 +33,7 @@ pub(crate) fn host_side_of(
     HostSide {
         own_world,
         layout_valid: crate::gates::layout_valid(world, keystone),
-        working: crate::gates::working_arch(world).is_some_and(|(cell, _)| cell == keystone),
+        working: crate::gates::is_working(world, keystone),
         moved,
         remote_connections: remote_connections(server),
         screen_seats,
@@ -155,21 +156,33 @@ impl crate::GameState {
     /// m7 — nothing is read while no seat of this machine can see the lamp (it is drawn dark there, out of
     /// sight); the files are read again only when one of them changed, the sign-in changed, or the last read
     /// is a minute old ([`Freshness::stands`]).
-    pub(crate) fn own_lamp_look(&mut self) -> Option<crate::gate_lamp::Look> {
-        let (keystone, line) = crate::gates::working_arch(&self.world)?;
+    ///
+    /// S12b — one look per working arch in sight (a Station's place runs several), by keystone.
+    pub(crate) fn own_lamp_looks(&mut self) -> BTreeMap<Cell, crate::gate_lamp::Look> {
         let seats: Vec<glam::Vec3> = self.players.iter().map(|p| p.player.pos).collect();
-        let lamps = crate::gates::lamp_cells(&self.world, keystone);
-        if !lamps.iter().any(|&lamp| crate::gate_lamp::in_sight(&seats, lamp, self.effective_render_distance())) {
-            return None;
+        let distance = self.effective_render_distance();
+        let in_sight: Vec<(Cell, HostSide, crate::gates::Persona)> = crate::gates::working_arches(&self.world)
+            .into_iter()
+            .filter(|(keystone, _)| {
+                crate::gates::lamp_cells(&self.world, *keystone).iter().any(|&lamp| crate::gate_lamp::in_sight(&seats, lamp, distance))
+            })
+            .map(|(keystone, line)| (keystone, self.host_side(keystone), line.destination))
+            .collect();
+        if in_sight.is_empty() {
+            return BTreeMap::new();
         }
-        let side = self.host_side(keystone);
         let generation = crate::signet::native_signer::generation();
         let now = web_time::Instant::now();
         if !self.lamp_reads.as_mut().is_some_and(|r| r.fresh.stands(generation, now, || Stamp::of(&lamp_inputs()))) {
             self.lamp_reads = Some(LampReads::now());
         }
-        let r = self.lamp_reads.as_ref()?;
-        gate_travel::lamp_look(&gate_travel::departure(&side, &line.destination, &r.here, &r.book, &r.blocks))
+        let Some(r) = self.lamp_reads.as_ref() else { return BTreeMap::new() };
+        in_sight
+            .into_iter()
+            .filter_map(|(keystone, side, destination)| {
+                gate_travel::lamp_look(&gate_travel::departure(&side, &destination, &r.here, &r.book, &r.blocks)).map(|l| (keystone, l))
+            })
+            .collect()
     }
 
     /// What this machine knows about its own world and the arch at `keystone`.

@@ -37,6 +37,8 @@ pub mod table;
 pub(crate) mod testing;
 #[cfg(test)]
 mod lighthouse_gen;
+#[cfg(test)]
+mod station_gen;
 
 use crate::block::{self, BlockId};
 

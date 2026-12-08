@@ -3699,7 +3699,9 @@ refusal is broad by design.
       save before writing code, and correct B §5 where the code differs.
 - [ ] The crafted arch and the one-working-arch-per-world rule (B28); this part needs S10 and S11 only, not S9,
       so two friends can join worlds before any Great Work exists.
-- [ ] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
+- [x] The Station Work definition (id 2) and its gift (4 more arches for its place, 2 for a lesser Work); needs S9.
+      **Built 2026-12-08 (S12b)**: `assets/works/station.json` + `works::station_gen`, gift kind `Junction`, the working
+      arch became a set (`gates::working_arches`); no save or wire change. B §5 and W §3.7 "As built (S12b)".
       S12b reads the gift with `works::raise::live_gift(world, place, 2) -> Option<u8>` (built in S9-7: the size code, lesser or full, while
       the stone stands and the Place is that incarnation and alive).
 - [ ] `ItemAction::Gate`: set or clear an arch's destination, host only, contacts only (B §5.5).
