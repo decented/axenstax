@@ -656,6 +656,11 @@ sends the existing `grapple_fire` bit and follows the server's dismount (no wire
 11. A ridden, hooked blimp still burns 1 gas a tick.
 12. Rope-down does not settle the body; the rider hangs from the keel on a rope about 1 to 2 long.
 13. A joined client does not predict the climb-out from the seat; it follows the server.
+14. A rope knows its anchor by cell only. Two blimps that fly into the same keel cell are both held by one rope, and a solid block put in a gone blimp's keel cell keeps the rope (review, accepted).
+15. A Strict seat has no typed blimp place or punch: its place click is untyped and refused (the action session pauses), and a typed attack does nothing to a blimp. Trigger: Strict seats get typed place and use.
+16. On a `--no-lend` host, a blimp the host places lives in the host's world copy only and never reaches joiners (the bridge mirrors blocks, not blimps). Goes with the `--no-lend` bridge.
+
+Review fixes (Codex, 12-08): the host's own rope (a lending host's `trusted_rope`) holds a blimp; a blimp is grounded on any block under its 3 x 3 hull; a climb stops under a roof (`roof_clamp`, since entity physics collides only downward); an Envelope needs the block it was used on to still be there; Creative takes no Envelope on either path; an auction refuses a never-for-sats lot before it leaves the inventory and will not start one.
 ---
 
 ## 2. Block Interaction
