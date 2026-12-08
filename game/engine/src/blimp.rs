@@ -215,8 +215,18 @@ pub fn rope_down(
     body: &mut crate::physics::Player,
     off_hook: bool,
 ) -> bool {
-    let _ = (ecs, world, registry, mount, ride, body, off_hook);
-    false // RED stub
+    let _ = (world, registry);
+    if !off_hook || !is_blimp(ecs, mount) {
+        return false;
+    }
+    let Some(foot) = ecs.get::<&Position>(mount).ok().map(|p| p.0) else { return false };
+    crate::riding::unmount(ecs, mount, ride);
+    body.velocity = Vec3::ZERO;
+    body.reset_fall();
+    let mut rope = crate::grapple::Rope { cell: SkyHull::at(foot).keel, face: crate::grapple::FACE_DOWN, length: crate::grapple::MIN_LEN, taut: false };
+    rope.length = (rope.anchor() - (body.pos + crate::grapple::HAND)).length().clamp(crate::grapple::MIN_LEN, crate::grapple::MAX_LEN);
+    body.rope = Some(rope);
+    true
 }
 
 /// The hulls of every blimp in `ecs`, for [`World::sky_hulls`].
