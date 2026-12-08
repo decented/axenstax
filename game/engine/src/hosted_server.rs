@@ -2513,7 +2513,12 @@ impl HostedServer {
         self.room_link = Some(link.to_string());
         self.room_relays = linted.kept;
         self.room_members = room.members();
+        let was_shared = self.world_room.is_some();
         self.world_room = Some(room);
+        // §4.6 — players are always told when chat may leave the game.
+        if !was_shared {
+            self.send_chat_system_all(crate::chat_ui::ROOM_ATTACHED_LINE);
+        }
         Ok(())
     }
 
@@ -2522,12 +2527,17 @@ impl HostedServer {
     /// failure to report.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn room_leave(&mut self) -> Result<(), crate::world_room::RoomError> {
+        let was_shared = self.world_room.is_some();
         if let Some(mut room) = self.world_room.take() {
             room.stop()?;
         }
         self.room_link = None;
         self.room_relays.clear();
         self.room_members.clear();
+        // §4.6 — and told when it stops (the flag on this line is already false).
+        if was_shared {
+            self.send_chat_system_all(crate::chat_ui::ROOM_DETACHED_LINE);
+        }
         Ok(())
     }
 
@@ -2632,6 +2642,7 @@ impl HostedServer {
                     from_name,
                     text,
                     kind: protocol::ChatWireKind::Room,
+                    room_shared: true,
                 },
             );
             for j in 0..self.server.players.len() {
@@ -6217,6 +6228,13 @@ impl HostedServer {
                             self.send_chat_system(i, OPERATOR_NEEDS_DIRECT_NOTICE);
                         }
 
+                        // World chat §4.6 — a joiner arriving while the world's chat is shared with a
+                        // room outside the game is told so at once (the line carries the flag too).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.world_room.is_some() {
+                            self.send_chat_system(i, crate::chat_ui::ROOM_SHARED_ON_JOIN_LINE);
+                        }
+
                         // Late joiner: no entity backfill needed — its
                         // interest set (`entity_interest[i]`) is empty, so
                         // every entity near it enters, with its spawn, on
@@ -9091,6 +9109,7 @@ impl HostedServer {
                         from_name,
                         text,
                         kind: protocol::ChatWireKind::Player,
+                        room_shared: self.world_room.is_some(),
                     },
                 );
                 self.send_raw_to_slot(sender, &pkt);
@@ -9130,9 +9149,25 @@ impl HostedServer {
                 from_name: "System".to_string(),
                 text: text.to_string(),
                 kind: protocol::ChatWireKind::System,
+                room_shared: self.world_room.is_some(),
             },
         );
         self.send_raw_to_slot(to, &pkt);
+    }
+
+    /// World chat §4.6 — a `System` line to every seat in the world (the host's local seats and
+    /// every joiner). Used to tell everyone when chat starts or stops being shared with a room.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_chat_system_all(&self, text: &str) {
+        for j in 0..self.transports.len() {
+            self.send_chat_system(j, text);
+        }
+    }
+
+    /// World chat §4.6 — whether this world's chat is shared with a room outside the game now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn room_shared(&self) -> bool {
+        self.world_room.is_some()
     }
 
     /// MP-D2a — where slot `i`'s entity interest is centred: a joiner's
@@ -11237,6 +11272,119 @@ pub(crate) mod tests {
 
         unsafe { std::env::remove_var("AXENSTAX_ROOM_RELAYS") };
         assert_eq!(err, RoomError::Link(LinkError::AgentsNotOwned));
+    }
+
+    // ── World chat §4.6: players are told (owner decision 2026-12-08) ────────
+
+    /// Every `ChatDeliver` waiting on a host seat's loopback.
+    fn delivered(t: &ChannelClientTransport) -> Vec<protocol::ChatDeliverPacket> {
+        let mut out = Vec::new();
+        while let Some(pkt) = t.try_recv_from_server() {
+            if let Some((ptype, payload)) = protocol::deserialize_header(&pkt)
+                && ptype == protocol::PacketType::ChatDeliver
+                && let Ok(cd) = protocol::safe_deserialize::<protocol::ChatDeliverPacket>(payload)
+            {
+                out.push(cd);
+            }
+        }
+        out
+    }
+
+    /// A guest joiner, joined through `tick()` over the channel transport.
+    fn notice_joiner(hs: &mut HostedServer) -> crate::remote_client::RemoteClient {
+        let client = hs.attach_test_remote();
+        let mut rc = crate::remote_client::RemoteClient::from_transport(
+            Box::new(client),
+            crate::remote_client::build_join_request_guest("Joiner", 0),
+            None,
+        );
+        hs.tick();
+        rc.poll();
+        hs.tick();
+        rc.poll();
+        assert!(rc.pending_joined_world.take().is_some(), "the joiner is in");
+        rc
+    }
+
+    /// What a player's chat panel shows after the lines it was delivered.
+    fn notice_after(lines: &[protocol::ChatDeliverPacket]) -> Option<&'static str> {
+        let mut chat = crate::chat_ui::ChatState::new();
+        chat.note_room_flags(lines.iter().map(|l| l.room_shared));
+        chat.room_notice()
+    }
+
+    fn has_line(lines: &[protocol::ChatDeliverPacket], text: &str, shared: bool) -> bool {
+        lines.iter().any(|l| l.kind == protocol::ChatWireKind::System && l.text == text && l.room_shared == shared)
+    }
+
+    /// A room attached: the host's seat and a joiner already in are told by a system line that
+    /// carries the flag, and both panels show the notice; a joiner arriving later is told on join;
+    /// removing the room tells everyone and clears the notice.
+    #[test]
+    fn room_notice_reaches_every_seat_and_a_late_joiner_and_clears_on_leave() {
+        let _guard = ROOM_RELAYS_ENV_LOCK.lock().unwrap();
+        // SAFETY: serialised by ROOM_RELAYS_ENV_LOCK; restored before unlock.
+        unsafe { std::env::set_var("AXENSTAX_ROOM_RELAYS", "wss://nos.lol") };
+        let mut hs = start_room_test_server("notice", 1);
+        let mut early = notice_joiner(&mut hs);
+        let _ = delivered(&hs.local_transports[0]);
+        early.pending_chat.clear();
+        assert!(!hs.room_shared());
+
+        let (room, _rx) = fake_room(Vec::new());
+        let joined = hs.room_join_with(room, "https://example.org/j/#owned-by-members", "Host");
+        unsafe { std::env::remove_var("AXENSTAX_ROOM_RELAYS") };
+        joined.expect("the room attaches");
+        assert!(hs.room_shared());
+
+        let host = delivered(&hs.local_transports[0]);
+        assert!(has_line(&host, crate::chat_ui::ROOM_ATTACHED_LINE, true), "the host's seat is told: {host:?}");
+        assert_eq!(notice_after(&host), Some(crate::chat_ui::ROOM_NOTICE));
+        hs.tick();
+        early.poll();
+        let early_lines = std::mem::take(&mut early.pending_chat);
+        assert!(has_line(&early_lines, crate::chat_ui::ROOM_ATTACHED_LINE, true), "a joiner is told: {early_lines:?}");
+        assert_eq!(notice_after(&early_lines), Some(crate::chat_ui::ROOM_NOTICE));
+
+        let mut late = notice_joiner(&mut hs);
+        let late_lines = std::mem::take(&mut late.pending_chat);
+        assert!(has_line(&late_lines, crate::chat_ui::ROOM_SHARED_ON_JOIN_LINE, true), "a late joiner is told on join: {late_lines:?}");
+        assert_eq!(notice_after(&late_lines), Some(crate::chat_ui::ROOM_NOTICE));
+
+        hs.room_leave().expect("the room is removed");
+        assert!(!hs.room_shared());
+        let host = delivered(&hs.local_transports[0]);
+        assert!(has_line(&host, crate::chat_ui::ROOM_DETACHED_LINE, false), "the host's seat is told it stopped: {host:?}");
+        hs.tick();
+        for rc in [&mut early, &mut late] {
+            rc.poll();
+            let lines = std::mem::take(&mut rc.pending_chat);
+            assert!(has_line(&lines, crate::chat_ui::ROOM_DETACHED_LINE, false), "each joiner is told it stopped: {lines:?}");
+            let mut chat = crate::chat_ui::ChatState::new();
+            chat.note_room_flags([true]);
+            chat.note_room_flags(lines.iter().map(|l| l.room_shared));
+            assert_eq!(chat.room_notice(), None, "the notice clears");
+        }
+        // Leaving twice says nothing more.
+        hs.room_leave().unwrap();
+        assert!(delivered(&hs.local_transports[0]).is_empty());
+    }
+
+    /// A world with no room: nobody is told anything about a room and no panel shows the notice.
+    #[test]
+    fn a_world_with_no_room_shows_no_notice() {
+        let mut hs = start_room_test_server("no-notice", 1);
+        let mut rc = notice_joiner(&mut hs);
+        hs.tick();
+        rc.poll();
+        let host = delivered(&hs.local_transports[0]);
+        let lines = std::mem::take(&mut rc.pending_chat);
+        for l in host.iter().chain(lines.iter()) {
+            assert!(!l.room_shared && !l.text.contains("outside the game"), "no room line: {l:?}");
+        }
+        assert_eq!(notice_after(&host), None);
+        assert_eq!(notice_after(&lines), None);
+        assert_eq!(crate::chat_ui::ChatState::new().room_notice(), None);
     }
 
     // ── Join channel binding (audit fix B, protocol v63) ─────────────────────

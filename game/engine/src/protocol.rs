@@ -634,6 +634,11 @@ pub struct ChatDeliverPacket {
     pub from_name: String,
     pub text: String,
     pub kind: ChatWireKind,
+    /// v116 (Tier 3 S17, owner decision 2026-12-08): whether this world's chat is shared with a room
+    /// outside the game (`/room join`, world chat §4.6) at the moment the line was sent. Every line
+    /// carries it, and the server sends a `System` line to everyone when a room is attached or removed
+    /// and to each new joiner while one is attached, so a client always holds the current state.
+    pub room_shared: bool,
 }
 
 /// Server → Client: per-connection challenge nonce. Sent once immediately
@@ -3473,7 +3478,10 @@ pub struct ServerAnnouncePacket {
 ///
 /// v115 (Tier 3 S8b P1): `EntityKind::Blimp` (= 40), `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind,
 ///   held_id, held_full }` (= 20), `MaterialId::BlimpEnvelope` (wire 169). A v114 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 115;
+///
+/// v116 (Tier 3 S17, room notice): `ChatDeliverPacket.room_shared` (appended bool: the world's chat is
+///   shared with a room outside the game). A v115 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 116;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3704,7 +3712,8 @@ mod tests {
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
-        assert_eq!(super::PROTOCOL_VERSION, 115);
+        // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
+        assert_eq!(super::PROTOCOL_VERSION, 116);
     }
 
     #[test]
@@ -3831,6 +3840,7 @@ mod tests {
             from_name: "Builder".to_string(),
             text: "welcome!".to_string(),
             kind: ChatWireKind::Player,
+            room_shared: false,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -3840,6 +3850,7 @@ mod tests {
         assert_eq!(back.from_name, "Builder");
         assert_eq!(back.text, "welcome!");
         assert_eq!(back.kind, ChatWireKind::Player);
+        assert!(!back.room_shared);
     }
 
     /// A `System` line carries no speaker — `from_pubkey` must round-trip as
@@ -3852,12 +3863,14 @@ mod tests {
             from_name: "System".to_string(),
             text: "Chat needs a verified sign-in.".to_string(),
             kind: ChatWireKind::System,
+            room_shared: true,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();
         let back: ChatDeliverPacket = safe_deserialize(payload).unwrap();
         assert_eq!(back.from_pubkey, None);
         assert_eq!(back.kind, ChatWireKind::System);
+        assert!(back.room_shared, "the room flag round-trips");
     }
 
     #[test]
@@ -4537,7 +4550,8 @@ mod tests {
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
-        assert_eq!(PROTOCOL_VERSION, 115);
+        // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
+        assert_eq!(PROTOCOL_VERSION, 116);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

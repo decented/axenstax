@@ -25354,6 +25354,9 @@ impl super::GameState {
         {
             let screen = crate::chat_rules::Screen::now(self.players.len());
             self.chat_seats.note(screen, &mut self.chat);
+            // World chat §4.6 — every delivered line carries whether the world's chat is shared
+            // with a room outside the game; the notice follows it, heard or not.
+            self.chat.note_room_flags(pending_chat.iter().map(|d| d.room_shared));
             let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
             for deliver in &pending_chat {
                 if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {

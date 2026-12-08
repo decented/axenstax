@@ -25,6 +25,17 @@ const MAX_LOG_SCREEN_FRACTION: f32 = 0.45;
 pub const MAX_SUGGESTION_ROWS: usize = 8;
 
 const AREA_ID: &str = "engine_chat_overlay";
+
+/// World chat §4.6 (owner decision 2026-12-08) — while this world's chat is shared with a room
+/// outside the game (`/room join`), every player sees this on the chat panel, and a small mark of it
+/// when the panel is closed. It has no dismiss.
+pub const ROOM_NOTICE: &str = "Chat here is shared with a room outside the game.";
+/// The system line everyone gets when a room is attached.
+pub const ROOM_ATTACHED_LINE: &str = "This world's chat is now shared with a room outside the game.";
+/// The system line everyone gets when the room is removed.
+pub const ROOM_DETACHED_LINE: &str = "This world's chat is no longer shared outside the game.";
+/// The system line a player gets on joining a world whose chat is shared with a room.
+pub const ROOM_SHARED_ON_JOIN_LINE: &str = "This world's chat is shared with a room outside the game.";
 const INPUT_ID: &str = "engine_chat_input";
 
 pub struct ChatState {
@@ -49,6 +60,9 @@ pub struct ChatState {
     /// The text field's own state (undo history, selection) is dropped when the field is next drawn:
     /// set when what was typed is forgotten, so an undo cannot bring it back (S10a review fix D-R17).
     pub(crate) reset_edit: bool,
+    /// World chat §4.6 — the world's chat is shared with a room outside the game. Set from every
+    /// delivered line's `room_shared` (the server's state); cleared with the world.
+    pub room_shared: bool,
 }
 
 /// One Tab-completion in progress. It lasts only while the input line is
@@ -92,6 +106,22 @@ impl ChatState {
             cycle: None,
             cursor_to_end: false,
             reset_edit: false,
+            room_shared: false,
+        }
+    }
+
+    /// World chat §4.6 — the notice to show, if any: on the open panel and, small, when it is
+    /// closed. `None` when the world's chat stays in the game.
+    pub fn room_notice(&self) -> Option<&'static str> {
+        self.room_shared.then_some(ROOM_NOTICE)
+    }
+
+    /// World chat §4.6 — take the room flag from the lines delivered this poll, in arrival order:
+    /// the last one is the server's current state. Every delivered line counts, whether or not this
+    /// screen keeps it, so a seat that hears no chat still sees the notice.
+    pub fn note_room_flags(&mut self, flags: impl IntoIterator<Item = bool>) {
+        if let Some(last) = flags.into_iter().last() {
+            self.room_shared = last;
         }
     }
 
@@ -464,7 +494,8 @@ pub fn draw_chat(
         visible.drain(0..(total - MAX_LOG_LINES_VISIBLE));
     }
 
-    if visible.is_empty() && !state.open {
+    let notice = state.room_notice();
+    if visible.is_empty() && !state.open && notice.is_none() {
         return action;
     }
 
@@ -504,8 +535,9 @@ pub fn draw_chat(
         _ => 0.0,
     };
     let input_h = if state.open { row_h + 28.0 } else { 0.0 };
+    let notice_h = if notice.is_some() { row_h + 4.0 } else { 0.0 };
     let log_max_height = (screen.y * MAX_LOG_SCREEN_FRACTION)
-        .min(screen.y - lay.bottom_offset.abs() - input_h - suggestion_h - 8.0)
+        .min(screen.y - lay.bottom_offset.abs() - input_h - suggestion_h - notice_h - 8.0)
         .max(row_h * 2.0);
 
     egui::Area::new(egui::Id::new(AREA_ID))
@@ -519,6 +551,21 @@ pub fn draw_chat(
         .interactable(state.open)
         .show(ctx, |ui| {
             ui.set_max_width(lay.max_width);
+            // World chat §4.6 — the room notice: full size on the open panel, a small mark when
+            // closed. Always drawn while a room is attached, never faded, no dismiss.
+            if let Some(text) = notice {
+                let (size, alpha) = if state.open { (lay.font, 255) } else { (lay.font * 0.8, 200) };
+                egui::Frame::new()
+                    .fill(egui::Color32::from_rgba_unmultiplied(60, 40, 10, alpha))
+                    .inner_margin(egui::Margin::symmetric(8, 2))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new(text)
+                                .color(egui::Color32::from_rgb(255, 210, 120))
+                                .font(egui::FontId::monospace(size)),
+                        );
+                    });
+            }
             // Output log. Never taller than a share of the screen: if the lines
             // do not fit, the oldest scroll out of view.
             egui::ScrollArea::vertical()

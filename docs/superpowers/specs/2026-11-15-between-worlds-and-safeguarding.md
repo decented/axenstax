@@ -349,7 +349,9 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
   room and chooses its relays, so bots may listen or take part and a parent may follow the world's chat through
   KithMoot; the §4.2 mirroring rule and §4.3 owned-agents rule are unchanged. It is an accepted exception to B27
   on one condition: **players are always told.** While a room is attached every player in the world, host and
-  joiners, sees that chat may leave the game (not yet built: next slice). Classed HOST-ROOM. A parent who is not
+  joiners, sees that chat may leave the game (built, S17 room notice, protocol 116: a notice on the chat panel and a small
+  mark when it is closed, and a system line to everyone on attach and removal and to each joiner on join; world-chat
+  spec §4.6). Classed HOST-ROOM. A parent who is not
   the host follows their own child's chat by guardian copy (world-chat spec §3.4, built, not wired), not by a
   room.
 - **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an

@@ -450,6 +450,25 @@ This is the single piece of this design most likely to be undone by a well-meani
   under the old link stay in unless removed, because that is what actually happens.
 - `/room open` — hand off to the browser (§5).
 
+### 4.6 Players are told (as built, Tier 3 S17, protocol 116)
+
+Owner decision 2026-12-08: the room stays, opt-in and the host's, on one condition: every player in the
+world is always told when chat may leave the game.
+
+- While a room is attached, every player (the host's own seats and every joiner, signed in or a guest)
+  sees **"Chat here is shared with a room outside the game."** on the chat panel, and the same words as a
+  small mark at the bottom left when the panel is closed. It never fades and has no dismiss
+  (`chat_ui::ROOM_NOTICE`, `ChatState::room_notice`).
+- A `System` line goes to every seat when a room is attached ("This world's chat is now shared with a
+  room outside the game.") and when it is removed ("This world's chat is no longer shared outside the
+  game."), and to each joiner on join while one is attached (`HostedServer::room_join_with`,
+  `room_leave`, the join path).
+- The state rides the wire on every chat line: `ChatDeliverPacket.room_shared` (v116). The client takes
+  it from every delivered line, heard or not (`ChatState::note_room_flags`), so a seat that hears no chat
+  still sees the notice. Entering another world clears it.
+- Tests: `room_notice_reaches_every_seat_and_a_late_joiner_and_clears_on_leave`,
+  `a_world_with_no_room_shows_no_notice` (`hosted_server.rs`, the `FakeRoom` seam).
+
 ---
 
 ## 5. Handoff
