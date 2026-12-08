@@ -2,7 +2,7 @@
 # Publish the built .deb to the Axe'n'Stax apt repository on GitHub Pages, so Linux Mint's
 # Update Manager (and `apt upgrade`) offer each new version.
 #
-#   tools/packaging/publish-apt.sh 0.3.5
+#   tools/packaging/publish-apt.sh 0.4.0
 #
 # The repository is the gh-pages branch, served at https://decented.github.io/axenstax/apt.
 # It holds only the latest package; the branch is replaced on each publish so its history

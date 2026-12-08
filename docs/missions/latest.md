@@ -1,8 +1,8 @@
-# Axe'n'Stax playtest missions for build 0.3.5
+# Axe'n'Stax playtest missions for build 0.4.0
 
 ## Up into the sky, and a light on the hill
 
-**While the player gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.3.5** at the foot of **Esc → Settings** (it reads **AxeNStax v0.3.5**). Keep every world in natural Survival with commands off.
+**While the player gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.4.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.4.0**). Keep every world in natural Survival with commands off.
 
 **The player’s on-camera handoff** can sound like this. “Hey, I’m [the player's name], and I’m here with my co-adventurer, Chatty. We’re exploring the world of AxeNStax. Chatty, what have you got in store for us today?”
 
@@ -104,7 +104,7 @@ Do it all in one go if you like, or stop whenever you want and carry on another 
 
 During setup, check who is playing and which controls they are using today (this guide assumes keyboard and mouse). Ask them to read the full build number at the foot of **Esc → Settings**. Ask which world they are opening and, for the mountain settlement, what its Hearth title says. If they mention a missing item, ask what they were doing and what the screen showed.
 
-If the player plays with a friend: use **0.3.5 on both computers**.
+If the player plays with a friend: use **0.4.0 on both computers**.
 
 ---
 
@@ -307,5 +307,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.3.5. The public missions page can be on a different build.
+- This mission text covers build 0.4.0. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide
