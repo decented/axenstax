@@ -510,7 +510,7 @@ fn a_joiner_places_an_empty_blimp_on_the_server() {
 /// An Envelope is never believed: a joiner that claims one its server copy lacks is refused and no
 /// blimp appears (`window_ops::never_believed`).
 #[test]
-fn a_joiner_cannot_place_an_envelope_it_does_not_hold() {
+fn a_joiner_cannot_place_a_blimp_envelope_it_does_not_hold() {
     for lent in [false, true] {
         let mut rig = if lent { Rig::lent("blimp-unheld", 1) } else { Rig::dedicated("blimp-unheld", 1) };
         let floor = rig.place(3, block::STONE);

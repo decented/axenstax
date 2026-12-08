@@ -53,8 +53,8 @@ fn hull_cells(cell: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
 /// May an Envelope make a blimp standing in foot cell `cell`: every chunk of the hull is loaded, every
 /// hull cell is air, and the hull is under the ceiling.
 pub fn can_place(world: &World, cell: [i32; 3]) -> bool {
-    if cell[1] < 0 || cell[1] > CEILING_FOOT_Y || cfg!(not(target_os = "none")) {
-        return false; // RED stub
+    if cell[1] < 0 || cell[1] > CEILING_FOOT_Y {
+        return false;
     }
     hull_cells(cell).all(|c| {
         let (cx, cy, cz) = World::block_to_chunk(c[0], c[1], c[2]);
@@ -82,8 +82,8 @@ pub fn can_recover(ecs: &hecs::World, world: &World, e: hecs::Entity) -> bool {
 /// Punch blimp `e`: if it [`can_recover`], it is gone and one Envelope drops where it stood (its gas is
 /// lost). `true` when it came back.
 pub fn recover(ecs: &mut hecs::World, world: &World, e: hecs::Entity) -> bool {
-    if !can_recover(ecs, world, e) || cfg!(not(target_os = "none")) {
-        return false; // RED stub
+    if !can_recover(ecs, world, e) {
+        return false;
     }
     let Ok(at) = ecs.get::<&Position>(e).map(|p| p.0) else { return false };
     let _ = ecs.despawn(e);

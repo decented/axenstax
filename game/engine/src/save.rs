@@ -1417,7 +1417,7 @@ pub(crate) fn pet_rows(ecs: &hecs::World, only: Option<hecs::Entity>) -> Result<
     }
     // Tier 3 S8b — every blimp, with its gas (a rope's hold is live, never saved).
     for (id, (pos, data)) in ecs.query::<(&Position, &crate::blimp::BlimpData)>().iter() {
-        if only.is_some_and(|only| only != id) || cfg!(not(target_os = "none")) { continue; } // RED stub
+        if only.is_some_and(|only| only != id) { continue; }
         out.push(SavedTamedPet { x: pos.0.x, y: pos.0.y, z: pos.0.z, data: SavedTamedPetData::Blimp { gas: data.gas } });
     }
     // Tamed companions (Cat, Parrot, Fox) — share the generic CompanionData,

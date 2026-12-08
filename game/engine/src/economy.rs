@@ -95,7 +95,7 @@ pub fn is_chance_drop(item: &crate::item::Item) -> bool {
 /// Envelope (a vehicle stays out of the sats economy; Barter is unchanged). Every sats price guard
 /// (Vendor listing and purchase, an Auction lot, the Bazaar, the operator's rate) asks this.
 pub fn never_for_sats(item: &crate::item::Item) -> bool {
-    is_chance_drop(item) // RED stub
+    is_chance_drop(item) || crate::blimp::is_envelope(item)
 }
 
 /// Can this build show anything sats-related at all? False on the web

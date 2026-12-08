@@ -1145,7 +1145,7 @@ fn view_correction(sp: &ServerPlayer, real: container_window::ContainerRef, invo
 /// believed pay of one the server's copy lacks is refused, in every mode, whatever the bound.
 /// Tier 3 S8b P1 — and a Blimp Envelope: a joiner places only an Envelope the server's copy holds.
 pub fn never_believed(item: &crate::item::Item) -> bool {
-    crate::grapple::is_hook(Some(item)) // RED stub
+    crate::grapple::is_hook(Some(item)) || crate::blimp::is_envelope(item)
 }
 
 fn believed_units(sp: &ServerPlayer, r_gain: &container_window::ItemCounts) -> Vec<(crate::item::Item, u32)> {
