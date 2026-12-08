@@ -64,11 +64,14 @@ pub fn gas_band(gas: u32) -> u8 {
     (1 + (gas - GAS_LOW - 1) * 4 / (GAS_FULL - GAS_LOW)).min(4) as u8
 }
 
-/// Does a blimp with its foot at `foot` stand on something: the cell just under its foot is not air
-/// (ground, or a water or lava surface; a `Flying` entity never sets `OnGround`).
+/// Does a blimp with its foot at `foot` stand on something: any of the 3 x 3 cells just under its hull
+/// is not air (ground, or a water or lava surface; a `Flying` entity never sets `OnGround`). The whole
+/// footprint counts, so a hull resting on a ledge or a single block under one corner is supported
+/// (landing, the low-gas sink and Crouch stop there; the rider may get off and the blimp be recovered).
 pub fn grounded(world: &World, foot: Vec3) -> bool {
     let below = (foot - Vec3::new(0.0, 0.05, 0.0)).floor();
-    world.get_block(below.x as i32, below.y as i32, below.z as i32) != crate::block::AIR
+    let (x, y, z) = (below.x as i32, below.y as i32, below.z as i32);
+    (-1..=1).any(|dx| (-1..=1).any(|dz| world.get_block(x + dx, y, z + dz) != crate::block::AIR))
 }
 
 /// Is a Gas Works record within [`REFILL_REACH`] of `foot` standing over its block and working at `tick`.
@@ -569,6 +572,26 @@ mod tests {
         }
         assert_eq!(off, Some(Dismount::Sneak), "grounded: Crouch gets the rider off");
         assert!(grounded(&world, pos(&ecs, b)));
+    }
+
+    /// S8b review fix 2 — support is the hull's whole 3 x 3 footprint: one block under a corner holds a
+    /// low-gas blimp up, lets Crouch get the rider off, and lets it be recovered.
+    #[test]
+    fn one_block_under_a_hull_corner_supports_it() {
+        let mut world = World::new();
+        world.set_block(1, FLOOR, 1, crate::block::STONE);
+        let mut ecs = hecs::World::new();
+        let foot = Vec3::new(0.5, (FLOOR + 1) as f32, 0.5);
+        assert!(grounded(&world, foot), "a block under the hull's corner is support");
+        let b = spawn(&mut ecs, foot, GAS_LOW);
+        ride(&mut ecs, b);
+        for t in 0..10 {
+            assert_eq!(tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, t), None);
+        }
+        assert!((pos(&ecs, b).y - foot.y).abs() < 1e-4, "low gas does not sink through its support: {}", pos(&ecs, b).y);
+        assert_eq!(tick(&world, &mut ecs, b, Some(&keys(0.0, false, true)), CALM, 10), Some(Dismount::Sneak), "Crouch gets off");
+        crate::riding::unmount(&mut ecs, b, &mut RideState::default());
+        assert!(can_recover(&ecs, &world, b), "supported by a corner, it can be recovered");
     }
 
     #[test]
