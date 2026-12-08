@@ -235,6 +235,11 @@ pub struct ServerPlayer {
     /// `player_flags::SIGHTING`; the body's sneak-speed walk comes from the queued
     /// input itself (`PlayerIntent::sighting`). Never protects.
     pub sighting_latch: bool,
+    /// Guardian copy GC-2 (v117): this seat's chat is copied to a grown-up, from its latest
+    /// `InputPacket.chat_copied` (the host's own seat sends it over its loopback). Client asserted: it
+    /// only ever adds the name mark. Stamped on its chat lines (`ChatDeliverPacket.from_copied`) and
+    /// told to every client as `PlayerEventType::ChatCopied` when it changes. Not saved.
+    pub chat_copied: bool,
     /// Consecutive server ticks the latch has been set with a shield held in
     /// the server's copy (`shield::next_raised_ticks`): the server counts the
     /// raise itself and never takes a client's count.
@@ -737,6 +742,7 @@ impl ServerPlayer {
             armour_wear_hits: 0,
             shield_latch: false,
             sighting_latch: false,
+            chat_copied: false,
             shield_ticks: 0,
             shield_owed: Vec::new(),
             shield_flag_logged: false,

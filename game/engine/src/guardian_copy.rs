@@ -368,6 +368,7 @@ mod tests {
             text: text.to_string(),
             kind,
             room_shared: false,
+            from_copied: false,
         }
     }
 

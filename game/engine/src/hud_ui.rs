@@ -42,6 +42,7 @@ pub const MIN_VIEWPORT_FOR_CRAFTING: u32 = 600;
 pub fn draw_player_inspect(
     ctx: &egui::Context,
     roster: &HashMap<u32, RemoteIdentity>,
+    copied: &std::collections::HashSet<u32>,
     known: &crate::look_alike::Known,
     cursor_captured: bool,
 ) {
@@ -62,8 +63,12 @@ pub fn draw_player_inspect(
         // expand affordances are only usable with a free cursor anyway.
         .interactable(!cursor_captured)
         .show(ctx, |ui| {
-            for (_slot, id) in entries {
+            for (slot, id) in entries {
                 ui.label(egui::RichText::new(&id.handle).strong().color(GOLD_TEXT));
+                // Guardian copy GC-2 — the name mark, as a line under the name.
+                if copied.contains(slot) {
+                    ui.label(egui::RichText::new(crate::chat_ui::COPY_MARK).small().color(egui::Color32::from_rgb(170, 200, 230)));
+                }
                 if let Some(note) = crate::look_alike::note_for_npub(known, &id.handle, &id.npub) {
                     ui.label(egui::RichText::new(note).small().color(egui::Color32::from_rgb(230, 190, 120)));
                 }

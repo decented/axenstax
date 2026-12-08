@@ -29,29 +29,37 @@ pub struct ChatLine {
     pub text: String,
     pub kind: ChatLineKind,
     pub at_tick: u64,
+    /// Guardian copy GC-2: the speaker's chat is copied to a grown-up, so the chat panel draws the
+    /// name mark beside the line (`chat_ui::COPY_MARK`). Only delivered Player lines carry it.
+    pub copied: bool,
 }
 
 impl ChatLine {
     pub fn info(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Info, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Info, at_tick: tick, copied: false }
     }
     pub fn echo(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Echo, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Echo, at_tick: tick, copied: false }
     }
     pub fn success(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Success, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Success, at_tick: tick, copied: false }
     }
     pub fn error(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Error, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Error, at_tick: tick, copied: false }
     }
     pub fn system(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::System, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::System, at_tick: tick, copied: false }
     }
     pub fn player(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Player, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Player, at_tick: tick, copied: false }
     }
     pub fn room(text: impl Into<String>, tick: u64) -> Self {
-        Self { text: text.into(), kind: ChatLineKind::Room, at_tick: tick }
+        Self { text: text.into(), kind: ChatLineKind::Room, at_tick: tick, copied: false }
+    }
+    /// Guardian copy GC-2: this line's speaker is copied (draws the name mark).
+    pub fn with_copied(mut self, copied: bool) -> Self {
+        self.copied = copied;
+        self
     }
 }
 

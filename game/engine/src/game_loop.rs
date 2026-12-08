@@ -23763,6 +23763,7 @@ impl super::GameState {
                         crate::hud_ui::draw_player_inspect(
                             &self.renderer.egui.ctx,
                             rc.roster(),
+                            rc.copied(),
                             known,
                             self.input.cursor_captured,
                         );
@@ -27262,6 +27263,9 @@ impl super::GameState {
             grapple_release,
             // v111 (fix round B1) — the body this input was authored for: the last epoch heard.
             body_epoch: self.own_prediction.epoch(),
+            // v117 (guardian copy GC-2) — this seat's chat is copied to a grown-up now: sent every
+            // input, so the name mark follows copy turning on or off (seat 0 only: the one persona).
+            chat_copied: self.seat_chat_copied(),
         };
 
         // Serialize once, send to whichever transport is active
@@ -27456,6 +27460,19 @@ impl super::GameState {
     /// `look_alike` is the speaker's look-alike warning (Tier 3 S10 decision 12,
     /// [`crate::chat_rules::Hearing::look_alike`]); it sits between the name and the words, on the
     /// same line, so it hides with the line when the seats change.
+    /// Guardian copy GC-2 — whether this machine's seat (seat 0, the one persona) has its chat
+    /// copied to a grown-up now. Sent on every input as `InputPacket.chat_copied`. Never on the web.
+    pub(crate) fn seat_chat_copied(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.guardian_copy.is_on()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     pub(crate) fn chat_line_for_delivery(
         deliver: &crate::protocol::ChatDeliverPacket,
         tick: u64,
@@ -27466,7 +27483,10 @@ impl super::GameState {
             crate::protocol::ChatWireKind::System => {
                 crate::commands::ChatLine::system(deliver.text.clone(), tick)
             }
-            crate::protocol::ChatWireKind::Player => crate::commands::ChatLine::player(said(), tick),
+            // Guardian copy GC-2 — the speaker's name mark, as the server stamped it.
+            crate::protocol::ChatWireKind::Player => {
+                crate::commands::ChatLine::player(said(), tick).with_copied(deliver.from_copied)
+            }
             crate::protocol::ChatWireKind::Room => crate::commands::ChatLine::room(said(), tick),
         }
     }

@@ -2643,6 +2643,7 @@ impl HostedServer {
                     text,
                     kind: protocol::ChatWireKind::Room,
                     room_shared: true,
+                    from_copied: false,
                 },
             );
             for j in 0..self.server.players.len() {
@@ -6290,6 +6291,17 @@ impl HostedServer {
                             &event,
                         );
                         broadcasts.push_back((i, event_pkt));
+                        // Guardian copy GC-2 (v117) — the newcomer hears of every present
+                        // player whose chat is copied (a change later reaches it as it happens).
+                        for j in 0..self.transports.len() {
+                            if j != i
+                                && self.handshake_done[j]
+                                && !self.disconnected[j]
+                                && self.server.players.get(j).is_some_and(|p| p.chat_copied)
+                            {
+                                self.transports[i].send_to_client(&chat_copied_event(j, true));
+                            }
+                        }
                     }
                     protocol::PacketType::ClientInput => {
                         if !self.handshake_done[i] {
@@ -6422,6 +6434,12 @@ impl HostedServer {
                         sp.shield_latch = input.shield_raised;
                         // pt1124 (0.2.43) — so is a spyglass's look.
                         sp.sighting_latch = input.spyglass_raised;
+                        // Guardian copy GC-2 (v117) — the seat says its chat is copied to a
+                        // grown-up (or no longer is): everyone else hears of the change.
+                        if sp.chat_copied != input.chat_copied {
+                            sp.chat_copied = input.chat_copied;
+                            broadcasts.push_back((i, chat_copied_event(i, input.chat_copied)));
+                        }
                         sp.last_acting = input.break_block
                             || (input.place_block && !input.shield_raised && !input.spyglass_raised);
                         sp.last_move_mag =
@@ -9102,6 +9120,8 @@ impl HostedServer {
                 self.mirror_outbound_to_room(sender, &text);
                 let from_pubkey =
                     self.server.players.get(sender).and_then(|p| p.verified_pubkey);
+                // Guardian copy GC-2 (v117) — the speaker's name mark, as its seat holds it now.
+                let from_copied = self.server.players.get(sender).is_some_and(|p| p.chat_copied);
                 let pkt = protocol::serialize_packet(
                     protocol::PacketType::ChatDeliver,
                     &protocol::ChatDeliverPacket {
@@ -9110,6 +9130,7 @@ impl HostedServer {
                         text,
                         kind: protocol::ChatWireKind::Player,
                         room_shared: self.room_shared(),
+                        from_copied,
                     },
                 );
                 self.send_raw_to_slot(sender, &pkt);
@@ -9150,6 +9171,7 @@ impl HostedServer {
                 text: text.to_string(),
                 kind: protocol::ChatWireKind::System,
                 room_shared: self.room_shared(),
+                from_copied: false,
             },
         );
         self.send_raw_to_slot(to, &pkt);
@@ -9874,6 +9896,18 @@ fn resolve_join_identity(
 /// `tick != 0 && tick <= last` filter accepted tick 0 unconditionally, letting a
 /// client pin every packet to 0 to defeat ordering/replay (engine audit
 /// 2026-06-04, D). Real input ticks are monotonically increasing and ≥ 1.
+/// Guardian copy GC-2 (v117) — the `ChatCopied` event for slot `slot`, serialized.
+fn chat_copied_event(slot: usize, on: bool) -> Vec<u8> {
+    protocol::serialize_packet(
+        protocol::PacketType::PlayerEvent,
+        &protocol::PlayerEventPacket {
+            player_index: slot as u32,
+            event: protocol::PlayerEventType::ChatCopied { on },
+            window_event: 0,
+        },
+    )
+}
+
 fn input_tick_is_fresh(tick: u64, last: u64) -> bool {
     tick > last
 }

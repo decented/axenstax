@@ -292,7 +292,7 @@ fn a_protocol_101_client_is_refused_cleanly() {
 /// no `InputPacket.spyglass_raised`), so each is refused at join with the readable reason.
 #[test]
 fn main_0_2_43_and_tier3_0_3_0_clients_are_refused_cleanly() {
-    assert_eq!(protocol::PROTOCOL_VERSION, 116);
+    assert_eq!(protocol::PROTOCOL_VERSION, 117);
     // 107 (0.3.1) too: it cannot decode a marked Plan (Tier 3 S11's v108); and 108, which reads blocks 386
     // and 387 as unknown and has no packet 83 (Tier 3 S12a's v109); and 109, which reads block 388 and power
     // device tag 18 as unknown (Tier 3 S8a's v110); and 110, which has no packet 81, PlanCopy or LookAgain
@@ -301,8 +301,9 @@ fn main_0_2_43_and_tier3_0_3_0_clients_are_refused_cleanly() {
     // as unknown and has no packet 85 or ItemAction::Work (Tier 3 S9's v113, built as 111); and 113, which has no
     // packet 86, ItemAction::PlanBuild or notes 42 to 45 (Tier 3 S6b-2's v114); and 114, which has no blimp
     // (EntityKind 40, ItemAction::PlaceBlimp, material 169: Tier 3 S8b's v115); and 115, whose chat lines
-    // carry no room flag (Tier 3 S17's v116).
-    for old in [102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115] {
+    // carry no room flag (Tier 3 S17's v116); and 116, whose inputs and chat lines carry no copy flag
+    // (guardian copy GC-2's v117).
+    for old in [102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116] {
         assert_refused_at_join(old);
     }
 }

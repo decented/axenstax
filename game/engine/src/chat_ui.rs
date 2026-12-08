@@ -34,6 +34,11 @@ pub const ROOM_NOTICE: &str = "Chat here is shared with a room outside the game.
 /// chat copied to them, the child sees this on the chat panel always (small when it is closed). It
 /// has no dismiss. Worded for the child it is about.
 pub const COPY_INDICATOR: &str = "A grown-up can read your chat.";
+/// Guardian copy GC-2 (v117): the small mark beside a player's name in delivered chat lines (and
+/// the Players window line) whose chat is copied to a grown-up. Its hover text is [`COPY_MARK`].
+pub const COPY_MARK_BADGE: &str = "grown-up";
+/// What the name mark means, on hover and in the Players window.
+pub const COPY_MARK: &str = "A grown-up reads this player's chat.";
 /// The system line everyone gets when a room is attached.
 pub const ROOM_ATTACHED_LINE: &str = "This world's chat is now shared with a room outside the game.";
 /// The system line everyone gets when the room is removed.
@@ -603,7 +608,17 @@ pub fn draw_chat(
                             .fill(bg)
                             .inner_margin(egui::Margin::symmetric(8, 2));
                         frame.show(ui, |ui| {
-                            ui.label(egui::RichText::new(&line.text).color(col).font(font.clone()));
+                            if line.copied {
+                                // Guardian copy GC-2 — the name mark, before the speaker's name.
+                                ui.horizontal_wrapped(|ui| {
+                                    let mark = egui::Color32::from_rgba_unmultiplied(170, 200, 230, alpha);
+                                    ui.label(egui::RichText::new(COPY_MARK_BADGE).small().italics().color(mark))
+                                        .on_hover_text(COPY_MARK);
+                                    ui.label(egui::RichText::new(&line.text).color(col).font(font.clone()));
+                                });
+                            } else {
+                                ui.label(egui::RichText::new(&line.text).color(col).font(font.clone()));
+                            }
                         });
                     }
                 });

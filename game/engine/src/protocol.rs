@@ -638,7 +638,10 @@ pub struct ChatDeliverPacket {
     /// outside the game (`/room join`, world chat §4.6) at the moment the line was sent. Every line
     /// carries it, and the server sends a `System` line to everyone when a room is attached or removed
     /// and to each new joiner while one is attached, so a client always holds the current state.
-    pub room_shared: bool,
+    pub room_shared: bool,    /// v117 (guardian copy GC-2): the speaker's seat is copied to a grown-up (the server's
+    /// `ServerPlayer.chat_copied` at the moment the line was sent, from the speaker's own client).
+    /// The client draws the name mark beside the speaker's name. `false` for System and Room lines.
+    pub from_copied: bool,
 }
 
 /// Server → Client: per-connection challenge nonce. Sent once immediately
@@ -881,6 +884,10 @@ pub struct InputPacket {
     /// respawn, seat, dismount or night in bed and arriving after it never attaches. Appended
     /// after `grapple_release`.
     pub body_epoch: u32,
+    /// v117 (guardian copy GC-2): this seat's chat is copied to a grown-up now (the client's
+    /// `guardian_copy.is_on()`, sent every input so it follows the copy turning on or off). Client
+    /// asserted: it only ever adds the name mark, never hides one. Appended after `body_epoch`.
+    pub chat_copied: bool,
 }
 
 impl InputPacket {
@@ -2641,6 +2648,10 @@ pub enum PlayerEventType {
     ShieldWorn { slot: u8, hand: crate::hands::Hand, durability: u16, amount: u16 },
     /// The server accepted this joiner's first free placement in the session.
     FreePlacement { block: crate::block::BlockId },
+    /// v117 (guardian copy GC-2): this player's chat is (or is no longer) copied to a grown-up.
+    /// Sent to everyone when it changes, and to a new joiner for every copied player present.
+    /// Clients draw the name mark ("A grown-up reads this player's chat.") from it.
+    ChatCopied { on: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -3481,7 +3492,11 @@ pub struct ServerAnnouncePacket {
 ///
 /// v116 (Tier 3 S17, room notice): `ChatDeliverPacket.room_shared` (appended bool: the world's chat is
 ///   shared with a room outside the game). A v115 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 116;
+///
+/// v117 (guardian copy GC-2, the name mark): `InputPacket.chat_copied` (appended bool),
+///   `ChatDeliverPacket.from_copied` (appended bool), `PlayerEventType::ChatCopied { on }`. A v116 peer
+///   is refused at join.
+pub const PROTOCOL_VERSION: u32 = 117;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3713,7 +3728,8 @@ mod tests {
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
-        assert_eq!(super::PROTOCOL_VERSION, 116);
+        // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+        assert_eq!(super::PROTOCOL_VERSION, 117);
     }
 
     #[test]
@@ -3841,6 +3857,7 @@ mod tests {
             text: "welcome!".to_string(),
             kind: ChatWireKind::Player,
             room_shared: false,
+            from_copied: true,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -3851,6 +3868,7 @@ mod tests {
         assert_eq!(back.text, "welcome!");
         assert_eq!(back.kind, ChatWireKind::Player);
         assert!(!back.room_shared);
+        assert!(back.from_copied, "the name mark round-trips");
     }
 
     /// A `System` line carries no speaker — `from_pubkey` must round-trip as
@@ -3864,6 +3882,7 @@ mod tests {
             text: "Chat needs a verified sign-in.".to_string(),
             kind: ChatWireKind::System,
             room_shared: true,
+            from_copied: false,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -3871,6 +3890,7 @@ mod tests {
         assert_eq!(back.from_pubkey, None);
         assert_eq!(back.kind, ChatWireKind::System);
         assert!(back.room_shared, "the room flag round-trips");
+        assert!(!back.from_copied);
     }
 
     #[test]
@@ -4092,12 +4112,14 @@ mod tests {
         // epoch (u32) close the packet.
         tail.extend_from_slice(&[1, 0]);
         tail.extend_from_slice(&0x0708_090Au32.to_le_bytes());
+        // v117 (guardian copy GC-2): chat_copied (a bool) closes it.
+        tail.push(0);
         // Everything before the appended fields is unchanged, and the
         // appended fields close the packet in append order (`None` is one
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2 + 4)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2 + 4 + 1)]);
     }
 
     #[test]
@@ -4551,7 +4573,8 @@ mod tests {
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
-        assert_eq!(PROTOCOL_VERSION, 116);
+        // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+        assert_eq!(PROTOCOL_VERSION, 117);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -6202,8 +6225,8 @@ mod oc_wire_tests {
             // v103 appends `spyglass_raised` after it, then v104's `edit_free` (an empty list, its u64
             // length), v111's two grapple edges and its body epoch (u32) close the packet, so the
             // flag is the byte before those fifteen.
-            assert_eq!(bytes[bytes.len() - 16], raised as u8, "the flag follows off_tool");
-            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
+            assert_eq!(bytes[bytes.len() - 17], raised as u8, "the flag follows off_tool");
+            assert_eq!(&bytes[bytes.len() - 15..], &[0u8; 15], "an empty `edit_free`, two grapple edges, the epoch and chat_copied close the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
         assert!(!InputPacket::default().shield_raised);
@@ -6233,8 +6256,8 @@ mod oc_wire_tests {
             assert_eq!((back.spyglass_raised, back.shield_raised), (raised, !raised));
             // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it, then v111's two
             // grapple edges and its body epoch close the packet.
-            assert_eq!(bytes[bytes.len() - 15], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
-            assert_eq!(&bytes[bytes.len() - 14..], &[0u8; 14], "an empty `edit_free`, two grapple edges and the epoch close the packet");
+            assert_eq!(bytes[bytes.len() - 16], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
+            assert_eq!(&bytes[bytes.len() - 15..], &[0u8; 15], "an empty `edit_free`, two grapple edges, the epoch and chat_copied close the packet");
         }
         assert!(!InputPacket::default().spyglass_raised);
         use player_flags as pf;

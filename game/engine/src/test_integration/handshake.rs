@@ -288,7 +288,9 @@ fn protocol_version_is_the_pinned_value() {
     // (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
     // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45.
     // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), the Blimp Envelope (169).
-    assert_eq!(protocol::PROTOCOL_VERSION, 116);
+    // v116 — Tier 3 S17: ChatDeliverPacket.room_shared. v117 — guardian copy GC-2: InputPacket.chat_copied,
+    // ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+    assert_eq!(protocol::PROTOCOL_VERSION, 117);
 }
 
 #[test]

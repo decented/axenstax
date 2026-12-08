@@ -31,6 +31,9 @@ pub use actions::flush_strict_window_ops;
 #[cfg(test)]
 pub use actions::STRICT_STRAY_CHANGE_REASON;
 
+/// Guardian copy GC-2 — at most this many slots are held as copied (a server has far fewer seats).
+const MAX_COPIED_SLOTS: usize = 256;
+
 /// A present remote player's verified identity, for the inspect view. Built from
 /// the server's `Joined` events. `npub` is the full NIP-19 npub (copyable, lets a
 /// specific person be verified beyond the grindable collision suffix) or `""` for
@@ -629,6 +632,10 @@ pub struct RemoteClient {
     /// Present remote players keyed by server slot, for the inspect view. Built
     /// from `Joined`/`Left` events.
     roster: HashMap<u32, RemoteIdentity>,
+    /// Guardian copy GC-2 (v117): the server slots whose chat is copied to a grown-up, from
+    /// `PlayerEventType::ChatCopied` (a slot leaves it when copy turns off or the player leaves).
+    /// Bounded by [`MAX_COPIED_SLOTS`]. The Players window draws the name mark from it.
+    copied: std::collections::HashSet<u32>,
     /// Operator npub pinned from the connect-string `#op=` fragment (C1). `None`
     /// = anonymous join; the server's identity proof (if any) is ignored.
     pinned_op_npub: Option<String>,
@@ -1100,6 +1107,7 @@ impl RemoteClient {
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
+            copied: std::collections::HashSet::new(),
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
@@ -1213,6 +1221,7 @@ impl RemoteClient {
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),
+            copied: std::collections::HashSet::new(),
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
@@ -1501,6 +1510,7 @@ impl RemoteClient {
                                 protocol::PlayerEventType::Left => {
                                     log::info!("Player {} left", event.player_index);
                                     self.roster.remove(&event.player_index);
+                                    self.copied.remove(&event.player_index);
                                     changed = true;
                                 }
                                 // MP-A3 — death and respawn are server-held.
@@ -1575,6 +1585,13 @@ impl RemoteClient {
                                     {
                                         self.pending_life_events.push(OwnLifeEvent::FreePlacement(*block));
                                         changed = true;
+                                    }
+                                }
+                                protocol::PlayerEventType::ChatCopied { on } => {
+                                    if !*on {
+                                        changed |= self.copied.remove(&event.player_index);
+                                    } else if self.copied.len() < MAX_COPIED_SLOTS {
+                                        changed |= self.copied.insert(event.player_index);
                                     }
                                 }
                                 protocol::PlayerEventType::Bred { offspring } => {
@@ -2711,6 +2728,11 @@ impl RemoteClient {
     /// the inspect view. Empty in single-player / before anyone joins.
     pub fn roster(&self) -> &HashMap<u32, RemoteIdentity> {
         &self.roster
+    }
+
+    /// Guardian copy GC-2 — the server slots whose chat is copied to a grown-up now.
+    pub fn copied(&self) -> &std::collections::HashSet<u32> {
+        &self.copied
     }
 
     /// Get the error message (if failed). No caller yet — a "connection
