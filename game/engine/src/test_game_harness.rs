@@ -367,6 +367,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "spyglass_shots.rs"]
     mod spyglass_shots;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "blimp_shots.rs"]
+    mod blimp_shots;
     #[path = "grapple.rs"]
     mod grapple;
     #[cfg(not(target_arch = "wasm32"))]
