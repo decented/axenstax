@@ -109,9 +109,13 @@ impl CopyBuffer {
 /// Deliberately not JSON. A parent opening this in whatever NIP-17 client they
 /// use should be able to read it directly; a machine-readable format would
 /// serve us and not them.
-pub fn build_copy_body(world: &str, lines: &[CopiedLine]) -> String {
+///
+/// The batch is sealed by this install's runtime key (the player's sign-in pairing cannot sign
+/// gift wraps), so the body names whose chat it is: the persona's npub, which the guardian set
+/// the copy line for.
+pub fn build_copy_body(world: &str, subject: &str, lines: &[CopiedLine]) -> String {
     let mut out = String::new();
-    out.push_str(&format!("World chat copy — {world}\n\n"));
+    out.push_str(&format!("World chat copy — {world}\nPlayer: {subject}\n\n"));
     for line in lines {
         out.push_str(&format!(
             "[{}] {} {}: {}\n",
@@ -174,6 +178,8 @@ pub struct Copier {
     line: Option<(nostr::PublicKey, Vec<String>)>,
     buffer: CopyBuffer,
     world: String,
+    /// Whose chat this is (npub), named in each batch.
+    subject: String,
     /// Test builds keep what would have been sent instead of spawning a worker.
     #[cfg(test)]
     pub(crate) sent: Vec<Outgoing>,
@@ -198,6 +204,11 @@ impl Copier {
     /// The world the copied lines come from, named in each batch.
     pub fn set_world(&mut self, world: &str) {
         self.world = world.to_string();
+    }
+
+    /// The persona whose chat is copied (npub), named in each batch.
+    pub fn set_subject(&mut self, npub: &str) {
+        self.subject = npub.to_string();
     }
 
     /// Copy one line, if copy is on; a full batch is sent.
@@ -225,7 +236,7 @@ impl Copier {
 
     fn send(&mut self, batch: Vec<CopiedLine>) {
         let Some((to, relays)) = self.line.clone() else { return };
-        let out = Outgoing { to, relays, body: build_copy_body(&self.world, &batch) };
+        let out = Outgoing { to, relays, body: build_copy_body(&self.world, &self.subject, &batch) };
         #[cfg(test)]
         self.sent.push(out);
         #[cfg(not(test))]
@@ -325,19 +336,21 @@ mod tests {
     fn the_body_carries_both_directions_readably() {
         let body = build_copy_body(
             "Home",
+            "npub1child",
             &[
                 line(Direction::Heard, "want to build?", 10),
                 line(Direction::Said, "yes!", 12),
             ],
         );
         assert!(body.contains("World chat copy — Home"));
+        assert!(body.contains("Player: npub1child"), "the body names whose chat it is");
         assert!(body.contains("heard Pal: want to build?"));
         assert!(body.contains("said Pal: yes!"));
     }
 
     #[test]
     fn an_empty_batch_still_names_the_world() {
-        let body = build_copy_body("Home", &[]);
+        let body = build_copy_body("Home", "npub1child", &[]);
         assert!(body.contains("Home"));
     }
 

@@ -27403,6 +27403,9 @@ impl super::GameState {
     pub(crate) fn copy_chat(&mut self, line: crate::guardian_copy::CopiedLine) {
         if self.guardian_copy.is_on() {
             self.guardian_copy.set_world(&self.world_name);
+            if let Some(npub) = self.household_watch.copy_subject().and_then(|k| nostr::ToBech32::to_bech32(&k).ok()) {
+                self.guardian_copy.set_subject(&npub);
+            }
             self.guardian_copy.copy(line);
         }
     }
