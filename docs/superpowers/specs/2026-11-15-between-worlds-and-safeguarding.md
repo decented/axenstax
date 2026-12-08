@@ -345,9 +345,13 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
   HOST-ROOM, HANDOVER-SEALED, READ-ONLY). An unknown site or kind fails naming the file and asking for a class; a
   stale row fails; an HTTP write method fails anywhere. The vendored `signet_nip46_client` (SIGN-IN) and
   `decented_net` (HANDSHAKE) are classed whole.
-- **OWNER CALL (open): KithMoot `/room` (row 14).** It posts to whatever relays the host names in
-  `AXENSTAX_ROOM_RELAYS`, which may be public. Restrict it to the host's own Keep relay, or remove `/room` until
-  the Keep carries rooms. Classed HOST-ROOM until decided.
+- **OWNER DECISION (2026-12-08): KithMoot `/room` (row 14) stays, opt-in and the host's.** The host attaches a
+  room and chooses its relays, so bots may listen or take part and a parent may follow the world's chat through
+  KithMoot; the §4.2 mirroring rule and §4.3 owned-agents rule are unchanged. It is an accepted exception to B27
+  on one condition: **players are always told.** While a room is attached every player in the world, host and
+  joiners, sees that chat may leave the game (not yet built: next slice). Classed HOST-ROOM. A parent who is not
+  the host follows their own child's chat by guardian copy (world-chat spec §3.4, built, not wired), not by a
+  room.
 - **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an
   addressable 30422 on `--card-relays`, else `PUBLIC_DEFAULT_RELAYS`. Keep it, or require the operator's own
   relay and drop the public fallback. Classed OPERATOR-ANNOUNCE until decided.

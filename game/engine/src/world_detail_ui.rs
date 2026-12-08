@@ -85,7 +85,7 @@ pub(crate) fn draw(
                 ui.label(egui::RichText::new(facts.join("  \u{00B7}  ")).size(m.body()).color(brand::MUTED_TEXT));
                 // S17 (B27): where the world is, and no promise of a backup anywhere else.
                 if !cloud_only {
-                    ui.label(egui::RichText::new(words::LIVES_HERE).size(m.body()).color(brand::MUTED_TEXT));
+                    ui.label(egui::RichText::new(crate::worlds_ui::words::LIVES_HERE).size(m.body()).color(brand::MUTED_TEXT));
                 }
                 ui.add_space(m.px(14.0));
 

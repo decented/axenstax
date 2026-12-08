@@ -82,9 +82,23 @@ fn production_files() -> Vec<(String, String)> {
         .iter()
         .filter(|f| !tests.contains(*f))
         .filter(|f| !f.components().any(|c| c.as_os_str() == "test_integration"))
+        // A test file reached by `#[path = "../x_tests.rs"]` (which `test_files` does not resolve) or a test rig.
+        .filter(|f| {
+            let name = f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            !name.ends_with("_tests.rs") && !name.ends_with("test_rig.rs")
+        })
         .map(|f| {
             let rel = f.strip_prefix(&src).unwrap().to_string_lossy().replace('\\', "/");
-            let text = std::fs::read_to_string(f).expect("read");
+            let mut text = std::fs::read_to_string(f).expect("read");
+            // A file's own top-level test module (`#[cfg(test)]` then `mod <name>` at column 0) ends its
+            // production code: `production_lines` cuts comments at `//`, which a URL inside a test string
+            // also holds, and would then lose the module's closing brace.
+            if let Some(i) = text.rfind("\n#[cfg(test)]\nmod ") {
+                let line = text[i + 1..].lines().nth(1).unwrap_or("");
+                if line.trim_end().ends_with('{') {
+                    text.truncate(i);
+                }
+            }
             let prod = production_lines(&text).into_iter().map(|(_, l)| l).collect::<Vec<_>>().join("\n");
             (rel, prod)
         })

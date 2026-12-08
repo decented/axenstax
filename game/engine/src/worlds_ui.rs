@@ -60,8 +60,10 @@ pub(crate) mod words {
 
     /// The world page's one line on where a world is (S17, B27): no backup is promised, because nothing
     /// uploads a world. A phone says device.
-    #[cfg(not(target_os = "android"))]
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     pub const LIVES_HERE: &str = "This world lives on this computer.";
+    #[cfg(target_arch = "wasm32")]
+    pub const LIVES_HERE: &str = "This world lives in this browser.";
     #[cfg(target_os = "android")]
     pub const LIVES_HERE: &str = "This world lives on this device.";
 }

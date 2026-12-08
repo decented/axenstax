@@ -497,16 +497,19 @@ mod tests {
     #[test]
     fn handover_stored_certificate_carries_the_root_expiry() {
         let keys = Keys::generate();
-        let p = Tag::public_key(keys.public_key());
+        // The recipient is never the author (a builder drops a `p` naming its own signer).
+        let recipient = Keys::generate();
+        let p = Tag::public_key(recipient.public_key());
         let build = |tags: Vec<Tag>| {
             pollster::block_on(EventBuilder::new(Kind::Custom(super::super::STORED_KIND), "x").tags(tags).sign(&keys)).unwrap()
         };
-        let hex = keys.public_key().to_hex();
+        let hex = recipient.public_key().to_hex();
         let exp = |t: u64| Tag::expiration(Timestamp::from(t));
         assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(900)]), 900), Some(hex.clone()));
         assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone()]), 900), Some(hex));
         assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(901)]), 900), None);
-        assert_eq!(super::super::stored_recipient_tag(&build(vec![exp(900), p.clone()]), 900), None);
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![exp(900), p.clone()]), 900), Some(recipient.public_key().to_hex()), "any order");
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), p.clone()]), 900), None, "two p");
         assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(900), exp(900)]), 900), None);
         assert_eq!(super::super::stored_recipient_tag(&build(vec![]), 900), None);
     }
