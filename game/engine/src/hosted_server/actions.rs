@@ -235,7 +235,11 @@ impl HostedServer {
                     if !self.complete_typed_noop(i, packet.action, ActionFate::CancelledNoop) { return; }
                 }
                 ActionIntent::Window(op) if self.strict_slot(i) => {
-                    if !self.serve_strict_window(i, packet.action, &op) { return; }
+                    // Tier 3 S8g-2 (plan §4.1) — a Strict window op is a commit of the off-hand.
+                    let watch = self.server.players.get(i).and_then(|sp| sp.hook_watch());
+                    let served = self.serve_strict_window(i, packet.action, &op);
+                    if let Some(sp) = self.server.players.get_mut(i) { sp.hands_committed(watch); }
+                    if !served { return; }
                 }
                 // C3d run 6 — a plain placement or a mined break
                 // (`strict_edit.rs`); a use-tagged edit still waits for its
@@ -278,6 +282,17 @@ impl HostedServer {
                         // Tier 3 S2 (v103) — a member's Welcome (`strict_item.rs`).
                         protocol::ItemAction::Hearth { cell, op } => {
                             if !self.serve_strict_hearth(i, packet.action, &req, cell, op) { return; }
+                        }
+                        // Tier 3 S6b-1 (O1) — a Strict seat takes no Plan copy: refused as a world fact, the
+                        // seat stays (`strict_item.rs`).
+                        // Tier 3 S6b-2 (plan final §4.4 step 1, §8) — nor starts a joined Auto build: the same
+                        // world-fact `NotHere`, before any offer is touched.
+                        protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } => {
+                            if !self.serve_strict_plan_copy(i, packet.action, &req) { return; }
+                        }
+                        // Tier 3 S9-9 (v113) — a Great Works op (`works_view.rs`, served in `strict_item.rs`).
+                        protocol::ItemAction::Work { stone, opening, op } => {
+                            if !self.serve_strict_work(i, packet.action, &req, stone, opening, op) { return; }
                         }
                         _ => return self.pause_typed_action(i, StrictTeardown::Untyped, "Typed item handler is awaiting authoritative integration"),
                     }
@@ -463,7 +478,7 @@ impl HostedServer {
             ActionIntent::Window(op) => matches!(op.op, protocol::WireWindowOp::SetAutoRefill { .. } | protocol::WireWindowOp::OpenPlayer | protocol::WireWindowOp::OpenTable { .. }),
             // A Welcome reads the authority's Place table and bodies alone (Tier 3 S2): never the
             // client's window, so a protection correction owed does not hold it.
-            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }),
+            ActionIntent::Item(req) => matches!(req.action, protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::Work { .. }),
             // The hand's item kind and id, and a break's tool by kind and tier (wear aside: the
             // client's predicted wear is what the owed correction undoes; `ItemRef` names a tool
             // by its tier alone, and the yield reads its kind).

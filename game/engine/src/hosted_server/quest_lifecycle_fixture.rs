@@ -30,6 +30,7 @@ impl Room {
             entity,
             target,
             accepted,
+            pending_grants: _,
         } = Rig::new(tag, mode, signed);
         assert_eq!(seq, 0);
         let actor = Actor::new(client, accepted, actor, inbox, applied);

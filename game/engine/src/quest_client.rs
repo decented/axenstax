@@ -24,6 +24,8 @@ impl crate::GameState {
         {
             return;
         }
+        // A refill change held through an earlier flight goes first (note 22).
+        self.settle_held_auto_refill();
         let Some(remote) = self
             .remote_client
             .as_ref()
@@ -116,7 +118,7 @@ impl crate::GameState {
         }
         let mode = remote.inventory_mode;
         let slot = &mut self.players[0];
-        crate::pack_client::apply_canonical_window(
+        let installs = crate::pack_client::install_result_window(
             &mut WindowMut {
                 inv: &mut slot.inventory,
                 armour: &mut slot.armour_slots, offhand: &mut slot.offhand,
@@ -125,12 +127,16 @@ impl crate::GameState {
                 container: None,
             },
             &packet.window,
+            packet.fate,
             &self.registry,
             &self.sent_uses,
             &mut self.window_inbox.debt,
             mode,
         )?;
-        slot.crafting_ui.update_result();
+        if installs {
+            slot.crafting_ui.update_result();
+            self.window_inbox.note_canonical(packet.window_event);
+        }
         let open = packet.view.is_some();
         let remote = self.remote_client.as_mut().expect("connected client");
         remote.quest_view = packet.view.clone();
@@ -140,7 +146,7 @@ impl crate::GameState {
         } else {
             self.capture_cursor();
         }
-        let message = packet.note.message();
+        let message = crate::pack_client::refusal_message(mode, installs, packet.note == crate::quest_wire::QuestNote::Updated, packet.note.message());
         if !message.is_empty() {
             self.toast = Some((
                 message.into(),

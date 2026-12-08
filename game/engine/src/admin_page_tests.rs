@@ -754,3 +754,30 @@ fn a_pending_clear_does_not_come_back_when_its_admin_is_added_again() {
     assert_eq!(again.note(), Some(&Note::Cleared), "{:?}", again.note());
     assert!(!again.carried_unreadable());
 }
+
+/// GC-1: "Copy this player's chat to me" signs a copy to the admin over up to three of their own
+/// `wss://` relays (AxeNStax's own and plain `ws://` left out), refuses with no usable relay, and
+/// when ticked (copied to this admin now) signs it off again.
+#[test]
+fn the_copy_box_signs_on_and_off() {
+    let mut rig = crate::admin::test_rig::Rig::new("copy-box");
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let child = Keys::generate().public_key();
+    let relays: Vec<String> = ["ws://lan.example", "wss://relay.trotters.cc", "wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example"]
+        .iter()
+        .map(|r| r.to_string())
+        .collect();
+    let body = chat_copy_toggled(rig.store.household(), child, admin.public_key(), &relays).unwrap();
+    let want = ["wss://a.example", "wss://b.example", "wss://c.example"].map(String::from).to_vec();
+    assert_eq!(body, Body::ChatCopy { subject: child, to: Some(admin.public_key()), relays: want });
+    assert_eq!(
+        chat_copy_toggled(rig.store.household(), child, admin.public_key(), &relays[..2]),
+        Err(Note::NoCopyRelays)
+    );
+    rig.add(&admin, body).unwrap();
+    let off = chat_copy_toggled(rig.store.household(), child, admin.public_key(), &relays).unwrap();
+    assert_eq!(off, Body::ChatCopy { subject: child, to: None, relays: Vec::new() });
+    rig.add(&admin, off).unwrap();
+    assert_eq!(crate::capability::chat_copy(rig.store.household(), &child), None);
+}

@@ -37,6 +37,8 @@ impl ActionQueue {
     #[cfg_attr(not(test), expect(dead_code, reason = "C3d recovery milestone (RebasePrepare, Describe, capture, applied fence and replay)"))]
     pub fn retained_bytes(&self) -> usize { self.bytes }
     pub fn front(&self) -> Option<&QueuedAction> { self.entries.front() }
+    /// Tier 3 S9-10a — the retained actions, oldest first (a closed Works view waits for its queued ops).
+    pub fn iter(&self) -> impl Iterator<Item = &QueuedAction> { self.entries.iter() }
 
     pub fn push(&mut self, frontier: &ActionFrontier, header: ActionHeader, payload: Box<[u8]>) -> Result<QueueResult, QueueError> {
         if header != frontier.header(header.seq, header.events_applied) { return Err(QueueError::Namespace); }

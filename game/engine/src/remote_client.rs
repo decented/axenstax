@@ -19,6 +19,9 @@ mod quest;
 #[path = "remote_client_personal_control.rs"]
 pub(crate) mod personal_control;
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "remote_client_plan.rs"]
+mod plan_read;
+#[cfg(not(target_arch = "wasm32"))]
 #[path = "remote_client_park.rs"]
 mod park_control;
 #[cfg(not(target_arch = "wasm32"))]
@@ -27,6 +30,9 @@ pub use actions::flush_strict_window_ops;
 // Read by the copy lint and the stray-op test only.
 #[cfg(test)]
 pub use actions::STRICT_STRAY_CHANGE_REASON;
+
+/// Guardian copy GC-2 — at most this many slots are held as copied (a server has far fewer seats).
+const MAX_COPIED_SLOTS: usize = 256;
 
 /// A present remote player's verified identity, for the inspect view. Built from
 /// the server's `Joined` events. `npub` is the full NIP-19 npub (copyable, lets a
@@ -347,7 +353,9 @@ pub enum OwnLifeEvent {
     GraveAt([i32; 3]),
     /// The server holds us dead: enter the death screen if not already on it.
     /// MP-D2b — with the cause the server recorded (the death-screen line).
-    Died(crate::survival::DamageCause),
+    /// Tier 3 S9-9 — and the authority's word on whether the death was kept at a Hearth (`DiedOf.kept_at_hearth`;
+    /// `None` for a bare `Died`, which names nothing).
+    Died(crate::survival::DamageCause, Option<bool>),
     /// The server respawned us here (after our `Respawn` request).
     Respawned { at: glam::Vec3, respawns: u32 },
     /// MP-D2b — this many hits the server landed on our body wear our armour
@@ -542,9 +550,27 @@ pub struct RemoteClient {
     /// incarnation of each view this connection asks for, the open view, and what the last
     /// views said of each place. Part of the connection, so a new one starts from 1.
     hearth: crate::hearth_wire::HearthClient,
+    /// Tier 3 S9-9 — the joined Great Works window's state (`works_wire::WorkClient`): the opening counter, the open
+    /// view and its offer. Part of the connection.
+    work: crate::works_wire::WorkClient,
+    /// Test-only: the `WorkReply` packets this client has taken in, whatever they said.
+    #[cfg(test)]
+    work_replies_seen: u32,
     /// Test-only: the `HearthReply` packets this client has taken in, whatever they said.
     #[cfg(test)]
     hearth_replies_seen: u32,
+    /// Tier 3 S6b-1 (B5) — this connection's read of a plaque's Plan (`plan_copy_client`). Part of the
+    /// connection: a new one starts with no read. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_read: crate::plan_copy_client::PlanReadClient,
+    /// Tier 3 S6b-2 — this connection's upload (packet 86, `plan_upload_client`). Part of the connection: a new
+    /// one starts with none. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_upload: crate::plan_upload_client::PlanUploadClient,
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — this connection's number in this process: a joined Plan copy's
+    /// record belongs to the connection it was sent on (`plan_take_client`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    connection_serial: u64,
     pub state: ConnectionState,
     /// The sequence number (`InputPacket.tick`) the NEXT input goes out with:
     /// 1, 2, 3… per connection. The ONE input counter of a joined session —
@@ -555,6 +581,14 @@ pub struct RemoteClient {
     tick: u64,
     /// Latest state update from the server (consumed by game loop each frame).
     pub latest_state: Option<protocol::StateUpdatePacket>,
+    /// Tier 3 S8g-2 — what [`Self::latest_state`]'s own body said (`rope_wire::intake`, run
+    /// before the update is kept, so the update itself no longer carries it); latest-wins with it.
+    pub latest_own_body: crate::rope_wire::OwnBodyIntake,
+    /// Tier 3 S8g-2 — the newest peer rope word of the updates since the game loop last took it
+    /// (`rope_wire::PeerIntake::merge`): a later packet with no list leaves an earlier one.
+    pub pending_peer_ropes: crate::rope_wire::PeerIntake,
+    /// Each invalid rope kind is logged once per connection.
+    rope_log: crate::rope_wire::IntakeLog,
     /// Chunk pushes received since the game loop last drained them (Phase
     /// B2a), each with the length `pending_block_changes` had when it
     /// arrived: the snapshot sits between those changes and the later ones,
@@ -598,6 +632,10 @@ pub struct RemoteClient {
     /// Present remote players keyed by server slot, for the inspect view. Built
     /// from `Joined`/`Left` events.
     roster: HashMap<u32, RemoteIdentity>,
+    /// Guardian copy GC-2 (v117): the server slots whose chat is copied to a grown-up, from
+    /// `PlayerEventType::ChatCopied` (a slot leaves it when copy turns off or the player leaves).
+    /// Bounded by [`MAX_COPIED_SLOTS`]. The Players window draws the name mark from it.
+    copied: std::collections::HashSet<u32>,
     /// Operator npub pinned from the connect-string `#op=` fragment (C1). `None`
     /// = anonymous join; the server's identity proof (if any) is ignored.
     pinned_op_npub: Option<String>,
@@ -1034,6 +1072,9 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            latest_own_body: Default::default(),
+            pending_peer_ropes: Default::default(),
+            rope_log: Default::default(),
             chunk_queue: Vec::new(),
             undecodable_chunks: 0,
             spawn_pos: None,
@@ -1052,11 +1093,21 @@ impl RemoteClient {
             own_handle: None,
             keyless: req_keyless,
             hearth: Default::default(),
+            work: Default::default(),
+            #[cfg(test)]
+            work_replies_seen: 0,
             #[cfg(test)]
             hearth_replies_seen: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_upload: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::Sent,
             roster: HashMap::new(),
+            copied: std::collections::HashSet::new(),
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
@@ -1135,6 +1186,9 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            latest_own_body: Default::default(),
+            pending_peer_ropes: Default::default(),
+            rope_log: Default::default(),
             chunk_queue: Vec::new(),
             undecodable_chunks: 0,
             spawn_pos: None,
@@ -1153,11 +1207,21 @@ impl RemoteClient {
             own_handle: None,
             keyless: false,
             hearth: Default::default(),
+            work: Default::default(),
+            #[cfg(test)]
+            work_replies_seen: 0,
             #[cfg(test)]
             hearth_replies_seen: 0,
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_read: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_upload: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            connection_serial: plan_read::next_connection_serial(),
             pending_joined_world: None,
             join: JoinFlow::AwaitingChallenge { base, driver: Some(driver) },
             roster: HashMap::new(),
+            copied: std::collections::HashSet::new(),
             pinned_op_npub,
             client_nonce,
             verified_operator: None,
@@ -1328,7 +1392,13 @@ impl RemoteClient {
                         }
                     }
                     PacketType::StateUpdate => {
-                        if let Ok(mut state) = protocol::safe_deserialize::<protocol::StateUpdatePacket>(payload) {
+                        // Tier 3 S8g-2 (fix round, M3/M4) — an update that fails to decode clears
+                        // the peer ropes, as an invalid list does.
+                        let decoded = crate::rope_wire::decode_state(payload, &mut self.rope_log);
+                        if let Err(clear) = &decoded {
+                            self.pending_peer_ropes.merge(clear.clone());
+                        }
+                        if let Ok(mut state) = decoded {
                             // Deltas accumulate — see the pending_* field docs.
                             // Snapshot fields stay latest-wins via latest_state.
                             let deltas = crate::remote_entities::EntityDeltas::take_from(&mut state);
@@ -1359,6 +1429,11 @@ impl RemoteClient {
                                     crate::chunk_intake::StreamItem::Attachment(change),
                                 ));
                             }
+                            // Tier 3 S8g-2 — the rope fields, judged and taken out here, the
+                            // one intake (plan §8.2): a bad rope costs nothing above.
+                            let (own_body, peers) = crate::rope_wire::intake(&mut state, &mut self.rope_log);
+                            self.latest_own_body = own_body;
+                            self.pending_peer_ropes.merge(peers);
                             self.latest_state = Some(state);
                             changed = true;
                         }
@@ -1435,6 +1510,7 @@ impl RemoteClient {
                                 protocol::PlayerEventType::Left => {
                                     log::info!("Player {} left", event.player_index);
                                     self.roster.remove(&event.player_index);
+                                    self.copied.remove(&event.player_index);
                                     changed = true;
                                 }
                                 // MP-A3 — death and respawn are server-held.
@@ -1455,13 +1531,19 @@ impl RemoteClient {
                                         && self.respawn_resend_from.is_none()
                                         && self.pending_life_events.len() < MAX_LIFE_EVENTS_PER_POLL
                                     {
-                                        let cause = match event.event {
-                                            protocol::PlayerEventType::DiedOf { cause } => {
-                                                damage_cause_from_wire(cause)
+                                        let (cause, kept) = match event.event {
+                                            protocol::PlayerEventType::DiedOf { cause, kept_at_hearth } => {
+                                                (damage_cause_from_wire(cause), Some(kept_at_hearth))
                                             }
-                                            _ => crate::survival::DamageCause::Generic,
+                                            _ => (crate::survival::DamageCause::Generic, None),
                                         };
-                                        self.pending_life_events.push(OwnLifeEvent::Died(cause));
+                                        self.pending_life_events.push(OwnLifeEvent::Died(cause, kept));
+                                        // Tier 3 S6b-1 (B5): the seat's own death drops its Plan read.
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        self.plan_read.cancel();
+                                        // Tier 3 S6b-2: and its upload (the cancel goes at the next frame).
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        self.plan_upload.cancel();
                                         changed = true;
                                     }
                                 }
@@ -1503,6 +1585,13 @@ impl RemoteClient {
                                     {
                                         self.pending_life_events.push(OwnLifeEvent::FreePlacement(*block));
                                         changed = true;
+                                    }
+                                }
+                                protocol::PlayerEventType::ChatCopied { on } => {
+                                    if !*on {
+                                        changed |= self.copied.remove(&event.player_index);
+                                    } else if self.copied.len() < MAX_COPIED_SLOTS {
+                                        changed |= self.copied.insert(event.player_index);
                                     }
                                 }
                                 protocol::PlayerEventType::Bred { offspring } => {
@@ -1846,6 +1935,22 @@ impl RemoteClient {
                     }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
                     // reply to the open view's own incarnation counts; any other is ignored.
+                    // Tier 3 S9-9: the answer to this client's Great Works window request. Only a reply under the
+                    // open window's own `opening` counts (an old one after a close and reopen is dropped), and a body
+                    // past 8 KiB or one it cannot show is refused.
+                    // Native only (as packet 84): the web build joins nobody and reads no Work view.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::WorkView => {
+                        #[cfg(test)]
+                        {
+                            self.work_replies_seen += 1;
+                        }
+                        if let Ok(reply) = protocol::safe_deserialize::<crate::works_wire::WorkReply>(payload)
+                            && self.work.receive(reply, self.tick) != crate::works_wire::Received::Ignored
+                        {
+                            changed = true;
+                        }
+                    }
                     PacketType::HearthView => {
                         #[cfg(test)]
                         {
@@ -1862,6 +1967,26 @@ impl RemoteClient {
                                 self.hearth.receive(reply, self.tick, place) != crate::hearth_wire::Received::Ignored
                             }
                         {
+                            changed = true;
+                        }
+                    }
+                    // Tier 3 S6b-1 (B5): a reply to this connection's Plan read; each chunk taken whole and in
+                    // order is acked at once (the host's credit window). Native only.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::PlanBody => {
+                        if let Ok(reply) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyReply>(payload) {
+                            if let Some(ack) = self.plan_read.receive(reply, self.tick) {
+                                self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &ack));
+                            }
+                            changed = true;
+                        }
+                    }
+                    // Tier 3 S6b-2: a reply to this connection's upload (an ack gives credit back; an answer is
+                    // kept for the panel). `Ready`'s rows decode through the bounded visitor. Native only.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    PacketType::PlanUpload => {
+                        if let Ok(down) = protocol::safe_deserialize::<crate::plan_upload_wire::PlanUploadDown>(payload) {
+                            self.plan_upload.receive(down);
                             changed = true;
                         }
                     }
@@ -1961,6 +2086,10 @@ impl RemoteClient {
         // Tier 3 S1 (§11.3): an open Hearth view not heard of for a while is asked for again.
         if let Some(req) = self.hearth.refresh_due(self.tick) {
             self.send_hearth_request(&req);
+        }
+        // Tier 3 S9-9: and an open Great Works view.
+        if let Some(req) = self.work.refresh_due(self.tick) {
+            self.send_work_request(&req);
         }
 
         changed
@@ -2427,6 +2556,55 @@ impl RemoteClient {
         self.send_hearth_request(&req);
     }
 
+    /// Tier 3 S9-9 — ask for the Great Works view of `target` (a fresh opening; the old view, if any, is replaced).
+    /// `incarnation`: the Place incarnation the map holds for the target's column (0 unknown).
+    pub fn open_work(&mut self, target: crate::works_wire::WorkTarget) {
+        let c = target.cell();
+        let incarnation = self.remote_places.live_at_column(c[0].div_euclid(16), c[2].div_euclid(16)).map_or(0, |(_, inc, _)| inc);
+        let req = self.work.open(target, incarnation, self.tick);
+        self.send_work_request(&req);
+    }
+
+    /// Tier 3 S9-9 — the Great Works window closed: tell the server, once, if a view was open.
+    pub fn close_work(&mut self) {
+        if let Some(req) = self.work.close() {
+            self.send_work_request(&req);
+        }
+    }
+
+    fn send_work_request(&mut self, req: &crate::works_wire::WorkRequest) {
+        if matches!(self.state, ConnectionState::Connected { .. }) {
+            self.transport.send_to_server(&protocol::serialize_packet(PacketType::WorkView, req));
+        }
+    }
+
+    /// Tier 3 S9-9 — what the Great Works window is open on (shown, or waiting for the first answer).
+    pub fn work_target(&self) -> Option<crate::works_wire::WorkTarget> {
+        self.work.target()
+    }
+
+    /// Tier 3 S9-9 — the body the Great Works window shows, once the server has sent it.
+    pub fn work_body(&self) -> Option<&crate::works_wire::WorkBody> {
+        self.work.body()
+    }
+
+    /// Tier 3 S9-9 — the open window's `(opening, offer)`, which an op that names an offer carries.
+    pub fn work_opening_offer(&self) -> Option<(u32, u32)> {
+        self.work.opening_offer()
+    }
+
+    /// Test-only: how many Work replies this client has taken in.
+    #[cfg(test)]
+    pub(crate) fn work_replies_seen(&self) -> u32 {
+        self.work_replies_seen
+    }
+
+    /// Test-only: send a raw Work request, as a modified or lagging client could.
+    #[cfg(test)]
+    pub(crate) fn send_work_request_for_test(&mut self, req: &crate::works_wire::WorkRequest) {
+        self.transport.send_to_server(&protocol::serialize_packet(PacketType::WorkView, req));
+    }
+
     /// The window closed: tell the server, once, if a view was open.
     pub fn close_hearth(&mut self) {
         if let Some(req) = self.hearth.close() {
@@ -2495,6 +2673,12 @@ impl RemoteClient {
         self.keyless
     }
 
+    /// Test only: this client as a signed joiner (the harness joins as a guest, then signs the server's seat).
+    #[cfg(test)]
+    pub(crate) fn set_keyless_for_test(&mut self, keyless: bool) {
+        self.keyless = keyless;
+    }
+
     /// The same, to sweep regions the client no longer holds.
     pub fn region_people_mut(&mut self) -> &mut crate::region_people::RemotePeople {
         &mut self.region_people
@@ -2544,6 +2728,11 @@ impl RemoteClient {
     /// the inspect view. Empty in single-player / before anyone joins.
     pub fn roster(&self) -> &HashMap<u32, RemoteIdentity> {
         &self.roster
+    }
+
+    /// Guardian copy GC-2 — the server slots whose chat is copied to a grown-up now.
+    pub fn copied(&self) -> &std::collections::HashSet<u32> {
+        &self.copied
     }
 
     /// Get the error message (if failed). No caller yet — a "connection
@@ -3152,6 +3341,76 @@ mod tests {
         assert_eq!(rc.pending_grants[0].count, 2);
     }
 
+    /// Tier 3 S8g-2 (plan §8.2, §8.7) — the joiner's path runs the one rope intake before the
+    /// update is kept: an invalid own body and an invalid peer list are judged there, and the
+    /// update's block change, view and entity spawn are kept beside them, untouched.
+    #[test]
+    fn invalid_rope_data_beside_a_valid_block_delta_keeps_the_delta() {
+        use crate::rope_wire::{OwnBodyIntake, PeerIntake};
+        let (srv, client) = channel_pair();
+        let mut rc = RemoteClient::from_transport(Box::new(client), build_join_request_guest("Me", 0), None);
+        let mut bad = crate::rope_wire::tests::update();
+        bad.block_changes = vec![protocol::BlockChange::with_meta(4, 64, 0, 9, 0)];
+        bad.entity_despawns = vec![11];
+        bad.own_body = Some(crate::rope_wire::tests::body(Some(crate::rope_wire::tests::rope([0, 80, 0], 6, 10.0))));
+        bad.player_ropes = Some(
+            crate::action_wire::BoundedList::new(vec![
+                protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 },
+                protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 },
+            ])
+            .unwrap(),
+        );
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &bad));
+        rc.poll();
+        assert_eq!(rc.latest_own_body, OwnBodyIntake::Invalid, "a face of 6: the body is judged invalid");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "an index twice: the whole list goes");
+        assert_eq!(rc.pending_block_changes.iter().map(|b| b.x).collect::<Vec<_>>(), vec![4], "the block change is kept");
+        assert_eq!(rc.pending_entity_batches.len(), 1, "and the entity delta");
+        let kept = rc.latest_state.take().expect("the update itself is kept");
+        assert_eq!(kept.players.len(), 2, "and its roster");
+        assert!(kept.own_body.is_none() && kept.player_ropes.is_none(), "the rope fields were taken out");
+        // A later valid update replaces both; one with no list leaves the list as it was.
+        let mut good = crate::rope_wire::tests::update();
+        good.own_body = Some(crate::rope_wire::tests::body(None));
+        good.player_ropes =
+            Some(crate::action_wire::BoundedList::new(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]).unwrap());
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &good));
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &crate::rope_wire::tests::update()));
+        rc.poll();
+        assert_eq!(rc.latest_own_body, OwnBodyIntake::Absent, "latest-wins with the update it came in");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::List(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]));
+        // A list past the bound fails the update's decode: nothing of it is kept.
+        let mut big = crate::rope_wire::tests::update();
+        big.block_changes = vec![protocol::BlockChange::with_meta(5, 64, 0, 9, 0)];
+        big.player_ropes = Some(
+            crate::action_wire::BoundedList::new(
+                (0..protocol::MAX_ROPE_ENTRIES as u32).map(|i| protocol::PeerRope { index: i, cell: [0, 80, 0], face: 3 }).collect(),
+            )
+            .unwrap(),
+        );
+        let mut bytes = protocol::serialize_packet(PacketType::StateUpdate, &big);
+        let prefix_at = bytes.len() - 8 - protocol::MAX_ROPE_ENTRIES * 17;
+        bytes[prefix_at..prefix_at + 8].copy_from_slice(&(protocol::MAX_ROPE_ENTRIES as u64 + 1).to_le_bytes());
+        rc.latest_state = None;
+        rc.pending_block_changes.clear();
+        let shown = PeerIntake::List(vec![protocol::PeerRope { index: 3, cell: [10, 80, 0], face: 3 }]);
+        assert_eq!(rc.pending_peer_ropes, shown, "before it, a peer's rope is shown");
+        srv.send_to_client(&bytes);
+        // A following update with no list must not bring the old rope back.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &crate::rope_wire::tests::update()));
+        rc.poll();
+        assert_eq!(rc.pending_block_changes.iter().map(|b| b.x).collect::<Vec<_>>(), Vec::<i32>::new(), "an oversized list refuses the update");
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "and clears the peer ropes, as an invalid list does (M3/M4)");
+        // A truncated update the same way, after a valid list shows the rope again.
+        srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &good));
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, shown);
+        let whole = protocol::serialize_packet(PacketType::StateUpdate, &good);
+        srv.send_to_client(&whole[..whole.len() - 3]);
+        rc.poll();
+        assert_eq!(rc.pending_peer_ropes, PeerIntake::Invalid, "a truncated update clears them too");
+    }
+
     #[test]
     fn entity_events_and_block_changes_survive_batched_state_updates() {
         // Two StateUpdates can land between polls (frame hitch, join-time
@@ -3184,6 +3443,8 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             protocol::serialize_packet(PacketType::StateUpdate, &state)
         }
@@ -3286,6 +3547,8 @@ mod tests {
                     refused_uses: Vec::new(),
                     attachment_changes: Vec::new(),
                     own_riding: None,
+                    own_body: None,
+                    player_ropes: None,
                 },
             )
         };
@@ -4294,7 +4557,7 @@ mod tests {
             entity_spawns: Vec::new(), entity_updates: Vec::new(), entity_despawns: Vec::new(),
             reserve_richness: 1.0, reserve_target_sats: 0, reserve_current_sats: 0,
             rain_ticks_left: 0, storm_ticks_left: 0, own_hunger: 0,
-            block_views: Vec::new(), refused_uses: Vec::new(), attachment_changes: Vec::new(), own_riding: None,
+            block_views: Vec::new(), refused_uses: Vec::new(), attachment_changes: Vec::new(), own_riding: None, own_body: None, player_ropes: None,
         };
         srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &state));
         let receipt = crate::action_wire::ActionReceipt { action, fate: crate::action_identity::ActionFate::Refused, included_events: 4 };
@@ -4737,7 +5000,7 @@ mod tests {
         assert_eq!(
             std::mem::take(&mut rc.pending_life_events),
             vec![
-                OwnLifeEvent::Died(crate::survival::DamageCause::Generic),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Generic, None),
                 OwnLifeEvent::Respawned { at: glam::Vec3::new(1.5, 70.0, -2.5), respawns: 1 },
             ]
         );
@@ -4755,6 +5018,7 @@ mod tests {
             3,
             protocol::PlayerEventType::DiedOf {
                 cause: protocol::WireDamageCause::Mob(protocol::EntityKind::Brigand),
+                kept_at_hearth: false,
             },
         );
         rc.poll();
@@ -4762,7 +5026,7 @@ mod tests {
             std::mem::take(&mut rc.pending_life_events),
             vec![
                 OwnLifeEvent::ArmourWorn(2, 6),
-                OwnLifeEvent::Died(crate::survival::DamageCause::Mob(crate::mob::MobType::Brigand)),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Mob(crate::mob::MobType::Brigand), Some(false)),
             ]
         );
     }
@@ -4781,18 +5045,18 @@ mod tests {
         // The death screen's Respawn goes out; the echo of the death we
         // already took arrives before the server's answer.
         rc.send_respawn();
-        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall });
+        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Fall, kept_at_hearth: false });
         rc.poll();
         assert!(rc.pending_life_events.is_empty(), "a stale Died is dropped");
         // The answer, then a genuine new death.
         life_event(&srv, 1, protocol::PlayerEventType::Respawned { x: 0.5, y: 70.0, z: 0.5, respawns: 1 });
-        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Lava });
+        life_event(&srv, 1, protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Lava, kept_at_hearth: true });
         rc.poll();
         assert_eq!(
             std::mem::take(&mut rc.pending_life_events),
             vec![
                 OwnLifeEvent::Respawned { at: glam::Vec3::new(0.5, 70.0, 0.5), respawns: 1 },
-                OwnLifeEvent::Died(crate::survival::DamageCause::Lava),
+                OwnLifeEvent::Died(crate::survival::DamageCause::Lava, Some(true)),
             ]
         );
     }
@@ -4993,6 +5257,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         srv.send_to_client(&protocol::serialize_packet(PacketType::StateUpdate, &state(&[1, 2])));
         // More than the old 256-packet cap, which dropped the rest silently.
@@ -5309,7 +5575,7 @@ mod tests {
         rc.poll();
         assert_eq!(rc.pending_outcomes.len(), 300);
         let worn = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::ArmourWorn(..))).count();
-        let died = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(_))).count();
+        let died = rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(..))).count();
         assert_eq!(worn, 40, "every numbered wear");
         assert_eq!(died, MAX_LIFE_EVENTS_PER_POLL, "the unnumbered ones keep their cap");
     }

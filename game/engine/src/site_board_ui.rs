@@ -91,6 +91,16 @@ pub struct DrawnAsk {
     pub rect: egui::Rect,
 }
 
+/// Tier 3 S9-3 — one Great Work row as it was laid out ("Raise the Lighthouse"): derived from the Place's Work, never
+/// a task, never enabled, never an op.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DrawnWork {
+    pub words: String,
+    pub ticked: bool,
+    pub enabled: bool,
+    pub rect: egui::Rect,
+}
+
 /// One job row as it was laid out: its tick box and its Remove button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DrawnJob {
@@ -106,6 +116,8 @@ pub struct DrawnBoard {
     /// The visible part of the scrolling body.
     pub body: Option<egui::Rect>,
     pub asks: Vec<DrawnAsk>,
+    /// Tier 3 S9-3 — the Great Work rows.
+    pub works: Vec<DrawnWork>,
     pub jobs: Vec<DrawnJob>,
     /// The "Add a job" heading, when the board is not full.
     pub picker: Option<egui::Rect>,
@@ -117,8 +129,9 @@ pub struct DrawnBoard {
 }
 
 /// Draw the window for `board` in seat `player_index`'s `viewport` (physical pixels), with the
-/// Place's `asks` and `closed` bits above the jobs. `read_only` draws every job control disabled.
-/// `Closed` on Done or the window's close button.
+/// Place's `asks` and `closed` bits and its Great Work rows (`works`: words and done, Tier 3 S9-3) above the jobs.
+/// `read_only` draws every job control disabled. `Closed` on Done or the window's close button.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_site_board_ui(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -126,12 +139,14 @@ pub fn draw_site_board_ui(
     board: &SiteBoard,
     asks: [u8; 3],
     closed: u16,
+    works: &[(String, bool)],
     read_only: bool,
 ) -> SiteBoardUiOutcome {
-    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, read_only).outcome
+    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, works, read_only).outcome
 }
 
 /// [`draw_site_board_ui`], and where everything was laid out.
+#[allow(clippy::too_many_arguments)]
 pub fn draw_site_board_ui_measured(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -139,12 +154,14 @@ pub fn draw_site_board_ui_measured(
     board: &SiteBoard,
     asks: [u8; 3],
     closed: u16,
+    works: &[(String, bool)],
     read_only: bool,
 ) -> DrawnBoard {
     let mut drawn = DrawnBoard {
         outcome: SiteBoardUiOutcome::InProgress,
         body: None,
         asks: Vec::new(),
+        works: Vec::new(),
         jobs: Vec::new(),
         picker: None,
         picks: Vec::new(),
@@ -176,7 +193,7 @@ pub fn draw_site_board_ui_measured(
                 .max_height(scroll_h)
                 .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
                 .auto_shrink([true, true])
-                .show(ui, |ui| draw_body(ui, player_index, board, (asks, closed), read_only, &mut drawn));
+                .show(ui, |ui| draw_body(ui, player_index, board, (asks, closed), works, read_only, &mut drawn));
             // The part of the body on screen: what the scroll area took of the window.
             let inner = scroll.inner_rect;
             drawn.body = Some(egui::Rect::from_x_y_ranges(inner.x_range(), top..=ui.min_rect().max.y));
@@ -196,7 +213,15 @@ pub fn draw_site_board_ui_measured(
 }
 
 /// The scrolling body: the help line, the ask rows, the jobs and the picker.
-fn draw_body(ui: &mut egui::Ui, player_index: usize, board: &SiteBoard, (asks, closed): ([u8; 3], u16), read_only: bool, drawn: &mut DrawnBoard) {
+fn draw_body(
+    ui: &mut egui::Ui,
+    player_index: usize,
+    board: &SiteBoard,
+    (asks, closed): ([u8; 3], u16),
+    works: &[(String, bool)],
+    read_only: bool,
+    drawn: &mut DrawnBoard,
+) {
     if !read_only {
         ui.label(egui::RichText::new(HELP_LINE).size(12.0).italics().weak());
         drawn.lines.push(HELP_LINE);
@@ -210,7 +235,13 @@ fn draw_body(ui: &mut egui::Ui, player_index: usize, board: &SiteBoard, (asks, c
         let r = ui.add_enabled(false, egui::Checkbox::new(&mut shown, words));
         drawn.asks.push(DrawnAsk { words, ticked, enabled: r.enabled(), rect: r.rect });
     }
-    if board.tasks.is_empty() && rows.is_empty() {
+    // Tier 3 S9-3 — the Place's Great Work: a derived row, ticked by the authority when the Work is raised.
+    for (words, ticked) in works {
+        let mut shown = *ticked;
+        let r = ui.add_enabled(false, egui::Checkbox::new(&mut shown, words.as_str()));
+        drawn.works.push(DrawnWork { words: words.clone(), ticked: *ticked, enabled: r.enabled(), rect: r.rect });
+    }
+    if board.tasks.is_empty() && rows.is_empty() && works.is_empty() {
         ui.label(egui::RichText::new(EMPTY_LINE).weak());
         drawn.lines.push(EMPTY_LINE);
     }
@@ -255,7 +286,7 @@ fn draw_body(ui: &mut egui::Ui, player_index: usize, board: &SiteBoard, (asks, c
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::screen::ViewportRect;
     use crate::site_board::Task;
@@ -275,7 +306,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut out = SiteBoardUiOutcome::InProgress;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, false);
+            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, &[], false);
         });
         out
     }
@@ -314,6 +345,7 @@ mod tests {
         board: SiteBoard,
         asks: [u8; 3],
         closed: u16,
+        pub(crate) works: Vec<(String, bool)>,
         read_only: bool,
         last: Option<DrawnBoard>,
     }
@@ -323,7 +355,7 @@ mod tests {
             let ctx = egui::Context::default();
             crate::egui_integration::configure_style_for(&ctx, touch);
             ctx.set_pixels_per_point(ppp);
-            let mut rig = Rig { ctx, seat, ppp, board, asks, closed, read_only, last: None };
+            let mut rig = Rig { ctx, seat, ppp, board, asks, closed, works: Vec::new(), read_only, last: None };
             for _ in 0..6 {
                 rig.pass(vec![]);
             }
@@ -335,12 +367,18 @@ mod tests {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
             let mut drawn = None;
             let _ = self.ctx.run(raw, |ctx| {
-                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, self.read_only));
+                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, &self.works, self.read_only));
             });
             let drawn = drawn.expect("drawn");
             let out = drawn.outcome;
             self.last = Some(drawn);
             out
+        }
+
+        /// One frame with no input (after a field of the rig changed).
+        pub(crate) fn redraw(&mut self) {
+            self.pass(vec![]);
+            self.pass(vec![]);
         }
 
         pub(crate) fn drawn(&self) -> &DrawnBoard {

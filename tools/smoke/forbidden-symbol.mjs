@@ -136,6 +136,24 @@ const FORBIDDEN = [
   ["Set a line", "the arch window's setter (D13, gates_host) is native only — the web sets no line"],
   ["Clear the line", "the arch window (D13) is native only — the web sets no line"],
   ["GateEnteredPacket", "the per-client gate message (packet 84) is native only — the web joins nobody"],
+  // Tier 3 S6b-1 (B6): a joined seat's take of a plaque's Plan (plan_take_client, plan_copy_client) compiles out
+  // of wasm: the web joins nobody. These are the take's two sign-in commit labels.
+  ["plan copy take", "a joined seat's Plan take (S6b-1) is native only — the web joins nobody"],
+  ["plan copy folio", "a joined copy's folio entry (S6b-1) is native only — the web keeps no folio"],
+  // Fix round (B4-B9 review): the packet-81 wire types (plan_body_wire) and the joined window's button state.
+  ["PlanBodyRequest", "packet 81's read request (S6b-1, plan_body_wire) is native only — the web joins nobody"],
+  ["PlanBodyReply", "packet 81's head, chunk and refusal (S6b-1, plan_body_wire) are native only — the web joins nobody"],
+  ["Taking a copy...", "the joined plaque window's button (S6b-1, B8) is native only — the web joins nobody"],
+  // Tier 3 S6b-2: packet 86 (plan_upload_wire, plan_upload_client, the host's plan_upload*) and packet 81's
+  // marked head are cfg'd off wasm, so their serde names must not reach the bundle. (The client's build record
+  // is `PlanBuildsClient` in plan_build_client.rs, native only, with no serde or Debug name to scan for.)
+  ["PlanUploadUp", "packet 86's head, chunk and cancel (S6b-2, plan_upload_wire) are native only — the web joins nobody"],
+  ["PlanUploadDown", "packet 86's ack, quote and refusal (S6b-2, plan_upload_wire) are native only — the web joins nobody"],
+  ["MarkedHead", "packet 81's marked head (S6b-2, plan_body_wire) is native only — the web joins nobody"],
+  ["Auto build isn't open to this seat here.", "the joined Plan Build panel (S6b-2, plan_build_panel) is native only — the web joins nobody"],
+  // Tier 3 S9-9: the joined Great Works window (packet 85). The client's arm is cfg'd off wasm and no web code
+  // builds a reply, so the reply type's serde name must not reach the bundle.
+  ["WorkReply", "the joined Great Works window (packet 85) is native only — the web joins nobody"],
   // The public skin-publish path (S0): the only code that would write a player's
   // key into a public post. Bundle only: the site's static cloud.js keeps a
   // throwing stub of this name on purpose (test_offline_taster.py), and the

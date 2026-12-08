@@ -290,6 +290,7 @@ pub const ALL_MATERIAL_IDS: &[MaterialId] = &[
     MaterialId::CatTreat,
     MaterialId::CrabClaw,
     MaterialId::ReachClaw,
+    MaterialId::BlimpEnvelope,
 ];
 
 /// (ToolType, ToolMaterial) pairs that are actually valid in the engine.
@@ -334,6 +335,8 @@ pub fn all_tool_combos() -> Vec<(ToolType, ToolMaterial)> {
     out.push((ToolType::Shield, ToolMaterial::Wood));
     // pt1124 (0.2.43) — the Spyglass.
     out.push((ToolType::Spyglass, ToolMaterial::Wood));
+    // Tier 3 S8g — the Grappling Hook.
+    out.push((ToolType::GrapplingHook, ToolMaterial::Wood));
     out
 }
 
@@ -394,7 +397,8 @@ pub fn enumerate_all_items(registry: &BlockRegistry) -> Vec<ExplorerEntry> {
     for id in 0u16..registry.len() as u16 {
         // Living world S3 (review L7) — a Feast Marker is a record of a feast
         // held, never an item: breaking one gives back a table.
-        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || variants.is_new(id) {
+        // Tier 3 S9-1 — nor a Work Plaque or a Ribbon (`works::never_an_item`).
+        if id == AIR || id == crate::block::FEAST_MARKER || id == crate::block::WORN_PATH || id == crate::block::BLIGHTED_CROP || crate::works::never_an_item(id) || variants.is_new(id) {
             continue;
         }
         for id in std::iter::once(id).chain(variants.after(id)) {
@@ -742,7 +746,8 @@ mod tests {
         // HempSeeds (Brown/Cyan/Magenta dyes, Lead/Cloth/Canvas, the three
         // flower seeds, the Bellows, and the three carts) had drifted off.
         // 2026-06-22: +2 — WaterBucket + LavaBucket (Buckets MC-parity).
-        assert_eq!(ALL_MATERIAL_IDS.len(), 169);
+        // Tier 3 S8b: 170, + the Blimp Envelope.
+        assert_eq!(ALL_MATERIAL_IDS.len(), 170);
         // ...and the count above is not a guess: it is the number of variants the enum is
         // declared with, read from its source, and every one of them is in the table.
         let source = include_str!("item.rs");
@@ -799,8 +804,9 @@ mod tests {
             .count();
         // Every block but air, the Feast Marker (a record, never an item), the
         // Worn Path (trodden ground; it breaks to dirt, never an item) and the
-        // Blighted Crop (a sickness; it breaks to nothing).
-        assert_eq!(block_count, registry.len() - 4);
+        // Blighted Crop (a sickness; it breaks to nothing), and (Tier 3 S9-1) the Work Plaque and the Ribbon,
+        // which only the authority writes.
+        assert_eq!(block_count, registry.len() - 4 - crate::works::NEVER_AN_ITEM.len());
         assert!(entries.iter().all(|e| !matches!(&e.item, Item::Block(b) if *b == crate::block::FEAST_MARKER || *b == crate::block::WORN_PATH || *b == crate::block::BLIGHTED_CROP)));
         assert!(entries.iter().any(|e| e.item == Item::Block(crate::block::COBBLED_DEEPSLATE)), "Cobbled Deepslate is listed");
     }
@@ -862,6 +868,7 @@ mod tests {
             ToolType::Slingshot,
             ToolType::DraftingStamp,
             ToolType::Spyglass,
+            ToolType::GrapplingHook,
         ] {
             assert!(
                 entries
@@ -880,7 +887,8 @@ mod tests {
         // (Wood) = 32 (2026-06-18: +3 single-tier utility tools).
         // 33 as of the off-hand release (slice 5): + Shield(Wood).
         // 34 as of pt1124 (0.2.43): + Spyglass(Wood).
-        assert_eq!(combos.len(), 34);
+        // 35 as of Tier 3 S8g: + GrapplingHook(Wood).
+        assert_eq!(combos.len(), 35);
         assert!(combos.contains(&(ToolType::Pickaxe, ToolMaterial::Satori)));
         assert!(combos.contains(&(ToolType::Bow, ToolMaterial::Wood)));
         assert!(combos.contains(&(ToolType::FlintAndSteel, ToolMaterial::Iron)));

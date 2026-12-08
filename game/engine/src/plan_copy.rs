@@ -331,6 +331,161 @@ pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanD
     out
 }
 
+/// Tier 3 S6b-2 (§9, §R.3) — what a joined seat is handed for the kept body at a plaque: marked when this world
+/// vouches for the plaque row's mark (`plan_file::vouched_for`: the row names this design and its signature checks
+/// out), the canonical unmarked copy otherwise. A marked copy's body travels in file form exactly (no key); the key
+/// and signature travel only in `incoming.mark`, and `admitted` is what `plan_file::admit` makes of it.
+#[cfg(not(target_arch = "wasm32"))]
+// Built once per read and moved straight into the send: boxing the marked variant buys nothing.
+#[allow(clippy::large_enum_variant)]
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum JoinedCopy {
+    Unmarked(PlanData),
+    Marked { incoming: crate::plan_file::Incoming, admitted: PlanData },
+}
+
+/// Tier 3 S6b-2 (§9, §R.4g) — what identifies a joined copy at preparation, every recheck and the take: the
+/// marker of the body handed (admitted or canonical), a digest of the mark key and signature (`None` unmarked) and
+/// a digest of the ordered ancestor rows. A change in any field is `Changed`.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct JoinedCopyId {
+    pub marker: [u8; 32],
+    pub mark: Option<[u8; 32]>,
+    pub ancestry: [u8; 32],
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn joined_copy(world: &World, cell: (i32, i32, i32), body: PlanData) -> JoinedCopy {
+    let design = crate::plan_wash::design_hash(&body);
+    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark);
+    if let (Some(mark), ancestors) = crate::plan_file::vouched_for(&design, key, &world.plan_tables) {
+        let incoming =
+            crate::plan_file::Incoming { plan: crate::plan_file::file_form(&body, &ancestors), mark: Some(mark), ancestors };
+        if let Ok(admitted) = crate::plan_file::admit(incoming.clone())
+            && admitted.mark.is_some()
+        {
+            return JoinedCopy::Marked { incoming, admitted: admitted.plan };
+        }
+    }
+    JoinedCopy::Unmarked(canonical_copy(&body))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn joined_copy_id(c: &JoinedCopy) -> JoinedCopyId {
+    match c {
+        JoinedCopy::Unmarked(body) => JoinedCopyId { marker: crate::plan::marker(body), mark: None, ancestry: ancestry_digest(&[]) },
+        JoinedCopy::Marked { incoming, admitted } => JoinedCopyId {
+            marker: crate::plan::marker(admitted),
+            mark: incoming.mark.as_ref().map(mark_digest),
+            ancestry: ancestry_digest(&incoming.ancestors),
+        },
+    }
+}
+
+/// The mark and ancestry fields of [`joined_copy_id`] for a body of design `design` at `cell` now, without
+/// building the copy: the live recheck's cheap form when the plaque still binds the same kept body (one
+/// `vouched_for` and two hashes).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn joined_marks(world: &World, cell: (i32, i32, i32), design: &[u8; 32]) -> (Option<[u8; 32]>, [u8; 32]) {
+    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark);
+    match crate::plan_file::vouched_for(design, key, &world.plan_tables) {
+        (Some(mark), ancestors) => (Some(mark_digest(&mark)), ancestry_digest(&ancestors)),
+        (None, _) => (None, ancestry_digest(&[])),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn mark_digest(m: &crate::plan_mark::Mark) -> [u8; 32] {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update(m.key.0);
+    h.update(m.sig);
+    h.finalize().into()
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn ancestry_digest(ancestors: &[crate::plan_wash::Ancestor]) -> [u8; 32] {
+    use sha2::Digest;
+    let mut h = sha2::Sha256::new();
+    h.update((ancestors.len() as u32).to_le_bytes());
+    for a in ancestors {
+        match a {
+            None => h.update([0u8]),
+            Some((design, mark)) => {
+                h.update([1u8]);
+                h.update(design);
+                h.update(mark.key.0);
+                h.update(mark.sig);
+            }
+        }
+    }
+    h.finalize().into()
+}
+
+/// Tier 3 S6b-2 (§9, §R.3) — the joined client's check of a marked copy: the body in file form exactly (checked
+/// before `admit`, which normalises: a body that carries its key is not), admitted, its mark verified and its
+/// marker the head's. `None` is "Look again", and nothing is written.
+#[cfg(test)]
+pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: [u8; 32]) -> Option<PlanData> {
+    receive_marked_rows(incoming, head_marker).map(|(plan, _)| plan)
+}
+
+/// [`receive_marked`], with the verified mark row the body came with (S6b-2 fix F1): its key, signature and
+/// checked ancestors, so the copy's later upload is still marked (`plan_file::upload_body` vouches it from the
+/// row the take records in the seat's tables).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn receive_marked_rows(
+    incoming: crate::plan_file::Incoming,
+    head_marker: [u8; 32],
+) -> Option<(PlanData, (crate::plan_mark::MarkKey, crate::plan_tables::MarkRow))> {
+    if incoming.plan != crate::plan_file::file_form(&incoming.plan, &incoming.ancestors) {
+        return None;
+    }
+    let admitted = crate::plan_file::admit(incoming).ok()?;
+    let mark = admitted.mark?;
+    if crate::plan::marker(&admitted.plan) != head_marker {
+        return None;
+    }
+    let row = crate::plan_tables::MarkRow { design_hash: crate::plan_wash::design_hash(&admitted.plan), sig: mark.sig, ancestors: admitted.ancestors };
+    Some((admitted.plan, (mark.key, row)))
+}
+
+/// Tier 3 S6b-1 (O8) — the canonical UNMARKED copy of a kept body: what a joined seat is handed. A washed body's
+/// chain is rebuilt with no ancestor paired (`plan_wash::rebuild_chain(.., &[])`), then washed again; an awarded
+/// shipped body (a village plaque's) is handed as it is kept, as [`with_plaque_mark`] hands a body that is not
+/// washed. Never marked and never a Master. Every link hash is a function of the body's own design hash and its
+/// index (`plan_wash::link_hash`, `unpaired_link_hash`): nothing from a plaque row, a mark table, a file or the
+/// joiner enters it, so the joiner can recompute it ([`is_canonical_copy`]). Idempotent.
+// The host's read (`hosted_server::plan_body`) and the client's check; dead on the web, which joins nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn canonical_copy(kept: &PlanData) -> PlanData {
+    let mut copy = kept.clone();
+    copy.mark = None;
+    copy.marker = None;
+    if crate::plan_wash::is_washed(&copy) {
+        crate::plan_wash::rebuild_chain(&mut copy, &[]);
+        copy = crate::plan_wash::washed(&copy);
+    }
+    copy
+}
+
+/// Tier 3 S6b-1 — is `body` a canonical unmarked copy, exactly as a host hands one ([`canonical_copy`])? No
+/// marker, no mark, not a Master, a version this build reads (at most `plan::MARKED_PLAN_VERSION`; soundness does
+/// not check it), sound, and either its own canonical copy (washed, with the chain rebuilt from its own design
+/// hash) or one of the awarded shipped forms. A joined client refuses any body that is not.
+// The joined client's check (`plan_copy_client`); dead on the web, which joins nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+pub fn is_canonical_copy(body: &PlanData) -> bool {
+    body.marker.is_none()
+        && body.mark.is_none()
+        && !body.is_master
+        && body.version <= crate::plan::MARKED_PLAN_VERSION
+        && crate::plan_wash::is_sound(body, crate::plan_wash::blocks())
+        && ((crate::plan_wash::is_washed(body) && *body == canonical_copy(body))
+            || crate::plan_wash::shipped_awards().contains_key(&crate::plan::marker(body)))
+}
+
 /// Test only — what an unmarked plaque whose kept award is `award` (a player's washed body) hands a seat (S11b,
 /// S11-03): the award's chain rebuilt from design hashes with no ancestor paired, then washed again. Built
 /// from the chain rule and the wash, not from [`with_plaque_mark`].
@@ -369,3 +524,6 @@ pub(crate) fn checked(blob: &[u8], marker: [u8; 32]) -> Option<PlanData> {
         && crate::plan_wash::is_keepable(&body, crate::plan_wash::blocks()))
     .then_some(body)
 }
+
+#[cfg(test)]
+mod tests;

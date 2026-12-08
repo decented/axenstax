@@ -207,6 +207,24 @@ pub fn lead_vertices(start: Vec3, end: Vec3) -> Vec<Vertex> {
     verts
 }
 
+/// Tier 3 S8g — a grappling rope from the off-hand `hand` to its `anchor` (Spec 03).
+/// Slack (the hand inside the rope's `length`) it sags by the spare rope; taut it is
+/// straight. While the hook flies out (`progress` below 1, the drawn 4-tick flight) the
+/// rope reaches only that far along, with the hook at its end.
+pub fn grapple_vertices(hand: Vec3, anchor: Vec3, length: f32, taut: bool, progress: f32) -> Vec<Vertex> {
+    let end = hand.lerp(anchor, progress.clamp(0.0, 1.0));
+    let spare = (length - hand.distance(anchor)).max(0.0);
+    let sag = if taut || progress < 1.0 { 0.0 } else { (spare * 0.5).min(3.0) };
+    let rope = centre_paint(crate::entity_model::TEX_ITEM_ROPE);
+    let mut verts = Vec::with_capacity(13 * 36);
+    for pair in line_points(hand, end, sag, 12).windows(2) {
+        push_segment(&mut verts, pair[0], pair[1], rope, 0.05);
+    }
+    let iron = centre_paint(crate::entity_model::TEX_ITEM_IRON_INGOT);
+    push_box(&mut verts, end, Mat3::IDENTITY, Vec3::splat(0.14), iron);
+    verts
+}
+
 /// The line from `tip` to the bobber and the bobber, as entity-pipeline vertices
 /// at full brightness (the caller lights them at the bobber, `apply_light_channels`).
 pub fn build_vertices(tip: Vec3, view: &CastView) -> Vec<Vertex> {

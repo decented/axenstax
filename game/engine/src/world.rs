@@ -822,6 +822,20 @@ pub struct World {
     /// Tier 3 S12a (D4) — each Gate Arch's line, by cell, and the next ordinal (`gates`, `WorldSave` field
     /// 68), held by the keep's role. Emptied by [`World::clear`]; a generation twin starts with an empty one.
     pub gates: crate::gates::Gates,
+    /// Tier 3 S9-2 — the Great Works in play (`WorldSave` field 69), held by the keep's role, with the
+    /// reservation that keeps the field under its cap. Emptied by [`World::clear`].
+    pub works: crate::works::table::Works,
+    /// Tier 3 S9-2 (M9) — set by the Keep authority restore's load (`world_open::open_bound_world`): the
+    /// restore's reconcile of the Works waits until the unbound sections are pruned. Runtime only.
+    pub defer_works_reconcile: bool,
+    /// Tier 3 S9-4 — the Works in a Build step, by the chunk columns their stage volumes touch, with each scan's
+    /// epoch and pass (`works::build::CellIndex`). Runtime only: rebuilt at every pick, step, removal and restore.
+    pub works_cells: crate::works::build::CellIndex,
+    /// Tier 3 S9-7 — the Raise's holds and the last wait each raising met (`works::raise::Holds`). Runtime only.
+    pub works_holds: crate::works::raise::Holds,
+    /// Tier 3 S9-8 — the garlands given this session (`works::plaque::Garlands`, owner call 3). Runtime only: never
+    /// saved, checkpointed, sent or digested; emptied at world close.
+    pub works_garlands: crate::works::plaque::Garlands,
     /// Spec 40 §5 (2026-06-18) — world cells to skip when meshing (render-only:
     /// block DATA is untouched, so raycast / charging / collapse / save are all
     /// unaffected). Used to hide a block while it's blown up in the Workshop so
@@ -996,6 +1010,11 @@ pub struct World {
     /// emptied by [`World::clear`] and by every Places restore, and it never
     /// changes what a machine does.
     pub(crate) bloomery_feed: crate::places::mill::FeedMemo,
+    /// Tier 3 S8b P3 — every blimp's hull as a grapple sees it (`blimp::SkyHull`). Transient:
+    /// never saved, digested or sent. The authority's blimp pass (`blimp::rest`) rebuilds it each
+    /// tick from the ECS; a joined client rebuilds it from the mob mirror's raw blimp positions
+    /// when a state update lands. Emptied by [`World::clear`].
+    pub sky_hulls: Vec<crate::blimp::SkyHull>,
     /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran, each
     /// with the mill that felled it: a machine phase holds no `LeafDecaySystem`, so it leaves them here
     /// and the pass that owns decay (the host client's, or a dedicated server's) drains them into
@@ -1095,6 +1114,11 @@ impl World {
             plan_keep: crate::plan_keep::PlanKeep::default(),
             plan_tables: crate::plan_tables::PlanTables::default(),
             gates: crate::gates::Gates::default(),
+            works: crate::works::table::Works::default(),
+            defer_works_reconcile: false,
+            works_cells: crate::works::build::CellIndex::default(),
+            works_holds: crate::works::raise::Holds::default(),
+            works_garlands: crate::works::plaque::Garlands::default(),
             render_hidden: ahash::AHashSet::new(),
             brigand_hideouts: AHashMap::new(),
             salt_licks: ahash::AHashSet::new(),
@@ -1129,6 +1153,7 @@ impl World {
             free_cells: std::collections::BTreeMap::new(),
             places_memo: crate::bloom::natural::NaturalCache::default(),
             bloomery_feed: crate::places::mill::FeedMemo::default(),
+            sky_hulls: Vec::new(),
             log_falls: Vec::new(),
         }
     }
@@ -1292,6 +1317,10 @@ impl World {
             return;
         }
         self.chunks.insert((cx, cy, cz), chunk);
+        // Tier 3 S9-4 — a stage volume's chunk arriving starts its pass again.
+        if !self.works_cells.is_empty() {
+            crate::works::build::volume_chunk_changed(self, cx, cz);
+        }
     }
 
     /// Tier 3 S3 (T §11.2, "Chunk records") — [`Self::insert_chunk`] for a chunk a file or an archive
@@ -1311,6 +1340,9 @@ impl World {
             return;
         }
         self.chunks.insert(key, chunk);
+        if !self.works_cells.is_empty() {
+            crate::works::build::volume_chunk_changed(self, cx, cz);
+        }
         match free {
             Some(mask) => {
                 self.free_cells.insert(key, mask);
@@ -1336,6 +1368,9 @@ impl World {
     pub fn remove_chunk(&mut self, cx: i32, cy: i32, cz: i32) {
         if self.chunks.remove(&(cx, cy, cz)).is_some() {
             self.free_cells.remove(&(cx, cy, cz));
+            if !self.works_cells.is_empty() {
+                crate::works::build::volume_chunk_changed(self, cx, cz);
+            }
         }
     }
 
@@ -1627,6 +1662,10 @@ impl World {
         if keep {
             self.evicted_columns.insert((cx, cz));
         }
+        // Tier 3 S9-4 — a stage volume's column leaving starts its pass again (and pauses its completion).
+        if !self.works_cells.is_empty() {
+            crate::works::build::volume_chunk_changed(self, cx, cz);
+        }
         keep
     }
 
@@ -1660,6 +1699,9 @@ impl World {
                 self.note_loaded_for_support((cx, cy, cz));
                 any = true;
             }
+        }
+        if any && !self.works_cells.is_empty() {
+            crate::works::build::volume_chunk_changed(self, cx, cz);
         }
         any
     }
@@ -2406,6 +2448,10 @@ impl World {
         // Tier 3 S11 — and the two Plan tables.
         self.plan_tables.clear();
         self.gates.clear();
+        self.works.clear();
+        self.works_cells.clear();
+        self.works_holds.clear();
+        self.works_garlands.clear();
         self.brigand_hideouts.clear();
         self.bounties.clear();
         self.bounty_next_id = 0;
@@ -2431,6 +2477,7 @@ impl World {
         self.places = crate::places::state::Places::default();
         self.free_cells.clear();
         self.places_memo.clear();
+        self.sky_hulls.clear();
         self.bloomery_feed.clear();
         self.log_falls.clear();
         // Plan registry deliberately preserved — engine-bundled
@@ -2916,6 +2963,35 @@ impl World {
         // Place with it at once (T §3.1, §7.5). Outside `edit` on purpose; one id compare.
         if was == block::HEARTH && block != block::HEARTH {
             self.hearth_cleared((x, y, z));
+        }
+        // Tier 3 S9-3 — a Foundation Stone gone from its cell, by any path (a break, `/we`, a received change,
+        // world-gen), takes its Work with it at once (`works::pick::stone_cleared`; the load's reconcile is the same
+        // rule). Outside `edit` on purpose; one id compare, and an empty table asks nothing more.
+        if was == block::WORK_STONE && block != block::WORK_STONE && !self.works.is_empty() {
+            crate::works::pick::stone_cleared(self, (x, y, z));
+        }
+        // Tier 3 S9-5 — a Keystone gone from its cell, by any path (`/we`, a Creative break, a received change), clears
+        // a Set socket's setter there during its Work's Keystones step (`works::sockets::keystone_left`; a Frozen
+        // one stays). Outside `edit` on purpose; one id compare, and an empty table asks nothing more.
+        if was == block::WORK_KEYSTONE && block != block::WORK_KEYSTONE && !self.works.is_empty() {
+            crate::works::sockets::keystone_left(self, (x, y, z));
+        }
+        // Tier 3 S9-8 — a Ribbon gone from its cell, by any path (a break, a blast, `/we`, a received change), takes
+        // its thanks' Ribbon row with it, so it can be hung again (`works::plaque::ribbon_gone`). Outside `edit` on
+        // purpose; one id compare, and an empty table asks nothing more.
+        if was == block::RIBBON && block != block::RIBBON && !self.works.is_empty() {
+            crate::works::plaque::ribbon_gone(self, (x, y, z));
+        }
+        // Tier 3 S9-4 — a real write inside a stage volume under its Build step starts that stage's pass again
+        // (`works::build::cell_written`, the epoch). An empty index asks nothing more.
+        if was != block && !self.works_cells.is_empty() {
+            crate::works::build::cell_written(self, (x, y, z));
+        }
+        // Tier 3 S9-6 — any write to a counted garden column's top drops the column, and any write to a planted cell
+        // but a later stage of its crop drops the planting (`works::garden::cell_written`). Outside the change test on
+        // purpose; an empty garden index asks nothing more.
+        if !self.works_cells.garden.is_empty() {
+            crate::works::garden::cell_written(self, (x, y, z), was, block);
         }
         // Tier 3 S6a (decision 4 a) — a binding never outlives its plaque block: a plaque block that leaves
         // the cell, by any path (a break by any seat, a blast, a command, a received change, and world-gen

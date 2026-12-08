@@ -397,6 +397,10 @@ pub enum MaterialId {
     /// `GameState::effective_reach`). APPENDED LAST — new variants must stay
     /// at the end (discriminant order is the wire encoding).
     ReachClaw,
+    /// Tier 3 S8b P1 — the Blimp Envelope (wire 169): used on a block it makes an empty blimp there
+    /// (`blimp.rs`); punching an unridden, grounded, unhooked blimp gives it back and its gas is lost.
+    /// Never takes a sats price (`economy::never_for_sats`). APPENDED LAST.
+    BlimpEnvelope,
 }
 
 /// Recover a `MaterialId` from its positional bincode discriminant index.
@@ -591,6 +595,7 @@ impl TryFrom<u16> for MaterialId {
             166 => MaterialId::CatTreat,
             167 => MaterialId::CrabClaw,
             168 => MaterialId::ReachClaw,
+            169 => MaterialId::BlimpEnvelope,
             other => return Err(other),
         })
     }
@@ -834,6 +839,7 @@ impl Item {
                 MaterialId::GlowInk => "Glow Ink".to_string(),
                 MaterialId::CrabClaw => "Crab Claw".to_string(),
                 MaterialId::ReachClaw => "Reach Claw".to_string(),
+                MaterialId::BlimpEnvelope => "Blimp Envelope".to_string(),
             },
         }
     }
@@ -1061,6 +1067,7 @@ impl Item {
                 MaterialId::GlowInk => [0.30, 0.85, 0.80], // cyan glow
                 MaterialId::CrabClaw => [0.90, 0.88, 0.80], // pale claw ivory
                 MaterialId::ReachClaw => [0.80, 0.35, 0.20], // rust-red, matches the Crab
+                MaterialId::BlimpEnvelope => [0.92, 0.88, 0.78], // pale canvas
             },
         }
     }
@@ -1097,6 +1104,8 @@ impl Item {
             Item::Material(
                 MaterialId::WoodCart | MaterialId::IronCart | MaterialId::DiamondCart,
             ) => 16,
+            // Tier 3 S8b — a blimp is a vehicle: one Envelope a slot.
+            Item::Material(MaterialId::BlimpEnvelope) => 1,
             Item::Block(_) | Item::Material(_) => 64,
             Item::Tool(_) | Item::Plan(_) | Item::Armour(_) => 1,
         }
@@ -1389,6 +1398,8 @@ impl Item {
                 | MaterialId::CatTreat
                 // Pets wave Task 13 — Crab Claw + 2 Sticks, single craft, tier 1.
                 | MaterialId::ReachClaw => 1,
+                // Tier 3 S8b — wool, an iron ingot and leads, one craft of processed parts.
+                MaterialId::BlimpEnvelope => 2,
                 // Tier 2 — two-step processed
                 MaterialId::Sugar
                 | MaterialId::Butter
@@ -2079,7 +2090,7 @@ mod tests {
         // desync the positional bincode wire decode. This round-trip + count
         // lock makes that fail loudly (engine audit 2026-06-04, E). When a new
         // MaterialId is legitimately appended, bump MATERIAL_ID_COUNT here.
-        const MATERIAL_ID_COUNT: u16 = 169; // ids 0..=168 (167: CrabClaw, 168: ReachClaw)
+        const MATERIAL_ID_COUNT: u16 = 170; // ids 0..=169 (167: CrabClaw, 168: ReachClaw, 169: BlimpEnvelope)
         for n in 0..MATERIAL_ID_COUNT {
             let m = MaterialId::try_from(n)
                 .unwrap_or_else(|_| panic!("id {n} must decode (< MATERIAL_ID_COUNT)"));

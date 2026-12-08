@@ -2655,6 +2655,170 @@ mod tests {
             .sum();
         assert_eq!(dirt, 5, "prior grid contents must return to inventory");
     }
+
+    /// Tier 3 S8a (W §1, owner 2026-12-03): the Gas Works is 4 iron blocks, 2 glass, 2 copper ingots and a
+    /// Bloomery, shaped. The card's grid is the matcher's one data line; the recipe book's real fill lays it
+    /// from a bag holding exactly the bill, and the result is one Gas Works with the bag emptied. Iron
+    /// INGOTS in the corners (the owner's possible switch, not taken), every one-cell near miss, a furnace
+    /// for the Bloomery and glass panes make nothing at all.
+    #[test]
+    fn the_gas_works_recipe_fills_from_its_card_and_refuses_a_near_miss() {
+        use crate::crafting_catalogue::{CraftStation, RecipeCategory};
+        use crate::item::MaterialId;
+        let card = card_named("Gas Works");
+        let i = CraftSlot::Block(crate::block::IRON_BLOCK);
+        let g = CraftSlot::Block(crate::block::GLASS);
+        let k = CraftSlot::Material(MaterialId::CopperIngot);
+        let b = CraftSlot::Block(crate::block::BLOOMERY);
+        let full = [[i, g, i], [k, b, k], [i, g, i]];
+        assert_eq!(card.example_grid, full, "the card shows the recipe");
+        assert_eq!(card.example_grid, crate::crafting::GAS_WORKS_PATTERN, "one data line");
+        // The bill is counted from the same line (S8a diff review, minor): the four iron blocks, two glass, two
+        // copper ingots and the Bloomery, and a switch of the corners to iron ingots would move the bill with it.
+        let bill = |ings: &[crate::crafting_catalogue::RecipeIngredient]| ings.iter().map(|i| (i.item.clone(), i.count, i.fuzzy)).collect::<Vec<_>>();
+        assert_eq!(bill(&card.ingredients), bill(&crate::crafting_catalogue::bill_of_grid(&crate::crafting::GAS_WORKS_PATTERN)), "the bill is the pattern's");
+        assert_eq!(
+            bill(&card.ingredients),
+            vec![
+                (crate::item::Item::Block(crate::block::IRON_BLOCK), 4, None),
+                (crate::item::Item::Block(crate::block::GLASS), 2, None),
+                (crate::item::Item::Material(MaterialId::CopperIngot), 2, None),
+                (crate::item::Item::Block(crate::block::BLOOMERY), 1, None),
+            ]
+        );
+        let ingot = CraftSlot::Material(MaterialId::IronIngot);
+        assert_eq!(
+            bill(&crate::crafting_catalogue::bill_of_grid(&[[ingot, g, ingot], [k, b, k], [ingot, g, ingot]]))[0],
+            (crate::item::Item::Material(MaterialId::IronIngot), 4, None),
+            "the corners' item is what the bill counts"
+        );
+        assert_eq!(card.station, CraftStation::Workbench);
+        assert_eq!(card.category, RecipeCategory::Stations);
+        // The real fill, from a bag holding exactly the bill.
+        let mut ui = CraftingUi::new();
+        ui.table = Some([0, 64, 0]);
+        let mut inv = Inventory::new();
+        inv.set_slot(0, Some(ItemStack::new_block(crate::block::IRON_BLOCK, 4)));
+        inv.set_slot(1, Some(ItemStack::new_block(crate::block::GLASS, 2)));
+        inv.set_slot(2, Some(ItemStack::new_material(MaterialId::CopperIngot, 2)));
+        inv.set_slot(3, Some(ItemStack::new_block(crate::block::BLOOMERY, 1)));
+        assert!(ui.autofill_from_example(&card.example_grid, &mut inv), "the card fills");
+        let mut laid = [[CraftSlot::Empty; 3]; 3];
+        for (r, row) in ui.grid.iter().enumerate() {
+            for (c, s) in row.iter().enumerate() {
+                if let Some(s) = s {
+                    laid[r][c] = CraftSlot::from_item(&s.item);
+                }
+            }
+        }
+        assert_eq!(laid, full, "the fill lays the pattern");
+        assert_eq!(format!("{:?}", crate::crafting::match_recipe(&laid)), format!("{:?}", Some(ItemStack::new_block(crate::block::GAS_WORKS, 1))));
+        assert!((0..36).all(|s| inv.slot(s).is_none()), "the bill is exactly what the grid takes");
+        let makes_anything = |g: &[[CraftSlot; 3]; 3]| crate::crafting::match_recipe(g).is_some();
+        let ingot = CraftSlot::Material(MaterialId::IronIngot);
+        assert!(!makes_anything(&[[ingot, g, ingot], [k, b, k], [ingot, g, ingot]]), "iron ingots in the corners");
+        for r in 0..3 {
+            for c in 0..3 {
+                let mut less = full;
+                less[r][c] = CraftSlot::Empty;
+                assert!(!makes_anything(&less), "({r}, {c}) empty");
+            }
+        }
+        assert!(!makes_anything(&[[i, g, i], [k, CraftSlot::Block(crate::block::FURNACE), k], [i, g, i]]), "a furnace, not a Bloomery");
+        let pane = CraftSlot::Block(crate::block::GLASS_PANE);
+        assert!(!makes_anything(&[[i, pane, i], [k, b, k], [i, pane, i]]), "glass panes");
+    }
+
+    /// Tier 3 S9-1 — the Foundation Stone (shown as the Cornerstone) and the Keystone: each card's grid is the
+    /// matcher's one data line, the recipe book's real fill lays it from a bag holding exactly the bill, and
+    /// every one-cell near miss makes nothing. The Keystone takes any dye and a diamond, an amethyst or a copper
+    /// ingot at its core, and never a Satori; the card's fuzzy bill counts a red dye and a diamond as held.
+    #[test]
+    fn the_cornerstone_and_keystone_recipes_fill_from_their_cards_and_refuse_a_near_miss() {
+        use crate::crafting_catalogue::{CraftStation, RecipeCategory};
+        use crate::item::MaterialId;
+        let makes = |g: &[[CraftSlot; 3]; 3]| crate::crafting::match_recipe(g).map(|s| format!("{:?}", s.item));
+        let laid_of = |ui: &CraftingUi| {
+            let mut laid = [[CraftSlot::Empty; 3]; 3];
+            for (r, row) in ui.grid.iter().enumerate() {
+                for (c, s) in row.iter().enumerate() {
+                    if let Some(s) = s {
+                        laid[r][c] = CraftSlot::from_item(&s.item);
+                    }
+                }
+            }
+            laid
+        };
+        for (name, block, pattern, bag) in [
+            (
+                "Cornerstone",
+                crate::block::WORK_STONE,
+                crate::crafting::WORK_STONE_PATTERN,
+                vec![ItemStack::new_block(crate::block::COBBLESTONE, 4), ItemStack::new_block(crate::block::BLUEPRINT_PAPER, 1)],
+            ),
+            (
+                "Keystone",
+                crate::block::WORK_KEYSTONE,
+                crate::crafting::WORK_KEYSTONE_PATTERN,
+                vec![
+                    ItemStack::new_block(crate::block::COBBLESTONE, 4),
+                    ItemStack::new_material(MaterialId::BlueDye, 1),
+                    ItemStack::new_material(MaterialId::CopperIngot, 1),
+                ],
+            ),
+        ] {
+            let card = card_named(name);
+            assert_eq!(card.example_grid, pattern, "{name}: one data line");
+            assert_eq!(card.output, ItemStack::new_block(block, 1), "{name}: makes one");
+            assert_eq!(card.station, CraftStation::Workbench, "{name}");
+            assert_eq!(card.category, RecipeCategory::Building, "{name}");
+            let mut ui = CraftingUi::new();
+            ui.table = Some([0, 64, 0]);
+            let mut inv = Inventory::new();
+            for (s, st) in bag.iter().enumerate() {
+                inv.set_slot(s, Some(st.clone()));
+            }
+            assert!(ui.autofill_from_example(&card.example_grid, &mut inv), "{name}: the card fills");
+            let laid = laid_of(&ui);
+            assert_eq!(laid, pattern, "{name}: the fill lays the pattern");
+            assert_eq!(makes(&laid), Some(format!("{:?}", Item::Block(block))), "{name}");
+            assert!((0..36).all(|s| inv.slot(s).is_none()), "{name}: the bill is exactly what the grid takes");
+            for r in 0..3 {
+                for c in 0..3 {
+                    if pattern[r][c] != CraftSlot::Empty {
+                        let mut less = pattern;
+                        less[r][c] = CraftSlot::Empty;
+                        assert_eq!(makes(&less), None, "{name}: ({r}, {c}) empty");
+                    }
+                }
+            }
+        }
+        // The Keystone's dye and core.
+        let c = CraftSlot::Block(crate::block::COBBLESTONE);
+        let keystone = |d: CraftSlot, k: CraftSlot| [[c, d, c], [c, k, c], [CraftSlot::Empty; 3]];
+        let dye = |m| CraftSlot::Material(m);
+        for d in crate::item::DYES {
+            for k in crate::crafting::KEYSTONE_CORES {
+                assert_eq!(makes(&keystone(dye(d), dye(k))), Some(format!("{:?}", Item::Block(crate::block::WORK_KEYSTONE))), "{d:?} {k:?}");
+            }
+        }
+        assert_eq!(makes(&keystone(dye(MaterialId::RedDye), dye(MaterialId::Satori))), None, "never a Satori");
+        assert_eq!(makes(&keystone(dye(MaterialId::RedDye), dye(MaterialId::IronIngot))), None, "an iron ingot is no core");
+        assert_eq!(makes(&keystone(dye(MaterialId::Diamond), dye(MaterialId::Diamond))), None, "a dye at the top");
+        let stone = CraftSlot::Block(crate::block::STONE);
+        assert_eq!(makes(&[[stone, dye(MaterialId::RedDye), stone], [stone, dye(MaterialId::Diamond), stone], [CraftSlot::Empty; 3]]), None, "stone is not cobblestone");
+        // Shifted down a row, it is the same recipe.
+        assert!(makes(&[[CraftSlot::Empty; 3], [c, dye(MaterialId::RedDye), c], [c, dye(MaterialId::Amethyst), c]]).is_some(), "anywhere in the grid");
+        // The card's fuzzy bill: a red dye and a diamond count as held.
+        let card = card_named("Keystone");
+        let mut inv = Inventory::new();
+        inv.set_slot(0, Some(ItemStack::new_block(crate::block::COBBLESTONE, 4)));
+        inv.set_slot(1, Some(ItemStack::new_material(MaterialId::RedDye, 1)));
+        inv.set_slot(2, Some(ItemStack::new_material(MaterialId::Diamond, 1)));
+        assert!(crate::crafting_catalogue::can_craft(&inv, card), "a red dye and a diamond satisfy the bill");
+        inv.set_slot(2, Some(ItemStack::new_material(MaterialId::Satori, 1)));
+        assert!(!crate::crafting_catalogue::can_craft(&inv, card), "a Satori does not");
+    }
 }
 
 #[cfg(test)]

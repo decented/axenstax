@@ -104,7 +104,9 @@ pub fn pack_world_for_export(
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
     let shared = crate::world_export::scrub_for_export(meta, &mut save)?;
-    pack_world(&shared, &save, world, exhibit_images)
+    // Tier 3 S9-2 (owner call 4) — a Ribbon is a person's thanks: an export carries none, its block nor its meta.
+    save.block_meta.retain(|&(x, y, z, _)| world.get_block(x, y, z) != crate::block::RIBBON);
+    pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::WithoutRibbons)
 }
 
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
@@ -131,7 +133,30 @@ pub fn unpack_world_for_import(
     crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
     // Tier 3 S12a (D14) — no incoming line: a hand-made file's destinations would become this world's lines.
     crate::gates::scrub(&mut save.gates);
+    // Tier 3 S9-2 — and no incoming person in the Works (field 69): washed as a fork washes it.
+    crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Import);
     Ok((meta, save, images))
+}
+
+/// Does `chunk` hold a block `id`?
+fn chunk_holds(chunk: &crate::chunk::Chunk, id: crate::block::BlockId) -> bool {
+    let s = crate::chunk::CHUNK_SIZE;
+    (0..s).any(|x| (0..s).any(|y| (0..s).any(|z| chunk.get(x, y, z) == id)))
+}
+
+/// A copy of `chunk` with every block `id` written as AIR.
+fn without(chunk: &crate::chunk::Chunk, id: crate::block::BlockId) -> crate::chunk::Chunk {
+    let s = crate::chunk::CHUNK_SIZE;
+    let mut out = crate::chunk::Chunk::new();
+    for x in 0..s {
+        for y in 0..s {
+            for z in 0..s {
+                let b = chunk.get(x, y, z);
+                out.set(x, y, z, if b == id { crate::block::AIR } else { b });
+            }
+        }
+    }
+    out
 }
 
 /// How the size refusal of [`pack_world`] begins: the one text a caller reads it by (`profile_repack_failure`).
@@ -179,13 +204,27 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
 /// would pack past it is refused here with an `Err`, so the blob that the reader would refuse never
 /// replaces the last playable copy: every caller (the web save, the web import re-pack, the export
 /// funnel) returns this error before it writes to its store.
+///
+/// Tier 3 S9-2: the owner's own copy (the web save, the web import re-pack); the native export goes through
+/// [`pack_world_for_export`], which removes Ribbon blocks, so a native build calls this only from tests.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub fn pack_world(
     meta: &WorldMeta,
     save: &WorldSave,
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
-    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES)
+    pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
+}
+
+/// Which blocks an archive's chunks carry.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Blocks {
+    /// Every block (the owner's own archive).
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    AsTheyAre,
+    /// Every block but a Ribbon, which is written as AIR (an export, Tier 3 S9-2).
+    WithoutRibbons,
 }
 
 /// A writer that counts the bytes passing through it and fails the write that would pass `limit`.
@@ -219,6 +258,7 @@ fn pack_world_within(
     world: &World,
     exhibit_images: &[ExhibitImage],
     limit: u64,
+    blocks: Blocks,
 ) -> Result<Vec<u8>, String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
@@ -261,7 +301,12 @@ fn pack_world_within(
             if chunk.is_empty() {
                 continue;
             }
-            let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
+            let bytes = match blocks {
+                Blocks::WithoutRibbons if chunk_holds(chunk, crate::block::RIBBON) => {
+                    world.chunk_record_bytes((cx, cy, cz), &without(chunk, crate::block::RIBBON))
+                }
+                _ => world.chunk_record_bytes((cx, cy, cz), chunk),
+            };
             let path = format!("chunks/{cx}_{cy}_{cz}.chunk");
             let mut header = tar::Header::new_gnu();
             header.set_size(bytes.len() as u64);
@@ -595,6 +640,7 @@ pub(crate) mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         }
     }
 
@@ -652,6 +698,41 @@ pub(crate) mod tests {
         // An incoming file that still carries it is dropped on import.
         let (_, imported, _) = unpack_world_for_import(&owner, &mut World::new()).expect("import");
         assert!(imported.block_authors.is_none(), "an import never adopts a file's author table");
+    }
+
+    /// Tier 3 S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item: an export writes none
+    /// that a save's containers hold (its `world.dat` is byte for byte the export of the save without them), and
+    /// an import of a file that still carries them restores none; the stones beside them travel.
+    #[test]
+    fn export_and_import_carry_no_never_item_stack() {
+        use crate::works::fixtures::{plant_containers, planted_left};
+        let world = World::new();
+        let meta = WorldMeta::new("never-items-x");
+        let planted = || {
+            let mut s = minimal_world_save(1);
+            plant_containers(&mut s);
+            s
+        };
+        let mut clean = planted();
+        for c in &mut clean.chests {
+            c.data.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        for d in &mut clean.dispensers {
+            d.data.chest.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        for f in &mut clean.item_frames {
+            f.data.item = None;
+        }
+        for g in &mut clean.graves {
+            g.data.slots.iter_mut().for_each(|s| if s.as_ref().is_some_and(|s| matches!(s.item, crate::item::Item::Block(b) if crate::works::never_an_item(b))) { *s = None });
+        }
+        assert_eq!(planted_left(&clean), (0, 7));
+        let exported = pack_world_for_export(&meta, planted(), &world, &[]).expect("pack");
+        let expected = pack_world_for_export(&meta, clean, &world, &[]).expect("pack");
+        assert_eq!(archive_member(&exported, "world.dat"), archive_member(&expected, "world.dat"), "the export carries none");
+        let owner = pack_world(&meta, &planted(), &world, &[]).expect("pack");
+        let (_, imported, _) = unpack_world_for_import(&owner, &mut World::new()).expect("import");
+        assert_eq!(planted_left(&imported), (0, 7), "an import restores none, and every stone");
     }
 
     /// Living world Tier 2 S4 — the Plan build counts hold no identities, so
@@ -937,7 +1018,7 @@ pub(crate) mod tests {
     }
 
     /// A `.axeworld` holding `world_dat` verbatim (e.g. one from a newer build).
-    fn archive_with_world_dat(meta: &WorldMeta, world_dat: &[u8]) -> Vec<u8> {
+    pub(crate) fn archive_with_world_dat(meta: &WorldMeta, world_dat: &[u8]) -> Vec<u8> {
         let mut gz = GzEncoder::new(Vec::new(), Compression::default());
         {
             let mut ar = tar::Builder::new(&mut gz);
@@ -1042,20 +1123,20 @@ pub(crate) mod tests {
         let meta = WorldMeta::new("big");
         let save = minimal_world_save(3);
 
-        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX).expect("no limit");
+        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
         let tar_len = tar_of(&open).len() as u64;
         // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
         assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
 
         // Exactly at the limit packs (to the same bytes); one byte under is refused.
-        let at = pack_world_within(&meta, &save, &world, &[], tar_len).expect("a tar at the limit packs");
+        let at = pack_world_within(&meta, &save, &world, &[], tar_len, Blocks::AsTheyAre).expect("a tar at the limit packs");
         assert_eq!(at, open);
-        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1).err().expect("one byte over is refused");
+        let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1, Blocks::AsTheyAre).err().expect("one byte over is refused");
         assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
         // The bytes before the trailer alone are under the limit, so the trailer is counted too.
-        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024).is_err());
+        assert!(pack_world_within(&meta, &save, &world, &[], tar_len - 1_024, Blocks::AsTheyAre).is_err());
         // A far lower limit is refused as well, with the same plain line.
-        let low = pack_world_within(&meta, &save, &world, &[], 1_000).err().expect("refused");
+        let low = pack_world_within(&meta, &save, &world, &[], 1_000, Blocks::AsTheyAre).err().expect("refused");
         assert!(low.contains("too large"), "{low}");
 
         // The public funnel packs a world this size under the real limit.
@@ -1071,7 +1152,7 @@ pub(crate) mod tests {
         let mut world = World::new();
         world.set_block(0, 64, 0, block::STONE);
         let meta = WorldMeta::new("big");
-        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000).err().expect("over the limit");
+        let size = pack_world_within(&meta, &minimal_world_save(3), &world, &[], 1_000, Blocks::AsTheyAre).err().expect("over the limit");
         assert!(size.starts_with(PACK_SIZE_REFUSAL_LEAD), "{size}");
         let refusal = profile_repack_failure("Castle", &size).expect_err("a size refusal refuses the export");
         assert!(refusal.contains("Castle") && refusal.contains("No profile backup was made"), "{refusal}");

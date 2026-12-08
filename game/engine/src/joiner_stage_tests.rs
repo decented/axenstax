@@ -536,3 +536,32 @@ fn a_publish_makes_the_commits_directory_durable_before_the_first_rename() {
         assert_pair(load(AutosavePolicy::Prefer), 20, &format!("{route:?}: the next settle publishes"));
     }
 }
+
+/// Tier 3 S6b-2 (§R.2 b, matrix row C13) — a joined build debited joiner 0's copy (its 2 stone moved to the world:
+/// the chest stands for the anchor) and its record cannot be captured at the next host save: the save stops before
+/// its commit, so reopening finds the previous world and the previous record, nothing duplicated. Once a record
+/// lands the flag clears and a later refusal is reported past the commit, as before.
+#[test]
+fn c13_a_capture_error_on_a_lock_unsaved_seat_stops_the_host_save_before_its_commit() {
+    for route in [Route::HostSave, Route::HostAutosave] {
+        let _root = WorldsRootGuard::new(&format!("stage-c13-{route:?}"));
+        let mut s = rig();
+        hold(&mut s, 2);
+        save_by(route, &s).expect("the first save");
+        assert_pair(load(AutosavePolicy::Prefer), 2, "saved");
+        // The commit: joiner 0's two stone leave its copy for the world, and its record is not saved yet.
+        s.players[0].inventory.set_slot(0, None);
+        s.world.chest_at_mut(CHEST).unwrap().slots[0] = stack(STONE - 2);
+        s.players[0].lock_unsaved.set(true);
+        s.players[0].personal_read_failed = true; // the capture error
+        let saved = save_by(route, &s);
+        assert!(saved.is_err(), "{route:?}: the save stopped");
+        assert_pair(load(AutosavePolicy::Prefer), 2, "the previous world and record whole: nothing duplicated");
+        // The record is readable again: the save commits and clears the flag.
+        s.players[0].personal_read_failed = false;
+        save_by(route, &s).expect("a save with the record");
+        assert!(!s.players[0].lock_unsaved.get(), "{route:?}: a published record clears the flag");
+        let (chest, joiners) = load(AutosavePolicy::Prefer);
+        assert_eq!((chest, joiners), (STONE - 2, [0, 2]), "{route:?}: the debit and the world landed together");
+    }
+}

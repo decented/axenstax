@@ -94,8 +94,8 @@ fn game_harness_d2c3_original_chain_preserves_current_active_participant_quests_
         assert!(source.state.leave_world(crate::world_exit::SaveChoice::Discard, crate::world_exit::ExitTo::Lobby));
         let imported = activity::continuation::promoted(&mut peer, completed.transfer);
         recipient_fixture(&mut peer, peer_actor, crate::data_dir::data_root().join("handover").join("imports"));
-        activity::continuation::open(&mut peer, &imported);
-        activity::continuation::restored(&mut peer, &completed.recipient, original_scope, peer_actor.pubkey());
+        let opened_at = activity::continuation::open(&mut peer, &imported);
+        activity::continuation::restored(&mut peer, &completed.recipient, original_scope, peer_actor.pubkey(), opened_at);
         let cold = resolve(&link);
         assert_eq!(cold.root, root);
         assert_eq!(cold.authority().unwrap().epoch(), epoch);
@@ -107,8 +107,8 @@ fn game_harness_d2c3_original_chain_preserves_current_active_participant_quests_
         let own_before_save = activity::native(&peer);
         peer.state.save_live_world().unwrap();
         assert!(peer.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
-        activity::continuation::open(&mut peer, &imported);
-        activity::continuation::restored(&mut peer, &own_before_save, original_scope, peer_actor.pubkey());
+        let opened_at = activity::continuation::open(&mut peer, &imported);
+        activity::continuation::restored(&mut peer, &own_before_save, original_scope, peer_actor.pubkey(), opened_at);
         std::mem::swap(&mut source, &mut peer);
         // The returning actor is a genuine fresh client process/view. Its own
         // state must come from the transferred canonical member, not old RAM.

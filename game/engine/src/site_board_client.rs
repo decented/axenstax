@@ -30,6 +30,49 @@ pub fn board_rows(world: &World, remote: Option<&RemotePlaces<PlaceView>>, cell:
     .unwrap_or_default()
 }
 
+/// Tier 3 S9-3 (W §3.3) — the Great Work rows the Site Board at `cell` shows: for each Work of the standing Place at
+/// the board's column (this incarnation of it), "Raise <the Work>", ticked once it is raised. Derived from the
+/// Work's row, so nobody can add, tick or remove one: it is never a task, and no `site_board::Op` names it. A
+/// joined client (`remote` is its Place views) reads the live view at the board's column: its `works` slots
+/// (S9-9), ticked from Raised lesser on.
+pub fn work_rows(world: &World, remote: Option<&RemotePlaces<PlaceView>>, cell: (i32, i32, i32)) -> Vec<(String, bool)> {
+    if let Some(places) = remote {
+        let Some((_, _, view)) = places.live_at_column(cell.0.div_euclid(16), cell.2.div_euclid(16)) else {
+            return Vec::new();
+        };
+        return view
+            .works
+            .iter()
+            .enumerate()
+            .filter_map(|(i, w)| {
+                let w = w.as_ref()?;
+                let def = crate::works::def::work(u8::try_from(i + 1).ok()?)?;
+                Some((raise_line(&def.name), w.state >= crate::works_wire::STATE_RAISED_LESSER))
+            })
+            .collect();
+    }
+    if world.works.is_empty() {
+        return Vec::new();
+    }
+    let Some(place) = world.places.place_at_column(cell.0.div_euclid(16), cell.2.div_euclid(16)).filter(|p| !p.removed()) else {
+        return Vec::new();
+    };
+    world
+        .works
+        .iter()
+        .filter(|w| w.place == place.key && w.incarnation == place.incarnation)
+        .filter_map(|w| crate::works::def::work(w.id).map(|d| (raise_line(&d.name), !w.under_way())))
+        .collect()
+}
+
+/// "Raise the Lighthouse" for "The Lighthouse".
+pub fn raise_line(name: &str) -> String {
+    match name.strip_prefix("The ") {
+        Some(rest) => format!("Raise the {rest}"),
+        None => format!("Raise {name}"),
+    }
+}
+
 impl GameState {
     /// Player `pidx` asked for `op` on the Site Board at `cell`.
     pub(crate) fn apply_site_board_op(&mut self, pidx: usize, cell: (i32, i32, i32), op: Op) {

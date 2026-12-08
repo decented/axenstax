@@ -182,11 +182,16 @@ pub enum PacketType {
     /// delivery `seq`. Bits and a coarse step only, never a name, a key or a progress value. A
     /// server never acts on one a client sends.
     PlaceState = 80,
+    /// Both ways (protocol v111, Tier 3 S6b-1): a joined seat reads the Plan behind an Architect
+    /// Plaque. Client to server a `plan_body_wire::PlanBodyRequest` (a read number and the cell);
+    /// server to client `plan_body_wire::PlanBodyReply` packets (a head, the body in exact chunks,
+    /// or why not), to the reader only. The discriminant is on both targets; the payload types are
+    /// native only (the web build has no joined play). Uploads (client to server bodies) are S6b-2.
+    PlanBody = 81,
     /// Both ways (protocol v102, Tier 3 S1): the private Hearth window. Client to server a
     /// `hearth_wire::HearthRequest` (open, refresh or close the view of a Hearth, under the
     /// client's own incarnation of that view); server to client a `hearth_wire::HearthReply`
     /// (a body, or `None` for closed), sent to the player who opened it and to nobody else.
-    /// Tag 81 is held for the Plan upload (Tier 3 S6).
     HearthView = 82,
     /// Server → Client only (protocol v109, Tier 3 S12a): the lines in this joiner's pushed columns
     /// (`gates_wire::GateStatePacket`), the lamp per viewer and a `has_line` bit only: never a persona,
@@ -200,6 +205,18 @@ pub enum PacketType {
     /// `LitForYou` (D3, D5): a rider the line does not name hears nothing. A server never acts on one a
     /// client sends.
     GateEntered = 84,
+    /// Both ways (protocol v113, Tier 3 S9-9; v111 on its branch): the private Great Works window, on the Hearth pattern.
+    /// Client to server a `works_wire::WorkRequest` (open, refresh or close the view of a stone, a
+    /// plaque or a Ribbon, under the client's fresh `opening`); server to client a
+    /// `works_wire::WorkReply` (a body of labels only, at most 8 KiB, or `None` for closed), sent to
+    /// the asker alone, reach-checked, refreshed at most once per 20 ticks per seat.
+    WorkView = 85,
+    /// Both ways (protocol v114, Tier 3 S6b-2): a joined Mirror seat 0 sends the host a Plan body in
+    /// file form. Client to server a `plan_upload_wire::PlanUploadUp` (a head, exact chunks under the
+    /// host's credit, or a cancel); server to client a `plan_upload_wire::PlanUploadDown` (an ack per
+    /// chunk, a build quote, `Taken` for a capture, or why not), to the uploader only. The
+    /// discriminant is on both targets; the payload types are native only.
+    PlanUpload = 86,
 }
 
 /// The payload of [`PacketType::KeepPass`]: the Keep's runtime public key and the
@@ -617,6 +634,14 @@ pub struct ChatDeliverPacket {
     pub from_name: String,
     pub text: String,
     pub kind: ChatWireKind,
+    /// v116 (Tier 3 S17, owner decision 2026-12-08): whether this world's chat is shared with a room
+    /// outside the game (`/room join`, world chat §4.6) at the moment the line was sent. Every line
+    /// carries it, and the server sends a `System` line to everyone when a room is attached or removed
+    /// and to each new joiner while one is attached, so a client always holds the current state.
+    pub room_shared: bool,    /// v117 (guardian copy GC-2): the speaker's seat is copied to a grown-up (the server's
+    /// `ServerPlayer.chat_copied` at the moment the line was sent, from the speaker's own client).
+    /// The client draws the name mark beside the speaker's name. `false` for System and Room lines.
+    pub from_copied: bool,
 }
 
 /// Server → Client: per-connection challenge nonce. Sent once immediately
@@ -844,6 +869,25 @@ pub struct InputPacket {
     /// or a use is `false`, and a `true` on one is ignored. A list whose length differs from
     /// `block_changes` is malformed: every edit of the input is refused.
     pub edit_free: Vec<bool>,
+    /// v111 (Tier 3 S8g-2) — fire the grappling hook on THIS input's movement step: the edge
+    /// belongs to one step and replays with it (`prediction`), so it rides the movement input,
+    /// as the shield's and spyglass's latches do, never an `ItemAction`. The server authorises
+    /// it at the step (`GameServer::tick_player_physics`): only with a Grappling Hook in its
+    /// copy's EFFECTIVE off-hand, never seated or dead, and only along a finite look. Appended.
+    pub grapple_fire: bool,
+    /// v111 (Tier 3 S8g-2) — let go of the rope on this input's step. Harmless on a body with no
+    /// rope. Appended after `grapple_fire`.
+    pub grapple_release: bool,
+    /// v111 (Tier 3 S8g-2, fix round B1) — the body epoch this input was authored for: the
+    /// `own_body.epoch` its client last heard (0 before any). The server never fires a hook for
+    /// an input of another epoch (`hosted_server`, at intake): a shot authored before a death,
+    /// respawn, seat, dismount or night in bed and arriving after it never attaches. Appended
+    /// after `grapple_release`.
+    pub body_epoch: u32,
+    /// v117 (guardian copy GC-2): this seat's chat is copied to a grown-up now (the client's
+    /// `guardian_copy.is_on()`, sent every input so it follows the copy turning on or off). Client
+    /// asserted: it only ever adds the name mark, never hides one. Appended after `body_epoch`.
+    pub chat_copied: bool,
 }
 
 impl InputPacket {
@@ -1376,7 +1420,7 @@ pub struct EntityInteractPacket {
 /// v100 `SiteBoard`). Wire-stable, APPEND ONLY: Eat = 0,
 /// Sleep = 1, Craft = 2, Drop = 3, GrantUnfit = 4, UseBlock = 5, Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9, PlanMinted = 10, Attach = 11, Detach = 12,
-/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15, Hearth = 16 (v103)
+/// OpenGrave = 13, CreativeGive = 14, SiteBoard = 15, Hearth = 16 (v103), PlanCopy = 17 (v111)
 /// (pinned on the wire bytes by `item_action_packets_round_trip`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ItemAction {
@@ -1512,6 +1556,32 @@ pub enum ItemAction {
     /// else is refused with the one note `ItemNote::NoSuchGuest`. Claims nothing from the
     /// hand, predicts nothing: the new membership shows with the next `HearthReply`.
     Hearth { cell: [i32; 3], op: crate::hearth_wire::HearthOp },
+    /// v111 (Tier 3 S6b-1) — take a copy of the Plan behind the Architect Plaque at `cell`, spending
+    /// the one-use offer the read numbered `read_seq` opened (packet 81, `plan_body_wire`). `marker`
+    /// is the canonical unmarked copy's marker the head named, `free` the price the head quoted, and
+    /// `hotbar_slot` the selected slot (the hand is always the main hand). The authority judges it
+    /// against its own offer and world; a take with no live offer that matches is refused with
+    /// `ItemNote::LookAgain` and pays nothing.
+    PlanCopy { read_seq: u32, cell: [i32; 3], marker: [u8; 32], free: bool, hotbar_slot: u8 },
+    /// v113 (Tier 3 S9-9, built as v111 on `tier3-s9`) — a joiner's op on the Great Work at the Foundation Stone `stone`
+    /// (`works_wire::WorkItemOp`), from the window it opened under `opening` (packet 85). An op that
+    /// names an `offer` is served only when `opening` and `offer` both match the seat's open view,
+    /// else `ItemNote::LookAgain`. A joined `Pick` or `BuildStage` is refused `NotYet`, a
+    /// `RaiseAgain` `NotAgain`. Served by the same `works::` functions a local seat calls. Moves no
+    /// item and predicts nothing. Index 18, after S6b-1's `PlanCopy` = 17 (it was 17, after `Hearth`
+    /// = 16, on `tier3-s9`, and moved at the merge under protocol 113).
+    Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
+    /// v114 (Tier 3 S6b-2) — start an auto-build of the Plan this seat uploaded on packet 86 under
+    /// `upload_seq`, at `anchor` turned `rot` (0..=3), spending the one-use offer its `Ready` opened.
+    /// `marker` is the admitted body's marker the `Ready` named, `quote` the
+    /// `plan_upload_wire::quote_digest` of the rows it quoted (the press buys the price it was shown),
+    /// `hotbar_slot` the selected slot. Fixed size: no rows travel. The authority rejudges everything
+    /// and commits in one call; a press with no live matching offer is `ItemNote::LookAgain`.
+    PlanBuild { upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, quote: [u8; 32] },
+    /// v115 (Tier 3 S8b P1) — place the Blimp Envelope claimed from `hotbar_slot` as an empty blimp
+    /// standing at `cell` (= 20). Judged as `PlaceCart` is: reach, play mode, plot and Place, the hull
+    /// clear (`blimp::can_place`), and an owed take; an Envelope is never believed.
+    PlaceBlimp { cell: [i32; 3], hotbar_slot: u8, held_kind: u8, held_id: u16, held_full: WireItem },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -1530,7 +1600,7 @@ pub enum ShotWeapon {
 /// Drop = 3, GrantUnfit = 4 (v76), UseBlock = 5 (v79), Shoot = 6,
 /// PlaceCart = 7, Cast = 8, Reel = 9 (v81), PlanMinted = 10 (v83), Attach = 11,
 /// Detach = 12 (v84), OpenGrave = 13, CreativeGive = 14, SiteBoard = 15 (v100),
-/// Hearth = 16 (v103), pinned by `item_action_packets_round_trip`.
+/// Hearth = 16 (v103), PlanCopy = 17 (v111), pinned by `item_action_packets_round_trip`.
 pub mod item_action_variant {
     /// `ItemAction::Drop`, paced by the joiner's drop bucket.
     pub const DROP: u32 = 3;
@@ -2089,6 +2159,8 @@ pub enum EntityKind {
     // no health. `yaw` is its flight heading; `EntityUpdate.state` is 0 for
     // an arrow, 1 for a blunt slingshot ball. Render-only on the joiner.
     Projectile = 39,
+    // Tier 3 S8b P1 (v115) — the blimp (`MobType::Blimp`): a vehicle, no AI, no health. Appended.
+    Blimp = 40,
 }
 
 /// Server → client: a new entity appeared. Sent in the tick the entity spawns.
@@ -2206,7 +2278,7 @@ pub mod entity_flags2 {
 }
 
 /// State update sent from server to client each tick.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct StateUpdatePacket {
     /// Server tick number
     pub tick: u64,
@@ -2294,6 +2366,56 @@ pub struct StateUpdatePacket {
     /// local slot, whose seat is its own client's. APPEND-ONLY: last.
     #[serde(default)]
     pub own_riding: Option<u32>,
+    /// v111 (Tier 3 S8g-2) — the addressed joiner's OWN server body beyond its position
+    /// ([`OwnBody`]: the body epoch and where it starts, velocity, flags and rope), in every
+    /// packet of the tick, so the joiner's prediction rebases on the whole body. Per client
+    /// (re-stamped per recipient, like `own_riding`); `None` for a host's local seat (its body is
+    /// its own client's). Read through `rope_wire::intake` only. APPEND-ONLY: after
+    /// `own_riding`.
+    pub own_body: Option<OwnBody>,
+    /// v111 (Tier 3 S8g-2) — every player's rope as a cell and a face ([`PeerRope`]), drawn
+    /// straight from that player's hand. In the FIRST packet of a tick only: `None` in a later
+    /// one means unchanged, an empty list means none out. At most [`MAX_ROPE_ENTRIES`], refused
+    /// before allocation past it. Presentation only. APPEND-ONLY: last.
+    pub player_ropes: Option<crate::action_wire::BoundedList<PeerRope, MAX_ROPE_ENTRIES>>,
+}
+
+/// v111 (Tier 3 S8g-2) — the most peer ropes one `StateUpdate` names: the slot bound (slot
+/// indices travel as `u8`).
+pub const MAX_ROPE_ENTRIES: usize = 256;
+
+/// v111 (Tier 3 S8g-2) — a rope as the wire carries it (`grapple::Rope`): the struck cell and
+/// face (0..6), the length (`grapple::MIN_LEN..=grapple::MAX_LEN`) and whether it pulled.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RopeWire {
+    pub cell: [i32; 3],
+    pub face: u8,
+    pub length: f32,
+    pub taut: bool,
+}
+
+/// v111 (Tier 3 S8g-2) — the addressed joiner's own server body ([`StateUpdatePacket::own_body`]).
+/// `epoch` counts the body's life and seat transitions (death, respawn, a seat taken or left),
+/// and `epoch_from` is the first input sequence of this epoch: a client replays no input below
+/// it. No fall distance: the server lands the joiner's falls itself.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OwnBody {
+    pub epoch: u32,
+    pub epoch_from: u64,
+    pub velocity: [f32; 3],
+    pub on_ground: bool,
+    pub flying: bool,
+    pub in_water: bool,
+    pub rope: Option<RopeWire>,
+}
+
+/// v111 (Tier 3 S8g-2) — one player's rope as a peer draws it ([`StateUpdatePacket::player_ropes`]):
+/// its roster index and the anchor's cell and face. 17 bytes on the wire.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerRope {
+    pub index: u32,
+    pub cell: [i32; 3],
+    pub face: u8,
 }
 
 /// C3c-3b (v84) — one face attachment as it now stands
@@ -2497,7 +2619,13 @@ pub enum PlayerEventType {
     /// lava, a fall …) for the death screen and the client's own records.
     /// The server sends this instead of `Died`. Since v86 every death,
     /// including a client report, is announced once by the inventory hook.
-    DiedOf { cause: WireDamageCause },
+    DiedOf {
+        cause: WireDamageCause,
+        /// Tier 3 S9-9 (v113) — the authority's word on this death: kept at a Hearth (the bag and the off-hand stay,
+        /// no grave), by the footprint of a safe Place or the halo of a raised Great Work. The joined death screen
+        /// reads it rather than its own view of the Places.
+        kept_at_hearth: bool,
+    },
     /// MP-D2b (v70) — `hits` hits the server landed on this player's body
     /// since the last report wear its armour, one durability per worn piece
     /// per hit (`PlayerSlot::wear_armour`, the single-player rule). Sent to
@@ -2520,6 +2648,10 @@ pub enum PlayerEventType {
     ShieldWorn { slot: u8, hand: crate::hands::Hand, durability: u16, amount: u16 },
     /// The server accepted this joiner's first free placement in the session.
     FreePlacement { block: crate::block::BlockId },
+    /// v117 (guardian copy GC-2): this player's chat is (or is no longer) copied to a grown-up.
+    /// Sent to everyone when it changes, and to a new joiner for every copied player present.
+    /// Clients draw the name mark ("A grown-up reads this player's chat.") from it.
+    ChatCopied { on: bool },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -3297,7 +3429,74 @@ pub struct ServerAnnouncePacket {
 ///   z }`, the keystone): the joiner's cart entered the buffer of the working arch whose line names it
 ///   after a full run-up (D11), sent to that rider only and only while its lamp is `LitForYou`. A v108
 ///   peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 109;
+/// - v110 (2026-12-03, Tier 3 S8a, the Gas Works): block 388 (`GAS_WORKS`) and `PowerDeviceKind::GasWorks`
+///   (bincode tag 18), which a v109 peer would read as unknown. No packet, field or `ItemAction` changes:
+///   a joiner's Gas Works device is rebuilt from the block id (`chunk_intake`), and ask 12 and the Town
+///   ride the existing `PlaceView` (packet 80, `asks`, `closed_asks` bit 12). The same build carries Tier 3
+///   S8g-1's Grappling Hook (`ToolType::GrapplingHook`, appended variant, tool wire byte 14
+///   `inventory::GRAPPLING_HOOK_WIRE`), which a v109 peer could not rebuild as an item; the rope itself is
+///   not on the wire. A v109 peer is refused at join.
+/// - v111 (2026-12-03, Tier 3 S6b-1, a joined seat takes a copy of a Plan): packet 81, `PlanBody`,
+///   both ways (`plan_body_wire`: up `PlanBodyRequest { seq, cell }`; down `PlanBodyReply::Head {
+///   seq, cell, marker, free, len, chunks }`, `Chunk { seq, index, bytes }` of exactly 16 384 bytes but
+///   the last, or `None { seq, why }`); `ItemAction::PlanCopy { read_seq, cell, marker, free,
+///   hotbar_slot }` (= 17, appended); `ItemNote::LookAgain` (34). A joined copy is the canonical
+///   unmarked copy (`plan_copy::canonical_copy`). A v110 peer cannot decode the new variant, so the
+///   bump refuses it at join.
+/// - v112 (2026-12-05, Tier 3 S8g-2 merged above S6b-1's v111, the grappling hook for joined seats): `InputPacket` appends
+///   `grapple_fire` and `grapple_release` (after `edit_free`), the step's two rope edges, which the
+///   server authorises at the step from its copy's effective off-hand, then `body_epoch` (u32, the
+///   `own_body.epoch` the input was authored for: a fire of another epoch is dropped at intake);
+///   `StateUpdatePacket` appends
+///   `own_body: Option<OwnBody>` (the addressed joiner's body epoch, the first input of that epoch,
+///   velocity, ground, flight and water flags and rope, `RopeWire`) and
+///   `player_ropes: Option<BoundedList<PeerRope, 256>>` (each rope as an index, a cell and a face,
+///   in the first packet of a tick only). No packet tag, `ItemAction`, tool byte or block id. A v111
+///   peer is refused at join (S8g-2 was built as 111 and renumbered at its merge).
+/// - v113 (2026-12-07, Tier 3 S9 merged above S8g-2's v112; the S9 wire was v111 on `tier3-s9`, from S9-1 through
+///   S9-9 and the S9-10a carry-in, and is renumbered here, the Great Works): blocks 389 to 392 (the Foundation Stone, shown as
+///   the Cornerstone; the Keystone; the Work Plaque; the Ribbon), which a v110 peer would read as unknown. No
+///   packet, field or `ItemAction` changes in S9-1: the joined Work window and its packet are S9-9's. Tier 3 S9-9
+///   extends the same number in place (one bump for S9): `PlaceView`
+///   appends `works: [Option<WorkView>; 4]` (`works_wire`, indexed by Work id − 1: the stone, a state code
+///   Under way 0 / Raising 1 / Raised lesser 2 / Raised full 3, and per-viewer flags thanks-for-you 1, garlands 2,
+///   you-garlanded 4, hand-ready 8; no name, key, count or progress; 33 bincode bytes with no Work, 47 with one).
+///   Packet 85, `WorkView`, both ways: `WorkRequest { target: Stone | Plaque | Ribbon (cell), op: Open | Refresh
+///   | Close, incarnation, opening: u32 }` (a fresh `opening` at every Open) and `WorkReply { target,
+///   incarnation, opening, offer: u32, body: Option<WorkBody> }` (labels only, at most 8 KiB, only to the asker,
+///   reach-checked, a refresh at most once per 20 ticks per seat, one open view per seat, `None` once when the
+///   view can no longer stand; the client drops a reply whose `opening` is not its open window's). `ItemAction::Work
+///   { stone, opening, op }` (= 18, after S6b-1's `PlanCopy` = 17; it was 17 on `tier3-s9`), ops append-only: `Pick(id)`,
+///   `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer,
+///   thanks_slot, cell, face }`, `RaiseAgain`. `ItemNote` 34 `LookAgain` (S6b-1's number and meaning), then 35
+///   `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41
+///   `NotRaising`. A `Thank`, `ThankWork` or `HangRibbon` is judged on the seat's open Plaque view under `opening`
+///   (`stone` is not read for them); `HangRibbon`'s `face` is 0..5 = +X, -X, +Y, -Y, +Z, -Z
+///   (`works_wire::FACES`), the Ribbon going in the cell beside `cell` on that face. An offer also goes stale when
+///   the Work row's revision moves (a wash, a restore, any change). A keyless joiner's `Thank` or `HangRibbon` is
+///   `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation). `PlayerEventType::DiedOf`
+///   appends `kept_at_hearth: bool`, the authority's word on a joiner's death (kept by a safe footprint or, since
+///   S9-9, a raised Work's halo, the rule every body now dies by); the joined death screen reads it over its own
+///   view. Packet 80's interest also takes the source of every halo over a held column (one bucket per column). A
+///   joined Plaque view stands within 12 blocks of the plaque (the Raise's reach, so the raising-day window a
+///   joined client opens when a Work in view turns raised stands); other views keep container reach. The client's
+///   packet-85 arm is native only. A v112 peer is refused at join.
+///
+/// v114 (Tier 3 S6b-2): packet 86 `PlanUpload` (a joined Mirror seat's Plan body in file form: up
+///   `Head` 0, `Chunk` 1, `Cancel` 2; down `Ack` 0, `Ready` 1, `None` 2, `Taken` 3), `ItemAction::PlanBuild
+///   { upload_seq, anchor, rot, marker, hotbar_slot, quote }` (= 19, fixed size: the quote travels as its
+///   digest), `ItemNote` 42 to 45, packet 81's reply `MarkedHead` (= 3). A v113 peer is refused at join.
+///
+/// v115 (Tier 3 S8b P1): `EntityKind::Blimp` (= 40), `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind,
+///   held_id, held_full }` (= 20), `MaterialId::BlimpEnvelope` (wire 169). A v114 peer is refused at join.
+///
+/// v116 (Tier 3 S17, room notice): `ChatDeliverPacket.room_shared` (appended bool: the world's chat is
+///   shared with a room outside the game). A v115 peer is refused at join.
+///
+/// v117 (guardian copy GC-2, the name mark): `InputPacket.chat_copied` (appended bool),
+///   `ChatDeliverPacket.from_copied` (appended bool), `PlayerEventType::ChatCopied { on }`. A v116 peer
+///   is refused at join.
+pub const PROTOCOL_VERSION: u32 = 117;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3382,9 +3581,12 @@ pub fn deserialize_header(data: &[u8]) -> Option<(PacketType, &[u8])> {
         78 => PacketType::KeepPass,
         79 => PacketType::RegionPeople,
         80 => PacketType::PlaceState,
+        81 => PacketType::PlanBody,
         82 => PacketType::HearthView,
         83 => PacketType::GateState,
         84 => PacketType::GateEntered,
+        85 => PacketType::WorkView,
+        86 => PacketType::PlanUpload,
         _ => return None,
     };
     Some((tag, &data[1..]))
@@ -3519,7 +3721,15 @@ mod tests {
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
-        assert_eq!(super::PROTOCOL_VERSION, 109);
+        // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+        // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
+        // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
+        // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+        // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
+        // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
+        // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
+        // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+        assert_eq!(super::PROTOCOL_VERSION, 117);
     }
 
     #[test]
@@ -3646,6 +3856,8 @@ mod tests {
             from_name: "Builder".to_string(),
             text: "welcome!".to_string(),
             kind: ChatWireKind::Player,
+            room_shared: false,
+            from_copied: true,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -3655,6 +3867,8 @@ mod tests {
         assert_eq!(back.from_name, "Builder");
         assert_eq!(back.text, "welcome!");
         assert_eq!(back.kind, ChatWireKind::Player);
+        assert!(!back.room_shared);
+        assert!(back.from_copied, "the name mark round-trips");
     }
 
     /// A `System` line carries no speaker — `from_pubkey` must round-trip as
@@ -3667,12 +3881,16 @@ mod tests {
             from_name: "System".to_string(),
             text: "Chat needs a verified sign-in.".to_string(),
             kind: ChatWireKind::System,
+            room_shared: true,
+            from_copied: false,
         };
         let bytes = serialize_packet(PacketType::ChatDeliver, &pkt);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();
         let back: ChatDeliverPacket = safe_deserialize(payload).unwrap();
         assert_eq!(back.from_pubkey, None);
         assert_eq!(back.kind, ChatWireKind::System);
+        assert!(back.room_shared, "the room flag round-trips");
+        assert!(!back.from_copied);
     }
 
     #[test]
@@ -3755,11 +3973,19 @@ mod tests {
             shield_raised: true,
             spyglass_raised: true,
             edit_free: vec![true],
+            grapple_fire: true,
+            grapple_release: false,
+            body_epoch: 3,
+            chat_copied: true,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: InputPacket = safe_deserialize(&bytes).unwrap();
         // v104 (Tier 3 S3, C5) — the free claim of each edit survives the round trip.
         assert_eq!(back.edit_free, vec![true]);
+        // v111 (Tier 3 S8g-2) — and so do the rope edges.
+        assert_eq!((back.grapple_fire, back.grapple_release, back.body_epoch), (true, false, 3));
+        // v117 (guardian copy GC-2) — and the copy flag.
+        assert!(back.chat_copied);
         // C3c-1 (v80) — the use tags survive the round-trip.
         assert_eq!(back.use_tags, pkt.use_tags);
         assert_eq!(back.column_mismatch, pkt.column_mismatch);
@@ -3819,6 +4045,9 @@ mod tests {
                 unfit: 1, hand: crate::hands::Hand::Main,
             }],
             edit_free: vec![true],
+            grapple_fire: true,
+            grapple_release: false,
+            body_epoch: 0x0708_090A,
             ..head.clone()
         };
         let base = bincode::serialize(&head).unwrap();
@@ -3879,15 +4108,21 @@ mod tests {
         // shield_raised (a bool, one byte); v103: spyglass_raised (a bool) follows
         // (all zero in a default-built one).
         tail.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0]);
-        // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim) closes the packet.
+        // v104 (Tier 3 S3, C5): edit_free (u64 length + one byte a claim).
         tail.extend_from_slice(&1u64.to_le_bytes());
         tail.push(1);
+        // v111 (Tier 3 S8g-2): grapple_fire, then grapple_release (a bool each), then the body
+        // epoch (u32) close the packet.
+        tail.extend_from_slice(&[1, 0]);
+        tail.extend_from_slice(&0x0708_090Au32.to_le_bytes());
+        // v117 (guardian copy GC-2): chat_copied (a bool) closes it.
+        tail.push(0);
         // Everything before the appended fields is unchanged, and the
         // appended fields close the packet in append order (`None` is one
         // `0` byte).
         let prefix = bytes.len() - tail.len();
         assert_eq!(&bytes[prefix..], &tail[..]);
-        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8)]);
+        assert_eq!(&bytes[..prefix], &base[..base.len() - (1 + 4 + 4 + 8 + 1 + 1 + 8 + 4 + 8 + 8 + 7 + 8 + 2 + 4 + 1)]);
     }
 
     #[test]
@@ -3918,6 +4153,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -3969,6 +4206,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -4030,6 +4269,8 @@ mod tests {
             refused_uses: Vec::new(),
             attachment_changes: Vec::new(),
             own_riding: None,
+            own_body: None,
+            player_ropes: None,
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
@@ -4328,7 +4569,15 @@ mod tests {
         // v107 — main 0.2.43 merged into Tier 3: main's v103 above Tier 3's 106.
         // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
         // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packets 83 (GateState) and 84 (GateEntered).
-        assert_eq!(PROTOCOL_VERSION, 109);
+        // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+        // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
+        // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
+        // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+        // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
+        // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
+        // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
+        // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+        assert_eq!(PROTOCOL_VERSION, 117);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -4828,6 +5077,72 @@ mod tests {
             assert_eq!(&payload[end..end + 4], &9u32.to_le_bytes(), "events_applied");
             assert_eq!(&payload[end + 4..], &0u32.to_le_bytes(), "and the hand closes it");
         }
+        // v111 (Tier 3 S6b-1) — PlanCopy = 17: the read it spends, the cell, the marker the head
+        // named, the quoted price, the selected slot.
+        let copy = ItemActionPacket {
+            seq: 26,
+            action: ItemAction::PlanCopy { read_seq: 0x0A0B_0C0D, cell: [-5, 70, 12], marker: [0x5a; 32], free: true, hotbar_slot: 4 },
+            events_applied: 9,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &copy);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), copy);
+        assert_eq!(&payload[4..8], &17u32.to_le_bytes(), "PlanCopy = 17");
+        assert_eq!(&payload[8..12], &0x0A0B_0C0Du32.to_le_bytes(), "the read it spends");
+        assert_eq!(&payload[12..16], &(-5i32).to_le_bytes(), "the cell");
+        assert_eq!(&payload[20..24], &12i32.to_le_bytes());
+        assert_eq!(&payload[24..56], &[0x5a; 32], "the marker");
+        assert_eq!(payload[56], 1, "free");
+        assert_eq!(payload[57], 4, "the selected slot");
+        assert_eq!(&payload[58..62], &9u32.to_le_bytes(), "events_applied");
+        assert_eq!(&payload[62..], &0u32.to_le_bytes(), "and the hand closes it");
+        // v113 (Tier 3 S9-9) — Work = 18, after PlanCopy = 17 (it was 17 on tier3-s9, built as v111).
+        let work = ItemActionPacket {
+            seq: 27,
+            action: ItemAction::Work { stone: [1, 2, 3], opening: 7, op: crate::works_wire::WorkItemOp::RaiseHold },
+            events_applied: 0,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &work);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), work);
+        assert_eq!(&payload[4..8], &18u32.to_le_bytes(), "Work = 18");
+        assert_eq!(&payload[8..12], &1i32.to_le_bytes(), "the stone");
+        assert_eq!(&payload[20..24], &7u32.to_le_bytes(), "the opening");
+        assert_eq!(&payload[24..28], &2u32.to_le_bytes(), "WorkItemOp::RaiseHold = 2");
+        // v114 (Tier 3 S6b-2) — PlanBuild = 19, fixed size: the upload, anchor, rot, marker, slot, quote digest.
+        let build = ItemActionPacket {
+            seq: 28,
+            action: ItemAction::PlanBuild { upload_seq: 0x0102_0304, anchor: [-7, 64, 9], rot: 3, marker: [0x11; 32], hotbar_slot: 2, quote: [0x22; 32] },
+            events_applied: 5,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &build);
+        let (_, payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), build);
+        assert_eq!(&payload[4..8], &19u32.to_le_bytes(), "PlanBuild = 19");
+        // v115 (Tier 3 S8b P1) — PlaceBlimp = 20: the foot cell, the slot and the held claim.
+        let blimp = ItemActionPacket {
+            seq: 29,
+            action: ItemAction::PlaceBlimp { cell: [4, 70, -2], hotbar_slot: 3, held_kind: 2, held_id: 169, held_full: WireItem::None },
+            events_applied: 0,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &blimp);
+        let (_, blimp_payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(blimp_payload).unwrap(), blimp);
+        assert_eq!(&blimp_payload[4..8], &20u32.to_le_bytes(), "PlaceBlimp = 20");
+        assert_eq!(EntityKind::Blimp as u32, 40, "EntityKind::Blimp = 40");
+        assert_eq!(&payload[8..12], &0x0102_0304u32.to_le_bytes(), "the upload");
+        assert_eq!(&payload[12..16], &(-7i32).to_le_bytes(), "the anchor");
+        assert_eq!(&payload[20..24], &9i32.to_le_bytes());
+        assert_eq!(payload[24], 3, "rot");
+        assert_eq!(&payload[25..57], &[0x11; 32], "the marker");
+        assert_eq!(payload[57], 2, "the selected slot");
+        assert_eq!(&payload[58..90], &[0x22; 32], "the quote digest");
+        assert_eq!(&payload[90..94], &5u32.to_le_bytes(), "events_applied");
+        assert_eq!(&payload[94..], &0u32.to_le_bytes(), "and the hand closes it");
 
         let outcome = ItemActionOutcomePacket {
             seq: 12,
@@ -4902,6 +5217,8 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             let bytes = serialize_packet(PacketType::StateUpdate, &pkt);
             let (_, payload) = deserialize_header(&bytes).unwrap();
@@ -4981,12 +5298,14 @@ mod tests {
                 refused_uses: Vec::new(),
                 attachment_changes: Vec::new(),
                 own_riding: None,
+                own_body: None,
+                player_ropes: None,
             };
             let bytes = serialize_packet(PacketType::StateUpdate, &pkt);
             // The view, then the empty `refused_uses` (v82) and
-            // `attachment_changes` (v84) and no `own_riding` (v85) behind it.
+            // `attachment_changes` (v84), no `own_riding` (v85) and no `own_body` or `player_ropes` (v111) behind it.
             assert!(bytes.ends_with(
-                &[1u64.to_le_bytes().to_vec(), want, 0u64.to_le_bytes().to_vec(), 0u64.to_le_bytes().to_vec(), vec![0]]
+                &[1u64.to_le_bytes().to_vec(), want, 0u64.to_le_bytes().to_vec(), 0u64.to_le_bytes().to_vec(), vec![0, 0, 0]]
                     .concat()
             ));
         }
@@ -5099,11 +5418,13 @@ mod tests {
         assert_eq!(deserialize_header(&[78, 0]).map(|(p, _)| p), Some(PacketType::KeepPass), "the Keep's return pass");
         assert_eq!(deserialize_header(&[79, 0]).map(|(p, _)| p), Some(PacketType::RegionPeople), "the people terms (v100)");
         assert_eq!(deserialize_header(&[80, 0]).map(|(p, _)| p), Some(PacketType::PlaceState), "the Places (v102)");
-        assert_eq!(deserialize_header(&[81, 0]), None, "tag 81 is held for the Plan upload");
+        assert_eq!(deserialize_header(&[81, 0]).map(|(p, _)| p), Some(PacketType::PlanBody), "the Plan body (v111)");
         assert_eq!(deserialize_header(&[82, 0]).map(|(p, _)| p), Some(PacketType::HearthView), "the Hearth window (v102)");
         assert_eq!(deserialize_header(&[83, 0]).map(|(p, _)| p), Some(PacketType::GateState), "the lines (v109)");
         assert_eq!(deserialize_header(&[84, 0]).map(|(p, _)| p), Some(PacketType::GateEntered), "a ride through the Gate (v109)");
-        assert_eq!(deserialize_header(&[85, 0]), None, "no tag after the Gate");
+        assert_eq!(deserialize_header(&[85, 0]).map(|(p, _)| p), Some(PacketType::WorkView), "the Great Works window (v113, S9-9)");
+        assert_eq!(deserialize_header(&[86, 0]).map(|(p, _)| p), Some(PacketType::PlanUpload), "the Plan upload (v114, S6b-2)");
+        assert_eq!(deserialize_header(&[87, 0]), None, "no tag after the Plan upload");
     }
 
     /// The Keep's return pass (tag 78): 64 bytes after the tag, host key then secret, and
@@ -5416,7 +5737,8 @@ mod tests {
     /// sit in the order each bump appended them: P9's weather windows (v59),
     /// then C2a's `own_hunger` (v73), then C3b-2's `block_views` (v79), then
     /// C3c-1-fix's `refused_uses` (v82), then C3c-3b's `attachment_changes`
-    /// (v84), then D2c-1's `own_riding` (v85). Pinned on the wire bytes.
+    /// (v84), then D2c-1's `own_riding` (v85), then S8g-2's `own_body` and
+    /// `player_ropes` (v111). Pinned on the wire bytes.
     #[test]
     fn state_update_trailing_fields_are_in_append_order() {
         let pkt = StateUpdatePacket {
@@ -5441,6 +5763,16 @@ mod tests {
                 AttachmentChange { x: 9, y: 8, z: 7, face: 0, att: None },
             ],
             own_riding: Some(0x0A0B_0C0D),
+            own_body: Some(OwnBody {
+                epoch: 0x2122_2324,
+                epoch_from: 0x3132_3334_3536_3738,
+                velocity: [1.0, -2.0, 0.5],
+                on_ground: true,
+                flying: false,
+                in_water: true,
+                rope: Some(RopeWire { cell: [-7, 80, 9], face: 3, length: 12.5, taut: true }),
+            }),
+            player_ropes: Some(crate::action_wire::BoundedList::new(vec![PeerRope { index: 4, cell: [1, 2, 3], face: 5 }]).unwrap()),
         };
         let bytes = bincode::serialize(&pkt).unwrap();
         let mut tail = Vec::new();
@@ -5476,12 +5808,36 @@ mod tests {
         // v85 (D2c-1): own_riding, an Option: 1 + the u32.
         tail.push(1);
         tail.extend_from_slice(&0x0A0B_0C0Du32.to_le_bytes());
+        // v111 (S8g-2): own_body, an Option: 1 + epoch u32, epoch_from u64, velocity 3 f32, the
+        // three flags, then the rope (an Option: 1 + cell 3 i32, face u8, length f32, taut).
+        tail.push(1);
+        tail.extend_from_slice(&0x2122_2324u32.to_le_bytes());
+        tail.extend_from_slice(&0x3132_3334_3536_3738u64.to_le_bytes());
+        for v in [1.0f32, -2.0, 0.5] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.extend_from_slice(&[1, 0, 1, 1]);
+        for v in [-7i32, 80, 9] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.push(3);
+        tail.extend_from_slice(&12.5f32.to_le_bytes());
+        tail.push(1);
+        // ... and player_ropes, an Option: 1 + u64 length + entries (index u32, cell 3 i32, face u8).
+        tail.push(1);
+        tail.extend_from_slice(&1u64.to_le_bytes());
+        for v in [4u32, 1, 2, 3] {
+            tail.extend_from_slice(&v.to_le_bytes());
+        }
+        tail.push(5);
         assert_eq!(&bytes[bytes.len() - tail.len()..], &tail[..]);
         let back: StateUpdatePacket = safe_deserialize(&bytes).unwrap();
         assert_eq!(back.own_hunger, 0x11);
         assert_eq!(back.refused_uses, pkt.refused_uses);
         assert_eq!(back.attachment_changes, pkt.attachment_changes);
         assert_eq!(back.own_riding, Some(0x0A0B_0C0D));
+        assert_eq!(back.own_body, pkt.own_body);
+        assert_eq!(back.player_ropes, pkt.player_ropes);
     }
 
     #[test]
@@ -5493,7 +5849,7 @@ mod tests {
         for event in [
             PlayerEventType::Died,
             PlayerEventType::Respawned { x: 1.5, y: 70.0, z: -3.5, respawns: 1 },
-            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark) },
+            PlayerEventType::DiedOf { cause: WireDamageCause::Mob(EntityKind::Shark), kept_at_hearth: true },
             PlayerEventType::ArmourWorn { hits: 3 },
             PlayerEventType::Bred { offspring: EntityKind::Mule },
             PlayerEventType::ShieldWorn { slot: 3, hand: crate::hands::Hand::Off, durability: 300, amount: 11 },
@@ -5795,13 +6151,15 @@ mod oc_wire_tests {
                 T::DraftingStamp => 11,
                 T::Shield => 12,
                 T::Spyglass => 13,
+                T::GrapplingHook => 14,
             }
         }
         let all = [
             T::Pickaxe, T::Axe, T::Sword, T::Shovel, T::Bow, T::Hoe, T::FlintAndSteel,
             T::Shears, T::FishingRod, T::Slingshot, T::Eraser, T::DraftingStamp, T::Shield, T::Spyglass,
+            T::GrapplingHook,
         ];
-        let mut seen = [false; 14];
+        let mut seen = [false; 15];
         let mut bytes = std::collections::HashSet::new();
         for t in all {
             seen[place(t)] = true;
@@ -5824,7 +6182,7 @@ mod oc_wire_tests {
             }
         }
         assert!(seen.iter().all(|s| *s), "every tool type is listed");
-        assert_eq!(bytes.len(), 14, "one byte per type, whatever the material");
+        assert_eq!(bytes.len(), 15, "one byte per type, whatever the material");
         // Not a tool: no tool byte. An empty hand: the empty pair.
         for item in [crate::item::Item::Block(crate::block::TORCH), crate::item::Item::Material(crate::item::MaterialId::Stick)] {
             let wire = HeldWire::of(Some(&item));
@@ -5867,10 +6225,11 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!(back.shield_raised, raised);
-            // v103 appends `spyglass_raised` after it, and v104's `edit_free` (an empty list, its u64
-            // length) closes the packet, so the flag is the byte before those nine.
-            assert_eq!(bytes[bytes.len() - 10], raised as u8, "the flag follows off_tool");
-            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
+            // v103 appends `spyglass_raised` after it, then v104's `edit_free` (an empty list, its u64
+            // length), v111's two grapple edges and its body epoch (u32) close the packet, so the
+            // flag is the byte before those fifteen.
+            assert_eq!(bytes[bytes.len() - 17], raised as u8, "the flag follows off_tool");
+            assert_eq!(&bytes[bytes.len() - 15..], &[0u8; 15], "an empty `edit_free`, two grapple edges, the epoch and chat_copied close the packet");
         }
         // The default (an input built with `..Default::default()`) is lowered.
         assert!(!InputPacket::default().shield_raised);
@@ -5898,9 +6257,10 @@ mod oc_wire_tests {
             let bytes = serialize_packet(PacketType::ClientInput, &input);
             let back: InputPacket = safe_deserialize(&bytes[1..]).unwrap();
             assert_eq!((back.spyglass_raised, back.shield_raised), (raised, !raised));
-            // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it and closes the packet.
-            assert_eq!(bytes[bytes.len() - 9], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
-            assert_eq!(&bytes[bytes.len() - 8..], &[0u8; 8], "an empty `edit_free` closes the packet");
+            // v107: Tier 3's `edit_free` (an empty list, its u64 length) follows it, then v111's two
+            // grapple edges and its body epoch close the packet.
+            assert_eq!(bytes[bytes.len() - 16], raised as u8, "the flag is appended after shield_raised, before `edit_free`");
+            assert_eq!(&bytes[bytes.len() - 15..], &[0u8; 15], "an empty `edit_free`, two grapple edges, the epoch and chat_copied close the packet");
         }
         assert!(!InputPacket::default().spyglass_raised);
         use player_flags as pf;

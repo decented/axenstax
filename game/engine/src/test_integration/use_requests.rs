@@ -74,6 +74,26 @@ impl Client {
         self.request(Asked::PlaceCart { cell }, held, hot, action)
     }
 
+    /// `GameState::send_place_blimp`.
+    fn place_blimp(&mut self, cell: [i32; 3], hot: usize) -> bool {
+        let (held, held_kind, held_id, held_full) = self.claim(hot);
+        let action = ItemAction::PlaceBlimp { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
+        self.request(Asked::PlaceBlimp { cell }, held, hot, action)
+    }
+
+    /// A modified client's `PlaceBlimp` claiming an Envelope in slot `hot` whatever it holds (no
+    /// affordability check: recorded and sent).
+    fn place_blimp_claiming_an_envelope(&mut self, cell: [i32; 3], hot: usize) -> bool {
+        let env = mat(MaterialId::BlimpEnvelope);
+        let (held_kind, held_id) = crate::inventory::item_to_ref(&env).to_wire();
+        let held_full = crate::inventory::item_to_wire_full(&env);
+        let action = ItemAction::PlaceBlimp { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
+        let seq = self.actions.record(Pending { kind: Asked::PlaceBlimp { cell }, mob: None, hotbar_slot: hot, held: Some(env), hand: crate::hands::Hand::Main }, self.input_seq + 1);
+        let pkt = protocol::ItemActionPacket { seq, action, events_applied: self.events, hand: crate::hands::Hand::Main };
+        self.transport.send_to_server(&protocol::serialize_packet(protocol::PacketType::ItemAction, &pkt));
+        true
+    }
+
     /// `GameState::send_fishing`: a cast, or with `reel` a reel.
     fn fish(&mut self, reel: bool, hot: usize) -> bool {
         let (held, held_kind, held_id, held_full) = self.claim(hot);
@@ -456,6 +476,47 @@ fn a_joiners_cart_is_the_servers_and_one_rail_holds_one() {
         refused(&rig.ask(0, |c| c.place_cart(stone, 0)), ItemNote::NotThatBlock);
         assert_eq!(rig.ecs().query::<&crate::cart::CartData>().iter().count(), 1, "one cart, one rail");
         rig.assert_lockstep(0, "refusals");
+    }
+}
+
+// ─── Blimps (Tier 3 S8b P1) ───────────────────────────────────────────────
+
+fn blimps(rig: &Rig) -> Vec<(glam::Vec3, u32)> {
+    rig.ecs().query::<(&crate::entity::Position, &crate::blimp::BlimpData)>().iter().map(|(_, (p, d))| (p.0, d.gas)).collect()
+}
+
+/// A joiner's Envelope makes the SERVER's blimp, empty, standing on the block it was used on; the
+/// Envelope is taken from both copies; a hull that is not clear is refused and takes nothing.
+#[test]
+fn a_joiner_places_an_empty_blimp_on_the_server() {
+    for lent in [false, true] {
+        let mut rig = if lent { Rig::lent("blimp", 1) } else { Rig::dedicated("blimp", 1) };
+        let floor = rig.place(3, block::STONE);
+        let cell = [floor[0], floor[1] + 1, floor[2]];
+        rig.give(0, 0, mat(MaterialId::BlimpEnvelope), 1);
+        rig.give(0, 1, mat(MaterialId::BlimpEnvelope), 1);
+        accepted(&rig.ask(0, |c| c.place_blimp(cell, 0)), 1);
+        let want = glam::Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32, cell[2] as f32 + 0.5);
+        assert_eq!(blimps(&rig), vec![(want, 0)], "one empty blimp, lent {lent}");
+        assert_eq!(rig.cs[0].count(&mat(MaterialId::BlimpEnvelope)), 1);
+        rig.assert_lockstep(0, "a blimp placed");
+        refused(&rig.ask(0, |c| c.place_blimp(cell, 1)), ItemNote::NotHere);
+        assert_eq!(rig.cs[0].count(&mat(MaterialId::BlimpEnvelope)), 1, "nothing taken");
+        assert_eq!(blimps(&rig).len(), 1);
+        rig.assert_lockstep(0, "a refusal");
+    }
+}
+
+/// An Envelope is never believed: a joiner that claims one its server copy lacks is refused and no
+/// blimp appears (`window_ops::never_believed`).
+#[test]
+fn a_joiner_cannot_place_a_blimp_envelope_it_does_not_hold() {
+    for lent in [false, true] {
+        let mut rig = if lent { Rig::lent("blimp-unheld", 1) } else { Rig::dedicated("blimp-unheld", 1) };
+        let floor = rig.place(3, block::STONE);
+        let cell = [floor[0], floor[1] + 1, floor[2]];
+        refused(&rig.ask(0, |c| c.place_blimp_claiming_an_envelope(cell, 0)), ItemNote::NothingToTake);
+        assert!(blimps(&rig).is_empty(), "no blimp, lent {lent}");
     }
 }
 

@@ -948,6 +948,10 @@ mod tests {
         let n = ICON as i32;
         let mut bad = Vec::new();
         for id in 0..reg.len() as BlockId {
+            // Tier 3 S9-1 — a block that is never an item (the Ribbon) has no item look to show.
+            if crate::works::never_an_item(id) {
+                continue;
+            }
             let ItemLook::Sprite { layer } = block_look(id, &reg) else { continue };
             let mask = layer_mask(layer);
             let art = opaque_count(&mask);
@@ -1026,8 +1030,8 @@ mod tests {
         use crate::protocol::item_kind;
         let reg = test_registry();
         let slab = pos_set(&held_item_mesh(ItemRef::Tool(2).into(), &reg, HandSide::Right));
-        // 13 is the Spyglass since pt1124 (0.2.43).
-        for byte in [14u8, 99, 200, 254] {
+        // 13 is the Spyglass since pt1124 (0.2.43); 14 the Grappling Hook since Tier 3 S8g.
+        for byte in [15u8, 99, 200, 254] {
             let held = HeldItem::from_wire(HeldWire { kind: item_kind::TOOL, id: 2, tool: byte });
             assert_eq!(held.tool, None, "byte {byte}");
             assert_eq!(pos_set(&held_item_mesh(held, &reg, HandSide::Right)), slab, "byte {byte} is the slab");

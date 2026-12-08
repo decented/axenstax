@@ -103,14 +103,28 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // from the authority and attachment digests above), which reproduced all three 107 values exactly
     // (ca9131e5.., ece93ce8.., 9fb8c011..), give the 108 fence and both messages. Protocol 109 (Tier 3 S12a,
     // the Gate: blocks 386 and 387 and packet 83): the same Python, which reproduced all three 108 values
-    // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages below.
+    // exactly (35076e02.., 398825b6.., ae4d2747..), gives the 109 fence and both messages. Protocol 110 (Tier 3
+    // S8a, the Gas Works): the same Python, which reproduced all three 109 values exactly (66becf71..,
+    // ca3b75c7.., 7da68ef3..) and the 108 values again, gives the 110 fence and both messages. Protocol 111
+    // (Tier 3 S6b-1, packet 81 PlanBody): the same layouts in Python, which reproduced all three 110 values
+    // exactly (99ce1108.., b41e9068.., f4acd898..), give the 111 fence and both messages. Protocol 112
+    // (Tier 3 S8g-2, the rope on the wire, merged above S6b-1's 111): the same Python, which reproduced all three
+    // 111 values exactly (08752bda.., 1d4dfae4.., e9f5347a..), gives the 112 fence and both messages. Protocol 113
+    // (Tier 3 S9, the Great Works, built as 111 and merged above S8g-2's 112): the same Python, which reproduced
+    // all three 111 and 112 values exactly (34c05165.., 2c467c2b.., a8512ded..), gives the 113 fence and both
+    // messages. Protocol 114 (Tier 3 S6b-2, packet 86 PlanUpload): the same Python, which reproduced all three 113
+    // values exactly (cb5ebf5a.., 8f1bbc4a.., 009ea616..), gives the 114 fence and both messages. Protocol 115 (Tier 3 S8b P1, the blimp): the same Python reproduced all
+    // three 114 values exactly (3164ad9d.., 4ccb47f6.., 291270ac..) and gives the 115 fence and both messages. Protocol 116 (Tier 3 S17,
+    // the room notice): the same Python reproduced all three 115 values exactly (f8ff9506.., d9330700.., 2367d633..) and gives
+    // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
+    // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "66becf7178661d4cfce8250ecda60a6053148c3a221a9a51980c7c17e8310db3"
+        "e4a8ed267f64e6b5c9323473c0017d764f2bf4898494b9762bc9875aa09b2218"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -118,7 +132,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "ca3b75c79d596fd80f6d7e5872b949304519cc779c915752e982623fa6419b8b"
+        "b6abfd0ac86fa325e5d8343cd8d7f09048536d8e49dc0e13352cd0ba6bd9db47"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -135,7 +149,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "7da68ef3e622ab4ea5c7b72c7288fe445ab26f55629bff388dd119457b2962fd"
+        "ac4ddd734f53c7fc569e342be88d8e5034478db2620588758d791dc0f176a92f"
     );
 }
 

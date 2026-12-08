@@ -569,3 +569,77 @@ fn a_revoke_naming_a_membership_row_on_disk_leaves_the_line_in_force() {
     rig.add(&admin, absent).unwrap();
     assert!(!rig.can(child, Capability::NameTravels), "control: an id in no record still ends its line");
 }
+
+fn copy_on(to: &Keys, subject: nostr::PublicKey) -> Body {
+    Body::ChatCopy { subject, to: Some(to.public_key()), relays: vec!["wss://family.example".to_string()] }
+}
+
+/// GC-1: a `chat-copy` record turns a persona's copy on, `to: None` turns it off, the latest wins,
+/// and it is one persona's line only.
+#[test]
+fn chat_copy_is_on_off_and_the_latest_wins() {
+    let mut rig = Rig::new("chat-copy");
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let (_k, child) = persona();
+    let (_k2, sibling) = persona();
+    let (PlayerRef::Persona(child), PlayerRef::Persona(sibling)) = (child, sibling) else { unreachable!() };
+    assert_eq!(chat_copy(rig.store.household(), &child), None, "no record, no copy");
+    rig.add(&admin, copy_on(&admin, child)).unwrap();
+    let (to, relays) = chat_copy(rig.store.household(), &child).expect("on");
+    assert_eq!(to, admin.public_key());
+    assert_eq!(relays, vec!["wss://family.example".to_string()]);
+    assert_eq!(chat_copy(rig.store.household(), &sibling), None, "one persona's line only");
+    rig.add(&admin, Body::ChatCopy { subject: child, to: None, relays: Vec::new() }).unwrap();
+    assert_eq!(chat_copy(rig.store.household(), &child), None, "off");
+    // A second admin copies to themselves: the latest record wins, and it survives a restart.
+    let second = Keys::generate();
+    rig.add(&admin, Body::AdminAdd { subject: second.public_key(), ask_each_time: false }).unwrap();
+    rig.add(&admin, copy_on(&admin, child)).unwrap();
+    rig.add(&second, copy_on(&second, child)).unwrap();
+    rig.restart();
+    assert_eq!(chat_copy(rig.store.household(), &child).map(|l| l.0), Some(second.public_key()), "latest wins");
+    // A removed admin's copy ends with them; the earlier line of the admin who stays stands again.
+    rig.add(&admin, Body::AdminRemove { subject: second.public_key() }).unwrap();
+    assert_eq!(chat_copy(rig.store.household(), &child).map(|l| l.0), Some(admin.public_key()), "a removed admin reads nothing");
+}
+
+/// GC-1: a non-admin's record is refused and counts for nothing; a record with no relay, a
+/// non-`wss` relay, AxeNStax's own relay or more than three is refused; an unreadable household is
+/// no copy (a broken file never forces a copy on).
+#[test]
+fn chat_copy_needs_an_admin_good_relays_and_a_readable_household() {
+    let mut rig = Rig::new("chat-copy-refused");
+    let admin = Keys::generate();
+    rig.claim(&admin).unwrap();
+    let (_k, child) = persona();
+    let PlayerRef::Persona(child) = child else { unreachable!() };
+    let stranger = Keys::generate();
+    assert_eq!(rig.add(&stranger, copy_on(&stranger, child)).unwrap_err(), RecordError::NotAnAdmin);
+    assert_eq!(chat_copy(rig.store.household(), &child), None);
+    let bad = |relays: &[&str]| Body::ChatCopy {
+        subject: child,
+        to: Some(admin.public_key()),
+        relays: relays.iter().map(|r| r.to_string()).collect(),
+    };
+    for relays in [
+        &[][..],
+        &["ws://family.example"][..],
+        &["wss://relay.trotters.cc"][..],
+        &["wss://a.example", "wss://b.example", "wss://c.example", "wss://d.example"][..],
+        &["wss://a.example", "wss://a.example"][..],
+    ] {
+        assert!(
+            matches!(rig.add(&admin, bad(relays)), Err(RecordError::Malformed(_))),
+            "{relays:?} is refused"
+        );
+    }
+    let off_with_relays = Body::ChatCopy { subject: child, to: None, relays: vec!["wss://a.example".into()] };
+    assert!(matches!(rig.add(&admin, off_with_relays), Err(RecordError::Malformed(_))));
+    rig.add(&admin, copy_on(&admin, child)).unwrap();
+    assert!(chat_copy(rig.store.household(), &child).is_some(), "control");
+    std::fs::write(&rig.paths.grants, b"not json").unwrap();
+    rig.restart();
+    assert!(rig.store.household().restricted());
+    assert_eq!(chat_copy(rig.store.household(), &child), None, "unreadable: no copy");
+}

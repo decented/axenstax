@@ -3,6 +3,7 @@
 //! the window boundary (run-19 review HIGH-1).
 use super::c3d_door_tests::{mirror_joined, stand_door, MirrorJoined};
 use super::*;
+use crate::transport::ClientTransport as _;
 use crate::action_identity::ActionFate;
 use crate::block::OAK_DOOR;
 use crate::meta::Facing;
@@ -149,4 +150,97 @@ fn c3d_mirror_toggle_before_the_join_replace_is_applied_is_served() {
     assert!(!m.hs.disconnected[i], "never torn down");
     assert_eq!(m.fates, vec![ActionFate::Accepted], "served, not superseded");
     for y in [80, 81] { assert!(open(&m.hs.server.world, [41, y, 40]) && open(&m.world, [41, y, 40]), "open on both at y={y}"); }
+}
+
+// ─── Carrier narrow fix, note 20b: config ops during the death sync ──────
+
+use super::pack_tests::{carrier::ClientModel, Rig};
+use crate::pack_wire::{PackNote, PackOperation};
+use crate::window::WindowClick;
+
+fn kill(hs: &mut HostedServer, i: usize) {
+    let sp = &mut hs.server.players[i];
+    sp.combat.health = 0.0;
+    sp.combat.dead = true;
+}
+
+/// A Mirror joiner with an opened pack dies. Before its client applies the
+/// death sync, it makes `op` (advertising the PRE-Replace boundary, so the
+/// guard sees `death_replace` still set), changing its own window by
+/// `local`. It then applies the death sync, respawns, and presses Open on
+/// the pack with its own digest. Returns the rig, the model, the server's
+/// `window_refused` tally change, and the Open's result.
+fn op_before_death_sync(tag: &str, seed: impl Fn(&mut Rig, &mut ClientModel), op: protocol::WireWindowOp, local: impl Fn(&mut ClientModel)) -> (Rig, ClientModel, u32, crate::pack_wire::PackResult) {
+    let (mut rig, mut model) = Rig::opened(tag, None);
+    seed(&mut rig, &mut model);
+    let i = rig.joiner.i;
+    kill(&mut rig.hs, i);
+    rig.hs.tick();
+    let death_sync = rig.heard();
+    let pre_replace = rig.joiner.applied;
+    let replace = rig.hs.server.players[i].window_events.death_replace.expect("the death sync is queued");
+    assert!(pre_replace < replace, "the op advertises the pre-Replace boundary");
+    let refused_before = rig.hs.server.players[i].possession.window_refused;
+    local(&mut model);
+    let pkt = protocol::WindowOpPacket { op_seq: 1, op, digest: model.digest(&rig.hs.server.registry), events_applied: pre_replace, touched: Vec::new(), claims: Vec::new(), client_ok: true };
+    rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::WindowOp, &pkt));
+    rig.hs.tick();
+    assert!(rig.hs.server.players[i].window_events.death_replace.is_some(), "the death sync still waits");
+    let refused = rig.hs.server.players[i].possession.window_refused - refused_before;
+    assert!(rig.absorb(&mut model, death_sync).is_none());
+    rig.hs.server.players[i].dead_ticks = crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN;
+    rig.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::Respawn, &()));
+    rig.hs.tick();
+    assert!(rig.hs.server.players[i].is_present_and_alive(), "respawned");
+    let later = rig.heard();
+    assert!(rig.absorb(&mut model, later).is_none());
+    // The steed walks over to the respawned joiner.
+    let sp = &rig.hs.server.players[i];
+    let at = sp.player.pos + crate::camera::forward_from(sp.yaw, 0.0) * 1.5;
+    rig.hs.server.ecs.get::<&mut crate::entity::Position>(rig.entity).unwrap().0 = at;
+    let press = rig.press(&model, PackOperation::Open);
+    let heard = rig.dispatch(&press);
+    let opened = rig.deliver(&mut model, heard);
+    assert!(!rig.hs.disconnected[i]);
+    (rig, model, refused, opened)
+}
+
+#[test]
+fn lock_toggled_before_death_sync_still_admits_the_next_pack_action() {
+    let toggle = protocol::WireWindowOp::Click(WindowClick::ToggleLock { slot: 3 });
+    let (rig, model, refused, opened) = op_before_death_sync("carrier-20b-lock", |_, _| {}, toggle, |m| m.w.inv.set_locked_from(&[3]));
+    assert_eq!(refused, 0, "the lock toggle is served during the death sync");
+    assert_eq!(model.w.inv.locked_indices(), vec![3]);
+    assert_eq!(rig.hs.server.players[rig.joiner.i].inventory.locked_indices(), vec![3], "both copies hold the lock");
+    assert_eq!(opened.note, PackNote::Done, "the next pack action is admitted");
+}
+
+#[test]
+fn refill_set_before_death_sync_still_admits_the_next_pack_action() {
+    let on = !crate::inventory::Inventory::new().auto_refill;
+    let (rig, model, refused, opened) = op_before_death_sync("carrier-20b-refill", |_, _| {}, protocol::WireWindowOp::SetAutoRefill { on }, move |m| m.w.inv.auto_refill = on);
+    assert_eq!(refused, 0, "the refill setting is served during the death sync");
+    assert_eq!(model.w.inv.auto_refill, on);
+    assert_eq!(rig.hs.server.players[rig.joiner.i].inventory.auto_refill, on, "both copies hold the setting");
+    assert_eq!(opened.note, PackNote::Done, "the next pack action is admitted");
+}
+
+/// Control: a holding op made in the same window (a real stack picked up)
+/// is still discarded; the death's grave keeps the stack, nothing else moves.
+#[test]
+fn holding_op_during_death_replace_is_still_discarded() {
+    let dirt = crate::item::ItemStack::new_block(crate::block::DIRT, 5);
+    let seed = |rig: &mut Rig, model: &mut ClientModel| {
+        rig.hs.server.players[rig.joiner.i].inventory.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::DIRT, 5)));
+        model.w.inv.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::DIRT, 5)));
+    };
+    let pick = protocol::WireWindowOp::Click(WindowClick::Slot { slot: 0, right: false });
+    let (rig, model, refused, _) = op_before_death_sync("carrier-20b-holding", seed, pick, |m| { m.w.cursor = m.w.inv.take_slot(0); });
+    assert_eq!(refused, 1, "the holding op is discarded");
+    let sp = &rig.hs.server.players[rig.joiner.i];
+    assert!(sp.inventory.slots_iter().all(|s| s.is_none()) && sp.cursor.is_none(), "the respawned host copy holds nothing");
+    assert!(model.w.inv.slots_iter().all(|s| s.is_none()) && model.w.cursor.is_none(), "the client's copy holds nothing");
+    let graves: u32 = rig.hs.server.world.iter_graves().flat_map(|(_, grave)| grave.slots.iter().flatten()).filter(|s| s.item == dirt.item).map(|s| u32::from(s.count)).sum();
+    let floor = rig.floor(&dirt.item);
+    assert_eq!(graves + floor, 5, "the five dirt went to the grave (or its spill) once");
 }

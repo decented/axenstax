@@ -591,14 +591,10 @@ impl RetiredCommit {
         if event.as_json().as_bytes() != exact_event.as_slice() {
             return Err(Error::Invalid("retirement event bytes"));
         }
-        let tags: Vec<_> = event.tags.iter().collect();
-        let recipient: Hash = match tags.as_slice() {
-            [t] if t.as_slice().len() == 2 && t.as_slice()[0] == "p" => hex::decode(&t.as_slice()[1])
-                .ok()
-                .and_then(|v| v.try_into().ok())
-                .ok_or(Error::Invalid("retirement event route"))?,
-            _ => return Err(Error::Invalid("retirement event route")),
-        };
+        let recipient: Hash = crate::handover::stored_recipient_tag(&event, root.expiry())
+            .and_then(|p| hex::decode(p).ok())
+            .and_then(|v| v.try_into().ok())
+            .ok_or(Error::Invalid("retirement event route"))?;
         Ok(Self { core, root, event, exact_event, hash, recipient, record, aborted: false })
     }
     pub fn transfer(&self) -> Id {

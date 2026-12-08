@@ -201,7 +201,7 @@ impl Joined {
 
     /// A mined break at `cell` with hotbar `slot`, routed as the game loop
     /// routes it (`route_break`).
-    fn mine(&mut self, cell: [i32; 3], slot: usize) {
+    pub(super) fn mine(&mut self, cell: [i32; 3], slot: usize) {
         let held = self.inv.slot(slot).map(|s| s.item.clone());
         let tool = match &held { Some(Item::Tool(t)) => Some(*t), _ => None };
         let change = protocol::BlockChange { x: cell[0], y: cell[1], z: cell[2], new_block: AIR, meta: 0 };
@@ -326,7 +326,7 @@ fn torn(state: &ConnectionState) -> String {
     }
 }
 
-fn pick(durability: Option<u16>) -> Tool {
+pub(super) fn pick(durability: Option<u16>) -> Tool {
     let mut t = Tool::new(ToolType::Pickaxe, ToolMaterial::Stone);
     if let Some(d) = durability { t.durability = d; }
     t

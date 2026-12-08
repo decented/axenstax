@@ -64,6 +64,9 @@ pub struct MobBodies {
     /// Slot-indexed protection: hostile species see no body in these slots.
     /// Pet follow and Leads keep using the unfiltered positions.
     pub spawn_protected: Vec<bool>,
+    /// Tier 3 S8b P3 — the cell of every body's rope out this tick (any slot): a blimp whose keel is
+    /// one of them is hooked (`blimp::rest`).
+    pub rope_cells: Vec<glam::IVec3>,
 }
 
 impl MobBodies {
@@ -324,9 +327,15 @@ pub fn species(
     tick: u64,
     world_time: u32,
     difficulty: crate::survival::Difficulty,
+    wind: crate::wind::WindSample,
     out: &mut SimEvents,
 ) {
     use crate::survival::{scale_mob_damage, DamageCause};
+    // Tier 3 S8b P2 — every blimp: the Gas Works refill, an unridden one held still, a ridden one's
+    // wind nudge for `riding::steer` (`wind`: the authority's sea-level sample this tick).
+    // P3 — a rope on a keel hooks its blimp; then the grapple's view of every hull is rebuilt.
+    crate::blimp::rest(ecs, world, tick, wind, &bodies.rope_cells);
+    world.sky_hulls = crate::blimp::sky_hulls(ecs);
     let positions = &bodies.positions;
     // P3 — tamed-wolf companion follow.
     crate::block_interact::tick_wolf_companions(ecs, &bodies.owners(), tick);

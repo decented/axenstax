@@ -369,8 +369,8 @@ pub enum Outcome {
     Committed,
     /// The attempt was cancelled or replaced before it could be kept: nothing kept.
     Stale,
-    /// Not approved here: nothing kept, and the "Ask".
-    NeedsYes(Request),
+    /// Not approved here: nothing kept, and the "Ask" (boxed: a request is large).
+    NeedsYes(Box<Request>),
     /// Not allowed this way ([`QR_ONLY`], [`ASK_EACH_TIME`], [`SESSION_ENDED`]): nothing kept.
     Refused(&'static str),
     /// Not now ([`HOUSEHOLD_UNREADABLE`]): nothing kept, the files left as they are.
@@ -396,7 +396,7 @@ fn gate(store: &mut HouseholdStore, claimed: &PublicKey, way: Way, now: u64) -> 
         Verdict::Restricted => Err(Outcome::Unavailable(HOUSEHOLD_UNREADABLE)),
         // `false`: no proof needed (no admin here).
         Verdict::Open => Ok(false),
-        Verdict::NeedsYes => Err(Outcome::NeedsYes(ask_request(store, claimed, now))),
+        Verdict::NeedsYes => Err(Outcome::NeedsYes(Box::new(ask_request(store, claimed, now)))),
         Verdict::Prove { ask_each_time } => match way {
             Way::Restore { .. } if ask_each_time => Err(Outcome::Refused(ASK_EACH_TIME)),
             Way::Restore { signer_scoped: false } => Err(Outcome::Refused(SESSION_ENDED)),
@@ -707,6 +707,10 @@ pub struct HouseholdWatch {
     next: Option<Instant>,
     seen: Option<PolicySeen>,
     seat_limits: crate::capability::SeatLimits,
+    /// Guardian copy (GC-1): where the signed-in persona's own chat is copied, as of the last tick.
+    chat_copy: Option<(nostr::PublicKey, Vec<String>)>,
+    /// Guardian copy: whose chat is copied (the signed-in persona), named in each batch.
+    copy_subject: Option<PublicKey>,
     /// D-G4a-2: the claim question, looked at each tick.
     claim: crate::admin_page::ClaimQuestion,
 }
@@ -757,6 +761,8 @@ impl HouseholdWatch {
             owner,
         };
         self.seat_limits = crate::capability::SeatLimits::of(h, owner.as_ref());
+        self.chat_copy = owner.as_ref().and_then(|o| crate::capability::chat_copy(h, o));
+        self.copy_subject = owner.filter(|_| self.chat_copy.is_some());
         self.claim.look(h, owner);
         if self.seen.as_ref() != Some(&seen) {
             out.policy_changed = self.seen.is_some();
@@ -775,6 +781,23 @@ impl HouseholdWatch {
     /// reads, so no frame opens the household files.
     pub fn seat_limits(&self) -> &crate::capability::SeatLimits {
         &self.seat_limits
+    }
+
+    /// Guardian copy (GC-1): the key and relays the signed-in persona's own chat is copied to, as of
+    /// the last tick (none before the first, and none on an unreadable household).
+    pub fn chat_copy(&self) -> Option<&(nostr::PublicKey, Vec<String>)> {
+        self.chat_copy.as_ref()
+    }
+
+    /// Guardian copy: the persona whose chat is copied, while it is.
+    pub fn copy_subject(&self) -> Option<PublicKey> {
+        self.copy_subject
+    }
+
+    /// Test builds: set the copy line directly (no household files).
+    #[cfg(test)]
+    pub(crate) fn set_chat_copy_for_test(&mut self, line: Option<(nostr::PublicKey, Vec<String>)>) {
+        self.chat_copy = line;
     }
 
     /// D-G4a-2: the claim question is waiting for an answer (the lobby shows it).

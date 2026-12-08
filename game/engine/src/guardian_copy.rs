@@ -18,18 +18,18 @@
 //!   surveilled; a child who knows is being parented. This is a requirement, not
 //!   a nicety, and it is also what makes the feature defensible.
 //!
-//! The sending half is native-only (it needs a NIP-17 primitive and a tokio
-//! runtime; none is built yet). Everything here that shapes a payload is pure
-//! and compiled everywhere, so it is tested on both targets.
+//! Native only: the web build has no chat. Who turns it on is the household admin (Tier 3 S10a): a
+//! signed `chat-copy` record ([`crate::admin::Body::ChatCopy`]) read by
+//! [`crate::capability::chat_copy`] for the persona signed in (seat 0). GC-1 wires it: the game
+//! feeds a [`Copier`] the seat's said and heard lines, batches them, and on a full batch or on
+//! leaving the world sends one NIP-17 gift wrap (NIP-59, sealed by this install's runtime key to
+//! the guardian's key, NIP-40 expiration 30 days out) to the record's relays on a worker thread.
+//! Nothing here blocks a frame.
 
-// BRIDGE: the payload shaping and batching are written and tested, but the send
-// path (a NIP-17 wrap, not yet built) and the HUD indicator are
-// NOT wired up in this build — nothing calls this yet. Each item carries its own
-// `allow(dead_code)`; delete them as Phase 5 wires the item up.
+#![cfg(not(target_arch = "wasm32"))]
 
 /// Which way a copied line went, from the child's point of view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
 pub enum Direction {
     /// The child said it.
     Said,
@@ -38,7 +38,6 @@ pub enum Direction {
 }
 
 impl Direction {
-    #[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
     fn as_str(self) -> &'static str {
         match self {
             Direction::Said => "said",
@@ -49,7 +48,6 @@ impl Direction {
 
 /// One line of the child's conversation, as it will be copied.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
 pub struct CopiedLine {
     pub direction: Direction,
     /// The other party's npub-able pubkey, hex. For `Said`, who it went to; for
@@ -69,19 +67,17 @@ pub struct CopiedLine {
 /// line would make a child's typing rhythm visible to anyone watching relay
 /// traffic, and would put a burst of events on somebody else's relay every time
 /// a ten-year-old gets excited.
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
 pub const BATCH_LINES: usize = 20;
 
 /// A pending batch. Flushed when it fills, and on leaving the world — a copy
 /// that only arrives when the buffer happens to fill is a copy with gaps.
 #[derive(Clone, Debug, Default)]
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
 pub struct CopyBuffer {
     lines: Vec<CopiedLine>,
 }
 
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
 impl CopyBuffer {
+    #[cfg(test)]
     pub fn new() -> Self {
         CopyBuffer { lines: Vec::new() }
     }
@@ -101,6 +97,7 @@ impl CopyBuffer {
         std::mem::take(&mut self.lines)
     }
 
+    #[cfg(test)]
     pub fn pending(&self) -> usize {
         self.lines.len()
     }
@@ -112,10 +109,13 @@ impl CopyBuffer {
 /// Deliberately not JSON. A parent opening this in whatever NIP-17 client they
 /// use should be able to read it directly; a machine-readable format would
 /// serve us and not them.
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
-pub fn build_copy_body(world: &str, lines: &[CopiedLine]) -> String {
+///
+/// The batch is sealed by this install's runtime key (the player's sign-in pairing cannot sign
+/// gift wraps), so the body names whose chat it is: the persona's npub, which the guardian set
+/// the copy line for.
+pub fn build_copy_body(world: &str, subject: &str, lines: &[CopiedLine]) -> String {
     let mut out = String::new();
-    out.push_str(&format!("World chat copy — {world}\n\n"));
+    out.push_str(&format!("World chat copy — {world}\nPlayer: {subject}\n\n"));
     for line in lines {
         out.push_str(&format!(
             "[{}] {} {}: {}\n",
@@ -128,12 +128,166 @@ pub fn build_copy_body(world: &str, lines: &[CopiedLine]) -> String {
     out
 }
 
-/// The indicator text the child sees, permanently, while copy is on.
-///
-/// Worded to a child, not to a lawyer: it says what happens and who sees it, in
-/// words a ten-year-old reads without help, and it does not apologise for it.
-#[allow(dead_code)] // Phase 5 (the NIP-17 send path + HUD indicator) is not wired — see the BRIDGE note
-pub const COPY_INDICATOR: &str = "Your grown-up sees this chat";
+// The indicator text the child sees is `crate::chat_ui::COPY_INDICATOR` (drawn on the chat panel).
+
+/// How long a relay may keep a copy batch (NIP-40 `expiration`): 30 days.
+pub const COPY_EXPIRES_SECS: u64 = 30 * 24 * 60 * 60;
+
+/// The name a copied `said` line gives for who heard it: world chat goes to everyone nearby the
+/// server let hear it, never to one person.
+pub const SAID_TO: &str = "everyone nearby";
+
+/// The line the child said, as copied.
+pub fn said_line(text: &str, at_tick: u64) -> CopiedLine {
+    CopiedLine {
+        direction: Direction::Said,
+        counterpart: String::new(),
+        counterpart_name: SAID_TO.to_string(),
+        text: text.to_string(),
+        at_tick,
+    }
+}
+
+/// A line delivered to the child, as copied: a player's (or a room's) line said to them. A system
+/// line is the game talking, not a conversation, and is not copied.
+pub fn heard_line(deliver: &crate::protocol::ChatDeliverPacket, at_tick: u64) -> Option<CopiedLine> {
+    if matches!(deliver.kind, crate::protocol::ChatWireKind::System) {
+        return None;
+    }
+    Some(CopiedLine {
+        direction: Direction::Heard,
+        counterpart: deliver.from_pubkey.map(hex::encode).unwrap_or_default(),
+        counterpart_name: deliver.from_name.clone(),
+        text: deliver.text.clone(),
+        at_tick,
+    })
+}
+
+/// One batch on its way: who it is sealed to, where it goes, and its readable body.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Outgoing {
+    pub to: nostr::PublicKey,
+    pub relays: Vec<String>,
+    pub body: String,
+}
+
+/// The copy for the seat signed in: the line in force (from the household watch), the pending
+/// batch, and where a full batch goes. Owned by `GameState`.
+#[derive(Default)]
+pub struct Copier {
+    line: Option<(nostr::PublicKey, Vec<String>)>,
+    buffer: CopyBuffer,
+    world: String,
+    /// Whose chat this is (npub), named in each batch.
+    subject: String,
+    /// Test builds keep what would have been sent instead of spawning a worker.
+    #[cfg(test)]
+    pub(crate) sent: Vec<Outgoing>,
+}
+
+impl Copier {
+    /// Follow the household's copy line. A change of guardian or relays, or turning it off, first
+    /// sends what was gathered under the old line (it was copied while the child was told so).
+    pub fn set_line(&mut self, line: Option<&(nostr::PublicKey, Vec<String>)>) {
+        if self.line.as_ref() == line {
+            return;
+        }
+        self.flush();
+        self.line = line.cloned();
+    }
+
+    /// Whether copy is on (the HUD indicator shows exactly while it is).
+    pub fn is_on(&self) -> bool {
+        self.line.is_some()
+    }
+
+    /// The world the copied lines come from, named in each batch.
+    pub fn set_world(&mut self, world: &str) {
+        self.world = world.to_string();
+    }
+
+    /// The persona whose chat is copied (npub), named in each batch.
+    pub fn set_subject(&mut self, npub: &str) {
+        self.subject = npub.to_string();
+    }
+
+    /// Copy one line, if copy is on; a full batch is sent.
+    pub fn copy(&mut self, line: CopiedLine) {
+        if self.line.is_none() {
+            return;
+        }
+        if let Some(batch) = self.buffer.push(line) {
+            self.send(batch);
+        }
+    }
+
+    /// Send whatever is pending (leaving the world, or the line changing).
+    pub fn flush(&mut self) {
+        let batch = self.buffer.flush();
+        if !batch.is_empty() {
+            self.send(batch);
+        }
+    }
+
+    #[cfg(test)]
+    pub fn pending(&self) -> usize {
+        self.buffer.pending()
+    }
+
+    fn send(&mut self, batch: Vec<CopiedLine>) {
+        let Some((to, relays)) = self.line.clone() else { return };
+        let out = Outgoing { to, relays, body: build_copy_body(&self.world, &self.subject, &batch) };
+        #[cfg(test)]
+        self.sent.push(out);
+        #[cfg(not(test))]
+        send_on_worker(out);
+    }
+}
+
+/// Seal `body` to `to` as a NIP-17 direct message (kind 14 rumor, NIP-59 seal and gift wrap) signed
+/// by `keys`, with a NIP-40 expiration [`COPY_EXPIRES_SECS`] after `now` on the rumor and the wrap.
+pub async fn wrap_batch(keys: &nostr::Keys, to: &nostr::PublicKey, body: &str, now: u64) -> Result<nostr::Event, String> {
+    use nostr::{EventBuilder, Tag, Timestamp};
+    let expires = Timestamp::from(now + COPY_EXPIRES_SECS);
+    let rumor = EventBuilder::private_msg_rumor(*to, body)
+        .tags([Tag::expiration(expires)])
+        .custom_created_at(Timestamp::from(now))
+        .build(keys.public_key());
+    EventBuilder::gift_wrap(keys, to, rumor, [Tag::expiration(expires)]).await.map_err(|e| e.to_string())
+}
+
+/// Seal and publish one batch on its own thread: the runtime key is read there (never on a frame),
+/// and each relay gets the same wrap. A relay that refuses is logged; the copy is not retried.
+#[cfg(not(test))]
+fn send_on_worker(out: Outgoing) {
+    let spawned = std::thread::Builder::new().name("guardian-copy".into()).spawn(move || {
+        let keys = match crate::runtime_identity::load_or_mint_runtime(&crate::runtime_identity::runtime_key_path()) {
+            Ok(k) => k,
+            Err(e) => return log::warn!("[guardian-copy] no runtime key: {e}"),
+        };
+        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+            Ok(rt) => rt,
+            Err(e) => return log::warn!("[guardian-copy] no runtime: {e}"),
+        };
+        rt.block_on(async move {
+            let now = nostr::Timestamp::now().as_secs();
+            let ev = match wrap_batch(&keys, &out.to, &out.body, now).await {
+                Ok(ev) => ev,
+                Err(e) => return log::warn!("[guardian-copy] could not seal: {e}"),
+            };
+            use nostr::JsonUtil;
+            let json = ev.as_json();
+            for relay in &out.relays {
+                if let Err(e) = crate::server_identity::admin_relay::publish_event(relay, &json).await {
+                    log::warn!("[guardian-copy] {relay}: {e}");
+                }
+            }
+        });
+    });
+    if let Err(e) = spawned {
+        log::warn!("[guardian-copy] could not start the worker: {e}");
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -182,26 +336,127 @@ mod tests {
     fn the_body_carries_both_directions_readably() {
         let body = build_copy_body(
             "Home",
+            "npub1child",
             &[
                 line(Direction::Heard, "want to build?", 10),
                 line(Direction::Said, "yes!", 12),
             ],
         );
         assert!(body.contains("World chat copy — Home"));
+        assert!(body.contains("Player: npub1child"), "the body names whose chat it is");
         assert!(body.contains("heard Pal: want to build?"));
         assert!(body.contains("said Pal: yes!"));
     }
 
     #[test]
     fn an_empty_batch_still_names_the_world() {
-        let body = build_copy_body("Home", &[]);
+        let body = build_copy_body("Home", "npub1child", &[]);
         assert!(body.contains("Home"));
     }
 
     /// The indicator has to be readable by the child it is about.
     #[test]
     fn the_indicator_is_plain_and_says_who_sees_it() {
-        assert!(COPY_INDICATOR.to_lowercase().contains("grown-up"));
-        assert!(COPY_INDICATOR.len() < 48, "must fit a HUD line");
+        assert!(crate::chat_ui::COPY_INDICATOR.to_lowercase().contains("grown-up"));
+        assert!(crate::chat_ui::COPY_INDICATOR.len() < 48, "must fit a HUD line");
+    }
+
+    fn deliver(kind: crate::protocol::ChatWireKind, from: &str, text: &str) -> crate::protocol::ChatDeliverPacket {
+        crate::protocol::ChatDeliverPacket {
+            from_pubkey: Some([7u8; 32]),
+            from_name: from.to_string(),
+            text: text.to_string(),
+            kind,
+            room_shared: false,
+            from_copied: false,
+        }
+    }
+
+    fn guardian() -> (nostr::PublicKey, Vec<String>) {
+        (nostr::Keys::generate().public_key(), vec!["wss://family.example".to_string()])
+    }
+
+    /// GC-1: a copied seat's said and heard lines go into the copy; a system line does not, and a
+    /// line between two other players never reaches this client, so there is nothing to copy.
+    #[test]
+    fn a_copied_seat_copies_said_and_heard_only() {
+        use crate::protocol::ChatWireKind;
+        let mut c = Copier::default();
+        let line = guardian();
+        c.set_line(Some(&line));
+        c.set_world("Home");
+        c.copy(said_line("hello", 1));
+        for d in [deliver(ChatWireKind::Player, "Pal", "hi back"), deliver(ChatWireKind::System, "", "Pal joined")] {
+            if let Some(l) = heard_line(&d, 2) {
+                c.copy(l);
+            }
+        }
+        assert_eq!(c.pending(), 2, "said and heard, not the system line");
+        c.flush();
+        let [out] = c.sent.as_slice() else { panic!("one batch on leaving: {:?}", c.sent) };
+        assert_eq!(out.to, line.0);
+        assert_eq!(out.relays, line.1);
+        assert!(out.body.contains("said everyone nearby: hello"));
+        assert!(out.body.contains("heard Pal: hi back"));
+        assert!(!out.body.contains("joined"));
+    }
+
+    #[test]
+    fn with_copy_off_nothing_is_gathered_or_sent() {
+        let mut c = Copier::default();
+        assert!(!c.is_on());
+        c.copy(said_line("hello", 1));
+        c.flush();
+        assert_eq!(c.pending(), 0);
+        assert!(c.sent.is_empty());
+    }
+
+    /// Turning copy off (or to another guardian) sends what was gathered while the child was told.
+    #[test]
+    fn a_line_change_sends_the_old_batch_first() {
+        let mut c = Copier::default();
+        let first = guardian();
+        c.set_line(Some(&first));
+        c.copy(said_line("one", 1));
+        c.set_line(None);
+        assert!(!c.is_on());
+        assert_eq!(c.sent.len(), 1);
+        assert_eq!(c.sent[0].to, first.0);
+        c.copy(said_line("two", 2));
+        assert_eq!(c.pending(), 0, "nothing is gathered once it is off");
+    }
+
+    /// The wrap is NIP-17 to the guardian (the guardian can open it) and both the wrap and the
+    /// message expire 30 days out.
+    #[test]
+    fn the_batch_is_a_gift_wrap_to_the_guardian_that_expires() {
+        let child = nostr::Keys::generate();
+        let parent = nostr::Keys::generate();
+        let now = 1_800_000_000;
+        let ev = pollster::block_on(wrap_batch(&child, &parent.public_key(), "World chat copy — Home", now)).unwrap();
+        assert_eq!(ev.kind, nostr::Kind::GiftWrap);
+        let expires = nostr::Timestamp::from(now + COPY_EXPIRES_SECS);
+        assert_eq!(ev.tags.expiration(), Some(&expires));
+        let opened = pollster::block_on(nostr::nips::nip59::UnwrappedGift::from_gift_wrap(&parent, &ev)).unwrap();
+        assert_eq!(opened.sender, child.public_key());
+        assert_eq!(opened.rumor.kind, nostr::Kind::PrivateDirectMessage);
+        assert_eq!(opened.rumor.content, "World chat copy — Home");
+        assert_eq!(opened.rumor.tags.expiration(), Some(&expires));
+    }
+
+    /// GC-1: the child's indicator is on the chat panel exactly while copy is on (the game sets the
+    /// flag from the copier each frame), beside the room notice, and gone when it is turned off.
+    #[test]
+    fn the_indicator_shows_exactly_while_copy_is_on() {
+        let mut c = Copier::default();
+        let mut chat = crate::chat_ui::ChatState::new();
+        chat.room_shared = true;
+        for line in [Some(guardian()), None, Some(guardian())] {
+            c.set_line(line.as_ref());
+            chat.guardian_copy = c.is_on();
+            let notices = chat.notices();
+            assert_eq!(notices.contains(&crate::chat_ui::COPY_INDICATOR), line.is_some(), "{line:?}");
+            assert!(notices.contains(&crate::chat_ui::ROOM_NOTICE), "the room notice stays too");
+        }
     }
 }

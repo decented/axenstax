@@ -22,12 +22,13 @@ impl HostedServer {
         let raw = crate::window_events::pack_raw_marker(sp, &self.server.registry).map_err(|_| PackNote::Updated)?;
         if !sp.is_present_and_alive() || request.actor_respawns != sp.respawns || sp.window_events.predates_replace(action.events_applied) { return Err(PackNote::Dead); }
         if !sp.window_events.accepts_boundary(action.events_applied) { return Err(PackNote::Updated); }
-        if request.hotbar_slot >= 9 || raw.digest_with(sp.station, None) != request.before { return Err(PackNote::Updated); }
-        if matches!(request.operation, PackOperation::Close { .. }) {
-            let PackOperation::Close { incarnation } = request.operation else { unreachable!() };
-            if sp.pack_session.is_some_and(|session| session.target != request.target || session.incarnation != incarnation) { return Err(PackNote::Updated); }
+        // A Close moves no holding: it skips the digest (carrier narrow fix;
+        // `serve_pack` answers a drifted one with a no-install fate).
+        if let PackOperation::Close { incarnation } = request.operation {
+            if request.hotbar_slot >= 9 || sp.pack_session.is_some_and(|session| session.target != request.target || session.incarnation != incarnation) { return Err(PackNote::Updated); }
             return Ok(Attempt { window: crate::window_events::pack_canonical_window(sp, &self.server.registry).map_err(|_| PackNote::Updated)?, view: None, session: None, effect: CargoEffect::None, spill: None });
         }
+        if request.hotbar_slot >= 9 || raw.digest_with(sp.station, None) != request.before { return Err(PackNote::Updated); }
         let ContainerTarget::Entity(id) = request.target else { return Err(PackNote::NoPack) };
         let initial = matches!(request.operation, PackOperation::Equip | PackOperation::Open);
         let entity = if initial {

@@ -300,3 +300,106 @@ fn a_strict_seats_own_bag_and_chest_view_follow_its_fuel_deposit_and_every_draw_
         s.assert_agree(FUEL, &format!("{why}: after the burn"));
     }
 }
+
+// ── Tier 3 S8a, diff review 3 — the Gas Works's same-beat order on a REAL Strict client ─────────────────
+
+/// A Gas Works at `B` (the Bloomery's cell in the rigs above), its Lever east (`on`), its fuel chest above holding
+/// `coal` coal and nothing burning.
+fn gas_works(w: &mut crate::world::World, on: bool, coal: u8) {
+    use crate::power::{PowerDeviceData, PowerDeviceKind};
+    let at = (B[0], B[1], B[2]);
+    w.set_block(at.0, at.1, at.2, crate::block::GAS_WORKS);
+    w.insert_power_device(at, PowerDeviceData::new(PowerDeviceKind::GasWorks, crate::meta::Facing::North));
+    crate::places::works::follow_block(w, at, AIR, crate::block::GAS_WORKS);
+    let lever = (B[0] + 1, B[1], B[2]);
+    w.set_block(lever.0, lever.1, lever.2, crate::block::LEVER);
+    let mut dev = PowerDeviceData::new(PowerDeviceKind::Lever, crate::meta::Facing::North);
+    dev.on = on;
+    w.insert_power_device(lever, dev);
+    w.set_block(FUEL[0], FUEL[1], FUEL[2], crate::block::CHEST);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = Some(ItemStack::new_material(MaterialId::Coal, coal));
+    w.insert_chest((FUEL[0], FUEL[1], FUEL[2]), chest);
+}
+
+/// The burn ticks the Gas Works's drawn units still hold: its burn time left plus its timer (no charge yet).
+fn gas_works_bank(w: &crate::world::World) -> u32 {
+    let at = (B[0], B[1], B[2]);
+    let burn = w.power_device_at(at).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    burn + w.places.machines[&at].timer
+}
+
+/// A Strict seat (dedicated or lent) with the Gas Works's fuel chest open, its view applied, the Lever thrown.
+fn gas_works_seat(tag: &str, lent: bool) -> Seat {
+    let mut s = Seat::new(tag, lent, 1);
+    gas_works(s.world(), false, 1);
+    s.ui.open_container_joined(&mut s.rc, FUEL, &s.inv, &s.armour, &s.offhand).expect("reserved and sent");
+    let open = s.newest();
+    for _ in 0..3 {
+        s.pump();
+    }
+    assert!(s.retired(open), "the open was answered");
+    s.world().power_device_at_mut((B[0] + 1, B[1], B[2])).expect("the Lever").on = true;
+    s
+}
+
+/// Same-beat order on a real Strict client, dedicated and lent: its own view of the fuel chest holds the last
+/// coal (nothing burning) and it takes it through the reserving entry point so the take lands in the tick whose
+/// machine step draws it. Dedicated (inbound before the machine): Accepted, the coal is in its own bag and the
+/// server's copy, its own view and the chest are empty and equal, nothing burns, the session stays. Lent (the
+/// early machine phase before the inbound pass): the draw wins, the coal is in the burn bank, the take commits
+/// nothing (`NormalisedAcceptedNoop`) and the Strict session is closed; the server's copy of the bag holds no
+/// coal. One coal either way.
+#[test]
+fn a_strict_seats_take_of_the_last_coal_on_the_draw_beat_follows_each_executions_order() {
+    use crate::action_identity::ActionFate;
+    let coal = Item::Material(MaterialId::Coal);
+    for lent in [false, true] {
+        let why = if lent { "lent" } else { "dedicated" };
+        // The pumps from the Lever's throw to the draw, on a fresh seat of the same kind (fresh seats run alike).
+        let n = {
+            let mut p = gas_works_seat("last-coal-probe", lent);
+            (1..=8).find(|_| {
+                p.pump();
+                p.world_ref().chest_at((FUEL[0], FUEL[1], FUEL[2])).is_some_and(|c| c.slots[0].is_none())
+            })
+            .unwrap_or_else(|| panic!("{why}: no draw within two machine steps"))
+        };
+        let mut s = gas_works_seat("last-coal", lent);
+        for _ in 1..n {
+            s.pump();
+        }
+        assert_eq!((s.view_units(&coal), gas_works_bank(s.world_ref())), (1, 0), "{why}: its own view holds the last coal, nothing burns");
+        s.assert_agree(FUEL, &format!("{why}: before the take"));
+        let eye = s.hs.server.players[s.i].player.eye_pos();
+        let ctx = ClickCtx::new(false, Station::Player, eye, |_| AIR).with_shared(true);
+        let mirror = s.mirror.as_mut().expect("open").as_mut();
+        let applied = s.ui
+            .apply_container_click_joined(&mut s.rc, &mut s.inv, &mut s.armour, &mut s.offhand, mirror, FUEL, &ContainerClick::Withdraw { slot: 0, all: true }, &ctx, &s.reg)
+            .expect("reserved and sent");
+        assert!(applied.result.ok(), "{why}: predicted");
+        let take = s.newest();
+        let chest_coal = |s: &Seat| s.world_ref().chest_at((FUEL[0], FUEL[1], FUEL[2])).map_or(0, |c| c.slots.iter().flatten().filter(|st| st.item == coal).map(|st| u32::from(st.count)).sum::<u32>());
+        let server_coal = |s: &Seat| s.hs.server.players[s.i].inventory.slots_iter().flatten().filter(|st| st.item == coal).map(|st| u32::from(st.count)).sum::<u32>();
+        if lent {
+            // The take is refused with the session; pump without the all-Accepted receipt check.
+            match s.host.as_mut() {
+                Some(h) => h.lend_tick(&mut s.hs),
+                None => unreachable!(),
+            }
+            s.rc.poll();
+            let fate = s.hs.server.players[s.i].action_results.as_mut().and_then(|r| r.repeat(take)).map(|r| r.fate);
+            assert_eq!(fate, Some(ActionFate::NormalisedAcceptedNoop), "{why}: the draw was first; the take commits nothing");
+            assert!(s.hs.slot_is_free(s.i), "{why}: the Strict session is closed");
+            assert_eq!((chest_coal(&s), server_coal(&s), gas_works_bank(s.world_ref())), (0, 0, 4_800), "{why}: the coal is in the burn bank");
+        } else {
+            for _ in 0..3 {
+                s.pump();
+            }
+            assert!(s.retired(take), "{why}: the take was answered Accepted and retired");
+            assert_eq!((chest_coal(&s), server_coal(&s), gas_works_bank(s.world_ref())), (0, 1, 0), "{why}: the take was first; nothing burns");
+            assert_eq!((s.view_units(&coal), s.inv.slots_iter().flatten().filter(|st| st.item == coal).count()), (0, 1), "{why}: its own view and bag");
+            s.assert_agree(FUEL, &format!("{why}: after the take"));
+        }
+    }
+}

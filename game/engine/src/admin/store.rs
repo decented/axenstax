@@ -265,6 +265,7 @@ fn ends_with_removal(r: &VerifiedRecord) -> bool {
             | Body::AdminsIKnow { .. }
             | Body::ApprovalSwitch { on: false }
             | Body::ClearCarried
+            | Body::ChatCopy { to: Some(_), .. }
     )
 }
 

@@ -38,6 +38,13 @@ pub fn cell_changes(world: &World, cells: &[(i32, i32, i32)]) -> Vec<BlockChange
         .collect()
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam (Tier 3 S7, T10): crew records the dedicated/owned machine phase's own batch held on this
+    /// thread. Its batch has no local client, so this stays 0 whatever it stamps.
+    pub(crate) static DEDICATED_CREW_RECORDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl GameServer {
     /// Dedicated/owned machine phase. A lending authority uses the same rules
     /// at its host's early phase instead of running this a second time.
@@ -60,6 +67,8 @@ impl GameServer {
             &mut batch, &mut self.pending_block_changes, |world, pos| {
                 crate::explosion::apply_joiner_blast_damage(players, world, registry, pos, rules.mode);
             });
+        #[cfg(test)]
+        DEDICATED_CREW_RECORDS.with(|c| c.set(c.get() + batch.crew_visuals.len()));
     }
 
     pub(crate) fn tick_hoppers(&mut self) {

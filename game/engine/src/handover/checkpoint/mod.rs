@@ -57,6 +57,11 @@ fn validate_metadata(meta: &WorldMeta) -> Result<()> {
 pub(crate) fn validate_neutral_for_tests(save: &WorldSave) -> std::result::Result<(), String> {
     validate_neutral(save).map_err(|e| format!("{e:?}"))
 }
+/// The exact checkpoint reader of a `world.dat` member, its refusal as text (Tier 3 S9-2's tests).
+#[cfg(test)]
+pub(crate) fn decode_world_for_tests(bytes: &[u8]) -> std::result::Result<WorldSave, String> {
+    bounded_decode::world(bytes).map_err(|e| format!("{e:?}"))
+}
 fn validate_neutral(save: &WorldSave) -> Result<()> {
     if save.local_personal.is_some() || !save.players.is_empty()
         || save.player_offhands.is_some()
@@ -76,6 +81,12 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
     // Tier 3 S12a (D14): a line names a person (the source host's contact); a neutral copy carries none.
     if save.gates.is_some() {
         return Err(Error::Invalid("a line names a person"));
+    }
+    // Tier 3 S9-2: the Works (field 69) of a neutral copy hold no home credit, no `home_as` and no working
+    // figure. A field past the cap never reaches here from a member (its decoder refuses the length before it
+    // copies a byte, `works::state::blob`, S9-2 fix round); one that does is refused too, never decoded.
+    if crate::works::save::check_neutral(&save.works).is_err() {
+        return Err(Error::Invalid("a Work names the home credit or carries a working figure"));
     }
     if save.authority_clock.as_ref().is_some_and(|clock| !clock.is_valid()) {
         return Err(Error::Invalid("world clock out of range"));
@@ -113,7 +124,8 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
             Pet::Steed { data, .. } | Pet::Steed2 { data, .. } => data.kept_by.is_some(),
             Pet::Steed3 { data, keeper, .. } => data.kept_by.is_some()
                 || matches!(keeper, crate::horse_ai::SteedKeeper::LegacyLocal(_)),
-            Pet::Authored { .. } => false,
+            // Tier 3 S8b — a blimp names no seat.
+            Pet::Authored { .. } | Pet::Blimp { .. } => false,
         });
     if unmapped {
         return Err(Error::Invalid("seat-numbered ownership"));

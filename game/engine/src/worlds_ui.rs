@@ -58,14 +58,14 @@ pub(crate) mod words {
     pub const HOST_LAN: &str = "Host on this network";
     pub const HOST_ONLINE: &str = "Host for friends online";
 
-    /// The per-world Stash toggle in More ⋯ (off / on, not yet confirmed / on).
-    pub const KEEP_OFF: &str = "Keep in your Stash: Off";
-    pub const KEEP_ON_UNCONFIRMED: &str = "Keep in your Stash: On…";
-    pub const KEEP_ON: &str = "Keep in your Stash: On";
-    pub const KEEP_OFF_HINT: &str = "Off — this world stays on this device. Tap or click to start stashing it.";
-    pub const KEEP_ON_HINT: &str = "On — this world is in your Stash; open it on any device.";
-    pub const KEEP_ON_UNCONFIRMED_HINT: &str =
-        "On — not in your Stash yet. Save the world (with a Stash sign-in) to upload it.";
+    /// The world page's one line on where a world is (S17, B27): no backup is promised, because nothing
+    /// uploads a world. A phone says device.
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+    pub const LIVES_HERE: &str = "This world lives on this computer.";
+    #[cfg(target_arch = "wasm32")]
+    pub const LIVES_HERE: &str = "This world lives in this browser.";
+    #[cfg(target_os = "android")]
+    pub const LIVES_HERE: &str = "This world lives on this device.";
 }
 
 /// From this safe width, world detail sits beside the grid instead of over it.
@@ -395,12 +395,7 @@ mod tests {
             LOOK_UP_HINT,
             HOST_LAN,
             HOST_ONLINE,
-            KEEP_OFF,
-            KEEP_ON_UNCONFIRMED,
-            KEEP_ON,
-            KEEP_OFF_HINT,
-            KEEP_ON_HINT,
-            KEEP_ON_UNCONFIRMED_HINT,
+            LIVES_HERE,
         ] {
             for name in ["Fray", "Ingle", "Bothy", "WildBloom"] {
                 assert!(!w.contains(name), "{w:?} names {name}");

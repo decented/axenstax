@@ -43,6 +43,23 @@ pub enum KeepRole {
     Asleep,
 }
 
+impl KeepRole {
+    /// Decision 2 — a world's keep role from its session kind, as `GameState::fix_keep_role` fixes it at every
+    /// world entry and hosted attach: a joined client's world keeps nothing (`Off`); the client world of a
+    /// two-world `--no-lend` host sleeps (`Asleep`); every other world keeps, a standalone session in a process
+    /// that carries `--no-lend` included. (The Great Works sleep in that process all the same:
+    /// `works::save::role`.)
+    pub fn for_session(joined: bool, two_world_host: bool) -> KeepRole {
+        if joined {
+            KeepRole::Off
+        } else if two_world_host {
+            KeepRole::Asleep
+        } else {
+            KeepRole::Keeps
+        }
+    }
+}
+
 /// The binding of one plaque cell: the marker of the body its build used, and whether a village installed
 /// it (restores the cell's `procgen_plaque_sources` flag on load).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

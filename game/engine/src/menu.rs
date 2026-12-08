@@ -40,7 +40,6 @@ pub enum MenuDialog {
         seed: String,
         creative: bool,
         commands_enabled: bool,
-        cloud_save: bool,
         // Blank-canvas world config (Task B3)
         world_type: String,   // "normal" | "flat"
         ground: String,       // "none"|"grass"|"sand"|"stone"|"dirt"|"snow"|"water"
@@ -335,7 +334,6 @@ pub(crate) fn new_create_dialog() -> MenuDialog {
         seed: String::new(),
         creative: false,
         commands_enabled: true,
-        cloud_save: false,
         world_type: "normal".to_string(),
         ground: "grass".to_string(),
         water_depth: 3,
@@ -1330,7 +1328,6 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
             | CardAction::Host
             | CardAction::Fork
             | CardAction::Edit
-            | CardAction::ToggleStash
     ) && let Some(why) = save::world_open_refusal(&state.worlds[idx].folder_name)
     {
         state.notice = Some(why);
@@ -1397,23 +1394,6 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
             // Fallback path: write to world-transfer/ folder without a dialog.
             let name = state.worlds[idx].folder_name.clone();
             state.transfer_status = Some(native_export_world(&name));
-        }
-        CardAction::ToggleStash => {
-            // Flip the per-world Stash opt-in and persist. Native-only trigger
-            // (see the `stash_button_style`/`stash_hint` button, itself
-            // `#[cfg(not(wasm32))]`) — the web push-to-cloud branch that used to
-            // live here was removed 2026-07-09 (confirmed dead: this handler was
-            // never reachable on a wasm32 build in the first place, since its
-            // only trigger button doesn't compile in on web; see
-            // docs/superpowers/specs/2026-07-09-give-aliases-and-dead-web-stash-code.md).
-            let new_val = !state.worlds[idx].meta.cloud_save;
-            state.worlds[idx].meta.cloud_save = new_val;
-            let folder = state.worlds[idx].folder_name.clone();
-            let mut meta = state.worlds[idx].meta.clone();
-            keep_disk_pop_secret(&folder, &mut meta);
-            if let Err(e) = save::save_world_meta(&folder, &meta) {
-                log::error!("Failed to persist Stash toggle: {e}");
-            }
         }
         CardAction::None => {}
     }
@@ -2163,11 +2143,10 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
 
     // Draw any active dialog on top
     match state.dialog.clone() {
-        MenuDialog::Create { name, seed, creative, commands_enabled, cloud_save,
+        MenuDialog::Create { name, seed, creative, commands_enabled,
                              world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick } => {
             let mut creative_flag = creative;
             let mut commands_flag = commands_enabled;
-            let mut cloud_flag = cloud_save;
             let mut world_type_flag = world_type;
             let mut ground_flag = ground;
             let mut water_depth_flag = water_depth;
@@ -2176,7 +2155,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             let mut pace_flag = pace_pick;
             let result = draw_create_dialog(
                 ctx, &name, &seed,
-                &mut creative_flag, &mut commands_flag, &mut cloud_flag,
+                &mut creative_flag, &mut commands_flag,
                 &mut world_type_flag, &mut ground_flag, &mut water_depth_flag,
                 &mut time_lock_flag, &mut mobs_flag, &mut pace_flag,
             );
@@ -2185,7 +2164,6 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     state.dialog = MenuDialog::Create {
                         name: new_name, seed: new_seed,
                         creative: creative_flag, commands_enabled: commands_flag,
-                        cloud_save: cloud_flag,
                         world_type: world_type_flag, ground: ground_flag,
                         water_depth: water_depth_flag, time_lock: time_lock_flag,
                         mobs_enabled: mobs_flag, pace_pick: pace_flag,
@@ -2228,7 +2206,6 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         meta.mark_creative();
                     }
                     meta.commands_enabled = commands_flag;
-                    meta.cloud_save = cloud_flag;
                     // Blank-canvas world config (Task B3)
                     meta.world_type = world_type_flag.clone();
                     meta.ground = ground_flag;
@@ -2250,7 +2227,6 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     meta.satoshi_enabled = (meta.world_type == "normal"
                         || meta.world_type == "testlab")
                         && (meta.game_mode == "survival" || meta.game_mode == "creative");
-                    log::info!("[axe-cloud] create '{folder}': cloud_save={cloud_flag}");
                     if let Err(e) = save::save_world_meta(&folder, &meta) {
                         log::error!("Failed to save world meta: {e}");
                     }
@@ -2733,8 +2709,6 @@ pub(crate) enum CardAction {
     Host,
     Edit,
     Fork,
-    /// Flip this world's Stash opt-in (cloud_save) on/off.
-    ToggleStash,
     Delete,
     /// WASM only — "Back up to file" (download the packed world blob).
     #[cfg(target_arch = "wasm32")]
@@ -3321,7 +3295,6 @@ fn draw_create_dialog(
     seed: &str,
     creative: &mut bool,
     commands_enabled: &mut bool,
-    cloud_save: &mut bool,
     // Blank-canvas world config (Task B3)
     world_type: &mut String,
     ground: &mut String,
@@ -3336,10 +3309,6 @@ fn draw_create_dialog(
     let mut cancelled = false;
     let mut creative_buf = *creative;
     let mut commands_buf = *commands_enabled;
-    // `mut` only on native — the web build gates the Stash toggle out (local
-    // sandbox), so cloud_buf is never reassigned there.
-    #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
-    let mut cloud_buf = *cloud_save;
     let mut world_type_buf = world_type.clone();
     let mut ground_buf = ground.clone();
     let mut water_depth_buf = *water_depth;
@@ -3579,46 +3548,6 @@ fn draw_create_dialog(
             }
         });
 
-        // Stash toggle — per-world cloud save, default OFF (privacy-first).
-        // OFF keeps the world on this device; ON makes it open on any
-        // device (pushed to the player's Stash on save). Stored in
-        // WorldMeta.cloud_save. Spec: 2026-06-02-stash-opt-in-toggle-design.md
-        // Native-only: web is a login-free local sandbox with no Stash — the
-        // lobby nudges to the desktop app instead. On web `cloud_buf` stays at
-        // its default (OFF), so web worlds are always local.
-        // S11b G2 (red line 4): hidden on native too until a real upload exists (`save::STASH_UPLOADS`).
-        #[cfg(not(target_arch = "wasm32"))]
-        if crate::save::STASH_UPLOADS {
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("SAVE TO YOUR STASH").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(if cloud_buf {
-                    "On — open this world on any device"
-                } else {
-                    "Off — this world stays on this device"
-                }).size(11.0).color(egui::Color32::from_rgb(85, 85, 102)));
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let on_color = if cloud_buf { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-                let off_color = if !cloud_buf { egui::Color32::from_rgb(199, 143, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-                if ui.add(egui::Button::new(egui::RichText::new("📦 ON").size(14.0).color(on_color))
-                    .min_size(egui::vec2(175.0, 36.0))
-                    .fill(if cloud_buf { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                    .corner_radius(egui::CornerRadius::same(6))
-                ).clicked() {
-                    cloud_buf = true;
-                }
-                if ui.add(egui::Button::new(egui::RichText::new("OFF").size(14.0).color(off_color))
-                    .min_size(egui::vec2(175.0, 36.0))
-                    .fill(if !cloud_buf { egui::Color32::from_rgb(60, 35, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                    .corner_radius(egui::CornerRadius::same(6))
-                ).clicked() {
-                    cloud_buf = false;
-                }
-            });
-        }
-
         ui.add_space(20.0);
 
         // Buttons
@@ -3655,7 +3584,6 @@ fn draw_create_dialog(
     // Write back toggles so the caller can persist them in MenuDialog state
     *creative = creative_buf;
     *commands_enabled = commands_buf;
-    *cloud_save = cloud_buf;
     *world_type = world_type_buf;
     *ground = ground_buf;
     *water_depth = water_depth_buf;
@@ -3976,9 +3904,6 @@ pub const PAUSE_SWITCH_CREATIVE: i32 = 5;
 /// Open the "Your look" skin-customisation panel (cross-platform — native
 /// uploads via an OS PNG picker, WASM via the web file dialog + Stash).
 pub const PAUSE_CUSTOMISE_SKIN: i32 = 6;
-/// The Stash toggle was flipped — caller persists the new `cloud_save` value
-/// (the menu mutated it in place) and keeps the pause menu open.
-pub const PAUSE_STASH_TOGGLED: i32 = 7;
 /// Open the Settings panel (Spec 39; labelled "Graphics" until the panel also held sound, chat and camera). Cross-platform.
 pub const PAUSE_OPEN_SETTINGS: i32 = 8;
 /// Trial pause menu: restart the active trial/challenge in place (fresh run).
@@ -4008,7 +3933,7 @@ const PAUSE_COLORS: &[egui::Color32] = &[
 /// the crash-recovery autosave "Quit Without Saving" would keep (after a failed
 /// save, or in a session opened from it — `world_exit::SessionSaves`); the
 /// button and its warning then say so rather than promise a discard.
-pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, cloud_save: &mut bool, is_trial: bool, kept_autosave: Option<&str>) -> i32 {
+pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>) -> i32 {
     let mut clicked = -1i32;
     // On a phone (the card rule of the dialogs) the leave buttons stay pinned at the top and
     // the other controls scroll under them, so nothing that leaves the menu is off screen.
@@ -4235,44 +4160,14 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     }
                     }
                 } else {
-                    // Stash toggle — flip whether this world also saves online.
-                    // Native-only: web is a local sandbox with no Stash (the lobby
-                    // nudges to the desktop app). On web the Save buttons below just
-                    // save locally and *cloud_save stays false.
-                    // S11b G2 (red line 4): hidden until a real upload exists (`save::STASH_UPLOADS`).
-                    #[cfg(not(target_arch = "wasm32"))]
-                    if rest && crate::save::STASH_UPLOADS {
-                        let stash_label = if *cloud_save {
-                            "📦 Stash: ON — also saved online (tap for off)"
-                        } else {
-                            "📦 Stash: OFF — only on this device (tap for on)"
-                        };
-                        let stash_btn = egui::Button::new(
-                            egui::RichText::new(stash_label)
-                                .size(14.0)
-                                .color(if *cloud_save { egui::Color32::from_rgb(140, 210, 140) } else { egui::Color32::from_rgb(170, 170, 180) }),
-                        )
-                        .min_size(egui::vec2(button_width, 38.0))
-                        .fill(if *cloud_save { egui::Color32::from_rgb(28, 48, 28) } else { PANEL_BG })
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .stroke(egui::Stroke::new(1.0_f32, if *cloud_save { egui::Color32::from_rgb(60, 110, 60) } else { egui::Color32::from_rgb(50, 50, 60) }));
-                        if ui.add(stash_btn).clicked() {
-                            *cloud_save = !*cloud_save;
-                            clicked = PAUSE_STASH_TOGGLED;
-                        }
-                        ui.add_space(8.0);
-                    }
-
                     // Normal pause menu buttons. Save / Save and Quit reflect the
                     // Stash state so the player sees exactly what will happen.
                     if leave {
-                    // S11b G2 (red line 4): a Save button names the Stash only when a save really stashes.
-                    let stashes = *cloud_save && crate::save::STASH_UPLOADS;
                     for (i, (&base_label, &color)) in PAUSE_LABELS.iter().zip(PAUSE_COLORS.iter()).enumerate() {
                         let label: String = if i as i32 == PAUSE_SAVE {
-                            if stashes { "Save & Stash" } else { "Save" }.to_string()
+                            "Save".to_string()
                         } else if i as i32 == PAUSE_SAVE_QUIT {
-                            if stashes { "Save, Stash & Quit" } else { "Save and Quit" }.to_string()
+                            "Save and Quit".to_string()
                         } else if i as i32 == PAUSE_QUIT_NO_SAVE {
                             crate::world_exit::quit_no_save_label(kept_autosave)
                         } else {
@@ -5872,12 +5767,6 @@ mod tests {
         assert!(state.notice.take().is_some(), "no reason shown for Edit");
         // ...and the write the Edit dialog would make is refused by the saver itself.
         assert!(save::save_world_meta(name, &state.worlds[idx].meta).is_err());
-
-        // Stash toggle.
-        let stash_before = state.worlds[idx].meta.cloud_save;
-        super::handle_card_action(&mut state, idx, super::CardAction::ToggleStash);
-        assert_eq!(state.worlds[idx].meta.cloud_save, stash_before, "the card's Stash flag flipped");
-        assert!(state.notice.take().is_some(), "no reason shown for Stash");
 
         // Fork.
         super::handle_card_action(&mut state, idx, super::CardAction::Fork);

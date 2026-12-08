@@ -129,7 +129,7 @@ pub const ASK_IN_BUILD: [bool; 13] = [
     true, true, // 8, 9: Sawmill and grove (S3)
     true, // 10: Stone Mill (S3)
     true, // 11: Bloomery (S5)
-    false, // 12: Gas Works (S8)
+    true, // 12: Gas Works (S8a)
 ];
 
 /// The asks of each rung, in id order.

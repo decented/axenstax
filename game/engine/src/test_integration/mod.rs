@@ -85,6 +85,9 @@ pub mod joiner_authority;
 mod access_revocation; // A policy change reaches players already in the world.
 // D1 — a host lends its world to its server: one world, one sim.
 pub mod lent_world;
+// Tier 3 S6b-1 (B7) — a joined seat's Plan read and take on a lent world.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_copy_lent;
 #[cfg(not(target_arch = "wasm32"))]
 mod handover_live;
 #[cfg(not(target_arch = "wasm32"))]
@@ -151,12 +154,15 @@ mod free_provenance; // Tier 3 S3 C3 — free placement, free break, lifetime of
 mod plan_paid_cells; // Tier 3 S3 C3b — a Plan build pays per cell: the list, the stamp, the cancel and the slip.
 mod plan_review_c3c; // Tier 3 S3 C3c — the review of C3b: a replay settles by the standing bit, the ghost's price, the plaque, the anchor, the cancel, the verify order.
 mod plan_review_c3q; // Tier 3 S3 C3q — the live-play findings of the review of C3c: a commission claims its site, refunds, the paid plaque, the ghost's price, the guide, a settlement writes nothing.
+mod crews; // Tier 3 S7 — Crews for local seats: the grant, the pace, the scrubs, the restore filter and its bounds, every writer.
 mod plan_cut_matrix; // Tier 3 S3 C3r — the restore presettles a Plan's standing cells: the cut-save matrix on real files, a foreign Plot, every restore site.
 mod plan_review_c2h; // Tier 3 S3 C2h — the review of C2g: stores a stamp and the plaque never destroy, attachments back once, exact container settle, plaque height, locked order, a resumed build pays once.
 mod works_mill; // Tier 3 S3 C2 — the Works machine: records, cycle, output, felling, grove, counting, a Plan's stamp.
 mod bloomery; // Tier 3 S5 E1 — the Bloomery in the registry, its recipe from Survival, and footer 76.
 mod bloomery_step; // Tier 3 S5 E2 — the Bloomery's machine step: fuel from the chest above, the feed, room, burn ticks.
 pub(crate) mod bloomery_village; // Tier 3 S5 E3 — working Bloomeries count towards Iron; a played Hamlet becomes a Village; free iron.
+mod gas_works; // Tier 3 S8a — the Gas Works: its step on the chest-above fuel, rest while full, the Air count, ask 12 and the Town.
+mod gas_works_save; // Tier 3 S8a — the Gas Works through the save: footer 84, every writer, restore clamps, reopen and checkpoint.
 mod place_asks; // Tier 3 S5 E3 — the closed asks on the authority (decision 8).
 mod site_board_rows; // Tier 3 S5 E3 — a Site Board's ask rows: the board's Place, joined and local.
 mod places_welcome; // Tier 3 S2 B5a — the Welcome: the one guest rule, the one decision, local seats and a lending host.
@@ -188,3 +194,20 @@ mod authority_checkpoint_size; // Keep slice 3: the checkpoint's size doesn't fo
 mod authority_checkpoint_pieces; // Keep slice 3: world.dat in fixed pieces, and reads that fail.
 mod authority_checkpoint_builder; // Keep slice 3, ruling 1: the record set built from memory, equal to the disk.
 mod authority_checkpoint_lava; // Keep slice 3, ruling 1: lava records that don't shift as the queue drains.
+mod authority_checkpoint_carrier; // Carrier narrow fix (note 21): a joined seat mid-exchange is refused, never captured stale.
+mod authority_checkpoint_rope; // Tier 3 S8g-2 step 5: the rope and the queued grapple edges in the checkpoint and digest.
+mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.
+mod grapple_joined; // Tier 3 S8g-2 step 3: a joined seat's rope, client and server together.
+mod grapple_peers; // Tier 3 S8g-2 step 4: other players' ropes and the host's seats' ropes.
+mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
+mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
+mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
+mod garden_lint; // Tier 3 S9-6: every growth write site calls the garden's hook.
+mod socket_lint; // Tier 3 S9-5: only a judged commit counts a socket; every mover asks socket_refuses.
+mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
+mod outbound_write_lint; // Tier 3 S17 (B27): every outbound write is classed; nothing rests on a stranger's server.
+mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
+mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
+mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
+pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
+mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.

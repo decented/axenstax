@@ -244,6 +244,21 @@ fn frozen_after(tag: &str, dir: &Tmp, prep: impl FnOnce(&mut HeadlessGame)) -> (
     (hg, far)
 }
 
+/// Wait for any pack worker the host game's source session is running, and any import worker of the
+/// recipient (the far end's, or the host game's own), so the next pump uses the result.
+fn join_workers(hg: &mut HeadlessGame, far: Option<&mut RecipientSession>) {
+    match &mut hg.state.handover {
+        Some(Handover::Source { session, .. }) if session.stage() == SourceStage::Packing => session.join_pack_worker(),
+        Some(Handover::Recipient(s)) if s.stage() == RecipientStage::Importing => s.join_import_worker(),
+        _ => {}
+    }
+    if let Some(dst) = far
+        && dst.stage() == RecipientStage::Importing
+    {
+        dst.join_import_worker();
+    }
+}
+
 fn source_stage(hg: &HeadlessGame) -> Option<SourceStage> {
     match &hg.state.handover {
         Some(Handover::Source { session, .. }) => Some(session.stage()),
@@ -258,8 +273,13 @@ fn game_harness_handover_frozen_host_runs_no_tick_captures_the_real_seat_and_can
     let (mut hg, mut far) = frozen("tick", &dir);
     let (time, tally, counter) = (hg.state.world_time, hg.state.world.sim_tally, hg.state.tick_counter);
     hg.state.autosave_counter = 5999;
+    // One fixed clock for both ends, and the pack and import workers joined:
+    // rounds, never the wall clock, decide how far this gets.
+    let t = now();
+    let _clock = crate::handover_game::HandoverClockForTest::set(t);
     for _ in 0..ROUNDS {
-        far.dst.as_mut().unwrap().pump(now()).unwrap();
+        join_workers(&mut hg, far.dst.as_mut());
+        far.dst.as_mut().unwrap().pump(t).unwrap();
         round(&mut hg);
         if source_stage(&hg) == Some(SourceStage::ReadyVerified) {
             break;
@@ -556,28 +576,29 @@ fn arm_consent(hg: &mut HeadlessGame) {
 
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
-fn game_harness_handover_recipient_consents_while_joined_and_keeps_its_session_after_leaving() {
+fn game_harness_handover_recipient_consents_while_joined_and_leaving_before_prepared_cancels() {
+    // D2c3 (06676fd3): until the durable receipt (Prepared) the recipient's
+    // personal control needs its joined client, so leaving the joined world
+    // before then cancels the handover (`pump_handover_recipient`: "The joined
+    // participant left during handover."), and the source hears the cancel and
+    // resumes. Past Prepared the wait continues without the world
+    // (`game_harness_handover_recipient_leaving_before_the_source_reads_the_ack_still_activates`).
+    // This test used to expect the pre-D2c3 rule (the session carried on to
+    // Ready after leaving) and failed on every machine since; OWNER NOTE
+    // candidate in the internal oldgpu notes.
     let mut j = joined("dst-leave");
     let mut src = consented(&mut j);
-    // The player leaves the joined world mid-transfer: the RemoteClient and
-    // the world go, the session (and its connection) carry on to Ready.
     assert!(j.hg.state.leave_world(crate::world_exit::SaveChoice::Discard, crate::world_exit::ExitTo::Lobby));
     assert!(j.hg.state.remote_client.is_none());
     assert!(
         matches!(&j.hg.state.handover, Some(Handover::Recipient(s)) if s.holds_lease()),
         "leaving the world released the lease the session holds"
     );
-    // CP21: a wall-clock bound (on the slow ecryptfs test folder the
-    // import outlasted ROUNDS frames).
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(90);
-    while std::time::Instant::now() < deadline {
-        j.hg.frames(1);
-        if src.pump(&mut j.hs, live(), now()).is_err() || src.stage() == SourceStage::ReadyVerified {
-            break;
-        }
-    }
-    assert_eq!(src.stage(), SourceStage::ReadyVerified, "the session didn't survive leaving the world");
-    assert_eq!(recipient_stage(&j.hg), Some(RecipientStage::Ready));
+    j.hg.frames(1);
+    assert!(j.hg.state.handover.is_none(), "leaving before Prepared ends the recipient session");
+    assert!(src.pump(&mut j.hs, live(), now()).is_err(), "the source hears the cancel");
+    assert_eq!(src.stage(), SourceStage::Aborted("The other player cancelled the handover."));
+    assert!(!j.hs.handover_frozen(), "the source resumes");
 }
 
 #[test]

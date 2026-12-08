@@ -218,6 +218,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         plan_makers: None,
         plan_marks: None,
         gates: None,
+        works: None,
     }
 }
 
@@ -1864,6 +1865,107 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
     assert!(done.leftovers.is_empty(), "nothing is returned: {:?}", done.leftovers);
 }
 
+// ── Tier 3 S7: a crew's build through a handover, and the bounded decode of field 64 ──
+
+/// Tier 3 S7 (T §8, test T7a) — a crew's build under way is packed with its crew row (field 64) and the
+/// successor's working copy, opened the way a server opens a world folder (its meta's pace applied, nothing
+/// forced), keeps the row and its first machine beat stamps four cells. Called by `test_integration::crews::a_checkpoint_and_a_handover_resume_a_crew_at_its_pace`.
+pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
+    use crate::block::STONE;
+    use crate::plan::{CapturedCell, ConstructionAnchorData, PlanData};
+    let t = Temp::new();
+    let f = Fixture::new();
+    let anchor = (400, 63, 420);
+    let mut design = PlanData::debug_3x3_stone();
+    (design.width, design.depth, design.height) = (10, 1, 1);
+    design.cells = (0..10u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: STONE }).collect();
+    let mut world = World::new();
+    world.pace = 2;
+    world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);
+    world.construction_anchors.insert(
+        anchor,
+        ConstructionAnchorData {
+            plan: design,
+            rotations: 0,
+            anchor,
+            placed_index: 0,
+            locked_materials: vec![crate::item::ItemStack::new_block(STONE, 10)],
+            is_creative_build: false,
+            pace_divider: 1,
+            pace_counter: 0,
+            builder_credit: None,
+        },
+    );
+    world.places.crews.insert(anchor);
+    let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+    let record = crate::save::build_world_save(&world, std::slice::from_ref(&slot), 42, &[], &[], None, None).expect("the handover's record");
+    let mut save = neutral_save(42);
+    save.construction_anchors = record.construction_anchors;
+    save.places = record.places;
+    assert_eq!(save.places.as_ref().map(|p| p.crews.clone()), Some(vec![anchor]), "the pack carries the row");
+    let mut source_meta = WorldMeta::new("source");
+    source_meta.pace = 2;
+    let meta = transfer_metadata(&source_meta).unwrap();
+    assert_eq!(meta.pace, 2, "the handover's metadata carries the pace");
+    let packed = pack(
+        CheckpointSource { meta: &meta, save: &save, world: &world, disk_chunks: None, exhibit_dir: None, participants: &[] },
+        f.binding(vec![]),
+        &t.0,
+    )
+    .unwrap();
+    let mut import = Import::new(f.admitted(packed.manifest()), &t.0, 0).unwrap();
+    feed(&mut import, packed.archive());
+    let receipt = import.complete(0, &mut import::NoFault).unwrap();
+    let _root = crate::save::WorldsRootGuard::new("s7-handover-crew");
+    fn copy_tree(from: &Path, to: &Path) {
+        fs::create_dir_all(to).unwrap();
+        for entry in fs::read_dir(from).unwrap() {
+            let entry = entry.unwrap();
+            let target = to.join(entry.file_name());
+            if entry.file_type().unwrap().is_dir() {
+                copy_tree(&entry.path(), &target);
+            } else {
+                fs::copy(entry.path(), &target).unwrap();
+            }
+        }
+    }
+    copy_tree(&receipt.working_world(), &crate::save::world_dir("s7-successor"));
+    // The successor opens the working copy as a server opens a world folder: its meta's rules (the pace)
+    // applied by the open, nothing forced; its first beat is its own machine tick.
+    let mut server = crate::server::GameServer::new(0, "s7-successor".into(), 42);
+    server.initial_load_generating(false).expect("the working copy opens");
+    assert_eq!(server.world.pace, 2, "the successor runs at the source's pace, from the handed-over meta");
+    assert!(server.world.places.crews.contains(&anchor), "the successor keeps the crew row");
+    server.simulates_block_machines = true;
+    let mut h = crate::test_harness::TestHost::adopt(server);
+    let mut moved = None;
+    for _ in 0..4 {
+        h.tick(1);
+        let now = h.server.world.construction_anchors.get(&anchor).map(|d| d.placed_index);
+        if now != Some(0) {
+            moved = now;
+            break;
+        }
+    }
+    assert_eq!(moved, Some(4), "the successor's first beat stamps four cells");
+}
+
+/// Tier 3 S7 (test T7b) — the handover's bounded `world.dat` decode (`bounded_decode::world`), for a test outside
+/// this module.
+pub(crate) fn bounded_world_decode(bytes: &[u8]) -> Result<WorldSave> {
+    super::bounded_decode::world(bytes)
+}
+
+/// Does the handover's bounded decode refuse `bytes`?
+pub(crate) fn bounded_world_decode_refuses(bytes: &[u8]) -> bool {
+    bounded_world_decode(bytes).is_err()
+}
+
+/// The neutral `WorldSave` a handover's pack holds, for a test outside this module.
+pub(crate) fn neutral_save_for_tests(seed: u32) -> WorldSave {
+    neutral_save(seed)
+}
+
 // ── Tier 3 S6a F2b: the keep (WorldSave field 65) through the packer and the importer ──
 
 /// The `i`th full-size kept body: an award just under 1 MiB whose lineage hashes do not compress.
@@ -2143,6 +2245,37 @@ fn a_handover_never_carries_a_kept_body_that_names_an_author() {
     }
 }
 
+/// Tier 3 S9-1 fix round (Codex major) — a received `world.dat` whose containers hold a Work Plaque or a Ribbon
+/// (a sender from before the fix) lands without them: the receiver's one transform drops them before it writes
+/// the `received` and `working` copies (read here by the bounded decoder, which does not scrub), the stones beside
+/// them stay, and the receipt binds the scrubbed `world.dat` on resume.
+#[test]
+fn a_received_never_item_stack_lands_scrubbed() {
+    use crate::works::fixtures::{plant_containers, planted_left};
+    let mut save = neutral_save(42);
+    plant_containers(&mut save);
+    assert_eq!(planted_left(&save), (8, 7), "planted");
+    let dat = world_dat_bytes(&save);
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = simple_pack(&f, &t.0);
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            rows[at].bytes = dat.clone();
+        },
+        true,
+    );
+    let mut import = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut import, &file);
+    let receipt = import.complete(0, &mut import::NoFault).expect("the checkpoint lands");
+    for dir in [receipt.received_world(), receipt.working_world()] {
+        let back = bounded_decode::world(&fs::read(dir.join("world.dat")).unwrap()).expect("world.dat decodes");
+        assert_eq!(planted_left(&back), (0, 7), "{dir:?}: no never item, every stone");
+    }
+    assert!(Import::resume(f.admitted(&manifest), &t.0).is_ok(), "the receipt binds the scrubbed world.dat");
+}
+
 /// Tier 3 S6a, review 2 (the receiver MAJOR) — a checkpoint from a sender that did not wash its keep (a
 /// round-one sender: its `world.dat` hand-packed here, signed with correct member hashes, not packed by this
 /// sender) carries an author's npub in a kept body's derivation link while the body's title is canonical. The
@@ -2319,6 +2452,44 @@ fn the_unwashed_signed_world_with_a_consistent_local_receipt_is_refused() {
     fs::write(directory.join("receipt.dat"), rewritten).unwrap();
     assert!(Import::resume(f.admitted(&manifest), &t.0).is_err(), "resume refuses the unwashed signed world");
     assert!(RecoveredCheckpoint::recover(&t.0, [2; 16], [4; 16], offline()).is_err(), "and so does offline recovery");
+}
+
+/// Tier 3 S9-2 fix round (review M3) — a signed `world.dat` member whose Works field is past the cap is refused,
+/// measured before the blob is copied (`works::state::blob`): a source never sends one (its `neutralise` drops a
+/// field it cannot read), so only a hand-made member holds one. A member within the cap keeps its field.
+#[test]
+fn a_checkpoint_member_with_a_works_field_past_the_cap_is_refused() {
+    use crate::places::state::PlaceKey;
+    use crate::works::state::{SavedWorksBlob, MAX_WORKS_BYTES};
+    let over = Some(SavedWorksBlob { rows: vec![0u8; MAX_WORKS_BYTES as usize + 1] });
+    let small = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(PlaceKey::new(0, 0), (8, 64, 8))]));
+    for (what, works, kept) in [("past the cap", over, false), ("within the cap", small, true)] {
+        let (t, f) = (Temp::new(), Fixture::new());
+        let packed = simple_pack(&f, &t.0);
+        let works2 = works.clone();
+        let (file, manifest) = altered_archive(
+            &packed,
+            |rows| {
+                let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+                let mut save = neutral_save(42);
+                save.works = works2.clone();
+                rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+            },
+            true,
+        );
+        let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+        feed(&mut importer, &file);
+        crate::works::state::blob::take_largest_copy();
+        let completed = importer.complete(0, &mut import::NoFault);
+        assert!(crate::works::state::blob::take_largest_copy() as u64 <= MAX_WORKS_BYTES, "{what}: no blob past the cap copied");
+        if !kept {
+            assert!(completed.is_err(), "{what}: refused");
+            continue;
+        }
+        let receipt = completed.unwrap_or_else(|e| panic!("{what}: admitted: {e:?}"));
+        let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).expect("world.dat reads");
+        assert_eq!(got.works, works, "{what}");
+    }
 }
 
 /// S11b G1, S11-11 (T9) — the checkpoint receiver holds the Plan tables to the same 2 MiB cap as an archive

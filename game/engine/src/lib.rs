@@ -71,6 +71,8 @@ mod block_update;
 mod power;
 mod beam;
 mod graphics_settings;
+mod grapple;
+mod rope_wire; // Tier 3 S8g-2 — the rope on the wire: bounds and the one intake.
 mod quality_governor;
 mod draw_order;
 mod input;
@@ -337,6 +339,7 @@ mod places_phase; // Living world Tier 3 S1 — the Places system's run, once ev
 mod places_reads; // Living world Tier 3 S1 — what a Places step reads of a real World: scans, Life inputs, counts (Tier 3 spec §3.4, §5.1, §5.6).
 mod places_client; // Living world Tier 3 S1 — the joined client's map of Places (Tier 3 spec §11.3).
 mod hearth_wire; // Living world Tier 3 S1 — packet 82 HearthView: the private Hearth window's request, reply and per-connection state (Tier 3 spec §11.3).
+mod works_wire; // Tier 3 S9-9 — Great Works on the wire: `PlaceView.works`, packet 85 WorkView (request, reply, per-seat state) and `ItemAction::Work`'s ops.
 mod standing_show; // Living world Tier 3 S2 B5b — how standing shows: the villager greeting, the player's own sign, the lit Hearth (pure rules, Tier 3 spec §7.4).
 mod standing_show_game; // Living world Tier 3 S2 B5b — the client's half of how standing shows: the passes, the lit Hearth, the line over a villager's head.
 mod places_edge; // Living world Tier 3 S1 — what a seat sees at a Place's edge: the two-word toast and Satoshi's three lines (Tier 3 spec §11.4).
@@ -356,6 +359,16 @@ mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been buil
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_body_wire; // Tier 3 S6b-1 — packet 81 PlanBody: a joined seat's read of a plaque's Plan, exact chunks, bounded before allocation. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_upload_wire; // Tier 3 S6b-2 — packet 86 PlanUpload: a joined Mirror seat's Plan body in file form (build quote or capture credit), exact chunks under the host's acks. Native only.
+mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
+mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
+mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
+mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by a joined seat's Use, drawn from the server's body (packet 85).
+mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
+pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
@@ -454,6 +467,7 @@ mod market_hub_ui;
 mod auction;
 mod auction_ui;
 mod bazaar;
+mod blimp;
 mod bazaar_ui;
 mod inventory_explorer;
 mod wolf;
@@ -593,6 +607,7 @@ mod block_machines;
 mod sim_machines;
 mod server_machines;
 mod machine_client;
+mod crew_visuals; // Tier 3 S7 — a crew's beat on a local client: dust at the cell, hammer motes over villagers.
 mod block_use; // C3b-2 — composters, drying racks, campfires, item frames and hives: one rule per block.
 mod shot; // C3c-2 — a bow's or slingshot's shot: one rule for every seat, the server's for a joiner.
 mod block_views; // C3b-2 — what joiners are shown of those blocks (`BlockEntityView`).
@@ -645,6 +660,21 @@ mod lan_ui;
 // Tier 3 S10a (G4b-1): the hosting panel's page (Spec B §7.7). Native only.
 mod hosting_panel;
 mod remote_client;
+// Tier 3 S6b-1 (B5) — a joined seat's read of a plaque's Plan (packet 81). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_copy_client;
+// Tier 3 S6b-2 (Agent 1b) — a joined seat's sender for packet 86 (uploads). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_upload_client;
+// Tier 3 S6b-1 (B6) — a joined seat's take of the copy it read, its outcome and grant. Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_take_client;
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_build_panel; // Tier 3 S6b-2 (Agent 3) — the Plan Build panel's joined Auto (§11).
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_build_client; // Tier 3 S6b-2 — a joined seat's build records: the lock predicted at send, settled at the outcome (§5.3, §R.1, §R.2).
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_take_game;
 mod remote_entities;
 mod entity_broadcast;
 mod remote_mobs;
@@ -1540,6 +1570,9 @@ pub(crate) struct GameState {
     pub(crate) p1_gamepad: Option<usize>,
     /// Toast notification message + expiry time.
     pub(crate) toast: Option<(String, Instant)>,
+    /// Tier 3 S8b P2 — the gas band player 0's blimp showed last frame (`None` off a blimp), so the
+    /// low-gas toast fires once, when the band falls to 0.
+    pub(crate) blimp_band_seen: Option<u8>,
     /// UX polish sweep Task 2 (2026-07-07) — session-only first-encounter
     /// hint tracker. Deliberately a plain runtime field: NOT in `Save` or
     /// `WorldMeta`, never serialized, resets to empty on every process start.
@@ -1783,6 +1816,9 @@ pub(crate) struct GameState {
     /// Tier 3 S10a: follows the household (a claim, an approval, a revoke) while the game runs.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) household_watch: crate::persona_gate::HouseholdWatch,
+    /// Guardian copy (GC-1): the signed-in seat's own chat, batched for the guardian's key.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) guardian_copy: crate::guardian_copy::Copier,
     /// Tier 3 S10a review fix D-R13: the sign-in generation last looked at. A sign-out, a new
     /// pairing or a restore (from the lobby too, which the household watch does not see) asks every
     /// join, visit and preparation again.
@@ -1825,6 +1861,8 @@ pub(crate) struct GameState {
     /// Tier 3 S11 H3b-2 — the Plan file actions: the world visit, what a picker's worker sees, the picker in flight.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) plan_files: crate::plan_file_game::PlanFiles,
+    /// Tier 3 S9-3 — the Great Works windows' world visit and opening counter (`works_game`).
+    pub(crate) works_windows: crate::works_game::WorksWindows,
     /// Tier 3 S11 H4 (decision 11) — the host's `plans_from_outside`: who may open a Plan file or draw from
     /// their folio here. A runtime choice set on the hosting panel (default `anyone` on a home host), never
     /// world state; handed to the world's authority each tick as `standing_deeds` is.
@@ -1860,6 +1898,11 @@ pub(crate) struct GameState {
     /// Remote player positions received from the server (avatars to render).
     /// Cross-platform — the browser renders other players when joined.
     pub(crate) remote_players: Vec<crate::protocol::PlayerState>,
+    /// Tier 3 S8g-2 — the other players' ropes as the last valid `player_ropes` list said
+    /// (`rope_wire::intake`, on the joined path and the host loopback alike).
+    pub(crate) peer_ropes: crate::rope_wire::PeerRopeView,
+    /// Each invalid rope kind on the host loopback is logged once.
+    pub(crate) host_rope_log: crate::rope_wire::IntakeLog,
     /// Swing-window ticks remaining per remote player (player_index ->
     /// remaining). Drives the right-arm mine/place swing on remote avatars;
     /// set to SWING_TICKS on a rising SWINGING-flag edge, decremented toward 0.
@@ -1886,6 +1929,16 @@ pub(crate) struct GameState {
     /// await the server's `InteractOutcome` (`joiner_actions`). Empty unless
     /// joined.
     pub(crate) joiner_actions: crate::joiner_actions::JoinerActions,
+    /// Tier 3 S6b-1 (B6) — seat 0's take of a plaque's Plan when joined (`plan_take_client`): the copy record
+    /// and the bodies its takes wrote that wait for an answer. Outlives a connection. Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_takes: crate::plan_take_client::PlanTakes,
+    /// Tier 3 S6b-2 (§5.3) — seat 0's joined build records (`plan_build_client`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) plan_builds_client: crate::plan_build_client::PlanBuildsClient,
+    /// Tier 3 S6b-2 (§11) — seat 0's joined Auto on the Plan Build panel (`plan_build_panel`). Native only.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) joined_build: crate::plan_build_panel::JoinedBuildPanel,
     /// C3c-1-fix (M-4) — a joiner's records of its recent block-edit uses
     /// (what each spent and what of its product landed), so a use the server
     /// refuses is undone from them (`use_edits::SentUses`). Empty unless
@@ -2241,6 +2294,10 @@ impl GameState {
             } else {
                 p.combat.leave_creative();
             }
+            // Tier 3 S8g — Spectator holds no grapple rope.
+            if mode == crate::play_mode::PlayMode::Spectator {
+                p.let_go_grapple();
+            }
         }
     }
 
@@ -2531,6 +2588,7 @@ impl GameState {
             screens,
             p1_gamepad: None,
             toast: None,
+            blimp_band_seen: None,
             hints_shown: std::collections::HashSet::new(),
             passed_on_told: std::collections::HashSet::new(),
             gardener_told: crate::gardener_lines::Told::default(),
@@ -2632,6 +2690,8 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             household_watch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
+            guardian_copy: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
             seen_sign_in: crate::signet::native_signer::generation(),
             #[cfg(not(target_arch = "wasm32"))]
             chat_seats: Default::default(),
@@ -2647,6 +2707,7 @@ impl GameState {
             pending_skin_save_dialog: None,
             #[cfg(not(target_arch = "wasm32"))]
             plan_files: Default::default(),
+            works_windows: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             plans_from_outside: crate::plans_from_outside::PlansFromOutside::HOME,
             #[cfg(not(target_arch = "wasm32"))]
@@ -2658,6 +2719,8 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             pending_mc_import: None,
             remote_players: Vec::new(),
+            peer_ropes: Default::default(),
+            host_rope_log: Default::default(),
             bloom: crate::bloom::BloomField::new(),
             tally: crate::tally::Tally::default(),
             tally_stock: crate::tally::StockMeter::default(),
@@ -2670,6 +2733,12 @@ impl GameState {
             remote_mobs_clock: None,
             own_health: crate::health_sync::OwnHealth::new(),
             joiner_actions: crate::joiner_actions::JoinerActions::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_takes: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_builds_client: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            joined_build: Default::default(),
             sent_uses: Default::default(),
             pending_block_changes: Default::default(),
             window_inbox: Default::default(),
@@ -2756,10 +2825,45 @@ impl GameState {
         self.input.cursor_captured = true;
     }
 
+    /// A key goes down. Tier 3 S8g (Codex S8g-1 rechecks 3 and 4): a grapple press made while
+    /// the seat is out of play (paused, a screen open, dead: `touch_suspended`, the same gate the
+    /// touch buttons use) is refused here, where it is made, so no resume can let it through.
+    /// Taking the cursor back clears nothing, so the native focus reconciliation never drops a
+    /// press made in play.
+    pub(crate) fn press_key(&mut self, key: KeyCode) {
+        self.input.key_pressed(key);
+        if self.touch_suspended() {
+            self.input.grapple = false;
+        }
+    }
+
     fn release_cursor(&mut self) {
         let _ = self.window.set_cursor_grab(CursorGrabMode::None);
         self.window.set_cursor_visible(true);
         self.input.cursor_captured = false;
+        // Tier 3 S8g (Codex S8g-1 recheck N3) — freeing the cursor (a screen, the pause, a lost
+        // focus) drops the keyboard seat's pending grapple press at once, so a screen opened
+        // and shut again between two frames never lets it through.
+        if let Some(p) = self.players.first_mut() {
+            p.grapple_edge = None;
+        }
+        // And a press not yet latched (Codex S8g-1 recheck 2): G or the touch button pressed
+        // since the last frame, before a pause and resume that both come before the next frame.
+        self.input.grapple = false;
+        self.touch.grapple_pressed = false;
+    }
+
+    /// Pause play: free the cursor, show the pause buttons (never a stale "Your look" panel)
+    /// and drop every seat's pending grapple press (Tier 3 S8g, Codex S8g-1 recheck N3: an Esc
+    /// pause and an Esc resume both before the next frame let a press through). The one way in
+    /// for Esc, Start, a lost controller and a frozen crafting window.
+    pub(crate) fn pause_game(&mut self) {
+        self.release_cursor();
+        self.skin_panel.open = false;
+        self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+        for p in &mut self.players {
+            p.grapple_edge = None;
+        }
     }
 
     // Call sites (e.g. the resize handler) currently inline
@@ -3332,6 +3436,11 @@ impl ApplicationHandler for App {
                         crate::keybindings::Binding::Key(key),
                     )
                 {
+                    // Tier 3 S8g (Codex S8g-1 recheck N3) — chat takes the keyboard seat's
+                    // input without freeing the cursor: its pending grapple press goes now.
+                    if let Some(p) = state.players.first_mut() {
+                        p.grapple_edge = None;
+                    }
                     state.chat.open_with_prefix(prefix);
                     return;
                 }
@@ -3346,6 +3455,8 @@ impl ApplicationHandler for App {
                             // which would conflict with that match's mutable
                             // borrow of the `mode` field if called from inside it.
                             let any_panel_open = state.p0_ui_modal_open();
+                            // Tier 3 S9-9 carry-in — Escape drops seat 0's armed Ribbon, whatever path it takes next.
+                            state.drop_armed_ribbon(0);
                             // Escape (Android Back) while Settings is open closes Settings and
                             // nothing else: back to the lobby menu or the pause menu it was opened
                             // from. It never quits the app or resumes the game from Settings.
@@ -3491,13 +3602,7 @@ impl ApplicationHandler for App {
                                         state.capture_cursor();
                                     }
                                 }
-                                EscAction::Pause => {
-                                    state.release_cursor();
-                                    // Fresh pause always shows the pause buttons,
-                                    // never a stale "Your look" panel.
-                                    state.skin_panel.open = false;
-                                    state.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
-                                }
+                                EscAction::Pause => state.pause_game(),
                                 EscAction::CloseDialog => {} // Already handled above
                             }
                         }
@@ -3534,7 +3639,7 @@ impl ApplicationHandler for App {
                         // Arrow/Enter keys are passed to egui via on_window_event above
                         _ => {}
                     }
-                    state.input.key_pressed(key);
+                    state.press_key(key);
                 }
                 ElementState::Pressed => {} // key repeat — ignore
                 ElementState::Released => {

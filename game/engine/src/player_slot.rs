@@ -247,6 +247,10 @@ pub struct PlayerSlot {
     /// was drawn: what a controller A press buys (never a fresh offer made at the press).
     pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window, so
+    /// a joined read (and the take of its body) belongs to one opening: a window closed and opened again at the
+    /// same plaque is another opening. Transient — not persisted.
+    pub plaque_opening: u64,
     /// Spec 27 Phase 9 — world-space position of a Village Bell the
     /// player is reading. Set when the player right-clicks the bell;
     /// dialog enumerates the village's houses + tip-all pool.
@@ -315,6 +319,18 @@ pub struct PlayerSlot {
     /// player has open. None = no board window showing. Set on right-click;
     /// cleared on Done / Esc / the block going.
     pub open_site_board: Option<(i32, i32, i32)>,
+    /// Tier 3 S9-3 — the Foundation Stone window this local seat has open, with its holder (`works_game`).
+    /// Cleared on Done / Esc / the holder no longer holding (another sign-in, a world change, the stone or its
+    /// Work gone, the seat dead, out of reach).
+    pub open_work_stone: Option<Box<crate::works_game::StoneWindow>>,
+    /// Tier 3 S9-8 — the Work Plaque window this local seat has open, with its holder (`works_plaque_game`).
+    pub open_work_plaque: Option<Box<crate::works_plaque_game::PlaqueWindow>>,
+    /// Tier 3 S9-9 — the joined Great Works window this seat has open (packet 85, `works_join_game`): what it was
+    /// opened on. The body is the server's (`RemoteClient::work_body`).
+    pub open_joined_work: Option<crate::works_wire::WorkTarget>,
+    /// Tier 3 S9-8 — the Ribbon this seat is armed to hang ("Hang a ribbon"): its next place-use writes it. Dropped
+    /// on that use, a back press, death, a world change and any holder change (`RibbonArm::holds`).
+    pub armed_ribbon: Option<Box<crate::works::plaque::RibbonArm>>,
     /// Tier 3 S12a (D13) — the keystone of a Gate Arch whose window the host's seat has open (native only;
     /// `gate_travel_ui`). Cleared on Done / Esc / the arch going.
     pub open_arch: Option<(i32, i32, i32)>,
@@ -388,6 +404,20 @@ pub struct PlayerSlot {
     /// lens, the first-person hand hides, the avatar raises it and the tick walks
     /// the body at sneak speed. Runtime only.
     pub sighting: bool,
+    /// Tier 3 S8g — a grapple press (G, the touch button, D-pad up) latched by the
+    /// frame path in play, typed by what it meant (a fire, or a let-go with a rope out),
+    /// waiting for the next fixed step (`grapple::resolve_edge`). Dropped by the step when
+    /// the seat is not in play, by the pause, and by every let-go
+    /// ([`Self::let_go_grapple`]: death, a seat, a night in bed, a world exit).
+    /// Runtime only.
+    pub grapple_edge: Option<crate::grapple::Edge>,
+    /// Tier 3 S8g — steps left in the drawn hook's flight out
+    /// (`grapple::FLIGHT_TICKS` on a fire, presentation only). Runtime only.
+    /// Tier 3 S8g-2 (plan §3.1) — this seat let go of a rope out since the game loop last
+    /// looked ([`Self::let_go_grapple`]); a joined seat 0 turns it into the release fence
+    /// (`OwnPrediction::let_go`). Client-local.
+    pub rope_let_go: bool,
+    pub grapple_flight: u32,
     /// Spec 26 — Builder villager entity whose Commission dialog is
     /// currently open for this player. `Some` while the dialog is
     /// visible (including during the Pick-build-site sub-flow, in which
@@ -435,6 +465,7 @@ impl PlayerSlot {
         self.player.pos = pos;
         self.player.velocity = Vec3::ZERO;
         self.player.reset_fall();
+        self.let_go_grapple();
         self.spawn_pos = pos;
     }
 
@@ -465,6 +496,9 @@ impl PlayerSlot {
             || self.open_chest.is_some()
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
+            || self.open_work_stone.is_some()
+            || self.open_work_plaque.is_some()
+            || self.open_joined_work.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.open_bounty_board.is_some()
@@ -494,10 +528,18 @@ impl PlayerSlot {
     /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
     pub fn close_plaque(&mut self) {
         self.pending_plaque = None;
+        self.plaque_opening = self.plaque_opening.wrapping_add(1);
         self.plaque_press = None;
         self.plaque_drawn = None;
         // S11b, ruling R12 — worked out again at the next opening (an original plaque built or broken since).
         self.maker_cache.count_keys = None;
+    }
+
+    /// Open the plaque window at `cell`: a new opening (Tier 3 S6b-1 fix round), so nothing read under an
+    /// earlier one is taken under this one.
+    pub fn open_plaque(&mut self, cell: (i32, i32, i32)) {
+        self.pending_plaque = Some(cell);
+        self.plaque_opening = self.plaque_opening.wrapping_add(1);
     }
 
     /// World handover (M-A): close every HUD dialog that holds only a
@@ -516,6 +558,10 @@ impl PlayerSlot {
         self.open_chest = None;
         self.open_sign = None;
         self.open_site_board = None;
+        self.open_work_stone = None;
+        self.open_work_plaque = None;
+        self.open_joined_work = None;
+        self.armed_ribbon = None;
         self.open_arch = None;
         self.open_hearth = None;
         self.open_bounty_board = None;
@@ -537,6 +583,17 @@ impl PlayerSlot {
 
     /// On a mount or cart: one in this client's own sim ([`Self::riding`])
     /// or, joined, the server's ([`Self::mirror_mount`]).
+    /// Tier 3 S8g — let go of the grapple rope and drop a pending press, at the commit of a
+    /// transition that ends the hang (Codex S8g-1 diff review, major 4: cuts are committed at
+    /// the transition, not found by a later sample). Also hides the drawn hook's flight.
+    pub fn let_go_grapple(&mut self) {
+        // S8g-2 (plan §3.1) — a let-go with a rope out is owed to a joined seat's server.
+        self.rope_let_go |= self.player.rope.is_some();
+        self.player.cut_rope();
+        self.grapple_edge = None;
+        self.grapple_flight = 0;
+    }
+
     pub fn seated(&self) -> bool {
         self.riding.is_some() || self.mirror_mount.is_some()
     }
@@ -613,6 +670,7 @@ impl PlayerSlot {
             maker_cache: crate::plan_claim::SeatCache::default(),
             plaque_press: None,
             plaque_drawn: None,
+            plaque_opening: 0,
             pending_bell: None,
             ghost_state: None,
             pending_build_choice: None,
@@ -626,6 +684,10 @@ impl PlayerSlot {
             was_in_water: false,
             open_sign: None,
             open_site_board: None,
+            open_work_stone: None,
+            open_work_plaque: None,
+            open_joined_work: None,
+            armed_ribbon: None,
             open_arch: None,
             open_hearth: None,
             hearth_break_tried: None,
@@ -643,6 +705,9 @@ impl PlayerSlot {
             shield_ticks: 0,
             shield_clacks: 0,
             sighting: false,
+            grapple_edge: None,
+            grapple_flight: 0,
+            rope_let_go: false,
             open_commission_villager: None,
             pending_commission: None,
             riding: None,
@@ -678,6 +743,9 @@ impl PlayerSlot {
             || self.open_pack.is_some()
             || self.open_sign.is_some()
             || self.open_site_board.is_some()
+            || self.open_work_stone.is_some()
+            || self.open_work_plaque.is_some()
+            || self.open_joined_work.is_some()
             || self.open_arch.is_some()
             || self.open_hearth.is_some()
             || self.explorer_state.is_some()

@@ -39,6 +39,7 @@ All bindings below are read directly from `input.rs` (which maps physical keys t
 |-----|--------|
 | **F5** | Cycle the camera perspective: first-person → over-the-shoulder → behind (orbit) → back to first-person |
 | **C** (hold) | Look through a spyglass: zooms in behind a round lens, **only while a spyglass is in either hand** (with none, C does nothing). You walk slowly and can't mine or place while looking. Holding right-click with a spyglass does the same. Letting go, opening a menu, changing the hotbar slot or pressing F ends it. Craft one at a workbench: glass on top of two copper ingots in a column |
+| **G** | Grappling hook, **only with the hook in your off-hand** (F swaps it there; with it only in the main hand G says "Hold it in your off-hand (F)"). G fires it at the block you look at, up to 24 blocks away; you hang on the rope and swing. **Space** reels in, **Shift** reels out, **G** again lets go. A taut rope catches a fall with no damage; a slack one doesn't. Works in your own worlds and joined to a friend's world or a server (others see your rope as a straight line); only a second split-screen player joined to someone else's world can't use it yet (G says so). Craft one at a workbench: iron ingot, rope and copper ingot in a column |
 | **Left Alt** (hold) | Free-look — look around in third-person *without* changing where you're aiming. **Only works if the "third-person free-look" setting is on (it is off by default) and you're already in a third-person view.** Don't promise it unless the player has enabled it |
 
 ### Screens, overlays & system
@@ -130,7 +131,7 @@ The on-screen overlay (`touch_input.rs`) appears automatically on a touch device
 | Bottom-centre | The 9-slot **hotbar** (tap a slot to select) + an **Inventory** button at its right end |
 | Anywhere else on screen | Drag to **look** (rotate the camera) — a second finger looks while the joystick thumb moves |
 | Top-left | **Pause** and **Chat** buttons |
-| Top-right | **Perspective** (camera cycle) and **Zoom** (hold; looks through a spyglass, only with one in either hand) buttons |
+| Top-right | **Perspective** (camera cycle) and **Zoom** (hold; looks through a spyglass, only with one in either hand) buttons, and a **Grapple** button above Zoom while a grappling hook is in your off-hand (tap to fire, tap again to let go; Jump reels in, Sneak reels out) |
 
 So on touch you **can**: move, sprint, look, jump, sneak, break, place, select hotbar slots, open inventory, pause, open chat, cycle the camera, and look through a spyglass (Zoom button, with one in a hand).
 
@@ -161,6 +162,7 @@ From `gamepad.rs` (`state_to_intent`). Works on native and in the browser, USB o
 | **Left bumper (LB) / Right bumper (RB)** | Cycle hotbar slot (prev / next) |
 | **Left stick click (L3)** | Toggle sprint on/off |
 | **Right stick click (R3)** | Toggle sneak on/off |
+| **D-pad Up** | Grappling hook (in the off-hand): fire, press again to let go. A reels in, the sneak button reels out |
 | **D-pad Down** | Drop one item |
 | **Start** | Pause |
 | **D-pad (in menus)** | Navigate menus |

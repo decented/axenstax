@@ -117,7 +117,7 @@ pub fn try_bid(
     if crate::auction::is_local_owner(&data.owner, bidder_pidx) {
         return BidOutcome::OwnerCannotBid;
     }
-    if data.lot.as_ref().is_some_and(|l| crate::economy::is_chance_drop(&l.item)) {
+    if data.lot.as_ref().is_some_and(|l| crate::economy::never_for_sats(&l.item)) {
         return BidOutcome::LotNotSellableForSats;
     }
     // First bid must meet the reserve floor implicitly via the

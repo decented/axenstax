@@ -19,7 +19,7 @@ use crate::strict_requests::{route_device, route_item};
 
 fn mat(m: MaterialId, n: u8) -> ItemStack { ItemStack::new_material(m, n) }
 
-fn rig(tag: &str, items: &[(usize, ItemStack)]) -> Joined {
+pub(super) fn rig(tag: &str, items: &[(usize, ItemStack)]) -> Joined {
     let mut j = joined(tag, items, true);
     j.ui.sync_auto_refill_joined(&mut j.rc, &j.inv, &j.armour, &None).expect("reserved and sent");
     j.pump();
@@ -42,7 +42,7 @@ fn eat(j: &mut Joined, hot: usize) -> ActionHeader {
 }
 
 /// The give `GameState::request_creative_give` builds.
-fn give(j: &mut Joined, stack: &ItemStack) -> ActionHeader {
+pub(super) fn give(j: &mut Joined, stack: &ItemStack) -> ActionHeader {
     let pending = Pending { kind: Asked::CreativeGive, mob: None, hotbar_slot: 0, held: None, hand: crate::hands::Hand::Main };
     let packet = protocol::ItemActionPacket { seq: 0, action: protocol::ItemAction::CreativeGive { item: crate::inventory::stack_to_wire(stack) }, events_applied: 0, hand: crate::hands::Hand::Main };
     let window = j.ui.digest(&j.inv, &j.armour, &None);

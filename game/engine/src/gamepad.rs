@@ -266,6 +266,13 @@ pub fn state_to_intent(gp: &GamepadState, dt: f32) -> Option<PlayerIntent> {
             shift_down: false,           // BRIDGE: no gamepad modifier chord
         camera_cycle: gp.x_pressed,    // X / West → cycle third-person perspective
         pick_block: false,             // BRIDGE: no pad binding (gamepad parked) — keyboard + mouse only
+        // Tier 3 S8g — D-pad up fires the grappling hook or lets go, in play. In a
+        // menu the d-pad drives `inject_gamepad_nav` and the frame path latches no
+        // press while a screen is open, so there is no double meaning.
+        grapple: gp.dpad_up,
+        grapple_fire: false,
+        grapple_release: false,
+        terrain_unknown_holds: false,
     })
 }
 
@@ -537,6 +544,27 @@ mod tests {
             apply_standard_button_press(&mut state, *idx);
             assert!(getter(&state), "button {} should set its field", idx);
         }
+    }
+
+    /// Tier 3 S8g — D-pad up is the grapple press in play, on the web pad (standard index 12)
+    /// as on a native one (both set `dpad_up`); A still jumps (reels in) and R3's sneak
+    /// toggle reels out. In a menu the frame path latches nothing (no gameplay context), and
+    /// the d-pad drives the menu cursor from the same `dpad_up` (`first_dpad`).
+    #[test]
+    fn pad_dpad_up_gameplay_vs_menu_native_and_web() {
+        let mut web = GamepadState::new_connected();
+        apply_standard_button_press(&mut web, 12);
+        let mut native = GamepadState::new_connected();
+        native.dpad_up = true;
+        for gp in [&web, &native] {
+            let i = state_to_intent(gp, 1.0 / 60.0).unwrap();
+            assert!(i.grapple && !i.drop_item, "D-pad up grapples, it does not drop");
+        }
+        let mut down = GamepadState::new_connected();
+        down.dpad_down = true;
+        assert!(!state_to_intent(&down, 1.0 / 60.0).unwrap().grapple, "D-pad down drops only");
+        web.reset_frame_flags();
+        assert!(!state_to_intent(&web, 1.0 / 60.0).unwrap().grapple, "an edge, one frame");
     }
 
     #[test]

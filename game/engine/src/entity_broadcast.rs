@@ -339,6 +339,34 @@ fn collect_live(ecs: &hecs::World, tick: u64) -> BTreeMap<u32, LiveEntity> {
         live.insert(pid.0, LiveEntity { entity: e, class: Class::Mob(kind.0), update });
     }
 
+    // Tier 3 S8b P2 — a blimp has no `MobAi` (so the loop above passes it by): its `state` is the gas
+    // band (`blimp::gas_band`, 0 = low) a joiner's gas bar reads; its yaw follows its heading.
+    for (e, (pid, pos, vel, data)) in ecs
+        .query::<(&ProtocolId, &Position, &Velocity, &crate::blimp::BlimpData)>()
+        .without::<&MobAi>()
+        .iter()
+    {
+        let yaw = if vel.0.x.abs() + vel.0.z.abs() > 1e-4 { (-vel.0.x).atan2(-vel.0.z) } else { 0.0 };
+        let mut flags = 0u8;
+        if ecs.get::<&crate::entity::Ridden>(e).is_ok() {
+            flags |= entity_flags::RIDDEN;
+        }
+        let update = EntityUpdate {
+            id: pid.0,
+            x: pos.0.x,
+            y: pos.0.y,
+            z: pos.0.z,
+            yaw,
+            state: crate::blimp::gas_band(data.gas),
+            vx: vel.0.x,
+            vy: vel.0.y,
+            vz: vel.0.z,
+            flags,
+            flags2: 0,
+        };
+        live.insert(pid.0, LiveEntity { entity: e, class: Class::Mob(crate::mob::MobType::Blimp), update });
+    }
+
     // Rail freight Phase 1 — carts ride the same broadcast and the same
     // alive-set, so a persisting cart never reads as despawned. Position is
     // the lerped render anchor; yaw is `CartData.facing`. Carts are not
@@ -442,6 +470,7 @@ pub(crate) fn wire_kind_for(kind: crate::mob::MobType) -> EntityKind {
         MobType::Donkey => EntityKind::Donkey,
         MobType::Mule => EntityKind::Mule,
         MobType::Crab => EntityKind::Crab,
+        MobType::Blimp => EntityKind::Blimp,
     }
 }
 

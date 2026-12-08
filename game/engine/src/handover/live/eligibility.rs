@@ -309,7 +309,8 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
                     return Err(Refusal("A kept horse is held by seat number, which this version can't move yet."));
                 }
             }
-            SavedTamedPetData::Authored { .. } => {}
+            // Tier 3 S8b — a blimp names nobody: carried as is.
+            SavedTamedPetData::Authored { .. } | SavedTamedPetData::Blimp { .. } => {}
         }
     }
     if save.players.iter().any(|p| !p.tamed_pets.is_empty()) {
@@ -331,6 +332,10 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
     // carries none (the receiver's checkpoint refuses a copy that still does). O-5: a moved world drops its
     // lines.
     crate::gates::scrub(&mut save.gates);
+    // Tier 3 S9-2 field 69 (the Works): an npub travels with the world; the home credit is this machine's and
+    // becomes `Someone`; `home_as` and the working figures stay behind (the receiver refuses a copy that
+    // still holds one).
+    crate::works::save::neutralise(&mut save.works);
     // Tier 3 S6a field 65 (`plan_keep`, the keep): Plan bodies by marker and plaque bindings by cell. It
     // names no seat, so there is nothing to map here; but a load keeps its blobs unread, so a body may name
     // an author: the pack washes it before anything is written (`checkpoint::pack_snapshot`, review

@@ -156,12 +156,12 @@ pub(super) fn try_confirm(h: &mut TestHost, plan: &PlanData, at: Cell) -> Result
     r
 }
 
-fn status(h: &TestHost, villager: hecs::Entity) -> Option<CommissionStatus> {
+pub(super) fn status(h: &TestHost, villager: hecs::Entity) -> Option<CommissionStatus> {
     h.server.ecs.get::<&VillagerComponent>(villager).ok().and_then(|vc| vc.commission.as_ref().map(|c| c.status.clone()))
 }
 
 /// Drive the commission lifecycle until `villager`'s commission satisfies `done` (or is cleared, `None`).
-fn drive(h: &mut TestHost, villager: hecs::Entity, done: impl Fn(Option<&CommissionStatus>) -> bool) {
+pub(super) fn drive(h: &mut TestHost, villager: hecs::Entity, done: impl Fn(Option<&CommissionStatus>) -> bool) {
     for t in 1..20_000 {
         if done(status(h, villager).as_ref()) {
             return;

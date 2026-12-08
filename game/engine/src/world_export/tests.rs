@@ -388,7 +388,7 @@ fn assert_pets_name_the_key(pets: &[crate::save::SavedTamedPet], where_: &str) {
                 &crate::horse_ai::SteedKeeper::Npub(npub.clone()),
                 "{where_}: steed3 keeper"
             ),
-            D::Authored { .. } => {}
+            D::Authored { .. } | D::Blimp { .. } => {}
         }
     }
 }
@@ -410,7 +410,7 @@ fn assert_pets_are_seat_zero(pets: &[crate::save::SavedTamedPet], where_: &str) 
                 assert_eq!(data.kept_by, None, "{where_}: steed3 kept_by was never set, and stays unset");
                 assert_eq!(keeper, &crate::horse_ai::SteedKeeper::LegacyLocal(0), "{where_}: steed3 keeper");
             }
-            D::Authored { .. } => {}
+            D::Authored { .. } | D::Blimp { .. } => {}
         }
     }
 }

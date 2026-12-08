@@ -36,6 +36,7 @@ fn projected(record: &GameplayRecord, elapsed: u64) -> GameplayRecord {
     }
     next
 }
+#[track_caller]
 pub(in crate::test_integration) fn assert_progress(actual: &GameplayRecord, expected: &GameplayRecord, elapsed: u64) {
     let next = projected(expected, elapsed);
     assert_eq!(actual.quests, next.quests, "exact frozen terms/baselines and honest remaining timers");
@@ -327,10 +328,19 @@ pub(in crate::test_integration) fn abort_current_with_custody(
     assert!(source.state.players[0].gameplay_carry_complete());
     assert!(source.state.hosted_server.as_ref().unwrap().server.players[seat.0].progression_tracked);
 }
-pub(in crate::test_integration) fn open(game: &mut HeadlessGame, folder: &str) {
+/// Reopen `folder` through the real lobby. Returns the tick the world's saved clock carried on from, so
+/// [`restored`] can measure the ticks since the reopen.
+pub(in crate::test_integration) fn open(game: &mut HeadlessGame, folder: &str) -> u64 {
     assert!(matches!(game.state.mode, crate::GameMode::Menu(_)), "true lobby entry, never direct Loading");
     let _ = crate::handover::live::personal_adapter::take_test_restore_position();
     let meta = crate::save::try_load_world_meta(folder).unwrap();
+    // The authority clock is saved with the world (format 60, Spec 02): the
+    // reopen carries on from the saved tick (the file the menu load reads,
+    // `save::load_world`), it does not restart at 0.
+    let saved_tick = crate::save::read_world_save(&std::fs::read(crate::save::world_dir(folder).join("world.dat")).unwrap())
+        .unwrap()
+        .clock()
+        .map_or(0, |clock| clock.tick_counter);
     game.state.pending_menu_action = Some((
         crate::menu::MenuAction::LoadWorld(folder.into(), crate::spawn_pref::SpawnPref::Default),
         web_time::Instant::now(),
@@ -346,7 +356,10 @@ pub(in crate::test_integration) fn open(game: &mut HeadlessGame, folder: &str) {
         }
         assert!(Instant::now() < deadline, "actual queued menu reopen never completed");
     }
-    assert_eq!(game.state.world.total_ticks, meta.total_ticks + game.state.tick_counter);
+    assert!(game.state.tick_counter >= saved_tick, "the saved tick carries on");
+    let elapsed = game.state.tick_counter - saved_tick;
+    assert!(elapsed < 100, "the reopen ran {elapsed} ticks");
+    assert_eq!(game.state.world.total_ticks, meta.total_ticks + elapsed);
     let selected = crate::handover::live::personal_adapter::take_test_restore_position()
         .expect("the actual own-carrier menu reopen installed its selected personal record");
     assert_eq!(game.state.players[0].spawn_pos.to_array(), selected.spawn, "menu reopen preserves the selected saved spawn");
@@ -355,6 +368,7 @@ pub(in crate::test_integration) fn open(game: &mut HeadlessGame, folder: &str) {
         selected.local.unwrap_or(selected.spawn),
         "first Playing exposes the selected local position or saved spawn before any movement",
     );
+    saved_tick
 }
 pub(in crate::test_integration) fn promoted(peer: &mut HeadlessGame, transfer: [u8; 16]) -> String {
     if !matches!(peer.state.mode, crate::GameMode::Menu(_)) {
@@ -381,6 +395,7 @@ pub(in crate::test_integration) fn restored(
     expected: &GameplayRecord,
     scope: [u8; 16],
     owner: [u8; 32],
+    opened_at: u64,
 ) {
     assert!(!game.state.joined());
     assert_eq!(game.state.world.quest_scope, Some(scope));
@@ -388,7 +403,9 @@ pub(in crate::test_integration) fn restored(
     assert!(binding.context().participant() == Some(owner), "the actual own participant differs");
     assert!(matches!(binding, GameplayBinding::Imported(_)), "actual checked continuation installed its proof");
     let actual = native(game);
-    assert_progress(&actual, expected, game.state.tick_counter);
+    // The timers ran for the ticks since the reopen; the saved clock carried on
+    // from `opened_at` (format 60), it did not restart at 0.
+    assert_progress(&actual, expected, game.state.tick_counter - opened_at);
     assert!(game.state.players[0].gameplay_carry_complete());
     eprintln!(
         "D2c3 restored position selection: expected_local={:?}, actual_local={:?}, body={:?}, spawn={:?}, tick={}",

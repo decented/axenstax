@@ -294,13 +294,18 @@ fn a_hearth_survives_a_keg_a_piston_and_fire() {
     every_named_hearth_stands(&h.server.world);
 }
 
-/// Tier 3 S3: the one predicate under blasts, pistons and fire. The Hearth, the Sawmill and the Stone
-/// Mill are cell-keyed; the Plan skip's `is_place_block` stays the Hearth alone.
+/// Tier 3 S3: the one predicate under blasts, pistons and fire. The Hearth and every Works block (the
+/// Sawmill, the Stone Mill, the Bloomery and, since S8a, the Gas Works) are cell-keyed, and since S9-1 the
+/// Foundation Stone, a Keystone and the Work Plaque; the Plan skip's `is_place_block` stays the Hearth alone.
 #[test]
 fn only_the_hearth_and_the_works_blocks_are_cell_keyed() {
     use crate::places::protect::{is_cell_keyed, is_place_block};
     for id in 0..crate::block::BlockRegistry::new().len() as block::BlockId {
-        let keyed = matches!(id, block::HEARTH | block::SAWMILL | block::STONE_MILL | block::BLOOMERY);
+        // Tier 3 S9-1: and the Great Works blocks keyed by id (the Foundation Stone, a Keystone, the Work Plaque).
+        let keyed = matches!(
+            id,
+            block::HEARTH | block::SAWMILL | block::STONE_MILL | block::BLOOMERY | block::GAS_WORKS | block::WORK_STONE | block::WORK_KEYSTONE | block::WORK_PLAQUE
+        );
         assert_eq!(is_cell_keyed(id), keyed, "block {id}");
         assert_eq!(is_place_block(id), id == block::HEARTH, "block {id}: the Plan skip's predicate is the Hearth only");
     }

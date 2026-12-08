@@ -354,10 +354,15 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // Deepslate (385, its own revision 10) merged in as revision 13: format 78. S11's mark key on a Plan and a
     // plaque row (no block id) took it to revision 14, and its two Plan tables (fields 66, 67) to format 81,
     // protocol 108. S12a's Gate Arch and Signal Lamp (386, 387) took it to revision 15, and its lines (field
-    // 68) to format 83, and S12a's one wire bump (J1b: the two blocks and packet 83) to protocol 109.
-    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 15);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 83, "68 fields + layout revision 15");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 109, "Tier 3 S12a's Gate (109) above S11's marked PlanData (108)");
+    // 68) to format 83, and S12a's one wire bump (J1b: the two blocks and packet 83) to protocol 109. S8a's
+    // Gas Works (388, device tag 18) took it to revision 16, format 84, protocol 110. S9's Great Works blocks
+    // (389 to 392) took it to revision 17, and its Works (field 69) to format 86. S6b-1's packet 81 took the
+    // wire to 111, S8g-2's rope (no block id, no save change) to 112, and S9 (built as 111) to 113 at its merge.
+    // S6b-2's packet 86 took the wire to 114, and S8b P1's blimp (pet row, material 169, entity 40, action 20)
+    // took it to revision 18, format 87, protocol 115.
+    assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 18);
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87, "69 fields + layout revision 18");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 117, "guardian copy GC-2 name mark (117) above Tier 3 S17 room notice (116) above Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

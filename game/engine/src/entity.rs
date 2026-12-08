@@ -136,7 +136,7 @@ const MAX_RISE: f32 = 0.12;
 
 /// Run one physics tick for all entities. Call at 20 TPS.
 pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegistry) {
-    for (_id, (pos, vel, hitbox, on_ground, flying, health)) in ecs
+    for (_id, (pos, vel, hitbox, on_ground, flying, health, blimp)) in ecs
         .query_mut::<(
             &mut Position,
             &mut Velocity,
@@ -144,6 +144,7 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             &mut OnGround,
             Option<&Flying>,
             Option<&crate::combat::Health>,
+            Option<&crate::blimp::BlimpData>,
         )>()
     {
         if health.is_some_and(|h| h.is_dead()) { continue; }
@@ -166,8 +167,11 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
             vel.0.y -= GRAVITY;
         }
 
-        // Drag
-        vel.0 *= DRAG;
+        // Drag. A blimp is exempt: `blimp::steer` / `blimp::rest` set its velocity every tick in blocks per tick
+        // (S8b lean), so the step it moves is exactly the speed its rules name.
+        if blimp.is_none() {
+            vel.0 *= DRAG;
+        }
 
         // Buoyancy: a submerged entity floats up to the surface instead of
         // sinking. Cancel the gravity we just applied and add a little net
@@ -414,6 +418,10 @@ pub fn push_player_from_entities(
 /// additional components like `BrigandTier` / `HomeHideout` without an
 /// extra query. Pre-HP-3 callers safely discard the return.
 pub fn spawn_mob(ecs: &mut hecs::World, kind: MobType, position: Vec3) -> hecs::Entity {
+    // Tier 3 S8b — a blimp is a vehicle, not a creature: no AI, no Health (`blimp::spawn`), empty.
+    if kind == MobType::Blimp {
+        return crate::blimp::spawn(ecs, position, 0);
+    }
     let def = mob::mob_def(kind);
     let id = ecs.spawn((
         Position(position),

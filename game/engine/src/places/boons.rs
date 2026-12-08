@@ -59,21 +59,66 @@ pub fn is_safe(place: &Place) -> bool {
 
 /// The Place whose safety covers a column (T §3.3): the Place whose footprint
 /// holds it, when that Place is safe; otherwise, among the safe Places whose halo
-/// covers it, the one with the lowest key. A safe footprint wins over any halo.
+/// covers it (this incarnation of the source), the one with the lowest key. A safe
+/// footprint wins over any halo. Tier 3 S9-7: the halos are read from the one
+/// bucket of the column (`Places::halo_buckets`), never the whole list.
 pub fn safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
     let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
-    if let Some(p) = places.place_at_column(cx, cz)
-        && is_safe(p)
-    {
-        return Some(p.key);
+    if let Some(key) = footprint_safe_at(places, x, z) {
+        return Some(key);
     }
-    places
-        .halos
+    let bucket = places.halo_buckets.get(&crate::places::state::halo_bucket(cx, cz))?;
+    #[cfg(test)]
+    HALOS_READ.with(|n| n.set(n.get() + bucket.len()));
+    bucket
         .iter()
+        .filter_map(|&i| places.halos.get(i))
         .filter(|h| h.min.0 <= cx && cx <= h.max.0 && h.min.1 <= cz && cz <= h.max.1)
-        .filter(|h| places.places.get(&h.source).is_some_and(is_safe))
+        .filter(|h| places.places.get(&h.source).is_some_and(|p| p.incarnation == h.incarnation && is_safe(p)))
         .map(|h| h.source)
         .min()
+}
+
+/// Tier 3 S9-9 — the sources of the halos covering chunk column `(cx, cz)` (this incarnation of each, standing),
+/// for a joiner's Place interest (`places_wire::PlaceSent::plan`): read from the column's one bucket.
+pub fn halo_sources_at_column(places: &Places, cx: i32, cz: i32) -> impl Iterator<Item = PlaceKey> + '_ {
+    #[cfg(test)]
+    HALO_BUCKETS_READ.with(|n| n.set(n.get() + 1));
+    places
+        .halo_buckets
+        .get(&crate::places::state::halo_bucket(cx, cz))
+        .into_iter()
+        .flatten()
+        .filter_map(|&i| places.halos.get(i))
+        .filter(move |h| h.min.0 <= cx && cx <= h.max.0 && h.min.1 <= cz && cz <= h.max.1)
+        .filter(|h| places.places.get(&h.source).is_some_and(|p| !p.removed() && p.incarnation == h.incarnation))
+        .map(|h| h.source)
+}
+
+/// The footprint half of [`safe_at`]: the Place whose footprint holds the column, when it is safe. No halo.
+pub fn footprint_safe_at(places: &Places, x: i32, z: i32) -> Option<PlaceKey> {
+    let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
+    places.place_at_column(cx, cz).filter(|p| is_safe(p)).map(|p| p.key)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam (S9-7): halo entries `safe_at` read on this thread.
+    static HALOS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test seam (S9-9): halo buckets `halo_sources_at_column` looked up on this thread.
+    static HALO_BUCKETS_READ: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Halo buckets `halo_sources_at_column` looked up on this thread since the last call (test builds only).
+#[cfg(test)]
+pub(crate) fn take_halo_buckets_read() -> usize {
+    HALO_BUCKETS_READ.with(|n| n.replace(0))
+}
+
+/// Halo entries `safe_at` read on this thread since the last call (test builds only).
+#[cfg(test)]
+pub(crate) fn take_halos_read() -> usize {
+    HALOS_READ.with(|n| n.replace(0))
 }
 
 /// The number of ticks a damaging hit opens the body to hostiles.

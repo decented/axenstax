@@ -190,7 +190,7 @@ fn report(generation: u64, tx: &Sender<SignInEvent>, pubkey_hex: String, outcome
     let event = match outcome {
         Outcome::Stale => return,
         Outcome::Committed => SignInEvent::Done { generation, result: Ok(pubkey_hex) },
-        Outcome::NeedsYes(request) => SignInEvent::NeedsApproval { generation, request },
+        Outcome::NeedsYes(request) => SignInEvent::NeedsApproval { generation, request: *request },
         Outcome::Refused(why) | Outcome::Unavailable(why) => {
             SignInEvent::Done { generation, result: Err(JoinAuthError::Other(why.to_string())) }
         }

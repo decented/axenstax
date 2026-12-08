@@ -288,6 +288,20 @@ fn game_harness_handover_delayed_initial_personal_client_blocks_prediction_and_o
             .unwrap();
             hs.select_inventory_mode(mode).unwrap();
             hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+            // No mobs: a mob that dies near the only joiner is credited to it
+            // as the nearest player (D2b), which changes its personal record
+            // and issues a newer snapshot mid-test. Fish scattered when the
+            // server generated its spawn chunks suffocate on the shore (squid
+            // AI); on a slow GPU the joined load spans enough server ticks for
+            // four of them to die (tick 114, gpu/oldgpu-r6 and the gate). This
+            // test is about the initial delivery's ordering, so its world holds
+            // no mobs: none spawn, and those already scattered are removed.
+            hs.server.world.mobs_enabled = false;
+            let scattered: Vec<_> =
+                hs.server.ecs.query::<&crate::entity::MobKind>().iter().map(|(e, _)| e).collect();
+            for e in scattered {
+                hs.server.ecs.despawn(e).unwrap();
+            }
             let inner = hs.attach_test_remote_with_binding(Some(BINDING));
             let challenge = loop {
                 let packet = inner.try_recv_from_server().unwrap();
@@ -319,7 +333,9 @@ fn game_harness_handover_delayed_initial_personal_client_blocks_prediction_and_o
             j.hg.state.mode = crate::GameMode::Loading(crate::loading_screen::LoadingState::new(
                 crate::remote_client::JOINED_WORLD_FOLDER.into(),
             ));
-            let deadline = Instant::now() + Duration::from_secs(25);
+            // Bounded by frames, not the wall clock: a slow headless GPU gave
+            // only about 60 frames in 25 s, short of the joined load.
+            let mut frames = 0u32;
             let mut server_tick = Instant::now() - Duration::from_millis(50);
             loop {
                 if server_tick.elapsed() >= Duration::from_millis(50) {
@@ -335,8 +351,9 @@ fn game_harness_handover_delayed_initial_personal_client_blocks_prediction_and_o
                     break;
                 }
                 drop(payloads);
+                frames += 1;
                 assert!(
-                    Instant::now() < deadline,
+                    frames < 2_000,
                     "joined loading/payload receipt never completed: mode={mode:?} snapshot_first={snapshot_first}"
                 );
                 std::thread::sleep(Duration::from_millis(1));
@@ -581,7 +598,20 @@ fn game_harness_handover_delayed_initial_personal_client_blocks_prediction_and_o
                 "honest client authority behind its Applied was released"
             );
             assert!(hs.server.players[i].personal_delivery.initialised);
-            assert!(hs.server.players[i].personal_delivery.pending.is_none());
+            {
+                let sp = &hs.server.players[i];
+                assert!(
+                    sp.personal_delivery.pending.is_none(),
+                    "a newer personal snapshot is pending: {:?} (first {:?}); respawns {}, health {}, server tick {}; current record {:?}; first record {:?}",
+                    sp.personal_delivery.pending.as_ref().map(|p| (p.revision, p.window_event, p.life)),
+                    (snapshot.revision, snapshot.window_event, snapshot.life),
+                    sp.respawns,
+                    sp.combat.health,
+                    hs.server.tick_counter,
+                    sp.personal.as_ref().map(|p| p.record()),
+                    crate::progression::GameplayRecord::decode(&snapshot.bytes, snapshot.context.clone()),
+                );
+            }
             // A fresh click now actually predicts, allocates in Strict, sends
             // behind the same frontier and reaches the server's own window.
             assert_eq!(

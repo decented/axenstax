@@ -2,7 +2,7 @@
 
 **Status**: Draft
 **Date**: 2026-03-03
-**Addendum**: `_audit-2026-04-18.md` first established that `PROTOCOL_VERSION` had drifted ahead of this spec. **The current wire version is `109`** (Tier 3 S12a: blocks 386 and 387, the Gate Arch and the Signal Lamp, packet 83, `GateState`, the per-viewer lamp and `has_line` bit of each line, packet 84, `GateEntered`, and the trailing `JoinRequest.via_gate`; v108 was Tier 3 S11: a version-2 `PlanData` carries its maker's mark key and a plaque row's credit tag gains the values 2 and 3; v107 was main 0.2.43 merged into Tier 3 for 0.3.1: both sides' additions, numbered above both; main's released v103 was 0.2.43: the Spyglass, tool byte 13, `InputPacket.spyglass_raised` and `player_flags::SIGHTING`; v106 was main 0.2.42 merged into Tier 3 for 0.3.0; Tier 3's dev v105 was S5, the Bloomery and the Village stage: `PlaceView.asks` and `PlaceView.closed_asks`; dev v104 was Tier 3 S3, the free claim: `InputPacket.edit_free`; dev v103 was Tier 3 S2, the Welcome: `ItemAction::Hearth`; dev v102 was Tier 3 S1, `WorldRules.pace`; main's released v102 was 0.2.42: furnace click source, block 385, held kind ARMOUR; v101 was off-hand plan slice 2: the off-hand for joiners; v100 was living world Tier 2 S10: the `RegionPeople` packet, tag 79; living world Tier 2 S6: block id 378, the Commons Shelf; living world Tier 2 S7: block id 379, the Site Board, `ItemAction::SiteBoard` and `BlockView::SiteBoard`; v99 was living world Tier 2 S8: block id 377, the Blighted Crop; v98 was living world Tier 2 S3: block id 376, the Worn Path; v97 was living world S3: block ids 373..=375; v96 was D2c-3 ordered park; the v89 C3d partial delivery was accepted locally on 2026-10-13, no push) (see the authoritative version-history comment in `game/engine/src/protocol.rs` for the per-version detail; this addendum logs the milestones, not every bump). The version bumps since v1:
+**Addendum**: `_audit-2026-04-18.md` first established that `PROTOCOL_VERSION` had drifted ahead of this spec. **The current wire version is `117`** (guardian copy GC-2, the name mark: `InputPacket.chat_copied`, `ChatDeliverPacket.from_copied` and `PlayerEventType::ChatCopied`, see the v117 entry below; v116 was Tier 3 S17, the room notice: `ChatDeliverPacket.room_shared`; v115 was Tier 3 S8b P1, on `tier3-s8b`: the blimp, `EntityKind::Blimp` (40), `ItemAction::PlaceBlimp` (20) and material 169 `BlimpEnvelope`; see the v115 entry below; v114 was Tier 3 S6b-2, on `tier3-s6b2`: packet 86 `PlanUpload`, a joined Mirror seat's Plan body in file form, up `Head`/`Chunk`/`Cancel`, down `Ack`/`Ready`/`None`/`Taken`; `ItemAction::PlanBuild` (19, fixed size, the quote as a digest); `ItemNote` 42 to 45; packet 81's `PlanBodyReply::MarkedHead` (3), a marked joined copy; see the v114 entry below and §4.2k; v113 was Tier 3 S9, the Great Works, built as 111 on `tier3-s9` and renumbered at its merge above S8g-2's v112: blocks 389 to 392, the Foundation Stone (shown as the Cornerstone), the Keystone, the Work Plaque and the Ribbon, which a v112 peer would read as unknown; S9-1 changed no packet, field or `ItemAction`, and S9-9 extended the same number in place with the joined Great Works wire: `PlaceView.works`, packet 85 `WorkView`, `ItemAction::Work` (18, after `PlanCopy` 17), `ItemNote` 35 to 41 (34 `LookAgain` shared with S6b-1), `DiedOf.kept_at_hearth` and halo interest, see the v113 entry below; a joined seat's placement of a Foundation Stone or Keystone is refused `EditRefusal::WorkLater` and of a Work Plaque or Ribbon `Protected`, before Mirror settles or Strict stages it, with no grant; v112 was Tier 3 S8g-2, the grappling hook for joined seats: `InputPacket` appends `grapple_fire`, `grapple_release` and `body_epoch` (the body a fire was authored for; the server drops a fire of any other epoch), and `StateUpdatePacket` appends `own_body` (the joiner's own body epoch, velocity, flags and rope) and `player_ropes` (each rope as an index, a cell and a face, at most 256, first packet of a tick only); no packet tag, `ItemAction`, tool byte or block id; S8g-2 was built as 111 and renumbered at its merge; v111 was Tier 3 S6b-1: packet 81, `PlanBody`, both ways (a joined seat's read of the Plan behind an Architect Plaque: up `PlanBodyRequest { seq, cell }`, down `PlanBodyReply::Head`, exact 16 384-byte `Chunk`s, or `None { why }`), `ItemAction::PlanCopy` (17) and `ItemNote::LookAgain` (34); a joined copy is the canonical unmarked copy; v110 was Tier 3 S8a: block 388, the Gas Works, and `PowerDeviceKind::GasWorks`, bincode tag 18, which a v109 peer would read as unknown, and S8g-1's Grappling Hook, tool wire byte 14; no packet, field or `ItemAction` change: a joiner's device is rebuilt from the block id and ask 12 rides `PlaceView`; v109 was Tier 3 S12a: blocks 386 and 387, the Gate Arch and the Signal Lamp, packet 83, `GateState`, the per-viewer lamp and `has_line` bit of each line, packet 84, `GateEntered`, and the trailing `JoinRequest.via_gate`; v108 was Tier 3 S11: a version-2 `PlanData` carries its maker's mark key and a plaque row's credit tag gains the values 2 and 3; v107 was main 0.2.43 merged into Tier 3 for 0.3.1: both sides' additions, numbered above both; main's released v103 was 0.2.43: the Spyglass, tool byte 13, `InputPacket.spyglass_raised` and `player_flags::SIGHTING`; v106 was main 0.2.42 merged into Tier 3 for 0.3.0; Tier 3's dev v105 was S5, the Bloomery and the Village stage: `PlaceView.asks` and `PlaceView.closed_asks`; dev v104 was Tier 3 S3, the free claim: `InputPacket.edit_free`; dev v103 was Tier 3 S2, the Welcome: `ItemAction::Hearth`; dev v102 was Tier 3 S1, `WorldRules.pace`; main's released v102 was 0.2.42: furnace click source, block 385, held kind ARMOUR; v101 was off-hand plan slice 2: the off-hand for joiners; v100 was living world Tier 2 S10: the `RegionPeople` packet, tag 79; living world Tier 2 S6: block id 378, the Commons Shelf; living world Tier 2 S7: block id 379, the Site Board, `ItemAction::SiteBoard` and `BlockView::SiteBoard`; v99 was living world Tier 2 S8: block id 377, the Blighted Crop; v98 was living world Tier 2 S3: block id 376, the Worn Path; v97 was living world S3: block ids 373..=375; v96 was D2c-3 ordered park; the v89 C3d partial delivery was accepted locally on 2026-10-13, no push) (see the authoritative version-history comment in `game/engine/src/protocol.rs` for the per-version detail; this addendum logs the milestones, not every bump). The version bumps since v1:
 
 - **v2** (2026-04-18): `StateUpdatePacket` gains `last_acked_input` for input-prediction reconciliation, plus `entity_spawns` / `entity_updates` / `entity_despawns` for server-authoritative entity sync. New structs `EntitySpawn`, `EntityUpdate`, `EntityKind`. `InputPacket` gains analog movement + discrete action flags. (Spec body below still describes v1 packet shapes — that's pending a fuller rewrite.)
 - **v3** (2026-05-03): `JoinRequestPacket` gains `auth_event: Option<SignetAuthEventWire>` + `handle_credential: Option<SignetCredentialWire>`; new `ChallengePacket` (packet tag 50) lands on connect. Bincode is positional, so even `Option`-only adds force a version bump. Phase 3 of the engine-Signet-auth foundation. The verify path is gated behind `signet::USE_SIGNET_AUTH` (currently `false`), so the new fields ride alongside the old `player_name` BRIDGE — see §1.8.4. *(Superseded: `USE_SIGNET_AUTH` was retired at v49 on 2026-06-16; identity is policy-driven via `hosted_server::resolve_join_identity`. See §1.8.4 and Spec 08 §9.0.1.)*
@@ -66,6 +66,35 @@
 - **v107 (2026-11-26, main 0.2.43 merged into Tier 3, 0.3.1): both sides, above both numbers.** Main released v103 (0.2.43, the Spyglass, above) while Tier 3 held v106 (0.3.0, a local tester build). The merged wire takes the next number above both: every v106 meaning plus main's v103 items (`ToolType::Spyglass` = tool byte 13, `InputPacket.spyglass_raised`, `player_flags::SIGHTING` = 0x20, the authority checkpoint's input flag bit 11). `InputPacket` keeps main's released order (`shield_raised`, then `spyglass_raised`), and Tier 3's `edit_free` follows them as the last field. No Tier 3 flag or checkpoint bit sat on 0x20 or bit 11, so nothing moved. The save format is unchanged (78): a 0.2.43 save (footer 73, a Spyglass stored as the tool enum's appended variant) loads. Main's v103 peer and Tier 3's v106 peer are refused at join with the readable reason.
 - **v108 (2026-11-28, Tier 3 S11, the maker's mark key, T1 and T2).** A `PlanData` of version 2 (`plan::MARKED_PLAN_VERSION`) appends `mark: Option<MarkKey>` after `kind`, encoded only from that version (`plan_codec`), and a plaque row's last byte, once `builder_credit`'s `Option` tag, now also says whether a 32-byte mark key follows (0 none, 1 a credit, 2 a mark, 3 a credit then a mark). A version-1 Plan and an unmarked plaque row encode exactly as in v107. Every packet, pack and window that carries an `Item::Plan` body can hold a marked Plan, which a v107 peer cannot decode, so the bump refuses it at join. The save layout moves with it (revision 14, footer 79).
 - **v109 (2026-11-29, Tier 3 S12a, the Gate).** One bump for the slice. Blocks 386 (`GATE_ARCH`) and 387 (`SIGNAL_LAMP`). Packet 83, `GateState`, server to client: per arch in the joiner's pushed columns, a cell, a lamp byte (`Dark`, `Lit`, `LitForYou`, per viewer: `LitForYou` goes only to the viewer whose verified persona the working arch names while it is a current Kin/Kith contact of the host) and a `has_line` bit, never a persona, runtime key or pet name; a full snapshot first, then changes, at most 64 arches a packet. `JoinRequestPacket` gains a trailing `via_gate: bool` (`serde(default)`): a Gate join is seated only when the verified rider is a current contact of the host and its working arch names the rider, else refused with one sentence, "There's no line from them to you.", before any slot, twin or sidecar change; a dedicated server or a `--no-lend` host refuses every one. Packet 84, `GateEntered`, server to client (the keystone cell): the joiner's cart entered the buffer of the working arch after a full run-up, sent to that rider only while the line names it. "Current" (S11b, S12a-04; G3a 2026-12-03) is the list the game loop last pushed narrowed to who the host's files count now (`HostedServer::current_line_contacts`: the book, the Signet blocks and the household's approvals, read at most once a tick and only when a lamp or a ride is judged), for the Gate join, packet 83's `LitForYou` and packet 84 alike: a revoke on disk not yet pushed takes effect at the next beat. The rendezvous Offer and Answer are unchanged. A v108 peer is refused at join. The save layout moves with it (revision 15, footer 83, field 68). Spec B §5 "As built (S12a)".
+- **Tier 3 S8g-1 (2026-12-03, the Grappling Hook, local only): no wire of its own.** `ToolType::GrapplingHook` is tool wire byte **14** (`inventory::GRAPPLING_HOOK_WIRE`, append-only), riding S8a's v110 in the same unreleased build (named in v110's history entry in `protocol.rs`; a v109 peer could not rebuild a hook item). No `InputPacket` field: `PlayerIntent::from_input_packet` sets `grapple_fire` / `grapple_release` false, so no server body or joiner prediction holds a rope, and a joined client refuses to fire (Spec 05 §1.10). The online half (input bits, own-body echo, peer ropes, reach contract, checkpoint record) is S8g-2.
+- **v112 (Tier 3 S8g-2, 2026-12-05, the grappling hook for joined seats; built as 111, renumbered at its merge above S6b-1's v111).** **Supported matrix:** Mirror joiners on lending hosts, dedicated servers and `--no-lend` hosts; Strict joiners on lending hosts and dedicated servers only. Strict on a `--no-lend` host is refused at selection and at admission, before any body exists (`HostedServer::select_inventory_mode`, `strict_unsupported_here`), and S8g-2 adds nothing for it; Strict has no operator flag and player text never names it. On a joined client only seat 0 has a server body, so a joined seat 1 and up keeps S8g-1's refusal.
+  - **The wire.** `InputPacket` appends `grapple_fire: bool`, `grapple_release: bool` and `body_epoch: u32` (the last `own_body.epoch` the client heard; 0 before any). The edges belong to one movement step: `PlayerIntent::from_input_packet` maps them, the input queue carries them, and the client's replay record is the sent packet's own intent. They are not an `ItemAction`, so a Strict seat grapples through the movement input as it raises a shield. `StateUpdatePacket` appends `own_body: Option<OwnBody>` (per recipient, in every packet of the tick, about 40 bytes: `epoch`, `epoch_from`, `velocity`, `on_ground`, `flying`, `in_water`, `rope: Option<RopeWire { cell, face, length, taut }>`; no fall distance: the server lands a joiner's falls) and `player_ropes: Option<BoundedList<PeerRope { index, cell, face }, 256>>` (first packet of a tick only). `PlayerState` is unchanged, so cinematic replay v1 is unchanged.
+  - **The echo.** `own_body` goes only to its owner (`None` for every other seat and for a host's own seats). The client reconciles against it (whole body: position, velocity, flags, rope); an echo whose body differs from the record at the acked input rebases and replays the inputs held after it; a gap after the ack adopts without replay; a missing base adopts once (a synthetic record).
+  - **The epoch fence (server).** A death (once, `death_fenced`), a respawn (Hearth too), a seat, a dismount and an accepted sleep each move `body_epoch` and set `epoch_from` to one past the last input received; the rope is cut and every queued fire cleared. At intake a fire is kept only for the input's own `body_epoch` (`grapple::shot_for_body`): an older epoch is a body that has gone, a newer one a body the server never made. The client strips the fire of every held input authored for another body than the echo's, whatever its sequence, and replays the movement.
+  - **The release fence (client).** Every let-go on joined seat 0 with a rope out (off-hand swap, the may-hold check, death, the `Respawned` cut, mount, sleep, world exit) sets `release_pending = Unsent`: while unsent, every reconcile result has its rope cut after the replay, so an echo arriving between the cut and its send never re-hangs. The next send carries `grapple_release` (`Sent(seq)`), which cuts the replayed rope just before input `seq` and never after a later fire; it clears when an echo acks `seq`. A dropped input's let-go rides the next input; a dropped fire does not.
+  - **The hand check.** The server authorises each step from its copy's effective off-hand (never the input's held fields) and watches every commit that can change it (window ops, queued events, applies, Strict commits, Q-drops); a hook that left lets go and clears queued fires. A hook is never believed (`window_ops::never_believed`).
+  - **The intake rule.** One function, `rope_wire::intake` after `rope_wire::decode_state`, runs on BOTH receive paths (`RemoteClient::poll` before an update becomes `latest_state`, and the host loopback, which a `--no-lend` host uses to draw its joiners' ropes). An invalid `own_body` (a face past 5, a length not finite or outside 1.0 to 26.0, a velocity not finite, a cell outside the wire domain: each horizontal coordinate within `MAX_COORD + 1`, `y` in the chunk range) skips the reconcile for that update, never the position-only path, and logs once; an absent one keeps today's position-only rule. One invalid peer entry (bad face, cell outside the domain, a duplicate index, an index not in that update's roster, an anchor more than 29.2 + 0.001 blocks from that player's broadcast feet) rejects the whole list for that update and clears the drawn ropes; so does an update that fails to decode. Block changes, views and entity deltas in the same update are taken as usual.
+  - **The peer list.** Built once per tick, roster-wide (a position is already broadcast to everyone, so an anchor within 29.2 blocks of it adds nothing), skipping the disconnected and the dead, gated by the same predicate the receiver applies, after the server's last body write of the tick (`hold_bodies_in_range`). A host's own seats are sampled each tick (`sync_local_ropes`, seat 0 included, lending and owning). Absent from a packet means unchanged, an empty `Some` means none. It is charged to the 48 KiB tick budget and yields to a head packet that goes past it (Per-client budget, below); **under continuous chunk streaming, with such a head every tick, the list can wait several ticks, and peers show their last rope picture until then** (visual only; a peer rope moves nothing).
+  - **Keep.** The authority checkpoint (schema 8) carries the rope, the body epoch, `epoch_from`, the death fence and the input flag bits 13 and 14; the `players` digest hashes them and every queued input's flag mask. A restore refuses (InvalidCheckpoint, never a panic) a slot no server could hold (`authority_checkpoint::players::held_by_a_server`, run on both ends at `take_state`): an `epoch_from` past `last_input_tick + 1`; a rope on a dead or fenced body, on a body the server doesn't step, with no hook in the copy's effective off-hand, or stretched past the break (`grapple::breaks`); and `step_credit` past `MAX_STEP_CREDIT` (the per-tick increment also saturates). Harness only: a returning player attaches with a fresh body and no rope. **Overflow in production** (fix round): a host stall that leaves more inputs waiting than the 12-entry queue holds evicts the oldest; an evicted fire is cancelled, never carried or applied late, and the client's prediction is corrected by the echo (pinned through the real intake and the real client: `grapple_joined::a_host_stall_that_evicts_a_queued_fire_cancels_it_and_the_client_converges`, GPU `game_harness_grapple_joined_host_stall_evicts_a_fire_and_the_client_converges`). What a burst leaves in the queue stands while the client sends one input a step (the step-credit rule, not the hook's).
+- **v113 (2026-12-03 to 2026-12-07, Tier 3 S9, Great Works; built as v111 on branch `tier3-s9`, renumbered at its merge above S8g-2's v112).** One bump for the slice. S9-1: blocks 389 to 392 (the Foundation Stone, shown as the Cornerstone; the Keystone; the Work Plaque; the Ribbon), which a v112 peer would read as unknown. A joined placement of 389 or 390 is refused `EditRefusal::WorkLater` and of 391 or 392 `Protected`, before Mirror settles or Strict stages it, with no grant; the wire item decoder refuses 391 and 392 as items. S9-9's wire is part of the same v113 bump (on the branch it extended v111 in place):
+  - **`PlaceView.works: [Option<WorkView>; 4]`** appended to packet 80's view (`works_wire`; slot = Work id − 1): `WorkView { stone: [i32; 3], state: u8, flags: u8 }`, state Under way 0, Raising 1, Raised lesser 2, Raised full 3; per-viewer flags thanks-for-you 1, garlands 2, you-garlanded 4, hand-ready 8. No name, key, count or progress. 33 bincode bytes with no Work, 47 with one. Packet 80's interest also takes the source Place of every halo over a held column (`places::boons::halo_sources_at_column`, one bucket per column).
+  - **Packet 85, `WorkView`, both ways**, on the Hearth view's pattern (packet 82): `WorkRequest { target: Stone | Plaque | Ribbon (cell), op: Open | Refresh | Close, incarnation, opening: u32 }`, with a fresh `opening` at every Open; `WorkReply { target, incarnation, opening, offer: u32, body: Option<WorkBody> }`, labels only, at most 8 KiB, only to the asker, reach-checked, a refresh at most once per 20 ticks per seat, one open view per seat, and `None` once when the view can no longer stand. The client drops a reply whose `opening` is not its open window's. A Plaque view stands within 12 blocks of the plaque (the Raise's reach), or with the viewer's feet within 12 blocks of its Work's stone (the raising-day reach, S9 merge review; the server allows one block of slack); the stone and Ribbon views keep container reach. The client's packet-85 arm is native only (`tools/smoke/forbidden-symbol.mjs` lists `WorkReply`).
+  - **`ItemAction::Work { stone, opening, op }`**, index 18, after S6b-1's `PlanCopy` 17 (it was 17, after `Hearth` 16, on `tier3-s9`; moved at the merge). Ops, append-only (tags 0 to 7): `Pick(id)`, `BuildStage`, `RaiseHold`, `RaiseLetGo`, `Thank { offer, to_slot, part }`, `ThankWork`, `HangRibbon { offer, thanks_slot, cell, face }`, `RaiseAgain`. Served: `RaiseHold` (one hold per participant, bound to the connection's attach generation, lapsing 200 ticks after its last refresh; the client refreshes every 100), `RaiseLetGo`, and, judged on the seat's open Plaque view under `opening` (with `stone` not read), `Thank`, `ThankWork` and `HangRibbon` (`face` 0 to 5 = +X, −X, +Y, −Y, +Z, −Z; the Ribbon goes in the cell beside `cell` on that face). An offer goes stale when the keys behind its slots change or the Work row's revision moves (a wash, a restore, any change): `LookAgain`. Refused: `Pick` and `BuildStage` (`NotYet`) and `RaiseAgain` (`NotAgain`). A keyless joiner's `Thank`, `HangRibbon` and `RaiseHold` are `SignInToHelp`; its `ThankWork` gives one garland per visit (slot and attach generation).
+  - **`ItemNote`** 34 `LookAgain` (S6b-1's number and meaning, so the merge is one line), 35 `NotYet`, 36 `NotAgain`, 37 `AlreadyThanked`, 38 `NoRibbonHere`, 39 `NoRoomToRecord`, 40 `SignInToHelp`, 41 `NotRaising`.
+  - **`PlayerEventType::DiedOf { cause, kept_at_hearth: bool }`**: the authority's word on a joiner's death (kept by a quiet-nights footprint or a raised Work's halo, the rule every body now dies by, `hearth_return::death_place`); a restored dead life sends its saved value. The joined death screen reads it over its own view.
+  - **S9-10a carry-in (no wire change).** A `RaiseHold` whose server-side body is beyond 12 blocks of the stone is refused `OutOfReach` ("That's too far away.") and takes no place under the cap nor replaces the npub's hold; a plaque `WorkReply` body over 8 KiB keeps the last of the longer list (thanks received, or people to thank) and their slots for a later opening, so it is never sent over the cap; a joined plaque op refused `LookAgain` shows the toast "The plaque changed. Open it again."; a keyless joiner's own garland sets `FLAG_YOU_GARLANDED` in its `WorkView` (found by its slot and attach generation); a `Close` with a typed `Work` op still queued keeps the view until that op is judged; and a Place incarnation change under an open view closes it (one `None`).
+  - **S9 merge review (no wire change).** A joiner's leave releases every Raise hold its connection took (`works::raise::release_departed`, at the leave when the world is the authority's and again at the top of the next tick), so a departed lease never counts toward the cap of 8; a Plaque view also stands within the Raise's reach of its Work's stone (above); a plaque body cut to 8 KiB turns a page with its `opening` (the cut list, labels and server slots together, rotated by what fitted; the same opening, the same page), so a reopening reaches what was left out; the joined `LookAgain` toast follows the op that was sent (`Asked::Work.plaque`, `WorkItemOp::at_plaque`), not what stands at the cell when it lands.
+  A v112 peer is refused at join. The save layout moves in S9-2 (revision 17, footer 86, field 69 `works`). Spec W §8; the per-field detail is in `protocol.rs`'s version comment.
+- **v115 (2026-12-08, Tier 3 S8b P1, on branch `tier3-s8b`, above v114).** The blimp: `EntityKind::Blimp` (40) in the entity diff and a joiner's mirror; `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind, held_id, held_full }` (20), a joiner placing an empty blimp from the Blimp Envelope (material 169, never believed, never for sats), served like `PlaceCart`; a punch on a grounded, unridden blimp gives the Envelope back. The save layout moves with it (revision 18, footer 87, the blimp pet row). A v114 peer is refused at join.
+- **v116 (2026-12-08, Tier 3 S17, the room notice, above v115).** `ChatDeliverPacket` appends `room_shared: bool`: whether the world's chat is shared with a room outside the game (`/room join`, world-chat spec §4.6) when the line was sent. The server sends a `System` line to every seat when a room is attached or removed and to each joiner on join while one is attached, so every client holds the current state, and each client's chat panel shows "Chat here is shared with a room outside the game." while it is set (a small mark when the panel is closed, no dismiss). No packet tag, `ItemAction` or block id. A v115 peer is refused at join.
+- **v117 (2026-12-08, guardian copy GC-2, the name mark, above v116).** `InputPacket` appends `chat_copied: bool` (the seat's `guardian_copy.is_on()`, sent on every input so it follows copy turning on or off; a host's own seat sends it over its loopback; client asserted, so it can only add a mark). The server keeps it as `ServerPlayer.chat_copied` (not saved), stamps it on the speaker's lines as the appended `ChatDeliverPacket.from_copied: bool` (false on System and Room lines), and sends `PlayerEventType::ChatCopied { on }` (appended variant) to every other seat when it changes and to a newcomer on join for each copied player present. Clients draw a small "grown-up" mark before that player's chat lines (hover: "A grown-up reads this player's chat.") and that line under the name in the Players window. No packet tag, `ItemAction` or block id. A v116 peer is refused at join.
+- **v114 (2026-12-07, Tier 3 S6b-2, on branch `tier3-s6b2`, above journey-spec's v113).** One bump for the slice: uploads, a joiner's auto-build, capture credit and marked joined copies. Native only (the web build joins nothing). A v113 peer is refused at join.
+  - **Packet 86 `PlanUpload`, both ways** (`plan_upload_wire.rs`). Up, `PlanUploadUp`: `Head(UploadHead { seq, purpose, form_marker, len, chunks })` (0), `Chunk { seq, index, bytes }` (1), `Cancel { seq }` (2). `UploadPurpose` is `Build { anchor, rot, hotbar_slot }` (0) or `Capture { mint_seq }` (1). Pinned: a Build head is 64 payload bytes, a Capture head 54, a Cancel `[2,0,0,0,seq]`. **The head carries no marker of the held Plan** (no `held_marker`: a whole-Plan digest is title-derived); `form_marker` is the marker of the body in file form. Down, `PlanUploadDown`: `Ack { seq, index }` (0, 10 bytes), `Ready { seq, marker, rows }` (1, the build quote as `QuoteRows`: at most `MAX_QUOTE_ROWS` 512, refused before reading when the length says more, ids strictly rising, counts at least 1), `None { seq, why, detail }` (2, `UploadRefusal` 0 to 17; an unknown code reads as `NotNow`), `Taken { seq }` (3, a capture upload's end, whether or not a row was written). Packet 81's `CHUNK`, `MAX_BODY` and `MAX_CHUNKS` are shared.
+  - **`ItemAction::PlanBuild` (19)** `{ upload_seq, anchor, rot, marker, hotbar_slot, quote }`, the quote as a 32-byte digest (`quote_digest`: SHA-256 over `axenstax-quote-v1` and the rows' bincode); fixed size, 98 payload bytes for every value.
+  - **`ItemNote`** 42 `NeedsMaterials`, 43 `TooManyBuilds`, 44 `SignInToBuild`, 45 `NoRoomForBuilder`.
+  - **Packet 81 `PlanBodyReply::MarkedHead`** (3, appended after `None`): the same fields as `Head`; its chunks carry a file-form `plan_file::Incoming` with the maker's mark and the vouched ancestors instead of the canonical unmarked body.
+  - **`WindowEvent::LockMaterials { rows }`**: a numbered window event for a joined build's lock, applied by the client; on the host it is a no-op (`Effect::Viewed`).
+  Full rules in §4.2k; the per-field detail is in `protocol.rs`'s version comment.
 - **v101 (2026-11-13, off-hand plan slice 2): the off-hand reaches the wire.** Every shape below changed, so a v100 peer cannot decode them and the bump refuses it at join (its JoinRequest still decodes; the server answers `JoinReject` with `protocol_mismatch_reason(100)`).
   - **The hand on every use packet.** `hands::Hand` is serde (`Main` = 0, `Off` = 1, append-only) and is an explicit typed field, never an overloaded slot number: `ItemActionPacket.hand` and `EntityInteractPacket.hand` are appended after `events_applied` (one field per packet, so `peek_item_action_variant` and the pinned variant bytes are unchanged); `protocol::EditHand` becomes `(slot: u8, kind: u8, id: u16, hand: Hand)` (`InputPacket.edit_hands`); `UseTag` appends `hand`. `Off` says the held claim (`held_*`, the edit's pair, the tag's `used` and `tool`) is the OFF-HAND item: the hotbar slot stays the selected one, which an off-hand use leaves be. What the use owes is taken from that hand first (`joiner_actions::take_owed_search`, which then searches the 36 slots, the off-hand for a main-hand claim, the grid, the cursor and the armour as before); a placement is charged to the shadow's off-hand (`joiner_inventory::check_placement_hand`); a tool's wear lands in that hand. A bow or slingshot shot takes its ammo off-hand first whatever the weapon's hand (`shot::round_for`), as the local rule does. Block uses (`UseBlock`, a Feast, the Site Board, graves) and attacks and mining stay main-hand (`hands::block_takes_held_item`).
   - **The window.** `WireWindowSlot::Offhand` (= 5) names the slot in corrections, pushes and the join-time sync (`MAX_WINDOW_SLOTS` + 1); `WindowClick::Offhand { right }` (= 11, the inventory slot's click) and `WindowClick::SwapHands { slot }` (= 12, **F** and the HUD box: the selected hotbar slot, which must be below 9, trades with the off-hand) are appended after `Close` and applied by `window::apply` through `hands::click_offhand` / `hands::swap`, so a joiner's server copy swaps by the client's own rule and Mirror logs them like any click. The window digest hashes the off-hand after the armour. `ServerPlayer.offhand` is the possession shadow's copy; a pack window carries 51 places (`staged_window::PLAYER_PLACES`, the off-hand is place 50: `PackWindow` and `StrictRequests` sources are bounded by it) and a window event's `Take` and `WearWeapon` carry their hand. Possession stays as strict as the main hand's: the same log-only placement check and the same believed-units and believed-ammo bounds (an honest off-hand use draws on none; the off-hand's count is part of the held units).
@@ -2250,7 +2279,7 @@ The server cannot yet mirror a Plan (until C3c-3a, v83, it had no wire form; a P
 | Q on a held Plan (it used to be thrown into the client's own world and picked up again) | "A Plan stays with you here." |
 | Laying a Latent Plan flat | "Lay Plans flat in your own worlds." |
 | First-strike peel of a laid Blueprint attachment (the strike is spent; the block is not broken behind it) | "Only the one who laid it can lift it here." |
-| Plan Build, Auto (the panel stays open; Guided build-along is unchanged) | "Auto build works in your own worlds. Use Guided here." |
+| Plan Build, Auto: **superseded by S6b-2 (v114, §4.2k)**. A signed-in Mirror seat now builds through packet 86 and `ItemAction::PlanBuild`; only a Strict seat is still refused ("Auto build isn't open to this seat here. Use Guided.", the panel stays open and Guided is unchanged), and a guest is told "Sign in to build in someone else's world." | (was "Auto build works in your own worlds. Use Guided here.") |
 | Opening a vendor, tip jar, auction, market hub, bazaar, bounty board, repair bench or drafting table (commission), or clicking a Builder villager | "Shops and markets work in your own worlds for now." |
 | (C3c-3-fix, M1) Fuelling a Steam Generator (the fuel went into a private power device in the client's copy and the real generator got nothing) | "Machines work in your own worlds for now." (`JOINED_MACHINE_TOAST`) |
 
@@ -2550,7 +2579,15 @@ of the joiner's window as it will be once its waiting events land
 already off it; exact identity, as believed container deposits count). What
 that copy can't cover is BELIEVED, charged to the same per-joiner bound as a
 believed container deposit (`window_ops::believe_pay` → `BelievedBucket`: 64
-units deep, refilled at 4 a second; a creative joiner is unbounded): tallied
+units deep, refilled at 4 a second). A creative joiner's admission is
+unbounded: its shortfall is not judged or charged at all, though the accepted
+use still settles as everyone's does (the owed take of one, `consume_held` = 1,
+from what its copy holds). **The one exception is a never-believed item**
+(Tier 3 S8g-2, B3: a Grappling Hook, `window_ops::never_believed`): in Survival
+and Creative alike it is never believed, so the copy must hold it
+(`window_ops::pay_short`) or the use is refused with `NothingToTake` and
+nothing changes: no claimed hook goes into a frame, and out again as a real
+pickup, without one in hand. Otherwise a believed unit is tallied
 `use_believed`, logged rate-limited, and not owed (no `Take` for that unit:
 the copy never held it). Past the bound the use is refused with
 `NothingToTake` (the existing code: the server takes nothing it can't
@@ -3740,6 +3777,20 @@ Every seat shares `riding.rs`: steering runs once per tick immediately before en
 
 After mount physics the server pins the rider's body to the shared seat. Seated players skip walking physics, speed caps, entity pushes and fall accumulation; melee and hazards still hurt them. Mount disappearance or death, rider death, respawn and disconnect release the seat and `Ridden`. Dismount settles the body on nearby ground. Only one rider may occupy a mount or cart. Other players receive the pinned body with `SEATED` and the occupied mount with `RIDDEN`; seated animation is zero (no separate sit pose yet). Each connection receives its own appended `own_riding: Option<u32>`; accepted mounts fire the client's `RideEntity` Trial action.
 
+**The blimp seat (Tier 3 S8b, v115).** A blimp is `EntityKind::Blimp` (40) in the entity diff. It has no AI, so
+`entity_broadcast` sends it from its own loop (before P2 a blimp was not broadcast at all). Its `EntityUpdate.state` is the
+gas band, 0 to 4 (0 = low, then quarters), the `RIDDEN` flag marks an occupied seat, and its yaw follows its heading (0
+when still). The joiner's mirror keeps the state (`remote_mobs::blimp_gas_band`) for the HUD gas bar; no shape change.
+A joiner mounts by the same `EntityInteract(Mount)` and steers by the same seated input as any steed (`blimp::steer` on
+the server). A joiner places a blimp by `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind, held_id, held_full }`
+(20), served like `PlaceCart` (`hosted_server/blimp.rs`: present and alive, may edit, reach, may touch, the Envelope
+claimed and never believed, `blimp::can_place`, the owed take). A punch on a grounded, unridden, unhooked blimp gives the
+Envelope back. **Rope-down from the seat changes no wire:** a seated joiner's existing `InputPacket.grapple_fire` bit is
+kept as `ServerPlayer.seat_rope_down` (not in the authority checkpoint); `steer_seats` takes it first, and on a blimp with
+a hook in the effective off-hand the server unseats the joiner, fences the body and hangs it on a rope from the keel
+(`blimp::rope_down`), sent down in `own_body` as any rope. On anything else the edge is dropped. The client does not
+predict the climb-out. A blimp rope is the keel cell with the down face, so the rope's wire form is unchanged. Spec 05 §1.11.
+
 #### 4.2h.1 Shared entity packs — wire91, automated gates passed
 
 `ActionIntent::Pack` is appended at 12; `PackResult` and `PackView` use packet
@@ -3818,6 +3869,60 @@ per-joiner stock ledger. Local/host clicks mutate the same live ECS pack,
 advance its revision and publish current views; rendering snapshots never
 write back whole cargo.
 
+**Carrier narrow fix (Tier 3, 2026-12, OWNER NOTES 19-22; no wire change,
+protocol unchanged).** It fixes four reported symptoms and claims no provable
+custody (see the CLAUDE.md known-debt entry for what stays open).
+- **Install rule** (`pack_client::installs_canonical(mode, fate)`, the one
+  decision both sides use; the client applies it in one step,
+  `pack_client::install_result_window`, which both result paths and the
+  two-sided test rigs call). Strict installs every current-life pack or quest
+  result. Mirror installs only an `Accepted` one: a Mirror refusal
+  (`Refused`, `Superseded`, a drifted Close) changes nothing in the client's
+  bag, so client-only items stay and host-only items never appear (note 20a).
+  A non-installing result still advances its numbered boundary, refreshes or
+  clears its view, retires its exact receipt, and a refused quest still
+  delivers its final Personal. The server records the decision on the queued
+  `WindowEvent::PackCanonical { installs }` (in memory only, never encoded); a
+  non-installing one changes no holding on the server's copy either. Mirror's
+  toast for a refused `Updated` says the bags don't match and to rejoin if it
+  keeps happening, since a drifted Mirror bag now stays drifted until rejoin or
+  death.
+- **The fence** (note 19). `WindowEvents::last_canonical` is the number of the
+  last installed current-life `PackCanonical` the server's copy applied. A
+  `GrantUnfit` for a grant numbered before it returns only overflow that never
+  landed on the server's copy, never a landed unit: the install already gave
+  that unit to the client. Without it, an unfit grant reported during a flight
+  came back as bag 1 + floor 1.
+- **Close skips the digest.** A Close moves no holding, so `prepare_pack_attempt`
+  checks only its target and incarnation; a Close whose digest differs is
+  answered `NormalisedAcceptedNoop` (`Done`): the server's session closes and a
+  Mirror client installs nothing. A drifted player can always close a pack.
+- **Configuration during the death sync** (note 20b). While `death_replace`
+  waits, the server still discards every holding window op, but serves a lock
+  toggle (`ToggleLock`) and `SetAutoRefill`: a Mirror copy keeps its own locks
+  and refill across the `Replace` on both sides, so a dropped one left the
+  digests apart and every later pack or quest press answered `Updated`. The
+  station and the join-time default preferences are not covered (debt).
+- **Refill held in flight** (note 22). The action in flight is judged with the
+  preferences it was pressed with. A Settings change made while a pack or quest
+  action flies is held locally and on the wire (`window_ops::refill_now`,
+  `GameState::settle_held_auto_refill`). The settle runs right after each
+  boundary a flight can retire at (world-delta intake, the window inbox, the
+  personal inbox), so the value is in effect before the next simulation tick
+  spends from the window, and a joined Mirror client logs and sends its
+  `SetAutoRefill` there, before any later carrier request (each press settles
+  again before reading its digest). Before, the flush sent `SetAutoRefill`
+  mid-flight and the server released the seat; the first fix settled at the
+  outgoing flush, which runs after the tick, so a placement in the retirement
+  tick still used the old value (Codex diff review, 2026-12-03). Strict's own press-before-config race stays
+  with C3d.
+- **Known gap (owner call O1, accepted):** the reverse overflow. If the client
+  fits a grant that the server's copy overflows, the client keeps it and the
+  overflow is still floored at ledger eviction or terminal settlement: two
+  units, exactly as with no carrier at all (`remember_grant`). Only a per-unit
+  custody ledger conserves it (shelved draft 2). Tests:
+  `pack_tests::carrier::mirror_reverse_overflow_*`.
+
 Steed3's appended marker-safe save carrier and keeper are §8.4 of Spec 02.
 Dedicated startup and local resume share saved-pet restoration. World and
 per-npub sidecar writes retain inherited separate per-file crash atomicity;
@@ -3862,6 +3967,329 @@ Bug this fixed: a joiner who left anywhere came back at its spawn, and could sle
 - **`server_tick` audit.** `HostedServer.server_tick` carries on from the restored `tick_counter` at its first tick (`continue_wire_tick`, from `GameServer::wire_tick_seed`), never moving backwards, values only with no wire change. Every use is safe with a large start: `StateUpdatePacket.tick` is a fixed-width `u64` that no client compares or reads back beyond storing the latest; `push_tick`'s `next_overflow_log = now + interval`; the chat limiter's `saturating_sub`; `is_multiple_of(40)`; the pre-auth age `saturating_sub(attached_tick)`, with attached slots moved by the same jump so a handshake in flight keeps its age; and the verdict round-robin's `server_tick as usize`, a modulo that only rotates a turn (and no joiners exist on the 32-bit web build).
 
 Each file uses `save::write_atomic`; world, chunks and joiner files are not one crash transaction. A leave save can outlive the latest chest/grave snapshot, and a failed bag/world write or an earlier recovered autosave can lose or duplicate a transfer across a restart. Errors are reported through the save outcome/log. Loose ground-item ECS entities, including genuine grant overflow outside the saved bag, are not durable across restart in the existing world format, even after a completed save. This lane adds no journal or forced world save on every departure.
+
+### 4.2j A joined seat's Plan read and copy (as built, protocol v111, Tier 3 S6b-1)
+
+A joined seat in the **Mirror** inventory mode may take a copy of the Plan behind an Architect Plaque on the host.
+Native only (`plan_body_wire.rs`, `hosted_server/plan_body.rs`, `hosted_server/plan_take.rs`, `plan_copy_client.rs`,
+`plan_take_client.rs`, `plan_take_game.rs`): the web build joins nothing. A Strict seat cannot (its read is answered
+`NotNow`; a typed `PlanCopy` is refused as a world fact, `NotHere`).
+Since S6b-2 (v114) a plaque whose kept Plan carries a mark row the host vouches for is copied **marked**, under packet 81's `MarkedHead`; see §4.2k. Everything below still holds for the unmarked copy.
+
+**Packet 81 `PlanBody`, both ways.** Up: `PlanBodyRequest { seq: u32, cell: [i32; 3] }` (16 bytes),
+`PlanBodyAck { seq: u32, index: u16 }` (6 bytes), or `PlanBodyCancel { seq: u32 }` (4 bytes, fix round 2). The
+server tells them apart by length alone (`safe_deserialize` refuses trailing bytes, so none decodes as another). Down: `PlanBodyReply::Head { seq, cell, marker, free, len,
+chunks }`, then `Chunk { seq, index, bytes }`, or `None { seq, why }` (`NoBody`: `NotNow` 0, `Busy`, `OutOfReach`,
+`NotThatBlock`, `NotKept`, `RefusedMark` 5, `Asleep`, `Changed`, `TooLarge`, `TimedOut`). The body is the
+**canonical unmarked copy** (`plan_copy::canonical_copy`: the kept washed body, lineage rebuilt from its own design
+hash, washed again; no mark, no marker, never a Master), bincode-encoded then raw-deflated. Every chunk but the last
+is exactly `CHUNK` (16 384) bytes; `len <= MAX_BODY` (1 MiB, both deflated and inflated) and `chunks <= MAX_CHUNKS`
+(64) are checked by the client before anything is allocated. The encoded size is bounded before the encoding is
+built (`plan_wash::encoded_len`, Codex review fix 6): a kept body within 1 MiB can have a canonical copy past it
+(rebuilt lineage names can be longer), and that read is `TooLarge`.
+
+**The server's read** (`handle_plan_body_request`). A read number not above the connection's last is dropped
+without a word. Otherwise the seat's open offer is spent (any new read spends it, whatever it is answered), and the
+read is refused at once, in order: not now (dead, Spectator, Strict, joiner requests blocked, handover frozen),
+`Busy` (the read bucket empty, `READS_DEEP` 6 deep with one back every `READ_REFILL_TICKS` 200, or a read already in
+flight), out of the container reach, not a plaque (`NotThatBlock`). Admitted reads wait in a FIFO;
+`PREPARE_PER_TICK` (1) is prepared a tick, and only while the host's live bytes plus the new blob stay within
+`HOST_BYTES_IN_FLIGHT` (2 MiB, by projection). Preparation refuses the keep not keeping (`Asleep`) or not binding a
+body there (`NotKept`), a refused mark (the plaque's own or an ancestor's, `refused_marks::refuses_plaque`, from
+the **current host's** `refused-marks.txt`, read at preparation, each tick while streaming and at the take; it does
+not follow a handover: a promoted world reads its recipient's own list), and a copy past `MAX_BODY` (`TooLarge`).
+
+**Sending** (`tick_plan_bodies`, after `server_tick += 1` and the broadcast). Each tick every live send and offer
+is rechecked: the seat's connection (`attach_gen`) and life (`respawns`), alive and allowed, reach, the plaque, the
+keep keeping and still binding the **source marker**, and the refused list. A plaque rebound to another kept body is
+the same Plan only if that body's canonical copy has the quoted marker (then the send or offer goes on under the
+new source); anything else stops it `Changed`. A new life ends a send or offer with `NotNow`; a new connection drops
+it without a word. Chunks go at most `SEAT_CHUNKS_PER_TICK` (4) a seat and `HOST_CHUNKS_PER_TICK` (8) a host, and a
+send not finished within `SEND_DEADLINE_TICKS` (600, 30 s) stops `TimedOut`.
+
+**Backpressure: the credit window** (Codex review fix 1, owner decision 2026-12-04; cumulative acks, fix round 2).
+Each seat counts the chunk payload bytes sent and not yet acked, and sends the next chunk only while that count
+plus the chunk stays within `PLAN_WINDOW_BYTES` (two chunks, 32 KiB). The 32 KiB is **chunk payload credit**: heads
+and refusals are not counted in it; they are small extra frames (under 100 bytes each, one head per read and at most
+one held refusal per seat). The client acks **every chunk on receipt** (fix round of the B4-B9 review), whatever
+becomes of it: a chunk of a read it has dropped or stopped itself, or of no read, is acked too. The count is the
+**connection's**, not the read's (`Seat::owed`, oldest first), and acks are **cumulative**: an ack naming a chunk
+still owed on this connection frees that chunk and every chunk owed before it, so a lost or dropped ack is covered
+by the next one and never stalls copying for the life of the connection. An ack that names no owed chunk (an
+unknown read, repeated, for a chunk not sent) adds nothing, so the credit can never rise above what was sent. An ack
+checks **order, not receipt**: a client can ack a chunk it has not yet received, but only one the host has sent, so
+the bound still holds. A read that ends (a cancel, a refusal, the freeze, a new life, its last chunk) frees its bytes
+in flight but not its chunks' credit: they may still sit in the transport's queue, so a new read waits until they
+are acked. Only a new attachment (a new connection) starts afresh. **What the 32 KiB bounds** (fix round 3): the
+chunk payload the host has *recorded as outstanding* on a connection (sent, not yet acked). It is a counter, not a
+measure of the link's queue: since an ack checks order and not receipt, a client that acks ahead of what it has
+received frees credit while those bytes may still sit in the queue, and heads and refusals carry no aggregate
+payload charge at all (each is small, one head per read, reads limited by the seat's read bucket, at most one held
+refusal per seat). For an honest client, which acks on receipt, the queued chunk payload stays within the window. A
+seat that stops acking stalls only its own reads until each send's deadline; Plan bodies add no disconnect rule to
+any transport. **Transport queue depth is a separate check**, made only where the transport reports its queue
+(`ServerTransport::queued_bytes`: QUIC, WebSocket, and a Keep's pipe, which reports its one shared queue): there every
+tag-81 frame (head, chunk, refusal) must also keep that queue within `QUEUE_HEADROOM` (256 KiB), and both checks must
+pass. The in-process channel and Fray report nothing and are paced by the credit counter alone. Fray's link queue is
+private to the fray crate and Fray closes a link past its own 8 MiB cutoff: nothing on the host measures that queue,
+so a client acking ahead can let more Plan chunks into it than the window, and a link near the cutoff can be pushed
+over by a Plan frame as by any other frame. A `HostHandle::queued_bytes` accessor there is later hardening and an
+owner call, since it needs a commit to that repository. A refusal that does
+not fit is held, one per seat, and only for the seat's **current** read: an older read's refusal never replaces it
+(Codex review fix 3). Each WebSocket frame holds its own charge on the queue count and gives it back when it is
+dropped, wherever (taken by the writer, refused by a closed queue, or left in the queue when the writer fails), so a
+send racing a failing writer leaves no charge behind (fix 4 and the fix round). No transport's disconnect behaviour changed.
+
+Why two chunks: one round trip carries two chunks, so the largest body (64 chunks) takes 32 round trips, inside
+the 30 s deadline for a round trip under about 900 ms, while a seat that never acks has at most 32 KiB of chunk
+payload recorded outstanding (plus the small frames).
+
+**A cancel** (fix round 2, fix round 3). A client that stops a read itself (the window closes or moves or is opened
+again, the head check stops it, the read is stopped for a timeout, a sign-in change, or a new read replaces it), and
+a client that drops a **verified** body without sending its take (the same causes, the take gate stopping it, or a
+body that failed its check), sends `PlanBodyCancel { seq }`; a read the host refused, or a body handed to the take,
+needs none. The host (`handle_plan_body_cancel`) drops that read's queued, prepared and live send, its offer and its
+held refusal without a word. Chunks already sent stay owed until acked (the client acks them on arrival). A cancel
+naming any other read does nothing. A cancel is best effort: it is dropped unsent when the link is not live (a new
+connection starts afresh), and one that never arrives leaves at most the host's offer, which then goes at its
+`OFFER_LIFE_TICKS` or by any of the offer's other ends.
+
+**The handover freeze and Plan acks** (fix round 2, fix round 3). A Plan ack is never recipient work. Wherever the
+freeze reads or checks a seat's inbound queue (entering the freeze, every fill of the precommit, the frozen fill,
+the personal-applied pump, the park's fill, and each guest's fill), `absorb_plan_acks` first takes every Plan ack out
+of that queue and applies it, so a late ack (a recipient or guest acking a chunk queued before the freeze) never
+sits in the gameplay FIFO, never blocks the precommit or the settlement, and its credit still comes back. A cancel is
+taken out the same way **unless the read request it cancels is still queued ahead of it**: then it stays behind that
+request, in order (taking it out would apply it before its read exists, where it does nothing, and an aborted
+handover would then serve the cancelled read). That request is recipient work anyway, so leaving its cancel behind
+it blocks nothing more.
+
+**The offer.** At the last chunk the seat gets a one-use offer `{ connection, life, read_seq, cell, canonical
+marker, quoted price, issued tick }` that lives `OFFER_LIFE_TICKS` (600). It is rechecked each tick like a send,
+and an offer quoted free is dropped once the copy costs paper there (`plan_free_here`: a Place's free Wood or a
+Creative host). The handover freeze drops every queued, staged and live read, send, offer and held refusal (each
+told `NotNow` once if its queue has room) but keeps each connection's last read number and read bucket, so an
+aborted handover that resumes cannot reuse a read number or refill a bucket (fix 2). Nothing of a read or an offer
+is saved.
+
+**The take: `ItemAction::PlanCopy { read_seq, cell, marker, free, hotbar_slot }` (17).** The server
+(`serve_plan_copy`): not now; the offer is **spent here, whatever the answer**; it must match the connection, life,
+`read_seq`, cell, marker and life of the offer (else `ItemNote::LookAgain`, 34); reach (`OutOfReach`); the plaque,
+the bound body and the refused list again, and the canonical marker again (`LookAgain`); room for one Plan
+(`InventoryFull`); the price quoted against the offer's and the price now (`LookAgain`). Then the paper: in Mirror
+`window_ops::believe_pay` (a paper the server's copy lacks is believed within the believed bound; past it,
+`NothingToTake`). Accepted: a numbered `Take` of the paper at window event N (a `Take` of 0 when the paper was
+believed or the copy is free, still numbered), the outcome (`consume_held` 1 when paid) at N, then an
+`InventoryGrant` of `WireItem::Plan { marker, developed: true }` at N + 1. A refusal is unnumbered.
+
+**The client.** One read per connection (`PlanReadClient`, held by `RemoteClient`). A press (seat 0's window,
+pointer or A) opens it with one snapshot of the sign-in generation; a head must name the read and cell and be in
+bounds. **The head is judged on arrival** (fix round 2), in the same poll and before any chunk that follows it:
+before each poll the game hands the read the window's state now (`set_window`: a Blueprint Paper in the window, a
+free bag slot), and if the host says paid and there is no paper ("You need Blueprint Paper") or the bag has no free
+slot ("Make room for the Plan first") the read stops there, so none of its chunks is taken in. The same check runs
+again each frame (`PlanReadClient::check_head`) until the body is checked. Every chunk is acked on receipt; each must
+be the next at its exact length; the last is inflated and decoded under `MAX_BODY` **in memory** and must be the
+canonical copy its head named (`plan::marker` equal and `is_canonical_copy`), else "This Plan was not kept here.". A
+read writes nothing. It is dropped by the window closing or moving (every close path ends in
+`PlayerSlot::close_plaque`) or being opened again (a read and its body belong to one opening of the window,
+`PlayerSlot::plaque_opening`, which every open and close moves on), the seat's own death (`DiedOf`), a handover drain
+or parked link, the connection ending and a sign-in change; it stops "Try again in a moment." with no word for
+`CHUNK_GAP_TICKS` (200) or no verified body after `READ_TIMEOUT_TICKS` (600). Every stop of a read the host did not
+refuse queues a cancel, sent with the next request or at the next frame's read work, whichever comes first
+(`RemoteClient::send_plan_cancels`; dropped unsent when the link is not live, since a new connection starts
+afresh). A verified body the take gate lets go (below) queues its cancel the same way.
+
+**The take is decided at the end of the frame** (fix round 2). `plan_take_frame` runs after the frame's UI has been
+drawn and its input handled (B, Escape and a pointer on Close all close the window first), just before the toast, so
+a window closed in the very frame the last chunk arrives takes nothing: the opening number is checked then. A
+verified body's take (`PlanTakes::try_take`) is sent only when, in that frame: the window is open at the plaque in
+the opening the read was made in; the press's sign-in generation is current; the personal window is ready, no pack
+action is held, nothing is unsent ahead of it (no edit, carried edit or queued request), and the ledger can afford
+it (else it waits, at most the offer's life, then "Look again"); a paid copy finds a Blueprint Paper (else "You need
+Blueprint Paper" at once) no claim spends; there is a free bag slot; and the body is on disk and **pinned as sent**
+(`plan_store::pin_sent`, below). The take is then sent at once **inside the press's sign-in commit**
+(`PlanTakes::dispatch`, `Checked::commit("plan copy take")`, which holds the publication lock): readiness is checked
+again there, the window ops logged before it go first, then the take. It is never queued behind unsent edits, so no
+deferred path (`flush_window_ops`) carries it; a sign-in published at the send, or readiness lost, sends nothing,
+and the pin it made goes.
+
+**The body on disk** (`plan_store`, fix round 2). The store folder holds `<marker>` body files, `<marker>.held`
+marks and `<marker>.sent.<stamp>` pins, all changed under the store's file lock. `pin_sent` is the only durable write
+of a take: under the lock the body is made sure of (`ensure_stored`: written if absent or if the file does not read
+back as this body, and the folder synced **every time, also when the file was already there**, so a sync that failed
+earlier is tried again before a paid take may go), then a pin is written and synced, then **the store folder's parent
+is synced** (fix round 3: the folder's own entry must be durable too, so a store whose first creation's parent sync
+failed, in this run or an earlier one, is never trusted; within a run, any folder the store created whose parent
+sync failed stays owed and is synced again at the next use, `ensure_checked_dir`). Any failure answers "The Plan
+could not be saved on this computer." and nothing is sent; a pin renamed into place whose sync then failed is
+removed again (fix round 3), and a body file this call put in place is swept again at once unless something else
+keeps it. Folders above the store's parent (the game's data folder and up) are made by the game at start and are
+not synced here. A pin marks an **uncertain commit**: the take may have been paid for, so nothing
+sweeps a pinned body, not a lapse, not the connection ending, not a world exit. A pin goes when:
+
+- the take is refused (the pin goes, and the body file goes too if this take wrote it and no held mark or other pin
+  keeps it, `sweep_unheld`);
+- the take is accepted (the body is marked held, then the pin goes; if writing the held mark fails, the pair is kept
+  and tried again each frame, the pin staying meanwhile, so the body is never treated as confirmed until the mark is
+  written and synced);
+- a Plan naming the marker is found in the bag (an inventory sync resolved it from the store,
+  `plan_store::settle_present`: the body is held for good and its pins go);
+- or the bound is reached: past `MAX_SENT_PINS` (8) pins, the oldest pin's body is marked held for good and that
+  pin goes, so the bound never unlinks a body that might be paid for.
+
+There is **no sweep on absence**: the client cannot tell which host's bag an inventory sync speaks for, so a Plan
+missing from one bag proves nothing. A body pinned and never settled is kept until one of the four ends above; at
+most eight such pins exist.
+
+**The copy record.** The sent take keeps the verified body in memory. Its outcome is the record's whether or not
+the ledger still holds the request: accepted, one paper is taken from the window as it is at event N
+(`take_owed_held`), the folio gains an unmarked entry only under the press's sign-in
+(`Checked::commit("plan copy folio")`), and the body is held as above; refused, the note's words, and the pin and
+(perhaps) the body go as above. The Plan grant at N + 1 naming the record's marker is resolved from the record's body
+(never a store lookup); one naming another marker at that event is dropped and counted applied. A refusal is
+unnumbered and can be dropped at the receive cap (`MAX_UNNUMBERED_PER_POLL`), so a record that hears nothing for
+`COPY_RECORD_TICKS` (1 200) **lapses** (Round 2 fix 4): it frees the window and keeps its body. Lapsed records never
+lock out another take. **The late debit**: an accepted outcome is numbered and never dropped, so a lapsed record
+still answers it when it comes late (fix round of the B4-B9 review): the paper is taken at its event and the grant at
+N + 1 is the record's body. At most `MAX_LAPSED_RECORDS` (4) lapsed records are kept; past that the oldest is let
+go, without unlinking anything (its pin stays). Should its acceptance still come, the ledger's own entry pays the
+paper if it survives (`apply_item_outcome` covers `PlanCopy`); if neither the record nor the ledger entry is left,
+only the host's copy of the window is right until the next inventory sync corrects the client's. Every record ends
+with its connection (world exit, or a new connection number seen at the frame), so a later connection's grant is
+never taken for it; a sent take's pin outlives its record.
+
+**Revocation.** A refusal or a refused mark stops new chunks being queued; chunks already in a transport's queue
+may still arrive and are dropped by the client (no open read names them).
+
+### 4.2k Uploads, a joiner's auto-build, capture credit and marked joined copies (as built, protocol v114, Tier 3 S6b-2)
+
+A signed-in joined seat in the **Mirror** inventory mode may auto-build a Plan in the host's world, may have a
+capture it made credited to its maker, and takes a **marked** copy where the plaque's Plan is marked. Built on
+branch `tier3-s6b2`, awaiting merge. Native only (`plan_upload_wire.rs`, `hosted_server/plan_upload.rs`,
+`hosted_server/plan_upload_serve.rs`, `hosted_server/plan_build.rs`, `plan_upload_client.rs`,
+`plan_build_client.rs`, `plan_build_panel.rs`): the web build joins nothing. A Strict seat does none of it: its
+upload head is `NotNow`, its typed `PlanBuild` is a world-fact refusal `NotHere` (the seat stays; the panel says
+"Auto build isn't open to this seat here. Use Guided."), and its capture is never credited.
+
+**Packet 86, the upload** (wire in the v114 entry above). The body is `plan_keep::deflate(bincode(plan_file::Incoming))`
+in **file form** (`plan_file::upload_body`, the same bytes as the encoder's `Incoming`): no title, author, link
+names, licence or Master. Chunks are exactly `CHUNK` (16 384) bytes but the last, `len <= MAX_BODY` (1 MiB) and
+`chunks <= MAX_CHUNKS` (64), all checked before anything is allocated. The client sends a chunk only under the
+host's credit (`UPLOAD_WINDOW_CHUNKS`, 2; acks are cumulative), at most 4 a tick, and cancels on a new connection,
+a link that is not live, a new start, its own deadline (900 ticks) or a panel close.
+
+**The host's ingress.** Before decoding anything, each tag-86 frame passes a gate read from a bounded 8-byte prefix
+(`plan_upload::peek`): at most `UPLOAD_FRAMES_PER_TICK` (6) frames, `HEADS_PER_TICK` (1) head and
+`CHUNKS_PER_SEAT_TICK` (4) chunks a seat a tick, and `HOST_CHUNKS_PER_TICK` (24) a host (a chunk at the queue front
+past it waits for the next tick). A head below the seat's `retired_floor` is dropped. A variant/seq mismatch is a
+Malformed strike. **Strikes:** `TooLarge`, `Malformed`, `WrongMarker` and `NotFileForm` each count one; at
+`STRIKES_TO_CLOSE` (3) the seat's uploads are closed for its connection (nothing more is decoded or answered).
+Strikes, buckets and counts are memory only, per connection, never shown, sent or saved.
+
+**A head, in order** (the first stop answers once): `NotNow` (dead, Spectator, Strict, joiner requests blocked,
+handover frozen, a Capture with no live pending capture of that `mint_seq`); `SignIn` (16, no verified key);
+`NoRoomForBuilder` (17, a full author table); then the seat's upload token (`UPLOADS_DEEP` 6, one back every 200
+ticks), one live or queued upload a seat and the retained-bytes reservation (`Busy`); `TooLarge`, `Malformed`
+(rot above 3, hotbar slot above 8) strikes; the anchor's bounds (|x|, |z| at most 30 000 000, 0 <= y < world
+height) and reach from the server's body with the server copy's item at `hotbar_slot` (`OutOfReach`,
+`build_anchor_within_reach`, the one rule the client also uses before it sends). Any head spends the seat's open
+offer. A chunk must be the next index with the exact length (else a Malformed strike) and is acked only while the
+reply fits the link's headroom; otherwise the upload is dropped with no reply. The host drops an upload not
+finished in `UPLOAD_DEADLINE_TICKS` (600) with `TimedOut` (no strike). A Cancel of the live seq retires it with no
+reply.
+
+**Admission** (`ADMIT_PER_TICK`, 1): the seat's connection and life are rechecked (a mismatch is dropped without a
+word), then NotNow again, a bounded inflate and decode (Malformed strike), the **explicit file-form check**
+(`NotFileForm` strike: the host refuses a body that is not its own file form), the form marker (`WrongMarker`
+strike), then `plan_file::admit` (`Unsound`, no strike; anything else a Malformed strike).
+
+**Retained bytes.** `PlanUploads::charged` counts encoded bytes held: each live or queued upload's `len`, each offer's
+`reserved` (`encoded_len` of the admitted Plan plus `QUOTE_ROW_CHARGE` 6 a quote row) and `PENDING_CHARGE` 32 a
+pending capture, within `HOST_UPLOAD_BYTES` (4 MiB) at the head and again at the offer.
+
+**Judging a Build** (`HostedServer::judge_build`, each step reads and holds nothing): NotNow, SignIn,
+NoRoomForBuilder, rot and slot, reach; the refused marks, read now (the body's mark, its carried ancestors and the
+world's row for the key, `plan_file::ancestry_refused`, from the current host's `refused-marks.txt`): `RefusedMark`;
+the keep's share (`would_fit`): `KeepFull` or `DesignTooLong`; `footprint_columns` and `plaque_columns` (`None` is
+Malformed); the height bounds including the plaque's top (`Placement`, detail 6); `validate_placement_for(Flat)`
+(`Placement`, detail 1 VolumeOccupied, 2 NotFlat, 3 PlayerInside, 4 ChunksMissing, 5 BuildUnderway); the play mode
+(a world not editable answers `ForeignPlot`); then `stamp_plot_refuses` on every footprint column **and the plaque's
+column** (`ForeignPlot`, in Creative too, the stamp's rule). A Survival quote is the rows the build will lock, by
+block id; a Creative quote is empty. A judged upload becomes a one-use offer for that connection and life
+(`BUILD_OFFER_TICKS`, 600) and `Ready` goes back; a `Ready` that does not fit the reply headroom drops the offer.
+
+**Serving `PlanBuild`** (one call judges and commits; nothing changes unless every step passes): a Strict seat is
+`NotHere` (its own typed arm, the seat stays); NotNow; the offer is taken (spent, whatever follows) and must match
+the connection, life, `upload_seq`, anchor, rot, hotbar slot, marker, quote digest and play mode (`LookAgain`
+otherwise); `SignInToBuild` (44) for a guest; `NoRoomForBuilder` (45) when the author table cannot record the key
+(`can_record`, checked before any debit); `NotNow` when the seat's record cannot be saved (`joiner_slot` is `Err`);
+`TooManyBuilds` (43) at `BUILDS_PER_KEY` (2) anchors whose starter is the key; a full rejudge with the live keep
+(`Kept::now` read at serve; any refusal is `LookAgain`, so a Plot claimed between `Ready` and the press is "Something
+here changed. Look again."); then, in Survival, the probe (below), `NeedsMaterials` (42) when it fails. **Commit:**
+the lock is taken from the **raw** copy first (`plan::lock_rows`), `WindowEvent::LockMaterials { rows }` is queued at
+N, the mark row is merged (`merge_mark_row`, before the build so the plaque binds to it), `insert_build`, the starter
+recorded, a crew granted where a local start would get one (§16.13 of Spec 05), and the outcome accepted with
+`window_event` N (0 in Creative, where nothing is taken).
+
+**The probe** (`window_events::fold_probe`): on a clone of the copy, lock the rows from the raw window first, then
+fold every waiting window event over it in order with the same `apply_to` the effective window uses. The build is
+`NeedsMaterials` when the lock is short, when any waiting event (a `Take`, a `Correction` take, wear) would then fall
+further short than it already does, when a lock would need a `Grant` that is still waiting (owner call O-B19: retry
+after the ack), and **while a whole-window install (`Replace`, or `PackCanonical` that installs) is waiting**,
+because applying it after the raw debit would put the locked units back.
+
+**The client's build record** (`plan_build_client::PlanBuildsClient`, at most `MAX_BUILD_RECORDS` 2). At send it
+predicts the lock: `taken` is what `lock_rows` took from its bag (it takes what is there). At an accepted outcome it
+takes `rows - taken`, unless the outcome's N is at or below the inbox's `canonical_frontier` (the number of the last
+canonical window it installed: a Sync, or a `PackCanonical` with installs), in which case the installed window
+already holds the lock and the record ends without applying. A `Correction` never moves the frontier. At a refusal
+it gives `taken` back (a predicted unit that no longer fits is not spilled; the next canonical window restores it).
+Records end with the connection (`end_connection`, also at world exit).
+
+**The panel** (`plan_build_panel.rs`, seat 0 of a joined game). Auto runs Strict, guest and `may_build` (reach: "Move
+closer to where it will stand."; a build already sent: "Your last build is still on its way.") before it sends
+anything, then uploads; a `Ready` whose rows match the painted price sends `PlanBuild` in the same frame, any other
+`Ready` is painted ("The price has changed. … Choose again.") and the next press sends it. Accepted closes the panel
+with "Building «name»…"; a refusal leaves it open with the note's words (`UploadRefusal::words`; 16 and 17 read as
+notes 44 and 45; the four strikes and `Unsound` read "The host couldn't read that Plan."). Every close cancels the
+upload. There is **no Stop**, on the wire or in the panel.
+
+**After the start.** The build is world state on the authority, dedicated or lending: it continues, completes and
+spills whether the starter is connected, has left or the world has moved. A Plot claimed after the start skips each
+cell inside it that is not the starter's, and its item joins the leftovers. `complete_build` spills the leftovers at
+the anchor (no bag is touched); an unpicked spill is an ordinary dropped item and is gone when the world closes
+(owner call O-B21).
+
+**Capture credit.** A joined capture's mint (`CaptureCommit`) runs `HostedServer::capture_and_take(i, cell,
+mint_seq)` in this order: reach, alive and simulated; the capture's tiles with the Plot and economy rule; then, for
+a signed-in non-Strict seat while the host has a scan left this tick (`CAPTURE_SCANS_PER_TICK` 2), the seat's scan
+token (`CAPTURE_SCANS_DEEP` 4, one back every 200 ticks) and the host's scan are charged and the host captures the
+same tiles itself (`plan::capture_from_tiles`, `design_hash`); then the paper is removed; a pending capture
+(`mint_seq` and design hash, at most `PENDING_CAPTURES` 2 a seat, `PENDING_CAPTURE_TICKS` 1 200) is parked only if
+the scan made a Plan. The client's Capture upload (`mint_seq`) is admitted as above and always answered `Taken`.
+The credit needs the same connection and life, a verified key, the upload's design hash equal to the pending one, a
+verified mark, the keep keeping, no refused mark, and `merge_mark_row` succeeding; then
+`PlanTables::credit_maker(design, Drew::Key)`, which never overwrites a maker. Art captures are not credited.
+
+**Marked joined copies (packet 81).** Where the plaque's kept body has a mark row the host vouches for,
+`plan_copy::joined_copy` sends `Incoming { plan: file_form(..), mark, ancestors }` (the body carries no key) under a
+`MarkedHead`; otherwise the canonical unmarked copy under `Head`, as in §4.2j. The offer is held by a
+`JoinedCopyId { marker, mark, ancestry }`, and every recheck (a rebound plaque, a resigned or added row, a changed
+ancestry) compares the id: any change is `Changed`. The receiver (`plan_copy::receive_marked`) checks **explicitly**
+that the body is in file form, then `admit` (which verifies the mark against the recomputed design hash and puts the
+key back), then that a mark is present and the marker equals the head's. A marked failure is `LookAgain`. A claim
+naming a row that signed another design is refused (`ClaimRefusal::Failed`).
+
+**Freeze.** At the handover freeze every live upload, offer and pending capture is retired, with one `NotNow` a seat
+where it fits. Every fill (`absorb_plan_uploads`, at the top of `absorb_plan_acks`) extracts every tag-86 frame by
+the bounded prefix: heads are retired (`retired_floor` raised), one `NotNow` a seat a fill, chunks and cancels
+dropped, so nothing tag-86 stays queued. A `PlanBuild` queued in the freeze finds its offer gone: `LookAgain`.
+
+**Durability.** The debited record is written by `save_joiner` outside a world save, so a crash after a leave and
+before the next world save loses the lock and duplicates nothing (owner call O-B20; the Spec 02 §8.2.1 window). A
+lent world save stops before its commit when a refused joiner row belongs to a seat with `lock_unsaved` set (memory
+only, set at commit, cleared when a record captured after the commit is published).
 
 ### 4.3 Block Mutations
 
@@ -4906,7 +5334,21 @@ ghost entities), and the player positions. Separately (T2-12) the transport acce
   steady-state target), so normally ONE StateUpdate a tick; the excess waits. The first packet of
   a tick always goes (it carries player positions). `ENTITY_UPDATE_RESERVE_BYTES = 8 KiB` of the
   budget is offered to entity updates *before* the queue, so mobs keep moving on the joiner's
-  screen while a block backlog drains.
+  screen while a block backlog drains. **The peer rope list (v112, Tier 3 S8g-2 plan §10)** rides
+  the tick's first packet only and is charged to this budget like any other bytes: later packets
+  keep their old base size, and on a busy tick the list (at most 8 + 256 × 17 = 4,360 bytes)
+  displaces that many bytes of deltas to the next tick. This is a stated throughput trade-off:
+  the tick still spends its whole budget and every delta still progresses, but a backlog fed at a
+  rate between the old and the new service rate grows instead of draining. Beside a packet at the
+  head of the queue that goes past the budget (a chunk push, a recovery carrier, a receipt or a
+  pack result, below), the list **yields**: when the first packet with it plus that head packet
+  would exceed 48 KiB, the first packet goes without it (absent reads as "unchanged") and the next
+  tick without such a head carries it, so a tick that fitted in 48 KiB without the list still
+  fits with it (`state_outbox::a_head_chunk_busy_tick_keeps_the_tick_budget_with_the_peer_list`:
+  256 roster rows, a busy entity reserve, a 26 KiB head chunk). The host's unbudgeted loopback
+  always carries it. Accepted limit (visual only): while chunks stream without a break, with such a
+  head every tick, the list can wait several ticks, and peers show their last rope picture until a
+  tick without one carries it.
 - **Coalescing only under backlog.** Once a remote client's queued block changes exceed
   `COALESCE_BACKLOG_BYTES` (one tick's budget), a further change to a cell that already has a
   queued change overwrites it in place: latest value wins, the cell keeps its place in line, so a
@@ -5753,11 +6195,17 @@ normal owner before teardown; after actual park, leaving the joined world
 the parked link may rely on; it returns to the joined game if the link is
 handed back, and is given back to the router when the session ends without
 it (review L5). The control pump (`poll_handover`) runs every
-frame in every mode next to `poll_online`, never from the game tick. The
-handover session past actual park is not cleared by leaving the world: it
-keeps its connection and continues to Ready after its joined world,
-`RemoteClient` and HUD are gone (an unanswered proposal is declined on
-leave). A source handover is cancelled when the host leaves, before any save
+frame in every mode next to `poll_online`, never from the game tick.
+**As built since D2c3 (06676fd3; corrected here 2026-12-05, OLD-GPU-RED):**
+leaving the joined world before `Prepared` cancels the handover. In
+`Accepted`, `Receiving`, `Importing` and `Ready` the recipient's personal
+control needs its joined client, so the next pump with no `RemoteClient`
+aborts ("The joined participant left during handover.", sent to the source
+as an Abort, which resumes). This replaced the earlier rule that a session
+past actual park kept its connection and continued to Ready after the
+joined world, `RemoteClient` and HUD were gone. From `Prepared` on, the wait
+still outlives the world (below). An unanswered proposal is declined on
+leave. Tested (`game_harness_handover_recipient_consents_while_joined_and_leaving_before_prepared_cancels`). A source handover is cancelled when the host leaves, before any save
 and while the world and link still exist; the lobby then says so in its
 `menu.notice` (a toast set in the world would never be drawn there). On a pre-Ready abort the
 recipient's connection and waiting gameplay go back to the parked
@@ -6306,7 +6754,7 @@ protocol error read in the same batch as the Prepared frame, a Cancel), and
 Leaving the joined world ends a `Prepared` session (`handover_on_leave` ->
 `end_recipient`): the wait is handed over, the router lease goes back and
 the link closes with it, and no Abort is sent (the ack has left); a session
-before Prepared still carries on to Ready in the lobby. Tested: leaving
+before Prepared is cancelled by the leave (D2c3, above). Tested: leaving
 while Prepared ends the session and the resumer still activates the import
 on Committed. CP13 (CP12 review MEDIUM-1): the leave can close the link
 before a slow source has read the ack, so a frozen source's

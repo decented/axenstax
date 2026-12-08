@@ -49,6 +49,8 @@ struct Inbox {
     players: HashMap<u32, protocol::PlayerState>,
     /// The latest `EntityUpdate` flags of every entity, by wire id.
     flags: HashMap<u32, u8>,
+    /// The latest `EntityUpdate.state` of every entity, by wire id (a blimp's gas band).
+    states: HashMap<u32, u8>,
 }
 
 impl Inbox {
@@ -67,6 +69,7 @@ impl Inbox {
                     }
                     for u in s.entity_updates {
                         self.flags.insert(u.id, u.flags);
+                        self.states.insert(u.id, u.state);
                     }
                 }
                 _ => {}
@@ -588,4 +591,42 @@ fn d2c2_signed_mount_keeps_the_verified_persona_and_guest_riding_preserves_it() 
     assert!(rig.mount(1, id, None).accepted, "a guest can ride an already-kept steed");
     assert_eq!(crate::tameable::pet_owner_of(rig.ecs(), steed), Some(npub.clone()), "guest mounting never replaces the persistent keeper");
     assert!(crate::tameable::is_own_pet(rig.ecs(), steed, &npub, None), "the same identity remains protected after leaving its slot");
+}
+
+/// Tier 3 S8b P2 — a joiner rides a blimp the server flies: it mounts, the look steers it at 0.10
+/// b/tick, Space climbs 0.05, a ridden tick burns 1 gas (an unridden one none), the band rides on the
+/// blimp's `state`, Crouch aloft only descends, and Crouch on the ground gets it off.
+fn a_joiner_rides_and_steers_a_blimp(mut rig: Rig) {
+    let (blimp, id) = rig.spawn(MobType::Blimp, Vec3::new(0.0, 0.0, 3.0));
+    rig.ecs_mut().get::<&mut crate::blimp::BlimpData>(blimp).unwrap().gas = crate::blimp::GAS_FULL;
+    rig.tick(5);
+    assert_eq!(rig.ecs().get::<&crate::blimp::BlimpData>(blimp).unwrap().gas, crate::blimp::GAS_FULL, "unridden, it burns nothing");
+    assert!(rig.mount(0, id, None).accepted, "a joiner may ride a blimp");
+    assert_eq!(rig.riding(0), Some(blimp));
+    let start = rig.pos(blimp);
+    rig.ride(0, Keys { forward: 1.0, jump: true, ..Default::default() }, 20);
+    let moved = rig.pos(blimp) - start;
+    assert!(moved.z > 1.0 && moved.z < 2.5, "it flies where the look points (~0.10 b/tick, wind aside): {moved}");
+    assert!(moved.y > 0.5 && moved.y <= 1.0 + 1e-3, "Space climbs 0.05 b/tick: {moved}");
+    let gas = rig.ecs().get::<&crate::blimp::BlimpData>(blimp).unwrap().gas;
+    assert!((crate::blimp::GAS_FULL - 21..=crate::blimp::GAS_FULL - 19).contains(&gas), "a ridden tick burns 1: {gas}");
+    assert_eq!(rig.joiners[0].inbox.states.get(&id).copied(), Some(crate::blimp::gas_band(gas)), "the joiner reads the band");
+    rig.assert_seated(0, blimp);
+    // Crouch aloft: it comes down and the rider stays on.
+    rig.ride(0, Keys { sneak: true, ..Default::default() }, 4);
+    assert_eq!(rig.riding(0), Some(blimp), "Crouch aloft only descends");
+    rig.ride(0, Keys { sneak: true, ..Default::default() }, 40);
+    assert!(rig.riding(0).is_none(), "Crouch on the ground gets the rider off");
+    assert!(rig.pos(blimp).y < (FLOOR + 1) as f32 + 0.1, "it came down to the floor: {}", rig.pos(blimp));
+    rig.assert_off_on_the_floor(0);
+}
+
+#[test]
+fn a_joiner_rides_and_steers_a_blimp_on_a_dedicated_server() {
+    a_joiner_rides_and_steers_a_blimp(Rig::new("blimp", 1));
+}
+
+#[test]
+fn a_joiner_rides_and_steers_a_blimp_on_a_lending_host() {
+    a_joiner_rides_and_steers_a_blimp(Rig::new_lent("blimp-lent", 1));
 }

@@ -50,6 +50,8 @@ mod quest_live_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod quest_live_fixture;
 #[cfg(all(test, not(target_arch = "wasm32")))]
+mod quest_carrier_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod quest_lifecycle_actor;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod quest_lifecycle_actions;
@@ -70,9 +72,18 @@ mod strict_edit;
 mod strict_attack;
 mod strict_interact;
 mod strict_door;
+mod blimp; // Tier 3 S8b P1 — a joiner places and recovers a blimp.
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use plan_body::OFFER_LIFE_TICKS;
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_upload; // Tier 3 S6b-2 — packet 86: a joined seat's uploads, the frame gate, per-seat state and the host's half.
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_body; // Tier 3 S6b-1 — packet 81: a joined seat's read of a plaque's Plan, the host's budgets and the one-use offer. Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
@@ -133,6 +144,12 @@ mod c3d_door_tests;
 #[cfg(test)]
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
+mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+#[cfg(test)]
+mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
+#[cfg(test)]
+mod works_thanks_tests; // Tier 3 S9-9 piece 2b: joined thanks, Ribbons and keyless garlands.
+#[cfg(test)]
 mod c3d_mirror_toggle_tests;
 #[cfg(test)]
 mod c3d_door_review_tests;
@@ -186,6 +203,17 @@ const MAX_ENTITY_REQUESTS_PER_TICK: usize = 4;
 const MAX_ITEM_ACTIONS_PER_TICK: usize = 4;
 
 /// C2a — is `packet` an `ItemAction` (budgeted by deferral, not dropping)?
+/// Tier 3 S6b-2 — a tag-86 chunk (bounded prefix); `false` on wasm, where there is no packet 86.
+fn plan_upload_chunk(packet: &[u8]) -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    return plan_upload::is_upload_chunk(packet);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let _ = packet;
+        false
+    }
+}
+
 fn is_item_action(packet: &[u8]) -> bool {
     matches!(protocol::deserialize_header(packet), Some((protocol::PacketType::ItemAction, _)))
 }
@@ -753,6 +781,17 @@ pub struct HostedServer {
     /// highest `Open` incarnation taken. Reset wherever `place_sent` is, so a new connection
     /// starts again from incarnation 1, and dropped with the slot (T §11.2, "Lifetime").
     hearth_slots: Vec<crate::hearth_wire::HearthSlot>,
+    /// Tier 3 S6b-1 — joined seats' reads of plaques' Plans (packet 81): the host FIFO, sends, offers and budgets.
+    /// In memory only; per slot by connection generation, dropped at release and at a handover freeze.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_bodies: plan_body::PlanBodies,
+    /// Tier 3 S6b-2 — joined seats' uploads (packet 86): per-seat gate state, the admission FIFO, offers and
+    /// pending captures. In memory only; dropped at release and retired at a handover freeze.
+    #[cfg(not(target_arch = "wasm32"))]
+    plan_uploads: plan_upload::PlanUploads,
+    /// Per-slot Great Works window (Tier 3 S9-9, `works_wire`, packet 85): the one open view, the highest
+    /// `opening` taken and the offer behind it. Reset wherever `hearth_slots` is.
+    work_slots: Vec<crate::works_wire::WorkSlot>,
     /// `--chunk-sync`: which chunks a joiner is pushed (`touched` by default,
     /// Phase B2b; `all` pushes everything, B2a).
     chunk_sync: crate::chunk_push::ChunkSync,
@@ -1001,6 +1040,23 @@ pub struct RoomStatus {
 /// so a Reach Claw the copy holds counts in both modes. `held_is_claim`
 /// (the old `server_simulated`) still forces the base cap where the item is
 /// only an input's word.
+/// Tier 3 S6b-2 (§4.3 step 2) — a joined build's anchor is in reach of `eye`, by the edit rule for what hotbar
+/// slot `hotbar_slot` of `inv` holds, and inside the world's bounds (checked before any arithmetic). One rule for
+/// the host's judge and the client's own check before it uploads anything.
+pub(crate) fn build_anchor_within_reach(eye: glam::Vec3, anchor: [i32; 3], inv: &crate::inventory::Inventory, hotbar_slot: u8) -> bool {
+    let [x, y, z] = anchor;
+    let bound = BUILD_ANCHOR_BOUND as u32;
+    if x.unsigned_abs() > bound || z.unsigned_abs() > bound || !(0..crate::world::WORLD_HEIGHT).contains(&y) {
+        return false;
+    }
+    let (kind, id) = inv.slot(usize::from(hotbar_slot)).map_or(protocol::ItemRef::Empty.to_wire(), |s| crate::inventory::item_to_ref(&s.item).to_wire());
+    let centre = glam::Vec3::new(x as f32 + 0.5, y as f32 + 0.5, z as f32 + 0.5);
+    block_change_within_reach((centre - eye).length_squared(), kind, id, false)
+}
+
+/// The furthest a joined build's anchor may be from the origin on x and z.
+pub(crate) const BUILD_ANCHOR_BOUND: i32 = 30_000_000;
+
 pub(crate) fn block_change_within_reach(
     dist_sq: f32,
     held_kind: u8,
@@ -1360,6 +1416,11 @@ impl HostedServer {
             #[cfg(not(target_arch = "wasm32"))]
             line_reader: Box::new(crate::gates_host::read_line_contacts),
             hearth_slots: (0..num_local_players).map(|_| Default::default()).collect(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_bodies: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            plan_uploads: Default::default(),
+            work_slots: (0..num_local_players).map(|_| Default::default()).collect(),
             chunk_sync: crate::chunk_push::chunk_sync(),
             verdicts: crate::chunk_verdict::Verdicts::default(),
             // Tests count verdicts, never time them: the time cap would make
@@ -1909,6 +1970,58 @@ impl HostedServer {
         }
     }
 
+    /// Tier 3 S8g-2 (plan §8.6) — each of the host's own seats' rope, slot 0 first, as its client
+    /// holds it: `(pos, alive, rope)` sampled together in the same loop as `sync_local_slots`'s
+    /// positions, on a lending and an owning host alike. Stored as the seat's `trusted_rope` for
+    /// the peer list, and dropped if the peer gate (`rope_wire::peer_within_gate`) fails against
+    /// that sample's position, or the seat is dead, gone or has no rope. A server-simulated
+    /// slot's rope is its body's own.
+    pub fn sync_local_ropes(&mut self, seats: &[(glam::Vec3, bool, Option<crate::grapple::Rope>)]) {
+        for i in 0..self.num_local_players.min(self.server.players.len()) {
+            let sp = &mut self.server.players[i];
+            if sp.server_simulated {
+                sp.trusted_rope = None;
+                continue;
+            }
+            sp.trusted_rope = seats.get(i).and_then(|&(pos, alive, rope)| {
+                let rope = rope.filter(|_| alive && pos.is_finite())?;
+                let peer = protocol::PeerRope { index: i as u32, cell: rope.cell.to_array(), face: rope.face };
+                (crate::rope_wire::rope_valid(&crate::rope_wire::to_wire(&rope))
+                    && crate::rope_wire::peer_within_gate(&peer, pos))
+                .then_some(rope)
+            });
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §8.3, §8.4, §10) — every player's rope as a peer draws it, built once a
+    /// tick, roster-wide (the positions it sits beside go to every client already): each present,
+    /// living player with a rope (a joiner's server body's, a host seat's `trusted_rope`), as an
+    /// index, a cell and a face. An entry is kept only if the receiver's gate keeps it, against
+    /// the very position this tick's roster broadcasts, so a valid sender never sends a list a
+    /// receiver rejects. Empty when nobody holds a rope ("none").
+    pub(crate) fn peer_rope_list(&self) -> Vec<protocol::PeerRope> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .filter(|(idx, _)| !self.disconnected.get(*idx).copied().unwrap_or(true))
+            .filter_map(|(idx, sp)| {
+                if sp.combat.dead {
+                    return None;
+                }
+                let rope = if sp.server_simulated { sp.player.rope } else { sp.trusted_rope }?;
+                let peer = protocol::PeerRope { index: idx as u32, cell: rope.cell.to_array(), face: rope.face };
+                let feet = sp.player.pos;
+                (peer.face < 6
+                    && crate::rope_wire::cell_in_domain(peer.cell)
+                    && feet.is_finite()
+                    && crate::rope_wire::peer_within_gate(&peer, feet))
+                .then_some(peer)
+            })
+            .take(protocol::MAX_ROPE_ENTRIES)
+            .collect()
+    }
+
     /// MP-D2c-1 — which of the host's own seats ride (its client's
     /// `PlayerSlot::seated`, slot 0 first): broadcast as
     /// `player_flags::SEATED`. Slots past the list are on foot.
@@ -1943,6 +2056,7 @@ impl HostedServer {
         self.place_sent.push(Default::default());
         self.gate_sent.push(Default::default());
         self.hearth_slots.push(Default::default());
+        self.work_slots.push(Default::default());
         self.num_local_players += 1;
     }
 
@@ -2399,7 +2513,12 @@ impl HostedServer {
         self.room_link = Some(link.to_string());
         self.room_relays = linted.kept;
         self.room_members = room.members();
+        let was_shared = self.room_shared();
         self.world_room = Some(room);
+        // §4.6 — players are always told when chat may leave the game.
+        if !was_shared {
+            self.send_chat_system_all(crate::chat_ui::ROOM_ATTACHED_LINE);
+        }
         Ok(())
     }
 
@@ -2408,12 +2527,17 @@ impl HostedServer {
     /// failure to report.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn room_leave(&mut self) -> Result<(), crate::world_room::RoomError> {
+        let was_shared = self.room_shared();
         if let Some(mut room) = self.world_room.take() {
             room.stop()?;
         }
         self.room_link = None;
         self.room_relays.clear();
         self.room_members.clear();
+        // §4.6 — and told when it stops (the flag on this line is already false).
+        if was_shared {
+            self.send_chat_system_all(crate::chat_ui::ROOM_DETACHED_LINE);
+        }
         Ok(())
     }
 
@@ -2518,6 +2642,8 @@ impl HostedServer {
                     from_name,
                     text,
                     kind: protocol::ChatWireKind::Room,
+                    room_shared: true,
+                    from_copied: false,
                 },
             );
             for j in 0..self.server.players.len() {
@@ -2779,6 +2905,13 @@ impl HostedServer {
                 self.server.released_mounts.push(mount);
             }
         }
+        // S9 merge review (Codex major 1) — its Raise holds go now when the world is the authority's (a dedicated
+        // server, or inside the lend window), and at the top of the next tick either way (`released_joiners`).
+        if let Some(generation) = self.server.players.get(i).map(|sp| sp.attach_gen)
+            && (!self.lends_host_world() || self.server.lent)
+        {
+            crate::works::raise::release_departed(&mut self.server.world, &[(i, generation)]);
+        }
         if i >= self.num_local_players {
             if let Some(reason) = tell_client {
                 let reject = protocol::JoinRejectPacket {
@@ -2811,6 +2944,11 @@ impl HostedServer {
             self.place_sent[i] = Default::default();
             self.gate_sent[i] = Default::default();
             self.hearth_slots[i] = Default::default();
+            #[cfg(not(target_arch = "wasm32"))]
+            self.release_plan_body(i);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.release_plan_upload(i);
+            self.work_slots[i] = Default::default();
         }
         log::info!("Slot {i} released");
         was_joined.then(|| {
@@ -2998,7 +3136,9 @@ impl HostedServer {
             .find(|(_, p)| p.0 == id)
             .map(|(e, _)| e)?;
         let kind = ecs.get::<&crate::entity::MobKind>(e).ok()?.0;
-        if ecs.get::<&crate::combat::Health>(e).ok()?.is_dead() {
+        // Tier 3 S8b — a blimp has no Health (nothing damages it) and is still a swing's target: the
+        // punch that gives it back (`land_joiner_swing`).
+        if kind != crate::mob::MobType::Blimp && ecs.get::<&crate::combat::Health>(e).ok()?.is_dead() {
             return None;
         }
         if ecs
@@ -3059,6 +3199,11 @@ impl HostedServer {
         let Some(target) = self.check_joiner_swing(i, req) else {
             return false;
         };
+        // Tier 3 S8b — a punch at a blimp gives it back as an Envelope if it may (`blimp::recover`);
+        // nothing else of a swing happens to it.
+        if self.server.ecs.get::<&crate::blimp::BlimpData>(target).is_ok() {
+            return crate::blimp::recover(&mut self.server.ecs, &self.server.world, target);
+        }
         // BRIDGE: possession check — replace when phase C makes joiner
         // inventories server-authoritative. The held item is the client's
         // word (as a block placement's is, `validate_block_edit`): it sets
@@ -3265,6 +3410,10 @@ impl HostedServer {
                 let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
                 return self.serve_place_cart(i, req.seq, *cell, *hotbar_slot, req.hand, held);
             }
+            protocol::ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind, held_id, held_full } => {
+                let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
+                return self.serve_place_blimp(i, req.seq, *cell, *hotbar_slot, req.hand, held);
+            }
             protocol::ItemAction::Cast { held_kind, held_id, held_full, .. } => {
                 let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
                 return self.serve_cast(i, req.seq, held);
@@ -3276,7 +3425,7 @@ impl HostedServer {
             // C3c-3a (v83) — a Plan the client minted in its own window,
             // mirrored on the server's copy by marker. Never answered.
             protocol::ItemAction::PlanMinted { source, x, y, z, hotbar_slot, spent, plan, .. } => {
-                return self.mirror_joiner_mint(i, *source, [*x, *y, *z], (*hotbar_slot, req.hand), spent.as_ref(), plan);
+                return self.mirror_joiner_mint(i, *source, [*x, *y, *z], (*hotbar_slot, req.hand), spent.as_ref(), plan, req.seq);
             }
             // C3c-3b (v84) — wallpaper painted, blank paper laid, either
             // peeled: on the server's world, by the shared rule.
@@ -3300,6 +3449,30 @@ impl HostedServer {
             // Tier 3 S2 (v103) — a member's Welcome of a present guest (`hearth_view.rs`).
             protocol::ItemAction::Hearth { cell, op } => {
                 return self.serve_hearth_item(i, req.seq, *cell, *op);
+            }
+            // Tier 3 S6b-1 (v111) — a joined seat's take of a Plan copy, against its read's one-use offer
+            // (`hosted_server/plan_take.rs`). Native only: the web build has no joined play.
+            #[cfg(not(target_arch = "wasm32"))]
+            protocol::ItemAction::PlanCopy { read_seq, cell, marker, free, hotbar_slot } => {
+                return self.serve_plan_copy(i, req.seq, *read_seq, *cell, *marker, *free, *hotbar_slot);
+            }
+            #[cfg(target_arch = "wasm32")]
+            protocol::ItemAction::PlanCopy { .. } => {
+                return self.refuse_item_action(i, req.seq, ItemNote::NotNow);
+            }
+            // Tier 3 S9-9 (v113) — a Great Works op from the joined Work window (`works_view.rs`).
+            protocol::ItemAction::Work { stone, opening, op } => {
+                return self.serve_work_item(i, req.seq, *stone, *opening, *op);
+            }
+            // Tier 3 S6b-2 (v114) — a joined seat's auto-build, against its upload's one-use offer
+            // (`hosted_server/plan_build.rs`, plan final §4.4). Native only: the web build has no joined play.
+            #[cfg(not(target_arch = "wasm32"))]
+            protocol::ItemAction::PlanBuild { upload_seq, anchor, rot, marker, hotbar_slot, quote } => {
+                return self.serve_plan_build(i, req.seq, *upload_seq, *anchor, *rot, *marker, *hotbar_slot, *quote);
+            }
+            #[cfg(target_arch = "wasm32")]
+            protocol::ItemAction::PlanBuild { .. } => {
+                return self.refuse_item_action(i, req.seq, ItemNote::NotNow);
             }
         };
         let (accepted, consume_held, note) = match served {
@@ -3344,7 +3517,7 @@ impl HostedServer {
     /// server in the client's order with its edits, ops and requests (sent as
     /// a Q-drop is). A placeholder that doesn't fit is dropped, never spilled.
     /// C3c-3b — a capture commit's paper tiles leave the server's world
-    /// ([`Self::take_capture_paper`]).
+    /// ([`Self::capture_and_take`]).
     fn mirror_joiner_mint(
         &mut self,
         i: usize,
@@ -3353,6 +3526,7 @@ impl HostedServer {
         (hotbar_slot, hand): (u8, crate::hands::Hand),
         spent: Option<&protocol::WireStack>,
         plan: &protocol::WireItem,
+        mint_seq: u32,
     ) {
         let slot = self.action_slot(i, hotbar_slot);
         let decoded = spent.and_then(|w| {
@@ -3363,8 +3537,10 @@ impl HostedServer {
         let source = crate::plan_mint::MintSource::from_wire(source);
         // C3c-3b — a capture's commit spends its paper tiles in the server's
         // world too, whatever its copy of the window makes of the mint.
+        // Tier 3 S6b-2 (plan final §7.1) — and, scanned before the paper goes, may park its one capture credit,
+        // keyed by the report's outer `ItemActionPacket.seq` (§R.4e).
         if source == Some(crate::plan_mint::MintSource::CaptureCommit) {
-            self.take_capture_paper(i, cell);
+            self.capture_and_take(i, cell, mint_seq);
         }
         // C3c-3-fix (L3a) — a report whose spend isn't its source's (an art
         // capture with no paper, or another item) is tallied, not clean.
@@ -3541,7 +3717,15 @@ impl HostedServer {
     /// bounded whole-component preflight from `cell`, then each tile's
     /// paper removed — logged for every copy). Reach and every tile's
     /// permissions pass before mutation. Mint itself remains log-only.
-    fn take_capture_paper(&mut self, i: usize, cell: [i32; 3]) {
+    ///
+    /// Tier 3 S6b-2 (plan final §7.1, §R.4f) — the one authorised capture operation. Between the preflight and the
+    /// take, a Mirror, signed-in seat with a scan token, on a host with a scan left this tick, has the volume above
+    /// **the same tiles** captured (`plan::capture_from_tiles`); both budgets are charged first, whatever the scan
+    /// returns. The paper goes either way; only then, and only for a scan that made a Plan, a one-use
+    /// `PendingCapture { mint_seq, design_hash }` is parked (at most [`plan_upload::PENDING_CAPTURES`] a seat,
+    /// the oldest replaced, each living [`plan_upload::PENDING_CAPTURE_TICKS`]). Its upload (`Capture { mint_seq
+    /// }`) may then credit the maker (`plan_upload_serve`).
+    fn capture_and_take(&mut self, i: usize, cell: [i32; 3], mint_seq: u32) {
         let Some(sp) = self.server.players.get(i) else { return };
         if !sp.server_simulated || !sp.is_present_and_alive()
             || !crate::container_window::container_in_server_reach(sp.player.eye_pos(), cell) {
@@ -3552,7 +3736,44 @@ impl HostedServer {
             self.remote_may_touch(sp, pos.0, pos.2).is_ok()
                 && economy_owner_allows(&self.server.world, pos, self.server.world.get_block(pos.0, pos.1, pos.2), npub.as_deref())
         }) else { return };
+        // The scan, its budgets and the pending capture are native only: the web build has no joiners and no
+        // `plan_uploads` (it only removes the paper).
+        #[cfg(not(target_arch = "wasm32"))]
+        let design_hash = {
+            let mirror = sp.verified_pubkey.is_some() && !self.strict_slot(i);
+            let now = self.server_tick;
+            let mut design_hash = None;
+            if mirror
+                && self.plan_uploads.host_scan_left(now)
+                && self.upload_seat(i).is_some_and(|seat| seat.scans.try_take(1, now))
+                && self.plan_uploads.take_host_scan(now)
+            {
+                #[cfg(test)]
+                {
+                    self.plan_uploads.scans_run += 1;
+                }
+                design_hash = crate::plan::capture_from_tiles(&self.server.world, &tiles, "survival")
+                    .ok()
+                    .map(|c| crate::plan_wash::design_hash(&c.data));
+            }
+            design_hash
+        };
         crate::plan::remove_capture_paper(&mut self.server.world, &tiles);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(design_hash) = design_hash {
+            let now = self.server_tick;
+            if let Some(seat) = self.upload_seat(i) {
+                let (attach_gen, life) = (seat.attach_gen, seat.life);
+                seat.pending
+                    .retain(|p| now.saturating_sub(p.at) <= plan_upload::PENDING_CAPTURE_TICKS && p.mint_seq != mint_seq);
+                if seat.pending.len() >= plan_upload::PENDING_CAPTURES {
+                    seat.pending.remove(0);
+                }
+                seat.pending.push(plan_upload::PendingCapture { attach_gen, life, mint_seq, design_hash, at: now });
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = mint_seq;
     }
 
     /// C3c-2 — the hotbar slot an item action of joiner `i` names, or its
@@ -3984,7 +4205,21 @@ impl HostedServer {
                         }
                     };
                 }
-                let Some(item) = held.as_ref().filter(|_| u.pay > 0 && !creative) else { return Ok(()) };
+                // Tier 3 S8g-2 (fix round, B3) — Creative's admission is unbounded (no shortfall
+                // judged or charged; the accepted use still settles its owed take), but a
+                // never-believed item (a Grappling Hook) is checked against the copy: no claimed
+                // hook goes into a frame (and out again as a real pickup) without one in hand.
+                let Some(item) = held.as_ref().filter(|it| u.pay > 0 && (!creative || crate::window_ops::never_believed(it))) else {
+                    return Ok(());
+                };
+                let checked = if creative { crate::window_ops::pay_short(sp, item, u32::from(u.pay)) } else { 0 };
+                if checked > 0 {
+                    over_bound = checked;
+                    return Err(ItemNote::NothingToTake);
+                }
+                if creative {
+                    return Ok(());
+                }
                 match crate::window_ops::believe_pay(sp, item, u32::from(u.pay), now) {
                     Ok(n) => {
                         believed = n;
@@ -4311,13 +4546,22 @@ impl HostedServer {
         }
         crate::window_events::apply_through(sp, pkt.events_applied, now);
         sp.window_events.note_op_seq(pkt.op_seq);
-        if sp.window_events.death_replace.is_some() {
+        // Carrier narrow fix (note 20b) — while the death sync waits, every
+        // holding op is still discarded, but the two configuration ops (a lock
+        // toggle, the refill setting) are served: a Mirror copy keeps its own
+        // locks and refill across the `Replace` on both sides, so a dropped
+        // one left the digests apart and every later pack or quest press
+        // answered `Updated`.
+        let config_op = matches!(pkt.op, protocol::WireWindowOp::Click(crate::window::WindowClick::ToggleLock { .. }) | protocol::WireWindowOp::SetAutoRefill { .. });
+        if sp.window_events.death_replace.is_some() && !config_op {
             sp.possession.window_refused = sp.possession.window_refused.saturating_add(1);
             return;
         }
-        let Some(served) =
-            crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone)
-        else {
+        // Tier 3 S8g-2 (plan §4.1) — a window op is a commit of the off-hand.
+        let watch = sp.hook_watch();
+        let served = crate::window_ops::serve_op(sp, &mut server.world, &server.registry, creative, pkt, now, &mut server.tables_gone);
+        sp.hands_committed(watch);
+        let Some(served) = served else {
             return;
         };
         crate::window_ops::note_served(sp, pkt, &served, creative);
@@ -4530,12 +4774,18 @@ impl HostedServer {
         let mut preview = sp.inventory.clone();
         let raw_short = 1u32.saturating_sub(u32::from(crate::joiner_actions::take_owed(&mut preview, slot, item, 1)));
         let short = crate::window_ops::pay_short(sp, item, 1).max(raw_short);
-        if short > 0 && !sp.container_sent.believed.try_take(short, tick) {
+        // Tier 3 S8g-2 (B3) — a hook the copy lacks is never believed into the world.
+        if short > 0 && (crate::window_ops::never_believed(item) || !sp.container_sent.believed.try_take(short, tick)) {
             sp.possession.drop_refused = sp.possession.drop_refused.saturating_add(1);
             return;
         }
         sp.possession.drop_believed = sp.possession.drop_believed.saturating_add(short);
-        let Some(drop) = crate::item_actions::serve_drop(sp, slot, held) else { return };
+        // Tier 3 S8g-2 (fix round, B2) — a Q-drop is a commit of the raw window: it can change
+        // which hook a waiting payment takes, and so the effective off-hand.
+        let watch = sp.hook_watch();
+        let served = crate::item_actions::serve_drop(sp, slot, held);
+        sp.hands_committed(watch);
+        let Some(drop) = served else { return };
         sp.possession.drops = sp.possession.drops.saturating_add(1);
         let (pos, velocity) = crate::entity::q_drop_launch(drop.eye, drop.forward);
         crate::entity::spawn_thrown_item(&mut self.server.ecs, pos, velocity, drop.stack.clone(), i as u8);
@@ -4986,6 +5236,13 @@ impl HostedServer {
         self.push_open_quests();
         self.server_tick += 1;
         self.broadcast_state();
+        // Tier 3 S6b-1 — joined seats' Plan reads: rechecks, preparation, heads and chunks under the host's
+        // budgets and each seat's queue headroom (`plan_body.rs`). One emptiness check when idle.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_bodies();
+        // Tier 3 S6b-2 — joined seats' uploads: deadlines, offer lives and one admission a tick (packet 86).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.tick_plan_uploads();
         // Operator Console snapshot (Spec B task 7 / B-7a): stream to the
         // verified-operator player ~every 2s. No-op unless an operator is in-game.
         #[cfg(not(target_arch = "wasm32"))]
@@ -5087,6 +5344,7 @@ impl HostedServer {
                 self.place_sent[j] = Default::default();
                 self.gate_sent[j] = Default::default();
                 self.hearth_slots[j] = Default::default();
+                self.work_slots[j] = Default::default();
                 j
             }
             None => {
@@ -5104,6 +5362,7 @@ impl HostedServer {
                 self.place_sent.push(Default::default());
                 self.gate_sent.push(Default::default());
                 self.hearth_slots.push(Default::default());
+                self.work_slots.push(Default::default());
                 self.transports.len() - 1
             }
         };
@@ -5353,7 +5612,13 @@ impl HostedServer {
                 let now = self.server.tick_counter;
                 let drop_ready = self.server.players.get(i).is_none_or(|sp| sp.drop_bucket.ready(now));
                 let edits_waiting = !self.edit_queues[i].is_empty();
-                if (item_actions_this_tick >= MAX_ITEM_ACTIONS_PER_TICK
+                // Tier 3 S6b-2 (§3.3) — a tag-86 chunk past the host's chunks this tick waits in its queue.
+                #[cfg(not(target_arch = "wasm32"))]
+                let upload_chunks_full = self.plan_uploads.host_chunks_full(self.server_tick);
+                #[cfg(target_arch = "wasm32")]
+                let upload_chunks_full = false;
+                if (upload_chunks_full && self.inbound[i].front().is_some_and(|p| plan_upload_chunk(p)))
+                    || (item_actions_this_tick >= MAX_ITEM_ACTIONS_PER_TICK
                     && self.inbound[i].front().is_some_and(|p| is_item_action(p)))
                     || (window_ops_this_tick >= MAX_WINDOW_OPS_PER_TICK
                         && self.inbound[i].front().is_some_and(|p| is_window_op(p)))
@@ -5686,6 +5951,7 @@ impl HostedServer {
                         self.place_sent[i] = Default::default();
                         self.gate_sent[i] = Default::default();
                         self.hearth_slots[i] = Default::default();
+                        self.work_slots[i] = Default::default();
 
                         // Record the joining client's announced skin reference
                         // on its (already-created, at transport-accept time)
@@ -5914,9 +6180,12 @@ impl HostedServer {
                         // A restored dead life needs the fresh client's death screen,
                         // but its already-settled grave must not run the death hook again.
                         if self.server.players[i].combat.dead {
+                            // Tier 3 S9-9 — the restored life's own word on its death, when it holds one.
+                            let kept_at_hearth = self.server.players[i].hearth_death_kept.unwrap_or(false);
                             self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::PlayerEvent,
                                 &protocol::PlayerEventPacket { player_index: i as u32,
-                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic }, window_event: 0 }));
+                                    event: protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic,
+                                        kept_at_hearth }, window_event: 0 }));
                         }
                         // OC — the join's replacement carries the restored
                         // record's correction debt (a fresh joiner's own
@@ -5958,6 +6227,13 @@ impl HostedServer {
                             )
                         {
                             self.send_chat_system(i, OPERATOR_NEEDS_DIRECT_NOTICE);
+                        }
+
+                        // World chat §4.6 — a joiner arriving while the world's chat is shared with a
+                        // room outside the game is told so at once (the line carries the flag too).
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.world_room.is_some() {
+                            self.send_chat_system(i, crate::chat_ui::ROOM_SHARED_ON_JOIN_LINE);
                         }
 
                         // Late joiner: no entity backfill needed — its
@@ -6015,6 +6291,17 @@ impl HostedServer {
                             &event,
                         );
                         broadcasts.push_back((i, event_pkt));
+                        // Guardian copy GC-2 (v117) — the newcomer hears of every present
+                        // player whose chat is copied (a change later reaches it as it happens).
+                        for j in 0..self.transports.len() {
+                            if j != i
+                                && self.handshake_done[j]
+                                && !self.disconnected[j]
+                                && self.server.players.get(j).is_some_and(|p| p.chat_copied)
+                            {
+                                self.transports[i].send_to_client(&chat_copied_event(j, true));
+                            }
+                        }
                     }
                     protocol::PacketType::ClientInput => {
                         if !self.handshake_done[i] {
@@ -6147,6 +6434,12 @@ impl HostedServer {
                         sp.shield_latch = input.shield_raised;
                         // pt1124 (0.2.43) — so is a spyglass's look.
                         sp.sighting_latch = input.spyglass_raised;
+                        // Guardian copy GC-2 (v117) — the seat says its chat is copied to a
+                        // grown-up (or no longer is): everyone else hears of the change.
+                        if sp.chat_copied != input.chat_copied {
+                            sp.chat_copied = input.chat_copied;
+                            broadcasts.push_back((i, chat_copied_event(i, input.chat_copied)));
+                        }
                         sp.last_acting = input.break_block
                             || (input.place_block && !input.shield_raised && !input.spyglass_raised);
                         sp.last_move_mag =
@@ -6156,7 +6449,11 @@ impl HostedServer {
                             // Queued, not overwritten: two inputs bunched into
                             // one tick by jitter are both simulated (one per
                             // tick), instead of one step silently vanishing.
-                            sp.queue_input(crate::server::QueuedInput::from_packet(&input));
+                            let mut queued = crate::server::QueuedInput::from_packet(&input);
+                            // Tier 3 S8g-2 (fix round, B1) — a shot fires only on the body it was
+                            // authored for (`grapple::shot_for_body`).
+                            queued.intent.grapple_fire &= crate::grapple::shot_for_body(input.body_epoch, sp.body_epoch);
+                            sp.queue_input(queued);
                         } else {
                             // Local / position-trusted path — by design, not
                             // debt: a local slot is the host's own player on
@@ -6315,6 +6612,41 @@ impl HostedServer {
                         }
                         if let Ok(req) = protocol::safe_deserialize::<crate::hearth_wire::HearthRequest>(payload) {
                             self.handle_hearth_request(i, &req);
+                        }
+                    }
+                    // Tier 3 S6b-1 — a joiner's read of a plaque's Plan: outside the typed order, served on
+                    // arrival in both inventory modes (`plan_body.rs`). Native only; on wasm the wildcard.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    protocol::PacketType::PlanBody => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        // A read (16 bytes) or a chunk's ack (6 bytes): told apart by length (trailing bytes refused).
+                        if let Ok(req) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyRequest>(payload) {
+                            self.handle_plan_body_request(i, &req);
+                        } else if let Ok(ack) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyAck>(payload) {
+                            self.handle_plan_body_ack(i, &ack);
+                        } else if let Ok(cancel) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyCancel>(payload) {
+                            self.handle_plan_body_cancel(i, cancel.seq);
+                        }
+                    }
+                    // Tier 3 S6b-2 — a joiner's upload (packet 86): the frame gate, then the one variant it
+                    // lets through (`plan_upload_serve.rs`). Native only; on wasm the wildcard.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    protocol::PacketType::PlanUpload => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        self.handle_plan_upload(i, payload);
+                    }
+                    // Tier 3 S9-9 — a joiner's Great Works window request: like the Hearth's, outside the
+                    // typed order, served on arrival in both inventory modes.
+                    protocol::PacketType::WorkView => {
+                        if !self.handshake_done[i] || self.disconnected[i] {
+                            continue;
+                        }
+                        if let Ok(req) = protocol::safe_deserialize::<crate::works_wire::WorkRequest>(payload) {
+                            self.handle_work_request(i, &req);
                         }
                     }
                     protocol::PacketType::Disconnect => {
@@ -6775,7 +7107,13 @@ impl HostedServer {
         // head the server derives?
         // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
         let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
-        self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        // Tier 3 S9-6 — a joiner's bone meal or fertiliser on a crop is growth: through the garden's hook (a crop ripened
+        // in a Great Work's ring counts). Every other edit is a plain write.
+        if transformed && judged_use.is_some_and(|(kind, _)| kind == crate::use_edits::UseKind::GrowCrop) {
+            crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);
+        } else {
+            self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        }
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
         // sections round it (`take_lent_stamp_cells`), not only the cell's own.
@@ -6832,6 +7170,20 @@ impl HostedServer {
                     if deed && let Some(key) = author.as_ref() {
                         let name = self.server.players[i].display_name.clone();
                         crate::places::standing::note_author(&mut self.server.world, (bc.x, bc.y, bc.z), key, &name, free);
+                    }
+                    // Tier 3 S9-4 — a joiner's hand-laid Build cell of a Great Work's stage counts for its verified
+                    // persona (`laid`); a joiner never binds the home credit, and a keyless one counts for nobody.
+                    if !self.server.world.works_cells.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::build::note_laid(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None);
+                    }
+                    // Tier 3 S9-6 — a joiner's planting in a Great Work's garden ring records its verified persona as the
+                    // planter (a keyless joiner's records nobody; growth later takes the entry, never a seat).
+                    if !self.server.world.works_cells.garden.is_empty()
+                        && let Some(key) = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey))
+                    {
+                        crate::works::garden::note_planted(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, &key, false, None, self.server.tick_counter);
                     }
                 }
             }
@@ -7603,6 +7955,36 @@ impl HostedServer {
         if sp.server_simulated && bc.new_block == crate::block::FEAST_MARKER {
             return Err(EditRefusal::Protected);
         }
+        // Tier 3 S9-1 (owner call 10, plan M12/M22) — no joined seat sets a Foundation Stone or a Keystone in
+        // S9, in any play mode: refused here, before Mirror's `settle_joiner_placement` and Strict's staging, so
+        // nothing is taken, granted or written. And a Work Plaque or a Ribbon is written only by the authority
+        // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
+        // modified client's placement through without this authority-only guard.
+        if sp.server_simulated {
+            if matches!(bc.new_block, crate::block::WORK_STONE | crate::block::WORK_KEYSTONE) {
+                return Err(EditRefusal::WorkLater);
+            }
+            if crate::works::never_an_item(bc.new_block) {
+                return Err(EditRefusal::Protected);
+            }
+            // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds against a joiner's
+            // edit as against a local seat's break ("The work is too far along to abandon.").
+            if current == crate::block::WORK_STONE
+                && bc.new_block != crate::block::WORK_STONE
+                && crate::works::pick::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
+            {
+                return Err(EditRefusal::Protected);
+            }
+            // Tier 3 S9-5 — a Keystone in a Set or Frozen socket holds against a joiner's Survival edit as against a
+            // local seat's Survival break ("The keystones hold the work now.").
+            if current == crate::block::WORK_KEYSTONE
+                && bc.new_block != crate::block::WORK_KEYSTONE
+                && !self.server.play_mode.is_creative()
+                && crate::works::sockets::break_refusal(&self.server.world, (bc.x, bc.y, bc.z)).is_some()
+            {
+                return Err(EditRefusal::Protected);
+            }
+        }
         // Living world S6 (review SF2) — a Commons Shelf's meta byte (fill and
         // looted) is the authority's: `shelf::tick` is its only writer. A joiner's
         // edit that carries any other byte than the server's own for that cell
@@ -8112,6 +8494,13 @@ impl HostedServer {
             attachment_changes: Vec::new(),
             // Per client — stamped in the loop below (D2c-1).
             own_riding: None,
+            own_body: None,
+            // Tier 3 S8g-2 (plan §8.3) — built once, roster-wide; the outbox puts it in the
+            // first packet of the tick only (`ClientOutbox::drain_packets`).
+            player_ropes: Some(
+                crate::action_wire::BoundedList::new(self.peer_rope_list())
+                    .expect("one rope per slot, at most MAX_ROPE_ENTRIES"),
+            ),
         };
         let block_changes = std::mem::take(&mut self.pending_block_changes);
         // C3c-3b — the face attachments that changed this tick, whoever
@@ -8272,6 +8661,9 @@ impl HostedServer {
                 .get(i)
                 .and_then(|sp| sp.riding)
                 .and_then(|m| self.server.ecs.get::<&crate::entity::ProtocolId>(m).ok().map(|p| p.0));
+            // Tier 3 S8g-2 (plan §3.2, §8.1) — and its own server body, in every packet: epoch,
+            // velocity, flags and rope (a host's own seat is its client's: `None`).
+            template.own_body = self.server.players.get(i).filter(|sp| sp.server_simulated).map(crate::rope_wire::own_body_of);
             // A lost authoritative prefix cannot be repaired behind a terminal
             // receipt. Settle paid events/death before the sidecar save and close
             // the real transport; the client's old session keeps its journal.
@@ -8298,11 +8690,17 @@ impl HostedServer {
                 // changed-only and `gone` (`places_wire::PlaceSent::plan`; seq per connection).
                 // Local seats read the table themselves and are sent none.
                 let standing = self.joiner_standing_key(i);
+                // Tier 3 S9-9 — each Place's Works as this joiner's verified key sees them (`works_wire::place_works`).
+                let viewer = crate::works::keys::joiner(self.server.players[i].verified_pubkey);
+                // S9-10a — a keyless joiner's garland is known by its visit (slot and attach generation).
+                let visit = crate::works::plaque::Giver::Joined { slot: i, generation: self.server.players[i].attach_gen };
+                let world = &self.server.world;
                 let planned = self.place_sent[i].plan(
                     self.server_tick,
-                    &self.server.world.places,
+                    &world.places,
                     self.chunk_pushes[i].sent_columns().map(|(cx, cz, _)| (cx, cz)),
                     standing.as_ref(),
+                    |p| crate::works_wire::place_works(world, p.key, p.incarnation, viewer.as_ref(), Some(&visit)),
                 );
                 for packet in planned {
                     let pkt = protocol::serialize_packet(protocol::PacketType::PlaceState, &packet);
@@ -8336,6 +8734,8 @@ impl HostedServer {
                 // Tier 3 S1 (§11.3) — and its open Hearth view, if any: closed (`None`) when it can
                 // no longer look, else a fresh body when anything in it changed, once per 20 ticks.
                 self.tick_hearth_view(i);
+                // Tier 3 S9-9 — and its open Great Works view, on the same rules (`works_view.rs`).
+                self.tick_work_view(i);
             }
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
@@ -8720,6 +9120,8 @@ impl HostedServer {
                 self.mirror_outbound_to_room(sender, &text);
                 let from_pubkey =
                     self.server.players.get(sender).and_then(|p| p.verified_pubkey);
+                // Guardian copy GC-2 (v117) — the speaker's name mark, as its seat holds it now.
+                let from_copied = self.server.players.get(sender).is_some_and(|p| p.chat_copied);
                 let pkt = protocol::serialize_packet(
                     protocol::PacketType::ChatDeliver,
                     &protocol::ChatDeliverPacket {
@@ -8727,6 +9129,8 @@ impl HostedServer {
                         from_name,
                         text,
                         kind: protocol::ChatWireKind::Player,
+                        room_shared: self.room_shared(),
+                        from_copied,
                     },
                 );
                 self.send_raw_to_slot(sender, &pkt);
@@ -8766,9 +9170,26 @@ impl HostedServer {
                 from_name: "System".to_string(),
                 text: text.to_string(),
                 kind: protocol::ChatWireKind::System,
+                room_shared: self.room_shared(),
+                from_copied: false,
             },
         );
         self.send_raw_to_slot(to, &pkt);
+    }
+
+    /// World chat §4.6 — a `System` line to every seat in the world (the host's local seats and
+    /// every joiner). Used to tell everyone when chat starts or stops being shared with a room.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_chat_system_all(&self, text: &str) {
+        for j in 0..self.transports.len() {
+            self.send_chat_system(j, text);
+        }
+    }
+
+    /// World chat §4.6 — whether this world's chat is shared with a room outside the game now.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn room_shared(&self) -> bool {
+        self.world_room.is_some()
     }
 
     /// MP-D2a — where slot `i`'s entity interest is centred: a joiner's
@@ -8878,6 +9299,11 @@ pub(crate) enum EditRefusal {
     /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
     /// joiner, which predicted them from its own world.
     NoRoom,
+    /// Tier 3 S9-1 (owner call 10) — a joined seat placing a Foundation Stone or a Keystone: in S9 both are
+    /// set on the host's own screen only. Refused before anything is taken: Mirror grants no refund (only
+    /// `NoRoom` does) and writes no block; Strict refuses before staging, a rule refusal (the client
+    /// preflights it, `works::joined_placement_refusal`).
+    WorkLater,
 }
 
 impl EditRefusal {
@@ -8906,7 +9332,8 @@ impl EditRefusal {
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
             | EditRefusal::NeedsNaturalStone
-            | EditRefusal::SomeoneElsesBuild => {
+            | EditRefusal::SomeoneElsesBuild
+            | EditRefusal::WorkLater => {
                 ItemNote::NotHere
             }
             EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,
@@ -9469,6 +9896,18 @@ fn resolve_join_identity(
 /// `tick != 0 && tick <= last` filter accepted tick 0 unconditionally, letting a
 /// client pin every packet to 0 to defeat ordering/replay (engine audit
 /// 2026-06-04, D). Real input ticks are monotonically increasing and ≥ 1.
+/// Guardian copy GC-2 (v117) — the `ChatCopied` event for slot `slot`, serialized.
+fn chat_copied_event(slot: usize, on: bool) -> Vec<u8> {
+    protocol::serialize_packet(
+        protocol::PacketType::PlayerEvent,
+        &protocol::PlayerEventPacket {
+            player_index: slot as u32,
+            event: protocol::PlayerEventType::ChatCopied { on },
+            window_event: 0,
+        },
+    )
+}
+
 fn input_tick_is_fresh(tick: u64, last: u64) -> bool {
     tick > last
 }
@@ -10869,6 +11308,245 @@ pub(crate) mod tests {
         assert_eq!(err, RoomError::Link(LinkError::AgentsNotOwned));
     }
 
+    // ── World chat §4.6: players are told (owner decision 2026-12-08) ────────
+
+    /// Every `ChatDeliver` waiting on a host seat's loopback.
+    fn delivered(t: &ChannelClientTransport) -> Vec<protocol::ChatDeliverPacket> {
+        let mut out = Vec::new();
+        while let Some(pkt) = t.try_recv_from_server() {
+            if let Some((ptype, payload)) = protocol::deserialize_header(&pkt)
+                && ptype == protocol::PacketType::ChatDeliver
+                && let Ok(cd) = protocol::safe_deserialize::<protocol::ChatDeliverPacket>(payload)
+            {
+                out.push(cd);
+            }
+        }
+        out
+    }
+
+    /// A guest joiner, joined through `tick()` over the channel transport.
+    fn notice_joiner(hs: &mut HostedServer) -> crate::remote_client::RemoteClient {
+        let client = hs.attach_test_remote();
+        let mut rc = crate::remote_client::RemoteClient::from_transport(
+            Box::new(client),
+            crate::remote_client::build_join_request_guest("Joiner", 0),
+            None,
+        );
+        hs.tick();
+        rc.poll();
+        hs.tick();
+        rc.poll();
+        assert!(rc.pending_joined_world.take().is_some(), "the joiner is in");
+        rc
+    }
+
+    /// What a player's chat panel shows after the lines it was delivered.
+    fn notice_after(lines: &[protocol::ChatDeliverPacket]) -> Option<&'static str> {
+        let mut chat = crate::chat_ui::ChatState::new();
+        chat.note_room_flags(lines.iter().map(|l| l.room_shared));
+        chat.room_notice()
+    }
+
+    fn has_line(lines: &[protocol::ChatDeliverPacket], text: &str, shared: bool) -> bool {
+        lines.iter().any(|l| l.kind == protocol::ChatWireKind::System && l.text == text && l.room_shared == shared)
+    }
+
+    /// A room attached: the host's seat and a joiner already in are told by a system line that
+    /// carries the flag, and both panels show the notice; a joiner arriving later is told on join;
+    /// removing the room tells everyone and clears the notice.
+    #[test]
+    fn room_notice_reaches_every_seat_and_a_late_joiner_and_clears_on_leave() {
+        let _guard = ROOM_RELAYS_ENV_LOCK.lock().unwrap();
+        // SAFETY: serialised by ROOM_RELAYS_ENV_LOCK; restored before unlock.
+        unsafe { std::env::set_var("AXENSTAX_ROOM_RELAYS", "wss://nos.lol") };
+        let mut hs = start_room_test_server("notice", 1);
+        let mut early = notice_joiner(&mut hs);
+        let _ = delivered(&hs.local_transports[0]);
+        early.pending_chat.clear();
+        assert!(!hs.room_shared());
+
+        let (room, _rx) = fake_room(Vec::new());
+        let joined = hs.room_join_with(room, "https://example.org/j/#owned-by-members", "Host");
+        unsafe { std::env::remove_var("AXENSTAX_ROOM_RELAYS") };
+        joined.expect("the room attaches");
+        assert!(hs.room_shared());
+
+        let host = delivered(&hs.local_transports[0]);
+        assert!(has_line(&host, crate::chat_ui::ROOM_ATTACHED_LINE, true), "the host's seat is told: {host:?}");
+        assert_eq!(notice_after(&host), Some(crate::chat_ui::ROOM_NOTICE));
+        hs.tick();
+        early.poll();
+        let early_lines = std::mem::take(&mut early.pending_chat);
+        assert!(has_line(&early_lines, crate::chat_ui::ROOM_ATTACHED_LINE, true), "a joiner is told: {early_lines:?}");
+        assert_eq!(notice_after(&early_lines), Some(crate::chat_ui::ROOM_NOTICE));
+
+        let mut late = notice_joiner(&mut hs);
+        let late_lines = std::mem::take(&mut late.pending_chat);
+        assert!(has_line(&late_lines, crate::chat_ui::ROOM_SHARED_ON_JOIN_LINE, true), "a late joiner is told on join: {late_lines:?}");
+        assert_eq!(notice_after(&late_lines), Some(crate::chat_ui::ROOM_NOTICE));
+
+        hs.room_leave().expect("the room is removed");
+        assert!(!hs.room_shared());
+        let host = delivered(&hs.local_transports[0]);
+        assert!(has_line(&host, crate::chat_ui::ROOM_DETACHED_LINE, false), "the host's seat is told it stopped: {host:?}");
+        hs.tick();
+        for rc in [&mut early, &mut late] {
+            rc.poll();
+            let lines = std::mem::take(&mut rc.pending_chat);
+            assert!(has_line(&lines, crate::chat_ui::ROOM_DETACHED_LINE, false), "each joiner is told it stopped: {lines:?}");
+            let mut chat = crate::chat_ui::ChatState::new();
+            chat.note_room_flags([true]);
+            chat.note_room_flags(lines.iter().map(|l| l.room_shared));
+            assert_eq!(chat.room_notice(), None, "the notice clears");
+        }
+        // Leaving twice says nothing more.
+        hs.room_leave().unwrap();
+        assert!(delivered(&hs.local_transports[0]).is_empty());
+    }
+
+    /// A world with no room: nobody is told anything about a room and no panel shows the notice.
+    #[test]
+    fn a_world_with_no_room_shows_no_notice() {
+        let mut hs = start_room_test_server("no-notice", 1);
+        let mut rc = notice_joiner(&mut hs);
+        hs.tick();
+        rc.poll();
+        let host = delivered(&hs.local_transports[0]);
+        let lines = std::mem::take(&mut rc.pending_chat);
+        for l in host.iter().chain(lines.iter()) {
+            assert!(!l.room_shared && !l.text.contains("outside the game"), "no room line: {l:?}");
+        }
+        assert_eq!(notice_after(&host), None);
+        assert_eq!(notice_after(&lines), None);
+        assert_eq!(crate::chat_ui::ChatState::new().room_notice(), None);
+    }
+
+    // ── Guardian copy GC-2: the name mark (protocol 117) ─────────────────────
+
+    /// Every `ChatCopied` event waiting on a host seat's loopback, as (slot, on).
+    fn copied_events(t: &ChannelClientTransport) -> Vec<(u32, bool)> {
+        let mut out = Vec::new();
+        while let Some(pkt) = t.try_recv_from_server() {
+            if let Some((ptype, payload)) = protocol::deserialize_header(&pkt)
+                && ptype == protocol::PacketType::PlayerEvent
+                && let Ok(ev) = protocol::safe_deserialize::<protocol::PlayerEventPacket>(payload)
+                && let protocol::PlayerEventType::ChatCopied { on } = ev.event
+            {
+                out.push((ev.player_index, on));
+            }
+        }
+        out
+    }
+
+    /// A joiner says whether its chat is copied, as its client's input does (sent raw, with an
+    /// explicit sequence number, so the test needs no personal window).
+    fn joiner_says_copied(rc: &crate::remote_client::RemoteClient, tick: u64, on: bool) {
+        let input = protocol::InputPacket { tick, health: 20.0, chat_copied: on, ..Default::default() };
+        rc.send_raw(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+    }
+
+    /// The host's own seat says, over its loopback, whether its chat is copied.
+    fn host_says_copied(hs: &mut HostedServer, tick: u64, on: bool) {
+        let input = protocol::InputPacket { tick, health: 20.0, chat_copied: on, ..Default::default() };
+        hs.local_transports[0].send_to_server(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+        hs.tick();
+    }
+
+    /// A copied joiner's mark reaches the host's seat and every other joiner, a joiner arriving
+    /// later hears of it on join, the host's own seat's mark reaches the joiners, a player who is not
+    /// copied has none, and copy turning off clears it everywhere.
+    #[test]
+    fn the_name_mark_reaches_the_host_seat_and_joiners_and_clears_when_copy_turns_off() {
+        let mut hs = start_room_test_server("gc2-mark", 1);
+        let mut a = notice_joiner(&mut hs);
+        let mut b = notice_joiner(&mut hs);
+        let (ia, ib) = (a.player_index().unwrap(), b.player_index().unwrap());
+        let _ = copied_events(&hs.local_transports[0]);
+        hs.tick();
+        b.poll();
+        assert!(b.copied().is_empty(), "nobody is copied yet");
+
+        joiner_says_copied(&a, 1001, true);
+        hs.tick();
+        assert!(hs.server.players[ia as usize].chat_copied);
+        assert!(!hs.server.players[ib as usize].chat_copied, "a player who is not copied has no mark");
+        assert_eq!(copied_events(&hs.local_transports[0]), vec![(ia, true)], "the host's seat hears of it");
+        b.poll();
+        assert!(b.copied().contains(&ia) && !b.copied().contains(&ib), "another joiner hears of it: {:?}", b.copied());
+
+        // The host's own seat, over its loopback.
+        host_says_copied(&mut hs, 1, true);
+        assert!(hs.server.players[0].chat_copied);
+        a.poll();
+        b.poll();
+        assert!(a.copied().contains(&0) && b.copied().contains(&0), "the host's seat's mark reaches the joiners");
+
+        // A joiner arriving now hears of both.
+        let late = notice_joiner(&mut hs);
+        assert!(late.copied().contains(&ia) && late.copied().contains(&0), "a late joiner is told: {:?}", late.copied());
+        assert!(!late.copied().contains(&ib));
+
+        // Copy turns off: the mark clears.
+        joiner_says_copied(&a, 1002, false);
+        hs.tick();
+        assert!(!hs.server.players[ia as usize].chat_copied);
+        assert_eq!(copied_events(&hs.local_transports[0]), vec![(ia, false)]);
+        b.poll();
+        assert!(!b.copied().contains(&ia), "the mark clears for the other joiner");
+        host_says_copied(&mut hs, 2, false);
+        b.poll();
+        assert!(b.copied().is_empty(), "the host's mark clears too");
+        // An unchanged flag says nothing more.
+        host_says_copied(&mut hs, 3, false);
+        assert!(copied_events(&hs.local_transports[0]).is_empty());
+    }
+
+    /// A copied speaker's chat lines carry the mark (to a joiner and the host's seat alike), and the
+    /// chat panel's line keeps it; a speaker who is not copied has none; System lines never do.
+    #[test]
+    fn a_copied_speakers_chat_line_carries_the_mark() {
+        let mut hs = start_room_test_server("gc2-line", 1);
+        let mut a = notice_joiner(&mut hs);
+        let ia = a.player_index().unwrap() as usize;
+        hs.server.players[ia].verified_pubkey = Some([5u8; 32]);
+        hs.server.players[0].verified_pubkey = Some([6u8; 32]);
+        hs.tick();
+        a.poll();
+        a.pending_chat.clear();
+        let _ = delivered(&hs.local_transports[0]);
+
+        // Not copied: no mark.
+        hs.handle_chat_say_packet(ia, "hello");
+        a.poll();
+        let lines = std::mem::take(&mut a.pending_chat);
+        let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
+        assert!(!said.from_copied, "a speaker who is not copied has no mark");
+        assert!(!crate::GameState::chat_line_for_delivery(said, 0, None).copied);
+
+        // Copied: the joiner's own line, and the host's seat's line on its loopback.
+        joiner_says_copied(&a, 1003, true);
+        hs.tick();
+        hs.server.players[ia].chat_rate = crate::comms::RateLimiter::new();
+        hs.handle_chat_say_packet(ia, "hello again");
+        a.poll();
+        let lines = std::mem::take(&mut a.pending_chat);
+        let said = lines.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the echo");
+        assert!(said.from_copied, "the copied speaker's line carries the mark");
+        assert!(crate::GameState::chat_line_for_delivery(said, 0, None).copied, "the panel line keeps it");
+
+        host_says_copied(&mut hs, 1, true);
+        let _ = delivered(&hs.local_transports[0]);
+        hs.handle_chat_say_packet(0, "from the host");
+        let host = delivered(&hs.local_transports[0]);
+        let said = host.iter().find(|l| l.kind == protocol::ChatWireKind::Player).expect("the host's echo");
+        assert!(said.from_copied, "the host's seat's line carries the mark");
+
+        // System lines never carry it.
+        hs.send_chat_system(0, "a notice");
+        let host = delivered(&hs.local_transports[0]);
+        assert!(host.iter().all(|l| !l.from_copied));
+    }
+
     // ── Join channel binding (audit fix B, protocol v63) ─────────────────────
     //
     // The origin the joiner signs is built by the CLIENT from its own
@@ -11482,7 +12160,7 @@ pub(crate) mod tests {
                 _ => {}
             }
         }
-        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
+        assert_eq!(syncs,1); assert_eq!(events.iter().filter(|e| matches!(e,protocol::PlayerEventType::DiedOf { cause: protocol::WireDamageCause::Generic, .. })).count(),1); assert!(!events.iter().any(|e| matches!(e,protocol::PlayerEventType::GraveAt { .. })));
         for _ in 0..crate::server::MIN_DEAD_TICKS_BEFORE_RESPAWN { hs.tick(); }
         assert_eq!(hs.server.world.iter_graves().count(),1);
         assert_eq!(hs.server.world.grave_at(cell).unwrap().slots[0].as_ref().unwrap().count,3);

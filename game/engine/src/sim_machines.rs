@@ -45,12 +45,22 @@ pub struct Ejection {
     pub effect: crate::dispenser::EjectEffect,
 }
 
+/// Tier 3 S7 (T §8) — a crew's beat that stamped at least one new cell: the build's anchor and the last cell
+/// that beat placed. Presentation only (dust and hammer motes on a local client); never items or authority.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CrewVisual {
+    pub anchor: Cell,
+    pub cell: Cell,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MachineBatch {
     deliver_local: bool,
     facts: Vec<MachineFact>,
     pub ejections: Vec<Ejection>,
     pub saplings: Vec<Cell>,
+    /// Tier 3 S7 — at most `MAX_VISUALS` crew beats, local delivery only; full means later ones are dropped.
+    pub crew_visuals: Vec<CrewVisual>,
     pub rack_ready: bool,
     pub building_completed: bool,
     pub build_name: String,
@@ -66,6 +76,7 @@ impl MachineBatch {
             batch.facts.try_reserve_exact(MAX_MACHINE_FACTS).ok()?;
             batch.ejections.try_reserve_exact(MAX_VISUALS).ok()?;
             batch.saplings.try_reserve_exact(MAX_VISUALS).ok()?;
+            batch.crew_visuals.try_reserve_exact(MAX_VISUALS).ok()?;
             batch.build_name.try_reserve_exact(BUILD_NAME_BYTES).ok()?;
         }
         (batch.owned_bytes() <= MAX_MACHINE_BYTES).then_some(batch)
@@ -76,6 +87,7 @@ impl MachineBatch {
             + self.facts.capacity() * std::mem::size_of::<MachineFact>()
             + self.ejections.capacity() * std::mem::size_of::<Ejection>()
             + self.saplings.capacity() * std::mem::size_of::<Cell>()
+            + self.crew_visuals.capacity() * std::mem::size_of::<CrewVisual>()
             + self.build_name.capacity()
     }
 
@@ -96,6 +108,13 @@ impl MachineBatch {
         if self.deliver_local {
             assert!(self.room(), "reserve machine delivery before mutation");
             self.facts.push(fact);
+        }
+    }
+    /// Tier 3 S7 — note a crew's beat for the local client, when there is room. Never waits on room:
+    /// stamping and settlement have already happened.
+    fn crew_beat(&mut self, anchor: Cell, cell: Cell) {
+        if self.deliver_local && self.crew_visuals.len() < MAX_VISUALS {
+            self.crew_visuals.push(CrewVisual { anchor, cell });
         }
     }
     fn build_finished(&mut self, name: &str) {
@@ -309,12 +328,21 @@ fn tick_construction(
     batch: &mut MachineBatch,
     changes: &mut Vec<BlockChange>,
 ) {
+    // Tier 3 S9-4 — a Great Work anchor that ended with no bag (its stone broken in the first stage, a restore that
+    // dropped its Work) spills its lock at the anchor here, on every path, before anything is stamped.
+    crate::works::build::drain_spills(world, ecs);
+    // Tier 3 S9-4 (M20) — in a `--no-lend` process the Works sleep, and neither world copy stamps a Work stage.
+    let no_lend = crate::hosted_server::is_no_lend();
     let mut anchors: Vec<_> = world
         .construction_anchors
         .iter()
         // A commission's every-tick lifecycle is its only owner. Its refund,
         // online-player and status policy stays outside the generic sweep.
-        .filter(|(_, data)| data.builder_credit.is_none() && construction_loaded(world, data))
+        .filter(|&(&pos, data)| {
+            data.builder_credit.is_none()
+                && construction_loaded(world, data)
+                && !(no_lend && crate::works::build::is_work_anchor(world, pos))
+        })
         .map(|(&pos, _)| pos)
         .collect();
     // The anchors live in a hash map: stamp them in cell order, so two Plans that land on the same
@@ -322,6 +350,12 @@ fn tick_construction(
     anchors.sort_unstable();
     for anchor in anchors {
         let step = crate::plan::tick_build_reporting(world, anchor);
+        // Tier 3 S7 (T §8) — a crew's beat that stamped a new cell shows, before any completion below.
+        if step.crew
+            && let Some(&(x, y, z, _)) = step.placed.last()
+        {
+            batch.crew_beat(anchor, (x, y, z));
+        }
         for (x, y, z, block) in step.placed {
             changes.push(crate::game_loop::broadcast_change(world, x, y, z, block));
         }

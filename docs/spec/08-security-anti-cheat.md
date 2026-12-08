@@ -1201,6 +1201,111 @@ Forgesworn dependency exceptions and the package audit are recorded in
 replaced with JavaScript packages; an unpublished primitive must not be presented
 as an installable npm dependency.
 
+### 9.0.3 A joined seat's Plan copy (Tier 3 S6b-1, protocol v111)
+
+- **Possession.** `ItemAction::PlanCopy` joins the believed items of the possession debt (`CLAUDE.md`, "Possession
+  check is log-only"): in the Mirror mode the Blueprint Paper it pays with is taken from the server's copy where it
+  is there and otherwise believed through `window_ops::believe_pay`, within the believed bound (64, then 4 a second),
+  and refused past it. A Strict seat cannot take a joined copy.
+- **Replay.** A take must name a one-use offer the host made for that connection and life, at the read number,
+  cell and canonical marker it streamed, and the offer is spent by the take whatever the answer, by any new read, by
+  a new life or connection, by the handover freeze and after `OFFER_LIFE_TICKS` (600). A replayed or forged take is
+  answered "Look again" and changes nothing.
+- **What leaves the host.** Only the canonical unmarked copy of a body the host's keep has checked: no mark, no
+  marker, no typed text, lineage rebuilt from its own design hash. (Since S6b-2, §9.0.4: a copy of a plaque whose mark row the host vouches for also carries that mark and its vouched ancestors, still with no typed text.) Nothing is saved for a read or an offer.
+- **Memory.** The host bounds a read by its read bucket, one read per seat, a 2 MiB host total by projection, a
+  two-chunk credit window per seat and, where the transport reports its queue, a 256 KiB headroom. The window is
+  **chunk payload credit** and the connection's, not the read's: the client acks every chunk on receipt (a read it
+  closed or stopped included), acks are cumulative (an ack frees the chunk it names and every chunk owed before it,
+  so a lost ack is covered by the next), and chunks of a read that ended unacked still count until they are acked.
+  So `PLAN_WINDOW_BYTES` (32 KiB) bounds the chunk payload the host has **recorded as outstanding** (sent, not yet
+  acked); heads and refusals carry no aggregate payload charge (under 100 bytes each, one head per read, at most one
+  held refusal per seat). An ack checks order, not receipt: a client may ack a chunk it has not received, but never
+  one the host has not sent, so it cannot raise the credit past what was sent; but by acking ahead it can free
+  credit while the bytes are still queued, so the counter is not the link's queue depth. Queue depth is a separate
+  check (the 256 KiB headroom), made only where the transport reports it. A joiner that stops acking stalls only its
+  own reads. A read the client stops itself, or a verified body it drops without its take, is cancelled
+  (`PlanBodyCancel`, best effort), so the host stops streaming it and its offer goes. The client
+  bounds what it allocates by the head's checked length (1 MiB) before any chunk, and inflates under the same bound.
+- **The handover freeze.** A Plan ack is never recipient work: the freeze takes every one out of a seat's inbound
+  queue (the recipient's and each guest's) and applies it wherever it reads or checks that queue, so a late ack
+  cannot block the precommit or the settlement. A cancel is taken out the same way unless the read request it
+  cancels is still queued ahead of it; then it keeps its place behind that request, so an aborted handover never
+  serves a cancelled read.
+- **Durability of a paid copy.** A take is an uncertain commit once it is sent: its body file is pinned
+  (`<marker>.sent.<stamp>`, synced, after the body file and its folder are synced, the folder every time, then the
+  store folder's parent synced every time; a pin whose sync failed is removed and nothing is sent) and is
+  never swept by a lapse, a connection's end or a world exit. The pin goes on a refusal, on an acceptance once the
+  body's held mark is written (a failed mark is retried each frame and never treated as written), when the Plan is
+  found in the bag, or past eight pins, when the oldest pin's body is held for good. No body that might be paid for
+  is ever unlinked; the cost is at most eight unsettled bodies kept on the joiner's computer.
+- **No new disconnect.** Plan bodies add no disconnect rule to any transport. WebSocket counts its queue (for the
+  Plan pacing only) and closes nothing on it; QUIC keeps its existing 8 MiB rule for all traffic. Its outbound
+  count is held by each frame, so a frame dropped anywhere (a failed writer, a closed queue) gives its charge back.
+- **Not covered.** Fray (the in-process mesh transport) keeps its link queue private and closes a link past its own
+  8 MiB cutoff. Nothing on the host measures that queue: an honest client keeps Plan's share of it near one window
+  of chunk payload plus the small frames above, a client acking ahead can let more in, and a link near the cutoff
+  can be pushed over by a Plan frame, as by any other frame. A `HostHandle::queued_bytes` accessor in the fray crate (so the 256 KiB headroom could hold
+  there too) is later hardening and an owner call.
+
+### 9.0.4 A joiner's upload, auto-build and capture credit (Tier 3 S6b-2, protocol v114)
+
+Built on branch `tier3-s6b2`, awaiting merge. Wire and order of checks: Spec 04 §4.2k.
+
+- **No `held_marker`.** An upload head carries no digest of the Plan the joiner holds: a whole-Plan `plan::marker`
+  hashes the title, so it would be a title-derived field on the wire. The head carries only `form_marker`, the
+  marker of the body in **file form** (no title, author, link names, licence or Master), and the host refuses any
+  body that is not its own file form (`NotFileForm`, a strike). There is **no new title-derived field in the upload
+  protocol** (packet 86, `PlanBuild`, `MarkedHead`). The host does not check that the joiner holds the Plan it
+  uploads: `hotbar_slot` only names the server copy's item for the reach rule (a Reach Claw), and a Plan built from
+  is not consumed. This is within the believed-item debt (C3), not a new path; a plan default had a log-only
+  "slot holds a Plan" tally, which is **not built**.
+- **The C3c-3a window marker, stated.** The existing window marker (`plan::marker` of each Plan a Mirror joiner
+  holds, reported through `PlanMinted` since C3c-3a, v83) keeps its form and channel and is saved nowhere new. Its
+  **value changes** in one case: a joined capture newly marked here is re-reported through `PlanMinted`, and the
+  mark key is part of the body `plan::marker` hashes, so that Plan's window marker takes a new title-derived value
+  on the same channel (owner call O-B15, extended; re-keying the window marker is its own slice).
+- **Upload caps.** Before any decode, a bounded 8-byte prefix gates each tag-86 frame: 6 frames, 1 head and 4 chunks
+  a seat a tick, 24 chunks a host a tick; an upload token bucket per seat (6, one back every 200 ticks); one live or
+  queued upload a seat; 1 MiB a body (deflated and inflated) in at most 64 chunks of 16 384 bytes, checked before
+  allocation; a two-chunk credit window; an ack only while the reply fits the link's headroom; a 600-tick deadline;
+  one admission a tick. `TooLarge`, `Malformed`, `WrongMarker` and `NotFileForm` are strikes, and three strikes
+  close the seat's uploads for its connection. Strikes, tokens and counts are memory only: never shown, sent or
+  saved, and no per-person score.
+- **Retained bytes.** At most 4 MiB a host (`HOST_UPLOAD_BYTES`), counted as encoded bytes held: every live or queued
+  upload's declared `len`, every offer's encoded Plan plus 6 bytes a quote row, and 32 bytes a pending capture,
+  reserved at the head and checked again at the offer. A pending capture is at most 2 a seat for 1 200 ticks; an offer
+  lives 600 ticks; the freeze and a seat's release drop all of it.
+- **The raw-first lock.** At commit the host takes the build's materials from the copy's **raw** window first, then
+  queues `WindowEvent::LockMaterials` at N for the client (a no-op on the host). Between commit and N the locked
+  units are gone from the raw copy, so no placement, use, mint, deposit or Q-drop can spend them twice; a placement of
+  a unit the copy no longer holds is a logged mismatch (the existing C3 debt), never a second debit.
+- **The probe fold.** Before the commit, `window_events::fold_probe` locks the rows on a clone of the raw window and
+  folds every waiting event over it. `NeedsMaterials` when the lock is short, when a waiting event (a take, a
+  correction take, wear) would fall further short than it already does, when the lock needs a `Grant` still waiting
+  (O-B19), and **while a `Replace` or an installing `PackCanonical` is waiting**: such an install applied after the
+  raw debit would put the locked units back, a duplicate.
+- **`canonical_frontier`.** The client's inbox keeps the number of the last canonical window it installed. A build
+  outcome numbered at or below it is already in that window and is not applied again; a `Correction` never moves the
+  frontier. So a death or sync delivered before the outcome cannot take the lock twice.
+- **`lock_unsaved`.** A seat whose lock was debited but whose record has not been published since carries
+  `lock_unsaved` (memory only). A lent world save that meets a refused joiner row for such a seat stops **before its
+  commit**, so the world never saves an anchor beside an undebited record (a duplicate on restart). A `PlanBuild` is
+  also `NotNow` when the seat's record cannot be saved at all. Crash after a leave and before the next world save:
+  the lock is lost, never duplicated (O-B20).
+- **The plaque column.** The Plot check runs on every footprint column **and the plaque's column**
+  (`plan::plaque_columns`), at the quote and again at serve, so a build cannot set its plaque on another player's
+  Plot; Creative too. A Plot claimed after the start skips its cells into the leftovers.
+- **Capture credit.** The host scans the joiner's capture itself (`capture_and_take`): seat and host scan tokens are
+  charged before the scan, a pending capture is parked only if the scan made a Plan, and an upload is credited only
+  when its design hash equals the host's own scan. `credit_maker` never overwrites a maker. A credited key is the
+  connection's verified key, never a field of the body.
+- **Marked copies.** A joined copy carries a mark row only where the host vouches for it; the body carries no key
+  (file form), and the receiver checks the file form explicitly before `admit` verifies the mark. A changed row,
+  ancestry or binding during the send is `Changed`.
+- **Mirror only.** A Strict seat neither uploads (`NotNow`), builds (`NotHere`, a world-fact refusal, the seat
+  stays) nor is credited.
+
 ### 9.1 Authentication Methods
 
 | Method | Availability | Notes |
@@ -1401,6 +1506,8 @@ Output: ALLOW / FILTER / BLOCK / ESCALATE
 **(b) No chat without a verified pubkey.** A player with no verified pubkey (`ServerPlayer.verified_pubkey == None`) gets no chat: the UI is hidden, and any line arriving from them is dropped, not merely delivered unattributed. This is deliberate, not a convenience default. An anonymous chat path would hand a child a working bypass of their own guardian's ceiling — simply don't sign in, and the tier/Charter system governing a signed-in persona never engages. That is exactly the Grokster line the project holds (CLAUDE.md, "facilitate, never induce"): a capability boundary that is trivially optional in this one spot is indistinguishable from a "turn off safety" switch. The boundary is the key, not a checkbox, and there is no config file that lifts it.
 
 **(c) Guardian copy — trust model.** When Charter says a child's chat is copied to their guardian, the copy is sent by the **child's own client**, from a **device key** of the child's own client (not the persona key; the old feedback mailbox module that once minted one was removed 2026-11-01, so guardian copy needs its own) — never the persona secret, which never lives on the machine to begin with, so there is nothing to leak here. It travels as a NIP-17 gift-wrapped rumour to the guardian's key, over the **family's own relays**, using a NIP-17 wrap/publish primitive that is not yet built. AxeNStax operates none of the relays this travels over and sees none of the plaintext. The child's HUD carries a **persistent, non-dismissable indicator** for as long as copying is active — a copy the child doesn't know about is surveillance; a copy they can see is parenting, and the indicator is what keeps those two distinguishable. This is a design requirement, not a nicety.
+
+**(c1) As built (2026-12-08, GC-1 and GC-2).** Copy is turned on by a household admin's signed `chat-copy` record (§9.7), not Charter; batches are signed by the install's runtime key; the chat panel indicator is drawn while copy is on; and every other player sees a name mark beside a copied player's name (protocol 117, `InputPacket.chat_copied`, client asserted: a modified client can drop its own mark, so the mark is a courtesy to the others, and the child's own indicator is the guarantee).
 
 **(d) The room boundary.** The room (KithMoot) is a member of the world's conversation, not a side channel around it: a line is mirrored to the room only if the room's membership would pass the same tier rule, and a line from the room is delivered into the world under the same rule, attributed to whichever room member sent it. Two further constraints close off the obvious ways this boundary could leak:
 - **Agents must be owned by a member** (`RoomPolicy.agents == "owned-by-members"`), enforced by the engine refusing to attach to a room whose link doesn't carry that policy — never a warning, a refusal. An unowned agent in a room with a child is an anonymous stranger with a language model attached, which is exactly what the tier system exists to prevent.

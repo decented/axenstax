@@ -89,9 +89,13 @@ impl ActionIntent {
     /// `"sleep"` bracket). A Q-drop is NOT here: the client takes the item
     /// from its hand when it reserves the drop, so every drop refusal is
     /// corrected (`strict_drop.rs`).
+    ///
+    /// Tier 3 S6b-1 — a Plan copy too: a Strict client sends none (O1), so a typed one predicted nothing and is
+    /// refused as a world fact (`strict_item::serve_strict_plan_copy`). S6b-2 — a joined Auto build's `PlanBuild`
+    /// likewise (Mirror-only, plan final §8; the panel waits for the outcome).
     pub fn predicts_nothing(&self) -> bool {
         matches!(self, ActionIntent::Attack(_) | ActionIntent::Interact(_) | ActionIntent::Device { .. } | ActionIntent::Pack(_) | ActionIntent::Quest(_))
-            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. }))
+            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } | protocol::ItemAction::Work { .. }))
     }
 }
 
@@ -321,11 +325,13 @@ mod tests {
         assert_eq!(deserialize_header(&[78]).map(|(t, _)| t), Some(PacketType::KeepPass), "the Keep's return pass keeps tag 78");
         assert_eq!(deserialize_header(&[79]).map(|(t, _)| t), Some(PacketType::RegionPeople), "the people terms (v100) keep tag 79");
         assert_eq!(deserialize_header(&[80]).map(|(t, _)| t), Some(PacketType::PlaceState), "the Places (v102) keep tag 80");
-        assert!(deserialize_header(&[81]).is_none(), "tag 81 is held for the Plan upload");
+        assert_eq!(deserialize_header(&[81]).map(|(t, _)| t), Some(PacketType::PlanBody), "the Plan body (v111) takes tag 81");
         assert_eq!(deserialize_header(&[82]).map(|(t, _)| t), Some(PacketType::HearthView), "the Hearth window (v102) keeps tag 82");
         assert_eq!(deserialize_header(&[83]).map(|(t, _)| t), Some(PacketType::GateState), "the Gate's lamps (v109) keep tag 83");
-        assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) is the last tag");
-        assert!(deserialize_header(&[85]).is_none(), "no tag past the Gate's ride");
+        assert_eq!(deserialize_header(&[84]).map(|(t, _)| t), Some(PacketType::GateEntered), "the Gate's ride (v109) keeps tag 84");
+        assert_eq!(deserialize_header(&[85]).map(|(t, _)| t), Some(PacketType::WorkView), "the Great Works window (v113, S9-9) keeps tag 85");
+        assert_eq!(deserialize_header(&[86]).map(|(t, _)| t), Some(PacketType::PlanUpload), "the Plan upload (v114, S6b-2) is the last tag");
+        assert!(deserialize_header(&[87]).is_none(), "no tag past the Plan upload");
     }
 
     /// C3d run 19 — the `ToggleBlock` layout with its appended

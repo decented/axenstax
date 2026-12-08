@@ -28,6 +28,25 @@ pub const EVENT_LIMIT: usize = 24 * 1024;
 pub const RELAY_FRAME_LIMIT: usize = 32 * 1024;
 pub const PROOF_LIMIT: usize = 4096;
 pub const STORED_KIND: u16 = 1099;
+
+/// S17 (B27): the recipient a stored certificate's outer tags name. A certificate sealed since S17 carries the
+/// recipient's `p` and a NIP-40 `expiration` at the root's expiry (`expiry`), so a relay may drop it once
+/// the handover can no longer complete; one sealed before S17 carries the `p` alone and is still read. Any
+/// other shape, or an expiration that is not exactly the root's, names no recipient.
+pub(crate) fn stored_recipient_tag(ev: &nostr::Event, expiry: u64) -> Option<String> {
+    // In any order (a builder may reorder tags): exactly one `p`, at most one `expiration` equal to the
+    // root's, and nothing else.
+    let expiry = expiry.to_string();
+    let (mut p, mut exps) = (None, 0);
+    for t in ev.tags.iter().map(|t| t.as_slice()) {
+        match t {
+            [k, v] if k == "p" && p.is_none() => p = Some(v.clone()),
+            [k, v] if k == "expiration" && *v == expiry && exps == 0 => exps += 1,
+            _ => return None,
+        }
+    }
+    p
+}
 pub type Hash = [u8; 32];
 pub type Id = [u8; 16];
 pub type Result<T> = std::result::Result<T, Error>;

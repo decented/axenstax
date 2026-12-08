@@ -81,6 +81,12 @@ pub enum ToolType {
     /// at sneak speed (`spyglass.rs`). It never wears ([`Tool::use_tool`]).
     /// APPEND ONLY: saves store the variant index (wire tool byte 13).
     Spyglass,
+    /// Tier 3 S8g — the Grappling Hook. Single-tier (`ToolMaterial::Wood` by convention).
+    /// Held in the OFF-hand, G fires it into a solid block and you hang on the rope; Space
+    /// reels in, Shift reels out, G lets go (`grapple.rs`). In the main hand it never fires
+    /// and works as a bare hand. It never wears ([`Tool::use_tool`]).
+    /// APPEND ONLY: saves store the variant index (wire tool byte 14).
+    GrapplingHook,
 }
 
 /// Off-hand release (slice 5) — Shield durability. 336 uses, Minecraft's
@@ -92,6 +98,10 @@ pub const SHIELD_DURABILITY: u16 = 336;
 /// ([`Tool::use_tool`] leaves it alone, on every copy), so this only gives it
 /// a value to serialise like any tool, and no durability bar ever shows.
 pub const SPYGLASS_DURABILITY: u16 = 1;
+
+/// Tier 3 S8g — the Grappling Hook's durability. It never wears (owner call 2: from any use,
+/// [`Tool::use_tool`] leaves it alone), so this only gives it a value to serialise.
+pub const GRAPPLING_HOOK_DURABILITY: u16 = 1;
 
 /// Single-tier durability for `FlintAndSteel`. Mirrors Minecraft's 65
 /// uses; lives separate from `max_durability` so the per-tier ladder
@@ -145,6 +155,7 @@ impl Tool {
             ToolType::DraftingStamp => DRAFTING_STAMP_DURABILITY,
             ToolType::Shield => SHIELD_DURABILITY,
             ToolType::Spyglass => SPYGLASS_DURABILITY,
+            ToolType::GrapplingHook => GRAPPLING_HOOK_DURABILITY,
             _ => max_durability(material),
         };
         Self { tool_type, material, durability }
@@ -167,15 +178,16 @@ impl Tool {
             ToolType::DraftingStamp => DRAFTING_STAMP_DURABILITY,
             ToolType::Shield => SHIELD_DURABILITY,
             ToolType::Spyglass => SPYGLASS_DURABILITY,
+            ToolType::GrapplingHook => GRAPPLING_HOOK_DURABILITY,
             _ => max_durability(self.material),
         }
     }
 
-    /// Wear the tool by one use. A Spyglass never wears (mining or hitting
-    /// with one costs it nothing); every copy (client, server, the joiner
+    /// Wear the tool by one use. A Spyglass and a Grappling Hook never wear (mining,
+    /// hitting or firing with one costs it nothing); every copy (client, server, the joiner
     /// shadow) wears through here or `inventory::use_tool_cell`, which calls it.
     pub fn use_tool(&mut self) -> bool {
-        if self.tool_type == ToolType::Spyglass {
+        if matches!(self.tool_type, ToolType::Spyglass | ToolType::GrapplingHook) {
             return false;
         }
         if self.durability > 0 {
@@ -299,6 +311,8 @@ impl Tool {
             (_, ToolType::Shield) => "Shield",
             // pt1124 (0.2.43) — the Spyglass, single-tier.
             (_, ToolType::Spyglass) => "Spyglass",
+            // Tier 3 S8g — the Grappling Hook, single-tier.
+            (_, ToolType::GrapplingHook) => "Grappling Hook",
         }
     }
 
@@ -337,6 +351,12 @@ pub fn block_hardness(block_id: BlockId) -> f32 {
         // Tier 3 S3 — the Sawmill is logs and planks; the Stone Mill is cobblestone and iron. S5's
         // Bloomery is cobblestone round a furnace.
         block::SAWMILL | block::STONE_MILL | block::BLOOMERY => 2.0,
+        // Tier 3 S8a — the Gas Works breaks like the Bloomery in its recipe.
+        block::GAS_WORKS => 2.0,
+        // Tier 3 S9-1 — the Foundation Stone and a Keystone are cobblestone: they break like it. A Work Plaque
+        // breaks like the Architect Plaque's board; a Ribbon comes away at once.
+        block::WORK_STONE | block::WORK_KEYSTONE | block::WORK_PLAQUE => 2.0,
+        block::RIBBON => 0.0,
         // pt1124 — darker, rougher cobble, a little tougher (Minecraft: 3.5 vs 2).
         block::COBBLED_DEEPSLATE => 3.5,
         // Tier 3 S12a — the Gate Arch is cobblestone round an iron keystone: it breaks like cobblestone.
@@ -422,7 +442,7 @@ pub fn break_work(block_id: BlockId, harvestable: bool, was_player_placed: bool)
 pub fn best_tool_for(block_id: BlockId) -> Option<ToolType> {
     match block_id {
         block::STONE | block::COBBLESTONE | block::COBBLED_DEEPSLATE | block::SANDSTONE | block::COMMONS_STONE | block::HEARTH | block::STONE_MILL | block::BLOOMERY
-        | block::GATE_ARCH
+        | block::GATE_ARCH | block::GAS_WORKS | block::WORK_STONE | block::WORK_KEYSTONE
         | block::COAL_ORE | block::IRON_ORE | block::DIAMOND_ORE
         | block::COAL_BLOCK | block::IRON_BLOCK | block::DIAMOND_BLOCK
         | block::DEEPSLATE_COAL_ORE
@@ -574,6 +594,81 @@ impl CraftSlot {
             Item::Armour(_) => CraftSlot::Empty,
         }
     }
+}
+
+/// Tier 3 S8a — the Gas Works recipe (W §1, owner 2026-12-03): 4 iron blocks, 2 glass, 2 copper ingots and
+/// 1 Bloomery, shaped, its own mirror:
+///   I G I
+///   K B K
+///   I G I
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read: the owner's possible
+/// switch to 4 iron ingots in the corners is an edit of the `I` cells here (and the near-miss test's
+/// expectation), nothing else.
+pub const GAS_WORKS_PATTERN: [[CraftSlot; 3]; 3] = {
+    const I: CraftSlot = CraftSlot::Block(block::IRON_BLOCK);
+    const G: CraftSlot = CraftSlot::Block(block::GLASS);
+    const K: CraftSlot = CraftSlot::Material(MaterialId::CopperIngot);
+    const B: CraftSlot = CraftSlot::Block(block::BLOOMERY);
+    [[I, G, I], [K, B, K], [I, G, I]]
+};
+
+/// Tier 3 S8b P1 — the Blimp Envelope (plan "Numbers"; Spec W's 12 wool, 4 leads and 1 iron do not fit a 3x3
+/// grid, owner call 1): 6 wool, 1 iron ingot and 2 leads, shaped, its own mirror:
+///   W W W
+///   W I W
+///   L W L
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read.
+pub const BLIMP_ENVELOPE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const W: CraftSlot = CraftSlot::Material(MaterialId::Wool);
+    const I: CraftSlot = CraftSlot::Material(MaterialId::IronIngot);
+    const L: CraftSlot = CraftSlot::Material(MaterialId::Lead);
+    [[W, W, W], [W, I, W], [L, W, L]]
+};
+
+/// Tier 3 S9-1 — the Foundation Stone of a Great Work (Spec W §3.3; owner call 9 named "4 stone bricks", and
+/// the game has no stone brick, so cobblestone, the stone-tier material, stands for them): 4 cobblestone
+/// round a Blueprint Paper, shaped, its own mirror:
+///   . C .
+///   C P C
+///   . C .
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read.
+pub const WORK_STONE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const C: CraftSlot = CraftSlot::Block(block::COBBLESTONE);
+    const P: CraftSlot = CraftSlot::Block(block::BLUEPRINT_PAPER);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[E, C, E], [C, P, C], [E, C, E]]
+};
+
+/// Tier 3 S9-1 — a Keystone (Spec W §3.4): 4 cobblestone (for the spec's stone bricks), any dye and a gem or
+/// a copper ingot, shaped, two rows:
+///   C D C
+///   C K C
+/// This line holds the card's example (a blue dye, a copper ingot); the matcher reads its cobblestone
+/// cells from it and accepts any dye at `D` ([`crate::item::DYES`]) and any of [`KEYSTONE_CORES`] at `K`.
+pub const WORK_KEYSTONE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const C: CraftSlot = CraftSlot::Block(block::COBBLESTONE);
+    const D: CraftSlot = CraftSlot::Material(MaterialId::BlueDye);
+    const K: CraftSlot = CraftSlot::Material(MaterialId::CopperIngot);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[C, D, C], [C, K, C], [E, E, E]]
+};
+
+/// Tier 3 S9-1 — what may sit at a Keystone's core: a gem (a diamond or an amethyst) or a copper ingot. The
+/// Satori is left out: a Proof of Play find buys no part of a Great Work.
+pub const KEYSTONE_CORES: [MaterialId; 3] = [MaterialId::Diamond, MaterialId::Amethyst, MaterialId::CopperIngot];
+
+/// Tier 3 S9-1 — does the 2 x 3 trimmed grid at (`min_r`, `min_c`) lay a Keystone ([`WORK_KEYSTONE_PATTERN`])?
+fn lays_a_keystone(grid: &[[CraftSlot; 3]; 3], min_r: usize, min_c: usize) -> bool {
+    (0..2).all(|r| {
+        (0..3).all(|c| {
+            let got = grid[min_r + r][min_c + c];
+            match (r, c) {
+                (0, 1) => matches!(got, CraftSlot::Material(m) if crate::item::DYES.contains(&m)),
+                (1, 1) => matches!(got, CraftSlot::Material(m) if KEYSTONE_CORES.contains(&m)),
+                _ => got == WORK_KEYSTONE_PATTERN[r][c],
+            }
+        })
+    })
 }
 
 /// Try to match a 3x3 crafting grid against known recipes.
@@ -1259,6 +1354,10 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
 
     // --- 2x3 recipes (Bed + Spec 28e Helmet) ---
     if h == 2 && w == 3 {
+        // Tier 3 S9-1 — a Keystone: [`WORK_KEYSTONE_PATTERN`], any dye, a gem or a copper ingot.
+        if lays_a_keystone(grid, min_r, min_c) {
+            return Some(ItemStack::new_block(block::WORK_KEYSTONE, 1));
+        }
         let r0 = [grid[min_r][min_c], grid[min_r][min_c+1], grid[min_r][min_c+2]];
         let r1 = [grid[min_r+1][min_c], grid[min_r+1][min_c+1], grid[min_r+1][min_c+2]];
         // Bed: WWW / PPP — 3 wool on top + 3 planks below.
@@ -2365,6 +2464,21 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
             }
         }
 
+        // Tier 3 S9-1 — the Foundation Stone (W §3.3): the one data line, [`WORK_STONE_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == WORK_STONE_PATTERN[r][c])) {
+            return Some(ItemStack::new_block(block::WORK_STONE, 1));
+        }
+
+        // Tier 3 S8b P1 — the Blimp Envelope: the one data line, [`BLIMP_ENVELOPE_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == BLIMP_ENVELOPE_PATTERN[r][c])) {
+            return Some(ItemStack::new_material(MaterialId::BlimpEnvelope, 1));
+        }
+
+        // Tier 3 S8a — Gas Works (W §1, T §5.5): the one data line, [`GAS_WORKS_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == GAS_WORKS_PATTERN[r][c])) {
+            return Some(ItemStack::new_block(block::GAS_WORKS, 1));
+        }
+
         // Tier 3 S5 — Bloomery (T §5.4): 6 cobblestone, 2 copper ingots and 1 furnace.
         //   C C C
         //   K F K
@@ -2606,6 +2720,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         // fit the 2x2 player grid) → 1 spyglass. Any column of the grid.
         if col == [CraftSlot::Block(block::GLASS), copper, copper] {
             return Some(ItemStack::new_tool(Tool::new(ToolType::Spyglass, ToolMaterial::Wood)));
+        }
+        // Tier 3 S8g — the Grappling Hook: an iron hook on top, a rope, a copper reel at the
+        // bottom, a column at the workbench → 1 hook. Any column of the grid.
+        if col == [iron, CraftSlot::Material(MaterialId::Rope), copper] {
+            return Some(ItemStack::new_tool(Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood)));
         }
         // Spec 37 Market Bell: iron / iron / plank column. Distinct
         // from Village Bell (stick middle) — the double-iron reads as
@@ -4560,6 +4679,74 @@ mod tests {
         assert_eq!(card.output.count, 1);
         assert!(is_spyglass(match_recipe(&card.example_grid)));
         assert!(card.usage.is_some_and(|u| u.contains("right-click")), "the card says how to use it");
+    }
+
+    /// Tier 3 S8g — the Grappling Hook: an iron ingot over rope over a copper ingot, one
+    /// column at the workbench, in any column; the recipes that share those cells still make
+    /// what they made.
+    fn is_hook(s: Option<ItemStack>) -> bool {
+        matches!(s, Some(ItemStack { item: Item::Tool(t), count: 1 }) if t.tool_type == ToolType::GrapplingHook && t.durability == GRAPPLING_HOOK_DURABILITY)
+    }
+
+    #[test]
+    fn recipe_crafts_and_consumes_and_existing_recipes_kept() {
+        let iron = CraftSlot::Material(MaterialId::IronIngot);
+        let rope = CraftSlot::Material(MaterialId::Rope);
+        let copper = CraftSlot::Material(MaterialId::CopperIngot);
+        let string = CraftSlot::Material(MaterialId::String);
+        let stick = CraftSlot::Material(MaterialId::Stick);
+        let plank = CraftSlot::Block(block::OAK_PLANKS);
+        for col in 0..3 {
+            assert!(is_hook(match_recipe(&spyglass_column(col, [iron, rope, copper]))), "column {col}");
+        }
+        assert!(!is_hook(match_recipe(&spyglass_column(1, [copper, rope, iron]))), "the iron hook goes on top");
+        assert!(!is_hook(match_recipe(&spyglass_column(1, [iron, string, copper]))), "rope, not string");
+        let mut row = empty_grid();
+        row[1] = [iron, rope, copper];
+        assert!(!is_hook(match_recipe(&row)), "a row is not a column");
+        // Neighbours kept: the Lead, the Village Bell, the Spyglass.
+        assert_eq!(match_recipe(&spyglass_column(0, [rope, string, string])).map(|s| s.item), Some(Item::Material(MaterialId::Lead)));
+        assert_eq!(match_recipe(&spyglass_column(2, [iron, stick, plank])).map(|s| s.item), Some(Item::Block(block::VILLAGE_BELL)));
+        assert!(is_spyglass(match_recipe(&spyglass_column(1, [CraftSlot::Block(block::GLASS), copper, copper]))));
+        // The card crafts it at the workbench and consumes one of each.
+        let cards = crate::crafting_catalogue::all_cards();
+        let card = cards
+            .iter()
+            .find(|c| matches!(&c.output.item, Item::Tool(t) if t.tool_type == ToolType::GrapplingHook))
+            .expect("a grappling hook card");
+        assert_eq!(card.station, crate::crafting_catalogue::CraftStation::Workbench, "three tall");
+        assert!(is_hook(match_recipe(&card.example_grid)));
+        let mut need: Vec<(Item, u8)> = card.ingredients.iter().map(|s| (s.item.clone(), s.count)).collect();
+        need.sort_by_key(|(i, _)| format!("{i:?}"));
+        let mut want = vec![(Item::Material(MaterialId::CopperIngot), 1), (Item::Material(MaterialId::IronIngot), 1), (Item::Material(MaterialId::Rope), 1)];
+        want.sort_by_key(|(i, _)| format!("{i:?}"));
+        assert_eq!(need, want, "one iron ingot, one rope, one copper ingot");
+        assert!(card.usage.is_some_and(|u| u.contains("off-hand") && u.contains('G')), "the card says how to use it");
+    }
+
+    /// Owner call 2 — the hook never wears, from any use: mining or hitting with it in the
+    /// main hand goes through `use_tool` like any tool and costs nothing; firing touches no
+    /// item at all (the step reads the off-hand, never wears it).
+    #[test]
+    fn never_wears_from_melee_mining_firing() {
+        let mut t = Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood);
+        assert_eq!(Item::Tool(t).max_stack(), 1);
+        assert_eq!(t.max_durability(), GRAPPLING_HOOK_DURABILITY);
+        assert_eq!(t.name(), "Grappling Hook");
+        for _ in 0..500 {
+            assert!(!t.use_tool());
+        }
+        assert_eq!(t.durability, GRAPPLING_HOOK_DURABILITY);
+        let mut cell = Some(ItemStack::new_tool(t));
+        let _ = crate::inventory::use_tool_cell(&mut cell);
+        assert_eq!(cell, Some(ItemStack::new_tool(t)), "the cell rule keeps it whole");
+        // In the main hand it digs and hits as a bare hand: no block calls it its tool, and
+        // its melee is the fist's.
+        for b in [block::STONE, block::DIRT, block::OAK_LOG, block::GRAVEL] {
+            assert_eq!(break_time_ticks(b, Some(&t)), break_time_ticks(b, None), "block {b}");
+        }
+        assert_eq!(t.attack_damage(), Tool::new(ToolType::Shears, ToolMaterial::Wood).attack_damage());
+        assert_eq!(t.attack_damage(), 1.0);
     }
 
     #[test]

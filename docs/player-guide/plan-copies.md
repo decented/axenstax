@@ -51,7 +51,42 @@ If you were shown "Free here" and the cost became one paper before you pressed, 
 
 - **Every player at the computer that holds the world:** on your own game, as host, in split-screen. Each split-screen player uses their own controller: A takes a copy, B closes. The mouse belongs to the first player.
 - **In the browser,** only the **first player** takes copies. A second player there sees "The first player takes copies in the browser." and no button.
-- **A player who has joined someone else's game** cannot take a copy yet. Their plaque window is a small one: "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now."
+- **A player who has joined someone else's game** can take a copy too, with the first player at their computer. See "Joining someone's world" below.
+
+## Joining someone's world
+
+When you have joined a game on another computer, the plaque's window is a small one: "This plaque's history is kept on its host." Under it is **Take a copy**, with the cost line.
+
+- **The host decides the cost.** The line first shows the game's best guess, then the host's own answer. A copy costs 1 Blueprint Paper, or nothing where the host's world makes it free.
+- **Press Take a copy** (or **A**). The button says "Taking a copy..." while the Plan comes over from the host. Your game checks it, stores it on your computer, and asks the host for it; the host takes the paper and the Plan lands in your bag.
+- **The maker's mark travels with a copy.** If the Plan behind the plaque carries its maker's mark (their key, not a typed name) and the host vouches for it, your copy carries the same mark and the Plans it came after. Otherwise the copy carries no mark. Either way it has the same design and builds the same thing, and it still has the two-word name, not the one its maker typed.
+- If the host's side changed in a way that matters while you were looking (a different Plan behind the plaque, a copy that now costs paper, or the host deciding not to hand this Plan out), you are shown "This changed while you were looking. Look again." and nothing is taken. A change that leaves the same copy at the same or a lower cost (the same design built again, or a copy that became free) does not stop you.
+- As soon as the host names the cost, your game checks your bag: a paid copy with no Blueprint Paper is told "You need Blueprint Paper", and a full bag "Make room for the Plan first", and the copy stops there. Some of the Plan may already be on its way, but none of it is kept and nothing is taken.
+- If you close the window before the copy is asked for, even in the moment the Plan arrives, nothing is taken.
+- If the host is slow, you may see "Try again in a moment." Press again.
+- If you lose the host after pressing, before it answered, this computer keeps the Plan's file (your game only sends the request once the file is safely saved). If the host did take your paper, the Plan is in your bag when you next join that world from this computer.
+
+**Who cannot, yet:** a player in the stricter inventory mode (the host's setting), the second and later players in split-screen on the joining computer, a game hosted with `--no-lend`, and the browser, which does not join games.
+
+## Building from a Plan in a friend's world
+
+When you have joined someone else's game, you can build a Plan there with **Auto** on the Plan Build panel, as you would at home.
+
+- **Sign in first.** A player who is not signed in is told "Sign in to build in someone else's world."
+- **Stand close.** If the build's spot is too far from you, the panel says "Move closer to where it will stand." and sends nothing.
+- **Press Auto.** Your game sends the Plan to the host (its design only, never its name). The host checks it the way your own game would: room, the ground, the world's space for designs, and whether any of it (the plaque's spot too) is on someone else's Plot ("This land belongs to another player."). If the host's price is different from the one shown, the panel says "The price has changed." with the new price and "Choose again."; press Auto again to build at that price.
+- **The blocks are taken when you press.** They come out of your bag straight away, not cell by cell. If they are not all there, or your bag is still catching up with the host, you are told "You don't have the blocks this build needs." Wait a moment and press again.
+- **Two at a time.** You can have two builds going in one world. A third says "You have two builds going here. Let one finish first."
+- When the host accepts, the panel closes and says "Building «name»…". If anything changed while you were choosing, you are shown "Something here changed. Look again." and nothing is taken.
+- If your last press is still on its way, the panel says "Your last build is still on its way."
+
+**There is no Stop.** Once a build starts it runs to the end, in a friend's world and in your own. It keeps going if you leave.
+
+**Leftover blocks drop at the build.** Blocks the build did not use are dropped beside where it stands when it finishes, not put back in your bag. Pick them up before the world is closed: blocks still lying there are gone when the world closes, as any dropped item is. If someone claims a Plot over part of the build after it starts, those cells are left out and their blocks join the leftovers.
+
+**Capturing in a friend's world.** If you capture a build there with a Plan of your own that carries your mark, the host can record you as its maker. It never replaces a maker it already has.
+
+A player in the stricter inventory mode cannot use Auto there: the panel says "Auto build isn't open to this seat here. Use Guided." Guided build-along still works.
 
 ## Which plaques give a copy
 
@@ -69,7 +104,8 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 
 ## Limits in this build
 
-- A joined player cannot take a copy until a later update.
+- A joined player can take a copy, build with Auto or be credited for a capture only as the first player at their computer and in the host's usual inventory mode, and only signed in for Auto and credit.
+- There is no Stop for an Auto build. Its leftover blocks drop where it stands, and any not picked up are gone when the world closes.
 - A build finished before this update has no Plan to copy, except a village building and a player's own build of an unchanged Plan that came with the game.
 - A copy of a player's design shows a two-word name, not the name its maker typed, and a second design can draw the same two words (there are 256 names). A village building's copy keeps its own name.
 - A copy is never a Master, so it cannot be the parent of a Save As, and a Vendor Block's direct Master listing refuses it. A Vendor Block switched from Licence mode to Master mode with a Plan that is not a Master in its slot still lists it as a Master, as it does today.

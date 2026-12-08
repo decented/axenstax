@@ -806,7 +806,7 @@ fn egui_ui_literals_have_no_money_or_earning_words() {
 /// Words player copy about a Place never uses (T §12, the plan's copy rule): "abundance",
 /// "scarcity", "economy", "anonymous", "untraceable", and "safe" or "harmed" of a place (it says
 /// "quiet nights"; identifiers such as `safe_at` are not string literals and stay).
-const PLACE_COPY_BANNED: &[&str] =
+pub(crate) const PLACE_COPY_BANNED: &[&str] =
     &["abundance", "scarcity", "economy", "anonymous", "untraceable", "safe", "safely", "harmed"];
 
 #[test]
@@ -902,6 +902,30 @@ fn every_gate_line_is_reached_by_the_lint() {
         .collect();
     assert_eq!(names.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["Gate Arch", "Signal Lamp"]);
     scan("Gate block names", &names, BANNED_MONEY_WORDS).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// Tier 3 S8a — every line a player reads of the Gas Works carries no money word: its hover (a local seat's
+/// powered and unpowered lines, a joiner's line) and its name as the registry and the recipe card give it.
+/// The hover line must be a literal the file lint scans, so moving it to an unscanned file fails here.
+#[test]
+fn gas_works_copy_has_no_money_word() {
+    let scanned: HashSet<String> =
+        ui_source_files().iter().flat_map(|(name, text)| rust_string_literals(name, text)).map(|i| i.text).collect();
+    assert!(scanned.contains(crate::power_ui::GAS_WORKS_LINE), "the Gas Works hover line is not reached by the file lint");
+    let mut items: Vec<Item> = [Some(true), Some(false), None]
+        .into_iter()
+        .map(|p| item("power_ui gas_works_hover_text", &crate::power_ui::gas_works_hover_text(p)))
+        .collect();
+    let reg = crate::block::BlockRegistry::new();
+    let name = crate::item::Item::Block(crate::block::GAS_WORKS).name(&reg);
+    assert_eq!(name, "Gas Works");
+    items.push(item("block registry", &name));
+    let card = crate::crafting_catalogue::all_cards()
+        .iter()
+        .find(|r| matches!(r.output.item, crate::item::Item::Block(b) if b == crate::block::GAS_WORKS))
+        .expect("the Gas Works card");
+    items.push(item("recipe card", &card.output.item.name(&reg)));
+    scan("Gas Works copy", &items, BANNED_MONEY_WORDS).unwrap_or_else(|e| panic!("{e}"));
 }
 
 // ─── The lint's own tests: it must bite ─────────────────────────────────

@@ -299,3 +299,20 @@ fn a_native_world_through_the_web_loses_its_item_and_plaque_marks() {
     assert_eq!(plaque_mark, Some(key), "the plaque row still carries the key");
     assert_eq!(plan_claim::shown_mark(&b.plan_tables, Some(&design), plaque_mark), None, "the plaque shows no mark");
 }
+
+/// Tier 3 S6b-2 (m4) — a challenge for a mark whose row signed another design is refused, and opens nothing.
+#[test]
+fn a_claim_naming_another_designs_row_is_refused() {
+    let _g = WorldsRootGuard::new("plan-claim-other-design");
+    let dir = root("claim-other-design");
+    let pk = persona();
+    let mut w = World::new();
+    let p = capture(&mut w, 0, block::STONE, &dir, Owner::Persona(pk));
+    let (mark, hash) = (p.mark.unwrap(), design_hash(&p));
+    assert_eq!(w.plan_tables.marks[&mark].design_hash, hash, "the capture's row");
+    let mut other = hash;
+    other[0] ^= 1;
+    assert_eq!(plan_claim::challenge(&mut w, mark, other, pk).err(), Some(ClaimRefusal::Failed));
+    assert_eq!(w.plan_tables.desk.open_count(), 0, "nothing opened");
+    assert!(plan_claim::challenge(&mut w, mark, hash, pk).is_ok(), "the row's own design");
+}

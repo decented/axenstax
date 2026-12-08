@@ -134,6 +134,9 @@ pub struct InputState {
     /// Pick block: middle-click → put the aimed block's item in hand.
     /// Edge-triggered (once/press); client-local, never over the wire.
     pub pick_block: bool,
+    /// Tier 3 S8g — G press → fire or let go of the grappling hook. Edge-triggered;
+    /// the frame path latches it per seat. Client-local.
+    pub grapple: bool,
     /// #6: M press → toggle the full-screen map. Edge-triggered. Overloads the
     /// Workshop "cycle symmetry" M (mutually-exclusive contexts — game_loop only
     /// acts on this outside the Workshop).
@@ -211,6 +214,7 @@ impl InputState {
             workshop_grid: false,
             camera_cycle: false,
             pick_block: false,
+            grapple: false,
             map_toggle: false,
             challenge_board_toggle: false,
             rig_studio_toggle: false,
@@ -352,6 +356,9 @@ impl InputState {
                 self.right_held = true;
             }
             Action::PickBlock => self.pick_block = true,
+            // Tier 3 S8g — G fires the grappling hook (off-hand) or lets go. In the
+            // Workshop G is the painter's Pick colour, which owns the key there.
+            Action::Grapple => self.grapple = true,
             // Inventory (E): shares its default key with the plan ghost's
             // clockwise turn (Spec 24 Phase 8); `ghost_state.is_some()` in
             // game_loop picks one.
@@ -493,6 +500,7 @@ impl InputState {
         self.help_panel = false;
         self.camera_cycle = false;
         self.pick_block = false;
+        self.grapple = false;
         self.director_toggle = false;
         self.director_mode_next = false;
         self.director_hud_toggle = false;
@@ -613,6 +621,10 @@ impl InputState {
             shift_down: self.shift_held(),
             camera_cycle: self.camera_cycle,
             pick_block: self.pick_block,
+            grapple: self.grapple,
+            grapple_fire: false,
+            grapple_release: false,
+            terrain_unknown_holds: false,
         }
     }
 }
@@ -815,15 +827,16 @@ mod tests {
 
     #[test]
     fn a_gameplay_action_rebound_onto_a_live_contexts_key_stays_quiet_there() {
-        // Drop on G (the Workshop's pick-colour key): in the Workshop G picks a colour only.
-        let mut input = remapped(Action::Drop, Binding::Key(KeyCode::KeyG));
+        // Drop on K (the Workshop's Wardrobe key): in the Workshop K opens the Wardrobe only.
+        // (G was the example until Tier 3 S8g made it the Grapple key in play.)
+        let mut input = remapped(Action::Drop, Binding::Key(KeyCode::KeyK));
         input.set_active_contexts(ActiveContexts { workshop: true, ..Default::default() });
-        input.key_pressed(KeyCode::KeyG);
-        assert!(input.workshop_eyedropper && !input.drop_item);
+        input.key_pressed(KeyCode::KeyK);
+        assert!(input.workshop_gallery && !input.drop_item);
         input.end_frame();
         input.set_active_contexts(ActiveContexts::default());
-        input.key_pressed(KeyCode::KeyG);
-        assert!(input.drop_item, "outside the Workshop G drops");
+        input.key_pressed(KeyCode::KeyK);
+        assert!(input.drop_item, "outside the Workshop K drops");
     }
 
     #[test]
@@ -931,28 +944,49 @@ mod tests {
         assert!(input.action_held(Action::Zoom), "V zooms");
     }
 
+    /// Tier 3 S8g — G is the Grapple key in play, an edge for one frame. In the Workshop G is
+    /// also the painter's Pick colour: a shipped overlap, so both flags are set and the game
+    /// loop picks (it latches no grapple in the Workshop). A rebound Grapple moves with its key.
+    #[test]
+    fn g_and_rebound_key() {
+        let mut input = InputState::new();
+        input.key_pressed(KeyCode::KeyG);
+        assert!(input.to_intent().grapple, "G grapples in play");
+        input.end_frame();
+        assert!(!input.to_intent().grapple, "one frame only");
+        input.set_active_contexts(ActiveContexts { workshop: true, ..Default::default() });
+        input.key_pressed(KeyCode::KeyG);
+        assert!(input.workshop_eyedropper && input.grapple, "both fire; the game loop picks");
+        let mut input = remapped(Action::Grapple, Binding::Key(KeyCode::KeyR));
+        input.key_pressed(KeyCode::KeyG);
+        assert!(!input.grapple, "G no longer grapples once moved");
+        input.key_pressed(KeyCode::KeyR);
+        assert!(input.to_intent().grapple, "the new key does");
+    }
+
     #[test]
     fn a_remap_in_one_context_leaves_the_other_contexts_alone() {
-        // Drop moves to G: Q still turns a plan ghost anticlockwise, and G still
-        // picks a Workshop colour as well as dropping.
-        let mut input = remapped(Action::Drop, Binding::Key(KeyCode::KeyG));
+        // Drop moves to K: Q still turns a plan ghost anticlockwise, and K still
+        // opens the Workshop's Wardrobe as well as dropping.
+        let mut input = remapped(Action::Drop, Binding::Key(KeyCode::KeyK));
         input.key_pressed(KeyCode::KeyQ);
         assert!(!input.drop_item && input.rotate_ghost_ccw);
         input.end_frame();
-        input.key_pressed(KeyCode::KeyG);
-        assert!(input.drop_item && input.workshop_eyedropper && !input.rotate_ghost_ccw);
+        input.key_pressed(KeyCode::KeyK);
+        assert!(input.drop_item && input.workshop_gallery && !input.rotate_ghost_ccw);
     }
 
     #[test]
     fn stored_overrides_rebuild_the_bindings_once() {
+        // (K, not G: since Tier 3 S8g G is the Grapple key in play.)
         let mut input = InputState::new();
         let mut map = std::collections::BTreeMap::new();
-        map.insert("drop".to_string(), "KeyG".to_string());
+        map.insert("drop".to_string(), "KeyK".to_string());
         map.insert("no_such_control".to_string(), "KeyP".to_string());
         let ignored = input.apply_overrides(&map).expect("a new map rebuilds");
         assert_eq!(ignored.len(), 1, "the unknown id is reported: {ignored:?}");
         assert!(input.apply_overrides(&map).is_none(), "the same map again does nothing");
-        input.key_pressed(KeyCode::KeyG);
+        input.key_pressed(KeyCode::KeyK);
         assert!(input.drop_item);
     }
 }

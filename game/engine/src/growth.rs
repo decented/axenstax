@@ -246,7 +246,8 @@ where
                 changes.push(crate::blight::blight_cell(world, x, y, z, kind));
                 continue;
             }
-            world.set_block(x, y, z, next);
+            // Tier 3 S9-6 — through the garden's hook: a crop that ripens in a Great Work's ring counts.
+            crate::works::garden::grow_crop(world, (x, y, z), next, tick);
             changes.push(BlockChange { x, y, z, new_block: next, meta: 0 });
         }
     }
@@ -484,6 +485,9 @@ pub fn advance_saplings(
         }
         // Grow: the sapling sits at surface+1, so place_tree's blocks
         // (surface + 1 + dy) land exactly on the sapling column.
+        // Tier 3 S9-6 — a Great Work's garden takes the sapling's planter BEFORE the cell is cleared.
+        let planter = crate::works::garden::sapling_grows(world, (x, y, z), tick);
+        let from = dirty.len();
         world.set_block(x, y, z, crate::block::AIR);
         // Tier 3 S3 (T §5.2, §6.2) — a grown tree is natural, whoever planted its sapling: the
         // cell loses its placed bit, its author and its free bit explicitly (writing air over the
@@ -501,6 +505,9 @@ pub fn advance_saplings(
                 dirty.push((bx, by, bz));
             }
         }
+        // Tier 3 S9-6 — each ring column this tree tops is grown (by the column, wherever the trunk stands), with the
+        // planter each Work recorded for the sapling.
+        crate::works::garden::tree_grew(world, &dirty[from..], planter, tick);
     }
     dirty
 }

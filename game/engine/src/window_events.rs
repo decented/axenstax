@@ -124,6 +124,11 @@ pub enum WindowEvent {
         actor_respawns: u32,
         window: Box<EffectiveWindow>,
         debt: crate::container_window::CorrectionDebt,
+        /// Carrier narrow fix — does the client install it
+        /// (`pack_client::installs_canonical`, decided where the result is
+        /// built)? One that isn't installed changes no holding on either copy
+        /// and is no fence. In memory only: never encoded.
+        installs: bool,
     },
     /// A numbered entity cargo view; it changes no personal holding.
     PackView,
@@ -179,7 +184,16 @@ pub enum WindowEvent {
     /// model of the client's mirror. While it waits, its client delta is the
     /// phantom ledger ([`phantom`]).
     Correction(Box<crate::window_ops::Correction>),
+    /// Tier 3 S6b-2 (plan final §5.1, §R.1) — a joined auto-build's lock of `rows` (sorted by block id), for the
+    /// client: its `BuildRecord` takes what its send-time prediction did not. The host debited its raw copy at the
+    /// commit (the lock is the host's earliest write), so applying this here is a no-op, and the effective fold
+    /// skips it.
+    LockMaterials { rows: Vec<(crate::block::BlockId, u32)> },
 }
+
+/// [`fold_probe`]'s refusal: the lock, or an event waiting behind it, would fall short.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Short;
 
 /// One event waiting for the client's word.
 #[derive(Debug)]
@@ -235,6 +249,17 @@ pub struct WindowEvents {
     last_sent: u32,
     last_applied: u32,
     last_replace: u32,
+    /// Carrier narrow fix (note 19) — the number of the last current-life
+    /// `PackCanonical` the client installed and the server's copy applied: a
+    /// grant numbered before it reached the client through that window, so a
+    /// later `GrantUnfit` for it returns only overflow it never landed
+    /// ([`return_unfit`]).
+    last_canonical: u32,
+    /// Carrier fix (Codex Major 3) — the highest boundary the client has
+    /// reported applying (`apply_through`, the personal fold). The valve can
+    /// apply events past it to the server's copy (`last_applied`); the client
+    /// still owes those ([`Self::has_unapplied`]). In memory only.
+    client_through: u32,
     /// Refuse requests until the client acknowledges its death replacement.
     pub death_replace: Option<u32>,
     /// Grave origins for waiting and recent grants, bounded by their combined limits.
@@ -279,6 +304,11 @@ pub struct WindowEvents {
 }
 
 impl WindowEvents {
+    /// Test only: each waiting event with its number, oldest first.
+    #[cfg(test)]
+    pub fn numbered(&self) -> impl Iterator<Item = (u32, &WindowEvent)> {
+        self.waiting.iter().map(|w| (w.seq, &w.event))
+    }
     /// Test only: the server ticks at which a whole-window `Replace` was queued, oldest first.
     #[cfg(test)]
     pub fn replace_ticks(&self) -> &[u64] {
@@ -341,6 +371,7 @@ impl WindowEvents {
         // event, correction, timeout or gameplay callback runs in this fold.
         self.waiting.pop_front();
         self.last_applied = ack.window_event;
+        self.client_through = self.client_through.max(ack.window_event);
         true
     }
 
@@ -386,6 +417,21 @@ impl WindowEvents {
             && self.debt.is_empty()
             && self.death_replace.is_none()
             && self.retired_overflow.is_empty()
+    }
+
+    /// Carrier narrow fix (note 21) — is anything here its client hasn't
+    /// applied yet: events waiting, events the valve applied to the server's
+    /// copy that the client has not reported applying, forced corrections not
+    /// confirmed, a death `Replace` pending or retired overflow still to
+    /// deliver? Unlike
+    /// [`is_quiescent`](Self::is_quiescent) it ignores the correction debt,
+    /// which the joiner's sidecar carries.
+    pub fn has_unapplied(&self) -> bool {
+        !self.waiting.is_empty()
+            || self.client_through < self.last_applied
+            || !self.forced_corrections.is_empty()
+            || self.death_replace.is_some()
+            || !self.retired_overflow.is_empty()
     }
 
     /// The number of the last event sent (0 before the first).
@@ -468,6 +514,8 @@ enum Effect {
 /// client's own rule.
 fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDebt, event: &WindowEvent) -> Effect {
     match event {
+        // Not installed on the client, so not on its copy either.
+        WindowEvent::PackCanonical { installs: false, .. } => Effect::Viewed,
         WindowEvent::Replace { window: w, debt: carried, .. }
         | WindowEvent::PackCanonical { window: w, debt: carried, .. } => {
             for i in 0..36 {
@@ -513,6 +561,8 @@ fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDeb
             Effect::Weapon(check)
         }
         WindowEvent::ContainerView(_) | WindowEvent::PackView => Effect::Viewed,
+        // Tier 3 S6b-2 (§R.1) — the host took the lock at the commit; at N it changes nothing.
+        WindowEvent::LockMaterials { .. } => Effect::Viewed,
         #[cfg(not(target_arch = "wasm32"))]
         WindowEvent::PersonalSync(_) => Effect::Viewed,
         WindowEvent::Correction(c) => Effect::Corrected(
@@ -525,6 +575,15 @@ fn apply_to(parts: &mut Parts, debt: &mut crate::container_window::CorrectionDeb
 /// returns the number its carrier packet carries. At
 /// [`MAX_PENDING_EVENTS`] the oldest waiting event is applied first.
 pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
+    // Tier 3 S8g-2 (plan §4.1) — a queued event is a commit of the EFFECTIVE window (an event
+    // forced to apply to make room is not: raw plus waiting is the same before and after it).
+    let watch = sp.hook_watch();
+    let seq = queue_unwatched(sp, event, now);
+    sp.hands_committed(watch);
+    seq
+}
+
+fn queue_unwatched(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
     while sp.window_events.waiting.len() >= MAX_PENDING_EVENTS {
         apply_front(sp, now, true);
     }
@@ -542,8 +601,13 @@ pub fn queue(sp: &mut ServerPlayer, event: WindowEvent, now: u64) -> u32 {
 
 /// Apply every event joiner `sp`'s client says it has applied (`acked`:
 /// a packet's `events_applied`), oldest first, before that packet is
-/// processed. A number past the last sent applies all of them.
+/// processed. A number past the last sent applies all of them, and counts as
+/// the last sent: no event after it has been issued, so the client cannot
+/// have applied one (Codex carrier recheck: an unbounded report let
+/// `client_through` cover a grant issued and valve-forced later).
 pub fn apply_through(sp: &mut ServerPlayer, acked: u32, now: u64) {
+    let acked = acked.min(sp.window_events.last_sent);
+    sp.window_events.client_through = sp.window_events.client_through.max(acked);
     while sp.window_events.waiting.front().is_some_and(|w| w.seq <= acked) {
         apply_front(sp, now, false);
     }
@@ -624,6 +688,16 @@ pub fn apply_overdue(sp: &mut ServerPlayer, now: u64) {
 
 /// Apply the oldest waiting event to `sp`'s window and tally it.
 fn apply_front(sp: &mut ServerPlayer, now: u64, forced: bool) {
+    // Tier 3 S8g-2 (plan §4.1) — every application is one commit: `apply_through`, the terminal
+    // settle, the queue-overflow force and the overdue safety valve all come through here. (Raw
+    // plus waiting is the same fold before and after an application, so this one never flips
+    // the hook today; it stays so a later change to the fold cannot open the gap.)
+    let watch = sp.hook_watch();
+    apply_front_unwatched(sp, now, forced);
+    sp.hands_committed(watch);
+}
+
+fn apply_front_unwatched(sp: &mut ServerPlayer, now: u64, forced: bool) {
     let Some(w) = sp.window_events.waiting.pop_front() else { return };
     sp.window_events.last_applied = w.seq;
     if forced {
@@ -633,6 +707,9 @@ fn apply_front(sp: &mut ServerPlayer, now: u64, forced: bool) {
     // holdings or debt from a body which has already respawned.
     if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
         return;
+    }
+    if matches!(&w.event, WindowEvent::PackCanonical { installs: true, .. }) {
+        sp.window_events.last_canonical = w.seq;
     }
     // C3d run 10 (run-8 review LOW-D) — a Mirror copy keeps its own lock mask
     // across a `Replace`, as its client does (run 7) and as `bdd4fe87` did; a
@@ -931,6 +1008,68 @@ pub fn effective_window_and_debt(sp: &ServerPlayer) -> EffectiveFold {
     EffectiveFold { window, debt, saturated }
 }
 
+/// Tier 3 S6b-2 (plan final §R.1) — may the host take `lock` (sorted by block id) from joiner `sp`'s RAW copy now?
+/// On a clone: `plan::lock_rows` first, then every waiting event folded over what is left by the same `apply_to`
+/// the effective window uses. `Short` when the lock is short, when a waiting take, correction take or wear would
+/// then fall short where it would not without the lock (a shortfall already there is not the lock's), or when a
+/// whole-window install (`Replace`, an installing `PackCanonical`) is waiting: applied after the commit it would put
+/// the locked units back into the raw copy, so the build waits for the ack. Changes nothing.
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // native only: the host build judge calls it
+pub fn fold_probe(sp: &ServerPlayer, lock: &[(crate::block::BlockId, u32)]) -> Result<(), Short> {
+    let installs = sp.window_events.waiting.iter().any(|w| match &w.event {
+        WindowEvent::Replace { .. } => true,
+        WindowEvent::PackCanonical { installs, actor_respawns, .. } => *installs && *actor_respawns == sp.respawns,
+        _ => false,
+    });
+    if installs {
+        return Err(Short);
+    }
+    let base = probe_shortfall(sp, None).ok_or(Short)?;
+    let probe = probe_shortfall(sp, Some(lock)).ok_or(Short)?;
+    // Event by event (and a correction take by take): one the lock leaves worse off is short, whatever another
+    // event gains (a freed slot can let a waiting grant land and a later take succeed; S6b-2 review major 1).
+    let had = |i: usize, key: &Option<Item>| base[i].iter().filter(|(k, _)| k == key).map(|(_, n)| n).sum::<u64>();
+    if probe.iter().enumerate().any(|(i, ev)| ev.iter().any(|(key, n)| *n > had(i, key))) { Err(Short) } else { Ok(()) }
+}
+
+/// The units each waiting event would fall short by over a clone of `sp`'s raw copy, after `lock` is taken from
+/// it (`None`: the lock itself is short): one entry per waiting event, in order, each a list of (item, units)
+/// (`None` item: a take or a mismatched wear; a correction lists its takes by item).
+fn probe_shortfall(sp: &ServerPlayer, lock: Option<&[(crate::block::BlockId, u32)]>) -> Option<Vec<Vec<(Option<Item>, u64)>>> {
+    let mut window = EffectiveWindow {
+        inv: sp.inventory.clone(),
+        armour: sp.armour,
+        offhand: sp.offhand.clone(),
+        cursor: sp.cursor.clone(),
+        grid: sp.craft_grid.clone(),
+    };
+    if let Some(rows) = lock {
+        crate::plan::lock_rows(rows, &mut window.inv).ok()?;
+    }
+    let mut debt = sp.window_events.debt.clone();
+    let mut parts = Parts {
+        inv: &mut window.inv,
+        armour: &mut window.armour,
+        offhand: &mut window.offhand,
+        cursor: &mut window.cursor,
+        grid: &mut window.grid,
+    };
+    let mut short = Vec::with_capacity(sp.window_events.waiting.len());
+    for w in &sp.window_events.waiting {
+        if matches!(&w.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) {
+            short.push(Vec::new());
+            continue;
+        }
+        short.push(match (apply_to(&mut parts, &mut debt, &w.event), &w.event) {
+            (Effect::Took { taken }, WindowEvent::Take { n, .. }) => vec![(None, u64::from(n.saturating_sub(taken)))],
+            (Effect::Corrected(Some(a)), _) => a.short.iter().map(|(item, n)| (Some(item.clone()), u64::from(*n))).collect(),
+            (Effect::Weapon(crate::joiner_inventory::WearCheck::Mismatched), _) => vec![(None, 1)],
+            _ => Vec::new(),
+        });
+    }
+    Some(short)
+}
+
 /// A copy of a joiner's window with its waiting events applied
 /// ([`effective_window`]).
 #[derive(Clone)]
@@ -993,7 +1132,11 @@ pub fn return_unfit(sp: &mut ServerPlayer, event: u32, count: u8, now: u64) -> O
         return None;
     }
     let kept = g.stack.count - n;
-    let give_back = g.landed.saturating_sub(kept);
+    // Carrier narrow fix (note 19) — an installed canonical window numbered
+    // after this grant gave the client the units the server's copy landed:
+    // only the overflow that never landed anywhere comes back.
+    let fenced = event < ev.last_canonical;
+    let give_back = if fenced { 0 } else { g.landed.saturating_sub(kept) };
     let overflow = g.stack.count - g.landed;
     let item = g.stack.item.clone();
     sp.possession.grant_overflow = sp.possession.grant_overflow.saturating_sub(u32::from(overflow.min(n)));
@@ -1148,6 +1291,20 @@ pub struct WindowInbox {
     /// couldn't pay (`container_window::CorrectionDebt`; the server keeps
     /// the same ledger for its copy, [`WindowEvents::debt`]). Per session.
     pub debt: crate::container_window::CorrectionDebt,
+    /// Tier 3 S6b-2 (§R.2) — the number of the latest canonical window this client installed (a `Replace` sync or
+    /// an installed `PackCanonical`). A `Correction` is not a replacement and never moves it. A build record whose
+    /// lock is numbered at or below it ends without applying (`plan_build_client`).
+    pub canonical_frontier: u32,
+    /// How many canonical windows were installed (each one drops a build record's send-time prediction).
+    pub canonical_installs: u64,
+}
+
+impl WindowInbox {
+    /// A canonical window numbered `event` was installed (§R.2).
+    pub fn note_canonical(&mut self, event: u32) {
+        self.canonical_frontier = self.canonical_frontier.max(event);
+        self.canonical_installs = self.canonical_installs.wrapping_add(1);
+    }
 }
 
 /// All carried WireStack/WireItem fields are inline, including Plan markers.
@@ -1618,7 +1775,7 @@ mod tests {
                 EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() };
             let event = queue(
                 &mut sp,
-                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default() },
+                WindowEvent::PackCanonical { actor_respawns: 1, window: Box::new(old), debt: Default::default(), installs: true },
                 0,
             );
             apply_through(&mut sp, event, 1);
@@ -1680,6 +1837,77 @@ mod tests {
 
     fn bread(n: u8) -> ItemStack {
         ItemStack::new_material(MaterialId::Bread, n)
+    }
+
+    /// Codex diff review minor: the canonical fence's boundary. A grant
+    /// numbered before an installed canonical window gives back nothing
+    /// landed; one numbered after it (the next number) gives back what landed
+    /// as before; a canonical window that was not installed is no fence.
+    #[test]
+    fn the_canonical_fence_covers_only_grants_numbered_before_an_installed_window() {
+        let canonical = |installs| WindowEvent::PackCanonical {
+            actor_respawns: 0,
+            window: Box::new(EffectiveWindow { inv: Inventory::new(), armour: [None; 4], offhand: None, cursor: None, grid: Default::default() }),
+            debt: Default::default(),
+            installs,
+        };
+        // Before an installed window (canonical - 1): fenced.
+        let mut sp = joiner();
+        let before = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let fence = queue(&mut sp, canonical(true), 0);
+        let after = queue(&mut sp, WindowEvent::Grant(bread(3)), 0);
+        assert_eq!((before + 1, fence + 1), (fence, after), "consecutive numbers");
+        apply_through(&mut sp, after, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(3)), "the empty window replaced the first grant, the later one landed");
+        assert_eq!(return_unfit(&mut sp, before, 4, 0), None, "fenced: the installed window carried it");
+        // After it (canonical + 1): not fenced, the landed units come back.
+        assert_eq!(return_unfit(&mut sp, after, 3, 0), Some(bread(3)), "numbered after the fence");
+        assert!(sp.inventory.slot(0).is_none());
+        // A canonical window that was not installed is no fence.
+        let mut sp = joiner();
+        let grant = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        let skipped = queue(&mut sp, canonical(false), 0);
+        apply_through(&mut sp, skipped, 0);
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "not installed: the copy keeps the grant");
+        assert_eq!(return_unfit(&mut sp, grant, 4, 0), Some(bread(4)), "no fence");
+    }
+
+    /// Codex diff review Major 3: the safety valve applies an overdue grant to
+    /// the server's copy without the client's word. The client still owes its
+    /// application, so `has_unapplied` stays true until the client reports a
+    /// boundary at or past it.
+    #[test]
+    fn a_valve_forced_grant_stays_unapplied_until_its_client_reports_it() {
+        let mut sp = joiner();
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(4)), 0);
+        assert!(sp.window_events.has_unapplied(), "sent and waiting");
+        apply_overdue(&mut sp, EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!((sp.window_events.waiting(), sp.window_events.tally.forced), (0, 1), "the valve applied it");
+        assert_eq!(sp.inventory.slot(0), Some(&bread(4)), "the grant landed on the server's copy");
+        assert!(sp.window_events.has_unapplied(), "the client has not applied it yet");
+        apply_through(&mut sp, seq - 1, EVENT_ACK_TIMEOUT_TICKS + 1);
+        assert!(sp.window_events.has_unapplied(), "a boundary before it is not its application");
+        apply_through(&mut sp, seq, EVENT_ACK_TIMEOUT_TICKS + 2);
+        assert!(!sp.window_events.has_unapplied(), "the client reported it applied");
+    }
+
+    /// Codex carrier recheck (new issue): a reported boundary past the last
+    /// event sent applies everything sent, but records no more than that. A
+    /// grant sent afterwards and forced by the valve is still owed.
+    #[test]
+    fn a_report_past_the_last_sent_does_not_record_events_not_yet_issued() {
+        let mut sp = joiner();
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        queue(&mut sp, WindowEvent::Grant(bread(1)), 0);
+        apply_through(&mut sp, 99, 1);
+        assert_eq!(sp.window_events.waiting(), 0, "a number past the last applies them all");
+        assert_eq!(sp.window_events.client_through, sp.window_events.last_sent(), "bounded to the events issued");
+        let seq = queue(&mut sp, WindowEvent::Grant(bread(1)), 2);
+        apply_overdue(&mut sp, 2 + EVENT_ACK_TIMEOUT_TICKS);
+        assert_eq!(sp.window_events.waiting(), 0, "the valve applied it");
+        assert!(sp.window_events.has_unapplied(), "the earlier future report does not cover a later grant");
+        apply_through(&mut sp, seq, 3 + EVENT_ACK_TIMEOUT_TICKS);
+        assert!(!sp.window_events.has_unapplied(), "a valid report covers it");
     }
 
     #[test]
@@ -2136,5 +2364,28 @@ mod death_replace_tests {
         assert!(sp.inventory.is_locked(4));
         apply_through(&mut sp, n, 202);
         assert!(sp.window_events.death_replace.is_none());
+    }
+
+    /// S6b-2 review major 1: the probe compares event by event. A full bag; the lock takes every stone. A waiting
+    /// stone take now falls one short, while the freed slots let a waiting dirt grant land so a later dirt take
+    /// succeeds: the total shortfall is the same with and without the lock, but the stone take is worse off.
+    #[test]
+    fn the_probe_refuses_a_lock_that_leaves_one_waiting_take_short_even_when_another_gains() {
+        let mut sp = ServerPlayer::new(glam::Vec3::new(0.0, 70.0, 0.0));
+        sp.server_simulated = true;
+        sp.inventory.set_slot(0, Some(ItemStack::new_block(crate::block::STONE, 64)));
+        sp.inventory.set_slot(1, Some(ItemStack::new_block(crate::block::STONE, 1)));
+        for i in 2..36 {
+            let full = Item::Material(crate::item::MaterialId::Bread).max_stack();
+            sp.inventory.set_slot(i, Some(ItemStack::new_material(crate::item::MaterialId::Bread, full)));
+        }
+        assert_eq!(sp.inventory.free_slot_count(), 0, "a full bag");
+        let stone = Item::Block(crate::block::STONE);
+        let dirt = Item::Block(crate::block::DIRT);
+        queue_unwatched(&mut sp, WindowEvent::Take { slot: 0, hand: crate::hands::Hand::Main, item: stone, n: 1, how: "test" }, 1);
+        queue_unwatched(&mut sp, WindowEvent::Grant(ItemStack::new_block(crate::block::DIRT, 1)), 1);
+        queue_unwatched(&mut sp, WindowEvent::Take { slot: 0, hand: crate::hands::Hand::Main, item: dirt, n: 1, how: "test" }, 1);
+        assert!(fold_probe(&sp, &[(crate::block::STONE, 64)]).is_ok(), "a lock that leaves a stone for the take");
+        assert!(fold_probe(&sp, &[(crate::block::STONE, 65)]).is_err(), "the stone take falls short; the dirt gain cannot hide it");
     }
 }

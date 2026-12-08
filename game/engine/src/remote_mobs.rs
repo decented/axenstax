@@ -65,6 +65,8 @@ pub struct Mirrored {
     /// [`entity_flags2`] from the latest update (the server's breeding and
     /// ownership-relative facts).
     pub flags2: u8,
+    /// `EntityUpdate.state` from the latest update (a blimp's gas band).
+    pub state: u8,
     from: Vec3,
     to: Vec3,
     vel: Vec3,
@@ -74,7 +76,7 @@ pub struct Mirrored {
 
 impl Mirrored {
     fn new(id: u32, at: Vec3) -> Self {
-        Self { id, flags: 0, flags2: 0, from: at, to: at, vel: Vec3::ZERO, age: TICK_SECS }
+        Self { id, flags: 0, flags2: 0, state: 0, from: at, to: at, vel: Vec3::ZERO, age: TICK_SECS }
     }
 
     /// Where the entity is drawn `age` seconds after its latest update.
@@ -326,6 +328,7 @@ impl RemoteMobs {
             m.age = 0.0;
             m.flags = u.flags;
             m.flags2 = u.flags2;
+            m.state = u.state;
         }
         if let Ok(mut cart) = self.ecs.get::<&mut crate::cart::CartData>(e) {
             cart.facing = u.yaw;
@@ -421,6 +424,27 @@ impl RemoteMobs {
         }
         let v = self.ecs.get::<&Mirrored>(e).ok()?.vel;
         Some(glam::Vec2::new(v.x, v.z).length() * 20.0)
+    }
+
+    /// Tier 3 S8b P3 — every mirrored blimp's hull at the position the server last sent (raw, not
+    /// the glide), for `World::sky_hulls` on a joined client.
+    pub fn blimp_hulls(&self) -> Vec<crate::blimp::SkyHull> {
+        self.ecs
+            .query::<(&MobKind, &Mirrored)>()
+            .iter()
+            .filter(|(_, (k, _))| k.0 == MobType::Blimp)
+            .map(|(_, (_, m))| crate::blimp::SkyHull::at(m.to))
+            .collect()
+    }
+
+    /// Tier 3 S8b P2 — the gas band (`blimp::gas_band`, 0 = low) the server last sent for mirrored
+    /// blimp `id`; `None` for anything else.
+    pub fn blimp_gas_band(&self, id: u32) -> Option<u8> {
+        let e = *self.ids.get(&id)?;
+        if self.ecs.get::<&MobKind>(e).ok()?.0 != MobType::Blimp {
+            return None;
+        }
+        Some(self.ecs.get::<&Mirrored>(e).ok()?.state)
     }
 
     /// MP-D2c-1 — the server cart standing on track cell `cell` (its
@@ -533,6 +557,7 @@ pub fn mob_type_for(kind: EntityKind) -> Option<MobType> {
         EntityKind::Donkey => MobType::Donkey,
         EntityKind::Mule => MobType::Mule,
         EntityKind::Crab => MobType::Crab,
+        EntityKind::Blimp => MobType::Blimp,
         EntityKind::Cart | EntityKind::Item | EntityKind::Projectile => return None,
     })
 }
@@ -558,8 +583,6 @@ pub const JOINED_PLAN_DROP_TOAST: &str = "A Plan stays with you here.";
 pub const JOINED_PLAN_LAY_TOAST: &str = "Lay Plans flat in your own worlds.";
 /// The first-strike peel of a laid Blueprint while joined.
 pub const JOINED_BLUEPRINT_LIFT_TOAST: &str = "Only the one who laid it can lift it here.";
-/// Plan Build's Auto choice while joined (Guided build-along still works).
-pub const JOINED_AUTO_BUILD_TOAST: &str = "Auto build works in your own worlds. Use Guided here.";
 /// Opening or using a vendor, tip jar, auction, market hub, bazaar, bounty
 /// board, commission or repair bench while joined.
 pub const JOINED_ECONOMY_TOAST: &str = "Shops and markets work in your own worlds for now.";
@@ -574,7 +597,7 @@ mod tests {
 
     /// Every mob species, for the round-trip check (keep in step with
     /// `MobType`; `wire_kind_for`'s exhaustive match is the compile-time net).
-    const ALL_MOBS: [MobType; 30] = [
+    const ALL_MOBS: [MobType; 31] = [
         MobType::Cow,
         MobType::Chicken,
         MobType::Pig,
@@ -605,6 +628,7 @@ mod tests {
         MobType::Donkey,
         MobType::Mule,
         MobType::Crab,
+        MobType::Blimp,
     ];
 
     fn spawn(id: u32, kind: EntityKind, at: Vec3) -> EntitySpawn {

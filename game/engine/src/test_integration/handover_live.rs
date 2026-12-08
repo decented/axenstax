@@ -185,6 +185,67 @@ fn handover_frozen_guest_flood_is_bounded_and_kicked_at_release() {
     assert_eq!(hs.handover_test_deferred_overflow(), 0);
 }
 
+/// Tier 3 S6b-1 fix round 3 (recheck minor) — a guest's late Plan ack during the freeze is absorbed by the guest
+/// fill as the recipient's is: no gameplay, so it never waits in the guest's bounded queue, and its credit comes
+/// back.
+#[test]
+fn handover_frozen_guest_plan_ack_is_absorbed() {
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-plan-ack");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5a; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5b; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let ack = crate::plan_body_wire::PlanBodyAck { seq: 1, index: 0 };
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &ack));
+    hs.handover_take_frames().unwrap();
+    assert_eq!(hs.handover_test_inbound_packets(guest_slot).count(), 0, "the guest's late ack was absorbed");
+    hs.handover_release();
+}
+
+/// Tier 3 S6b-2 (plan final §10) — the guest fill takes every tag-86 frame out: a head is retired (one `NotNow`
+/// at most), a chunk and a cancel are dropped; nothing tag-86 is left to be served after an abort.
+#[test]
+fn handover_guest_fill_extracts_tag_86() {
+    use crate::plan_upload_wire::{PlanUploadUp, UploadHead, UploadPurpose};
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-upload");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5c; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5d; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let head = PlanUploadUp::Head(UploadHead { seq: 5, purpose: UploadPurpose::Capture { mint_seq: 1 }, form_marker: [0; 32], len: 10, chunks: 1 });
+    for up in [PlanUploadUp::Cancel { seq: 4 }, head, PlanUploadUp::Chunk { seq: 5, index: 0, bytes: vec![0; 10] }] {
+        guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanUpload, &up));
+    }
+    hs.handover_take_frames().unwrap();
+    assert_eq!(hs.handover_test_inbound_packets(guest_slot).count(), 0, "every tag-86 frame was taken out");
+    hs.handover_release();
+}
+
+/// Tier 3 S6b-2 (plan final §10, the S6b-1 helper's own regression) — a Plan read request and its cancel queued
+/// together in a guest fill keep their order: both wait, request first.
+#[test]
+fn tag_81_request_then_cancel_in_a_guest_fill_keeps_order() {
+    let (mut hs, mut host) = start_prepared_lent("handover-guest-plan-order");
+    let (_client, slot, generation, key) = signed_join_lent(&mut hs, &mut host, [0x5e; 32]);
+    let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5f; 32]);
+    let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
+    hs.handover_freeze(None).unwrap();
+    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0] };
+    let cancel = crate::plan_body_wire::PlanBodyCancel { seq: 1 };
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &request));
+    guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &cancel));
+    hs.handover_take_frames().unwrap();
+    let plan: Vec<usize> = hs
+        .handover_test_inbound_packets(guest_slot)
+        .filter_map(|q| match protocol::deserialize_header(q) {
+            Some((protocol::PacketType::PlanBody, payload)) => Some(payload.len()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plan, vec![16, 4], "the request and then its cancel both wait, in order");
+    hs.handover_release();
+}
+
 /// A world frozen for a handover releases nobody; a policy change made
 /// meanwhile lands on the first tick after the freeze ends.
 #[test]
@@ -817,6 +878,15 @@ mod session {
         p: &mut Pair,
         seat0: &crate::player_slot::PlayerSlot,
     ) -> (Result<(), crate::handover::live::eligibility::Refusal>, Vec<u8>) {
+        try_offer_at(p, seat0, None)
+    }
+    /// `at`: a fixed clock for the offer and the pack's settle, and the pack
+    /// worker is joined before the settle (no wall-clock wait or bound).
+    fn try_offer_at(
+        p: &mut Pair,
+        seat0: &crate::player_slot::PlayerSlot,
+        at: Option<u64>,
+    ) -> (Result<(), crate::handover::live::eligibility::Refusal>, Vec<u8>) {
         let transfer = p.src.transfer();
         let source_key = keys(SOURCE_PERSONA).public_key().to_bytes();
         let context = RecordContext { participant: source_key, lineage: root_lineage(&p.root), generation: 1, transfer };
@@ -841,7 +911,13 @@ mod session {
             source_progress: &progress,
         };
         // M-B: the pack runs on a worker; wait for it as later pumps would.
-        let r = p.src.offer(&mut p.hs, p.live, cap, now()).and_then(|()| p.src.settle_pack(&mut p.hs, p.live, now()));
+        let r = match at {
+            None => p.src.offer(&mut p.hs, p.live, cap, now()).and_then(|()| p.src.settle_pack(&mut p.hs, p.live, now())),
+            Some(t) => p.src.offer(&mut p.hs, p.live, cap, t).and_then(|()| {
+                p.src.join_pack_worker();
+                p.src.settle_pack(&mut p.hs, p.live, t)
+            }),
+        };
         (r, sidecar)
     }
 
@@ -1185,7 +1261,15 @@ mod session {
     fn handover_source_refuses_a_ready_signed_over_the_wrong_challenge() {
         let mut p = pair("forged");
         consent(&mut p);
-        offer(&mut p, &seat0());
+        // One fixed clock from here on, and every worker (the pack, the
+        // import) is joined rather than waited for by the wall clock: however
+        // long the pack and import take on a loaded machine, no stall
+        // deadline can pass and no bound can run out, so only the Ready's
+        // own check can end this handover.
+        let t = now();
+        let (r, _) = try_offer_at(&mut p, &seat0(), Some(t));
+        r.unwrap();
+        assert_ne!(p.src.stage(), SourceStage::Packing, "the joined pack was used");
         // A man in the middle swaps the recipient's Ready for one signed by
         // the same runtime over a different challenge.
         let core = p.src.core().unwrap().clone();
@@ -1195,13 +1279,16 @@ mod session {
         pkt.extend_from_slice(&frame);
         *p.forged_ready.lock().unwrap() = Some(pkt);
         let mut refusal = None;
-        // CP21: a wall-clock bound, not a pump count (on a slow disk the
-        // source's pack outlasted 10,000 spins and the loop ended first).
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while std::time::Instant::now() < deadline {
-            let _ = p.dst.as_mut().unwrap().pump(now());
-            std::thread::sleep(std::time::Duration::from_millis(1));
-            if let Err(r) = p.src.pump(&mut p.hs, p.live, now()) {
+        // Rounds, not time: stream to the import, join it, then the Ready
+        // goes out and the source reads it.
+        for _ in 0..10_000 {
+            p.host.lend_tick(&mut p.hs);
+            p.dst.as_mut().unwrap().pump(t).expect("the recipient gave up");
+            if p.dst.as_ref().unwrap().stage() == RecipientStage::Importing {
+                p.dst.as_mut().unwrap().join_import_worker();
+                p.dst.as_mut().unwrap().pump(t).expect("the import failed");
+            }
+            if let Err(r) = p.src.pump(&mut p.hs, p.live, t) {
                 refusal = Some(r);
                 break;
             }
@@ -2510,6 +2597,61 @@ mod session {
             assert!(std::time::Instant::now() < deadline, "the import never activated after the Cancel");
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
+    }
+
+    /// Tier 3 S6b-1 fix round (B4-B9 review, finding 9; O6) — a real handover and promotion: the source world's
+    /// `refused-marks.txt` is the source operator's own policy and is not carried. The import is promoted into a
+    /// worlds folder by the real promotion, and the promoted world has no list (so it refuses nothing until its
+    /// new operator writes one), while the source's file stays where it was.
+    #[test]
+    fn handover_a_promoted_world_carries_no_refused_marks_list() {
+        use crate::handover::live::resumer::Resumer;
+        let refused = crate::plan_mark::MarkKey([0x52; 32]);
+        let line = format!("{}\n", hex::encode(refused.0));
+        let mut p = pair_planted("o6-promote", 1, |w| std::fs::write(crate::refused_marks::path(w), &line).unwrap()).expect("eligible");
+        consent(&mut p);
+        offer(&mut p, &seat0());
+        stream(&mut p, 10_000);
+        assert_eq!(p.src.stage(), SourceStage::ReadyVerified);
+        let t = p.src.transfer();
+        drive(&mut p, SourceStage::Retired);
+        assert_eq!(p.src.stage(), SourceStage::Retired);
+        let working = p.dst.as_ref().unwrap().checkpoint().unwrap().working_world();
+        assert!(!crate::refused_marks::path(&working).exists(), "the import holds no refused list");
+        // Activation as the rig reaches it: the session is let go after the ack and the resumer finishes it.
+        p.dst.as_mut().unwrap().abort("cancel");
+        assert!(p.src.hand_publication(&Resumer::new(FAST)), "the publication wasn't taken");
+        let recipient = Resumer::new(FAST);
+        assert_eq!(recipient.resume_imports(&p.dir.0.join("imports"), dst_install()), 1);
+        let store = crate::handover::live::authority::store(&working).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while store.read(MarkerKind::Activated, t).unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "the import never activated");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while recipient.holds_import(t) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        // The session lets go of the import's lock as the lobby's does when it closes.
+        drop(p.dst.take());
+        let worlds = p.dir.0.join("promoted-worlds");
+        std::fs::create_dir_all(&worlds).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let promoted = loop {
+            let promoted = crate::handover::live::promote::promote_activated_imports(&p.dir.0.join("imports"), &worlds);
+            if !promoted.held || std::time::Instant::now() > deadline {
+                break promoted;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert_eq!(promoted.moved.len(), 1, "the real promotion moved the import: {promoted:?}");
+        let world = worlds.join(&promoted.moved[0]);
+        assert!(world.join("world.dat").is_file(), "a promoted world");
+        assert!(!crate::refused_marks::path(&world).exists(), "the source's refused list did not follow the world");
+        let list = crate::refused_marks::read(&crate::refused_marks::path(&world)).expect("a missing list reads as empty");
+        assert!(!list.refuses_key(&refused), "the promoted world refuses nothing of its own");
+        assert!(crate::refused_marks::path(&p.dir.0.join("world")).is_file(), "the source keeps its own list");
     }
 
     /// CP13b (D2) (C)/(D): the source aborts after disclosing the bearer

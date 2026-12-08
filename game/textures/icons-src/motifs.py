@@ -251,6 +251,15 @@ def motif(kind, c, a=BRASS):
         if kind in ("pie", "cake"):
             art += line("M16 51L46 72L84 56", a, 5) + line("M29 42L61 27M41 50L71 35", a, 2)
         return art
+    if kind == "envelope":
+        # The Blimp Envelope: a pale folded gas bag with a dark band round its waist.
+        return (
+            oval(50, 46, 40, 25, coat)
+            + line("M20 38Q34 26 56 26", light, 4)
+            + path("M44 22Q40 46 44 70L56 70Q60 46 56 22Z", dark)
+            + line("M30 70L38 84M70 70L62 84", dark, 2.4)
+            + box(36, 82, 28, 8, trim, 2)
+        )
     if kind in ("sheet", "cloth", "canvas", "map"):
         art = (
             path("M10 31L59 10L90 60L68 81L37 92Z", coat)

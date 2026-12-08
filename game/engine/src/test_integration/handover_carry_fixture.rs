@@ -57,12 +57,16 @@ pub(super) fn boot_carry_world(name: &str) -> HeadlessGame {
     game
 }
 
+/// One logical step: exactly one tick each side. The frames pump transport, UI
+/// and handover polls but run no tick (`tickless_frames`): an ordinary frame
+/// turns its wall time into ticks, which on a slow GPU drained the fixture's
+/// 600-tick villager penalty before the boundary it is checked at.
 pub(super) fn step(source: &mut HeadlessGame, peer: &mut HeadlessGame) {
     peer.ticks(1);
     peer.state.network_send_input();
     source.hosted_ticks(1);
-    source.frames(1);
-    peer.frames(1);
+    source.tickless_frames(1);
+    peer.tickless_frames(1);
 }
 pub(super) fn settle(source: &mut HeadlessGame, peer: &mut HeadlessGame) -> Seat {
     let deadline = Instant::now() + Duration::from_secs(180);
@@ -364,8 +368,8 @@ fn remote_kill(source: &mut HeadlessGame, peer: &mut HeadlessGame, kind: crate::
     assert!(source.state.ecs.get::<&crate::combat::Health>(entity).unwrap().is_dead());
     assert!(matches!(source.state.ecs.get::<&crate::combat::LastAttacker>(entity).unwrap().0,
         crate::combat::Attacker::Remote {slot,generation} if slot==seat.0 && generation==seat.1));
-    source.frames(1);
-    peer.frames(1);
+    source.tickless_frames(1);
+    peer.tickless_frames(1);
     step(source, peer); // The real next native half owns this Lent death sweep.
     assert!(!source.state.ecs.contains(entity));
     settle(source, peer);

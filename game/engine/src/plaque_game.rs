@@ -113,11 +113,24 @@ impl crate::GameState {
         viewport: &crate::screen::ViewportRect,
     ) -> PlaqueDialogOutcome {
         let ctx = self.renderer.egui.ctx.clone();
+        // Native only: the web joins nobody (fix round, B4-B9 review: the joined window is not in its bundle).
+        #[cfg(not(target_arch = "wasm32"))]
         if self.joined() {
-            // Decision 10: the small window, always. A does nothing in it; no copy is reachable.
-            let (outcome, _) = crate::plan_ui::show_joined_plaque_window(&ctx, viewport, pidx);
-            if outcome == PlaqueDialogOutcome::Closed {
-                self.close_plaque_window(pidx);
+            // Decision 10, with S6b-1 (B8): the small window. A Mirror seat 0 gets the button: a press reads the
+            // plaque's Plan from the host (packet 81), and a verified copy is taken by `plan_take_frame`.
+            let offer = self.joined_copy_offer(pidx, cell);
+            let (mut outcome, rects) = crate::plan_ui::show_joined_plaque_window(&ctx, viewport, pidx, offer);
+            if outcome == PlaqueDialogOutcome::InProgress
+                && matches!(offer, crate::plan_ui::JoinedCopy::Button { blocked: None, .. })
+                && rects.painted
+                && self.plaque_a_pressed(pidx)
+            {
+                outcome = PlaqueDialogOutcome::TakeCopy(crate::plan_copy::Shown { marker: [0; 32], mark: None, free: false });
+            }
+            match outcome {
+                PlaqueDialogOutcome::Closed => self.close_plaque_window(pidx),
+                PlaqueDialogOutcome::TakeCopy(_) => self.press_joined_copy(cell),
+                _ => {}
             }
             return PlaqueDialogOutcome::InProgress;
         }
@@ -184,6 +197,45 @@ impl crate::GameState {
             PlaqueDialogOutcome::InProgress | PlaqueDialogOutcome::TipLink(_) => {}
         }
         outcome
+    }
+
+    /// Tier 3 S6b-1 (B8) — what a joined seat's window offers at `cell` (plan §5.1).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn joined_copy_offer(&self, pidx: usize, cell: (i32, i32, i32)) -> crate::plan_ui::JoinedCopy {
+        use crate::plan_ui::JoinedCopy;
+        let Some(rc) = self.remote_client.as_ref() else { return JoinedCopy::HostOnly };
+        if pidx != 0 || rc.inventory_mode == crate::action_identity::InventoryMode::Strict {
+            return JoinedCopy::HostOnly;
+        }
+        if !rc.personal_ready() || rc.pack_request_pending() {
+            return JoinedCopy::Waiting;
+        }
+        let at = [cell.0, cell.1, cell.2];
+        let read = rc.plan_read();
+        let guess = self.is_creative
+            || crate::places_client::boons_at(rc.remote_places(), self.world.pace, self.is_creative, cell.0, cell.2)
+                .free
+                .contains(crate::places::boons::Material::Wood);
+        let free = read.quote_at(at).map_or(guess, |q| q.free);
+        let blocked = if read.reading() == Some(at) || read.verified().is_some_and(|v| v.cell == at) || self.plan_takes.taking_at() == Some(at) {
+            Some(crate::plan_ui::TAKING_A_COPY)
+        } else if self.players[pidx].inventory.free_slot_count() == 0 {
+            Some(crate::plan_copy::CopyRefusal::NoRoom.words())
+        } else {
+            None
+        };
+        let said = read.stopped_at(at).map(|why| why.words()).filter(|w| !w.is_empty());
+        JoinedCopy::Button { free, blocked, said }
+    }
+
+    /// Tier 3 S6b-1 (B8) — seat 0 pressed "Take a copy" in a joined window: read the plaque (any earlier read
+    /// goes). The take follows when the copy is verified (`plan_take_frame`).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn press_joined_copy(&mut self, cell: (i32, i32, i32)) {
+        let opening = self.players[0].plaque_opening;
+        if let Some(rc) = self.remote_client.as_mut() {
+            rc.open_plan_read_in([cell.0, cell.1, cell.2], crate::signet::native_signer::generation(), opening);
+        }
     }
 
     /// Tier 3 S11 H4 (decision 12) — is a copy of the plaque at `cell` refused by this world's list as it is now

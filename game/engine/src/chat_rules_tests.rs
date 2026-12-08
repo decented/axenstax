@@ -48,7 +48,7 @@ fn one(pk: PublicKey) -> Screen {
 }
 
 fn line(kind: ChatLineKind, text: &str) -> ChatLine {
-    ChatLine { text: text.to_string(), kind, at_tick: 0 }
+    ChatLine { text: text.to_string(), kind, at_tick: 0, copied: false }
 }
 
 #[test]

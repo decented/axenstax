@@ -191,6 +191,35 @@ pub(crate) fn vouched_for(design: &DesignHash, key: Option<crate::plan_mark::Mar
 /// Decision 6 — the `.axeplan` bytes for the Plan item `plan` held in a world with `tables`. Refused for a
 /// body that is not sound (a joined client's stand-in among them) or a file past [`MAX_FILE_BYTES`].
 pub fn encode(plan: &PlanData, tables: &PlanTables) -> Result<Vec<u8>, FileRefusal> {
+    encode_incoming(&incoming_for(plan, tables, Keyed::OnBody)?)
+}
+
+/// Whether the vouched mark's key goes on the body too: a `.axeplan` file's does ([`encode`], unchanged); a
+/// packet-86 upload's never does ([`upload_body`]): the host admits only file form, and the key travels in
+/// `Incoming.mark` alone (S6b-2 fix F1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Keyed {
+    OnBody,
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    MarkOnly,
+}
+
+/// Tier 3 S6b-2 (Agent 3) — a joined Auto's upload body (plan final §11): [`encode`]'s `Incoming`, as
+/// `plan_keep::deflate(bincode(..))` the host inflates, and the form marker its head carries.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn upload_body(plan: &PlanData, tables: &PlanTables) -> Result<(Vec<u8>, [u8; 32]), FileRefusal> {
+    let incoming = incoming_for(plan, tables, Keyed::MarkOnly)?;
+    let form = crate::plan::marker(&incoming.plan);
+    let bytes = bincode::serialize(&incoming).map_err(|_| FileRefusal::Malformed)?;
+    Ok((crate::plan_keep::deflate(&bytes).to_vec(), form))
+}
+
+/// The `Incoming` [`encode`] writes for `plan` held in a world with `tables`.
+fn incoming_for(plan: &PlanData, tables: &PlanTables, keyed: Keyed) -> Result<Incoming, FileRefusal> {
+    // Tier 3 S9-1 fix round — written without a Work Plaque or a Ribbon cell, as admission strips them.
+    let mut stripped = plan.clone();
+    crate::works::scrub::strip_cells(&mut stripped.cells);
+    let plan = &stripped;
     if !crate::plan_wash::is_sound(plan, crate::plan_wash::blocks()) {
         return Err(FileRefusal::Unsound);
     }
@@ -201,10 +230,10 @@ pub fn encode(plan: &PlanData, tables: &PlanTables) -> Result<Vec<u8>, FileRefus
         _ => (None, Vec::new()),
     };
     let mut body = file_form(plan, &ancestors);
-    if let Some(m) = mark {
+    if let Some(m) = mark.filter(|_| keyed == Keyed::OnBody) {
         body.set_mark(m.key);
     }
-    encode_incoming(&Incoming { plan: body, mark, ancestors })
+    Ok(Incoming { plan: body, mark, ancestors })
 }
 
 /// The file bytes of `incoming` exactly as given (no blanking): [`encode`]'s last step, and a test's way to
@@ -292,6 +321,10 @@ pub fn open(path: &std::path::Path) -> Result<Admitted, FileRefusal> {
 pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
     let Incoming { mut plan, mark, ancestors } = incoming;
     blank(&mut plan);
+    // Tier 3 S9-1 fix round — no Plan carries a Work Plaque or a Ribbon (capture leaves them out): a file's are
+    // stripped here, before the soundness check (nothing else left: unsound) and the design hash (so a mark
+    // signed over them no longer checks out).
+    crate::works::scrub::strip_cells(&mut plan.cells);
     plan.marker = None;
     if plan.version > MARKED_PLAN_VERSION {
         return Err(FileRefusal::Malformed);
@@ -317,29 +350,40 @@ pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
 /// Plan as held is returned.
 pub fn record(world: &mut World, admitted: Admitted) -> PlanData {
     let plan = held_plan(world, &admitted);
-    let Admitted { plan: arrived, mark, ancestors } = admitted;
-    if let (Some(m), Some(_)) = (mark, plan.mark) {
-        let design_hash = crate::plan_wash::design_hash(&arrived);
-        match world.plan_tables.marks.get(&m.key) {
-            None => {
-                world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors });
-            }
-            // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
-            // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
-            // ancestor this world has seen. G3b: [`held_plan`] held the Plan unmarked when the fuller row is past
-            // the table cap, so here it always fits.
-            Some(row) if row.design_hash == design_hash => {
-                if let Ok(Some(fuller)) = extended_row(&world.plan_tables, row, &ancestors) {
-                    world.plan_tables.marks.insert(m.key, fuller);
-                }
-            }
-            Some(_) => {}
-        }
-    } else if mark.is_some() {
+    if !merge_mark_row(world, &admitted) && admitted.mark.is_some() && plan.mark.is_none() {
         log::warn!("plan tables: full, or not kept here; an arriving Plan is held unmarked");
     }
     crate::plan_store::remember(&plan);
     plan
+}
+
+/// Tier 3 S6b-2 (plan final §2, §7.4) — the mark-row half of [`record`]: `admitted`'s verified mark joins a keeping
+/// world's `plan_marks` within the table cap ([`held_plan`]'s rule). A row already there for that key and the same
+/// design is **extended**, never shrunk (S11b G1, R17); a row for another design stays. `true` when the row is (now)
+/// this design's. No maker row is written.
+pub fn merge_mark_row(world: &mut World, admitted: &Admitted) -> bool {
+    let Some(m) = admitted.mark else { return false };
+    if held_plan(world, admitted).mark.is_none() {
+        return false;
+    }
+    let design_hash = crate::plan_wash::design_hash(&admitted.plan);
+    match world.plan_tables.marks.get(&m.key) {
+        None => {
+            world.plan_tables.marks.insert(m.key, MarkRow { design_hash, sig: m.sig, ancestors: admitted.ancestors.clone() });
+            true
+        }
+        // S11b G1 (R17, S11-08 in reverse order) — a row first recorded from a shorter lineage (a file whose
+        // ancestry was stripped) is extended by a fuller one, so a later plaque copy is refused for every
+        // ancestor this world has seen. G3b: [`held_plan`] held the Plan unmarked when the fuller row is past
+        // the table cap, so here it always fits.
+        Some(row) if row.design_hash == design_hash => {
+            if let Ok(Some(fuller)) = extended_row(&world.plan_tables, row, &admitted.ancestors) {
+                world.plan_tables.marks.insert(m.key, fuller);
+            }
+            true
+        }
+        Some(_) => false,
+    }
 }
 
 /// S11b G1 (R17) — two lineages of one mark (each oldest first, ending at the parent) laid over each other from
@@ -381,6 +425,17 @@ fn extended_row(tables: &PlanTables, row: &MarkRow, arrived: &[Ancestor]) -> Res
     } else {
         Err(())
     }
+}
+
+/// Tier 3 S6b-2 (plan final §2, §4.1) — is `admitted` refused here by the refused-marks list? Its own mark, the
+/// ancestors it carries, AND the ancestors this world's existing row for its mark key holds (whatever design that
+/// row binds), so an upload that strips its ancestry is still refused for an ancestor this world already knows.
+/// Landed by Agent 2a for the joined build's judge (Agent 4 owns the contract and may move it).
+pub fn ancestry_refused(world: &World, admitted: &Admitted, refused: &crate::refused_marks::Refused) -> bool {
+    let key = admitted.mark.as_ref().map(|m| m.key);
+    let carried = admitted.ancestors.iter().flatten().map(|(_, m)| &m.key);
+    let row = key.and_then(|k| world.plan_tables.marks.get(&k)).map(|r| r.ancestors.as_slice()).unwrap_or(&[]);
+    refused.refuses(key.as_ref(), carried.chain(row.iter().flatten().map(|(_, m)| &m.key)))
 }
 
 /// S11b, S11-08 — the ancestors of this world's row for `admitted`'s mark when [`held_plan`] binds the held Plan

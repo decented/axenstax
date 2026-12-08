@@ -141,6 +141,10 @@ pub enum MobType {
     /// new variants must stay at the end (discriminant order is the wire/
     /// save encoding).
     Crab,
+    /// Tier 3 S8b P1 — the blimp: a mob-shaped vehicle made by using a Blimp Envelope on a block
+    /// (`blimp.rs`). No natural spawn, no breeding, no AI, no `Health` (nothing damages it), never
+    /// `Scattered` (never despawns). Saved as `SavedTamedPetData::Blimp { gas }`. APPENDED LAST.
+    Blimp,
 }
 
 impl MobType {
@@ -185,6 +189,7 @@ impl MobType {
         (&["donkey"], MobType::Donkey),
         (&["mule"], MobType::Mule),
         (&["crab"], MobType::Crab),
+        (&["blimp"], MobType::Blimp),
     ];
 
     fn from_toml_id(id: &str) -> Self {
@@ -264,7 +269,7 @@ pub fn is_rideable(kind: MobType) -> bool {
     // drifting, water-skimming mount (see `nostrich_ride`).
     matches!(
         kind,
-        MobType::Horse | MobType::Donkey | MobType::Mule | MobType::Nostrich
+        MobType::Horse | MobType::Donkey | MobType::Mule | MobType::Nostrich | MobType::Blimp
     )
 }
 
@@ -364,6 +369,7 @@ const DEFS: &[(&str, &str)] = &[
     ("donkey", include_str!("../data/mobs/donkey.toml")),
     ("mule", include_str!("../data/mobs/mule.toml")),
     ("crab", include_str!("../data/mobs/crab.toml")),
+    ("blimp", include_str!("../data/mobs/blimp.toml")),
 ];
 
 /// All mob definitions, loaded once at first access from the baked-in TOML.
@@ -775,6 +781,8 @@ pub fn drops_for(kind: MobType, seed: u32) -> Vec<crate::item::ItemStack> {
         // Pets wave Task 13 — Crab. 1-2 Crab Claws (mirrors the Shark Tooth
         // roll idiom: always at least one, occasionally two).
         MobType::Crab => vec![material(MaterialId::CrabClaw, 1 + roll(seed, 50, 1))],
+        // Tier 3 S8b — a blimp cannot die; a punch gives its Envelope back (`blimp::recover`).
+        MobType::Blimp => vec![],
     }
 }
 
@@ -801,7 +809,7 @@ mod tests {
 
     #[test]
     fn all_mob_tomls_load() {
-        assert_eq!(MOBS.len(), 30, "expected 30 mobs: 19 post-excision + aquatic (Fish/Shark/Glow Squid) + wild fauna (Fox/Polar Bear/Reindeer) + companions (Cat/Parrot) + logistics (Donkey/Mule) + Crab");
+        assert_eq!(MOBS.len(), 31, "expected 31 mobs: 19 post-excision + aquatic (Fish/Shark/Glow Squid) + wild fauna (Fox/Polar Bear/Reindeer) + companions (Cat/Parrot) + logistics (Donkey/Mule) + Crab + the Blimp (Tier 3 S8b)");
         for kind in [
             MobType::Cow, MobType::Chicken,
             MobType::Pig, MobType::Sheep,

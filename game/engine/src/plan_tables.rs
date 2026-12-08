@@ -160,6 +160,24 @@ impl PlanTables {
         self.encoded_bytes().saturating_sub(before).saturating_add(after) <= MAX_TABLE_BYTES
     }
 
+    /// Tier 3 S6b-2 (plan final §2, §7.4) — `drew` first drew `design_hash` here: written only when the design has
+    /// no `drew` yet (never overwritten) and only within [`MAX_TABLE_BYTES`]. `true` when written.
+    pub fn credit_maker(&mut self, design_hash: &DesignHash, drew: Drew) -> bool {
+        if self.makers.get(design_hash).is_some_and(|r| r.drew.is_some()) {
+            return false;
+        }
+        let maker = match self.makers.get(design_hash) {
+            None => encoded_len(&(design_hash, MakerRow { drew: Some(drew.clone()), holds: BTreeMap::new() })),
+            // `None` is one tag byte; `Some(drew)` replaces it.
+            Some(_) => encoded_len(&Some(&drew)).saturating_sub(1),
+        };
+        if self.encoded_bytes().saturating_add(maker) > MAX_TABLE_BYTES {
+            return false;
+        }
+        self.makers.entry(*design_hash).or_default().drew = Some(drew);
+        true
+    }
+
     /// Decisions 2 and 3 — a committed local capture: its mark row, and its design's `drew` if this world has
     /// none yet (never overwritten).
     pub fn record(&mut self, prepared: Prepared) {

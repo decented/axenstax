@@ -474,8 +474,7 @@ impl PipeOut {
         self.queue.overflowed.load(Ordering::Relaxed)
     }
 
-    /// Bytes of frames queued and not yet written.
-    #[cfg(test)]
+    /// Bytes of frames queued and not yet written (every peer's and the server's own: one pipe).
     pub(crate) fn queued_bytes(&self) -> usize {
         self.queue.queued.load(Ordering::Relaxed)
     }
@@ -635,6 +634,12 @@ fn peer_pair(peer: u32, binding: [u8; 32], out: PipeOut) -> (PeerSlot, PipeServe
     (PeerSlot { tx, shared, over: false }, transport)
 }
 
+/// Test only: a peer's transport on `out`, as the reader makes one for `Joined`.
+#[cfg(test)]
+pub(crate) fn test_peer(peer: u32, out: PipeOut) -> PipeServerTransport {
+    peer_pair(peer, [4; 32], out).1
+}
+
 /// One peer of the Keep's room, as the server sees it.
 pub struct PipeServerTransport {
     peer: u32,
@@ -696,6 +701,12 @@ impl ServerTransport for PipeServerTransport {
 
     fn channel_binding(&self) -> Option<[u8; 32]> {
         Some(self.binding)
+    }
+
+    /// Codex review of B1 to B3, fix 1 — the pipe's own queue, shared by every peer and the server's frames:
+    /// Plan bodies are held at its headroom, so they never take a stalled Keep's pipe to its cap.
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.out.queued_bytes())
     }
 
     fn is_closed(&self) -> bool {

@@ -123,6 +123,7 @@ pub fn pack_canonical_window(sp: &ServerPlayer, registry: &crate::block::BlockRe
     for waiting in &sp.window_events.waiting {
         if matches!(&waiting.event, WindowEvent::PackCanonical { actor_respawns, .. } if *actor_respawns != sp.respawns) { continue; }
         match &waiting.event {
+            WindowEvent::PackCanonical { installs: false, .. } => {}
             WindowEvent::Replace { window: replaced, debt: carried, .. }
             | WindowEvent::PackCanonical { window: replaced, debt: carried, .. } => {
                 let prefs = window.view().inv;
@@ -158,6 +159,7 @@ fn event_heap_bytes(event: &WindowEvent) -> Result<usize, super::strict::StrictS
         WindowEvent::Grant(stack) | WindowEvent::RewardGrant { stack, .. } => item_heap_bytes(&stack.item),
         WindowEvent::Take { item, .. } => item_heap_bytes(item),
         WindowEvent::WearArmour { .. } | WindowEvent::WearWeapon { .. } | WindowEvent::WearShield { .. } | WindowEvent::PackView => Ok(0),
+        WindowEvent::LockMaterials { rows } => Ok(rows.capacity() * std::mem::size_of::<(crate::block::BlockId, u32)>()),
         #[cfg(not(target_arch = "wasm32"))]
         WindowEvent::PersonalSync(snapshot) => snapshot.bytes.capacity().checked_mul(2).and_then(|bytes| bytes.checked_add(2 * std::mem::size_of::<crate::protocol::PersonalSnapshot>())).ok_or(StrictStageError::Fit),
         WindowEvent::ContainerView(view) => view_heap_bytes(view, &item_heap_bytes),
@@ -280,7 +282,7 @@ mod tests {
         let bread = Item::Material(crate::item::MaterialId::Bread);
         sp.window_events.debt = CorrectionDebt::from_entries(vec![(bread.clone(), 2)]).unwrap();
         let snapshot = pack_canonical_window(&sp, &registry).unwrap();
-        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt }].into_boxed_slice()).unwrap();
+        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs: true }].into_boxed_slice()).unwrap();
         prepared.commit(&mut sp, 0);
         apply_front(&mut sp, 0, true);
         assert_eq!(sp.window_events.forced_corrections.len(), 1, "pack application cannot erase unrelated forced correction history");
@@ -291,13 +293,42 @@ mod tests {
         assert_eq!(sp.window_events.last_replace, 0, "a pack result is not a lifecycle replacement");
     }
 
+    /// Carrier narrow fix (note 20a): the server's copy follows the same
+    /// install decision as the client. A non-installing canonical (a Mirror
+    /// refusal) changes no holding and sets no fence; an installing one
+    /// installs and fences.
+    #[test]
+    fn carrier_non_installing_canonical_changes_no_holding_on_the_servers_copy() {
+        let registry = crate::block::BlockRegistry::new();
+        for installs in [false, true] {
+            let mut sp = player(InventoryMode::Mirror);
+            sp.inventory.set_slot(0, Some(ItemStack::new_block(crate::block::DIRT, 5)));
+            let snapshot = pack_canonical_window(&sp, &registry).unwrap();
+            sp.inventory.set_slot(0, None);
+            sp.inventory.set_slot(1, Some(ItemStack::new_block(crate::block::STONE, 3)));
+            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs };
+            let prepared = prepare_pack_events(&mut sp, Box::new([event])).unwrap();
+            let number = prepared.last_number();
+            prepared.commit(&mut sp, 0);
+            apply_front(&mut sp, 0, true);
+            let held = |slot| sp.inventory.slot(slot).map(|s| s.count).unwrap_or(0);
+            if installs {
+                assert_eq!((held(0), held(1)), (5, 0), "an installing canonical installs");
+                assert_eq!(sp.window_events.last_canonical, number, "and fences");
+            } else {
+                assert_eq!((held(0), held(1)), (0, 3), "a non-installing canonical keeps the copy");
+                assert_eq!(sp.window_events.last_canonical, 0, "and sets no fence");
+            }
+        }
+    }
+
     #[test]
     fn d2c2_pack_reservation_counts_pending_correction_allocations_without_global_strict_admission() {
         let registry = crate::block::BlockRegistry::new();
         let mut sp = player(InventoryMode::Mirror);
         queue(&mut sp, correction(ItemDelta { take: Vec::new(), give: vec![ItemStack::new_block(crate::block::STONE, 1)] }), 0);
         let snapshot = pack_canonical_window(&sp, &registry).unwrap();
-        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt }].into_boxed_slice()).unwrap();
+        let prepared = prepare_pack_events(&mut sp, vec![WindowEvent::PackCanonical { actor_respawns: 0, window: snapshot.window, debt: snapshot.debt, installs: true }].into_boxed_slice()).unwrap();
         assert_eq!(prepared.last_number(), 2);
         prepared.abandon(&mut sp);
         assert_eq!(sp.window_events.waiting(), 1);
@@ -319,7 +350,7 @@ mod tests {
             let staged = crate::staged_window::stage_container(&raw, &mut cargo, &ContainerClick::Deposit { slot: 0, all: false }, &ctx());
             let admitted = admit_pack_staged(&sp, &registry, &raw, &staged).unwrap();
             assert_eq!(admitted.window.inv.slot(0).unwrap().count, 2, "progression cannot consume or fabricate a deposit source");
-            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: admitted.window, debt: admitted.debt };
+            let event = WindowEvent::PackCanonical { actor_respawns: 0, window: admitted.window, debt: admitted.debt, installs: true };
             let prepared = prepare_pack_events(&mut sp, Box::new([event])).unwrap();
             assert_eq!(prepared.last_number(), 2, "the personal snapshot occupies its real preceding number");
             prepared.abandon(&mut sp);

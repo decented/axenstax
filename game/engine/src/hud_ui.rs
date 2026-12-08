@@ -42,6 +42,7 @@ pub const MIN_VIEWPORT_FOR_CRAFTING: u32 = 600;
 pub fn draw_player_inspect(
     ctx: &egui::Context,
     roster: &HashMap<u32, RemoteIdentity>,
+    copied: &std::collections::HashSet<u32>,
     known: &crate::look_alike::Known,
     cursor_captured: bool,
 ) {
@@ -62,8 +63,12 @@ pub fn draw_player_inspect(
         // expand affordances are only usable with a free cursor anyway.
         .interactable(!cursor_captured)
         .show(ctx, |ui| {
-            for (_slot, id) in entries {
+            for (slot, id) in entries {
                 ui.label(egui::RichText::new(&id.handle).strong().color(GOLD_TEXT));
+                // Guardian copy GC-2 — the name mark, as a line under the name.
+                if copied.contains(slot) {
+                    ui.label(egui::RichText::new(crate::chat_ui::COPY_MARK).small().color(egui::Color32::from_rgb(170, 200, 230)));
+                }
                 if let Some(note) = crate::look_alike::note_for_npub(known, &id.handle, &id.npub) {
                     ui.label(egui::RichText::new(note).small().color(egui::Color32::from_rgb(230, 190, 120)));
                 }
@@ -373,6 +378,7 @@ pub fn draw_build_choice(
     player_index: usize,
     plan_name: &str,
     quote_line: Option<&str>,
+    crew_line: Option<&str>,
 ) -> BuildChoice {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let overlay_rect = egui::Rect::from_min_size(
@@ -425,6 +431,15 @@ pub fn draw_build_choice(
                         egui::RichText::new(line)
                             .size(13.0)
                             .color(egui::Color32::from_rgb(230, 220, 150)),
+                    );
+                }
+                // Tier 3 S7 (T §8) — the place's crew: the member line, the guest line, or none.
+                if let Some(line) = crew_line {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new(line)
+                            .size(13.0)
+                            .color(egui::Color32::from_rgb(190, 220, 170)),
                     );
                 }
                 ui.add_space(12.0);
@@ -2547,6 +2562,28 @@ pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: 
         });
 }
 
+/// Tier 3 S8b P2 — the blimp's gas bar (player 0, top-centre, where the Nostrich speedometer sits):
+/// four segments by `band` (`blimp::gas_band`); band 0 reads "low".
+pub fn draw_blimp_gas(ctx: &egui::Context, viewport: &ViewportRect, band: u8) {
+    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let meter: String = (0..4).map(|i| if i < band { '▰' } else { '▱' }).collect();
+    let label = if band == 0 { format!("Gas {meter}  low") } else { format!("Gas {meter}") };
+    let approx_w = 160.0_f32;
+    let origin = egui::pos2(vp.x + vp.width / 2.0 - approx_w / 2.0, vp.y + 46.0);
+    let fg = if band == 0 { egui::Color32::from_rgb(255, 170, 120) } else { egui::Color32::from_rgb(200, 230, 255) };
+    egui::Area::new(egui::Id::new("blimp_gas"))
+        .fixed_pos(origin)
+        .interactable(false)
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            egui::Frame::popup(&ctx.global_style())
+                .fill(egui::Color32::from_rgba_premultiplied(20, 30, 45, 220))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(label).size(16.0).color(fg).strong());
+                });
+        });
+}
+
 pub fn draw_scenario_hud(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -3514,7 +3551,7 @@ mod phone_placement_tests {
     #[test]
     fn the_build_choice_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new(("build_choice", 0usize)), |ctx, vp| {
-            draw_build_choice(ctx, vp, 0, "Cottage", Some("Locks at the start: 3\u{00D7} Stone."));
+            draw_build_choice(ctx, vp, 0, "Cottage", Some("Locks at the start: 3\u{00D7} Stone."), Some(crate::places::crews::MEMBER_LINE));
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the build-choice panel");
         assert!(rect.top() >= 0.0, "the build-choice panel {rect:?} starts above the screen");

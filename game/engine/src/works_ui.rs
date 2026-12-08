@@ -1,0 +1,283 @@
+//! Tier 3 S9-3 — the Foundation Stone window (Spec W §3.3, §3.5; plan §S9-3), a local seat's only. The player
+//! calls the block the Cornerstone.
+//!
+//! Before a Work is chosen it lists the Works, each with "Choose" (enabled when the site passes) or the line that
+//! says why the site does not, and the stages. (The two-sizes statement of Spec W §3.5 is not shown: the village's
+//! hands, the Raise and the gift it speaks of are not built yet, and the window says nothing the game does not do.
+//! It comes back with them.) After, it shows the chosen Work: when it was
+//! chosen, its stages with the one under way marked, and, in a Build step, "Build the <stage>" with what it would
+//! lock (S9-4); while that build is under way, "Stop the build" for its starter only. In a `--no-lend` process it says
+//! only that Great Works can't be raised there.
+//!
+//! The window draws what it is handed ([`StoneView`]); the game decides (`works_game`). No text is typed here and
+//! no person is named.
+
+use crate::works::def::{StepDef, WorkDef};
+
+/// The window's title: the block's name to the player.
+pub const TITLE: &str = "Cornerstone";
+
+/// What one Work row of the list shows before one is chosen.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub id: u8,
+    pub name: String,
+    /// `None`: the site passes. Else the line that says why it does not.
+    pub refusal: Option<&'static str>,
+}
+
+/// What the window shows this frame.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoneView {
+    /// `--no-lend`: one line.
+    Asleep,
+    /// No Work chosen at this stone yet.
+    Choose { choices: Vec<Choice>, note: Option<&'static str> },
+    /// The Work chosen here; `build` in a Build step (S9-4).
+    Chosen {
+        id: u8,
+        name: String,
+        chosen_day: u32,
+        stage: u8,
+        raised: bool,
+        build: Option<BuildOffer>,
+        /// The Keystones step's row (S9-5), in that step only.
+        keystones: Option<crate::works::sockets::KeystonesView>,
+        /// The Grown step's counts (S9-6 carry-in), in that step only.
+        garden: Option<crate::works::garden::GardenView>,
+        /// The Raise step's row (S9-7), in that step only.
+        raise: Option<crate::works::raise::RaiseView>,
+        note: Option<&'static str>,
+    },
+}
+
+/// A Build step's row in the window (S9-4).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BuildOffer {
+    /// No stage build yet: "Build the <stage>" and the line of what it locks (`plan_ui::ghost_price_line`).
+    Start { label: String, quote: Vec<(crate::block::BlockId, u32)>, price: String },
+    /// The stage build is under way; `may_stop` for the seat that paid for it only; `crew` while the place's crew
+    /// raises it (`places::crews::boosted`: four cells a machine beat; else two, as any build).
+    UnderWay { may_stop: bool, crew: bool },
+}
+
+/// "Stop the build", the payer's button.
+pub const STOP_LABEL: &str = "Stop the build";
+/// The line beside a stage build the place's crew is raising.
+pub const UNDER_WAY_CREW_LINE: &str = "The place's builders are raising this stage.";
+/// The line beside a stage build with no crew (the place has none for it now).
+pub const UNDER_WAY_LINE: &str = "This stage is being built.";
+
+/// The line beside a stage build under way.
+pub const fn under_way_line(crew: bool) -> &'static str {
+    if crew { UNDER_WAY_CREW_LINE } else { UNDER_WAY_LINE }
+}
+
+/// What the window asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StoneOutcome {
+    InProgress,
+    Closed,
+    /// Choose the Work with this id.
+    Pick(u8),
+    /// Start the stage build, at the quote shown (S9-4).
+    Build,
+    /// Stop the stage build (the starter's, S9-4).
+    Stop,
+}
+
+/// A step, in the stage list.
+pub fn step_words(step: &StepDef) -> String {
+    match step {
+        StepDef::Build => "build it".to_string(),
+        StepDef::Keystones { count, .. } => format!("set {count} Keystones"),
+        StepDef::Grown { .. } => "grow a living garden round it".to_string(),
+        StepDef::Raise { hands } => format!("raise it together, {hands} hands on the lamp"),
+    }
+}
+
+/// The stage list: one line per stage, "<n>. <Stage>: <steps>".
+pub fn stage_lines(def: &WorkDef) -> Vec<String> {
+    def.stages
+        .iter()
+        .enumerate()
+        .map(|(i, s)| format!("{}. {}: {}", i + 1, s.name, s.steps.iter().map(step_words).collect::<Vec<_>>().join(", then ")))
+        .collect()
+}
+
+/// The Keystones step's lines (S9-5, fix round): how many of the Work's sockets are set (a number about the Work, never
+/// about a person), the person-or-villager rule, a socket that needs clearing, and a villager hand only when the
+/// viewing seat can use it (`KeystonesView::hand_ready`).
+pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
+    let mut out = vec![format!("Keystones set: {} of {}.", k.set, k.count), KEYSTONE_RULE_LINE.to_string()];
+    if k.occupied > 0 {
+        out.push(format!("A socket holds something else. {}", crate::works::sockets::CLEAR_SOCKET));
+    }
+    if k.hand_ready {
+        out.push(KEYSTONE_HAND_LINE.to_string());
+    }
+    out
+}
+
+/// The rule, under the count: each Keystone is set by a different person, or by a villager's hand beside one of theirs.
+pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one.";
+/// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
+pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
+
+/// The Grown step's line (S9-6 carry-in): the columns of the ring grown since the step began and the kinds among them,
+/// against what the step needs. Numbers about the Work, never about a person; each shown at most at its need (the
+/// step completes at the next works beat once both are met).
+pub fn garden_line(g: &crate::works::garden::GardenView) -> String {
+    format!(
+        "Garden grown: {} of {} columns, {} of {} kinds.",
+        g.columns.min(g.cells),
+        g.cells,
+        g.kinds_now.min(u16::from(g.kinds)),
+        g.kinds
+    )
+}
+
+/// How a Raise is held (S9-7): the line under the count.
+pub const RAISE_HOW_LINE: &str = "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this window.";
+
+/// The Raise step's lines (S9-7): hands holding now and villager hands ready, against what the step needs (numbers
+/// about the Work, never about a person), how to hold, and a waiting raising's line.
+pub fn raise_lines(r: &crate::works::raise::RaiseView) -> Vec<String> {
+    let mut out = vec![format!("Hands on the Cornerstone: {} of {}.", (r.holding.saturating_add(r.ready)).min(r.hands), r.hands)];
+    if r.ready > 0 {
+        out.push(format!("Villager hands ready: {}.", r.ready.min(r.hands.saturating_sub(1))));
+    }
+    out.push(RAISE_HOW_LINE.to_string());
+    if let Some(w) = r.wait {
+        out.push(w.to_string());
+    }
+    out
+}
+
+/// "Build the <stage>" for the stage under way.
+pub fn build_label(def: &WorkDef, stage: u8) -> String {
+    let name = def.stages.get(usize::from(stage)).map_or("next stage", |s| s.name.as_str());
+    format!("Build the {}", name.to_lowercase())
+}
+
+/// Draw the window for seat `player_index` in its `viewport` (physical pixels).
+pub fn draw_stone_ui(ctx: &egui::Context, viewport: &crate::screen::ViewportRect, player_index: usize, view: &StoneView) -> StoneOutcome {
+    let mut outcome = StoneOutcome::InProgress;
+    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let mut open = true;
+    egui::Window::new(TITLE)
+        .id(egui::Id::new(("work_stone_window", player_index)))
+        .open(&mut open)
+        .resizable(false)
+        .collapsible(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(centre)
+        .constrain_to(bounds)
+        .max_width(bounds.width())
+        .max_height(bounds.height())
+        .show(ctx, |ui| {
+            ui.set_max_width((bounds.width() - 24.0).max(1.0));
+            egui::ScrollArea::vertical()
+                .id_salt(("work_stone_body", player_index))
+                .max_height((bounds.height() - 96.0).max(16.0))
+                .show(ui, |ui| draw_body(ui, view, &mut outcome));
+            ui.add_space(6.0);
+            if ui.button("Done").clicked() {
+                outcome = StoneOutcome::Closed;
+            }
+        });
+    if !open {
+        outcome = StoneOutcome::Closed;
+    }
+    outcome
+}
+
+fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
+    match view {
+        StoneView::Asleep => {
+            ui.label(crate::works::pick::ASLEEP_LINE);
+        }
+        StoneView::Choose { choices, note } => {
+            ui.label("Choose a Great Work for this place.");
+            for c in choices {
+                ui.add_space(6.0);
+                ui.heading(c.name.as_str());
+                if let Some(def) = crate::works::def::work(c.id) {
+                    for line in stage_lines(def) {
+                        ui.label(egui::RichText::new(line).size(12.0));
+                    }
+                }
+                match c.refusal {
+                    None => {
+                        if ui.button(format!("Choose {}", c.name)).clicked() {
+                            *outcome = StoneOutcome::Pick(c.id);
+                        }
+                    }
+                    Some(why) => {
+                        ui.add_enabled(false, egui::Button::new(format!("Choose {}", c.name)));
+                        ui.label(egui::RichText::new(why).weak());
+                    }
+                }
+            }
+            if let Some(n) = note {
+                ui.label(egui::RichText::new(*n).weak());
+            }
+        }
+        StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, garden, raise, note } => {
+            ui.heading(name.as_str());
+            ui.label(format!("Chosen on day {chosen_day}."));
+            if let Some(def) = crate::works::def::work(*id) {
+                for (i, line) in stage_lines(def).into_iter().enumerate() {
+                    let mark = if *raised || i < usize::from(*stage) {
+                        "done"
+                    } else if i == usize::from(*stage) {
+                        "now"
+                    } else {
+                        ""
+                    };
+                    ui.label(if mark.is_empty() { line } else { format!("{line} ({mark})") });
+                }
+                match build {
+                    Some(BuildOffer::Start { label, price, .. }) => {
+                        ui.add_space(4.0);
+                        ui.label(egui::RichText::new(price.as_str()).size(12.0));
+                        if ui.button(label.as_str()).clicked() {
+                            *outcome = StoneOutcome::Build;
+                        }
+                    }
+                    Some(BuildOffer::UnderWay { may_stop, crew }) => {
+                        ui.add_space(4.0);
+                        ui.label(under_way_line(*crew));
+                        if *may_stop {
+                            if ui.button(STOP_LABEL).clicked() {
+                                *outcome = StoneOutcome::Stop;
+                            }
+                        } else {
+                            ui.label(egui::RichText::new(crate::works::build::ONLY_THE_STARTER).weak());
+                        }
+                    }
+                    None => {}
+                }
+                if let Some(k) = keystones {
+                    ui.add_space(4.0);
+                    for line in keystone_lines(k) {
+                        ui.label(line);
+                    }
+                }
+                if let Some(g) = garden {
+                    ui.add_space(4.0);
+                    ui.label(garden_line(g));
+                }
+                if let Some(r) = raise {
+                    ui.add_space(4.0);
+                    for line in raise_lines(r) {
+                        ui.label(line);
+                    }
+                }
+            }
+            if let Some(n) = note {
+                ui.label(egui::RichText::new(*n).weak());
+            }
+        }
+    }
+}

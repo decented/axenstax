@@ -141,12 +141,10 @@ pub struct Route {
 }
 impl Route {
     pub fn matches(&self, ev: &Event) -> bool {
-        let tags: Vec<_> = ev.tags.iter().collect();
         ev.pubkey.to_bytes() == self.author
             && ev.kind == Kind::Custom(super::STORED_KIND)
             && ev.created_at.as_secs() <= self.until
-            && tags.len() == 1
-            && tags[0].as_slice() == ["p", hex::encode(self.recipient).as_str()]
+            && super::stored_recipient_tag(ev, self.until).as_deref() == Some(hex::encode(self.recipient).as_str())
     }
 }
 fn subscription() -> Result<String> {

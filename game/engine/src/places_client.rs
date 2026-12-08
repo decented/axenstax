@@ -221,13 +221,41 @@ impl<V> RemotePlaces<V> {
 // ── What the joined client predicts from ─────────────────────────────
 
 /// The Place (by key) whose safety covers block column `(x, z)`, as the client's views say:
-/// the live view whose footprint holds it, when that view is safe. (A later gift's halo outside
-/// a footprint is not on the wire yet; S9 adds it.)
+/// the live view whose footprint holds it, when that view is safe; otherwise (Tier 3 S9-9) the
+/// lowest-keyed safe view whose raised Great Work's halo covers it (`PlaceView.works`, a state Raised
+/// lesser or full, the Work's gift `extra_chunks` past the footprint), as `places::boons::safe_at`
+/// answers on the authority. A prediction only: a death's keep is the authority's (`DiedOf`).
 pub fn safe_at(places: &RemotePlaces<PlaceView>, x: i32, z: i32) -> Option<PlaceKey> {
+    let (cx, cz) = (PlaceKey::column_of(x), PlaceKey::column_of(z));
+    if let Some((k, _, _)) = places.live_at_column(cx, cz).filter(|(_, _, v)| v.safe) {
+        return Some(k);
+    }
     places
-        .live_at_column(PlaceKey::column_of(x), PlaceKey::column_of(z))
+        .live()
         .filter(|(_, _, v)| v.safe)
+        .filter(|(k, _, v)| halo_reach(v).is_some_and(|r| (cx - k.cx).abs() <= r && (cz - k.cz).abs() <= r))
         .map(|(k, _, _)| k)
+        .min()
+}
+
+/// The widest halo a view's raised Works give, in chunk columns from the Place's key column (the footprint's half
+/// plus the gift's `extra_chunks`), as `works::raise::rebuild_halos` reckons it.
+fn halo_reach(v: &PlaceView) -> Option<i32> {
+    let half = (crate::places::state::FOOTPRINT / 2) as i32;
+    v.works
+        .iter()
+        .enumerate()
+        .filter_map(|(i, w)| {
+            let w = w.as_ref()?;
+            let def = crate::works::def::work(u8::try_from(i + 1).ok()?)?;
+            let gift = match w.state {
+                crate::works_wire::STATE_RAISED_FULL => def.gift_full.as_ref(),
+                crate::works_wire::STATE_RAISED_LESSER => def.gift_lesser.as_ref(),
+                _ => None,
+            }?;
+            Some(half + i32::from(gift.extra_chunks))
+        })
+        .max()
 }
 
 /// `places::boons::boons_at` for a joined client, answered from its `RemotePlaces` (live views

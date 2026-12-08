@@ -145,6 +145,15 @@ impl LoggedOp {
     }
 }
 
+/// Carrier narrow fix (note 22) — the auto-refill value the joiner's window
+/// uses now. The action in flight is judged with the preferences it was
+/// pressed with, so a Settings change made during the flight is held (locally
+/// and on the wire) and takes effect at retirement
+/// (`GameState::settle_held_auto_refill`).
+pub fn refill_now(carrier_in_flight: bool, window: bool, setting: bool) -> bool {
+    if carrier_in_flight { window } else { setting }
+}
+
 /// A client's window ops waiting to be sent, oldest first, each with the
 /// window's digest after it.
 #[derive(Debug, Default)]
@@ -949,6 +958,11 @@ fn serve_container(
     let r_gain = container_window::player_gain(real_pre.as_ref(), r_after.as_ref());
     let believed_by_item = believed_units(sp, &r_gain);
     let believed: u32 = believed_by_item.iter().map(|(_, n)| *n).fold(0, u32::saturating_add);
+    // Tier 3 S8g-2 (B3) — a hook the copy lacks is never believed, in any mode.
+    if believed_by_item.iter().any(|(item, n)| *n > 0 && never_believed(item)) {
+        log::debug!("{}'s container op {} refused: a never-believed item", sp.display_name, pkt.op_seq);
+        return refused_container_op(sp, world, pkt, click, Some(seen), Some(p), believed);
+    }
     if believed > 0 && !creative && !sp.container_sent.believed.try_take(believed, now) {
         log::debug!("{}'s container op {} refused: {believed} believed unit(s) past the bound", sp.display_name, pkt.op_seq);
         return refused_container_op(sp, world, pkt, click, Some(seen), Some(p), believed);
@@ -1126,6 +1140,14 @@ fn view_correction(sp: &ServerPlayer, real: container_window::ContainerRef, invo
 /// believed (bounded, tallied) instead of paid with a different one — or,
 /// when the copy's own run deposited its own piece of that kind in the same
 /// op, swapped for it (C3b-fix-e, [`durability_swaps`]).
+/// Tier 3 S8g-2 (plan §5, B3) — an item the server never believes a joiner holds: a Grappling
+/// Hook (its possession is what lets a body fire a rope). A Q-drop, a container deposit or a
+/// believed pay of one the server's copy lacks is refused, in every mode, whatever the bound.
+/// Tier 3 S8b P1 — and a Blimp Envelope: a joiner places only an Envelope the server's copy holds.
+pub fn never_believed(item: &crate::item::Item) -> bool {
+    crate::grapple::is_hook(Some(item)) || crate::blimp::is_envelope(item)
+}
+
 fn believed_units(sp: &ServerPlayer, r_gain: &container_window::ItemCounts) -> Vec<(crate::item::Item, u32)> {
     let w = crate::window_events::effective_window(sp);
     r_gain
@@ -1162,6 +1184,10 @@ pub fn believe_pay(sp: &mut ServerPlayer, item: &crate::item::Item, n: u32, now:
     let short = pay_short(sp, item, n);
     if short == 0 {
         return Ok(0);
+    }
+    // Tier 3 S8g-2 (B3) — some items are never believed, in any mode.
+    if never_believed(item) {
+        return Err(short);
     }
     if sp.container_sent.believed.try_take(short, now) {
         Ok(short)
@@ -1449,6 +1475,23 @@ pub fn note_served(sp: &mut ServerPlayer, pkt: &WindowOpPacket, served: &Served,
 
 #[cfg(test)]
 mod tests {
+    /// Carrier note 22: a refill change made while a carrier flies is held
+    /// locally and on the wire; at retirement it takes effect and its
+    /// `SetAutoRefill` is the first thing sent.
+    #[test]
+    fn take_defers_the_refill_change_while_a_carrier_flies() {
+        let mut log = OpLog::default();
+        assert_eq!(log.take(false, 1).len(), 1, "the session starts by sending its setting");
+        let window = refill_now(true, false, true);
+        assert!(!window, "the window keeps the value the flying action was pressed with");
+        assert!(log.take(window, 2).is_empty(), "nothing goes on the wire during the flight");
+        let window = refill_now(false, window, true);
+        assert!(window, "at retirement the held value takes effect");
+        let sent: Vec<_> = log.take(window, 3).into_iter().map(|l| l.op).collect();
+        assert_eq!(sent, vec![WireWindowOp::SetAutoRefill { on: true }]);
+        assert!(!refill_now(false, true, false) && refill_now(true, true, false), "both directions");
+    }
+
     use super::*;
 
     #[test]

@@ -84,6 +84,10 @@ pub enum FuzzyKind {
     Paper,
     /// Any sapling species (the Commons Stone's centre).
     Sapling,
+    /// Tier 3 S9-1 — any dye colour (a Keystone's dye, `item::DYES`).
+    Dye,
+    /// Tier 3 S9-1 — a Keystone's core: a gem or a copper ingot (`crafting::KEYSTONE_CORES`).
+    KeystoneCore,
 }
 
 /// One line of a recipe's shapeless bill of materials (display + search +
@@ -679,6 +683,25 @@ fn card(
     RecipeCard { name: name.to_string(), output, ingredients, example_grid, category, station, usage: None }
 }
 
+/// The shapeless bill of an exact grid: each distinct cell, counted, in the order it first appears (rows top to
+/// bottom, each left to right). Only for a recipe with no fuzzy cell (a set the matcher accepts, such as any log):
+/// the bill of a grid is then exactly what the grid takes.
+pub(crate) fn bill_of_grid(grid: &[[CraftSlot; 3]; 3]) -> Vec<RecipeIngredient> {
+    let mut bill: Vec<RecipeIngredient> = Vec::new();
+    for slot in grid.iter().flatten() {
+        let item = match *slot {
+            CraftSlot::Empty => continue,
+            CraftSlot::Block(b) => Item::Block(b),
+            CraftSlot::Material(m) => Item::Material(m),
+        };
+        match bill.iter_mut().find(|ing| ing.item == item) {
+            Some(ing) => ing.count += 1,
+            None => bill.push(RecipeIngredient::fixed(item, 1)),
+        }
+    }
+    bill
+}
+
 fn mat(id: MaterialId, n: u8) -> RecipeIngredient {
     RecipeIngredient::fixed(Item::Material(id), n)
 }
@@ -1114,6 +1137,12 @@ fn push_more_literal_cards(out: &mut Vec<RecipeCard>) {
         grid(&[(0, 0, CraftSlot::Block(block::GLASS)), (1, 0, CraftSlot::Material(M::CopperIngot)), (2, 0, CraftSlot::Material(M::CopperIngot))]),
         RecipeCategory::Tools)
         .with_usage("Hold right-click (or the use button) to look through it and see far. C does it too. You walk slowly while looking."));
+    // Tier 3 S8g — the Grappling Hook: iron over rope over copper, at the workbench.
+    out.push(tool_card("Grappling Hook", Tool::new(ToolType::GrapplingHook, ToolMaterial::Wood),
+        vec![mat(M::IronIngot, 1), mat(M::Rope, 1), mat(M::CopperIngot, 1)],
+        grid(&[(0, 0, CraftSlot::Material(M::IronIngot)), (1, 0, CraftSlot::Material(M::Rope)), (2, 0, CraftSlot::Material(M::CopperIngot))]),
+        RecipeCategory::Tools)
+        .with_usage("Hold it in your off-hand (F) and press G to fire it into a block, then hang on the rope. Space reels in, Shift reels out, G lets go."));
     out.push(card("Market Bell", ItemStack::new_material(M::MarketBellItem, 1),
         vec![mat(M::IronIngot, 2), blk(block::OAK_PLANKS, 1)],
         grid(&[(0, 0, iron), (1, 0, iron), (2, 0, p)]), RecipeCategory::Stations));
@@ -1439,6 +1468,51 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S8a — Gas Works: 4 iron blocks, 2 glass, 2 copper ingots and 1 Bloomery, shaped → 1. The grid
+    // is the matcher's own data line (`crafting::GAS_WORKS_PATTERN`), and the bill is counted from that same
+    // line (`bill_of_grid`), so neither the card, its bill nor the reverse-uses index can drift from it.
+    out.push(card(
+        "Gas Works",
+        ItemStack::new_block(block::GAS_WORKS, 1),
+        bill_of_grid(&crate::crafting::GAS_WORKS_PATTERN),
+        crate::crafting::GAS_WORKS_PATTERN,
+        RecipeCategory::Stations,
+    ));
+
+    // Tier 3 S8b P1 — the Blimp Envelope: 6 wool, 1 iron ingot and 2 leads, shaped → 1. Grid and bill from the
+    // matcher's own data line (`crafting::BLIMP_ENVELOPE_PATTERN`).
+    out.push(card(
+        "Blimp Envelope",
+        ItemStack::new_material(crate::item::MaterialId::BlimpEnvelope, 1),
+        bill_of_grid(&crate::crafting::BLIMP_ENVELOPE_PATTERN),
+        crate::crafting::BLIMP_ENVELOPE_PATTERN,
+        RecipeCategory::Transport,
+    ));
+
+    // Tier 3 S9-1 — the Foundation Stone of a Great Work (shown as "Cornerstone"): 4 cobblestone round a
+    // Blueprint Paper → 1. Grid and bill from the matcher's own data line (`crafting::WORK_STONE_PATTERN`).
+    out.push(card(
+        "Cornerstone",
+        ItemStack::new_block(block::WORK_STONE, 1),
+        bill_of_grid(&crate::crafting::WORK_STONE_PATTERN),
+        crate::crafting::WORK_STONE_PATTERN,
+        RecipeCategory::Building,
+    ));
+    // Tier 3 S9-1 — a Keystone: 4 cobblestone, any dye and a gem or a copper ingot → 1. The grid is the matcher's
+    // data line (`crafting::WORK_KEYSTONE_PATTERN`, a blue dye and a copper ingot shown); the dye and the core
+    // are fuzzy, so any colour and any of `crafting::KEYSTONE_CORES` count as held.
+    out.push(card(
+        "Keystone",
+        ItemStack::new_block(block::WORK_KEYSTONE, 1),
+        vec![
+            blk(block::COBBLESTONE, 4),
+            RecipeIngredient { item: Item::Material(M::BlueDye), count: 1, fuzzy: Some(FuzzyKind::Dye) },
+            RecipeIngredient { item: Item::Material(M::CopperIngot), count: 1, fuzzy: Some(FuzzyKind::KeystoneCore) },
+        ],
+        crate::crafting::WORK_KEYSTONE_PATTERN,
+        RecipeCategory::Building,
+    ));
+
     // Tier 3 S12a — Gate Arch: 6 cobblestone, 1 iron ingot and 1 Track, shaped → 1 (a workbench recipe).
     out.push(card(
         "Gate Arch",
@@ -1635,6 +1709,10 @@ fn item_satisfies(inv_item: &Item, ing: &RecipeIngredient) -> bool {
         Some(FuzzyKind::Sapling) => {
             matches!(inv_item, Item::Block(b) if block::is_sapling_block(*b))
         }
+        Some(FuzzyKind::Dye) => matches!(inv_item, Item::Material(m) if crate::item::DYES.contains(m)),
+        Some(FuzzyKind::KeystoneCore) => {
+            matches!(inv_item, Item::Material(m) if crate::crafting::KEYSTONE_CORES.contains(m))
+        }
         None => match (inv_item, &ing.item) {
             (Item::Block(a), Item::Block(b)) => a == b,
             (Item::Material(a), Item::Material(b)) => a == b,
@@ -1800,7 +1878,7 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_359_cards() {
+    fn the_catalogue_has_367_cards() {
         // Exact count locks the catalogue size (295 as of 2026-09-07: 294 prior
         // + 1, the Windmill card, Wind/Copper/Electricity wave §2.2. The 294
         // was 293 + the Water Wheel card, Spec 48 Phase 4; the 293 was 292 +
@@ -1823,7 +1901,11 @@ mod tests {
         // 359 after main 0.2.43 merged in: + the Spyglass.
         // 361 as of Tier 3 S12a: + the Gate Arch and the Signal Lamp.
         // 362 as of playtest 12-01 (P2): + the Ladder.
-        assert_eq!(all_cards().len(), 362, "catalogue size changed to {}", all_cards().len());
+        // 363 as of Tier 3 S8a: + the Gas Works.
+        // 364 as of Tier 3 S8g-1: + the Grappling Hook.
+        // 366 as of the Tier 3 S9 merge: + the Cornerstone (the Foundation Stone of a Great Work) and the Keystone.
+        // 367 as of Tier 3 S8b: + the Blimp Envelope.
+        assert_eq!(all_cards().len(), 367, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

@@ -242,6 +242,129 @@ stored anywhere is fetched or deleted by the game on the player's behalf without
 `nothing_is_stored_on_a_server_the_player_does_not_own` (a list of every outbound write, each classed as
 handshake, sign-in, direct to a host, or the player's own Keep).
 
+#### §1a survey (as found, 2026-12-08)
+Read-only survey of `game/engine/src` (native and web) and the web page's scripts on `journey-spec` at 7699f946.
+Paths are under `game/engine/src` unless named. Classes: HS handshake, SI sign-in, DH direct to a host, OK the
+player's own Keep, PS public storage.
+
+**Writes**
+
+| # | Where | What is written | To where | Trigger | Build | Class |
+|---|-------|-----------------|----------|---------|-------|-------|
+| 1 | `online_join.rs:236` | Sealed join offer, kind 20900 (NIP-44, runtime key, persona attestation inside) | player's "Your relays" | player's Join with a contact or invite | native | HS (ephemeral kind) |
+| 2 | `online_host.rs:845` | Sealed join answer, kind 20901 | host's "Your relays" | an offer arriving while the player hosts online | native | HS |
+| 3 | `fray_play.rs:47` (fray `decented-net` `rendezvous.rs`) | Room-code offer/answer, kinds 20910/20911 | player's relays (Fray's defaults switched off) | Host Game / Join by room code, Keep join by code | native | HS |
+| 4 | `nat/stun.rs:174` | STUN binding request | `stun.l.google.com`, `stun.cloudflare.com` | hosting or joining online | native | HS (nothing rests) |
+| 5 | `nat/upnp.rs:123`, `:202` | UPnP port mapping | the player's own router | hosting online | native | HS |
+| 6 | `discovery.rs:34` | LAN beacon, UDP 7705 broadcast | this network only | hosting | native | HS |
+| 7 | `server_card_publish.rs:44` (`server_main.rs:1330`), retract `:74` (`server_main.rs:1308`) | Server Card, kind 30422 (addressable: name, about, region, endpoint, capacity, privacy), 5-minute heartbeat; NIP-09 kind 5 on turning off | `--card-relays`, else `PUBLIC_DEFAULT_RELAYS` | operator's `--announce` or console `announce` (opt-in, off by default) | dedicated server | HS per the brief, but it rests (see doubts) |
+| 8 | `native_signin.rs:236`, `:245`, `:473` (vendored `signet-nip46-client`) | NIP-46 requests, kind 24133, including signing 21236 auth, 31000-bound joins, 30420 player attestation | player's relays / the bunker's relays | player's QR or paste sign-in; restore at start | native | SI (ephemeral) |
+| 9 | `persona_gate.rs:313`, `admin/records.rs` | Local challenge 21236 (audience `axenstax-local-signin`) and admin records 27424, signed over the permissions pairing | the signer's relays (24133 only); the records stay in `profile/admin.json`, `grants.json` | sign-in on an administered machine; admin actions | native | SI (records never published) |
+| 10 | `server_main.rs:813`, `:859` (`admin_relay.rs:144`) | Operator admin command, kind 27422 | `--admin-relay`, default `PUBLIC_DEFAULT_RELAYS[0]` | operator's `--admin-publish` / `--admin-sign` CLI | dedicated server CLI | SI (ephemeral kind) |
+| 11 | `server_identity/pairing.rs:150` | Operator NIP-46 pairing (signs 30420 attestation, 27421 claim locally) | pair relay | operator's `--pair` | dedicated server | SI |
+| 12 | `ws_transport.rs:334`, QUIC (`network.rs`, `online_host.rs`), Fray QUIC | Game traffic, chunk push, personal snapshots (`personal_sync.rs`), Plan uploads (`plan_upload_client.rs`), live handover stream | the host's own machine | joining / hosting | native | DH |
+| 13 | `handover/live/source/publish.rs:153` (`handover/stored.rs:367`, `:486`), `handover/live/resumer.rs:789`, `:804` | Sealed handover Prepared / Committed certificates: **kind 1099, a regular (stored) event**, NIP-44 to the recipient, up to 24 KiB, no NIP-40 expiry tag; the resumer re-publishes ("copy") a retired one to further relays | the relays in the invitation's root context (the host's "Your relays", public by default) | host's "Hand this world to …" plus the recipient's consent; resumer after a crash | native | **PS** (sealed, small, but rests) |
+| 14 | `hosted_server.rs:2477` (`kithmoot_keeper.rs:120`, child `kithmoot-agent`) | World chat bridged to a KithMoot room (messages and room state, written by the Node child) | `AXENSTAX_ROOM_RELAYS` only (no default; trotters refused by `world_room::lint_relays`) | host's `/room join <link>` with the env var set | native host | **PS** if those relays are public (see doubts) |
+| 15 | `keep_world.rs`, `keep_pipe.rs` | The world, as the Keep's child process (stdin/stdout, no socket) | the player's own Keep (Ingle) | Keep starts `--keep-world` | native | OK |
+| 16 | `relays_ui.rs:173` | WebSocket open only (reachability check, no frame) | each listed relay | opening "Your relays" | native | HS (nothing sent) |
+| 17 | `menu.rs:1401` (`world_detail_ui.rs:202`, `save.rs:4164`) | "Keep in your Stash" toggle: writes `WorldMeta.cloud_save` to disk only; hidden while `STASH_UPLOADS = false`, and no uploader exists | this machine | none (entry not drawn) | native | none (dead) |
+| 18 | `open_stash.rs:115`-`125`, `game_loop.rs:6991`-`7074`; `tools/sites/game/static/cloud.js:178` | Beacon follow/publish externs (kind 30820 + Blossom, historically) | nothing: `cloud.js` stubs answer "unavailable"; Beacon/Blossom bundles deleted | web only, inert | web | none (dead) |
+| 19 | `cloud.js:131`, `texturepacks.js`, `world_store.js:305`, `loading-screen.js` | Same-origin GETs (skin proxy, packs, exhibits, tips); saves in IndexedDB/localStorage | the game site | player actions | web | no write |
+
+No other `["EVENT", …]` frame, `EventBuilder` publish, HTTP POST/PUT or Blossom upload was found in the
+built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game.
+
+**Reads of stored data (not writes)**
+
+- `signet_contacts/relay.rs:49` (`sync.rs`, `ack_wait.rs`): reads mySignet's contacts projection, **kind 30078**,
+  and its stored ack copy, written by Signet's rail on public relays (Friends column "Connect", "Sync now").
+- `server_resolve_native.rs:36`: reads Server Cards 30422 and attestations (My Servers resolve).
+- `nostr_release.rs:159`: reads the signed release, kind 30063; `update_check.rs:40` GETs `latest.json`;
+  `self_update.rs:197` downloads the AppImage.
+- `handover/live/resumer.rs:700`, `:731`: lookup and readback of kind 1099 certificates.
+- `mc_import.rs:340`, `:362`: Mojang profile and skin GETs (the username is sent, and the screen says so).
+- `my_servers.rs`, `keeps.rs`, `persona_store.rs`, `profile_bundle.rs`, `postcard.rs`: local files only.
+
+**Doubtful**
+
+- Row 7, the Server Card: an operator's addressable event that rests on public relays for as long as
+  announce is on. It names a server, not a player, and red line 1 allows it as opt-in self-publication, but it is
+  not "nothing rests there". Owner call: keep as handshake, or require it on the operator's own relay.
+- Row 13, kind 1099: the sealed certificates are needed for a crash-safe handover, but they are stored events
+  with no expiry on public relays (a ciphertext and two pubkeys, the host runtime and the recipient).
+- Row 14, KithMoot: what the agent publishes (kinds, whether messages persist) is in the external Node
+  package and was not read; relays are whatever the host puts in the env var, which may be public.
+- Signet's kind 30078 projection (read): stored on a relay the player does not own, but written by Signet, not
+  by the game; B27 says "grant … not stored on a server the player does not own".
+- Rows 8 to 11 rely on the signer's relay choice (mySignet may name trotters for the contacts grant, per
+  CLAUDE.md); the game only uses the player's list.
+- `save::PublishRecord` / `published_to` (lobby badge): no in-game writer was found (`world_archive.rs:31`
+  says so); Publish is the console site's path, outside this survey.
+
+**Proposed edits (smallest first)**
+
+1. Remove the dead Stash surface: `STASH_UPLOADS`, the `ToggleStash` action and words, `KEEP_*` strings, and on
+   the web the `open_stash` Beacon externs and `cloud.js` stubs; keep `WorldMeta.cloud_save` read and ignored
+   (save format unchanged). Where no Keep is set the switch stays absent and the world card says "This world
+   lives on this machine only."
+2. Kind 1099: add a NIP-40 `expiration` tag at the root's expiry, and when the host has a Keep put the Keep's
+   relay first in the root context (or only it). Reclass as handshake once it expires.
+3. KithMoot `/room`: require `AXENSTAX_ROOM_RELAYS` to be the host's own Keep relay (refuse any other), or
+   remove `/room` until the Keep carries rooms.
+4. Server Card: owner call; if B27 applies, default `--card-relays` to the operator's own relay and drop the
+   `PUBLIC_DEFAULT_RELAYS` fallback.
+5. Point the world backup at the Keep ("Back up to my Keep") only when the Keep pipe gains a backup message;
+   until then nothing uploads.
+6. Write `nothing_is_stored_on_a_server_the_player_does_not_own`: a source scan that lists every `EVENT`
+   frame, `EventBuilder` kind and HTTP method and fails on a kind outside 20000-29999 sent to a relay that is
+   not the Keep's, with rows 7, 13 and 14 named until they are settled.
+
+**As built (S17, 2026-12-08)**
+
+- **Removed (rows 17, 18).** The native Stash surface is gone: `save::STASH_UPLOADS`, `CardAction::ToggleStash` and
+  its handler, the More menu entry and its `KEEP_*` words, the create dialog's "Save to your Stash" block and its
+  `cloud_save` plumbing, the pause menu's Stash toggle, `PAUSE_STASH_TOGGLED` and its handler, and the "Save & Stash"
+  labels. `WorldMeta.cloud_save` stays in the format, read and ignored, so an older `world_meta.json` opens
+  unchanged. A world's page now shows one line, "This world lives on this computer." ("this device" on Android),
+  and promises no backup. The backup switch is **absent** (no Keep backup message exists yet; edit 5 stays open).
+  The web's inert Beacon externs (`open_stash.rs`) and their `cloud.js` stubs are **kept, not removed**: the
+  Stash page browse and the follow/download paths in `game_loop.rs` and `stash_page_ui.rs` still call them, and
+  every stub answers "unavailable", so nothing leaves the page (the offline CSP and `forbidden-symbol.mjs` hold
+  this). Removing them is a wider cut of the web Stash page, left for its own change.
+- **Kind 1099 expires (row 13).** `handover::crypto::seal_phase` adds a NIP-40 `expiration` tag at the root
+  context's expiry, after the recipient's `p`. The readers (`open_candidates`, `stored::Route::matches`, the
+  retirement record) go through one rule, `handover::stored_recipient_tag`: the `p`, then either nothing (a
+  certificate sealed before S17) or exactly the root's expiration; any other shape names no recipient. Tests:
+  `handover_stored_certificate_carries_the_root_expiry`, and the seal test asserts the built event carries it.
+  The Keep's relay first in the root context is **not built** (the Keep is not finished).
+- **The test.** `test_integration/outbound_write_lint.rs`,
+  `nothing_is_stored_on_a_server_the_player_does_not_own`: a source scan of production code that tables every
+  `EventBuilder` kind, every relay publish frame `["EVENT", ev]`, every caller of `event_frame`,
+  `publish_event`, `publish_readback`, `publish_retired` and `copy_retired`, every KithMoot room post and every
+  HTTP client file, each with a class (HANDSHAKE, SIGN-IN, DIRECT-TO-HOST, OWN-KEEP, OPERATOR-ANNOUNCE,
+  HOST-ROOM, HANDOVER-SEALED, GUARDIAN-COPY, READ-ONLY). An unknown site or kind fails naming the file and asking for a class; a
+  stale row fails; an HTTP write method fails anywhere. The vendored `signet_nip46_client` (SIGN-IN) and
+  `decented_net` (HANDSHAKE) are classed whole.
+- **OWNER DECISION (2026-12-08): KithMoot `/room` (row 14) stays, opt-in and the host's.** The host attaches a
+  room and chooses its relays, so bots may listen or take part and a parent may follow the world's chat through
+  KithMoot; the §4.2 mirroring rule and §4.3 owned-agents rule are unchanged. It is an accepted exception to B27
+  on one condition: **players are always told.** While a room is attached every player in the world, host and
+  joiners, sees that chat may leave the game (built, S17 room notice, protocol 116: a notice on the chat panel and a small
+  mark when it is closed, and a system line to everyone on attach and removal and to each joiner on join; world-chat
+  spec §4.6). Classed HOST-ROOM. A parent who is not
+  the host follows their own child's chat by guardian copy (world-chat spec §3.4), not by a room.
+- **GUARDIAN-COPY (built, GC-1, 2026-12-08).** An admin of the child's computer signs a `chat-copy` record
+  (kind 27424, `ChatCopy { subject, to, relays }`, `to: None` is off, latest per persona wins, 1 to 3 `wss://`
+  relays and never `relay.trotters.cc`; read by `capability::chat_copy`, no copy on an unreadable household).
+  While it is on and the seat's chat is on, the child's own client batches the child's own said and heard lines
+  (`guardian_copy::Copier`, 20 lines or on leaving the world) and publishes each batch from a worker thread as a
+  NIP-17 gift wrap sealed by the install's runtime key to the guardian, with a NIP-40 expiration 30 days out, to the
+  record's relays only. The child sees "A grown-up can read your chat." on the chat panel while it is on. Sites:
+  `guardian_copy.rs` (`private_msg_rumor`, `gift_wrap`, `publish_event`).
+- **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an
+  addressable 30422 on `--card-relays`, else `PUBLIC_DEFAULT_RELAYS`. Keep it, or require the operator's own
+  relay and drop the public fallback. Classed OPERATOR-ANNOUNCE until decided.
+
 ## 2. Open Plans: the world keeps the Plan behind every plaque (slices S6a and S6b)
 
 **Revised 2026-11-24 (S6's plan, thirty-two rounds of independent review).** The first draft of this section had
@@ -279,7 +402,7 @@ which this section summarises and which wins where they differ.
 - **The `PlanLicense` field** is kept in the data for layout stability and is no longer shown, chosen or read by
   any rule.
 - **A joined seat cannot take a copy until S6b.** Its plaque window says "Copies are taken on the host's own
-  screen for now."
+  screen for now." (Superseded: S6b-1 and S6b-2 below. A Strict seat and the second and later joined seats still see it.)
 
 **As built (S6a, 2026-11-25).** Everything above was built as written, with these differences. The full list is the plan's
 "As built (S6a)" (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`, S6).
@@ -311,6 +434,46 @@ a disconnect, a death and a save; on it, a joined seat's copy (`ItemAction::Plan
 strikes, and a joiner's auto-build (`ItemAction::PlanBuild`), which removes the refusal
 `JOINED_AUTO_BUILD_TOAST`. The limits the first draft gave for uploads (chunk size, in-flight and daily counts,
 strikes) are S6b's to set afresh, per attempt and not only per completed body.
+
+**As built (S6b-1, 2026-12-04, branch `tier3-s6b1`, protocol 111).** S6b was split: S6b-1 is a joined seat's copy;
+uploads, a joiner's auto-build and marked joined copies are S6b-2. The "exchange carrier first" order is superseded
+(owner, 2026-12-03): a joined copy needs no new carrier, because the take is one numbered window event (a `Take` of
+the paper, a `Take` of 0 when free or believed) followed by the Plan's grant at the next event. Spec 04 §4.2j has
+the wire; Spec 05 §16.13 the window.
+- **Who.** A joined seat 0 in the Mirror inventory mode. A Strict seat cannot (owner call O1, default kept: a staged
+  take and grant is about a day more). Not the web build, which joins nothing.
+- **What.** The canonical unmarked copy (`plan_copy::canonical_copy`): the kept washed body with its lineage rebuilt
+  from its own design hash (decision O8, session 2026-12-03). It carries no maker's mark and no ancestor credit;
+  marked joined copies are a later slice. The price is the host's (`places::copy_is_free` at the plaque, on the host).
+- **The refused list** is the current host's own `refused-marks.txt`, read when a read is prepared, each tick while
+  it streams and at the take. It does not follow a handover: a promoted world reads its recipient's own list (O6,
+  default kept; carrying it is a new handover member kind).
+- **Nothing durable for a read** (O3). The body is held in memory and checked there; it is written to the player's
+  Plan store only just before the take is sent. An accepted copy marks its file held; a body file a refused or
+  abandoned take wrote is removed, under the store's lock, only if no accepted copy in any copy of the game marked
+  it held.
+- **The folio** gains an unmarked entry for an accepted joined copy, only under the press's sign-in (O2).
+- **Limits** are in §10.
+
+**As built (S6b-2, 2026-12-07, branch `tier3-s6b2`, protocol 114).** A signed-in joined Mirror seat uploads a Plan
+body in file form (packet 86) and auto-builds it in the host's world (`ItemAction::PlanBuild`); a joined capture can
+credit its maker on the host; a joined copy of a plaque whose mark row the host vouches for is a **marked** copy
+(packet 81 `MarkedHead`). Spec 04 §4.2k has the wire, Spec 05 §16.13 the play, Spec 08 §9.0.4 the security.
+- **Mirror-only (mode parity, as built).** Copies (S6b-1, owner call O1), auto-build and capture credit are all
+  Mirror-only. A Strict seat's upload head is `NotNow`, its typed `PlanBuild` is refused `NotHere` (a world fact; the
+  seat stays, and the panel says "Auto build isn't open to this seat here. Use Guided."), its capture is never
+  credited, and it keeps Guided build-along. Acceptance: `a_strict_seat_cannot_auto_build`,
+  `the_refused_panel_still_offers_guided` (GPU) and `a_strict_capture_is_never_credited`. The plan's
+  `a_strict_upload_head_is_not_now` was not written as a test of that name (the head's Strict arm is in
+  `plan_upload_serve.rs`'s NotNow check).
+- **What travels.** No typed text and no new title-derived field (the host refuses a body that is not its own file
+  form); the mark key, signature and vouched ancestors when the Plan is marked. The starter and the credited maker
+  are the connection's verified key, never a field of the body. Strikes, counts and tokens are memory only.
+- **No Stop** for any ordinary auto-build, local or joined (O-B14). The unused lock spills at the anchor on
+  completion; an unpicked spill is gone when the world closes (O-B21).
+- **Household limits** `PlansIn` / `PlansOut` are read at the same arms as before (file open, `/import`, Save to
+  file), unchanged. A marked joined copy is a Plan in the bag like any other, so `PlansOut` off refuses its Save to
+  file by the same check; the plan's dedicated test for that case was not written.
 
 ## 3. The maker's mark and where names live (B4, B5, B6, B10)
 
@@ -1351,8 +1514,40 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
-- **Open Plans (S6a): a joined seat.** A joined player cannot take a copy until S6b. Its plaque window is a small one with
-  two lines, "This plaque's history is kept on its host." and "Copies are taken on the host's own screen for now.", and Close.
+- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. No Stop, for a joined or a local
+  auto-build: a regretted build runs to its end, and its unused lock lands at the anchor, not in the bag, where an
+  unpicked spill is gone when the world closes. At most two builds a key at once. A lock that needs a block still
+  arriving, or that meets a whole-window install still waiting, is refused until the ack ("You don't have the blocks
+  this build needs."). A leave after the debit and a crash before the next world save lose the lock (never
+  duplicate it). A Creative joined build over a foreign Plot is refused at the quote (the stamp's rule). Art
+  captures are never credited. No lent twins through `LentSim` were written for the panel.
+- **Open Plans (S6b-1): a joined seat.** Only seat 0 of a joined game in the Mirror mode takes a copy. A Strict seat, and
+  a joined split-screen seat but the first, keeps the small window with "Copies are taken on the host's own screen for
+  now.". A joined copy was unmarked in S6b-1; since S6b-2 a plaque whose mark row the host vouches for gives a marked copy. Its first price line is the client's own guess
+  until the host's quote arrives; the button is never disabled for want of paper, so a stale guess cannot stop a free
+  copy. A read stops "Try again in a moment." after 10 s with no chunk or 30 s with no checked body, and the host's offer
+  lives 30 s after the last chunk, so a seat whose window is busy that long is asked to look again. A refused take is
+  unnumbered and can be dropped when a joiner receives more than its cap in one poll; the copy record then lapses
+  after 60 s (the window is free again) but still answers a late accepted outcome: the paper is taken at its event
+  and the Plan granted from the record's body. Up to four lapsed records are kept; past that the oldest goes, and a
+  late acceptance for it is paid from the ledger's entry if that survives, else the client's window is wrong until
+  the host's next inventory sync. A sent take's body file stays pinned on the joiner's computer, whatever happens to
+  its record or its connection, until a refusal, a held acceptance or the Plan turning up in the bag settles it;
+  past eight pins the oldest body is kept for good. Nothing sweeps a body because a bag lacks it, since the client
+  cannot tell which host's bag it is seeing. The take is decided at the end of the frame, after the frame's input,
+  so a window closed as the last chunk arrives takes nothing. The Fray transport keeps its queue private, so a Fray
+  joiner is paced by the two-chunk credit counter alone: it bounds the chunk payload recorded outstanding (32 KiB),
+  not the queue, so an honest client keeps Plan's share of the link near that (plus heads and refusals of under 100
+  bytes), a client acking ahead can let more in, and a link near Fray's own 8 MiB cutoff can be pushed over by a Plan
+  frame as by any other (an accessor in the fray crate is later hardening and an owner call). No transport gained a disconnect rule for Plan bodies: a slow WebSocket joiner is paced, not disconnected.
+  No join proves who is hosting yet, so the joiner trusts the host it joined for the body, as for everything else it
+  is sent.
+- **Open Plans (S6b-1): an anonymous copy passes another host's refusal (O8).** A joined copy is the canonical
+  unmarked copy, its lineage rebuilt from its own design hash. A design whose mark or ancestor one host refuses can
+  therefore arrive at another host as an anonymous copy from a host that allowed it, and that host's refused list
+  (which matches marks and ancestors) does not catch it. It has lost its maker's mark and its ancestor credit on the
+  way. A refused list matches marks and lineage only (§3.6), so this is S11's stated limit, not a gap the copy
+  opens.
 - **Open Plans (S6a): old builds.** A build finished before this update has no Plan to copy, except a village building
   and a player's own build of an unchanged shipped Plan (not one a Builder was commissioned to make; and an old plaque
   whose record is exactly a shipped Plan's is given that Plan even if what was built there was empty).

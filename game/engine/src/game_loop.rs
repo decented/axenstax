@@ -1322,6 +1322,10 @@ impl super::GameState {
         // session the gate no longer allows is ended; a change in the book's
         // approvals reaches the column and a hosted world.
         let household = self.household_watch.tick(wardrobe_now());
+        // Guardian copy (GC-1): copied only while seat 0's persona has a copy line and chat is on.
+        let chat_on = self.household_watch.seat_limits().allows(0, crate::capability::Limit::TypedChat);
+        let copy_line = self.household_watch.chat_copy().filter(|_| chat_on).cloned();
+        self.guardian_copy.set_line(copy_line.as_ref());
         if let Some(why) = household.signed_out {
             self.toast = Some((why.to_string(), Instant::now() + std::time::Duration::from_secs(8)));
         }
@@ -1686,6 +1690,7 @@ impl super::GameState {
         // The world keeps the way in it was let in by (review fix D-R3), and the
         // sign-in it was checked under (D-R13).
         client.set_visit(visit, checked);
+        self.fresh_connection_rope_state();
         self.remote_client = Some(client);
         // The host this join verified: a world handover it
         // later proposes is checked against exactly this.
@@ -1826,6 +1831,7 @@ impl super::GameState {
         client.set_visit(arm, checked);
         #[cfg(not(target_arch = "wasm32"))]
         { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
+        self.fresh_connection_rope_state();
         self.remote_client = Some(client);
         if let GameMode::Menu(ref mut menu_state) = self.mode {
             menu_state.notice = None;
@@ -2460,6 +2466,7 @@ impl super::GameState {
                         slot.player.pos = t;
                         slot.player.velocity = glam::Vec3::ZERO;
                         slot.player.reset_fall();
+                        slot.let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                     }
                 }
                 self.map_screen.open = false;
@@ -2607,13 +2614,16 @@ impl super::GameState {
     pub(crate) fn sync_graphics_to_engine(&mut self) {
         // FOV → every player camera. The dial is global; FOV is a per-camera
         // field, so push it to all of them. The #44 hold-to-zoom FOV rides along.
-        for p in &mut self.players {
+        for (pidx, p) in self.players.iter_mut().enumerate() {
             p.camera.fov_y = self.graphics.fov_y;
             p.camera.zoom_fov = self.graphics.zoom_fov;
             // #45 — auto-refill is a per-inventory runtime flag, driven by the
-            // global setting.
-            p.inventory.auto_refill = self.graphics.auto_refill;
+            // global setting. Player 0's goes through the carrier hold below.
+            if pidx != 0 {
+                p.inventory.auto_refill = self.graphics.auto_refill;
+            }
         }
+        self.settle_held_auto_refill();
         // Render distance: `chunk_stream` reads `self.graphics.render_distance`
         // directly, so the next stream tick loads/unloads to the new radius.
         // Keep the hosted server (if any) in sync so it generates the same radius.
@@ -3935,6 +3945,7 @@ impl super::GameState {
         self.players[0].player.velocity = glam::Vec3::ZERO;
         // W2 — a trial start is a teleport, not a fall.
         self.players[0].player.reset_fall();
+        self.players[0].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
         // Plant the finish beacon ONLY if its column has actually generated. For
         // a far course (cross-country / marathon) the finish is well outside the
         // loaded area at launch: surface_y would return the sea-level fallback
@@ -4024,6 +4035,9 @@ impl super::GameState {
             self.plan_files.new_visit();
             for seat in &mut self.players { seat.open_drafting = None; }
         }
+        // Tier 3 S9-3 — a new world visit: a Great Works window opened in the last one belongs to nobody now.
+        self.works_windows.new_visit();
+        for seat in &mut self.players { seat.open_work_stone = None; seat.open_work_plaque = None; seat.open_joined_work = None; seat.armed_ribbon = None; }
         for slot in &mut self.players { slot.reset_gameplay_holder(); }
         self.world.clear();
         // …and the per-world fields `World::clear` keeps (meta bytes, hidden
@@ -4056,7 +4070,7 @@ impl super::GameState {
         self.chunk_intake = crate::chunk_intake::ChunkIntake::default();
         self.join_ring_wait = None;
         self.joined_push_only = false;
-        self.own_prediction.reset();
+        self.fresh_connection_rope_state();
         self.mission_idx = 0;
         self.mission_registry.clear();
         // Trials: cancel any active run on world change (bests persist across worlds).
@@ -5314,13 +5328,10 @@ impl super::GameState {
     /// (`apply_world_rules`, before any column is generated) and when a hosted server is attached. Not the
     /// `--no-lend` flag itself: a standalone session in a process that carries it keeps as usual.
     pub(crate) fn fix_keep_role(&mut self) {
-        let role = if self.joined() {
-            crate::plan_keep::KeepRole::Off
-        } else if self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots) {
-            crate::plan_keep::KeepRole::Asleep
-        } else {
-            crate::plan_keep::KeepRole::Keeps
-        };
+        let role = crate::plan_keep::KeepRole::for_session(
+            self.joined(),
+            self.hosted_server.as_ref().is_some_and(crate::hosted_server::HostedServer::mirrors_host_plots),
+        );
         self.world.plan_keep.set_role(role);
     }
 
@@ -5339,12 +5350,12 @@ impl super::GameState {
         self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
     }
 
-    /// The Plan Build panel's "Auto" choice. C3c-3r — refused while joined
-    /// (the build locks the bag's blocks and places cells with no server
-    /// mirror yet): the panel stays open, so Guided is one click away.
+    /// The Plan Build panel's "Auto" choice. Tier 3 S6b-2 (§11) — while joined the panel asks the host
+    /// (`plan_build_panel`: the press is decided at the end of the frame; the web build has no joined play).
     pub(crate) fn choose_auto_build(&mut self, pidx: usize, plan: &crate::plan::PlanData, anchor: [i32; 3], rot: u8) {
         if self.joined() {
-            self.refuse_joined(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST);
+            #[cfg(not(target_arch = "wasm32"))]
+            self.choose_joined_auto_build(pidx);
             return;
         }
         let player_positions: Vec<(i32, i32, i32)> = self
@@ -5392,13 +5403,20 @@ impl super::GameState {
         }
         // Living world S2 — whoever starts a build is its author: the key is kept
         // beside the anchor, so a reload mid-build still credits them.
+        let mut crewed = false;
         if res.is_ok() {
             let starter = self.author_for_seat(pidx);
             self.world.authors.set_starter((anchor[0], anchor[1], anchor[2]), starter.as_ref());
+            // Tier 3 S7 (T §8) — the place's crew, decided here on the committed start (the panel's line
+            // was advisory), in the same call and world.
+            crewed = crate::places::crews::grant_after_start(&mut self.world, (anchor[0], anchor[1], anchor[2]), starter.as_ref());
         }
         if pidx == 0 {
             self.toast = Some((
                 match res {
+                    Ok(_) if crewed => {
+                        format!("Building «{}» with the place's crew…", crate::display_text::sanitise_line(&plan.name))
+                    }
                     Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
                     Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
@@ -5409,6 +5427,47 @@ impl super::GameState {
         if pidx == 0 {
             self.capture_cursor();
         }
+    }
+
+    /// The Plan Build panel's Guided build-along (block by block or by layers): local and joined alike.
+    /// Guided build-along — the player places every block
+    /// themselves; the guide sequences it. Block-by-block is
+    /// one cell per step; layer-by-layer groups a whole
+    /// horizontal course into a step (the Lego-instructions
+    /// reading). Nothing is consumed here — the blocks leave
+    /// the bag as they're placed, like any other building.
+    pub(crate) fn choose_guided_build(&mut self, pidx: usize, plan: &crate::plan::PlanData, anchor: [i32; 3], rot: u8, mode: crate::build_steps::StepMode) {
+        let rotated =
+            crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
+        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
+            plan.name.clone(),
+            anchor,
+            rotated,
+            mode,
+        ));
+        if pidx == 0 {
+            self.toast = Some((
+                format!(
+                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
+                    crate::display_text::sanitise_line(&plan.name),
+                    mode.label()
+                ),
+                Instant::now() + std::time::Duration::from_secs(4),
+            ));
+        }
+        self.players[pidx].pending_build_choice = None;
+        if pidx == 0 {
+            self.capture_cursor();
+        }
+    }
+
+    /// Tier 3 S7 (T §8) — the Plan Build panel's crew line for seat `pidx` at `anchor` (none while joined: the
+    /// authority grants a joined build its crew by the same rule, but the line stays local-only).
+    pub(crate) fn build_choice_crew_line(&self, pidx: usize, anchor: [i32; 3]) -> Option<&'static str> {
+        if self.joined() {
+            return None;
+        }
+        crate::places::crews::panel_line(&self.world, (anchor[0], anchor[1], anchor[2]), self.author_for_seat(pidx).as_ref())
     }
 
     /// C3b-2-fix (M1) — may player `pidx`'s `hand` spend one of what it holds
@@ -5638,6 +5697,121 @@ impl super::GameState {
         p.apply_spyglass_zoom();
     }
 
+    /// Tier 3 S8g-2 (plan §3.1) — seat 0's let-go since the last look: on a joined seat it is
+    /// the release fence (`OwnPrediction::let_go`); anywhere else it is nothing to send.
+    pub(crate) fn take_rope_let_go(&mut self) {
+        let Some(slot) = self.players.first_mut() else { return };
+        if std::mem::take(&mut slot.rope_let_go) && self.remote_client.is_some() {
+            self.own_prediction.let_go();
+        }
+    }
+
+    /// Tier 3 S8g-2 (plan §12 F1/F3, recheck minor) — a new connection starts with no body
+    /// epoch, prediction base, release fence, fire wait or drawn peer rope from an earlier one.
+    pub(crate) fn fresh_connection_rope_state(&mut self) {
+        let let_go = self.players.first_mut().map(|slot| &mut slot.rope_let_go);
+        crate::prediction::fresh_connection(&mut self.own_prediction, &mut self.peer_ropes, let_go);
+    }
+
+    /// Tier 3 S8g — what seat `pidx` may do with a grapple rope now (`grapple::SeatGate`):
+    /// a hook in the off-hand, not seated, not dead, not Spectator. A joined seat too (S8g-2).
+    pub(crate) fn grapple_gate(&self, pidx: usize) -> crate::grapple::SeatGate {
+        let p = &self.players[pidx];
+        crate::grapple::SeatGate {
+            off_hook: crate::grapple::is_hook(p.hands_items().1),
+            seated: p.seated(),
+            dead: p.combat.dead,
+            spectator: self.play_mode == crate::play_mode::PlayMode::Spectator,
+        }
+    }
+
+    /// Tier 3 S8b P3b — is seat `pidx` seated on a blimp (a local seat's mount in this ECS, or a
+    /// joined seat 0's mirrored mount)? G there ropes down from the keel (`blimp::rope_down`).
+    pub(crate) fn blimp_seat(&self, pidx: usize) -> bool {
+        let p = &self.players[pidx];
+        p.riding.is_some_and(|m| crate::blimp::is_blimp(&self.ecs, m))
+            || (pidx == 0 && p.mirror_mount.is_some_and(|id| self.remote_mobs.blimp_gas_band(id).is_some()))
+    }
+
+    /// Tier 3 S8g — is seat `pidx` in play for the grapple: its cursor captured, alive, not
+    /// seated (S8b P3b: or seated on a blimp), and no screen, chat, the Workshop, the skin painter or the Director over it.
+    /// Read by the frame path when a press is latched AND by the step that takes it (Codex
+    /// S8g-1 diff review, major 3: a screen opened later in the latching frame, after the
+    /// frame check, must still drop the press before the next frame's step).
+    pub(crate) fn grapple_in_play(&self, pidx: usize, cursor_captured: bool) -> bool {
+        let p = &self.players[pidx];
+        cursor_captured
+            && !p.combat.dead
+            && (!p.seated() || self.blimp_seat(pidx))
+            && !self.seat_modal_open(pidx)
+            // Every per-seat window (Codex S8g-1 recheck N3: a second seat's dispenser was
+            // missing): containers, trades, boards, the bell, Plans, dialogue, the explorer.
+            && !p.hud_dialog_open()
+            && !(pidx == 0 && self.p0_ui_modal_open())
+            && !self.world.is_workshop
+            && self.skin_paint.is_none()
+            && !self.director_active()
+    }
+
+    /// Tier 3 S8g — after a local window commit that can move the off-hand (a click, a swap,
+    /// an open or a close of a screen or a container): a rope whose hook is no longer in the
+    /// off-hand lets go here, at the commit (Codex S8g-1 diff review, major 4: a swap out and
+    /// back between two samples kept the rope).
+    /// A pending press goes too (Codex S8g-1 recheck N3: a fire latched before a swap out and
+    /// back fired after it).
+    pub(crate) fn grapple_hands_committed(&mut self, pidx: usize) {
+        if !crate::grapple::is_hook(self.players[pidx].hands_items().1) {
+            self.players[pidx].let_go_grapple();
+        }
+    }
+
+    /// Tier 3 S8g (Codex S8g-1 recheck N3) — at the end of every frame, after its input and its
+    /// UI: a seat no longer in play (outside play mode, or a screen, chat, dialog or the
+    /// Director over it) drops its pending grapple press here. A screen opened in the latching
+    /// frame and shut again by a key before the next frame (G and E, then Esc) never lets the
+    /// press through. The cursor is not read here (touch has none); freeing it drops the
+    /// keyboard seat's press itself (`release_cursor`).
+    pub(crate) fn grapple_frame_end(&mut self) {
+        let playing = matches!(self.mode, GameMode::Playing);
+        for pidx in 0..self.players.len() {
+            if !playing || !self.grapple_in_play(pidx, true) {
+                self.players[pidx].grapple_edge = None;
+            }
+        }
+    }
+
+    /// Tier 3 S8g — one frame of seat `pidx`'s grapple (plan §6, local half). A rope out on a
+    /// seat that may no longer hold one is let go at once (so the hook leaving the off-hand and
+    /// coming back between two steps stays cut). A press in play is latched for the next fixed
+    /// step (`grapple_edge`) or answered with the off-hand hint; a press while a screen, chat, the pause, the Workshop or the Director owns the
+    /// seat is dropped, and so is a latched edge.
+    fn frame_grapple(&mut self, pidx: usize, intent: &PlayerIntent) {
+        let gate = self.grapple_gate(pidx);
+        if pidx == 0 {
+            self.touch.grapple_shown = gate.off_hook;
+        }
+        if self.players[pidx].player.rope.is_some() && !gate.may_hold() {
+            self.players[pidx].let_go_grapple();
+        }
+        let in_play = self.grapple_in_play(pidx, intent.cursor_captured);
+        if !in_play {
+            self.players[pidx].grapple_edge = None;
+        }
+        if !intent.grapple {
+            return;
+        }
+        let p = &self.players[pidx];
+        let main_hook = crate::grapple::is_hook(p.hands_items().0);
+        let rope_out = p.player.rope.is_some();
+        match crate::grapple::press_answer(in_play, rope_out, gate.off_hook, main_hook) {
+            crate::grapple::PressAnswer::Latch(edge) => self.players[pidx].grapple_edge = Some(edge),
+            crate::grapple::PressAnswer::OffHandHint => {
+                self.toast = Some((crate::grapple::OFF_HAND_HINT.to_string(), Instant::now() + Duration::from_secs(2)));
+            }
+            crate::grapple::PressAnswer::Ignore => {}
+        }
+    }
+
     /// [`Self::end_use_press`] for every seat: the pause, where the frame path never
     /// sees a button.
     fn end_all_use_presses(&mut self) {
@@ -5648,6 +5822,9 @@ impl super::GameState {
         // pt1124 (0.2.43) — pausing ends every spyglass look too.
         for pidx in 0..self.players.len() {
             self.end_spyglass_look(pidx);
+            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — and drops a pending grapple
+            // press: one from before the menu never fires after Resume.
+            self.players[pidx].grapple_edge = None;
         }
     }
 
@@ -6006,6 +6183,7 @@ impl super::GameState {
                 &self.world.places, self.world.pace, s.player.pos, self.tick_counter, s.struck_hostile_tick,
             )).collect(),
             local_slots: (0..self.players.len()).collect(),
+            rope_cells: self.players.iter().filter_map(|s| s.player.rope.map(|r| r.cell)).collect(),
             ..Default::default()
         }
     }
@@ -7109,12 +7287,18 @@ impl super::GameState {
         // Split-screen players 2.. send no input (only slot 0 does, over the
         // loopback): hand the server where every local player stands, so its
         // plates, spawning anchors and joiners' view see them (D1 review 3).
-        let local_slots: Vec<(glam::Vec3, f32, f32, f32)> = self
+        // Tier 3 S8g-2 (plan §8.6) — and every seat's rope (slot 0 too), sampled in the same
+        // pass with the same position, for the peer list the joiners draw.
+        let (local_slots, local_ropes): (Vec<(glam::Vec3, f32, f32, f32)>, Vec<(glam::Vec3, bool, Option<crate::grapple::Rope>)>) = self
             .players
             .iter()
-            .map(|p| (p.player.pos, p.camera.yaw, p.camera.pitch, p.combat.health))
-            .collect();
+            .map(|p| {
+                let pos = p.player.pos;
+                ((pos, p.camera.yaw, p.camera.pitch, p.combat.health), (pos, !p.combat.dead, p.player.rope))
+            })
+            .unzip();
         hs.sync_local_slots(&local_slots);
+        hs.sync_local_ropes(&local_ropes);
         // MP-D2c-1 — which of our seats ride, for the joiners' view.
         let seated: Vec<bool> = self.players.iter().map(crate::player_slot::PlayerSlot::seated).collect();
         hs.sync_local_seats(&seated);
@@ -8357,17 +8541,75 @@ impl super::GameState {
             self.net_local_intent = p0.clone();
         }
 
+        // Tier 3 S9-7 — the Raise's holds: each local seat holding Use (not sneaking) on a Foundation Stone whose
+        // Work is in its Raise step refreshes its hold, before this tick's works phase (standalone, below, or the
+        // authority window after this tick); any other seat releases its own.
+        self.refresh_raise_holds(&intents);
+        // Tier 3 S9-8 — armed Ribbons that no longer hold drop; raising day opens the plaque for the seats present
+        // (the waiting-thanks light is drawn per viewport, `draw_plaque_lights`).
+        self.refresh_work_plaques();
+
         // ── Part B: Per-player physics tick ───────────────────────────────────
         // Fixed 20 TPS step — the same dt the camera-collision smoothing assumes.
         let tick_dt = 1.0 / 20.0;
         let joined = self.remote_client.is_some();
         for (i, intent) in intents.iter().enumerate() {
             if i >= self.players.len() { break; }
+            let grapple_gate = self.grapple_gate(i);
+            // Tier 3 S8g (Codex S8g-1 diff review, major 3) — a press is taken only by a seat
+            // still in play at its step (a screen opened after the latching frame's check).
+            let grapple_in_play = self.grapple_in_play(i, intent.cursor_captured);
+            // Tier 3 S8g-2 (recheck major) — on a joined seat a fire press made after a local
+            // death, respawn, night in bed or seat, before the server's new body epoch is heard,
+            // waits for it (bounded, `OwnPrediction::hold_fire`): the server drops a shot authored
+            // for the old body, so it would be lost.
+            let hold_fire = i == 0
+                && joined
+                && self.players[i].grapple_edge == Some(crate::grapple::Edge::Fire)
+                && self.players[i].player.rope.is_none()
+                && self.own_prediction.hold_fire();
+            if i == 0 && joined {
+                self.own_prediction.tick_fire_hold();
+            }
+            let blimp_seat = self.blimp_seat(i);
             let slot = &mut self.players[i];
             // Off-hand release (slice 5) — count the raise: consecutive ticks the
             // shield has been held up (it blocks from `shield::RAISE_TICKS`).
             let raised = intent.guarding && slot.shield_guard().is_some();
             slot.shield_ticks = crate::shield::next_raised_ticks(slot.shield_ticks, raised);
+            // Tier 3 S8g — the first step after a latched grapple press takes it (once, in a
+            // catch-up frame too): with a rope out it lets go, with none it fires if the seat
+            // may. A rope on a seat that may not hold one (dead, seated, Spectator, joined, the
+            // hook gone from the off-hand) is let go here, before the dead and seated steps.
+            let latched = if hold_fire { None } else { slot.grapple_edge.take().filter(|_| grapple_in_play) };
+            let (grapple_fire, grapple_release) =
+                crate::grapple::resolve_edge(latched, slot.player.rope.is_some(), grapple_gate);
+            if grapple_release {
+                slot.let_go_grapple();
+            }
+            // Tier 3 S8b P3b — a fire edge on a blimp's seat with the hook in the off-hand ropes
+            // down from the keel: a local seat here (`blimp::rope_down`, then it steps on foot this
+            // same step); a joined seat 0 sends the fire bit and its server does it.
+            let seat_rope = blimp_seat
+                && latched == Some(crate::grapple::Edge::Fire)
+                && grapple_gate.off_hook
+                && !slot.combat.dead
+                && slot.player.rope.is_none();
+            if seat_rope
+                && !joined
+                && let Some(mount) = slot.riding
+                && crate::blimp::rope_down(&mut self.ecs, mount, &mut slot.ride, &mut slot.player, true)
+            {
+                slot.riding = None;
+            }
+            // Tier 3 S8g-2 (plan §7) — the edges this step made ride seat 0's input: the fire
+            // as made (the server's own ray judges it), the release through the fence
+            // (`network_send_input`).
+            if i == 0 {
+                self.net_local_intent.grapple_fire =
+                    (grapple_fire && !slot.combat.dead && !slot.seated()) || (seat_rope && joined && slot.seated());
+            }
+            slot.grapple_flight = slot.grapple_flight.saturating_sub(1);
             if slot.combat.dead {
                 continue;
             }
@@ -8397,7 +8639,16 @@ impl super::GameState {
                 // §5.3). Replace when armour is server-side (Phase C).
                 slot.player.sprint_boots_mult = 1.0;
             }
-            slot.player.tick(intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            // Tier 3 S8g-2 (plan §6.2, s3-4 review M1) — the step this seat's body takes: the
+            // fire it made, and on a joined client's seat 0 an anchor whose column has not
+            // streamed in held (the server judges it), as the replay of the same input does.
+            let intent = crate::prediction::live_step_intent(intent, grapple_fire, i == 0 && joined);
+            slot.player.tick(&intent, &slot.camera, &self.world, &self.registry, self.play_mode);
+            #[cfg(test)]
+            crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
+            if grapple_fire && slot.player.rope.is_some() {
+                slot.grapple_flight = crate::grapple::FLIGHT_TICKS;
+            }
             // A joiner's small corrections glide (the body is already
             // corrected; only the camera eases over) — zero otherwise.
             let glide = if i == 0 { self.own_prediction.visual_offset() } else { glam::Vec3::ZERO };
@@ -8595,6 +8846,23 @@ impl super::GameState {
             }
         }
 
+        // Tier 3 S9-3 — the works phase (plan §S9-3), every 20 ticks for a world with a pace: after this tick's
+        // falling blocks, fluids and machines (the block above, every 4th tick: 20 is a multiple of 4), player
+        // physics and the Places phase; before bloom, the mobs and the death sweep. A joined client keeps no Works
+        // (its server does); a lent world's is its server's, inside the authority window (`SimSystem::Works`).
+        if !self.joined()
+            && crate::works::phase::is_step_tick(self.tick_counter)
+            && crate::works::phase::runs_here(&self.world)
+            && self.sim_runs(SimSystem::Works)
+        {
+            // S9-7 — the local seats' bodies the Raise reads; the cells a raising wrote are remeshed here.
+            let bodies = self.works_seat_bodies();
+            let written = crate::works::phase::run_with(&mut self.world, self.tick_counter, &bodies);
+            if !written.is_empty() {
+                self.remesh_runtime_edits(written);
+            }
+        }
+
         // Living-world bloom (presentation; the rule is `places/`; reads the world, never writes).
         if self.tick_bloom() {
             self.fire_challenge(crate::scenario::ChallengeEvent::PlaceWentGrey);
@@ -8681,6 +8949,7 @@ impl super::GameState {
             // W2 — neutral-mob bites scale with the difficulty table too.
             let difficulty = crate::survival::Difficulty::from_meta_str(&self.difficulty);
             let mut events = crate::sim_mobs::SimEvents::default();
+            let wind = crate::wind::sample(self.tick_counter, self.weather(), self.biome_gen.seed, crate::biome::SEA_LEVEL);
             crate::sim_mobs::species(
                 &mut self.ecs,
                 &mut self.world,
@@ -8688,6 +8957,7 @@ impl super::GameState {
                 self.tick_counter,
                 self.world_time,
                 difficulty,
+                wind,
                 &mut events,
             );
             self.apply_sim_events(events.take());
@@ -9008,6 +9278,16 @@ impl super::GameState {
             // we only ever MOVE items (to a grave, to keep-inventory, or, as a
             // last resort, scatter); never destroy or charge.
             if self.players[i].combat.just_died {
+                // Tier 3 S8g (Codex S8g-1 diff review, major 4) — a death lets go of a grapple
+                // rope in the tick that kills, however late in it (a landing after the step's
+                // physics), before any frame draws the body.
+                self.players[i].let_go_grapple();
+                // Tier 3 S8g-2 (recheck major) — a joined seat's next fire waits for the body
+                // epoch after this death.
+                if i == 0 && self.remote_client.is_some() {
+                    let heard = self.own_prediction.epoch();
+                    self.own_prediction.await_new_body(heard);
+                }
                 // W2 — no auto-respawn, so P1's death screen must be clickable:
                 // free the pointer. Native's `reconcile_native_cursor` would do
                 // it next frame anyway; on web this is the only release (it
@@ -9030,8 +9310,12 @@ impl super::GameState {
                 let [x, y, z] = [dp.x.floor() as i32, dp.y.floor() as i32, dp.z.floor() as i32];
                 let seat = &mut self.players[i];
                 let kept_at_hearth = if let Some(client) = &self.remote_client {
-                    let kept = self.world.pace != 0 && seat.last_grave.is_none()
-                        && crate::places_client::safe_at(client.remote_places(), x, z).is_some();
+                    // Tier 3 S9-9 — the authority's `DiedOf.kept_at_hearth`, when it came first; else the view's guess
+                    // until it comes.
+                    let kept = seat.death_kept_at_hearth.unwrap_or_else(|| {
+                        self.world.pace != 0 && seat.last_grave.is_none()
+                            && crate::places_client::safe_at(client.remote_places(), x, z).is_some()
+                    });
                     seat.death_kept_at_hearth = Some(kept);
                     kept
                 } else {
@@ -9121,6 +9405,7 @@ impl super::GameState {
                 self.players[i].player.velocity = glam::Vec3::ZERO;
                 // W2 — a death mid-fall must not land at the spawn point.
                 self.players[i].player.reset_fall();
+                self.players[i].let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                 // MP-A3 — a joiner's body is server-held: the server keeps it
                 // dead until it hears this choice, then respawns it at the
                 // spawn point it holds and says where (`Respawned`, applied in
@@ -9129,6 +9414,9 @@ impl super::GameState {
                     && let Some(rc) = self.remote_client.as_mut()
                 {
                     rc.send_respawn();
+                    // Tier 3 S8g-2 (s3-4 review M2) — a G pressed before the server's
+                    // `Respawned` reply waits for the respawned body's epoch.
+                    self.own_prediction.respawn_sent();
                 }
             }
         }
@@ -9439,6 +9727,9 @@ impl super::GameState {
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
                 || p.open_site_board.is_some()
+                || p.open_work_stone.is_some()
+                || p.open_work_plaque.is_some()
+                || p.open_joined_work.is_some()
                 || p.open_arch.is_some()
                 || p.open_hearth.is_some()
                 || p.explorer_state.is_some()
@@ -9521,6 +9812,10 @@ impl super::GameState {
             if !self.pack_window_frozen(0) { self.request_quest(view.target, view.incarnation, crate::quest_wire::QuestOperation::Close); }
             return true;
         }
+        // Tier 3 S9-9 piece 2b — a back press drops a joined seat's armed Ribbon (its view closes at the next sync).
+        if self.works_windows.joined_ribbon.take().is_some() {
+            return true;
+        }
         let Some(p) = self.players.first_mut() else { return false };
         if p.open_pack.take().is_some() { return true; }
         if p.crafting_ui.open {
@@ -9577,6 +9872,22 @@ impl super::GameState {
         }
         if p.open_site_board.is_some() {
             p.open_site_board = None;
+            return true;
+        }
+        if p.open_joined_work.is_some() {
+            // Tier 3 S9-9 — a back press closes the joined Work window (the draw tells the server).
+            p.open_joined_work = None;
+            return true;
+        }
+        if p.open_work_plaque.is_some() || p.armed_ribbon.is_some() {
+            // Tier 3 S9-8 — a back press closes the plaque window, or drops an armed Ribbon.
+            p.open_work_plaque = None;
+            p.armed_ribbon = None;
+            return true;
+        }
+        if p.open_work_stone.is_some() {
+            p.open_work_stone = None;
+            // The cursor is captured again when the draw finds the window gone (`close_work_stone`).
             return true;
         }
         if p.open_arch.is_some() {
@@ -9656,6 +9967,12 @@ impl super::GameState {
     }
 
     pub(crate) fn update_and_render(&mut self) {
+        self.update_and_render_frame();
+        // Tier 3 S8g (Codex S8g-1 recheck N3) — after the whole frame, its UI included.
+        self.grapple_frame_end();
+    }
+
+    fn update_and_render_frame(&mut self) {
         // Touch: hide the buttons and drop held fingers while dead / in a menu.
         self.sync_touch_gate();
         // Settings → Controls: a capture or Reset all changed the stored
@@ -10233,9 +10550,7 @@ impl super::GameState {
         // Gamepad disconnect → pause for all
         if self.gamepad.any_disconnected_this_frame()
             && matches!(self.mode, GameMode::Playing) {
-                self.release_cursor();
-                self.skin_panel.open = false;
-                self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+                self.pause_game();
                 log::info!("Controller disconnected — pausing");
             }
         // Check ALL gamepads for Start press (any player can pause)
@@ -10300,9 +10615,7 @@ impl super::GameState {
                                 let _ = self.close_crafting(pidx);
                             }
                         }
-                        self.release_cursor();
-                        self.skin_panel.open = false;
-                        self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
+                        self.pause_game();
                     }
                     GameMode::Paused { .. } => {
                         self.mode = GameMode::Playing;
@@ -10583,6 +10896,7 @@ impl super::GameState {
                                         slot.player.pos = glam::Vec3::new(ps.x, ps.y, ps.z);
                                         slot.player.velocity = glam::Vec3::ZERO;
                                         slot.player.reset_fall();
+                                        slot.let_go_grapple(); // Tier 3 S8g: this lets go of a grapple rope (and drops a pending press).
                                         slot.player.flying = false; // resume grounded (parity with native SAVE branch)
                                         slot.camera.yaw = ps.yaw;
                                         slot.camera.pitch = ps.pitch;
@@ -11307,6 +11621,7 @@ impl super::GameState {
                             client.set_visit(arm, checked);
                             #[cfg(not(target_arch = "wasm32"))]
                             { self.transit = None; } // Tier 3 S12a (D8): an unrelated visit ends the way home.
+                            self.fresh_connection_rope_state();
                             self.remote_client = Some(client);
                             // Terrain is regenerated from the seed in JoinAccept
                             // (G3 — the server now sends its REAL seed).
@@ -12281,9 +12596,6 @@ impl super::GameState {
                 return;
             }
 
-            // S11b G2: no Stash choice is shown while nothing uploads, so its flag is not read (a file read per
-            // paused frame) either.
-            let mut cloud_save = crate::save::STASH_UPLOADS && crate::save::load_world_meta(&self.world_name).cloud_save;
             // A scenario can lock creative (competition anti-cheat) — hides the
             // pause menu's "Switch to Creative" while such a run is active. So
             // does being in someone else's world: the host owns the mode.
@@ -12300,7 +12612,7 @@ impl super::GameState {
                     .as_ref()
                     .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
-            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), &mut cloud_save, is_trial, kept_autosave.as_deref());
+            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref());
             // World handover (M-A): world settings wait while play is held.
             #[cfg(not(target_arch = "wasm32"))]
             let clicked = self.handover_gate_pause_click(clicked);
@@ -12332,22 +12644,6 @@ impl super::GameState {
             }
 
             match clicked {
-                crate::menu::PAUSE_STASH_TOGGLED => {
-                    // The pause-menu Stash toggle was flipped — persist the new
-                    // value so the next Save honours it (and the lobby reflects
-                    // it). Mirrors the lobby world-card toggle. Native-only
-                    // trigger (the toggle button in `draw_pause_menu` is
-                    // `#[cfg(not(wasm32))]`); the web push-to-cloud branch that
-                    // used to live here was removed 2026-07-09 as confirmed dead
-                    // — see docs/superpowers/specs/2026-07-09-give-aliases-and-dead-web-stash-code.md.
-                    let mut meta = crate::save::load_world_meta(&self.world_name);
-                    meta.cloud_save = cloud_save;
-                    if self.persists_locally()
-                        && let Err(e) = crate::save::save_world_meta(&self.world_name, &meta)
-                    {
-                        log::error!("Failed to persist Stash toggle: {e}");
-                    }
-                }
                 crate::menu::PAUSE_RESUME => {
                     self.mode = GameMode::Playing;
                     self.reset_tick_timing();
@@ -13105,6 +13401,9 @@ impl super::GameState {
             // pt1124 (0.2.43) — the spyglass look: its zoom, its slow walk and its
             // gates, after the swap so F ends it this very frame.
             self.frame_spyglass_look(pidx, intent, swapped);
+            // Tier 3 S8g — the grapple press, after the swap so F moving the hook out of the
+            // off-hand lets go this very frame.
+            self.frame_grapple(pidx, intent);
 
             // Spec 28f — Inventory Explorer overlay (B key). Toggles
             // open/closed per player; cursor releases on open + recaptures
@@ -13138,6 +13437,8 @@ impl super::GameState {
                 // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
                 // when the press is the seat's own (`plaque_back_press`).
                 let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
+                // Tier 3 S9-3 fix round — and the Cornerstone window, which has no controller navigation either.
+                let closed_hearth = closed_hearth || self.work_stone_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
@@ -13147,6 +13448,8 @@ impl super::GameState {
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_site_board.is_some()
+                    || self.players[pidx].open_work_stone.is_some()
+                    || self.players[pidx].open_work_plaque.is_some()
                     || self.players[pidx].open_arch.is_some()
                 {
                     // No-op; the workstation UI's own 'E' handler
@@ -13690,6 +13993,12 @@ impl super::GameState {
                     }
                     self.send_entity_attack(pidx, target, intent.sprint, intent.sneak);
                     true
+                } else if let Some((blimp, Some(crate::mob::MobType::Blimp))) = peek {
+                    // Tier 3 S8b P1 — a punch at a blimp gives it back as an Envelope if it may
+                    // (`blimp::recover`: nobody rides it, it stands on something, no rope holds it).
+                    self.players[pidx].combat.attack_cooldown = crate::combat::ATTACK_COOLDOWN;
+                    crate::blimp::recover(&mut self.ecs, &self.world, blimp);
+                    true
                 } else {
                     let hit = crate::combat::player_attack(
                         &mut self.ecs,
@@ -14057,6 +14366,22 @@ impl super::GameState {
                                     true
                                 }
                             };
+                        // Tier 3 S9-3 (W §3.3) — a Foundation Stone whose Work is past its first stage holds
+                        // ("The work is too far along to abandon."); before that a break drops the Work with it
+                        // (`World::set_block`). A joined seat's is the server's to judge.
+                        let work_stone_break_blocked = (blk == block::WORK_STONE || (blk == block::WORK_KEYSTONE && !self.is_creative))
+                            && !self.joined()
+                            && match crate::works::pick::break_refusal(&self.world, (pos[0], pos[1], pos[2]))
+                                .or_else(|| crate::works::sockets::break_refusal(&self.world, (pos[0], pos[1], pos[2])))
+                            {
+                                None => false,
+                                Some(why) => {
+                                    self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(2)));
+                                    self.players[pidx].breaking_pos = None;
+                                    self.players[pidx].break_progress = 0;
+                                    true
+                                }
+                            };
                         // A joined seat's break is the server's to judge (`NotOfThisPlace`): the
                         // attempt is noted, so a Hearth sent back there says why (`hearth_ui`).
                         if blk == block::HEARTH && self.joined() {
@@ -14093,6 +14418,7 @@ impl super::GameState {
                             && !commons_break_blocked
                             && !guest_break_blocked
                             && !hearth_break_blocked
+                            && !work_stone_break_blocked
                             && !plot_marker_break_blocked
                             // pt1124 — bedrock the world made holds; placed
                             // bedrock breaks in Creative (`block::unbreakable`).
@@ -15438,6 +15764,36 @@ impl super::GameState {
                 intent.place_block = false;
                 intent.use_held = false;
             }
+            // Tier 3 S9-8 / S9-9 carry-in — a seat armed with a Ribbon spends its next Use on it, before any other arm:
+            // hung against the face it aims at (`works::plaque::place_ribbon`, the one Ribbon writer, behind the
+            // ordinary edit gate), or put away when it aims at nothing; the arm drops whatever happens.
+            if intent.place_block
+                && intent.cursor_captured
+                && self.players[pidx].place_cooldown == 0
+                && self.players[pidx].armed_ribbon.is_some()
+                && !self.joined()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| ((pos[0], pos[1], pos[2]), (pos[0] + face[0], pos[1] + face[1], pos[2] + face[2])));
+                self.use_armed_ribbon(pidx, aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
+            // Tier 3 S9-9 piece 2b — a joined seat 0 armed with a Ribbon spends its next Use the same way: the server hangs
+            // it (`ItemAction::Work` `HangRibbon`, behind its edit gate) or the arm is put away at the sky.
+            if intent.place_block
+                && intent.cursor_captured
+                && pidx == 0
+                && self.players[pidx].place_cooldown == 0
+                && self.joined()
+                && self.works_windows.joined_ribbon.is_some()
+            {
+                let face = self.players[pidx].target_face;
+                let aimed = self.players[pidx].target_block.map(|pos| (pos, face));
+                self.use_joined_ribbon(aimed);
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
             // The swing arming in `tick` reads this: a held right-click that
             // routes to the off-hand swings the left hand (first person).
             if intent.place_block && intent.cursor_captured && hand == crate::hands::Hand::Off {
@@ -15937,6 +16293,9 @@ impl super::GameState {
                     .filter(|(t, _)| crate::riding::may_mount(&self.ecs, *t).is_ok())
                 {
                     self.players[pidx].riding = Some(target);
+                    // Tier 3 S8g — a seat lets go of a grapple rope at the acceptance (Codex
+                    // S8g-1 diff review, major 4), not at the next step's check.
+                    self.players[pidx].let_go_grapple();
                     // `Ridden`, and a fresh ride (the Nostrich winds up from a stop).
                     crate::riding::mount(&mut self.ecs, target, &mut self.players[pidx].ride);
                     self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
@@ -17033,6 +17392,46 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         if pidx == 0 { self.release_cursor(); }
                         continue;
+                    } else if target_blk == block::WORK_STONE && self.joined() && !intent.sneak && self.joined_raising_at([pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 piece 2a — as at a local seat, in a Raise step a joined plain Use on the stone is
+                        // a hold (`refresh_joined_hold` asks the server); sneak + Use opens the joined window.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if let Some(target) = crate::works::joined_window_target(target_blk, self.joined(), [pos[0], pos[1], pos[2]]) {
+                        // Tier 3 S9-9 — a joined seat's Use on a Foundation Stone, a Work Plaque or a Ribbon opens the
+                        // joined Work window (packet 85, `works_join_game`); nothing is placed against the block.
+                        self.open_joined_work(pidx, target);
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.world, (pos[0], pos[1], pos[2])).is_some() {
+                        // Tier 3 S9-8 — a local seat's Use on a Work Plaque opens its window (W §4.2).
+                        self.open_work_plaque(pidx, (pos[0], pos[1], pos[2]));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::RIBBON {
+                        // Tier 3 S9-8 — a Ribbon says whose thanks it holds, the giver's name read now.
+                        let line = crate::works::plaque::ribbon_text(&self.world, (pos[0], pos[1], pos[2]), crate::works::names::Route::Local);
+                        self.toast = Some((line, Instant::now() + Duration::from_secs(4)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && !intent.sneak
+                        && crate::works::raise::raising_at(&self.world, (pos[0], pos[1], pos[2]))
+                    {
+                        // Tier 3 S9-7 — in a Raise step a plain Use on the stone is a hold (`refresh_raise_holds`,
+                        // every tick it is held); sneak + Use opens the window. S9-7 carry-in: it says so.
+                        self.toast = Some((crate::works::raise::RAISE_USE_TOAST.to_string(), Instant::now() + Duration::from_secs(3)));
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    } else if target_blk == block::WORK_STONE
+                        && crate::hearth_ui::use_opens_hearth(intent.place_block, intent.cursor_captured, self.hearth_open_blocked(pidx), true)
+                    {
+                        // Tier 3 S9-3 — a local seat's Use on a Foundation Stone opens its window (W §3.3): the
+                        // Works to choose, or the one chosen here. A joined seat was answered just above.
+                        self.open_work_stone(pidx, [pos[0], pos[1], pos[2]]);
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
                     } else if target_blk == block::GATE_ARCH && self.arch_window_opens(pidx) {
                         // Tier 3 S12a (D13) — the host's seat in its own world: the arch window (set or
                         // clear the line). Anyone else's Use falls through, as on any plain block.
@@ -17178,6 +17577,8 @@ impl super::GameState {
                                 // player's position + camera and gates physics /
                                 // input until the cart parks or the player jumps.
                                 self.players[pidx].riding = Some(cart_entity);
+                                // Tier 3 S8g — the seat lets go of a grapple rope here.
+                                self.players[pidx].let_go_grapple();
                                 crate::riding::mount(&mut self.ecs, cart_entity, &mut self.players[pidx].ride);
                                 self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
                             }
@@ -17244,6 +17645,26 @@ impl super::GameState {
                             let _ = self.players[pidx].consume_one_material_for(hand, mat);
                             self.players[pidx].place_cooldown = 8;
                         }
+                        continue;
+                    } else if self.play_mode.can_edit_world()
+                        && self.players[pidx].held_for_use(hand).is_some_and(|s| crate::blimp::is_envelope(&s.item))
+                    {
+                        // Tier 3 S8b P1 — an Envelope used on a block makes an empty blimp standing on
+                        // it. A joiner asks the server (`ItemAction::PlaceBlimp`), which judges the hull
+                        // on its own world and takes the Envelope on the outcome.
+                        let cell = [pos[0], pos[1] + 1, pos[2]];
+                        if self.joined() {
+                            self.send_place_blimp(pidx, cell, hand);
+                            continue;
+                        }
+                        if crate::blimp::can_place(&self.world, &self.ecs, cell)
+                            && self.hand_may_spend(pidx, hand)
+                            && (self.play_mode.is_creative()
+                                || self.players[pidx].consume_one_material_for(hand, crate::item::MaterialId::BlimpEnvelope))
+                        {
+                            crate::blimp::place(&mut self.ecs, cell);
+                        }
+                        self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if self.players[pidx].held_for_use(hand)
                         .map(|s| matches!(s.item, crate::item::Item::Material(crate::item::MaterialId::Bonemeal)))
@@ -17683,8 +18104,7 @@ impl super::GameState {
                         // the attribution dialog. Position is the
                         // world cell so the dialog can look up
                         // World::architect_plaques.
-                        self.players[pidx].pending_plaque =
-                            Some((pos[0], pos[1], pos[2]));
+                        self.players[pidx].open_plaque((pos[0], pos[1], pos[2]));
                         if pidx == 0 { self.release_cursor(); }
                         self.players[pidx].place_cooldown = 8;
                     } else if target_blk == block::VILLAGE_BELL {
@@ -17848,6 +18268,11 @@ impl super::GameState {
                             let above = [pos[0], pos[1] + 1, pos[2]];
                             let above_blk = self.world.get_block(above[0], above[1], above[2]);
                             let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::Sow, above);
+                            // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the
+                            // seed is taken, and the planter recorded under it after the write.
+                            let planting_judged = (!self.joined())
+                                .then(|| crate::works::garden::judge_planting(&self.world, pidx, (above[0], above[1], above[2]), stage_0))
+                                .flatten();
                             if self.play_mode.can_edit_world()
                                 && above_blk == block::AIR
                                 && self.hand_may_spend(pidx, hand)
@@ -17860,6 +18285,10 @@ impl super::GameState {
                                 let author = self.author_for_seat(pidx);
                                 self.world.place_player_block_as(above[0], above[1], above[2], stage_0, author.as_ref());
                                 self.note_local_author(pidx, above, false);
+                                if let Some(j) = &planting_judged {
+                                    let name = self.world_name.clone();
+                                    crate::works::garden::commit_planting_local(&mut self.world, j, (above[0], above[1], above[2]), stage_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                                }
                                 self.push_use_edit(above, stage_0, tag, None, 0);
                                 self.rebuild_chunk_at(above[0], above[1], above[2]);
                                 self.audio.play_place();
@@ -17914,7 +18343,8 @@ impl super::GameState {
                             && self.hand_may_spend(pidx, hand)
                             && self.players[pidx].consume_one_material_for(hand, material)
                             {
-                                self.world.set_block(pos[0], pos[1], pos[2], next);
+                                // Tier 3 S9-6 — through the garden's hook (a crop ripened in a Great Work's ring counts).
+                                crate::works::garden::grow_crop(&mut self.world, (pos[0], pos[1], pos[2]), next, self.tick_counter);
                                 self.push_use_edit(pos, next, tag, None, 0);
                                 self.rebuild_chunk_at(pos[0], pos[1], pos[2]);
                                 self.audio.play_place();
@@ -17942,6 +18372,11 @@ impl super::GameState {
                         // papyrus module so the rules stay testable in isolation.
                         let reed_cell = [pos[0], pos[1] + 1, pos[2]];
                         let tag = self.use_tag(pidx, hand, crate::use_edits::UseKind::PlantPapyrus, reed_cell);
+                        // Tier 3 S9-6 — a planting in a Great Work's garden ring: the seat's stamp, before the item is
+                        // taken (`works::garden::judge_planting`), and the planter recorded under it after the write.
+                        let planting_judged = (!self.joined())
+                            .then(|| crate::works::garden::judge_planting(&self.world, pidx, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0))
+                            .flatten();
                         if self.play_mode.can_edit_world()
                             && crate::papyrus::is_valid_planting_base(&self.world, pos[0], pos[1], pos[2])
                             && self.hand_may_spend(pidx, hand)
@@ -17951,6 +18386,10 @@ impl super::GameState {
                             let author = self.author_for_seat(pidx);
                             self.world.place_player_block_as(pos[0], pos[1] + 1, pos[2], block::PAPYRUS_STAGE_0, author.as_ref());
                             self.note_local_author(pidx, reed_cell, false);
+                            if let Some(j) = &planting_judged {
+                                let name = self.world_name.clone();
+                                crate::works::garden::commit_planting_local(&mut self.world, j, (reed_cell[0], reed_cell[1], reed_cell[2]), block::PAPYRUS_STAGE_0, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                            }
                             self.push_use_edit(reed_cell, block::PAPYRUS_STAGE_0, tag, None, 0);
                             self.rebuild_chunk_at(pos[0], pos[1] + 1, pos[2]);
                             self.audio.play_place();
@@ -18113,6 +18552,9 @@ impl super::GameState {
                             self.world.use_record.note_slept_at(self.night_calendar.tonight(), pos[0], pos[2]);
                             self.write_clock(7000, self.world_time_step);
                             self.players[pidx].spawn_pos = crate::item_actions::bed_spawn(pos);
+                            // Tier 3 S8g — a night in bed lets go of a grapple rope, and drops a
+                            // press made in the same frame (Codex S8g-1 diff review, major 3).
+                            self.players[pidx].let_go_grapple();
                             let max = self.players[pidx].combat.max_health;
                             self.players[pidx].combat.heal(max);
                             self.players[pidx].place_cooldown = 16;
@@ -18481,7 +18923,31 @@ impl super::GameState {
                                 // a joined client leaves it to its server.
                                 let hearth_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::HEARTH) && !self.joined())
                                     .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
+                                // Tier 3 S9-5 (B4) — a Keystone into a Great Work's socket is judged here, before the item
+                                // is taken, and the judged setter is carried to the commit after the write. A joined
+                                // seat sets none in S9 (refused by the next arm).
+                                let keystone_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::WORK_KEYSTONE) && !self.joined())
+                                    .then(|| self.judge_keystone(pidx, (place_x, place_y, place_z)))
+                                    .flatten();
+                                // Fix round (review blocker) — last thing before the item is taken: the judge's refusal,
+                                // or a sign-in published since the judge, refuses the whole placement (nothing taken,
+                                // written or recorded). Nothing below reads a sign-in before the debit.
+                                let keystone_refusal = crate::works::sockets::placement_refusal(&keystone_judged);
+                                // Tier 3 S9-6 — a sapling planted in a Great Work's garden ring: the seat's stamp, before
+                                // the item is taken (`works::garden::judge_planting`); the planter is recorded under it
+                                // after the write, and nothing when the sign-in changed in between.
+                                let planting_judged = self.players[pidx]
+                                    .placeable_id_for(hand)
+                                    .filter(|_| !self.joined())
+                                    .and_then(|b| crate::works::garden::judge_planting(&self.world, pidx, (place_x, place_y, place_z), b));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
+                                    // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
+                                    // Keystone in S9: refused here, before anything is taken or predicted (the
+                                    // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
+                                    placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
+                                        crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
+                                    }
+                                    Some(block::WORK_KEYSTONE) if keystone_refusal.is_some() => keystone_refusal.map(|why| (why.line(), 3)),
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {
                                         hearth_judged.and_then(|j| j.err()).map(|why| (why.toast(), 3))
                                     }
@@ -18679,6 +19145,21 @@ impl super::GameState {
                                         free_place && !self.joined(),
                                     );
                                     self.note_local_author(pidx, [place_x, place_y, place_z], free_place);
+                                    // Tier 3 S9-4 — a hand-laid Build cell of a Great Work's stage counts for the
+                                    // seat's participant (`laid`), with the persona a commit hands.
+                                    let joined = self.joined();
+                                    crate::works::build::after_local_placement(&mut self.world, joined, pidx, (place_x, place_y, place_z), block_to_place, &self.world_name);
+                                    // Tier 3 S9-5 — the judged Keystone's setter, exactly as judged, under the judged binding
+                                    // (`placement_refusal` re-checked it before the debit; the commit reads no sign-in).
+                                    if block_to_place == block::WORK_KEYSTONE
+                                        && let Some(Ok(judged)) = &keystone_judged
+                                    {
+                                        crate::works::sockets::commit_setter(&mut self.world, judged);
+                                    }
+                                    if let Some(j) = &planting_judged {
+                                        let name = self.world_name.clone();
+                                        crate::works::garden::commit_planting_local(&mut self.world, j, (place_x, place_y, place_z), block_to_place, self.tick_counter, || crate::works::pick::saved_owner(&name));
+                                    }
                                     if free_place && !self.joined() {
                                         self.place_edges.placed_free(pidx, block_to_place, Instant::now());
                                     }
@@ -20057,6 +20538,28 @@ impl super::GameState {
                 crate::entity_model::apply_light_channels(&mut rope, light_at(end));
                 entity_verts.extend(rope);
             }
+            // Tier 3 S8g-2 (plan §8.5, owner call 3) — every other player's rope, straight from
+            // its hand to the anchor (only the cell and face travel), from the last valid list.
+            for (hand, anchor) in self.peer_ropes.lines(&self.remote_players) {
+                if eye.distance_squared(hand) > 96.0 * 96.0 { continue; }
+                let mut verts = crate::fishing_view::grapple_vertices(hand, anchor, hand.distance(anchor), true, 1.0);
+                crate::entity_model::apply_light_channels(&mut verts, light_at(anchor));
+                entity_verts.extend(verts);
+            }
+            // Tier 3 S8g — every local seat's grapple rope, from its off-hand to the
+            // anchor, in every local viewport.
+            for slot in self.players.iter().filter(|s| !s.combat.dead) {
+                let Some(rope) = slot.player.rope else { continue };
+                let hand = slot.player.eye_pos() - slot.camera.right() * 0.32 + slot.camera.forward() * 0.43
+                    - glam::Vec3::Y * 0.42;
+                let flown = crate::grapple::FLIGHT_TICKS - slot.grapple_flight.min(crate::grapple::FLIGHT_TICKS);
+                let frac = self.tick_accumulator.as_secs_f32() / TICK_DURATION.as_secs_f32();
+                let progress = (flown as f32 + frac) / crate::grapple::FLIGHT_TICKS as f32;
+                let progress = if slot.grapple_flight == 0 { 1.0 } else { progress };
+                let mut verts = crate::fishing_view::grapple_vertices(hand, rope.anchor(), rope.length, rope.taut, progress);
+                crate::entity_model::apply_light_channels(&mut verts, light_at(rope.anchor()));
+                entity_verts.extend(verts);
+            }
             self.renderer.upload_entity_vertices(pidx, &entity_verts);
         }
 
@@ -20226,6 +20729,7 @@ impl super::GameState {
             // Tier 3 S1 (§11.3) — the Hearth window stays true: closed on death, out of reach or
             // when the place goes, and the server told when a joined seat's window is gone.
             self.sync_hearth_window(pidx);
+            self.sync_joined_work(pidx);
             // Tier 3 S11 H4 (ruling R-H3b2-4) — and the Drafting Table window, by the same reach rule.
             #[cfg(not(target_arch = "wasm32"))]
             self.sync_drafting_window(pidx);
@@ -20622,12 +21126,15 @@ impl super::GameState {
             } else if let Some((plan, anchor, rot, quote)) = pending_build.clone() {
                 // Guided build-along — "how do you want this built?" choice.
                 let quote_line = (!self.is_creative).then(|| crate::plan_ui::ghost_price_line(&quote, &self.registry));
+                // Tier 3 S7 (T §8) — the crew line, read now for this seat at the destination anchor.
+                let crew_line = self.build_choice_crew_line(pidx, anchor);
                 let choice = crate::hud_ui::draw_build_choice(
                     &self.renderer.egui.ctx,
                     &screen.viewport,
                     pidx,
                     &plan.name,
                     quote_line.as_deref(),
+                    crew_line,
                 );
                 match choice {
                     crate::hud_ui::BuildChoice::Auto => {
@@ -20635,39 +21142,12 @@ impl super::GameState {
                     }
                     crate::hud_ui::BuildChoice::GuideBlocks
                     | crate::hud_ui::BuildChoice::GuideLayers => {
-                        // Guided build-along — the player places every block
-                        // themselves; the guide sequences it. Block-by-block is
-                        // one cell per step; layer-by-layer groups a whole
-                        // horizontal course into a step (the Lego-instructions
-                        // reading). Nothing is consumed here — the blocks leave
-                        // the bag as they're placed, like any other building.
                         let mode = if matches!(choice, crate::hud_ui::BuildChoice::GuideBlocks) {
                             crate::build_steps::StepMode::BlockByBlock
                         } else {
                             crate::build_steps::StepMode::Layers
                         };
-                        let rotated =
-                            crate::plan::rotate_cells(&plan.cells, rot, plan.width, plan.depth);
-                        self.build_guide = Some(crate::build_guide::BuildGuide::for_stamp(
-                            plan.name.clone(),
-                            anchor,
-                            rotated,
-                            mode,
-                        ));
-                        if pidx == 0 {
-                            self.toast = Some((
-                                format!(
-                                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                                    crate::display_text::sanitise_line(&plan.name),
-                                    mode.label()
-                                ),
-                                Instant::now() + std::time::Duration::from_secs(4),
-                            ));
-                        }
-                        self.players[pidx].pending_build_choice = None;
-                        if pidx == 0 {
-                            self.capture_cursor();
-                        }
+                        self.choose_guided_build(pidx, &plan, anchor, rot, mode);
                     }
                     crate::hud_ui::BuildChoice::Cancel => {
                         self.players[pidx].pending_build_choice = None;
@@ -21758,6 +22238,8 @@ impl super::GameState {
                                 ).result == crate::window::ClickResult::Done,
                                 None => false,
                             };
+                            // Tier 3 S8g — a hook moved out of the off-hand lets go here.
+                            self.grapple_hands_committed(pidx);
                             // Trials coverage — taking a finished smelt from the
                             // output slot is "you smelted something", once
                             // something really moved (a full bag takes nothing).
@@ -21806,6 +22288,7 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
+                        self.grapple_hands_committed(pidx); // Tier 3 S8g
                     }
                     if result.close_requested {
                         self.players[pidx].open_dispenser = None;
@@ -21912,6 +22395,7 @@ impl super::GameState {
                                 &ctx,
                             );
                         }
+                        self.grapple_hands_committed(pidx); // Tier 3 S8g
                         if let Some(before) = shelf_items {
                             shelf_items = self.local_shelf_items(chest_pos);
                             if let Some(after) = shelf_items {
@@ -21975,7 +22459,9 @@ impl super::GameState {
                         board_pos,
                     );
                     let read_only = self.strict_window_connection();
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, read_only) {
+                    // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
+                    let works = crate::site_board_client::work_rows(&self.world, self.remote_client.as_ref().map(|rc| rc.remote_places()), board_pos);
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;
@@ -21986,6 +22472,15 @@ impl super::GameState {
                         }
                     }
                 }
+            } else if self.players[pidx].open_joined_work.is_some() {
+                // Tier 3 S9-9 — the joined Great Works window (`works_join_game`): the server's body, read-only here.
+                self.draw_joined_work_window(pidx, &screen.viewport);
+            } else if self.players[pidx].open_work_plaque.is_some() {
+                // Tier 3 S9-8 — the Work Plaque window (`works_plaque_game`, `works_plaque_ui`), a local seat's only.
+                self.draw_work_plaque_window(pidx, &screen.viewport);
+            } else if self.players[pidx].open_work_stone.is_some() {
+                // Tier 3 S9-3 — the Foundation Stone window (`works_game`, `works_ui`), a local seat's only.
+                self.draw_work_stone_window(pidx, &screen.viewport);
             } else if let Some(keystone) = self.players[pidx].open_arch {
                 // Tier 3 S12a (D13) — the arch window (`gate_travel_ui`).
                 self.draw_arch_window(pidx, keystone, &screen.viewport);
@@ -22490,7 +22985,16 @@ impl super::GameState {
                                 .auction_at(auc_pos)
                                 .map(|a| a.lot.is_some())
                                 .unwrap_or(false);
-                            if is_owner && !data.started && !lot_already_set {
+                            // Review fix 6 — an item that never takes a sats price never becomes a lot
+                            // (refused before it leaves the inventory).
+                            let never = self.players[pidx].inventory.slot(hot)
+                                .is_some_and(|s| crate::economy::never_for_sats(&s.item));
+                            if is_owner && !data.started && !lot_already_set && never {
+                                self.toast = Some((
+                                    "That can't go up for auction.".to_string(),
+                                    Instant::now() + Duration::from_secs(3),
+                                ));
+                            } else if is_owner && !data.started && !lot_already_set {
                                 let taken = self.players[pidx].inventory.take_slot(hot);
                                 if let Some(stack) = taken
                                     && let Some(a) = self.world.auction_at_mut(auc_pos) {
@@ -22517,7 +23021,7 @@ impl super::GameState {
                             // unconditionally, misleading the owner).
                             let mut started_now = false;
                             if let Some(a) = self.world.auction_at_mut(auc_pos)
-                                && !a.started && a.lot.is_some() {
+                                && !a.started && a.lot.as_ref().is_some_and(|l| !crate::economy::never_for_sats(&l.item)) {
                                     a.started = true;
                                     a.deadline_tick =
                                         tick + crate::auction::DEFAULT_DURATION_TICKS;
@@ -23259,6 +23763,7 @@ impl super::GameState {
                         crate::hud_ui::draw_player_inspect(
                             &self.renderer.egui.ctx,
                             rc.roster(),
+                            rc.copied(),
                             known,
                             self.input.cursor_captured,
                         );
@@ -23360,6 +23865,24 @@ impl super::GameState {
                     let joined_speed = self.players[0]
                         .mirror_mount
                         .and_then(|id| self.remote_mobs.nostrich_speed(id));
+                    // Tier 3 S8b P2 — the gas bar while riding a blimp: its own gas, or joined
+                    // the band the server sent on the mount's `state`.
+                    let local_band = self.players[0]
+                        .riding
+                        .and_then(|m| self.ecs.get::<&crate::blimp::BlimpData>(m).ok().map(|d| crate::blimp::gas_band(d.gas)));
+                    let band = local_band.or_else(|| {
+                        self.players[0].mirror_mount.and_then(|id| self.remote_mobs.blimp_gas_band(id))
+                    });
+                    if let Some(band) = band {
+                        crate::hud_ui::draw_blimp_gas(&self.renderer.egui.ctx, &screen.viewport, band);
+                        if band == 0 && self.blimp_band_seen.is_some_and(|b| b > 0) {
+                            self.toast = Some((
+                                crate::blimp::LOW_GAS_TOAST.to_string(),
+                                Instant::now() + Duration::from_secs(4),
+                            ));
+                        }
+                    }
+                    self.blimp_band_seen = band;
                     if on_nostrich || joined_speed.is_some() {
                         crate::hud_ui::draw_nostrich_speed(
                             &self.renderer.egui.ctx,
@@ -23530,6 +24053,8 @@ impl super::GameState {
 
             // Tier 3 S2 B5b (T §7.4) — a villager's greeting, over its head.
             self.draw_villager_greetings(pidx, &screen.viewport);
+            // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
+            self.draw_plaque_lights(pidx, &screen.viewport);
 
             // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
             // when the player's crosshair targets a campfire block within
@@ -23588,6 +24113,10 @@ impl super::GameState {
                         // its powered reading, a joined seat (no power sweep, no Works records) not.
                         let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
                         crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
+                    } else if blk == block::GAS_WORKS {
+                        // Tier 3 S8a — the Gas Works's fixed line, the Bloomery's way: power only for a local seat.
+                        let text = crate::power_ui::gas_works_hover(&self.world, (tx, ty, tz), self.joined());
+                        crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
                     } else if block::is_power_block(blk) {
                         // Spec 48 polish — generalised crosshair hover label
                         // for every Electricity device (the deferred
@@ -23897,6 +24426,11 @@ impl super::GameState {
         // A change of seats clears what the last player typed before chat is drawn (R3).
         #[cfg(not(target_arch = "wasm32"))]
         self.chat_seats.note(crate::chat_rules::Screen::now(self.players.len()), &mut self.chat);
+        // Guardian copy (GC-1): the child always knows, while copy is on.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.chat.guardian_copy = self.guardian_copy.is_on();
+        }
         let chat_action = crate::chat_ui::draw_chat(
             &self.renderer.egui.ctx,
             &mut self.chat,
@@ -24252,6 +24786,17 @@ impl super::GameState {
             self.handover_click = click.or(self.handover_click);
         }
 
+        // Tier 3 S6b-1 (B6) — a verified Plan copy's take, when it is ready. Fix round 2 (recheck): at the end of
+        // the frame, after the poll, the read's frame AND the frame's input (B, Escape, the pointer's Close in the
+        // drawn window), so a window closed in the very frame the last chunk arrived takes nothing.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_take_frame();
+        #[cfg(not(target_arch = "wasm32"))]
+        self.plan_build_frame();
+        // Tier 3 S6b-2 (§11) — the joined Plan Build panel: its close, its Auto press, the host's answers.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.joined_build_frame();
+
         // ── Toast notification ────────────────────────────────────────────────
         self.draw_toast();
 
@@ -24307,6 +24852,9 @@ impl super::GameState {
         // Phase 1: Collect raw packets from transport (borrows hosted_server or remote_client)
         let mut host_packets: Vec<Vec<u8>> = Vec::new();
         let mut client_state: Option<crate::protocol::StateUpdatePacket> = None;
+        // Tier 3 S8g-2 — what that update's own body said, and the peer rope word.
+        let mut client_own_body = crate::rope_wire::OwnBodyIntake::Absent;
+        let mut client_peer_ropes = crate::rope_wire::PeerIntake::Unchanged;
         let mut client_chunks: Vec<(usize, crate::chunk_intake::StreamItem)> = Vec::new();
         let mut client_undecodable = 0u32;
         let mut my_idx: u32 = 0;
@@ -24337,12 +24885,39 @@ impl super::GameState {
         #[cfg(not(target_arch = "wasm32"))]
         let mut pending_chat: Vec<crate::protocol::ChatDeliverPacket> = Vec::new();
         if let Some(ref mut client) = self.remote_client {
+            // Tier 3 S6b-1 fix round 2: what seat 0's window holds, so a Plan read's head is judged as it arrives.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(p) = self.players.first() {
+                client.plan_read_mut().set_window(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+            }
             client.poll();
+            // Tier 3 S6b-1 (B5) — a Plan read lives only while seat 0's window is open at its plaque.
+            // Fix round (B4-B9 review): and only in the window opening it was made in.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let opening = client.plan_read().opening();
+                let window = self
+                    .players
+                    .first()
+                    .filter(|p| opening.is_none_or(|o| o == p.plaque_opening))
+                    .and_then(|p| p.pending_plaque)
+                    .map(|c| [c.0, c.1, c.2]);
+                client.plan_read_frame(window);
+                // Tier 3 S6b-2 — this connection's upload: chunks under the host's credit, or its cancel.
+                client.plan_upload_frame();
+                // Fix round (B4-B9 review; plan §5.2 step 2): once the head has come, a read the window cannot
+                // take (paid and no paper, no free bag slot) stops before the body streams.
+                if let Some(p) = self.players.first() {
+                    client.plan_read_mut().check_head(crate::plan_copy::paper_at(p).is_some(), p.inventory.free_slot_count() > 0);
+                }
+            }
             my_idx = client.player_index().unwrap_or(0);
             // Take queued data out of client (moves ownership, no borrow held)
             client_chunks = std::mem::take(&mut client.chunk_queue);
             client_undecodable = std::mem::take(&mut client.undecodable_chunks);
             client_state = client.latest_state.take();
+            client_own_body = std::mem::take(&mut client.latest_own_body);
+            client_peer_ropes = std::mem::take(&mut client.pending_peer_ropes);
             pending_mode = client.pending_play_mode.take();
             pending_difficulty = client.pending_difficulty.take();
             pending_pack = client.pending_resource_pack.take();
@@ -24420,7 +24995,13 @@ impl super::GameState {
         for packet in &host_packets {
             if let Some((ptype, payload)) = crate::protocol::deserialize_header(packet)
                 && ptype == crate::protocol::PacketType::StateUpdate
-                    && let Ok(state) = crate::protocol::safe_deserialize::<crate::protocol::StateUpdatePacket>(payload) {
+                    && let Some(mut state) = crate::rope_wire::decode_state(payload, &mut self.host_rope_log)
+                        .map_err(|clear| self.peer_ropes.apply(clear))
+                        .ok() {
+                        // Tier 3 S8g-2 — the one rope intake, as a joiner's (plan §8.2): a host's
+                        // own seats get no own body; the peer list draws its joiners' ropes.
+                        let (_, peers) = crate::rope_wire::intake(&mut state, &mut self.host_rope_log);
+                        self.peer_ropes.apply(peers);
                         // Reserve state (Spec 16) — read before consuming
                         // state.players so the move below doesn't conflict.
                         self.reserve = crate::reserve::ReserveState {
@@ -24504,6 +25085,12 @@ impl super::GameState {
         // acknowledgement lets records go.
         self.undo_refused_uses(&pending_refused_uses);
 
+        // Tier 3 S8g-2 — the peer ropes the joined updates named, newest word last.
+        self.peer_ropes.apply(client_peer_ropes);
+        // The body epoch heard before this poll's word (a life event in this poll waits for a
+        // newer one, `OwnPrediction::await_new_body`), and a let-go owed before any rebase.
+        let epoch_before_poll = self.own_prediction.epoch();
+        self.take_rope_let_go();
         // Client: apply state update
         if let Some(state) = client_state {
             // Reserve state (Spec 16) — same source field as the host path,
@@ -24582,7 +25169,9 @@ impl super::GameState {
             if let Some(slot) = self.players.first_mut() {
                 slot.mirror_mount = if joined { state.own_riding } else { None };
             }
-            if let Some(server_pos) = own_server_pos
+            // Tier 3 S8g-2 (plan §8.2) — an update whose own body is out of range is not
+            // reconciled at all (never the position-only path, which an absent body keeps).
+            if let Some(server_pos) = own_server_pos.filter(|_| client_own_body.reconciles())
                 && let Some(slot) = self.players.first_mut()
             {
                 if slot.mirror_mount.is_some() {
@@ -24590,11 +25179,17 @@ impl super::GameState {
                     // it; we follow the mirror (`follow_mirror_seat`), and the
                     // first update after getting off rebases us on the body
                     // the server set down.
+                    if let Some(body) = client_own_body.body() {
+                        self.own_prediction.hear_epoch(body);
+                    }
                     self.own_prediction.seated(acked);
                 } else {
-                    let outcome = self.own_prediction.reconcile(
+                    // Tier 3 S8g-2 (plan §3.2, §6) — with the whole echoed body: epoch fence,
+                    // whole-body agreement, synthetic base, gap rule, release fence.
+                    let outcome = self.own_prediction.reconcile_with(
                         acked,
                         server_pos,
+                        client_own_body.body(),
                         &mut slot.player,
                         &self.world,
                         &self.registry,
@@ -24639,6 +25234,10 @@ impl super::GameState {
             &mut self.remote_projectiles,
             joined.then_some(&mut self.remote_mobs),
         );
+        // Tier 3 S8b P3 — a joined client's grapple sees the blimps where the server last put them.
+        if joined && !pending_entity_batches.is_empty() {
+            self.world.sky_hulls = self.remote_mobs.blimp_hulls();
+        }
         // The mirror glides every frame between the server's (changed-only)
         // updates.
         if joined {
@@ -24670,8 +25269,15 @@ impl super::GameState {
                         self.players[0].death_kept_at_hearth = None;
                         self.toast = Some((format!("Your grave is at {}, {}, {} — go and reclaim it", cell[0], cell[1], cell[2]), Instant::now() + Duration::from_secs(6)));
                     }
-                    crate::remote_client::OwnLifeEvent::Died(cause) => {
+                    crate::remote_client::OwnLifeEvent::Died(cause, kept) => {
+                        // Tier 3 S8g-2 (recheck major) — a press after this waits for the new body.
+                        self.own_prediction.await_new_body(epoch_before_poll);
                         self.players[0].last_grave = None;
+                        // Tier 3 S9-9 — the authority's word on the death screen's line, over the client's own view
+                        // of the Places (which can lag a halo or an interest change by a beat).
+                        if kept.is_some() {
+                            self.players[0].death_kept_at_hearth = kept;
+                        }
                         if !self.is_creative {
                             // Review D2b LOW-7 — names the cause even when our
                             // own sim reached the death screen first.
@@ -24703,6 +25309,9 @@ impl super::GameState {
                     }
                     crate::remote_client::OwnLifeEvent::Respawned { at, respawns } => {
                         if let Some(client) = self.remote_client.as_mut() && !client.apply_actor_respawn(respawns) { continue; }
+                        // Tier 3 S8g-2 (recheck major) — a G press made at once, before the
+                        // respawned body's epoch is heard, waits for it instead of being dropped.
+                        self.own_prediction.await_new_body(epoch_before_poll);
                         if let Some(client) = self.remote_client.as_mut() { let life = client.applied_actor_respawns(); if let Some(inbox) = &mut client.personal_inbox { inbox.life = life; } }
                         self.players[0].last_grave = None;
                         self.players[0].death_kept_at_hearth = None;
@@ -24713,6 +25322,7 @@ impl super::GameState {
                         p.pos = at;
                         p.velocity = glam::Vec3::ZERO;
                         p.reset_fall();
+                        p.cut_rope(); // Tier 3 S8g: this lets go of a grapple rope.
                     }
                 }
             }
@@ -24754,12 +25364,18 @@ impl super::GameState {
         {
             let screen = crate::chat_rules::Screen::now(self.players.len());
             self.chat_seats.note(screen, &mut self.chat);
+            // World chat §4.6 — every delivered line carries whether the world's chat is shared
+            // with a room outside the game; the notice follows it, heard or not.
+            self.chat.note_room_flags(pending_chat.iter().map(|d| d.room_shared));
             let hearing = (!pending_chat.is_empty()).then(|| crate::chat_rules::Hearing::now(self.players.len()));
             for deliver in &pending_chat {
                 if hearing.as_ref().is_some_and(|h| h.keeps(deliver.kind, deliver.from_pubkey)) {
                     let warning = hearing.as_ref().and_then(|h| h.look_alike(deliver.from_pubkey, &deliver.from_name));
                     let line = Self::chat_line_for_delivery(deliver, self.tick_counter, warning.as_deref());
                     self.chat.push_log(line);
+                    if let Some(copied) = crate::guardian_copy::heard_line(deliver, self.tick_counter) {
+                        self.copy_chat(copied);
+                    }
                 }
             }
         }
@@ -24916,7 +25532,7 @@ impl super::GameState {
     /// ([`crate::joiner_actions::UNTIL_SENT`]), when [`Self::flush_window_ops`]
     /// rebases it to the input after it, or until it is discarded unsent,
     /// which releases it.
-    fn request_input_seq(&self) -> u64 {
+    pub(crate) fn request_input_seq(&self) -> u64 {
         if self.edits_unsent() { crate::joiner_actions::UNTIL_SENT } else { self.next_input_seq() }
     }
 
@@ -25084,7 +25700,7 @@ impl super::GameState {
     /// creative give: ONE reserved typed `ActionIntent::Item` on a Strict
     /// seat (`strict_requests::route_item`), Mirror's legacy request,
     /// unchanged, otherwise.
-    fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
+    pub(crate) fn route_item_request(&mut self, pidx: usize, pending: crate::joiner_actions::Pending, action: crate::protocol::ItemAction) {
         if self.pack_window_frozen(pidx) { return; }
         if crate::strict_requests::shot_goes_typed(self.remote_client.as_ref()) {
             let packet = crate::protocol::ItemActionPacket { seq: 0, action, events_applied: 0, hand: pending.hand };
@@ -25206,6 +25822,10 @@ impl super::GameState {
         #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut pending = self.players[pidx].pending_capture.take().unwrap();
         let consume_paper = !self.joined();
+        // Tier 3 S6b-2 fix F1 — a joined seat's capture is marked here, as a local seat's is
+        // (`plan_tables::prepare_capture`), only when the Plan will fit; its row is recorded once it is in the bag.
+        #[cfg(not(target_arch = "wasm32"))]
+        let joined_mark = self.joined().then(|| self.mark_joined_capture(pidx, &mut pending, parent_plan.as_ref())).flatten();
         // Tier 3 S11 — a local seat's capture is marked and its maker and mark rows written (`plan_tables`);
         // a joined client's world keeps no table, so its capture stays unmarked (S6b). The web makes no marks.
         #[cfg(not(target_arch = "wasm32"))]
@@ -25237,7 +25857,15 @@ impl super::GameState {
             let hot = self.players[pidx].hotbar_slot;
             let plan = crate::inventory::plan_to_wire(&result.committed_plan);
             let source = crate::plan_mint::MintSource::CaptureCommit;
-            self.send_plan_minted(source, cell, crate::mesh::Face::Top, (hot, crate::hands::Hand::Main), None, plan);
+            #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+            let mint_seq = self.send_plan_minted(source, cell, crate::mesh::Face::Top, (hot, crate::hands::Hand::Main), None, plan);
+            // Tier 3 S6b-2 fix F1 (Spec 04 §4.2k) — the joined capture's credit: its verified mark row is
+            // recorded, and its file-form Capture upload follows the ordered mint, named by the mint's seq.
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some((key, row)) = joined_mark {
+                self.world.plan_tables.marks.insert(key, row);
+                self.queue_joined_capture_upload(mint_seq, &result.committed_plan);
+            }
         }
         // Attachment-only change — re-mesh locally to drop
         // the consumed decal. NOT broadcast as a BlockChange:
@@ -25277,6 +25905,51 @@ impl super::GameState {
         if pidx == 0 { self.capture_cursor(); }
     }
 
+    /// Tier 3 S6b-2 fix F1 — mark joined seat `pidx`'s pending capture (`plan_mark::mark_plan`, under its own
+    /// stores) when the Plan will fit: the verified row its upload is vouched by, or `None` (left unmarked).
+    #[cfg(not(target_arch = "wasm32"))]
+    fn mark_joined_capture(
+        &mut self,
+        pidx: usize,
+        pending: &mut crate::plan::PendingCapture,
+        parent: Option<&crate::plan::PlanData>,
+    ) -> Option<(crate::plan_mark::MarkKey, crate::plan_tables::MarkRow)> {
+        if !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
+            return None;
+        }
+        let ancestors = parent
+            .filter(|_| pending.mark_as_derivative)
+            .map(|p| self.world.plan_tables.ancestors_for_child(p))
+            .unwrap_or_default();
+        let owner = crate::plan_tables::seat_owner(pidx);
+        match crate::plan_mark::mark_plan(&mut pending.candidate.data, &crate::data_dir::data_root(), owner) {
+            Ok(minted) => {
+                let design_hash = crate::plan_wash::design_hash(&pending.candidate.data);
+                Some((minted.mark.key, crate::plan_tables::MarkRow { design_hash, sig: minted.mark.sig, ancestors }))
+            }
+            Err(e) => {
+                log::warn!("plan marks: no mark for this joined capture: {e:?}");
+                None
+            }
+        }
+    }
+
+    /// Tier 3 S6b-2 fix F1 — queue `plan`'s (a joined capture's) file-form Capture upload for the mint
+    /// `mint_seq`; it goes once that `PlanMinted` has left (`RemoteClient::plan_upload_frame`). A Strict seat
+    /// parks no capture credit on the host, so nothing is queued for one.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn queue_joined_capture_upload(&mut self, mint_seq: u32, plan: &crate::plan::PlanData) {
+        let Ok((blob, form)) = crate::plan_file::upload_body(plan, &self.world.plan_tables) else {
+            log::warn!("plan upload: this capture's body could not be made; no credit is asked");
+            return;
+        };
+        let Some(rc) = self.remote_client.as_mut() else { return };
+        if rc.inventory_mode == crate::action_identity::InventoryMode::Strict {
+            return;
+        }
+        rc.queue_capture_upload(mint_seq, blob, form, crate::signet::native_signer::generation());
+    }
+
     /// C3c-3a (v83) — tell the server this joined client minted `plan` (its
     /// `inventory::plan_to_wire`) in its own window (it already holds it)
     /// from hotbar slot `slot`, spending
@@ -25295,7 +25968,7 @@ impl super::GameState {
         (slot, hand): (usize, crate::hands::Hand),
         spent: Option<&crate::item::ItemStack>,
         plan: crate::protocol::WireItem,
-    ) {
+    ) -> u32 {
         let seq = self.joiner_actions.unanswered();
         // Stamped by `RemoteClient::send_item_action`: `events_applied`. The packet
         // carries the hand the paper was spent with (the server pays the mint from
@@ -25303,6 +25976,7 @@ impl super::GameState {
         self.send_request(crate::remote_client::Request::Item(crate::plan_mint::plan_minted_request(
             seq, source, cell, face, (slot, hand), spent, plan,
         )));
+        seq
     }
 
     /// C2a — ask the server to let player `pidx` (a joiner) sleep in the bed
@@ -25635,6 +26309,16 @@ impl super::GameState {
         self.send_use_request(pidx, crate::joiner_actions::Asked::PlaceCart { cell }, held, hot, hand, action);
     }
 
+    /// Tier 3 S8b P1 — player `pidx` (a joiner) makes an empty blimp standing at `cell` from the Envelope
+    /// in hand (`ItemAction::PlaceBlimp`): the server judges it and spawns the real one, which reaches us
+    /// through the entity mirror; the outcome takes the Envelope.
+    pub(crate) fn send_place_blimp(&mut self, pidx: usize, cell: [i32; 3], hand: crate::hands::Hand) {
+        self.players[pidx].place_cooldown = 8;
+        let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, hand);
+        let action = crate::protocol::ItemAction::PlaceBlimp { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
+        self.send_use_request(pidx, crate::joiner_actions::Asked::PlaceBlimp { cell }, held, hot, hand, action);
+    }
+
     /// C3c-3b — player `pidx` (a joiner) paints the wallpaper, or lays the
     /// blank paper, in hand on face `face` of the block at `cell`
     /// (`ItemAction::Attach`; the arm already checked the shared rule on our
@@ -25827,6 +26511,16 @@ impl super::GameState {
     /// health. An accepted sleep sets our spawn point at the bed. A refusal
     /// changes nothing and says why.
     fn apply_item_action_outcome(&mut self, out: &crate::protocol::ItemActionOutcomePacket) {
+        // Tier 3 S6b-1 (B6) — a Plan copy's answer is its record's, whether or not the ledger still holds it.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plan_take_outcome(out) {
+            return;
+        }
+        // Tier 3 S6b-2 (§5.3) — and a joined build's answer is its build record's.
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.plan_build_outcome(out) {
+            return;
+        }
         let Some(request) = self.joiner_actions.take(out.seq) else {
             return;
         };
@@ -25866,6 +26560,12 @@ impl super::GameState {
                 }
                 crate::joiner_actions::Asked::Sleep { bed } => {
                     self.players[0].spawn_pos = crate::item_actions::bed_spawn(bed);
+                    // Tier 3 S8g-2 — the night let go of the rope on the server (a new body
+                    // epoch): here too, and a fire pressed straight after waits for that epoch
+                    // (at most `prediction::FIRE_HOLD_STEPS` if it was heard already).
+                    self.players[0].let_go_grapple();
+                    let heard = self.own_prediction.epoch();
+                    self.own_prediction.await_new_body(heard);
                     self.toast = Some((
                         crate::item_actions::RESTED_TOAST.to_string(),
                         Instant::now() + Duration::from_secs(3),
@@ -25907,6 +26607,11 @@ impl super::GameState {
         let msg = match request.kind {
             crate::joiner_actions::Asked::UseBlock { cell, .. } => {
                 crate::block_use::rack_note_toast(note, self.world.drying_racks.get(&(cell[0], cell[1], cell[2])))
+            }
+            // Tier 3 S9-10a — a plaque op's `LookAgain` is shown (the Ribbon went unhung, the thanks unrecorded); by
+            // the op that was sent (S9 merge review), so a plaque gone by the time the refusal lands still says so.
+            crate::joiner_actions::Asked::Work { plaque, .. } => {
+                crate::works_join_game::work_note_toast(note, plaque).map(str::to_string)
             }
             _ => note.toast().map(str::to_string),
         };
@@ -26065,6 +26770,34 @@ impl super::GameState {
         }
     }
 
+    /// Carrier narrow fix (note 22) — player 0's auto-refill follows the
+    /// Settings value, except while a pack or quest action flies: then the
+    /// window keeps the value the action was pressed with (on both copies,
+    /// since nothing goes on the wire). At retirement the held value is
+    /// written, and a joined Mirror client logs its `SetAutoRefill` and sends
+    /// it at once, ahead of any request built after it in the same frame.
+    /// Called at every boundary a flight can retire at (world-delta intake,
+    /// the window and personal inboxes), so the value is in effect before the
+    /// next tick; each carrier press calls it again before it reads the
+    /// digest. One bool compare when nothing changed.
+    pub(crate) fn settle_held_auto_refill(&mut self) {
+        let flying = self.remote_client.as_ref().is_some_and(|remote| remote.pack_request_pending());
+        let Some(p) = self.players.first_mut() else { return };
+        let now = crate::window_ops::refill_now(flying, p.inventory.auto_refill, self.graphics.auto_refill);
+        if now == p.inventory.auto_refill {
+            return;
+        }
+        p.inventory.auto_refill = now;
+        let mirror = self.remote_client.as_ref().is_some_and(|remote| {
+            remote.is_connected() && remote.inventory_mode == crate::action_identity::InventoryMode::Mirror
+        });
+        if mirror {
+            let digest = p.crafting_ui.digest(&p.inventory, &p.armour_slots, &p.offhand);
+            p.crafting_ui.ops.sync_auto_refill(now, || digest);
+            self.flush_ops_before_edits();
+        }
+    }
+
     /// C3a-fix-1 (B-L1) — one ordered send path: send player 0's window ops
     /// logged before its first unsent edit (all of them, if it has none),
     /// when joined and connected, ahead of the tick's input and before
@@ -26208,7 +26941,16 @@ impl super::GameState {
         crate::hearth_game::show_refused_stone_mills_from(self.remote_client.as_mut(), &mut self.toast, &self.world);
     }
 
+    /// Carrier fix (Codex Major 1) — a pack or quest flight can retire in
+    /// here, so a refill change held through it is settled at once, before
+    /// any later tick spends from the window or any press reads its digest
+    /// (`settle_held_auto_refill`).
     pub(crate) fn apply_window_inbox(&mut self) {
+        self.apply_window_inbox_now();
+        self.settle_held_auto_refill();
+    }
+
+    fn apply_window_inbox_now(&mut self) {
         self.release_retired_requests();
         if self.remote_client.as_ref().is_some_and(|remote| remote.pack_window_inbox_held()
             || remote.quest_window_inbox_held(&self.window_inbox)
@@ -26278,6 +27020,8 @@ impl super::GameState {
                         return;
                     }
                     if let Some(client) = self.remote_client.as_mut() { client.note_initial_personal_window_applied(event, pkt.locks); }
+                    // Tier 3 S6b-2 (§R.2) — a whole-window replacement moves the canonical frontier.
+                    self.window_inbox.note_canonical(event);
                 }
                 crate::window_events::InboxItem::Outcome(crate::remote_client::RequestOutcome::Quest(packet)) => {
                     if let Err(reason) = self.apply_quest_result(&packet) {
@@ -26324,14 +27068,20 @@ impl super::GameState {
                     {
                         continue;
                     }
-                    unfit.push(
-                        crate::remote_entities::apply_inventory_grant(
+                    // Tier 3 S6b-1 (B6) — the copy record's grant: its Plan from the record's body.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let taken = self.plan_take_grant(&grant);
+                    #[cfg(target_arch = "wasm32")]
+                    let taken: Option<u8> = None;
+                    unfit.push(match taken {
+                        Some(rest) => rest,
+                        None => crate::remote_entities::apply_inventory_grant(
                             &mut self.players[0].inventory,
                             &grant,
                             &self.registry,
                         )
                         .unwrap_or(0),
-                    );
+                    });
                     // C1 — a joiner's Satori is the server's roll, granted
                     // like any break drop: the routine pickup celebration
                     // plays here. (The Genesis Block is the host's world's
@@ -26398,6 +27148,10 @@ impl super::GameState {
             return;
         }
 
+        // Tier 3 S8g-2 (plan §3.1) — a let-go of seat 0's rope since the last look is owed to a
+        // joined seat's server: the fence, and this input's `grapple_release`.
+        self.take_rope_let_go();
+        let grapple_release = self.net_local_intent.grapple_release || (has_client && self.own_prediction.release_unsent());
         // Build packet from local player state (borrows self.players; the
         // edits are taken from self.pending_block_changes below)
         let slot = &self.players[0];
@@ -26502,6 +27256,16 @@ impl super::GameState {
             // v103 (pt1124) — the spyglass look the tick latched on this input's
             // intent: the server slows the body by it and relays the raised pose.
             spyglass_raised: self.net_local_intent.sighting,
+            // v111 (Tier 3 S8g-2) — the rope edges this input's step made (plan §7), and a let-go
+            // the release fence still owes. A host's own seat's are its own: the server does not
+            // step it (its rope is relayed by `sync_local_ropes`).
+            grapple_fire: self.net_local_intent.grapple_fire,
+            grapple_release,
+            // v111 (fix round B1) — the body this input was authored for: the last epoch heard.
+            body_epoch: self.own_prediction.epoch(),
+            // v117 (guardian copy GC-2) — this seat's chat is copied to a grown-up now: sent every
+            // input, so the name mark follows copy turning on or off (seat 0 only: the one persona).
+            chat_copied: self.seat_chat_copied(),
         };
 
         // Serialize once, send to whichever transport is active
@@ -26551,6 +27315,12 @@ impl super::GameState {
             client.note_order_cut(self.players[0].crafting_ui.ops.first_stamp());
             let slot = &mut self.players[0];
             let seq = self.own_prediction.send(client, &joined_input, &slot.player);
+            // Tier 3 S8g-2 (plan §7) — a fire whose input did not go out is undone here: the
+            // server never sees it. A release that did not go out stays owed.
+            if self.own_prediction.sent_edges(seq, joined_input.grapple_fire, joined_input.grapple_release) {
+                slot.player.cut_rope();
+                slot.grapple_flight = 0;
+            }
             // The reported change is in flight under the stamped sequence; an
             // unsent input (not joined yet) keeps it for the next one.
             if let Some(seq) = seq {
@@ -26621,13 +27391,27 @@ impl super::GameState {
                 &crate::protocol::ChatSayPacket { text: text.to_string() },
             );
             server.local_transports[0].send_to_server(&pkt);
+            self.copy_chat(crate::guardian_copy::said_line(text, self.tick_counter));
             return true;
         }
         if let Some(ref mut client) = self.remote_client {
             client.send_chat(text);
+            self.copy_chat(crate::guardian_copy::said_line(text, self.tick_counter));
             return true;
         }
         false
+    }
+
+    /// Guardian copy (GC-1): one line of seat 0's own conversation, if copy is on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn copy_chat(&mut self, line: crate::guardian_copy::CopiedLine) {
+        if self.guardian_copy.is_on() {
+            self.guardian_copy.set_world(&self.world_name);
+            if let Some(npub) = self.household_watch.copy_subject().and_then(|k| nostr::ToBech32::to_bech32(&k).ok()) {
+                self.guardian_copy.set_subject(&npub);
+            }
+            self.guardian_copy.copy(line);
+        }
     }
 
     /// Whether a typed line would go to a server (host loopback or a joined world), not stay a
@@ -26665,6 +27449,19 @@ impl super::GameState {
         false
     }
 
+    /// Guardian copy GC-2 — whether this machine's seat (seat 0, the one persona) has its chat
+    /// copied to a grown-up now. Sent on every input as `InputPacket.chat_copied`. Never on the web.
+    pub(crate) fn seat_chat_copied(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.guardian_copy.is_on()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
     /// World chat (Phase 2) — turn one delivered line into a `ChatLine` of
     /// the right kind for the HUD. `System` lines carry their own text
     /// verbatim (there's no speaker to prefix); `Player`/`Room` lines are
@@ -26686,7 +27483,10 @@ impl super::GameState {
             crate::protocol::ChatWireKind::System => {
                 crate::commands::ChatLine::system(deliver.text.clone(), tick)
             }
-            crate::protocol::ChatWireKind::Player => crate::commands::ChatLine::player(said(), tick),
+            // Guardian copy GC-2 — the speaker's name mark, as the server stamped it.
+            crate::protocol::ChatWireKind::Player => {
+                crate::commands::ChatLine::player(said(), tick).with_copied(deliver.from_copied)
+            }
             crate::protocol::ChatWireKind::Room => crate::commands::ChatLine::room(said(), tick),
         }
     }

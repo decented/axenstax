@@ -115,6 +115,11 @@ impl Joiner {
     /// the server verifies the identity through the production handshake
     /// (`resolve_join_identity`) and sets `verified_pubkey` itself.
     pub fn join_signed(hs: &mut HostedServer, render_distance: u8, secret: [u8; 32]) -> Self {
+        Self::join_signed_with(hs, render_distance, secret, HostedServer::tick)
+    }
+
+    /// [`Self::join_signed`], ticking the server with `tick` (a lending host's `lend_tick`).
+    pub fn join_signed_with(hs: &mut HostedServer, render_distance: u8, secret: [u8; 32], tick: impl FnMut(&mut HostedServer)) -> Self {
         let binding = Some([19; 32]);
         let client = hs.attach_test_remote_with_binding(binding);
         let pkt = client.try_recv_from_server().expect("the server's challenge");
@@ -133,7 +138,7 @@ impl Joiner {
             .expect("a signed join event"),
         );
         let rc = RemoteClient::from_transport(Box::new(client), req, None);
-        Self::finish_join(hs, rc, render_distance, true, HostedServer::tick)
+        Self::finish_join(hs, rc, render_distance, true, tick)
     }
 
     fn join_inner(

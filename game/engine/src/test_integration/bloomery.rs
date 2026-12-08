@@ -41,8 +41,8 @@ fn the_bloomery_is_block_384_and_power_kind_17() {
     let reg = BlockRegistry::new();
     assert_eq!(block::BLOOMERY, 384);
     // Main 0.2.42's Cobbled Deepslate (385) follows it since the merge, then Tier 3 S12a's Gate Arch (386)
-    // and Signal Lamp (387).
-    assert_eq!(reg.len(), 388, "the Bloomery is followed by Cobbled Deepslate and S12a's two blocks");
+    // and Signal Lamp (387), then Tier 3 S8a's Gas Works (388), then Tier 3 S9-1's four Great Works blocks (389 to 392).
+    assert_eq!(reg.len(), 393, "the Bloomery is followed by Cobbled Deepslate, S12a's two blocks, the Gas Works and S9-1's four");
     assert_eq!(reg.get(block::BLOOMERY + 1).name, "genesis:cobbled_deepslate");
     let def = reg.get(block::BLOOMERY);
     assert_eq!(def.name, "genesis:bloomery");
@@ -198,9 +198,9 @@ fn record(h: &TestHost, cell: Cell) -> Machine {
 #[test]
 fn a_footer_75_save_written_back_since_footer_76_still_loads() {
     // S6a's keep (field 65) has since taken the build to footer 77, and main 0.2.42's merge (layout revision
-    // 13) to 78, and S11's mark key (layout revision 14) and two Plan tables (fields 66, 67) to 81, and S12a's blocks (layout revision 15) and lines (field 68) to 83: this pins footer 76's row and that a footer-75
+    // 13) to 78, and S11's mark key (layout revision 14) and two Plan tables (fields 66, 67) to 81, and S12a's blocks (layout revision 15) and lines (field 68) to 83, and S8a's Gas Works (layout revision 16) to 84, and S9-2's Works (field 69, layout revision 17) to 86: this pins footer 76's row and that a footer-75
     // world written back is written at this build's footer.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (68, 15, 83));
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (69, 18, 87));
     assert_eq!(allowed_field_counts(76), &[64]);
     assert_eq!(allowed_field_counts(75), &[64], "footer 75 is still in the table");
     let _root = WorldsRootGuard::new("bloomery-footer-75");
@@ -229,16 +229,16 @@ fn a_footer_75_save_written_back_since_footer_76_still_loads() {
 #[test]
 fn a_footer_one_past_this_builds_is_refused_as_newer() {
     // Written when this build was footer 76; S6a's keep made 77 this build's own footer and main 0.2.42's
-    // merge made 78 and S11's mark key and two Plan tables 81, and S12a's blocks and lines 83, so the newer
-    // footer is now 84.
-    assert_eq!(check_version(Some(84)), Err(WorldSaveError::NewerVersion { found: 84, supported: 83 }));
-    assert!(check_version(Some(83)).is_ok() && check_version(Some(81)).is_ok() && check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
+    // merge made 78 and S11's mark key and two Plan tables 81, S12a's blocks and lines 83, and S8a's Gas
+    // Works 84, and S9-2's Works 86 (85 was written by none), and S8b P1's blimp pet row 87, so the newer footer is now 88.
+    assert_eq!(check_version(Some(88)), Err(WorldSaveError::NewerVersion { found: 88, supported: 87 }));
+    assert!(check_version(Some(87)).is_ok() && check_version(Some(86)).is_ok() && check_version(Some(84)).is_ok() && check_version(Some(83)).is_ok() && check_version(Some(81)).is_ok() && check_version(Some(79)).is_ok() && check_version(Some(78)).is_ok() && check_version(Some(77)).is_ok() && check_version(Some(76)).is_ok() && check_version(Some(75)).is_ok());
     let _root = WorldsRootGuard::new("bloomery-footer-77");
     let name = "footer77";
     let mut s = new_world(name);
     works_at(&mut s.world, AT, block::BLOOMERY, works::fresh(works::BLOOMERY_KIND));
     s.try_save().expect("the world saves");
-    rewrite_footer(name, 84);
+    rewrite_footer(name, 88);
     assert!(save::read_world_save(&world_dat(name)).err().expect("a newer footer is refused").is_newer_version());
     assert!(save::world_open_refusal(name).is_some(), "the open is refused");
     assert!(GameServer::new(0, name.into(), 42).initial_load().is_err(), "and the authority does not open it");

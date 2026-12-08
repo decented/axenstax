@@ -31,7 +31,7 @@ fn die(j: &mut Joined) {
     assert!(j.hs.server.report_player_death(j.i));
     j.pump();
     assert!(j.hs.server.players[j.i].combat.dead);
-    assert_eq!(j.rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(_))).count(), 1);
+    assert_eq!(j.rc.pending_life_events.iter().filter(|e| matches!(e, OwnLifeEvent::Died(..))).count(), 1);
 }
 
 fn respawn(j: &mut Joined) -> Vec3 {
@@ -282,4 +282,70 @@ fn the_hearth_search_continues_past_a_burning_neighbour_to_a_dry_alcove() {
     }
     world.set_block(x, y + 1, z - 1, block::FIRE);
     assert_eq!(respawn(&mut j), Vec3::new(43.5, 81.0, 40.5));
+}
+
+// ── Tier 3 S9-9 piece 3: the authority's word on a joiner's death (`DiedOf.kept_at_hearth`) ──
+
+/// A Hamlet ten chunk columns east of the joiner's floor (its footprint 8..=16, the joiner's column 2 outside it).
+const FAR_HEARTH: [i32; 3] = [44 + 160, 80, 40];
+const FAR: PlaceKey = PlaceKey::new(12, 2);
+
+fn far_rig(name: &str, mode: InventoryMode) -> Joined {
+    let mut j = joined_in(name, &[(0, ItemStack::new_block(block::GLASS, 4))], false, mode);
+    j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+    hamlet(&mut j.hs.server.world, FAR_HEARTH);
+    assert_eq!(crate::places::boons::safe_at(&j.hs.server.world.places, 40, 40), None, "no footprint covers the joiner");
+    j
+}
+
+/// The far Hamlet's Great Work halo over chunk columns `min_cx..=20` (rows 0..=5), as `works::raise::rebuild_halos`
+/// would set it on the beat a Work is raised.
+fn halo(j: &mut Joined, min_cx: i32) {
+    let incarnation = j.hs.server.world.places.places[&FAR].incarnation;
+    j.hs.server.world.places.set_halos(vec![crate::places::state::Halo { source: FAR, incarnation, min: (min_cx, 0), max: (20, 5) }]);
+}
+
+fn kept_word(j: &Joined) -> Option<bool> {
+    j.rc.pending_life_events.iter().find_map(|e| match e {
+        OwnLifeEvent::Died(_, kept) => Some(*kept),
+        _ => None,
+    }).expect("the joiner is told of its death")
+}
+
+/// The halo turns on in the very tick the joiner dies (the completion beat): the authority keeps the death by the
+/// halo and says so, in both modes; with the halo gone, the next death is not kept, and says that too.
+#[test]
+fn a_joiner_dying_on_the_completion_beat_is_told_what_the_authority_decided() {
+    for mode in MODES {
+        let mut j = far_rig("works-died-beat", mode);
+        halo(&mut j, 0);
+        die(&mut j);
+        assert_eq!(kept_word(&j), Some(true), "{mode:?}: kept by the halo, and told so");
+        no_grave(&j);
+        assert_eq!(j.inv.slot(0).map(|s| s.count), Some(4), "{mode:?}: the bag stays");
+        respawn(&mut j);
+        j.hs.server.world.places.set_halos(Vec::new());
+        j.hs.server.players[j.i].player.pos = Vec3::new(40.5, 80.0, 40.5);
+        die(&mut j);
+        assert_eq!(kept_word(&j), Some(false), "{mode:?}: no halo, not kept, and told so");
+        assert!(j.hs.server.world.iter_graves().next().is_some(), "{mode:?}: the bag went to a grave");
+    }
+}
+
+/// The joiner steps into a halo in the frame it dies, before any Place view could reach it: its own view says
+/// nothing covers it, and the authority's word (kept) is what it is told.
+#[test]
+fn a_joiner_dying_on_the_interest_change_frame_is_told_what_the_authority_decided() {
+    for mode in MODES {
+        let mut j = far_rig("works-died-interest", mode);
+        halo(&mut j, 3);
+        for _ in 0..crate::places_wire::BEAT_TICKS + 2 {
+            j.pump();
+        }
+        j.hs.server.players[j.i].player.pos = Vec3::new(48.5, 80.0, 40.5);
+        assert_eq!(crate::places_client::safe_at(j.rc.remote_places(), 48, 40), None, "{mode:?}: its view knows no cover");
+        die(&mut j);
+        assert_eq!(kept_word(&j), Some(true), "{mode:?}: the authority kept it by the halo, and said so");
+        no_grave(&j);
+    }
 }

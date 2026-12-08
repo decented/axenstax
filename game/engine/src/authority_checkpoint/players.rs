@@ -52,7 +52,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         pack_unfit_feedback: _,
         // encoded
         death_handled: _,
-        // encoded (position, velocity, ground and water flags, fall state)
+        // encoded (position, velocity, ground and water flags, fall state; the rope in the grapple
+        // section, schema 8). `Player` is destructured below, so a field added there is classed too.
         player: _,
         // encoded (through the window section)
         inventory: _,
@@ -139,6 +140,8 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         drop_bucket: _,
         // left out: a log-only tally that refills on a restart (handoff section 5)
         possession: _,
+        // left out: memory only (§R.2 b); a checkpoint's record set captures the window after the debit
+        lock_unsaved: _,
         // left out: a tally that refills on a restart (handoff section 5)
         strict_refusals: _,
         // left out: a rate that refills on a restart (handoff section 5)
@@ -200,13 +203,45 @@ fn every_field_is_accounted_for(sp: &ServerPlayer) {
         shield_latch: _,
         // left out: the look flag is re-sent by the client's next input (presentation only)
         sighting_latch: _,
+        chat_copied: _,
         // left out: a raise count, rebuilt from the latch (a restored body starts lowered)
         shield_ticks: _,
         // left out: a wear tally for the tick, drained into window events the same tick
         shield_owed: _,
         // left out: a log-once flag
         shield_flag_logged: _,
+        // encoded (the grapple section, schema 8: plan §9), with the rope on `player`
+        body_epoch: _,
+        // encoded (the grapple section)
+        epoch_from: _,
+        // encoded (the grapple section)
+        death_fenced: _,
+        // left out: a log-once flag
+        grapple_flag_logged: _,
+        // left out: a seat's pending rope-down edge, consumed within the tick
+        seat_rope_down: _,
+        // left out: a host seat's rope sample for the peer list, sent again by the host each tick
+        trusted_rope: _,
     } = sp;
+}
+
+/// Every field of `Player` (the body), named once: the body section encodes all but the rope,
+/// which the grapple section does (Tier 3 S8g-2 step 5, plan §9). No `..`, as above.
+#[allow(dead_code)]
+fn every_body_field_is_accounted_for(p: &crate::physics::Player) {
+    let crate::physics::Player {
+        // encoded (the body section)
+        pos: _,
+        velocity: _,
+        on_ground: _,
+        flying: _,
+        in_water: _,
+        sprint_boots_mult: _,
+        fall_distance: _,
+        pending_landing: _,
+        // encoded (the grapple section)
+        rope: _,
+    } = p;
 }
 
 pub(super) fn write_all(w: &mut Writer, players: &[ServerPlayer]) -> Result<(), String> {
@@ -232,6 +267,7 @@ fn write_one(w: &mut Writer, sp: &ServerPlayer) -> Result<(), String> {
     write_session(w, sp);
     write_window(w, sp)?;
     write_seat(w, sp);
+    write_grapple(w, sp);
     Ok(())
 }
 
@@ -242,6 +278,7 @@ fn read_one(r: &mut Reader<'_>) -> Result<ServerPlayer, Malformed> {
     read_session(r, &mut sp)?;
     read_window(r, &mut sp)?;
     read_seat(r, &mut sp)?;
+    read_grapple(r, &mut sp)?;
     Ok(sp)
 }
 
@@ -442,6 +479,11 @@ fn read_session(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malform
     sp.last_applied_input = r.u64()?;
     sp.last_input_tick = r.u64()?;
     sp.step_credit = r.u32()?;
+    // S8g-2 fix round (review major 3) — the bank is never past `MAX_STEP_CREDIT`
+    // (`tick_player_physics` clamps it there every tick).
+    if sp.step_credit > crate::server::MAX_STEP_CREDIT {
+        return Err(Malformed("step credit past the bank"));
+    }
     sp.last_sneak = r.bool()?;
     sp.last_acting = r.bool()?;
     sp.last_move_mag = r.f32()?;
@@ -465,8 +507,11 @@ const INPUT_BYTES: usize = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8 + 2 + 1 + 4;
 /// never set on an input built from a packet (`PlayerIntent::from_input_packet`).
 /// Append-only: a new flag takes the next bit, so an old checkpoint's inputs (the
 /// bit clear) read as before. Bit 11 is a spyglass look (pt1124 review 4 item 7);
-/// bit 12 is a raised shield (review 4 item 6).
-fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 13] {
+/// bit 12 is a raised shield (review 4 item 6). Bits 13 and 14 are the grappling
+/// hook's fire and let-go edges (Tier 3 S8g-2, schema 8), so a restored queued
+/// input steps exactly as it would have. The `players` digest hashes the same mask
+/// (`sim_digest`, S8g-2 step 5), so a restore that lost a flag can't read as equal.
+pub(crate) fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 15] {
     [
         i.sprint,
         i.sneak,
@@ -481,6 +526,8 @@ fn intent_flags(i: &crate::player_intent::PlayerIntent) -> [bool; 13] {
         i.cursor_captured,
         i.sighting,
         i.guarding,
+        i.grapple_fire,
+        i.grapple_release,
     ]
 }
 
@@ -507,6 +554,11 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
     let seq = r.u64()?;
     let yaw = r.f32()?;
     let pitch = r.f32()?;
+    // Tier 3 S8g-2 (fix round, A17) — network intake drops an input whose look is not a number, so
+    // no queued input holds one; a checkpoint that says otherwise is not one this server wrote.
+    if !yaw.is_finite() || !pitch.is_finite() {
+        return Err(Malformed("a queued look that is not a number"));
+    }
     let health_delta = r.f32()?;
     let move_forward = r.f32()?;
     let move_right = r.f32()?;
@@ -537,6 +589,8 @@ fn read_input(r: &mut Reader<'_>) -> Result<QueuedInput, Malformed> {
         cursor_captured: on(10),
         sighting: on(11),
         guarding: on(12),
+        grapple_fire: on(13),
+        grapple_release: on(14),
         hotbar_select,
         scroll_delta,
         ..Default::default()
@@ -650,9 +704,211 @@ fn read_seat(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malformed>
     Ok(())
 }
 
+/// Tier 3 S8g-2 step 5 (plan §9, owner call 4) — the grappling hook's rope and the body epoch
+/// (its number, its first input and the death fence), so a checkpoint restored in the harness
+/// continues bit for bit. Never in a save, sidecar, export or replay. A rope no server holds is
+/// refused: a face past 5, a length that is not a number or outside `MIN_LEN..=MAX_LEN`, or a
+/// cell outside the wire domain (`grapple::cell_in_domain`).
+fn write_grapple(w: &mut Writer, sp: &ServerPlayer) {
+    w.opt(sp.player.rope, |w, rope| {
+        w.i32(rope.cell.x);
+        w.i32(rope.cell.y);
+        w.i32(rope.cell.z);
+        w.u8(rope.face);
+        w.f32(rope.length);
+        w.bool(rope.taut);
+    });
+    w.u32(sp.body_epoch);
+    w.u64(sp.epoch_from);
+    w.bool(sp.death_fenced);
+}
+
+fn read_grapple(r: &mut Reader<'_>, sp: &mut ServerPlayer) -> Result<(), Malformed> {
+    sp.player.rope = r.opt(|r| {
+        let cell = glam::IVec3::new(r.i32()?, r.i32()?, r.i32()?);
+        let face = r.u8()?;
+        let length = r.f32()?;
+        let taut = r.bool()?;
+        let held = face < 6
+            && length.is_finite()
+            && (crate::grapple::MIN_LEN..=crate::grapple::MAX_LEN).contains(&length)
+            && crate::grapple::cell_in_domain(cell);
+        if !held {
+            return Err(Malformed("a rope no server holds"));
+        }
+        Ok(crate::grapple::Rope { cell, face, length, taut })
+    })?;
+    sp.body_epoch = r.u32()?;
+    sp.epoch_from = r.u64()?;
+    sp.death_fenced = r.bool()?;
+    Ok(())
+}
+
+/// S8g-2 fix round (Codex diff review, major 1) — the relations the server's own rope code keeps
+/// between a slot's fields, each of which reads on its own: refused when a slot breaks one, so a
+/// restored body is one a server could have left. `fence_body` starts an epoch at
+/// `last_input_tick + 1` and `last_input_tick` only rises, so an epoch never starts later. A rope
+/// is only on a live, unfenced body (a death fences once and cuts), on a body the server steps
+/// (only `Player::tick` on a simulated body hooks), with a hook in its copy's effective off-hand
+/// (every commit that takes it out cuts, `ServerPlayer::hands_committed`), and never past the
+/// break (the final rope check every tick ends with, `GameServer::hold_bodies_in_range`).
+/// Run on the players record whichever end reads it (`Volatile::take_state`).
+pub(super) fn held_by_a_server(players: &[ServerPlayer]) -> Result<(), Malformed> {
+    for sp in players {
+        if sp.epoch_from > sp.last_input_tick.saturating_add(1) {
+            return Err(Malformed("a body epoch that starts past its next input"));
+        }
+        let Some(rope) = sp.player.rope else { continue };
+        if sp.combat.dead || sp.death_fenced {
+            return Err(Malformed("a rope on a dead or fenced body"));
+        }
+        if !sp.server_simulated {
+            return Err(Malformed("a rope on a body the server doesn't step"));
+        }
+        if !sp.effective_off_hook() {
+            return Err(Malformed("a rope with no hook in the off-hand"));
+        }
+        if crate::grapple::breaks(crate::grapple::stretch(sp.player.pos, &rope)) {
+            return Err(Malformed("a rope stretched past its break"));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tier 3 S8g-2 (plan §13 step 1) — the grappling hook's two edges, in all four
+    /// combinations, survive the wire (an `InputPacket` through bincode and
+    /// `from_input_packet`, `QueuedInput::from_packet`) and the checkpoint (bits 13 and 14
+    /// of the flag mask), each exactly, with no byte added.
+    #[test]
+    fn input_bits_all_four_combinations_wire_and_checkpoint() {
+        let encode = |q: &QueuedInput| {
+            let mut w = Writer::uncapped();
+            write_input(&mut w, q);
+            w.into_bytes()
+        };
+        let mut lengths = Vec::new();
+        for (fire, release) in [(false, false), (true, false), (false, true), (true, true)] {
+            let pkt = crate::protocol::InputPacket {
+                tick: 7,
+                yaw: 0.5,
+                pitch: -0.25,
+                health: 20.0,
+                move_forward: 1.0,
+                grapple_fire: fire,
+                grapple_release: release,
+                ..Default::default()
+            };
+            let wire: crate::protocol::InputPacket = crate::protocol::safe_deserialize(&bincode::serialize(&pkt).unwrap()).unwrap();
+            let queued = QueuedInput::from_packet(&wire);
+            assert_eq!((queued.intent.grapple_fire, queued.intent.grapple_release), (fire, release), "the wire");
+            let bytes = encode(&queued);
+            lengths.push(bytes.len());
+            let flags_at = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8;
+            let flags = u16::from_le_bytes([bytes[flags_at], bytes[flags_at + 1]]);
+            assert_eq!((flags & (1 << 13) != 0, flags & (1 << 14) != 0), (fire, release), "bits 13 and 14");
+            let back = read_input(&mut Reader::new(&bytes)).unwrap();
+            assert_eq!((back.intent.grapple_fire, back.intent.grapple_release), (fire, release), "the checkpoint");
+            assert_eq!((back.seq, back.intent.move_forward), (7, 1.0), "and the rest of the input");
+        }
+        assert!(lengths.windows(2).all(|w| w[0] == w[1]), "the edges add no bytes");
+        // A bit past 14 is still an unknown flag.
+        let mut bytes = encode(&QueuedInput::default());
+        let flags_at = 8 + 4 + 4 + 4 + 4 + 4 + 8 + 8;
+        bytes[flags_at + 1] |= 0x80;
+        assert!(read_input(&mut Reader::new(&bytes)).is_err(), "bit 15 is refused");
+    }
+
+    /// Tier 3 S8g-2 step 5 (plan §9) — a joiner's rope, its body epoch, the epoch's first input and
+    /// the death fence come back from the checkpoint exactly, and the reader refuses a rope no
+    /// server holds: a face past 5, a length that is not a number or outside `MIN_LEN..=MAX_LEN`
+    /// (1.0 and 26.0 in, 0.99 and 26.01 out), a cell outside the wire domain (`MAX_COORD + 1` in,
+    /// `+ 2` out, `y` in the chunk range), a flag that is not 0 or 1, and bytes cut short anywhere
+    /// in the rope. These are the last 32 bytes of a slot: the rope (a presence byte, the cell,
+    /// face, length and taut flag), then the epoch, its first input and the fence.
+    #[test]
+    fn restore_rejects_malformed_truncated_rope() {
+        use crate::grapple::Rope;
+        let mut sp = ServerPlayer::new(glam::Vec3::new(1.5, 70.0, 2.5));
+        sp.player.rope = Some(Rope { cell: glam::IVec3::new(3, 75, 9), face: 2, length: 7.25, taut: true });
+        sp.body_epoch = 5;
+        sp.epoch_from = 41;
+        sp.death_fenced = true;
+        let encode = |sp: &ServerPlayer| {
+            let mut w = Writer::uncapped();
+            write_all(&mut w, std::slice::from_ref(sp)).unwrap();
+            w.into_bytes()
+        };
+        let read = |bytes: &[u8]| read_all(&mut Reader::new(bytes));
+        let good = encode(&sp);
+        let back = read(&good).expect("a real rope reads");
+        assert_eq!(back.len(), 1);
+        assert_eq!(back[0].player.rope, sp.player.rope, "the rope comes back");
+        assert_eq!((back[0].body_epoch, back[0].epoch_from, back[0].death_fenced), (5, 41, true), "and the epoch with it");
+
+        // No rope: one presence byte.
+        let mut free = ServerPlayer::new(glam::Vec3::new(1.5, 70.0, 2.5));
+        free.body_epoch = 2;
+        free.epoch_from = 9;
+        let loose = encode(&free);
+        assert_eq!(good.len() - loose.len(), 18, "a rope is 18 bytes past its presence byte");
+        let back = read(&loose).expect("no rope reads");
+        assert_eq!((back[0].player.rope, back[0].body_epoch, back[0].epoch_from, back[0].death_fenced), (None, 2, 9, false));
+
+        let n = good.len();
+        let (tag, x, z, y, face, length, taut, fenced) = (n - 32, n - 31, n - 23, n - 27, n - 19, n - 18, n - 14, n - 1);
+        assert_eq!(good[tag], 1, "the layout: the presence byte");
+        assert_eq!(good[face], 2, "the layout: the face");
+        let with = |at: usize, bytes: &[u8]| {
+            let mut b = good.clone();
+            b[at..at + bytes.len()].copy_from_slice(bytes);
+            b
+        };
+        let limit = crate::commands::builtins::tp::MAX_COORD as i32 + 1;
+        let top = (crate::world::MAX_CHUNK_Y + 1) * crate::chunk::CHUNK_SIZE as i32;
+        for (bytes, ok, what) in [
+            (with(face, &[5]), true, "face 5"),
+            (with(face, &[6]), false, "face 6"),
+            (with(length, &1.0f32.to_le_bytes()), true, "length 1.0"),
+            (with(length, &26.0f32.to_le_bytes()), true, "length 26.0"),
+            (with(length, &0.99f32.to_le_bytes()), false, "length 0.99"),
+            (with(length, &26.01f32.to_le_bytes()), false, "length 26.01"),
+            (with(length, &f32::NAN.to_le_bytes()), false, "length NaN"),
+            (with(length, &f32::INFINITY.to_le_bytes()), false, "length infinite"),
+            (with(x, &limit.to_le_bytes()), true, "x at MAX_COORD + 1"),
+            (with(x, &(limit + 1).to_le_bytes()), false, "x at MAX_COORD + 2"),
+            (with(z, &(-limit).to_le_bytes()), true, "z at -(MAX_COORD + 1)"),
+            (with(z, &(-limit - 1).to_le_bytes()), false, "z at -(MAX_COORD + 2)"),
+            (with(y, &(top - 1).to_le_bytes()), true, "y at the top"),
+            (with(y, &top.to_le_bytes()), false, "y past the top"),
+            (with(y, &(-1i32).to_le_bytes()), false, "y below 0"),
+            (with(taut, &[2]), false, "a taut flag of 2"),
+            (with(tag, &[2]), false, "a presence byte of 2"),
+            (with(fenced, &[2]), false, "a fence flag of 2"),
+        ] {
+            assert_eq!(read(&bytes).is_ok(), ok, "{what}");
+        }
+        for cut in [tag, x, face, length, taut, n - 13, n - 9, fenced] {
+            assert!(read(&good[..cut]).is_err(), "cut at {} of the last 32", cut + 32 - n);
+        }
+    }
+
+    /// Tier 3 S8g-2 (fix round, A17) — a queued input whose look is not a number is refused by the
+    /// checkpoint reader (network intake never queues one).
+    #[test]
+    fn a_queued_non_finite_look_is_refused() {
+        for (yaw, pitch) in [(f32::NAN, 0.0), (0.0, f32::INFINITY), (f32::NEG_INFINITY, 0.0)] {
+            let mut w = Writer::uncapped();
+            write_input(&mut w, &QueuedInput { yaw, pitch, ..Default::default() });
+            assert!(read_input(&mut Reader::new(&w.into_bytes())).is_err(), "{yaw} {pitch}");
+        }
+        let mut w = Writer::uncapped();
+        write_input(&mut w, &QueuedInput { yaw: 1.0, pitch: -0.5, ..Default::default() });
+        assert!(read_input(&mut Reader::new(&w.into_bytes())).is_ok(), "a finite look reads");
+    }
 
     /// pt1124 review 4 item 7 — a queued input's spyglass look survives the
     /// checkpoint, so its restored step walks at sneak speed and does not sprint. The

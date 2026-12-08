@@ -172,6 +172,10 @@ impl ServerTransport for QuicServerTransport {
         // Acquire pairs with the bridge's Release: closed ⇒ its last frame is in `rx` (FU4a, L3).
         self.closed.load(Ordering::Acquire)
     }
+
+    fn queued_bytes(&self) -> Option<usize> {
+        Some(self.queued.load(Ordering::Relaxed))
+    }
 }
 
 // --- Client-side QUIC transport ---
@@ -1015,13 +1019,23 @@ mod tests {
         // window's worth (~1.25 MB) before it blocks, and that part never
         // counts as queued.
         let big = vec![0u8; MAX_FRAME_LEN];
+        // Tier 3 S6b-1 — the transport tells what it holds queued (the Plan body's pacing reads it).
+        assert_eq!(server_side.queued_bytes(), Some(0), "nothing queued yet");
+        // The count is sampled while the queue fills: the writer is flow-blocked then (the client never
+        // reads), so what it shows is what is held. Once the bound closes the connection the writer drains
+        // the rest and the count falls, so a read after the close races it (it failed under a loaded full run).
+        let mut most = 0;
         for _ in 0..(2 * MAX_OUTBOUND_QUEUE_BYTES / big.len()) {
             server_side.send_to_client(&big);
+            if !server_side.is_closed() {
+                most = most.max(server_side.queued_bytes().unwrap_or(0));
+            }
         }
         assert!(
             wait_for(|| server_side.is_closed().then_some(())).is_some(),
             "a client past the outbound bound is disconnected"
         );
+        assert!(most + big.len() > MAX_OUTBOUND_QUEUE_BYTES, "the count held what was queued: {most}");
         rt.block_on(async move {
             drop(server_side);
             drop(client_conn);

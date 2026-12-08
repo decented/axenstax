@@ -150,8 +150,13 @@ impl OwedEntry {
     }
 
     /// The entry back, or why the whole save is invalid: an empty slot, a
-    /// Plan, or an item that isn't exactly one unit.
-    fn restore(&self) -> Result<(Item, u32), String> {
+    /// Plan, or an item that isn't exactly one unit. `None` for a Work Plaque
+    /// or a Ribbon (never an item, Tier 3 S9-1 recheck): the entry is dropped,
+    /// never the record.
+    fn restore(&self) -> Result<Option<(Item, u32)>, String> {
+        if crate::works::scrub::is_never_saved(&self.item) {
+            return Ok(None);
+        }
         match &self.item {
             SavedSlot::Empty => return Err("an owed entry with no item".into()),
             SavedSlot::Plan { .. } => return Err("an owed Plan".into()),
@@ -163,7 +168,7 @@ impl OwedEntry {
         let mut inv = crate::inventory::Inventory::new();
         crate::save::restore_inventory(&mut inv, std::slice::from_ref(&self.item));
         match inv.slot(0) {
-            Some(s) if s.count == 1 => Ok((s.item.clone(), self.units)),
+            Some(s) if s.count == 1 => Ok(Some((s.item.clone(), self.units))),
             _ => Err("an owed item that doesn't restore".into()),
         }
     }
@@ -499,7 +504,7 @@ impl JoinerSave {
         fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
             crate::bounded::decode(bytes, MAX_JOINER_SAVE_BYTES, crate::bounded::Trailing::Reject).map_err(|e| e.to_string())
         }
-        let saved = match bytes.first() {
+        let mut saved = match bytes.first() {
             Some(&VERSION) => decode::<JoinerSave>(bytes)?,
             Some(&VERSION_V5) => {
                 let old: JoinerSaveV5 = decode(bytes)?;
@@ -534,7 +539,20 @@ impl JoinerSave {
             if !personal.binding.persists() { return Err("Persisted guest progression is not admissible".into()); }
             personal.record()?;
         }
+        saved.drop_never_items();
         Ok(saved)
+    }
+
+    /// Tier 3 S9-2 fix round (review minor) — a Work Plaque or a Ribbon the reader drops (in a slot, the off-hand
+    /// or an owed entry) is dropped from the record itself, so a record written again from it (the bootstrap of a
+    /// mutable personal record from a received seed, any later save) never writes one back.
+    fn drop_never_items(&mut self) {
+        for slot in self.slots.iter_mut().chain(std::iter::once(&mut self.offhand)) {
+            if crate::works::scrub::is_never_item_slot(slot) {
+                *slot = Slot::capture(None);
+            }
+        }
+        self.owed.retain(|e| !crate::works::scrub::is_never_saved(&e.item));
     }
 
     fn from_v5(old: JoinerSaveV5) -> Result<Self, String> {
@@ -613,7 +631,9 @@ impl JoinerSave {
         if seed.version != SEED_OFFHAND {
             return Err("invalid off-hand seed".into());
         }
-        if seed.offhand.restore()?.is_none() {
+        // Tier 3 S9-1 recheck — a Work Plaque or a Ribbon in the off-hand (the dev build before the fix) reads
+        // as empty, which is valid; any other empty off-hand in this layout is not canonical.
+        if seed.offhand.restore()?.is_none() && !crate::works::scrub::is_never_item_slot(&seed.offhand) {
             return Err("an off-hand seed with an empty off-hand is not canonical (v2 is)".into());
         }
         Ok(Self {
@@ -723,7 +743,10 @@ impl JoinerSave {
             .owed
             .iter()
             .map(OwedEntry::restore)
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .flatten()
+            .collect();
         CorrectionDebt::from_entries(entries)
     }
 
@@ -964,7 +987,7 @@ impl crate::server::GameServer {
 
     /// The persona of slot `i` if a save of it is due: `None` for a guest, a local slot or
     /// a joiner not back in the world, `Err` if it must not be saved. Reads no file.
-    fn joiner_slot(&self, i: usize) -> Result<Option<[u8; 32]>, String> {
+    pub(crate) fn joiner_slot(&self, i: usize) -> Result<Option<[u8; 32]>, String> {
         let Some(sp) = self
             .players
             .get(i)
@@ -1018,11 +1041,17 @@ impl crate::server::GameServer {
         let bytes = saved.encode()?;
         crate::handover::live::personal_adapter::write(&crate::save::world_dir(&self.world_name), pk, &saved)?;
         self.stored_records.note_joiner(&self.joiner_path(pk), &bytes);
+        self.players[i].lock_unsaved.set(false);
         Ok(())
     }
     /// Every connected joiner's record for a world save to stage, and why any
     /// can't be saved.
     pub(crate) fn joiner_rows(&self) -> (Vec<crate::joiner_stage::Row>, Vec<String>) {
+        let (rows, refused) = self.joiner_rows_by_seat();
+        (rows.into_iter().map(|(_, row)| row).collect(), refused.into_iter().map(|(_, why)| why).collect())
+    }
+    /// [`Self::joiner_rows`], each row and refusal with its seat.
+    fn joiner_rows_by_seat(&self) -> (Vec<(usize, crate::joiner_stage::Row)>, Vec<(usize, String)>) {
         let world = crate::save::world_dir(&self.world_name);
         let mut rows = Vec::new();
         let mut refused = Vec::new();
@@ -1036,9 +1065,9 @@ impl crate::server::GameServer {
                     .transpose()
             });
             match row {
-                Ok(Some(row)) => rows.push(row),
+                Ok(Some(row)) => rows.push((i, row)),
                 Ok(None) => {}
-                Err(why) => refused.push(why),
+                Err(why) => refused.push((i, why)),
             }
         }
         (rows, refused)
@@ -1062,12 +1091,25 @@ impl crate::server::GameServer {
     ) -> Result<(), String> {
         self.settle_joiner_stage()?;
         let world = crate::save::world_dir(&self.world_name);
-        let (rows, refused) = self.joiner_rows();
+        let (rows, refused) = self.joiner_rows_by_seat();
+        // Tier 3 S6b-2 (§R.2 b) — a seat whose build lock is not yet in any published record and whose record
+        // cannot be captured now stops the save before its commit: committing the anchor past the old, undebited
+        // record on disk would duplicate the lock on a restart. The world stays at its last save.
+        if let Some((i, why)) = refused.iter().find(|(i, _)| self.players[*i].lock_unsaved.get()) {
+            log::error!("joined build: slot {i}'s record cannot be saved after its build's debit; the save stops: {why}");
+            return Err(format!("A joiner's record after a build could not be saved: {why}"));
+        }
+        let seats: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
+        let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
         let committed = save(&mut |encoded| {
             if rows.is_empty() { Ok(()) } else { crate::joiner_stage::stage(&world, &rows, encoded) }
         });
         let published = self.settle_joiner_stage();
         committed.and(published)?;
+        for i in seats {
+            self.players[i].lock_unsaved.set(false);
+        }
+        let refused: Vec<String> = refused.into_iter().map(|(_, why)| why).collect();
         if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) }
     }
     /// Write every connected joiner's record now, outside any commit. The game
@@ -1463,7 +1505,8 @@ mod oc_tests {
 
     fn every_item() -> Vec<Item> {
         let reg = crate::block::BlockRegistry::new();
-        let mut out: Vec<Item> = (1..reg.len()).map(|id| Item::Block(id as u16)).collect();
+        // Every block that is an item: not a Work Plaque or a Ribbon (Tier 3 S9-1, `works::never_an_item`).
+        let mut out: Vec<Item> = (1..reg.len() as u16).filter(|id| !crate::works::never_an_item(*id)).map(Item::Block).collect();
         out.extend((0..=u16::MAX).filter_map(|v| crate::item::MaterialId::try_from(v).ok()).map(Item::Material));
         for kind in every_tool_and_armour() {
             let max = match &kind {
@@ -1861,6 +1904,73 @@ mod oc_tests {
         assert_eq!((back.health, back.hunger, back.spawn), (12.0, 5, [1.0, 70.0, 2.0]));
     }
 
+    /// Tier 3 S9-1 recheck (Codex, Major) — a record from the dev build before the never-item fix: a Work Plaque
+    /// in an off-hand seed's off-hand (stone in its bag), and a Ribbon among a save's owed entries. The saved
+    /// formats drop the never item and keep the record: the off-hand comes back empty (valid), the bag keeps its
+    /// stone, and the debt keeps its other entries. (The wire's decoder still refuses either id outright.)
+    #[test]
+    fn oc_a_never_item_in_an_off_hand_seed_or_an_owed_entry_is_dropped_not_the_record() {
+        let mut w = EffectiveWindow {
+            inv: crate::inventory::Inventory::new(),
+            armour: [None; 4],
+            cursor: None,
+            grid: Default::default(),
+            offhand: Some(ItemStack::new_block(STONE, 1)),
+        };
+        w.inv.set_slot(0, Some(ItemStack::new_block(STONE, 3)));
+        let mut save = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        let mut seed: JoinerSeedOffhand = bincode::deserialize(&save.encode_seed().unwrap()).unwrap();
+        seed.offhand = Slot::Saved(SavedSlot::Block { block_id: crate::block::WORK_PLAQUE, count: 1 });
+        let back = JoinerSave::decode(&bincode::serialize(&seed).unwrap()).expect("the seed still reads");
+        let window = back.window().unwrap();
+        assert!(window.offhand.is_none(), "the Plaque is gone and the off-hand is empty");
+        assert_eq!(window.inv.slot(0).map(|s| s.count), Some(3), "the bag keeps its stone");
+        save.owed = vec![
+            OwedEntry::capture(&Item::Block(STONE), 2),
+            OwedEntry { item: SavedSlot::Block { block_id: crate::block::RIBBON, count: 1 }, units: 5 },
+        ];
+        let bytes = bincode::serialize(&save).unwrap();
+        let back = JoinerSave::decode(&bytes).expect("the record still reads");
+        assert_eq!(back.debt().unwrap().entries(), &[(Item::Block(STONE), 2)], "the Ribbon's entry is dropped");
+    }
+
+    /// Tier 3 S9-2 fix round (review minor) — what the reader drops stays dropped when the record is written
+    /// again (the bootstrap of a mutable personal record from a received seed writes `encode()`'s bytes,
+    /// `personal_adapter::encode_record`): a Plaque in the off-hand or the bag of a seed, and a Ribbon's owed
+    /// entry in a current record, are not in the bytes written back.
+    #[test]
+    fn oc_a_never_item_dropped_on_read_is_not_written_back() {
+        use crate::works::scrub::{is_never_item_slot, is_never_saved};
+        let mut w = EffectiveWindow {
+            inv: crate::inventory::Inventory::new(),
+            armour: [None; 4],
+            cursor: None,
+            grid: Default::default(),
+            offhand: Some(ItemStack::new_block(STONE, 1)),
+        };
+        w.inv.set_slot(0, Some(ItemStack::new_block(STONE, 3)));
+        w.inv.set_slot(1, Some(ItemStack::new_block(STONE, 2)));
+        let save = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        let plaque = || Slot::Saved(SavedSlot::Block { block_id: crate::block::WORK_PLAQUE, count: 1 });
+        let mut seed: JoinerSeedOffhand = bincode::deserialize(&save.encode_seed().unwrap()).unwrap();
+        seed.offhand = plaque();
+        seed.slots[1] = plaque();
+        let back = JoinerSave::decode(&bincode::serialize(&seed).unwrap()).expect("the seed reads");
+        let raw: JoinerSave = bincode::deserialize(&back.encode().expect("the record writes")).unwrap();
+        assert!(!is_never_item_slot(&raw.offhand), "the off-hand's Plaque is not written back");
+        assert!(!raw.slots.iter().any(is_never_item_slot), "nor the bag's");
+        assert_eq!(raw.window().unwrap().inv.slot(0).map(|s| s.count), Some(3), "the stone stays");
+        let mut record = JoinerSave::from_parts(&w, 20.0, 20, [0.0; 3], [0; 16], None);
+        record.owed = vec![
+            OwedEntry::capture(&Item::Block(STONE), 2),
+            OwedEntry { item: SavedSlot::Block { block_id: crate::block::RIBBON, count: 1 }, units: 5 },
+        ];
+        let back = JoinerSave::decode(&bincode::serialize(&record).unwrap()).expect("the record reads");
+        let raw: JoinerSave = bincode::deserialize(&back.encode().unwrap()).unwrap();
+        assert!(!raw.owed.iter().any(|e| is_never_saved(&e.item)), "the Ribbon's entry is not written back");
+        assert_eq!(raw.debt().unwrap().entries(), &[(Item::Block(STONE), 2)]);
+    }
+
     /// A9 — what the reader would refuse is never written; the older save
     /// stays.
     #[test]
@@ -1886,7 +1996,7 @@ mod oc_tests {
             let units = 70_000;
             let entry = OwedEntry::capture(item, units);
             let entry: OwedEntry = bincode::deserialize(&bincode::serialize(&entry).unwrap()).unwrap();
-            assert_eq!(entry.restore().unwrap(), (item.clone(), units), "{item:?} on disk");
+            assert_eq!(entry.restore().unwrap(), Some((item.clone(), units)), "{item:?} on disk");
             let debt = CorrectionDebt::from_entries(vec![(item.clone(), units)]).unwrap();
             assert_eq!(debt.wire_safe(&reg).1, 0, "{item:?} is sent");
             assert_eq!(CorrectionDebt::from_wire(&debt.to_wire(), &reg).unwrap(), debt, "{item:?} on the wire");
@@ -2044,8 +2154,8 @@ mod quest_codec_tests {
         assert!(selected.quest_world.is_none());
         let mut body = bincode::serialize(&selected).unwrap();
         // A real footer-55 writer stopped at 53 fields (`local_personal`): none of
-        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers`, `plan_marks` or `gates`, one `None` byte each, was written.
-        let appended = bincode::serialize(&(&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks, &selected.gates)).unwrap(); assert_eq!(appended, [0; 15]);
+        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers`, `plan_marks`, `gates` or `works`, one `None` byte each, was written.
+        let appended = bincode::serialize(&(&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks, &selected.gates, &selected.works)).unwrap(); assert_eq!(appended, [0; 16]);
         assert!(body.ends_with(&appended)); body.truncate(body.len() - appended.len());
         body.extend_from_slice(&55u32.to_le_bytes()); body.extend_from_slice(&crate::save_format::SAVE_FOOTER_MAGIC);
         let (old, partial) = crate::save::read_world_save_reporting(&body).unwrap();

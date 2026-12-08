@@ -109,6 +109,9 @@ pub enum Asked {
     /// C3c-2 — place the cart in hand on the rail at `cell`
     /// (`ItemAction::PlaceCart`), claiming the one cart.
     PlaceCart { cell: [i32; 3] },
+    /// Tier 3 S8b P1 — make an empty blimp standing at `cell` from the Envelope in hand
+    /// (`ItemAction::PlaceBlimp`), claiming the one Envelope.
+    PlaceBlimp { cell: [i32; 3] },
     /// C3c-2 — light the unlit campfire at `cell` with `lighter` (sent as a
     /// campfire `ItemAction::UseBlock`; the client remembers it was a
     /// lighting for the feedback). Claims the stick, or flint and steel's
@@ -131,11 +134,23 @@ pub enum Asked {
     /// Tier 3 S2 (v103) — welcome the present guest `token` names at the Hearth window open on
     /// this seat (`ItemAction::Hearth`): claims nothing, takes nothing, answered by an outcome.
     Welcome { token: crate::hearth_wire::GuestToken },
+    /// Tier 3 S9-9 (v113) — a Great Works op (`ItemAction::Work`, sent by `GameState::send_work_op`): claims
+    /// nothing, takes nothing, answered by an outcome. `plaque`: the op sent was a plaque op (a thanks, a garland, a
+    /// Ribbon; `WorkItemOp::at_plaque`), so its refusal is told by the op, not by what stands at the cell now.
+    Work { stone: [i32; 3], plaque: bool },
     OpenGrave { cell: [i32; 3] },
     /// Living world Tier 2 S7 — an op on the Site Board at `cell`
     /// (`ItemAction::SiteBoard`): claims nothing. Several may be in flight; the
     /// board's new list arrives as a block view, not in the outcome.
     SiteBoard { cell: [i32; 3] },
+    /// Tier 3 S6b-1 (B6) — take a copy of the Plan behind the plaque at `cell` (`ItemAction::PlanCopy`), the
+    /// canonical copy `marker`: claims one Blueprint Paper when `paid`. Its outcome and grant are the copy
+    /// record's (`plan_take_client`), whatever this ledger still holds.
+    PlanCopy { cell: [i32; 3], marker: [u8; 32], paid: bool },
+    /// Tier 3 S6b-2 (§5.3) — start a joined auto-build at `anchor` (`ItemAction::PlanBuild`): claims nothing here.
+    /// Its lock is predicted at send and settled by the build record (`plan_build_client`), whatever this ledger
+    /// still holds.
+    PlanBuild { anchor: [i32; 3] },
 }
 
 impl Asked {
@@ -508,6 +523,7 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::Eat
         | Asked::Shoot { .. }
         | Asked::PlaceCart { .. }
+        | Asked::PlaceBlimp { .. }
         | Asked::Attach { .. } => 1,
         Asked::Interact(
             InteractKind::Shear | InteractKind::LeadDetach | InteractKind::SitToggle | InteractKind::Mount | InteractKind::LeadToPost { .. },
@@ -520,8 +536,11 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
-        | Asked::Detach { .. } => 0,
+        | Asked::Work { .. }
+        | Asked::Detach { .. }
+        | Asked::PlanBuild { .. } => 0,
         Asked::UseBlock { claim, .. } => claim,
+        Asked::PlanCopy { paid, .. } => u8::from(paid),
         Asked::Light { lighter, .. } => u8::from(lighter != crate::block_use::Lighter::Firestarter),
     }
 }
@@ -952,6 +971,7 @@ pub fn apply_outcome(
         | Asked::UseBlock { .. }
         | Asked::Shoot { .. }
         | Asked::PlaceCart { .. }
+        | Asked::PlaceBlimp { .. }
         | Asked::Light { .. }
         | Asked::Cast
         | Asked::Reel
@@ -960,6 +980,9 @@ pub fn apply_outcome(
         | Asked::OpenGrave { .. }
         | Asked::SiteBoard { .. }
         | Asked::Welcome { .. }
+        | Asked::PlanCopy { .. }
+        | Asked::PlanBuild { .. }
+        | Asked::Work { .. }
         | Asked::Detach { .. } => {}
     }
     applied
@@ -988,7 +1011,11 @@ pub fn apply_item_outcome(
                 | Asked::Light { .. }
                 | Asked::Shoot { .. }
                 | Asked::PlaceCart { .. }
+                | Asked::PlaceBlimp { .. }
                 | Asked::Attach { .. }
+                // Fix round (B4-B9 review): a joined Plan copy answered by the ledger alone (its copy record
+                // gone) still pays its paper; `held` is the paper only when the take was paid.
+                | Asked::PlanCopy { .. }
         )
     {
         return 0;
@@ -1504,6 +1531,27 @@ mod tests {
         // An interaction's answer never pays an item action, nor the reverse.
         assert_eq!(apply_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &eat, &outcome(1, true, 1)).consumed, 0);
         assert_eq!(inv.hotbar_slot(4).unwrap().count, 2);
+    }
+
+    /// Fix round (B4-B9 review, blocker) — a joined Plan copy's take whose copy record is gone is still paid
+    /// by the ledger's own entry: an accepted paid take takes its one paper, a free one and a refusal nothing.
+    #[test]
+    fn a_plan_copy_answered_by_the_ledger_alone_pays_its_paper() {
+        let paper = Item::Block(crate::block::BLUEPRINT_PAPER);
+        let mut inv = inv_with(4, ItemStack { item: paper.clone(), count: 2 });
+        let take = |paid: bool| Pending {
+            kind: Asked::PlanCopy { cell: [1, 2, 3], marker: [7; 32], paid },
+            mob: None,
+            hotbar_slot: 4,
+            held: paid.then(|| paper.clone()),
+            hand: crate::hands::Hand::Main,
+        };
+        let out = |accepted, consume_held| ItemActionOutcomePacket { seq: 1, accepted, consume_held, note: 0, window_event: 9, wear_held: false, bite_after: 0 };
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(true), &out(false, 0)), 0);
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(false), &out(true, 0)), 0);
+        assert_eq!(inv.hotbar_slot(4).unwrap().count, 2);
+        assert_eq!(apply_item_outcome(&mut inv, &mut CraftingUi::new(), &mut None, &take(true), &out(true, 1)), 1, "the late accepted take is paid");
+        assert_eq!(inv.hotbar_slot(4).unwrap().count, 1);
     }
 
     // ─── C2b: the claims gate and the wider owed payment ────────────────

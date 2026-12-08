@@ -947,7 +947,8 @@ the server holds an empty world and ECS; nothing reads them.
 | **Server** (`GameServer::tick`, inside the window; the clock phase just before it) | the day clock + `tick_counter` + night calendar (`SimSystem::Clock`) and the weather window, trial lock and lightning (`SimSystem::Weather`) — D4 slice 2, below; the mob simulation — D4 slice 3, below (`MobAi`, `EntityPhysics`, `Products`, `Population`, `Breeding`, `Species`, `Tethers`); the active-tick total (`tick_world_clock`, `SimSystem::ActiveTicks` — not the day/night clock), mob spawning, falling blocks, fluids (water + lava + fire), leaf decay + saplings, hideout replenisher, snowfall, rubber cooldowns, salt lick, bounty rotation, item lifetimes, power, carts, entity `Health` timers |
 | **Server, early host phase** (`GameServer::run_host_death_phase`) | `DespawnDead`: shared rescue/death/drop/attribution and hideout/raid bookkeeping (`sim_death`); local credit arrives through `SimEvents::Deaths` |
 | **Server, early host phases** (`run_host_machine_phase`, `run_host_hopper_phase`, `run_host_projectile_phase`) | `Machines` at the actual four-tick host boundary, `Hoppers` at its separate cadence check, and `Projectiles` after the early death pass; the later window repeats none of them. Machine local facts arrive through `SimEvents::Machines`. |
-| **Server, at the use-record phase of `GameServer::tick`** (Tier 3 S1) | `Places` (`places_phase::run`, a cadence system: it runs on the every-20th tick, the host client's `sim_runs` never runs it, a standalone game calls the same function next to its own use-record phase). `World::places.creative` is set from the caller's play mode at the start of every tick; a lent server's own flag is the host client's. Tripwire: `SimSystem::COUNT` is 30. |
+| **Server, at the use-record phase of `GameServer::tick`** (Tier 3 S1) | `Places` (`places_phase::run`, a cadence system: it runs on the every-20th tick, the host client's `sim_runs` never runs it, a standalone game calls the same function next to its own use-record phase). `World::places.creative` is set from the caller's play mode at the start of every tick; a lent server's own flag is the host client's. Tripwire: `SimSystem::COUNT` is 30 (31 since S9-3, next row). |
+| **Server, right after the Places phase** (Tier 3 S9-3) | `Works` (index 30, `works::phase::run`, a cadence system every 20th tick, lent owner Server; the host client's `sim_runs` never runs it). A standalone game calls it after its falling-blocks and machines block and before bloom, so on every path falling blocks, machines, player physics and the Places phase run before it and the mobs after it. Pace 0, Creative and a `--no-lend` process run none of it. A test-only mark log (`sim_lend::order`) pins the order. Tripwire: `SimSystem::COUNT` is 31. |
 
 **Death boundary (D4 slice 4, 2026-10-27).** Standalone/offline and lending
 hosts sweep before client projectiles, at the established client boundary. A
@@ -1207,7 +1208,7 @@ own placements reach it unflagged — and the other way round too (C1 verify
 N5): a joiner's placements reach the host client's own copy by loopback
 (`World::apply_remote_block_change`, block only, no placed bit), so a cell a
 joiner refilled or built in pure deepslate reads natural there and rolls when
-the host mines it, on the host's secret and exposure map. A `--no-lend` host's own door, gate or trapdoor toggle (C3d run 19/20) reaches its server only as meta-only edits through the local-slot path (the per-tick edit budget, a refused cell sent back to the host), so whether it reaches joiners there is by reading only, untested (a test needs the GPU harness's owning-host path); it goes with the flag. Until the host's edit reaches its server, a joiner's toggle or refused-edit send-back near that door can broadcast the server copy's stale meta, which the owning host re-applies, so its own door briefly flips back on its screen (run-20 review LOW-5; more frequent since every accepted door click sends its ghosts back). Default single-player runs no server at
+the host mines it, on the host's secret and exposure map. A `--no-lend` host's own door, gate or trapdoor toggle (C3d run 19/20) reaches its server only as meta-only edits through the local-slot path (the per-tick edit budget, a refused cell sent back to the host), so whether it reaches joiners there is by reading only, untested (a test needs the GPU harness's owning-host path); it goes with the flag. Until the host's edit reaches its server, a joiner's toggle or refused-edit send-back near that door can broadcast the server copy's stale meta, which the owning host re-applies, so its own door briefly flips back on its screen (run-20 review LOW-5; more frequent since every accepted door click sends its ghosts back). Since Tier 3 S9, Great Works sleep in a `--no-lend` process (`works::save::role`, owner call 2): no works phase, no pick, no stage build, no Keystone into a sleeping Work's socket and no hold (the Cornerstone says "Great Works can't be raised while this world is hosted this way."), no Work row in play, Work anchors not stamped by either world copy, and field 69 written back as it was loaded. Because no row is in play, a raised Work's halo gives nothing there either (the plan's call 2 said a finished Work's gift still holds; as built the carried rows are never installed, so no halo is built). Three gaps are accepted there and go with the flag (Spec W §7): a `/we` replacement Keystone over a sleeping Work's Set socket keeps the old setter, a day mark taken while Works sleep is judged by the place's Life at the next awake beat, and a garden planting swapped for another crop family keeps the first planter. Default single-player runs no server at
 all (opt-in `--solo-hosted` lends there too, below); the dedicated server
 always owns its world. Native only: the web build never hosts.
 
@@ -1350,6 +1351,28 @@ authority back from them and the world's stored records;
 `authority_checkpoint/`, native only (the web build has no authority to keep). It
 is an API with tests: `--keep-world` doesn't call it yet, and it changes neither
 the wire nor the save format.
+
+**Open joined exchanges are refused (carrier narrow fix, note 21, 2026-12;
+BRIDGE until the save-cut lane).** The checkpoint writes a joined seat's raw
+server copy and leaves its waiting window events out, and a Plan placeholder
+loses its marker in the record. So a fresh capture (`checkpoint`, `state_hash`
+and the test variants, `Capture::Fresh`) returns
+`CheckpointError::Unrestorable` while any joined (server-simulated) seat has a
+pack or quest action in flight, an unacknowledged action result, window events
+its client hasn't applied (`WindowEvents::has_unapplied`: waiting events, and
+events the safety valve applied to the server's copy past the highest boundary
+the client has reported, kept in memory as `client_through`, which never
+records a number past the last event sent on that attachment, so a report from
+the future cannot cover a grant issued later; the correction debt is not one,
+the sidecar carries it), or a Plan anywhere in its window.
+Restore's canonical-bytes comparison re-encodes through `canonical_form`
+(`Capture::Existing`), which is not gated: an image an older build wrote with a
+Plan in a joined seat still restores and re-encodes byte for byte (the first
+version gated that too and turned such images into a restore fault; Codex diff
+review, 2026-12-03). An accepted, un-acknowledged pack Deposit would otherwise be
+captured twice (cargo plus the raw bag). No schema change. `restore_from_checkpoint`
+still has no production caller, and restored seats are still not parked (a body
+awaiting reattach is simulated); both belong to the save-cut lane.
 
 **Shape.** A hybrid (Keep handoff §6, choice 1): volatile state in the bytes, and
 the digest of a tree of stored records naming every record the checkpoint binds. A

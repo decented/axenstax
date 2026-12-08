@@ -277,7 +277,6 @@ struct PauseRig {
     confirm_quit: bool,
     confirm_creative: bool,
     difficulty: String,
-    cloud_save: bool,
     is_trial: bool,
     clicked: i32,
     output: egui::FullOutput,
@@ -299,7 +298,7 @@ impl PauseRig {
 
     fn build(ctx: egui::Context, size: egui::Vec2, is_trial: bool, compact: bool) -> PauseRig {
         force_compact(&ctx, compact);
-        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), cloud_save: false, is_trial, clicked: -1, output: Default::default() };
+        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), is_trial, clicked: -1, output: Default::default() };
         for _ in 0..4 {
             rig.frame(vec![]);
         }
@@ -309,9 +308,9 @@ impl PauseRig {
     fn frame(&mut self, events: Vec<egui::Event>) {
         let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
         let mut clicked = -1;
-        let (cq, cc, diff, cloud, trial) = (&mut self.confirm_quit, &mut self.confirm_creative, &mut self.difficulty, &mut self.cloud_save, self.is_trial);
+        let (cq, cc, diff, trial) = (&mut self.confirm_quit, &mut self.confirm_creative, &mut self.difficulty, self.is_trial);
         self.output = self.ctx.run(input, |ctx| {
-            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, cloud, trial, None);
+            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None);
         });
         if clicked != -1 {
             self.clicked = clicked;
@@ -607,8 +606,6 @@ fn the_pause_menu_does_not_call_a_phone_a_computer() {
         let seen = texts(&rig.output);
         assert!(seen.iter().all(|(t, _)| !t.contains("computer")), "a pause line says computer at {size:?}: {seen:?}");
     }
-    assert!(!crate::worlds_ui::words::KEEP_OFF_HINT.contains("computer"));
-    assert!(!crate::worlds_ui::words::KEEP_ON_HINT.contains("computer"));
 }
 
 /// Words that would claim a world is kept anywhere but this device (red line 4: no claim ahead of the code).
@@ -621,17 +618,16 @@ fn claims_online_saving(text: &str) -> bool {
 /// toggle, and the Save buttons read "Save" and "Save and Quit" even for a world whose saved Stash flag is on.
 #[test]
 fn the_pause_menu_claims_no_online_saving() {
-    for cloud_save in [false, true] {
+    {
         for size in [DESKTOP, PIXEL_PORTRAIT] {
             let mut rig = PauseRig::with(size, false, size != DESKTOP);
-            rig.cloud_save = cloud_save;
             for _ in 0..4 {
                 rig.frame(vec![]);
             }
             let seen = texts(&rig.output);
-            assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the pause menu claims online saving ({cloud_save}, {size:?}): {seen:?}");
+            assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the pause menu claims online saving ({size:?}): {seen:?}");
             for label in ["Save", "Save and Quit"] {
-                assert!(placed(&rig.output, label).is_some(), "no {label:?} ({cloud_save}, {size:?}): {seen:?}");
+                assert!(placed(&rig.output, label).is_some(), "no {label:?} ({size:?}): {seen:?}");
             }
         }
     }
@@ -640,21 +636,21 @@ fn the_pause_menu_claims_no_online_saving() {
 /// S11b G2 (red line 4) — the create dialog offers no "Save to your Stash" choice on native.
 #[test]
 fn the_create_dialog_claims_no_online_saving() {
-    for cloud in [false, true] {
+    {
         let ctx = egui::Context::default();
-        let (mut creative, mut commands, mut cloud_save) = (false, true, cloud);
+        let (mut creative, mut commands) = (false, true);
         let (mut world_type, mut ground, mut time_lock) = ("normal".to_string(), "grass".to_string(), "none".to_string());
         let (mut water, mut mobs, mut pace) = (0u8, true, 0u8);
         let mut output = Default::default();
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen_of(egui::vec2(1280.0, 2400.0))), ..Default::default() };
             output = ctx.run(input, |ctx| {
-                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut cloud_save, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace);
+                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace);
             });
         }
         let seen = texts(&output);
         assert!(seen.iter().any(|(t, _)| t.starts_with("Create & Play")), "the dialog was drawn: {seen:?}");
-        assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the create dialog claims online saving ({cloud}): {seen:?}");
+        assert!(seen.iter().all(|(t, _)| !claims_online_saving(t)), "the create dialog claims online saving: {seen:?}");
     }
 }
 

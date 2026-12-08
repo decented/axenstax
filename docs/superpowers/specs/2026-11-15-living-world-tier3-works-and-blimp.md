@@ -1,7 +1,9 @@
 # Living World, Tier 3: Great Works, the blimp, and who did what
 
 Status: BUILD SPEC, 2026-11-15. Companion to `2026-11-15-living-world-tier3-the-turn.md` (read that first: Places,
-stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]** owner-decided, **[D]** delegated,
+stages, standing, `Boons`, the calls J1 to J23). **Great Works (§3, §4) are built on branch `tier3-s9` (Tier 3 S9,
+protocol 111, field 69), awaiting merge: §8 says in short what is built and what is not; the "As built" notes in each
+section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is not built.** Tags as there: **[O]** owner-decided, **[D]** delegated,
 **[P]** proposal and default.
 
 ## 0. Calls taken
@@ -32,13 +34,52 @@ stages, standing, `Boons`, the calls J1 to J23). Not built. Tags as there: **[O]
 
 ## 1. The Gas Works (rung 4, Air)
 
-- **Block 386, `GAS_WORKS`** (385 is main 0.2.42's Cobbled Deepslate, so every planned id here moved up by one at the merge, 2026-11-26). Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass. A `PowerDevice` consumer.
+- **Block 388, `GAS_WORKS`** (385 is main 0.2.42's Cobbled Deepslate and 386/387 are S12a's Gate Arch and Signal Lamp,
+  so the id planned here moved to 388 at S8a, 2026-12-03). Recipe: 4 iron blocks, 1 Bloomery, 2 copper ingots, 2 glass
+  (owner, 2026-12-03: kept as one data line, `crafting::GAS_WORKS_PATTERN`; 4 iron ingots instead is a one-line switch).
+  A `PowerDevice` consumer.
   When powered and fuelled (any furnace fuel) it holds gas. Capacity for the Air rung: `+3` per working Gas Works,
-  cap 2 (`need = 6`).
-- It makes no item. Its output is the place's Air rung and the lift of the place's blimps. For the one "working"
-  rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled ticks (its
-  machine record's `timer`, T §11.2), it stamps `last_output_tick` with `Some(tick_counter)`, and it counts for
-  24,000 ticks of the world tick counter after that [P]. Having no item, it needs no destination below it.
+  cap 2 (`need = 6`): **two working Gas Works meet the base Air need.**
+- It makes no item. Its output is the place's Air rung (the lift of the place's blimps is S8b's). For the one
+  "working" rule of T §5.6 a charge of gas stands in for an item: each time it completes 2,000 powered and fuelled
+  burn ticks (its machine record's `timer`, T §11.2), it stamps `last_output_tick` with `Some(tick_counter)`, and it
+  counts for 24,000 ticks of the world tick counter after that [P]. Having no item, it needs no destination below it.
+
+**As built (S8a, 2026-12-03).** Block 388 `genesis:gas_works` ("Gas Works"): solid, a pickaxe's (hardness 2.0), drops
+itself, never flammable or gravity-bound, light 0, iron-block sides, a furnace top and a cobblestone bottom (existing
+layers, no lit look, no sound). `PowerDeviceKind::GasWorks` is appended as bincode tag 18 (after the Bloomery's 17), a
+consumer that is never an active source; machine record kind 3 (`places::works::GAS_WORKS_KIND`), cell-keyed like every
+Works block (blast-immune, not pushable, never fuel). The recipe card sits in Stations.
+- **Fuel.** The Bloomery's rule, shared code (`places::mill::burn_a_beat`): nobody fuels it by hand; it takes one unit
+  of the *first fuel slot* of the chest block directly above it (any tier but a Commons Shelf, and only a chest that
+  has its storage, i.e. was opened or filled once) each time its burning unit runs out, at the furnace's values (coal
+  4,800 burn ticks, a log 600, planks 240, leaves 20), and keeps only that unit's remaining burn time in its saved
+  device. A hopper or a Sawmill standing on the chest feeds it as they feed a Bloomery's.
+- **Rest while full** (owner call 1, default taken). At each machine beat (`MACHINE_BEAT` = 4 ticks, so at most 4 burn
+  ticks a beat) it first asks whether its last charge is under 12,000 ticks old on `tick_counter`
+  (`GAS_WORKS_REST`, `places::mill::gas_works_resting`): if so it draws nothing and burns nothing. A stamp ahead of the
+  counter is not resting. So a powered, fuelled Gas Works charges 1,996 ticks after its first four-burn beat, rests,
+  resumes at age 12,000 and charges again at age 13,996: always well inside the 24,000-tick working window, using one
+  coal per 2.4 charges (about one coal per 28 minutes).
+- **Unpowered or out of fuel** it holds its chest, its burn time and its timer; a timer past 2,000 keeps its remainder.
+- **Clock.** Stamps, rests and the working window read `tick_counter` only, never the day clock: `/time set`,
+  `/time speed` and the night skip do not move a charge.
+- **Break and replace.** A real break (seat or operator, even `GAS_WORKS -> AIR -> GAS_WORKS` in one tick) drops the
+  device and the record, so the burn and the charge are lost and it stops counting; a same-kind overwrite (placement,
+  operator write, a Plan's settle, the restore) keeps both (`works::follow_block`). The fuel chest above spills nothing.
+- **Restore.** `works::restore(world, tick_counter)` (counter from the save's valid clock, else 0) clamps a Gas Works's
+  timer to at most 1,999, clamps the burn of a Gas Works or Bloomery device to one coal's 4,800, and clears a Gas Works
+  stamp greater than the restored counter (logged). Clearing a stamp also makes the recount of the Place standing over
+  it due (its `counted_tick` becomes `None`, as an edit of a Works block does): the capacity that Place cached at its
+  last recount may have counted that charge, and is not carried into the restored world (fix round of the S8a diff
+  review, 1; `a_cleared_future_stamp_supplies_no_air_after_a_reopen`). Every restore path runs this one function
+  (`places_save::restore`): the native open, the autosave, a server's open, the web archive and a handover. The mills'
+  and Bloomery's future stamps are not cleared (T §15). After a restore a cable-fed Gas Works may charge later than it
+  would have: the bound is T §15's.
+- **Hover.** A local seat reads "Gas Works — powered" or "Gas Works — unpowered"; a joined seat (no power sweep)
+  reads "Gas Works" alone; under it, "Fuel goes in the chest above. It keeps the place's air."
+- **Numbers.** Layout revision 16 (footer 84, still 68 `WorldSave` fields), protocol 110. No new packet, field or
+  `ItemAction`.
 
 ## 2. The blimp
 
@@ -138,33 +179,376 @@ named exists). Shape:
   "site": { "kind": "HighGround", "min_height_above_sea": 12, "clear_radius": 6 },
   "footprint": [13, 13], "height": 40,
   "stages": [
-    { "name": "Footing",  "plan": "lighthouse_footing",  "steps": [ {"kind":"Build"} ] },
-    { "name": "Tower",    "plan": "lighthouse_tower",    "steps": [ {"kind":"Build"}, {"kind":"Keystones","count":4} ] },
-    { "name": "Garden",   "steps": [ {"kind":"Grown","kinds":3,"cells":24} ] },
-    { "name": "Lamp room","plan": "lighthouse_lamp",     "steps": [ {"kind":"Build"}, {"kind":"Raise","hands":4} ] }
+    { "name": "Footing",   "plan": "lighthouse_footing", "offset": [-6, 0, -6],  "steps": [ {"kind":"Build"} ] },
+    { "name": "Tower",     "plan": "lighthouse_tower",   "offset": [-6, 8, -6],
+      "steps": [ {"kind":"Build"},
+                 {"kind":"Keystones","count":4,"sockets":[[0,19,-4],[4,19,0],[0,19,4],[-4,19,0]]} ] },
+    { "name": "Garden",    "steps": [ {"kind":"Grown","kinds":3,"cells":24} ] },
+    { "name": "Lamp room", "plan": "lighthouse_lamp",    "offset": [-6, 32, -6],
+      "steps": [ {"kind":"Build"}, {"kind":"Raise","hands":4} ] }
   ],
-  "gift": { "kind": "SafeNights", "extra_columns": 6 } }
+  "lamp": [0, 34, 0], "plaque": [0, 1, 4],
+  "gift_lesser": { "kind": "QuietNights", "extra_chunks": 3, "beam_blocks": 128 },
+  "gift_full":   { "kind": "QuietNights", "extra_chunks": 6, "beam_blocks": 256 } }
 ```
 
-`id` is append-only (u8). Stage plans are bundled Plans (`plan_registry`), each within the built 32 x 32 x 32 limit,
-stacked by the stage's offset.
+`id` is append-only (u8). Stage plans are bundled Plans in the `plan_registry::BundledPlan` form, in a list of their
+own (`works::def::STAGE_PLAN_SOURCES`, never in the village registry), each within the built 32 x 32 x 32 limit, and
+stacked at the stage's `offset`. Every cell in a definition (`offset`, `sockets`, `lamp`, `plaque`) is relative to
+the Foundation Stone: x and z across the footprint, y up from the stone's own layer.
+
+**As built (S9-1, 2026-12-03).** `works/def.rs` parses the definitions (`WorkDef`; the gift is `gift_lesser` and
+`gift_full`, the kind `QuietNights`, as the plan's correction to "SafeNights" and "extra_columns"). The Lighthouse's
+three stage Plans (13 x 13 x 8, 13 x 13 x 24, 13 x 13 x 8) are made by a committed generator test
+(`works::lighthouse_gen`, `#[ignore] regenerate_lighthouse_plans`) and pinned by
+`the_lighthouse_plans_match_their_generator`; cobblestone walls, glass windows, a south door, and a 3 x 3 x 3 hall
+round the stone left AIR. The four sockets, the lamp and the plaque are AIR in every stage Plan and are not Build
+cells. `works_lint` (`test_integration/works_lint.rs`) fails: an unknown field (a round trip through `WorkDef` must
+keep every key), an unknown step kind, a block that is unknown or never an item, hands above 8 (`MAX_HANDS`),
+sockets above 8 (`MAX_SOCKETS`) or fewer sockets than Keystones, a missing gift size, a stage Plan over 32
+(`MAX_STAGE_SIDE`) or not bundled, a socket outside its stage's volume, not AIR in its Plan or marked twice, a lamp or plaque cell
+filled by a stage Plan, a money word or "safe" in a name, and `Stamp::now` or `current_owner_pubkey` in code under
+`works/`. Each check has a test that hands it a bad fixture. **S9-7 carry-in:** the lint also fails a lamp or plaque
+cell without the support its block needs (`BlockRegistry::attachment`, meta 0 as the raising writes it) in the
+finished stage Plans (a solid Plan block, or the stone): the first Lamp Room left the Lantern at layer 34 over air at
+layer 33, so the next support pass dropped it as an item. The lamp room now has a cobblestone plinth under the lamp
+cell (Plan layer 1, the centre). `works::def::reach` is the box of every cell a Work writes or reads as its own (the
+stone, each stage Plan and its anchor one below, the sockets, the lamp, the plaque, the site square with the garden
+ring), and `def::fits_world` asks it to lie inside the world's height and within `i32` columns.
 
 ### 3.3 Starting one
-- A member of a Town-stage place uses a **Foundation Stone** (block 388: 4 stone bricks, 1 Blueprint Paper) on the
-  ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
+- A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
+  because "Foundation Stone" is the Construction Anchor's name; as built: 4 cobblestone round 1 Blueprint Paper,
+  shaped, cobblestone standing for the stone bricks the game does not have) on the ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
   ("It needs high ground." / "It needs clear ground round it.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
   ("The work is too far along to abandon.").
+- **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window (a local seat only:
+  standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat was told "Great Works are raised on
+  the host's own screen for now." until S9-9; since S9-9 its Use opens a read-only view of the same window from the
+  authority (packet 85, §8), and it is never offered "Choose" or "Build the <stage>". Before a Work is chosen the window lists each Work with its stages and a
+  "Choose" button, enabled when the site passes, else disabled with the line that says why (the two-sizes
+  statement of §3.5 is not shown since the S9-4 fix round: the village's hands, the Raise and the further gift it
+  promises are not built, and the window says nothing the game does not do; it comes back with them); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
+  marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
+  with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
+  outside it (456 columns), checked in this order, the first failure shown:
+  - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
+  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above.");
+  - the place: the stone's column is in a standing Place ("A Great Work is begun in a place."), the seat is one of
+    its people ("Only people of this place can choose a Great Work."), the Place is a Town ("A Great Work is begun
+    when the place is a Town."), the whole footprint is inside it ("The whole site must stand inside the place."), no
+    Work of this Place (this incarnation) is under way ("This place is already raising a Great Work.") and this Work
+    was never chosen in it ("This place has raised this Work already.");
+  - loaded: every chunk column under the footprint and the ring holds blocks (else "Walk closer so the whole site is
+    in view.");
+  - clear ground: every footprint cell in `b ..= b + 39` except `s` is air, a snow layer or a living plant that is
+    neither solid nor a fluid (never water), and every ring column's topmost solid block is at `y <= b + 1` (else "It
+    needs clear ground round it.").
+  The check and the insert are one call on one borrow (`works::pick::pick`), with the field-69 reservation: a full
+  table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
+  (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
+  Open it again.", and a stone whose Work changed since then refuses "This stone has changed. Open it again." A
+  window's site lines are a snapshot taken at the opening (the ground check reads every cell of the 25 x 25 x 40
+  site, too much for every frame): a site that becomes good while the window is open (a column streams in, another
+  seat clears a block) stays shown as refused until the window is opened again, and one that goes bad is caught by
+  the pick's full re-check, which shows the refusal in the window. A
+  window closes when its seat's sign-in changes, the world changes or is left, the seat dies, the stone goes or a
+  Work's row at it goes, or the stone is out of reach. Cancelling: a break of the stone while the Work is in stage 0
+  with no step finished removes the row (`set_block`'s hook, so every path that clears the stone takes it); after
+  that a local seat's break is refused with the line above and a joiner's edit is refused `Protected`. A path that
+  is never refused (`/we`) still clears the stone and the Work goes with it; a stone gone by a path that does not
+  go through `set_block` (a received or restored chunk) is swept by the works phase, which drops a row only on
+  evidence: the stone's own section resident (live, or in the evicted store, which reads through) and holding no
+  stone; a wholly absent column, or one where only another section is resident, keeps the row (fix round). The Site Board row is drawn
+  from field 69 (`site_board_client::work_rows`): a disabled checkbox under the board's jobs, ticked once the Work
+  is raised, never a task, so no op reaches it; a joined client keeps no Works and draws none until S9-9. The
+  works phase (`SimSystem::Works`, index 30, lent owner Server) runs every 20 ticks wherever a world has a pace and
+  is not Creative: on the authority after the Places phase and before the mobs, standalone after the
+  falling-blocks and machines block and before bloom; so on every path falling blocks, machines, player physics and
+  the Places phase run before it and the mobs after it. A lending server takes the host clock's machine-beat phase
+  when it adopts that clock (`sim_clock::beat_counter_for`, as every clock restore does), so a first lend at a clock
+  off the 4-tick beat still runs falling blocks and machines on every works beat (fix round). **The death sweep
+  (fix round, OWNER NOTE candidate):** dedicated and standalone sweep deaths after Works and the mobs in the same
+  tick; a lending host sweeps at its client's death boundary, which comes before its lend window, so on a works beat
+  that tick's sweep runs before Works. In the cycle of ticks both paths still alternate Works, mobs, sweep, Works:
+  a death landed by the previous window's mobs is swept before the next Works on both. The exact difference is a
+  death landed in the lending host's own client body earlier in the same tick (its seats' physics: a fall, a
+  drowning), which a lending host sweeps before that tick's Works and standalone after it. It is harmless: the dead
+  flag (`combat.dead`) is set where the damage lands, not by the sweep, so a phase that counts bodies by
+  `is_present_and_alive` (as every later step must) sees the same bodies on both paths; the sweep's other work
+  (despawning dead mobs, drops, graves, raid counts) is nothing a Work reads. Moving the lent sweep after the window
+  would undo D4 slice 4's before-projectile boundary. In S9-3 it only sweeps rows whose stone is gone. In a
+  `--no-lend` process Works are asleep (`works::save::role`): no phase, no pick, no row in play even in a
+  standalone session whose Plan keep keeps (fix round), and the window says only "Great Works can't be raised
+  while this world is hosted this way."; field 69 saves back what it loaded.
 
 ### 3.4 The four kinds of step (W9)
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 389) is crafted by hand at a crafting table: 4 stone bricks, 1 of any dye, 1 gem or copper ingot |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
+
+**As built (Tier 3 S9-4): the Build step.** A stage with a Plan (the footing, the tower, the lamp room) is raised in
+one Build step, which completes when the stage's Plan stands cell for cell, however its cells got there (`works/build.rs`).
+- **The stage build.** In a Build step with no stage build under way, the Cornerstone window offers "Build the
+  <stage>" with the line of what it would lock (`plan_ui::ghost_price_line`). A local seat that is one of the place's
+  people starts it (else "Only people of this place can start a stage."; a `--no-lend` process: the asleep line). The
+  stage's bundled Plan is started at the stage's own anchor (the stone plus the stage's offset, one below, since a
+  stamp writes one above its anchor; rotation 0) through `plan::start_quoted_build_for` under
+  `PlacementRule::Work`: no flat-foundation check, and a cell that already holds its planned block (`plan::settles_as`)
+  may stand; every other check is the ordinary one (chunks loaded, no build already at the anchor, nothing else in the
+  volume, no body inside), and the quote the window showed is compared before anything is taken ("The price has
+  changed. Look again.", the window opened again on the new quote). In the same call, under the seat's sign-in check,
+  the anchor's starter is the seat's standing key and the crew is granted as for any member's build
+  (`places::crews::grant_after_start`: four cells a machine beat in a living Village or above; with no crew, as in a
+  Town that is not alive, the build stamps two cells a beat like any build), and the row records `stage_anchor` and
+  `stage_starter`, the participant (`keys::acting`, which binds an unbound home credit to a proven persona that may
+  hold it). The machine sweep stamps it as any anchor, and a save resumes it through the same sweep.
+- **What a settled cell costs.** For a Great Work's stage anchor (`works::build::is_work_anchor`: some row's
+  `stage_anchor`, or one a sleeping world carries) a cell that already stands as designed costs nothing, at all three
+  points together: the quote (`places::paid_cells_for` under the Work rule skips it), the live stamp
+  (`settle_by_standing_bit` consumes nothing, whatever the block's free bit) and the restore (`presettle_on_restore`
+  records it with no debit). A unit locked for a cell someone lays by hand after the start stays in the lock and comes
+  back with the leftovers. Ordinary Plan builds keep their rule (a settled paid cell takes its unit).
+- **The end of a stage build.** `plan::complete_build`'s first line asks `works::build::finish_stage_anchor`: a Work
+  anchor ends with no Architect's Plaque, no design count (`plan_builds`) and no keep binding; its anchor, presettled
+  cells, crew and anchor starter go, `stage_anchor` is cleared, and its leftovers spill at the anchor. The starter
+  stays in field 69 until the step completes. While it is under way the window says "The place's builders are raising
+  this stage." when the place's crew raises it (`places::crews::boosted`), else "This stage is being built.".
+  **Stop** ("Stop the build") belongs to the one who paid (S9-4 fix round, review major 2): it is shown, and
+  accepted, only for the seat whose standing key is the anchor's recorded starter (`Authorship::starter`, saved
+  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats that are both the home credit are two
+  payers) and whose participant is the recorded `stage_starter` (so another person later at that seat is not the
+  payer); anyone else reads "Only the one who started this build can stop it.". When a proven persona started the
+  build (seat 0 with a live QR pairing or an answered challenge; the row's `stage_starter_proven`, S9-4 fix round 2,
+  recheck major), Stop asks that the seat's persona proven **now** is that persona: a signed-out occupant of seat 0 is
+  refused even when the home credit is bound to the starter's persona, at the window and at the commit, and a save
+  keeps it so. A build the home credit started keeps the seat rule above. A paid start whose anchor starter cannot be
+  recorded (the authorship key table is full, `Authorship::can_record`) is refused before anything is taken, with the
+  generic line "Couldn't build that here.", so no build stands that nobody may Stop. A fork, an export, an archive
+  import and a handover's copy drop the starter (`works::save::wash`, `neutralise`): in that copy nobody may Stop the
+  build, it runs on, and its leftovers spill at the anchor at its end like any other. It refunds the lock into that seat's
+  own bag (`plan::cancel_build`) and spills what does not fit at the anchor. A joined seat starts no stage build in
+  S9; when one does, its payer key is its verified npub and `works::build::stop` takes it as is. Laid credit keeps
+  the participant rule. Every other end spills the whole lock at the anchor and puts nothing in anyone's bag: the
+  stone broken in the first stage, and a restore that drops the Work (`works::build::cancel_and_spill`). The lock is
+  queued in field 69 itself (`SavedWorks.spills`, `Works::queue_spill`) and spilled by the next machine sweep on
+  every path (`drain_spills`), which takes it out of the field: a save in between keeps it, a reopened world spills
+  it at its first sweep, and it is spilled once in each copy (S9-4 fix round, review blocker). Once spilled, the
+  leftovers are **ordinary dropped items** and follow the same rules as any dropped item (S9-4 fix round 2): they lie
+  at the anchor to be picked up, and, as every item on the ground, they are not saved (no save path holds an item
+  entity; Spec 02), so a save and reopen before they are collected loses them as it loses any dropped item. A waiting
+  spill is never more than a stage lock can hold: at most `MAX_SPILL_COUNT` (32,768, a stage Plan's most cells,
+  32 x 32 x 32, pinned against the bundled stage Plans) blocks of a kind and in all, and a field holds at most
+  `MAX_WORKS` (1,024) spills; a field past either is refused by the reader and starts empty with one warning, so a
+  malformed save cannot make the first sweep spawn millions of stacks. The set_block funnel
+  that cancels has no item world to spill into, so the queue stays. A `--no-lend` process carries a field's waiting
+  spills back unchanged and spills nothing; the next awake process does. A row whose
+  `stage_anchor` has no construction anchor at a restore points at nothing again. In a `--no-lend` process the
+  machine sweep skips a Work anchor, so neither world copy stamps one (a sleeping world reads its carried field's
+  stage anchors once, at the restore).
+- **The scan.** The works phase reads at most 512 Build cells a beat, world-wide, round robin over the Works in a
+  Build step with no live stage anchor (one under way is the crew's; its pass waits). Build cells are every cell of
+  the stage Plan; a socket, the lamp and the plaque cell never are (they are air in every stage Plan, and filtered
+  too). A pass completes the step only when it found every Build cell settled, the stage's epoch is the one it began
+  with, and every chunk of the stage volume is live at the completing beat. The epoch is bumped by any real write
+  inside the volume (`World::set_block`, whoever writes: a hand, a piston, a blast, a stamp, `/we`) and by any chunk
+  of a column the volume touches arriving or leaving (`insert_chunk`, `insert_chunk_with_free`, `remove_chunk`,
+  `evict_column`, `restore_column`). The index is by chunk column (`World::works_cells`), so both hooks are one
+  lookup and an empty index asks nothing; it is runtime only and rebuilt at every pick, step, removal and restore
+  (every restore path ends in `works::save::reconcile`).
+- **Laid.** An accepted hand placement of a block that settles as the planned block of a Build cell of the current
+  stage puts that cell into its placer's participant's `laid` entry (the local arm, `after_local_placement`, with the
+  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit; a joiner's accepted
+  edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody). The record is of
+  **distinct cells that still hold what that person laid** (S9-4 fix round, review major 3): any later write to a
+  Build cell (`World::set_block` → `cell_written`: a break, a blast, a piston, a stamp, another's placement) takes the
+  cell out of whatever entry held it, and a placement then puts it in its own placer's. So laying one cell again and
+  again is one cell, and a cell A laid that B breaks and lays again is B's. A cell is in one entry at most; an entry
+  stops at 32 cells (a person past 32 whose cells are then taken out by others must lay more); a new person's entry
+  is a refusable append, its room asked for as full from the first cell. When the step completes, "Laid the
+  <stage>" (deed 1) goes to each participant with 32 cells and to the stage's starter, once each; `laid` and the starter are cleared and the step
+  advances (the next step of the stage, or the next stage's first). A guest of the place named by such a deed has
+  lent the place a hand (`standing::note_lent_a_hand`, T §7.2's `DEED_LENT_A_HAND`, judged at the day mark like any
+  deed). `laid` is a working figure: never shown, never sent, dropped at every boundary. Every awake restore checks
+  the credit against the plan when it rebuilds the index (`works::build::prune_laid`, in `works::save::reconcile`): a
+  credited Build cell that no longer holds the block the stage Plan wants there is
+  dropped (a cell in a chunk that is not loaded keeps it). So a write a sleeping (`--no-lend`) world carried unseen
+  does not keep its credit (S9-4 fix round 2, recheck major). **Known limit of the `--no-lend` bridge** (deleted one
+  release after D1): a credited cell replaced there by the same block type keeps its credit.
+
+**As built (Tier 3 S9-5): Keystones and sockets** (`works/sockets.rs`). The record is the truth, not the block. A
+socket is one of the cells the Work's one Keystones step marks (works_lint refuses a second Keystones step); its
+index there is what field 69 records (`sockets: (index, Setter)`, `Setter::{Person(key), Hand, Washed}`; a row holds
+each index once and none past the Work's OWN sockets, `check_row`: since the S9-5 fix round an index is held to the
+definition's socket count (four for the Lighthouse), not only the global eight, so a field cannot complete the step on
+sockets the Work lacks; the decode, the restore and every table write refuse it). Its state is read from the row and
+the cell:
+- **Closed** before the step: an ordinary cell, a Keystone placed there is an ordinary block and counts for nothing.
+- **Open** in the step, the cell holding air or water and no setter. **Occupied**: anything else there and no setter
+  (a block pushed in before the step, a Keystone set before the step, a `/we` Keystone): it counts for nothing, and
+  the Cornerstone window says "A socket holds something else. Clear this socket."
+- **Set**: a setter recorded and a Keystone in the cell. **Removed**: a Keystone written over in the step by any path
+  (`/we`, a Creative break, a received change) loses its setter (`keystone_left`, from `World::set_block`, which
+  allocates nothing: it walks the definition's offsets in place); since the S9-5 fix round a villager hand the
+  setter spent is **given back** (`hands_used_keystones` one fewer, never below zero), so the step's cap rises again
+  and a solo Work whose Hand Keystone was taken out can always finish; the same at the restore (below). **Frozen**
+  after the step: the setters stay as history whatever happens to the blocks.
+- **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
+  inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
+  first, `keys::acting`): a participant who has set none, at a seat that has set none, sets it as `Person`; else,
+  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one.") with nothing taken,
+  written or recorded. Last thing before the item is taken the arm asks `placement_refusal`, which re-checks the
+  seat's sign-in against the judged one (S9-5 fix round, review blocker): a sign-in published since the judge (a
+  native sign-in worker can publish at any moment) refuses the whole placement with the existing line "You signed in
+  as someone else. Open it again.", nothing taken, written or recorded. Once it passes, the item is taken, the block
+  written, and the judged setter is recorded exactly under the judged binding (`commit_setter` reads no sign-in
+  again, so the debit, the voxel and the setter are one outcome): nothing is judged again, and a stale row, a set
+  socket or no Keystone in the cell records nothing (logged). A `--no-lend` process refuses a Keystone into a
+  sleeping Work's socket with the asleep line. Joined seats set none in S9.
+- **One Person setter per seat (S9-5 fix round).** Beside the participant rule, a local seat that has set a Person
+  Keystone in the step sets no second one as a Person under ANY identity (a proven persona, another persona signed in
+  after it, or the home credit signed out): it may still use a ready villager hand. The seat is kept beside its socket
+  (`socket_seats: (index, seat)`, field 69, at most one entry per Person socket, seat below 8): never shown or sent,
+  dropped at every boundary (wash, handover), cleared when the step completes, and it goes with its setter (a Removed
+  Person Keystone frees its seat). Different local seats stay different people (accepted): on A's world, B proven at
+  seat 0 and the home credit at seat 1 set two Person Keystones. **The participant rule stays as S9-3 designed it:**
+  the home credit is ONE participant, and on a world whose owner has bound it (the owner signed in, proven, at seat 0)
+  it IS the owner's persona, so a Keystone set at any other local seat, or at seat 0 signed out, credits the owner
+  ("Set a keystone" names the owner) even when someone else is holding that seat's controller. (Owner-note
+  candidate.)
+- **Breaks.** A Survival break of a Keystone in a Set or Frozen socket is refused ("The keystones hold the work
+  now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too (so a player
+  cannot take back and re-spend a Keystone by hand); `/we` and a Creative break still remove it, and a hand it spent
+  comes back.
+- **Every other writer.** A piston (a push whose head or any moved block would land in one; a sticky pull neither into
+  one nor, since the S9-5 fix round, out of one: a pull whose stuck block sits in a guarded cell clears the head and
+  pulls nothing; a head already standing in one may still be cleared; a push needs no source check of its own, since
+  every cell it empties is filled behind it), the Plan
+  stamp loop (direct and resumed: skipped at no cost, its item returned), the Architect's Plaque search and a falling
+  block's landing never write a socket of a Work in its Keystones step, nor a Work's lamp or plaque cell while it is
+  under way (`socket_refuses`, a runtime set rebuilt with the Build index). `/we` is never refused. A source lint
+  (`test_integration/socket_lint.rs`) keeps every socket-table writer and every mover on the list.
+- **The restore.** Every awake restore drops the setter of a socket in the step whose resident cell holds no
+  Keystone (a cell not loaded is no evidence), and gives back a hand it spent: a Hand Keystone broken in a `--no-lend`
+  session (where a carried Work has no break protection) costs the Work nothing at the next awake open.
+- **Villager hands.** A Work in its Keystones or Raise step gains one hand on each day mark of its Place that comes
+  while the Place is alive, up to `count - 1 - used` at Keystones and `hands - 1` at a Raise; a step's hands count
+  from the day mark it began. As built (S9-5 fix round, review minor): the first works beat after a mark takes the
+  day (`last_hand_day`, kept across a save) and gives the hand only if the Place is alive at that beat; the works
+  phase runs right after the Places phase that took the mark and measured Life, so this is the Life at the mark. A
+  day whose mark found the Place quiet gives no hand, however it does later that day. A hand is spent only beside
+  the participant's own keystone (or at a seat that has set its own). The step completes on the works beat when
+  every socket (each index below the Work's count) is Set: "Set a keystone" (deed 2) for each person who set one,
+  never for a hand; the unspent hands go; a guest so named has lent the place a hand. Hands and setters are working
+  figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
+  the rule "Each is set by a different person, or by a villager's hand once you have set one.", "A socket holds
+  something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
+  when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
+  one it can use. (Wording: owner-note candidates.)
+
+**As built (Tier 3 S9-6): the Grown step (the garden).** `works/garden.rs`.
+- **The ring.** The columns round the footprint out to the site's clear radius (for the Lighthouse, 25 x 25 less the
+  13 x 13 footprint: 456 columns, `ring_len`), each with a ring index (`ring_index`, `ring_column`; rows by z,
+  columns by x, the footprint skipped). The step asks `kinds` kinds over `cells` columns (the Lighthouse: 3 over 24).
+- **Growth events, never a scan.** Counted are (a) a sapling becoming a tree (`growth::advance_saplings`:
+  `sapling_grows` takes the sapling's planting BEFORE the cell is cleared, `tree_grew` after the tree loop records
+  each ring column whose topmost block is one of this growth's log or leaf cells, with that block's living kind;
+  since the S9-6 carry-in by the column that grew, wherever the trunk stands: a canopy that tops a ring column counts
+  even when the sapling stood outside the ring, with no planter when no Work recorded the sapling), and
+  (b) a crop reaching its last stage (`grow_crop`, the one call of every crop writer: the growth pass, bone meal and
+  fertiliser by hand, a dispenser's bone meal and a joiner's crop accelerator on the authority), recorded with the
+  crop family's kind and the crop cell as its top. Each counts only in a ring column of a Work in its Grown step and
+  at or after `step_started_tick`; where two Works' rings overlap (two adjacent Towns), in each Work whose ring holds
+  the column, and a planting there is recorded in each (S9-6 carry-in). Nothing else is growth: grass or water exposed, spread, a placed leaf, log or ripe
+  crop. A column is recorded once (`grown`: ring index, kind, top y, planter; at most 456, a refusable append).
+  `test_integration/garden_lint.rs` pins each known growth write site to its hook, and fails an unlisted function
+  that names `next_stage(`, `bonemeal_advance(` or `place_tree(`. It finds writers by those call spellings only: a
+  new growth writer spelled otherwise, or a hook left in the wrong branch of a listed function, passes the lint, and
+  the behaviour tests are what cover the listed sites (S9-6 carry-in, review minor).
+- **The planter is captured at planting.** An accepted planting (a sapling, or a crop seed or reed: a crop with a
+  stage still to grow) in the ring of a Work in its Grown step records `(cell, participant)` in `planted` (at most
+  512, a refusable append; past it the planting is not recorded and its growth counts with no planter). A local seat
+  (the placement arm, the sowing arm, the papyrus arm) takes its stamp before the item is taken (`judge_planting`)
+  and the commit after the write records under that stamp (`commit_planting_local`, `keys::acting`): a planting is
+  never refused, so a sign-in published in between records nothing, and the planting's growth counts with no
+  planter. A joiner's planting (`apply_edit_world`) records its verified persona, a keyless joiner's nobody. Growth
+  never resolves a seat: it takes the entry. A planting before the step or outside the ring records nothing.
+- **The set stays current.** The `World::set_block` funnel (`cell_written`, outside the change test) drops a counted
+  column on ANY write to its top cell (felling, decay, harvest, a hand-placed block of the same kind, the same block
+  written again), and a planting on any write to its cell but a later stage of the same crop. Each entry has a
+  runtime verified bit: a restore marks every entry unverified, a ring chunk arriving or leaving marks its columns'
+  entries unverified, and each works beat re-reads at most 64 unverified entries world-wide (a queue, round robin): a
+  top that no longer holds its kind, in a grown form (a ripe crop, or a log or leaf: `is_grown_form`; an immature crop
+  of the same family is not), at its y drops the column; a top whose chunk column is not present waits; a missing
+  section of a present column is air, so its column is dropped (a save omits an empty section: S9-6 carry-in, review
+  major, which had re-queued it for ever and held the step). The step completes at the beat when no entry of the Work
+  is unverified, every chunk column of the ring is present, and the kept kind tally reaches `kinds` and `cells`. So no single beat needs a full recheck: 456
+  entries are verified within 8 beats of the last invalidation.
+- **The end.** "Grew the garden" (deed 3) for each planter's participant with at least 4 columns in the set; a
+  guest so named has lent the place a hand; `grown` and `planted` clear and the step advances. Both also clear at
+  every step change (`build::advance`), so nothing recorded before the step counts in it.
+- **The restore** (`garden::reconcile`): a planting whose resident cell holds no sapling and no crop is dropped (a
+  cell not resident is no evidence); every counted column is unverified (`invalidate_all`, after the reindex).
+- **Row check.** A planting once, in a ring column; a grown column once, below the ring's length. `planted` and
+  `grown` stay working figures: never shown, never sent, dropped at every boundary. The ring check's arithmetic is
+  widened (`ring_index` in `i64`, `ring_column` checked), so an extreme saved column is a refusal at decode, never an
+  overflow (S9-6 carry-in). The window shows the Grown step's line (S9-6 carry-in, `works_ui::garden_line`): "Garden
+  grown: n of 24 columns, k of 3 kinds." (the Work's set, each number at most its need; nothing about a person;
+  wording an owner-note candidate).
+
+**As built (Tier 3 S9-7): the Raise step.** `works/raise.rs`.
+- **The hold.** In a Raise step a local seat holding Use on the Foundation Stone (the press or the held button,
+  cursor captured, not sneaking, alive, no panel open) takes or refreshes a hold every tick it holds
+  (`GameState::refresh_raise_holds`, before the works phase on every path; `raise::hold_local` inside the seat's
+  sign-in commit under one `Stamp::at` read, the participant from `keys::acting`, which binds an unbound home credit
+  for a proven persona). Sneak + Use still opens the window. Any other seat releases its own holds. Holds are runtime
+  only (`World::works_holds`): never saved, never sent, never shown as a number about a person. The ItemAction the
+  first draft named is not built: a joined seat holds nothing until S9-9.
+- **Stale holds never fill the cap** (S9-7 carry-in): before the cap is counted, a seat's hold takes away this Work's
+  holds that can never count again (released, past the lease, of another step, or taken at the same seat under another
+  stamp), so eight personas holding in turn at one seat never lock out a ninth.
+- **When a hold counts** (at a works beat, `raise::beat`, after `sockets::beat` so a hand accrued in the same beat
+  counts): its last refresh at most 200 ticks before the beat (`HOLD_LEASE`: 200 counts, 201 does not); not released;
+  its seat's body alive at the works phase with feet within 12.0 blocks of the stone's centre (squared, at most 144;
+  the authority reads its local, not server-simulated, players, a dedicated server has none); its seat's `Stamp::at`
+  still the one it was taken under; and it belongs to the step current now (stage, step and the tick it began: every
+  step change ends every hold). At most 8 holds a Work, one per participant, the participant recomputed at the beat
+  (so the home credit and its bound persona hold once).
+- **The step completes** when distinct counted participants plus `hands_ready` reach `hands`, with at least one real
+  holder. `hands_used_raise` records the hands used (`hands - holders`, at most those ready).
+- **Two sizes** (`raise::size_of`): full when distinct participants among the Keystone `Person` setters and the counted
+  holders are at least 2, `hands_used_keystones * 2 <= count` and `hands_used_raise * 2 <= hands`; else lesser. A
+  `Washed` setter fills its socket and is no one. Keys are compared, never names.
+- **Raising day, one commit** (`raise::raise`): the lamp cell and the plaque cell must hold air or a snow layer, else
+  nothing happens, the holds stay and the window shows "Clear the lamp's place." or "Clear the plaque's place by the
+  stone."; then the lamp (the Lantern, block 380) and the Work Plaque through `World::set_block` (pushed as block
+  changes on the authority, remeshed standalone, in the same tick), `finished_day` (the Place's day mark), `size`,
+  `raisings`, "At the raising" (deed 5) for each counted holder whose seat is one of the place's people
+  (`AuthorKey::Local(seat)`; a guest's hold counts toward the hands but has no deed), the people surge
+  (`Place::lift_life(RAISE_SURGE)`, 150 of 1,000, clamped, the easing remainder cleared, then carried by the ordinary
+  easing; saved with field 64 and digested), the Feast effect once (`World::note_feast(stone, SURGE_GUESTS)`), the
+  indexes and the halos rebuilt (`build::reindex`), `rev` bumped. The Site Board's Work row ticks (it is derived from
+  the finished row). **All or nothing** (S9-7 carry-in): each cell must also be writable (inside the world's height,
+  in a column the world holds) and the row's change is accepted by the table before either block is written; the lamp
+  is written standing (meta 0). A row whose Work reaches outside the world is refused by `state::check_row` ("a Work
+  that reaches outside the world", through `def::fits_world`), so the decode, the restore and every table write refuse
+  it.
+- **Restore mid-Raise.** Every restore (`works::save::reconcile`) drops every hold; step and `hands_ready` come back.
+- **Window.** "Hands on the Cornerstone: n of 4." (holders now plus villager hands ready, at most `hands`), "Villager
+  hands ready: k." when any, "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this
+  window.", and the line of a cell that blocks the raising now (S9-7 carry-in: read from the cells each time the
+  window draws, so a cleared cell clears the line before the next attempt). A plain Use on the stone in its Raise step
+  shows "Hold Use together to raise it. Sneak and Use opens the window." (`raise::RAISE_USE_TOAST`). Wording:
+  owner-note candidates.
+- **Not built in S9-7:** the beam (a client-side presentation pass from the lamp cell, 256 / 128 blocks), joined holds
+  (S9-9), "Raise it again together" (deferred with call 7), the halo of a Work carried asleep in a `--no-lend`
+  process (its rows are not installed there, so its gift does not hold in that process).
 
 ### 3.5 Two sizes: alone, and together (W13, W14, owner 2026-11-15)
 Every Work can be raised in two sizes. Nobody is locked out of a Great Work, and raising one with another person
@@ -190,12 +574,38 @@ replaced that with two sizes.)
   window states both before the Work is begun, in plain words, with no pressure to wait.
 - A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
+- **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its proven
+  persona (seat 0 signed in, proven) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
+  persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
+  signed in as the owner and seat 1 are one participant once `home_as` is bound to the owner; `Someone` (a carried
+  home credit) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
+  seat 0's persona as `persona_bound::proven_persona` reads it (a live QR pairing or an answered challenge) inside
+  the pick's commit (`persona_bound::commit_at`, under the publication's lock and the stamp's generation). An
+  offline cached identity, an unproven pasted pairing, seat 0 signed out and every other local seat count as no
+  persona: that seat plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
+  has no saved owner or that persona **is** the saved owner (`WorldMeta.owner_pubkey`, `works::keys::home_for`);
+  otherwise it leaves `home_as` unbound, so "Chose it" is `Home` (which names no one) or the proven persona itself.
+  The saved owner is never bound on its own (owner-path fix: a world's first save claims whatever key is published,
+  an offline cached one included, so the saved owner proves nobody); a different proven persona on an owned world is
+  a second person and does not take the owner's home credit. In S9-3 the pick is the only production write that
+  binds `home_as`; `acting` is the entry later local actions take (S9-4 on: Build steps, Keystones, the garden, the
+  Raise) and has no production caller yet. From then an unbound `home_as` is bound by the first proven persona
+  acting at a **local** seat (`acting`, never a joiner) that `home_for` allows (on an owned world, only the owner),
+  once: every `Home` in the row's deeds, thanks, `laid`, `planted` and `grown` becomes
+  that npub (`rewrite_home`), a deed both held collapses to one, and two tallies merge capped. The "Chose it" deed
+  is recorded once, for the participant. The persona is read with its sign-in generation in one read
+  (`persona_bound::Stamp::at`) and the commit re-checks that binding (`persona_bound::commit_at`), so a sign-in
+  between the window's check and the write refuses the pick.
 
 ### 3.6 Raising day
 When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present
 gets the existing Feast effect once (a Feast surge at the spot through `World::note_feast`, the same size whatever the
 number present), the place's Life gains a people surge of one fixed size, and each player present who is of the
 place is recorded "at the raising".
+
+As built (S9-7): see "As built (Tier 3 S9-7): the Raise step" in §3.4. "Present" is a counted holder at the completing
+beat; "of the place" is the holder's seat among the place's people. The surge is a direct lift of `Place.life` on the
+authority (`RAISE_SURGE` = 150 of 1,000), not a bloom-only effect.
 
 ### 3.7 Gifts
 A gift is a rule that holds while the Work stands and the place is alive.
@@ -213,6 +623,16 @@ the seam S1 builds (with an empty halo list; S9 fills it), which returns the sou
 when it lands: a safe footprint
 wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
 
+As built (S9-7): `works::raise::rebuild_halos` (from `build::reindex`, so at every pick, step, removal, raising,
+restore and wash) gives each raised Work of a standing Place, in that Place's incarnation, a halo of the footprint
+plus `extra_chunks` from its gift (full 6: 21 x 21 chunk columns; lesser 3: 15 x 15). `Places::set_halos` keeps the
+list sorted by source and an index by 16 x 16-chunk-column bucket (a 21-column halo is entered in up to nine buckets);
+`safe_at` reads the one bucket of the queried column, and a halo answers only for its source's own incarnation, so a
+later Place at the same key gets nothing. `raise::live_gift(world, place, id)` (for S12b) is the size while the stone
+stands and the Place is that incarnation and alive. A local seat's death in a halo keeps everything and returns at the
+Hearth (its client's `death_place`). Since S9-9 the authority's rule for a joiner is the same (`hearth_return::death_place`
+for every body; `death_place_footprint` is gone), and the joiner is told the outcome (`DiedOf.kept_at_hearth`, §8).
+
 ## 4. Who did what (W6, W12)
 
 ### 4.1 Deeds
@@ -225,18 +645,19 @@ happens, deduplicated.
 | Chose it | the member who picked it at the Foundation Stone |
 | Laid the <stage> | each player who is the recorded author of at least 32 blocks of that stage's Plan (hand-placed), or who started that stage's crew build |
 | Set a keystone | each player who set one |
-| Grew the garden | each player who planted at least 4 of the cells that counted |
+| Grew the garden | each player who planted at least 4 of the cells that counted (as built S9-6: deed kind 3, the planter captured at planting, at least 4 counted columns at the step's end) |
 | Worked the winch | each player who set a blimp target or held a crank while a stage of this Work was under way within the rig's reach, at least 10 times |
 | Reworked the design | (later, with player-devised Works) the maker of a Plan in the lineage |
-| At the raising | each member present at a Raise |
+| At the raising | each member present at a Raise (as built S9-7: deed kind 5, each counted holder at the completing beat whose seat is one of the place's people) |
 
 No deed carries a number. A player appears once per line. The order within a line is the order the deeds happened.
 
 ### 4.2 The plaque
-A finished Work places a **Work Plaque** (block 390; reuses the Architect Plaque layer). Its window shows the
+A finished Work places a **Work Plaque** (block 391, allocated in S9-1; reuses the Architect Plaque layer). Its window shows the
 Work's name, the day it was finished, and the deed list as lines of names, like the credits of a film. It is sent
 only to a player who opens it, as a private, request-scoped view on the pattern of the Hearth view (T §11.3), never
-as one of the block views streamed to everyone holding a chunk; S9 takes packet tag 83. Names are by current
+as one of the block views streamed to everyone holding a chunk. As built (S9-9): packet tag **85**, `WorkView`, both
+ways (83 and 84 went to S12a's `GateState` and `GateEntered`); §8. Names are by current
 roster name, sanitised as the Hearth's are, capped at 16 names a line and the line "and others" beyond. Players
 without a verified key appear as "a traveller".
 
@@ -251,17 +672,70 @@ against the hard lines.
   at the plaque. So nobody has to be there on the day.
 - A thanks **waits** at the plaque. When its receiver is within 8 blocks of the plaque, only they see a small light
   on it; using the plaque shows "Someone left you thanks" and the list: giver's name, the part, the day.
-- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 391; reuses a banner
+- **The keepsake**: for each thanks received, the receiver may place one **Ribbon** (block 392, allocated in S9-1; reuses a banner
   layer) anywhere they may build. The Ribbon's block entity holds the thanks (`work id`, `part`, `from` name as it
   was that day, `day`); its window shows "Thanks from <name>, for the <part> of <work>." A Ribbon drops nothing
   when broken and can be re-placed from the plaque. It is a thing of this world and is never an item, so it cannot
-  be carried anywhere (W8), and world export drops it (it names a person).
+  be carried anywhere (W8), and world export drops it (it names a person). As built (S9-1 fix round): the wire item decoder refuses both ids, as it refuses an unregistered id, so no joined request (a drop, a frame, a Creative give) makes either an item; a stack of either that a save, an archive import or a received handover holds anyway (made by an older build) is dropped as it is read, an export writes none, a dispenser ejects none, a Plan file is admitted and written without their cells, and a Builder commission never asks for one.
 - **Visitors' thanks**: anyone admitted who is not on the deed list may thank **the Work** once: the plaque gains a
   garland (up to 8 garlands drawn; no number shown, and nothing is recorded but a count capped at 255).
 - Villagers do not give keepsakes.
 
+**As built (S9-8, local seats; 2026-12-06).** `works::plaque` and `works::names`; the window is `works_plaque_game` /
+`works_plaque_ui`. Joined seats got "Great Works are raised on the host's own screen for now." until S9-9; since S9-9
+they read the plaque, thank, hang Ribbons and leave garlands through packet 85 and `ItemAction::Work` (§8).
+- **No stored names.** Field 69 keeps `Thanks { from, to, part, day }` and Ribbon rows `(cell, giver)`: keys only
+  (`field_69_holds_no_name`). Every name is drawn at display by one resolver, `works::names::label`: an npub is its
+  live roster name, else its Place member or pending row's `last_name`, else "a traveller"; the unbound home credit
+  is "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
+  window therefore shows the giver's name as it is now, not as it was on the day (the design text above said "as it
+  was that day"; changed so no name is stored).
+- **The plaque** (`view_body`, the one body both routes will use): the Work's name, "Raised on day N." and a size
+  line; "A work of the old builders"; a lesser Work adds "<chooser> and the hands of the village"; then one line per
+  deed kind ("Laid the <stage>" one per stage), names in deed order, a person once a line, at most 16 names and then
+  "and others". A washed Work (no deeds) reads "Raised by the people of this place." and names nobody.
+- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** (an npub) on the
+  list (never itself, never the unbound home credit or `Someone`), for one **part**: a stage of the Work ("the
+  footing", "the tower", "the garden", "the lamp room"; the design's deed-kind parts such as "the winch" are not
+  offered). Final. Committed inside the seat's sign-in check against the row and `rev` the window opened on (refused
+  "The plaque changed. Open it again." or "You signed in as someone else. Open it again."), and only if it fits field
+  69's cap ("This plaque has no room for more.").
+- **The light**: a local seat whose feet are within 8.0 blocks of the plaque, with a thanks to its person whose
+  Ribbon is not hung, sees a small sparkle on it (draw time, read from one sign-in read).
+- **Ribbons**: "Hang a ribbon" on a waiting thanks arms the seat ("Use an empty space to hang the ribbon."); its next
+  Use hangs it at the face it aims at (`place_ribbon`, the one writer): an empty (AIR) loaded cell in the world, not in
+  another's Plot in Survival, not in a Commons; the row is recorded first and the block written after. One per thanks;
+  a Ribbon broken by any path drops its row (the `World::set_block` funnel), so it can be hung again from the plaque.
+  The arm drops on that Use, a back press, death, a world change and any new opening of the plaque. Using a Ribbon
+  shows "Thanks from <name>, for the <part> of <work>." (a toast), or "A ribbon." with no record. The restore drops a
+  Ribbon row whose loaded cell holds no Ribbon.
+- **Garlands** (owner call 3): a visitor (not on the deed list) may leave one per session ("Leave a garland"); a
+  runtime set per Work (`World::works_garlands`, at most 255 givers), never saved, checkpointed, sent or digested,
+  cleared at world close; at most 8 drawn, never shown as a number.
+- **Raising day**: each local seat alive within 12 blocks of the stone when the Work is raised gets the plaque window
+  (thanks page first).
+
 ### 4.4 State
-`WorldSave` field 67, `works: Option<SavedWorks>`:
+**As built (S9-2, 2026-12-04).** The field is **69**, `works: Option<SavedWorksBlob>` (fields 67 and 68 went to Plan
+marks and Gates first), layout revision 17, footer 86 (Spec 02). It is one blob, the bincode of
+`SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`; `spills` added in the S9-4 fix
+round: a stage build's lock waiting to spill at its anchor, `SavedSpill { anchor, lock: Vec<(BlockId, u32)> }`, no
+person), capped at 1 MiB with a per-Work reservation, so no write
+sequence makes a field the next load drops. A row holds `id`, `place`, the Place's `incarnation`, `stone`, `stage`,
+`step`, `step_started_tick`, `started_day`, `finished_day`, `size`, `home_as`, `stage_anchor`, `stage_starter`,
+`stage_starter_proven` (S9-4 fix round 2: the starter was a proven persona, so only that persona may Stop), the
+hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), `socket_seats` (S9-5 fix round: `(socket index,
+local seat)` beside each Person socket set at a local seat, at most eight entries, a seat below 8; this machine's
+own, never shown or sent, dropped by the wash and the handover's copy), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
+fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
+(`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
+(setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
+blocks as AIR); a handover's copy keeps npubs and makes `Home` into `Someone`. Not built in S9-2: the plaque view (a
+washed Work is meant to read "Raised by the people of this place.", S9-8) and garlands, which have no saved field at
+all (owner call 3: a runtime set for the session, S9-8). Opening a washed world restores its rows and shows nothing
+of them yet. The design text below is kept as written.
+
+`WorldSave` field 67 (as designed), `works: Option<SavedWorks>`:
 
 ```
 SavedWork { id: u8, place: PlaceKey, stone: (i32,i32,i32), stage: u8, step: u8, started_day: u32, finished_day: Option<u32>,
@@ -292,6 +766,14 @@ place." Requests: `ItemAction::Work { stone, op }` appended (`Pick(id)`, `Raise`
   and the safety page sentence
   "a world does remember which signed-in player placed each block" are edited when the slice ships, to say that a
   finished Work shows who helped.
+- **As built (S9-10).** Edited on `tier3-s9`, to ship with the merge: `docs/player-guide/who-built-it.md` (a section on
+  the plaque), `docs/player-guide/great-works.md` (new), and on the marketing site the safety page (after that
+  sentence: a finished Great Work's plaque names who helped, by deed, never with a number, and a ribbon hung for a
+  thanks names its giver; those names are seen by anyone in that world who opens the plaque or uses the ribbon, stay
+  in that world, are left out when the world is exported, and are never sent to us; corrected by the S9 merge
+  review, which found the first wording said only the plaque's opener sees a name) and the privacy page's block-author
+  row (the plaque is the one place a name is shown beside what was built), each pinned by a site test. The plaque
+  keeps no name (§4.3 as built): field 69 holds keys, and names are drawn when it is opened.
 
 ## 6. Tests
 
@@ -315,3 +797,98 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   are where "Devised by" and "Reworked the design" start to carry names.
 - The solo allowance needs the place to stay alive over days; a Sprint world still needs real days of play.
 - Deed thresholds (32 blocks, 4 plantings, 10 winch moves) are first guesses to be tuned in play.
+- **Joiners never set Keystones or Foundation Stones in S9** (owner call 10). A joined seat's placement of either is
+  refused before anything is taken ("Cornerstones and Keystones are set on the host's own screen for now."), and the
+  authority refuses a modified client's the same way (`EditRefusal::WorkLater`, before Mirror settles or Strict
+  stages it: no grant, no refund, no block). A Work Plaque or a Ribbon is placed by the authority alone: a joined
+  edit that places one is refused (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative
+  palette, pick-block, Plan capture or stamp, or `/we` copy). Until S9-9 a joined seat's Use on a Foundation Stone,
+  a Work Plaque or a Ribbon showed "Great Works are raised on the host's own screen for now."; since S9-9 it opens
+  the authority's view (§8). A joined seat still never chooses a Work or starts a stage build (`Pick` and
+  `BuildStage` are answered `NotYet`, "Great Works are started on the host's own screen for now.").
+- **Two accepted `--no-lend` gaps (S9-5 recheck, carried as limits of the bridge).** A `/we` replacement Keystone
+  written over a Set socket of a carried (sleeping) Work keeps the old setter: the awake restore finds a Keystone in
+  the cell and has no way to tell it is another. And a day mark the place takes while Works sleep is judged at the
+  next awake works beat by the place's Life then, not at the mark (a quiet mark can give a hand). Both go with the
+  bridge. A third (S9-6 carry-in): a garden planting swapped for a crop of another family while Works sleep keeps
+  the first planter's record (the awake restore accepts any sapling or crop in the cell), so when the replacement
+  ripens the first planter is credited. (A ripe crop swapped for an immature one of its family there IS caught: the
+  recheck asks for a grown form.)
+- **A raised Work gives nothing in a `--no-lend` process (S9-10b, found reading the code).** Owner call 2 said a
+  finished Work's gift still holds there. As built, a `--no-lend` process carries field 69 without installing its
+  rows (`works::save` restore, `KeepRole::Asleep`), so no halo is built and quiet nights do not reach past the place.
+  It goes with the bridge.
+- **Joined play (S9-9) is the window and the hands.** A joiner lays stage cells by hand (credited by its verified
+  persona), reads the Cornerstone's window, holds the Raise, reads the plaque, thanks, hangs Ribbons and leaves a
+  garland. It does not choose a Work, start or stop a stage build, set a Keystone or place a Cornerstone (owner call
+  10). So a full Work needs two persons setting Keystones at the host's own screen (one Person setter per local
+  seat in the step, and the home credit is one person, the owner once bound), and a host whose only helpers are
+  joiners raises the lesser Work.
+- **A dedicated server cannot start a Work** (owner call 11): it has no local seat. A Work carried to one (a
+  handover, a console upload) shows its state, can be laid by hand up to its Keystones step and waits there
+  (`a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step`). If it had already passed that step, its
+  garden and its Raise go on there.
+- **A keyless joiner counts for nobody**: no deed, no hold, no thanks, no Ribbon ("Sign in to help raise it."). It
+  may leave one garland per connection (its slot and attach generation).
+- **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, or
+  with the joiner's feet within 12 blocks of its Work's stone (S9 merge review: the raising-day window opens for
+  anyone within 12 blocks of the stone, so it stands on the side opposite the plaque too, as a local seat's
+  raising-day window does; the server allows one block of slack), so a joiner's thanks and garland work from 12 blocks; a joined Ribbon hangs within container reach of the joiner; the
+  stone and Ribbon views keep container reach.
+- **What a player sees from the S9-10a carry-in.** A hold from beyond 12 blocks of the stone (local or joined) is
+  refused and takes nothing (a joiner is told "That's too far away.", `OutOfReach`). A plaque whose joined body
+  would pass 8 KiB keeps the last of the longer list (thanks received, or people to thank) for a later opening. A
+  joined plaque op the plaque has moved past (`LookAgain`) shows "The plaque changed. Open it again." A keyless
+  joiner's own garland is flagged to it (`FLAG_YOU_GARLANDED`, by its slot and attach generation).
+- **What a player sees from the S9 merge review.** A joiner who leaves takes its Raise hold with it at once, so
+  eight who held and left never keep a ninth from holding. A plaque cut to 8 KiB turns a page at each opening (the
+  cut list, labels and slots together, rotated by what fitted), so reopening it reaches the thanks and the people
+  left out; a refresh under the same opening keeps its page. A refused joined plaque op says "The plaque changed.
+  Open it again." even when the plaque has gone by the time the refusal arrives (the toast follows the op sent).
+  Leaving the world closes a joined Work window with the connection.
+- **Not drawn.** The Lighthouse's beam (`beam_blocks` is read by nothing; no beam renderer exists). Garlands are a
+  line in the plaque window only, never drawn in the world, and `PlaceView.works`' garland and hand-ready flags have
+  no drawing yet, for joiners or local seats.
+- **Not built in S9.** "Raise it again together" (§3.5; the wire's `RaiseAgain` is answered `NotAgain`, "This Work
+  has been raised. It is not raised again."); "Worked the winch" (S8b); the Station, the Library and the Aqueduct;
+  player-devised Works.
+- **Tested on the dedicated rig only.** The joined wire's tests run a dedicated server with a joined client in both
+  inventory modes; a lending host with a joiner raising a Work is tested at the `World` level
+  (`a_host_and_a_joiner_raise_a_lesser_lighthouse`), not through a lending host and a real client.
+
+## 8. As built (S9), in short
+
+Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The detail is in the "As built" notes of
+§3.2 to §4.4 and §7; the plan is `s9-plan-final.md` in the internal repo.
+
+- **Numbers on the branch** (final only at merge, when the later slice renumbers): blocks 389 (the Foundation Stone,
+  shown as the Cornerstone), 390 (`WORK_KEYSTONE`), 391 (the Work Plaque), 392 (the Ribbon); protocol 111 (one bump
+  for S9: the blocks in S9-1, extended in place by S9-9); `WorldSave` field 69 `works`, layout revision 17, footer
+  86; `SimSystem::Works` at index 30 (`COUNT` 31); packet 85 `WorkView`; `ItemAction::Work` at index 17 here (18
+  after S6b's `PlanCopy` at 17, at the merge); `ItemNote` 34 to 41; host-internal `EditRefusal::WorkLater`.
+- **Modules.** `works/` (`def`, `site`, `pick`, `keys`, `holder`, `build`, `sockets`, `garden`, `raise`, `plaque`,
+  `names`, `table`, `state`, `save`, `scrub`, `phase`, `lighthouse_gen`), `works_ui.rs`, `works_game.rs`,
+  `works_plaque_ui.rs`, `works_plaque_game.rs`, `works_wire.rs`, `works_join_game.rs`,
+  `hosted_server/works_view.rs`. Lints: `works_lint`, `socket_lint`, `garden_lint`. Authoring guide:
+  `docs/authoring/works.md`.
+- **The Work.** The Lighthouse (id 1): pick at the Cornerstone (§3.3), the footing and tower Build steps (§3.4),
+  four Keystones, the garden, the lamp room and the Raise; two sizes (§3.5); raising day (§3.6); the gift, quiet
+  nights 6 chunks past the place's edge (lesser 3) while the stone stands and the place is alive, a death there kept
+  and returned at the Hearth (§3.7); deeds, the plaque, thanks, Ribbons and garlands (§4); field 69 and its washes
+  (§4.4). "Lent a hand" (T §7.2) is set when a step credits a guest.
+- **The joined wire (S9-9).** `PlaceView.works: [Option<WorkView>; 4]` (by Work id − 1: the stone, a state code,
+  per-viewer flags; no name, key, count or progress); packet 85 (`WorkRequest` with a fresh `opening` at each
+  open, `WorkReply` with labels only, at most 8 KiB, only to the asker, refreshed at most once per 20 ticks per
+  seat); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
+  `HangRibbon` served and `Pick`, `BuildStage` (`NotYet`) and `RaiseAgain` (`NotAgain`) refused; a joined hold is
+  bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);
+  `DiedOf.kept_at_hearth`, the authority's word on a joiner's death; packet 80's interest also takes the source
+  Place of a halo over a held column. Spec 04's v113 entry has the wire detail (v111 on `tier3-s9`, renumbered at the merge; Spec 04's v111 entry is S6b-1's PlanBody). The client's packet-85 arm is native
+  only (the web build has no join).
+- **S9-10a carry-in**: holds only within 12 blocks (`OutOfReach` for a joiner), the plaque body fitted to 8 KiB
+  (the rest of the longer list waits for a later opening), the joined `LookAgain` toast, the keyless garland flag: §7.
+- **S9 merge review**: a leave releases its holds, the raising-day reach from the stone, the plaque's page turns at
+  each opening, the toast by the op sent, the privacy and safety copy names the Ribbon: §7 and §5.
+- **What a joiner does and does not do**: §7.
+- **Not built**: §7 ("Not drawn", "Not built in S9").
+

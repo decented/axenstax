@@ -280,7 +280,17 @@ fn protocol_version_is_the_pinned_value() {
     // InputPacket.spyglass_raised, player_flags::SIGHTING 0x20) above Tier 3's 106.
     // v108 — Tier 3 S11: a version-2 `PlanData` carries its mark key; the plaque tag gains 2 and 3.
     // v109 — Tier 3 S12a: blocks 386 and 387 (the Gate Arch and the Signal Lamp), packet 83 (GateState).
-    assert_eq!(protocol::PROTOCOL_VERSION, 109);
+    // v110 — Tier 3 S8a: block 388 (the Gas Works) and power device tag 18, no packet change.
+    // v111 — Tier 3 S6b-1: packet 81 (PlanBody), ItemAction::PlanCopy (= 17), ItemNote::LookAgain (34).
+    // v112 — Tier 3 S8g-2 (built as 111): the rope edges on `InputPacket`, `own_body` and `player_ropes` on
+    // `StateUpdatePacket`.
+    // v113 — Tier 3 S9 (built as 111, renumbered at its merge above v112): blocks 389 to 392, packet 85
+    // (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
+    // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45.
+    // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), the Blimp Envelope (169).
+    // v116 — Tier 3 S17: ChatDeliverPacket.room_shared. v117 — guardian copy GC-2: InputPacket.chat_copied,
+    // ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
+    assert_eq!(protocol::PROTOCOL_VERSION, 117);
 }
 
 #[test]

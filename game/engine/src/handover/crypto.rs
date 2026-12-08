@@ -295,8 +295,9 @@ async fn seal_phase(request: Seal<'_>, root: &RootContext, now: u64, phase: u8) 
     if ciphertext.len() > super::CIPHERTEXT_LIMIT {
         return Err(Error::Limit("ciphertext"));
     }
+    // S17 (B27): the NIP-40 expiry is the root's, so nothing rests on a relay past the handover's life.
     let ev = EventBuilder::new(Kind::Custom(super::STORED_KIND), ciphertext)
-        .tags([Tag::public_key(r.recipient.public_key())])
+        .tags([Tag::public_key(r.recipient.public_key()), Tag::expiration(Timestamp::from(root.expiry()))])
         .custom_created_at(Timestamp::from(r.core.issued_at))
         .sign(r.source)
         .await
@@ -341,11 +342,9 @@ pub fn open_candidates(
     if ev.as_json().len() > super::EVENT_LIMIT || ev.content.len() > super::CIPHERTEXT_LIMIT {
         return Err(Error::Limit("outer event"));
     }
-    let tags: Vec<_> = ev.tags.iter().collect();
     if ev.kind != Kind::Custom(super::STORED_KIND)
         || ev.pubkey.to_bytes() != expected_source
-        || tags.len() != 1
-        || tags[0].as_slice() != ["p", keys.public_key().to_hex().as_str()]
+        || super::stored_recipient_tag(ev, root.expiry()).as_deref() != Some(keys.public_key().to_hex().as_str())
         || ev.created_at.as_secs() > now.saturating_add(120)
         || ev.verify().is_err()
     {
@@ -493,6 +492,28 @@ mod tests {
         .unwrap();
         assert_eq!(cipher.len(), super::super::CIPHERTEXT_LIMIT);
     }
+    /// S17 (B27): a stored certificate's route is its `p`, then the root's NIP-40 expiration; one sealed
+    /// before S17 (the `p` alone) is still read, and any other expiration or extra tag names no recipient.
+    #[test]
+    fn handover_stored_certificate_carries_the_root_expiry() {
+        let keys = Keys::generate();
+        // The recipient is never the author (a builder drops a `p` naming its own signer).
+        let recipient = Keys::generate();
+        let p = Tag::public_key(recipient.public_key());
+        let build = |tags: Vec<Tag>| {
+            pollster::block_on(EventBuilder::new(Kind::Custom(super::super::STORED_KIND), "x").tags(tags).sign(&keys)).unwrap()
+        };
+        let hex = recipient.public_key().to_hex();
+        let exp = |t: u64| Tag::expiration(Timestamp::from(t));
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(900)]), 900), Some(hex.clone()));
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone()]), 900), Some(hex));
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(901)]), 900), None);
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![exp(900), p.clone()]), 900), Some(recipient.public_key().to_hex()), "any order");
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), p.clone()]), 900), None, "two p");
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![p.clone(), exp(900), exp(900)]), 900), None);
+        assert_eq!(super::super::stored_recipient_tag(&build(vec![]), 900), None);
+    }
+
     #[test]
     fn handover_phase_requires_outer_author_and_exact_ready_prepared() {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -553,6 +574,10 @@ mod tests {
             )
             .await
             .unwrap();
+            // S17 (B27): the built certificate carries a NIP-40 expiration at the root's expiry, after its `p`.
+            let tags: Vec<_> = ev.tags.iter().map(|t| t.as_slice().to_vec()).collect();
+            assert_eq!(tags.len(), 2, "{tags:?}");
+            assert_eq!(tags[1], vec!["expiration".to_string(), root.expiry().to_string()]);
             let Verified::Prepared(p) = open(&ev, &keys, root.runtime(), &root, 100, None).unwrap()
             else {
                 panic!("Prepared")

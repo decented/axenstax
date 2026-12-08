@@ -80,6 +80,51 @@ def test_privacy_page_discloses_the_per_block_author_record():
     assert "never shows it per person" in text
 
 
+
+def test_safety_page_says_a_great_works_plaque_names_who_helped():
+    """Tier 3 S9 (Spec W §5): a finished Great Work's plaque names who helped, by
+    deed. Code: field 69 holds keys only (`works::state`), names are drawn when the
+    plaque is opened (`works::names::label`), the plaque view goes only to the
+    asker (packet 85), and every export washes the deeds (`works::save`). Nothing
+    on it is a number about a person, so the page must not claim a count, a
+    score or a ranking, and must not call anything "safe"."""
+    text = client.get("/safety").text
+    assert "A world does remember which signed-in player placed each block" in text
+    assert "When a place raises a Great Work, its plaque names who helped" in text
+    assert "never with a number" in text
+    # S9 merge review (Codex major 3): a hung Ribbon shows its giver's name to anyone who uses it, so the page
+    # says so (`works::plaque::ribbon_text`), and never that only a plaque's opener sees a name.
+    assert "a ribbon hung for a thanks names the player who gave it" in text
+    assert "seen by anyone in that world who opens that plaque or uses that ribbon" in text
+    assert "seen only by someone who opens that plaque" not in text
+    start = text.index("When a place raises a Great Work")
+    sentence = text[start:text.index("</p>", start)].lower()
+    assert "left out when the world is exported" in sentence
+    assert "never sent to us" in sentence
+    for word in ("safe", "score", "rank", "points", "leaderboard", "social", "follow"):
+        assert word not in sentence, word
+
+
+def test_privacy_page_discloses_the_great_works_plaque():
+    """Tier 3 S9: the plaque is the one place a name is shown beside what was
+    built, so the privacy page lists it as its own row, to the code: keys not
+    names in the save, names only to someone who opens the plaque, dropped on
+    export, never sent to us."""
+    text = client.get("/privacy").text
+    assert "Who helped raise a Great Work." in text
+    start = text.index("Who helped raise a Great Work.")
+    row = text[start:text.index("</li>", start)]
+    assert "keeps their keys, not their names" in row
+    # S9 merge review (Codex major 3): a ribbon shows its giver's name too (`works::plaque::ribbon_text`).
+    assert "Names are shown to anyone in that world who opens the plaque or uses a hung ribbon" in row
+    assert "names are shown only to someone who opens" not in row
+    assert "that player can hang a ribbon in the world that names who gave the thanks" in row
+    assert "never with a number" in row
+    assert "left out when a world is exported" in row
+    assert "none of it is sent to us" in row
+    for word in ("safe", "score", "rank", "points", "leaderboard", "social", "follow"):
+        assert word not in row.lower(), word
+
 def test_privacy_page_feedback_is_ended_and_says_what_0_2_18_did():
     """Verified against git 4d445526 (v0.2.18): no on/off gate, one relay
     (relay.trotters.cc), a stored device key, and a report holds the message,

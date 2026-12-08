@@ -247,6 +247,9 @@ pub(super) fn active_source(name: &str, secret: [u8; 32]) -> HeadlessGame {
     let saved = crate::joiner_save::JoinerSave::decode(&saved_bytes).unwrap();
     assert!(saved.obligations_proven_zero());
     assert_eq!(saved.personal.as_ref().unwrap().record().unwrap().quests.accepted, [accepted.clone()]);
+    // The authority clock is saved with the world (format 60, Spec 02): the
+    // reopen below carries on from this tick, it does not restart at 0.
+    let saved_tick = host.server.tick_counter;
     drop(actor);
     drop(host);
     let meta = crate::save::try_load_world_meta(name).unwrap();
@@ -263,7 +266,10 @@ pub(super) fn active_source(name: &str, secret: [u8; 32]) -> HeadlessGame {
         assert!(Instant::now() < deadline, "actual queued menu reopen did not complete");
     }
     assert!(!game.state.joined());
-    assert_eq!(game.state.world.total_ticks, meta.total_ticks + game.state.tick_counter);
+    assert!(game.state.tick_counter >= saved_tick, "the saved tick carries on");
+    let elapsed = game.state.tick_counter - saved_tick;
+    assert!(elapsed < 100, "the reopen ran {elapsed} ticks");
+    assert_eq!(game.state.world.total_ticks, meta.total_ticks + elapsed);
     assert_eq!(game.state.world.quest_scope, Some(scope));
     assert!(
         matches!(&game.state.players[0].personal_binding, Some(GameplayBinding::WorldLocal { scope: own_scope, player: crate::progression::WorldPlayer::Npub(npub) }) if *own_scope == scope && *npub == key(secret))
@@ -274,7 +280,7 @@ pub(super) fn active_source(name: &str, secret: [u8; 32]) -> HeadlessGame {
     let (_, saved_left) = saved_record.quests.declines.iter().find(|(id, _)| *id == declined.npc).unwrap();
     assert_eq!(
         native(&game).quests.declines.iter().find(|(id, _)| *id == declined.npc).unwrap().1,
-        saved_left.saturating_sub(game.state.tick_counter as u32)
+        saved_left.saturating_sub(elapsed as u32)
     );
     assert!(game.state.ecs.query::<&crate::quest_npcs::QuestNpcId>().iter().any(|(_, id)| id.0 == npc));
     game.state.difficulty = "peaceful".into();

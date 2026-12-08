@@ -284,7 +284,7 @@ impl crate::GameState {
         use crate::menu::*;
         let world_setting = matches!(
             clicked,
-            PAUSE_STASH_TOGGLED | PAUSE_DIFFICULTY_CHANGED | PAUSE_SWITCH_CREATIVE | PAUSE_TRY_AGAIN
+            PAUSE_DIFFICULTY_CHANGED | PAUSE_SWITCH_CREATIVE | PAUSE_TRY_AGAIN
         ) || clicked >= PAUSE_PLAYER_LEAVE_BASE;
         if world_setting && self.handover_holds_play() {
             self.handover_toast(copy::SETTINGS_PAUSED);
@@ -461,6 +461,9 @@ impl crate::GameState {
     /// client's frames, the source session, the recipient session, and any
     /// button clicked last frame.
     pub(crate) fn poll_handover(&mut self) {
+        #[cfg(test)]
+        let now = HANDOVER_TEST_CLOCK.with(|c| c.get()).unwrap_or_else(crate::game_loop::wardrobe_now);
+        #[cfg(not(test))]
         let now = crate::game_loop::wardrobe_now();
         let was_frozen = self.handover_holds_play();
         if let Some(a) = self.handover_click.take() {
@@ -1031,4 +1034,30 @@ fn capture_and_offer(
         source_progress: &progress,
     };
     session.offer(hs, live, capture, now)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test seam: a fixed clock for this thread's [`GameState::poll_handover`], so a test that joins a pack
+    /// or import worker (however long it takes on a loaded machine) passes no stall deadline by the wall
+    /// clock. Set with [`HandoverClockForTest`].
+    static HANDOVER_TEST_CLOCK: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// A fixed handover clock on the calling thread until the guard drops.
+#[cfg(test)]
+pub(crate) struct HandoverClockForTest(Option<u64>);
+
+#[cfg(test)]
+impl HandoverClockForTest {
+    pub(crate) fn set(now: u64) -> Self {
+        HandoverClockForTest(HANDOVER_TEST_CLOCK.with(|c| c.replace(Some(now))))
+    }
+}
+
+#[cfg(test)]
+impl Drop for HandoverClockForTest {
+    fn drop(&mut self) {
+        HANDOVER_TEST_CLOCK.with(|c| c.set(self.0));
+    }
 }

@@ -497,6 +497,14 @@ pub struct WorldSave {
     /// APPEND LAST.
     #[serde(default)]
     pub gates: Option<crate::gates::SavedGates>,
+    /// Tier 3 S9-2 (plan §S9-2, Spec W §4.4): the Great Works, one blob (`works::state::SavedWorksBlob`, at
+    /// most `works::state::MAX_WORKS_BYTES`). Names persons by `WorkKey` only (no name, no runtime key): the
+    /// owner's own save and autosave keep them; a fork, an export and an import wash them
+    /// (`works::save::wash`); a handover's copy neutralises them and the checkpoint refuses one it did not.
+    /// `None` when the world has no Work; a sleeping world writes back what it loaded. Never on the wire.
+    /// APPEND LAST.
+    #[serde(default)]
+    pub works: Option<crate::works::state::SavedWorksBlob>,
 }
 
 impl WorldSave {
@@ -544,6 +552,8 @@ impl WorldSave {
             plan_marks: _,
             // Already canonical (`gates::capture` walks a BTreeMap), or a sleeping world's field as loaded.
             gates: _,
+            // The rows in the order they were chosen (one table, no hash map), or a sleeping world's as loaded.
+            works: _,
         } = self;
         if let Some(ru) = region_use {
             ru.regions.sort_by_key(|(key, _)| *key);
@@ -1104,6 +1114,7 @@ impl LegacyWorldSave {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
             // Legacy saves predate Spec 34 — no tip jars.
             tip_jars: Vec::new(),
             auctions: Vec::new(),
@@ -1291,6 +1302,9 @@ pub enum SavedTamedPetData {
         keeper: crate::horse_ai::SteedKeeper,
         pack: Option<Box<crate::steed_save::SavedPack>>,
     },
+    /// Tier 3 S8b P1 — a blimp (`blimp.rs`) and its gas. It names nobody. APPENDED LAST (layout
+    /// revision 18: an older reader cannot decode the tag).
+    Blimp { gas: u32 },
 }
 
 impl SavedTamedPetData {
@@ -1305,6 +1319,7 @@ impl SavedTamedPetData {
             SavedTamedPetData::Companion2 { kind, .. } => *kind,
             SavedTamedPetData::Steed2 { kind, .. } => *kind,
             SavedTamedPetData::Steed3 { kind, .. } => *kind,
+            SavedTamedPetData::Blimp { .. } => crate::mob::MobType::Blimp,
         }
     }
 }
@@ -1399,6 +1414,11 @@ pub(crate) fn pet_rows(ecs: &hecs::World, only: Option<hecs::Entity>) -> Result<
                 },
             });
         }
+    }
+    // Tier 3 S8b — every blimp, with its gas (a grapple's hold on it is live, never saved).
+    for (id, (pos, data)) in ecs.query::<(&Position, &crate::blimp::BlimpData)>().iter() {
+        if only.is_some_and(|only| only != id) { continue; }
+        out.push(SavedTamedPet { x: pos.0.x, y: pos.0.y, z: pos.0.z, data: SavedTamedPetData::Blimp { gas: data.gas } });
     }
     // Tamed companions (Cat, Parrot, Fox) — share the generic CompanionData,
     // so the live MobKind supplies the species to re-spawn as. The command
@@ -2408,11 +2428,13 @@ pub fn save_world(
     save_world_at(name, world, players, seed, carts, saved_mobs, AtCommit::KeepAutosave, quest_world, authority_clock, &mut |_| Ok(()))
 }
 
-/// The positional WorldSave of a live world and its local seats, exactly as
-/// `save_world` writes it. World handover builds its transfer copy from the
-/// same builder (then neutralises the copy), so the two cannot drift.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn build_world_save(
+/// The positional WorldSave of a live world and its local seats: the ONE constructor every writer uses (the
+/// manual save, the native autosave, the web save and so the browser store, and a world handover's transfer
+/// copy, which then neutralises it), so no writer can carry a field another drops, and all of them write the
+/// same layout revision and footer (S8a diff review, 4: the autosave and the web writer each had a copy).
+/// Refused (`Err`) for a quest scope that does not match, a world with no seat, or a local record that
+/// cannot be captured.
+pub fn try_build_world_save(
     world: &World,
     players: &[crate::player_slot::PlayerSlot],
     seed: u32,
@@ -2420,11 +2442,11 @@ pub fn build_world_save(
     saved_mobs: &[SavedTamedPet],
     quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
     authority_clock: Option<&crate::sim_clock::SavedClock>,
-) -> Option<WorldSave> {
-    crate::quest_npcs::check_capture(world.quest_scope, quest_world).ok()?;
+) -> Result<WorldSave, String> {
+    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
     // No seat, no legacy single-player fields to fill: refused, not a panic.
     if players.is_empty() {
-        return None;
+        return Err("no players to save".to_string());
     }
     // Build per-player save data
     let player_saves: Vec<PlayerSaveData> = players.iter().map(|slot| {
@@ -2551,7 +2573,7 @@ pub fn build_world_save(
         rigs: world.rigs.clone(),
         // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
         rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0]).ok()?,
+        local_personal: crate::joiner_save::capture_local(&players[0])?,
         quest_world: quest_world.cloned(),
         worldgen_version: Some(world.generator.version()),
         authority_clock: authority_clock.cloned(),
@@ -2562,6 +2584,7 @@ pub fn build_world_save(
         plan_makers: crate::plan_tables::capture_makers(world),
         plan_marks: crate::plan_tables::capture_marks(world),
         gates: crate::gates::capture(world),
+        works: crate::works::save::capture(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -2622,7 +2645,21 @@ pub fn build_world_save(
     // equivalent worlds save to the same bytes on every path: the manual save, the autosave, the web save and a
     // handover's capture.
     save.sort_unordered_rows();
-    Some(save)
+    Ok(save)
+}
+
+/// [`try_build_world_save`], `None` where it refuses.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn build_world_save(
+    world: &World,
+    players: &[crate::player_slot::PlayerSlot],
+    seed: u32,
+    carts: &[SavedCart],
+    saved_mobs: &[SavedTamedPet],
+    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
+    authority_clock: Option<&crate::sim_clock::SavedClock>,
+) -> Option<WorldSave> {
+    try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock).ok()
 }
 
 /// [`save_world`], doing `at_commit` to the autosave the moment `world.dat`
@@ -2710,185 +2747,8 @@ pub fn save_world(
     if players.is_empty() {
         return Err("save_world: no players to save".to_string());
     }
-    // WASM save: collect state → tar → gzip → fire-and-forget async IndexedDB write
-    let player_saves: Vec<PlayerSaveData> = players
-        .iter()
-        .map(|slot| PlayerSaveData {
-            x: slot.player.pos.x,
-            y: slot.player.pos.y,
-            z: slot.player.pos.z,
-            yaw: slot.camera.yaw,
-            pitch: slot.camera.pitch,
-            health: slot.combat.health,
-            hotbar_slot: slot.hotbar_slot,
-            inventory: serialize_inventory(&slot.inventory),
-            spawn_pos: Some([slot.spawn_pos.x, slot.spawn_pos.y, slot.spawn_pos.z]),
-            hunger: slot.combat.hunger,
-            reputation: slot.reputation.per_village.iter()
-                .map(|(&k, &v)| (k, v))
-                .collect(),
-            // BRIDGE: same as the native save path — pets aren't on
-            // PlayerSlot yet. Save empty; load path drops empties.
-            tamed_pets: Vec::new(),
-            armour_slots: serialize_armour_slots(&slot.armour_slots),
-            kill_counter: slot.kill_counter.iter().map(|(&k, &v)| (k, v)).collect(),
-            bounties_claimed: slot.bounties_claimed.iter().map(|(&k, &v)| (k, v)).collect(),
-        })
-        .collect();
-
-    let p0 = &player_saves[0];
-    let campfires: Vec<SavedCampfire> = world
-        .iter_campfires()
-        .map(|((x, y, z), data)| SavedCampfire { x, y, z, data: data.clone() })
-        .collect();
-    let furnaces: Vec<SavedFurnace> = world
-        .iter_furnaces()
-        .map(|((x, y, z), data)| SavedFurnace { x, y, z, data: data.clone() })
-        .collect();
-    let vendors: Vec<SavedVendor> = world
-        .iter_vendors()
-        .map(|((x, y, z), data)| SavedVendor { x, y, z, data: data.clone() })
-        .collect();
-    let drying_racks: Vec<SavedDryingRack> = world
-        .drying_racks
-        .iter()
-        .map(|(&(x, y, z), data)| SavedDryingRack { x, y, z, data: data.clone() })
-        .collect();
-    let hives: Vec<SavedHive> = world
-        .iter_hives()
-        .map(|((x, y, z), data)| SavedHive { x, y, z, data: *data })
-        .collect();
-    let dispensers: Vec<SavedDispenser> = world
-        .iter_dispensers()
-        .map(|((x, y, z), d)| SavedDispenser { x, y, z, data: d.clone() })
-        .collect();
-    let chests: Vec<SavedChest> = world
-        .iter_chests()
-        .map(|((x, y, z), data)| SavedChest { x, y, z, data: data.clone() })
-        .collect();
-    let signs: Vec<SavedSign> = world
-        .iter_signs()
-        .map(|((x, y, z), data)| SavedSign { x, y, z, data: data.clone() })
-        .collect();
-    let item_frames: Vec<SavedItemFrame> = world
-        .iter_item_frames()
-        .map(|((x, y, z), data)| SavedItemFrame { x, y, z, data: data.clone() })
-        .collect();
-    let tip_jars: Vec<SavedTipJar> = world
-        .iter_tip_jars()
-        .map(|((x, y, z), data)| SavedTipJar { x, y, z, data: data.clone() })
-        .collect();
-    let auctions: Vec<SavedAuction> = world
-        .iter_auctions()
-        .map(|((x, y, z), data)| SavedAuction { x, y, z, data: data.clone() })
-        .collect();
-    // Spec 38 (Blueprint / Cyanotype) — Latent Print block-entities.
-    // Each holds a PlanData with its current develop_state, so a save/
-    // load round-trip preserves how much sun a print has already caught.
-    let latent_prints: Vec<SavedLatentPrint> = world
-        .iter_latent_prints()
-        .map(|((x, y, z), data)| SavedLatentPrint { x, y, z, data: data.clone() })
-        .collect();
-    let construction_anchors: Vec<SavedConstructionAnchor> = world
-        .construction_anchors
-        .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
-        .collect();
-    let architect_plaques: Vec<SavedArchitectPlaque> = world
-        .architect_plaques
-        .iter()
-        .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
-        .collect();
-    let mut save_data = WorldSave {
-        seed,
-        player_x: p0.x,
-        player_y: p0.y,
-        player_z: p0.z,
-        player_health: p0.health,
-        hotbar_slot: p0.hotbar_slot,
-        inventory: p0.inventory.clone(),
-        players: player_saves,
-        campfires,
-        furnaces,
-        vendors,
-        drying_racks,
-        hives,
-        chests,
-        signs,
-        item_frames,
-        locked_slots: players[0].inventory.locked_indices(),
-        hostile_acts: world.hostile_acts.acts().to_vec(),
-        rigs: world.rigs.clone(),
-        // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
-        rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0])?,
-        quest_world: quest_world.cloned(),
-        worldgen_version: Some(world.generator.version()),
-        authority_clock: authority_clock.cloned(),
-        weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
-        player_offhands: serialize_offhands(players),
-        places: crate::places_save::capture(world),
-        plan_keep: crate::plan_keep_save::capture(world),
-        plan_makers: crate::plan_tables::capture_makers(world),
-        plan_marks: crate::plan_tables::capture_marks(world),
-        gates: crate::gates::capture(world),
-        block_authors: world.authors.to_saved(),
-        region_use: world.use_record.to_saved(),
-        plan_builds: world.plan_builds.to_saved(),
-        plot_succession: world.plot_succession.to_saved(),
-        site_boards: crate::site_board::to_saved(&world.site_boards),
-        exhibits: world.exhibits.clone(),
-        composters: world.iter_composters().map(|((x, y, z), data)| SavedComposter { x, y, z, data: data.clone() }).collect(),
-        tip_jars,
-        auctions,
-        latent_prints,
-        plots: world.plots.clone(),
-        market_hubs: world.market_hubs.clone(),
-        construction_anchors,
-        architect_plaques,
-        village_anchors: world.village_anchors.iter().map(|(&(gx, gz), &anchor)| SavedVillageAnchor { grid_x: gx, grid_z: gz, anchor }).collect(),
-        populated_villages: world.populated_villages.iter().copied().collect(),
-        village_bells: world.village_bells.clone(),
-        village_treasuries: world.village_treasuries.iter().map(|(&k, &v)| (k, v)).collect(),
-        active_raids: world.active_raids.clone(),
-        raid_scheduler: world.raid_scheduler.clone(),
-        raid_kills: world.raid_kills.iter().map(|(&(vid, pk), &c)| (vid, pk, c)).collect(),
-        brigand_hideouts: world.brigand_hideouts.iter()
-            .map(|(&(gx, gz), data)| SavedHideout { grid_x: gx, grid_z: gz, data: data.clone() })
-            .collect(),
-        bounties: world.bounties.iter().map(|b| SavedBounty {
-            id: b.id, template_idx: b.template_idx, issued_tick: b.issued_tick,
-        }).collect(),
-        bounty_next_id: world.bounty_next_id,
-        bounty_last_refresh_tick: world.bounty_last_refresh_tick,
-        face_overlays: face_overlays_to_saved(world),
-        face_blueprints: face_blueprints_to_saved(world),
-        face_blueprint_blanks: face_blueprint_blanks_to_saved(world),
-        workshop: world.workshop.clone(),
-        // Rail freight Phase 1 — carts snapshotted from the caller's ECS.
-        carts: carts.to_vec(),
-        saved_mobs: saved_mobs.to_vec(),
-        satoshi: world.satoshi.clone(),
-        dispensers,
-        graves: world
-            .iter_graves()
-            .map(|((x, y, z), data)| SavedGrave { x, y, z, data: data.clone() })
-            .collect(),
-        waypoints: world.waypoints.clone(),
-        // Spec 48 (Electricity) — per-block meta + power-device runtime state, so
-        // circuits survive save/reload. Collected inline like graves/waypoints.
-        block_meta: world
-            .block_meta
-            .iter()
-            .map(|(&(x, y, z), &m)| (x, y, z, m))
-            .collect(),
-        power_devices: world
-            .iter_power_devices()
-            .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
-            .collect(),
-    };
-    // [D] (S3, review of C3r, 2026-11-19) — the canonical row order (see `build_world_save`).
-    save_data.sort_unordered_rows();
+    // WASM save: the one record builder, then tar → gzip → fire-and-forget async IndexedDB write.
+    let save_data = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
 
     // Bump version in cached meta (native increments via save_world_meta; WASM
     // does the same via the thread_local so reloading the world comes up to date).
@@ -2973,6 +2833,13 @@ fn read_tail<T: serde::de::DeserializeOwned + Default>(
     decode_bounded(cur)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Test seam (Tier 3 S7, T7b): each tail field that failed to decode on this thread, with its bincode
+    /// `ErrorKind` (Debug), so a test can tell the decode limit's refusal from a plain end of input.
+    pub(crate) static TAIL_FAILURES: std::cell::RefCell<Vec<(&'static str, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
 /// Decoder state for the swallow-on-error part of the `WorldSave` tail (from
 /// `carts` on). bincode is positional, so once one field fails part-way through,
 /// the cursor sits somewhere inside that field and every later read would decode
@@ -3023,11 +2890,44 @@ impl TailReader {
                     "world.dat: tail field `{name}` failed to decode ({e}); it and every \
                      later field load as empty"
                 );
+                #[cfg(test)]
+                TAIL_FAILURES.with(|f| f.borrow_mut().push((name, format!("{:?}", *e))));
                 self.failed_at = Some(name);
                 T::default()
             }
         }
     }
+}
+
+impl TailReader {
+    /// Field 69 (`works`), its declared length measured before anything is read (Tier 3 S9-2 fix round, review
+    /// M3): a field past `MAX_WORKS_BYTES` whose bytes are all there is skipped unread, counted as read, and loads
+    /// as `None` (the rest of the world opens; [`verify_current_body_is_exact`] allows for the skipped bytes).
+    /// Anything else is an ordinary tail field (one whose length runs past the file fails, unallocated, as
+    /// [`decode_bounded`] fails it).
+    fn works(&mut self, cur: &mut std::io::Cursor<&[u8]>) -> Option<crate::works::state::SavedWorksBlob> {
+        if self.failed_at.is_none()
+            && let Some(end) = works_skip_end(cur.get_ref(), cur.position() as usize)
+        {
+            log::warn!("world.dat: the Works field is past its cap; it was skipped unread and starts empty");
+            cur.set_position(end as u64);
+            self.read += 1;
+            return None;
+        }
+        self.field(cur, "works")
+    }
+}
+
+/// Where a Works field past its cap that starts at `at` ends, when it does start there (an `Option` tag 1 and a
+/// declared length past `MAX_WORKS_BYTES`) and all its bytes are in `data`.
+fn works_skip_end(data: &[u8], at: usize) -> Option<usize> {
+    let head = data.get(at..at.checked_add(9)?)?;
+    let declared = u64::from_le_bytes(head[1..9].try_into().ok()?);
+    if head[0] != 1 || declared <= crate::works::state::MAX_WORKS_BYTES {
+        return None;
+    }
+    let end = (at as u64 + 9).checked_add(declared)?;
+    (end <= data.len() as u64).then_some(end as usize)
 }
 
 /// Tolerant `WorldSave` decode (Goal 3 / Task 1 — `docs/foundations/2026-06-03-old-save-data-integrity.md`).
@@ -3164,6 +3064,7 @@ fn deserialize_world_save_tolerant_reporting(
         plan_makers: tail.field(&mut cur, "plan_makers"),
         plan_marks: tail.field(&mut cur, "plan_marks"),
         gates: tail.field(&mut cur, "gates"),
+        works: tail.works(&mut cur),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3201,6 +3102,7 @@ fn absent_tail_encoded_len(s: &WorldSave, read: u32) -> Option<usize> {
             66 => size(bincode::serialized_size(&s.plan_makers))?,
             67 => size(bincode::serialized_size(&s.plan_marks))?,
             68 => size(bincode::serialized_size(&s.gates))?,
+            69 => size(bincode::serialized_size(&s.works))?,
             _ => return None,
         };
         Some(total + n)
@@ -3239,8 +3141,26 @@ fn verify_current_body_is_exact(
     let absent = absent_tail_encoded_len(s, fields_read).ok_or_else(refuse)?;
     match exact.len().checked_sub(absent) {
         Some(len) if exact[..len] == *payload => Ok(()),
+        Some(len) if works_skipped_exactly(s, fields_read, &exact[..len], payload) => Ok(()),
         _ => Err(refuse()),
     }
+}
+
+/// Is `payload` exactly `exact` (the encoding of what was read) but for a Works field past its cap that the
+/// reader skipped unread (`TailReader::works`)? `exact` holds `None` (one byte) where `payload` holds the field;
+/// every byte before it and every present field after it must match.
+fn works_skipped_exactly(s: &WorldSave, fields_read: u32, exact: &[u8], payload: &[u8]) -> bool {
+    if s.works.is_some() || fields_read < 69 {
+        return false;
+    }
+    let (Some(after_all), Some(after_absent)) = (absent_tail_encoded_len(s, 69), absent_tail_encoded_len(s, fields_read)) else {
+        return false;
+    };
+    let Some(at) = after_all.checked_sub(after_absent).and_then(|after| exact.len().checked_sub(after + 1)) else {
+        return false;
+    };
+    let Some(end) = works_skip_end(payload, at) else { return false };
+    exact[at] == 0 && exact[..at] == payload[..at] && exact[at + 1..] == payload[end..]
 }
 
 /// Decode a `world.dat` byte stream into a `WorldSave`. Single source of truth for
@@ -3269,6 +3189,15 @@ pub fn read_world_save(data: &[u8]) -> Result<WorldSave, WorldSaveError> {
 /// [`read_world_save`], plus whether the tolerant tail stopped at a failed field
 /// (then part of the save was defaulted and the file must be kept aside).
 pub fn read_world_save_reporting(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {
+    // Tier 3 S9-1 fix round — every load and archive import reads `world.dat` here: a Work Plaque or a Ribbon
+    // stack the save holds (made before the fix) is dropped as it is read (`works::scrub`).
+    read_world_save_unscrubbed(data).map(|(mut save, partial)| {
+        crate::works::scrub::scrub_save(&mut save);
+        (save, partial)
+    })
+}
+
+fn read_world_save_unscrubbed(data: &[u8]) -> Result<(WorldSave, bool), WorldSaveError> {
     // The footer is stripped BEFORE the tolerant decode: left on, an older-version
     // save's 12 footer bytes would be decoded as the first field it lacks.
     let (payload, version) = crate::save_format::split_save_footer(data);
@@ -3796,6 +3725,9 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     // Living world Tier 3 S1 — restore the Place table, the machine records, the crews
     // and the Shelf baselines (field 64). An older save (no field) holds no Place.
     crate::places_save::restore(world, save);
+    // Tier 3 S9-2 (M9) — the Works rows (field 69), by the keep's role. Reads no block: the rows are fixed
+    // against the blocks by `works::save::reconcile` at the end of this restore.
+    crate::works::save::restore_rows(world, save);
     // Tier 3 S6a — restore the keep (field 65) after the plaque rows above: structure only, or the
     // migration of the plaques from before the field when it is absent.
     crate::plan_keep_save::restore(world, save);
@@ -3827,6 +3759,12 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     // Tier 3 S3 (T §6.2, C3r) [D] (S3, review of C3c, 2026-11-19) — last, once the chunks and the whole record
     // are in and before anything can tick, edit or cancel: every build's remaining cells that already stand
     // exactly as designed are presettled against its lock (`plan::presettle_on_restore`).
+    // Tier 3 S9-2 (M9, M1's stone line) — the Works are reconciled once, against the final layout, before any
+    // presettle. The Keep authority restore defers it (`World::defer_works_reconcile`) until it has pruned the
+    // sections its checkpoint does not bind, and calls it there (`authority_checkpoint::restore`).
+    if !world.defer_works_reconcile {
+        crate::works::save::reconcile(world);
+    }
     crate::plan::presettle_on_restore(world);
 }
 
@@ -3846,6 +3784,9 @@ pub fn restore_inventory(inventory: &mut Inventory, slots: &[SavedSlot]) {
 fn stack_from_saved(slot: &SavedSlot) -> Option<ItemStack> {
     match slot {
         SavedSlot::Empty => None,
+        // Tier 3 S9-1 fix round — a Work Plaque or a Ribbon is never an item (`works::never_an_item`): a slot
+        // saved holding one (a sidecar, steed cargo) restores empty.
+        SavedSlot::Block { block_id, .. } if crate::works::never_an_item(*block_id) => None,
         SavedSlot::Block { block_id, count } => {
             let mut s = ItemStack::new_block(*block_id, *count);
             s.count = s.count.min(s.item.max_stack());
@@ -3981,6 +3922,8 @@ pub struct WorldMeta {
     /// The flag itself is left in place (read by the still-live cloud-world-list
     /// merge in `menu.rs::poll_cloud_worlds`); it no longer causes any upload.
     /// Original design: docs/superpowers/specs/2026-06-02-stash-opt-in-toggle-design.md
+    /// S17 (B27, 2026-12-08): no native writer or reader of this flag is left (the Stash toggles are gone); it
+    /// stays in the format, read and ignored, so an older `world_meta.json` still opens unchanged.
     #[serde(default)]
     pub cloud_save: bool,
     /// Has the Genesis Block — the *first* Satori in this world — been
@@ -4213,14 +4156,6 @@ pub fn seed_from_text(text: &str) -> u32 {
     }
     h
 }
-
-/// Whether this build uploads a world to the player's Stash. It does not: no native path uploads a world (the
-/// save writes local files only), so no Stash choice and no Stash wording on a Save button is shown anywhere
-/// (red line 4: no claim ahead of the code). `WorldMeta::cloud_save` is kept and read as before; it just claims
-/// nothing. Spec 02 §8.
-// BRIDGE: hides the native Stash choices (pause toggle, Save labels, More menu entry, create dialog) — flip to
-// `true` in the commit that ships a real native upload, and not before.
-pub(crate) const STASH_UPLOADS: bool = false;
 
 impl WorldMeta {
     /// Create default metadata for a new world.
@@ -5175,14 +5110,13 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        if save.gates.is_none() && save.plan_makers.is_none() {
-            write_atomic(&path, &bytes)?;
-        } else {
-            crate::gates::scrub(&mut save.gates);
-            save.plan_makers = None;
-            let out = crate::save_format::encode_world_save(&save)?;
-            write_atomic(&path, &out)?;
-        }
+        // Tier 3 S9-2 (B2) — every carried save is decoded, scrubbed and written again: there is no byte-copy
+        // path, so no field (field 69 alone included) can ride across unwashed.
+        crate::gates::scrub(&mut save.gates);
+        save.plan_makers = None;
+        crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Fork);
+        let out = crate::save_format::encode_world_save(&save)?;
+        write_atomic(&path, &out)?;
         let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;
         fs::File::options()
             .write(true)
@@ -5282,187 +5216,8 @@ pub(crate) fn autosave_world_with(
     let chunks_dir = dir.join("chunks");
     fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir autosave: {e}"))?;
 
-    // Build per-player save data
-    let player_saves: Vec<PlayerSaveData> = players.iter().map(|slot| {
-        PlayerSaveData {
-            x: slot.player.pos.x,
-            y: slot.player.pos.y,
-            z: slot.player.pos.z,
-            yaw: slot.camera.yaw,
-            pitch: slot.camera.pitch,
-            health: slot.combat.health,
-            hotbar_slot: slot.hotbar_slot,
-            inventory: serialize_inventory(&slot.inventory),
-            spawn_pos: Some([slot.spawn_pos.x, slot.spawn_pos.y, slot.spawn_pos.z]),
-            hunger: slot.combat.hunger,
-            reputation: slot.reputation.per_village.iter()
-                .map(|(&k, &v)| (k, v))
-                .collect(),
-            // BRIDGE: PlayerSlot has no `pets` field yet (wolves are
-            // transient mobs in alpha). Save empty for now; field is in
-            // place so when mob-save lands the format doesn't break.
-            tamed_pets: Vec::new(),
-            armour_slots: serialize_armour_slots(&slot.armour_slots),
-            kill_counter: slot.kill_counter.iter().map(|(&k, &v)| (k, v)).collect(),
-            bounties_claimed: slot.bounties_claimed.iter().map(|(&k, &v)| (k, v)).collect(),
-        }
-    }).collect();
-
-    // Backward compat: write old single-player fields from player 0
-    let p0 = &player_saves[0];
-    let campfires: Vec<SavedCampfire> = world
-        .iter_campfires()
-        .map(|((x, y, z), data)| SavedCampfire { x, y, z, data: data.clone() })
-        .collect();
-    let furnaces: Vec<SavedFurnace> = world
-        .iter_furnaces()
-        .map(|((x, y, z), data)| SavedFurnace { x, y, z, data: data.clone() })
-        .collect();
-    let vendors: Vec<SavedVendor> = world
-        .iter_vendors()
-        .map(|((x, y, z), data)| SavedVendor { x, y, z, data: data.clone() })
-        .collect();
-    let drying_racks: Vec<SavedDryingRack> = world
-        .drying_racks
-        .iter()
-        .map(|(&(x, y, z), data)| SavedDryingRack { x, y, z, data: data.clone() })
-        .collect();
-    let hives: Vec<SavedHive> = world
-        .iter_hives()
-        .map(|((x, y, z), data)| SavedHive { x, y, z, data: *data })
-        .collect();
-    let dispensers: Vec<SavedDispenser> = world
-        .iter_dispensers()
-        .map(|((x, y, z), d)| SavedDispenser { x, y, z, data: d.clone() })
-        .collect();
-    let chests: Vec<SavedChest> = world
-        .iter_chests()
-        .map(|((x, y, z), data)| SavedChest { x, y, z, data: data.clone() })
-        .collect();
-    let signs: Vec<SavedSign> = world
-        .iter_signs()
-        .map(|((x, y, z), data)| SavedSign { x, y, z, data: data.clone() })
-        .collect();
-    let item_frames: Vec<SavedItemFrame> = world
-        .iter_item_frames()
-        .map(|((x, y, z), data)| SavedItemFrame { x, y, z, data: data.clone() })
-        .collect();
-    let tip_jars: Vec<SavedTipJar> = world
-        .iter_tip_jars()
-        .map(|((x, y, z), data)| SavedTipJar { x, y, z, data: data.clone() })
-        .collect();
-    let auctions: Vec<SavedAuction> = world
-        .iter_auctions()
-        .map(|((x, y, z), data)| SavedAuction { x, y, z, data: data.clone() })
-        .collect();
-    // Spec 38 (Blueprint / Cyanotype) — Latent Print block-entities.
-    // Each holds a PlanData with its current develop_state, so a save/
-    // load round-trip preserves how much sun a print has already caught.
-    let latent_prints: Vec<SavedLatentPrint> = world
-        .iter_latent_prints()
-        .map(|((x, y, z), data)| SavedLatentPrint { x, y, z, data: data.clone() })
-        .collect();
-    let construction_anchors: Vec<SavedConstructionAnchor> = world
-        .construction_anchors
-        .iter()
-        .map(|(&(x, y, z), data)| SavedConstructionAnchor { x, y, z, data: crate::plan::anchor_for_save(world, (x, y, z), data) })
-        .collect();
-    let architect_plaques: Vec<SavedArchitectPlaque> = world
-        .architect_plaques
-        .iter()
-        .map(|(&(x, y, z), chain)| SavedArchitectPlaque { x, y, z, chain: chain.clone() })
-        .collect();
-    let mut save = WorldSave {
-        seed,
-        player_x: p0.x,
-        player_y: p0.y,
-        player_z: p0.z,
-        player_health: p0.health,
-        hotbar_slot: p0.hotbar_slot,
-        inventory: p0.inventory.clone(),
-        players: player_saves,
-        campfires,
-        furnaces,
-        vendors,
-        drying_racks,
-        hives,
-        chests,
-        signs,
-        item_frames,
-        locked_slots: players[0].inventory.locked_indices(),
-        hostile_acts: world.hostile_acts.acts().to_vec(),
-        rigs: world.rigs.clone(),
-        // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
-        rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0])?,
-        quest_world: quest_world.cloned(),
-        worldgen_version: Some(world.generator.version()),
-        authority_clock: authority_clock.cloned(),
-        weather_clear_until: authority_clock.and_then(|c| c.clear_hold_for_save()),
-        player_offhands: serialize_offhands(players),
-        places: crate::places_save::capture(world),
-        plan_keep: crate::plan_keep_save::capture(world),
-        plan_makers: crate::plan_tables::capture_makers(world),
-        plan_marks: crate::plan_tables::capture_marks(world),
-        gates: crate::gates::capture(world),
-        block_authors: world.authors.to_saved(),
-        region_use: world.use_record.to_saved(),
-        plan_builds: world.plan_builds.to_saved(),
-        plot_succession: world.plot_succession.to_saved(),
-        site_boards: crate::site_board::to_saved(&world.site_boards),
-        exhibits: world.exhibits.clone(),
-        composters: world.iter_composters().map(|((x, y, z), data)| SavedComposter { x, y, z, data: data.clone() }).collect(),
-        tip_jars,
-        auctions,
-        latent_prints,
-        plots: world.plots.clone(),
-        market_hubs: world.market_hubs.clone(),
-        construction_anchors,
-        architect_plaques,
-        village_anchors: world.village_anchors.iter().map(|(&(gx, gz), &anchor)| SavedVillageAnchor { grid_x: gx, grid_z: gz, anchor }).collect(),
-        populated_villages: world.populated_villages.iter().copied().collect(),
-        village_bells: world.village_bells.clone(),
-        village_treasuries: world.village_treasuries.iter().map(|(&k, &v)| (k, v)).collect(),
-        active_raids: world.active_raids.clone(),
-        raid_scheduler: world.raid_scheduler.clone(),
-        raid_kills: world.raid_kills.iter().map(|(&(vid, pk), &c)| (vid, pk, c)).collect(),
-        brigand_hideouts: world.brigand_hideouts.iter()
-            .map(|(&(gx, gz), data)| SavedHideout { grid_x: gx, grid_z: gz, data: data.clone() })
-            .collect(),
-        bounties: world.bounties.iter().map(|b| SavedBounty {
-            id: b.id, template_idx: b.template_idx, issued_tick: b.issued_tick,
-        }).collect(),
-        bounty_next_id: world.bounty_next_id,
-        bounty_last_refresh_tick: world.bounty_last_refresh_tick,
-        face_overlays: face_overlays_to_saved(world),
-        face_blueprints: face_blueprints_to_saved(world),
-        face_blueprint_blanks: face_blueprint_blanks_to_saved(world),
-        workshop: world.workshop.clone(),
-        // Rail freight Phase 1 — carts snapshotted from the caller's ECS.
-        carts: carts.to_vec(),
-        saved_mobs: saved_mobs.to_vec(),
-        satoshi: world.satoshi.clone(),
-        dispensers,
-        graves: world
-            .iter_graves()
-            .map(|((x, y, z), data)| SavedGrave { x, y, z, data: data.clone() })
-            .collect(),
-        waypoints: world.waypoints.clone(),
-        // Spec 48 (Electricity) — per-block meta + power-device runtime state, so
-        // circuits survive save/reload. Collected inline like graves/waypoints.
-        block_meta: world
-            .block_meta
-            .iter()
-            .map(|(&(x, y, z), &m)| (x, y, z, m))
-            .collect(),
-        power_devices: world
-            .iter_power_devices()
-            .map(|((x, y, z), data)| SavedPowerDevice { x, y, z, data: data.clone() })
-            .collect(),
-    };
-    // [D] (S3, review of C3r, 2026-11-19) — rows kept in a hash map's order are written in the canonical
-    // order, as the server's `world.dat` is, so two equivalent worlds save to the same bytes.
-    save.sort_unordered_rows();
+    // The one record builder, as the manual save and the web save use (S8a diff review, 4).
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
 
     let encoded = crate::save_format::encode_world_save(&save)?;
     before_commit(&encoded)?;
@@ -5880,8 +5635,8 @@ pub fn format_size(bytes: u64) -> String {
 #[cfg(test)]
 pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates)).expect("fields 65 to 68 encode");
-    assert!(body.ends_with(&fields), "fields 65 to 68 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works)).expect("fields 65 to 69 encode");
+    assert!(body.ends_with(&fields), "fields 65 to 69 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
@@ -5890,9 +5645,19 @@ pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates)).expect("fields 66 to 68 encode");
-    assert!(body.ends_with(&fields), "fields 66 to 68 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates, &save.works)).expect("fields 66 to 69 encode");
+    assert!(body.ends_with(&fields), "fields 66 to 69 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
+}
+
+/// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 69 (Tier 3
+/// S9-2's `works`) wrote, the first 68 fields (footer 84).
+#[cfg(test)]
+pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
+    let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
+    let field = bincode::serialize(&save.works).expect("field 69 encodes");
+    assert!(body.ends_with(&field), "field 69 is the last field of the body");
+    body[..body.len() - field.len()].to_vec()
 }
 
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 68 (Tier 3
@@ -5900,8 +5665,9 @@ pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_gates(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let field = bincode::serialize(&save.gates).expect("field 68 encodes");
-    assert!(body.ends_with(&field), "field 68 is the last field of the body");
+    let fields = bincode::serialize(&(&save.gates, &save.works)).expect("fields 68 and 69 encode");
+    assert!(body.ends_with(&fields), "fields 68 and 69 are the last fields of the body");
+    let field = fields;
     body[..body.len() - field.len()].to_vec()
 }
 
@@ -5976,6 +5742,7 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
     }
 }
 
@@ -6233,6 +6000,7 @@ mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -6759,6 +6527,7 @@ mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         };
         let mut bytes = bincode::serialize(&save).unwrap();
         bytes.extend_from_slice(&[0xFFu8; 16]); // pretend: a future field's bytes
@@ -7038,6 +6807,8 @@ mod tests {
             None::<crate::plan_tables::SavedTable>,
             // Tier 3 S12a's `gates`.
             None::<crate::gates::SavedGates>,
+            // Tier 3 S9-2's `works`.
+            None::<crate::works::state::SavedWorksBlob>,
         ))
         .unwrap() as usize;
         bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes));
@@ -7723,6 +7494,7 @@ mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         };
         assert_eq!(save.face_overlays.len(), 1, "one wallpaper face");
         assert_eq!(save.face_blueprints.len(), 1, "one blueprint face");
@@ -7840,6 +7612,7 @@ mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         };
 
         // Encode, then decode through the REAL production path.
@@ -8036,6 +7809,7 @@ mod tests {
             plan_makers: None,
             plan_marks: None,
             gates: None,
+            works: None,
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -8678,7 +8452,7 @@ mod tests {
         // Cut `rig_clips` mid-length-prefix (the sixteen `Option`s after it are one
         // byte each, so 17 lands one byte into its prefix).
         let mut bytes = bincode::serialize(&minimal_world_save_for_tests(9)).unwrap();
-        bytes.truncate(bytes.len() - 17);
+        bytes.truncate(bytes.len() - 18);
         fs::write(dir.join("world.dat"), &bytes).unwrap();
 
         let mut world = World::new();
@@ -8796,14 +8570,14 @@ mod tests {
     fn older_version_footer_is_stripped_before_the_tail_decode() {
         // Accepted c280f41f wrote 52 fields, layout revision 0, footer 52.
         // Its last field was rig_clips; the later optional positional fields are
-        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers and plan_marks. No new nested mob carrier enters this fixture.
-        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 68, "re-find the known 52-field fixture if another field appends");
+        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers, plan_marks, gates and works. No new nested mob carrier enters this fixture.
+        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 69, "re-find the known 52-field fixture if another field appends");
         let mut save = minimal_world_save_for_tests(9);
         save.rig_clips = vec![crate::anim_set::AnimClip::Bounce];
         assert!(save.saved_mobs.is_empty());
         assert!(save.local_personal.is_none());
-        let appended_none = bincode::serialize(&(&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession, &save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates)).unwrap();
-        assert_eq!(appended_none, [0; 16], "the sixteen appended optional fields each encode None as one byte");
+        let appended_none = bincode::serialize(&((&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession), (&save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works))).unwrap();
+        assert_eq!(appended_none, [0; 17], "the seventeen appended optional fields each encode None as one byte");
         let mut bytes = bincode::serialize(&save).unwrap();
         assert!(bytes.ends_with(&appended_none));
         bytes.truncate(bytes.len() - appended_none.len());
@@ -8910,6 +8684,10 @@ mod tests {
             lines: vec![crate::gates::SavedLine { x: 9, y: 64, z: 9, destination: [8; 32], ordinal: 2 }],
             next_ordinal: 3,
         });
+        save.works = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(
+            crate::places::state::PlaceKey::new(0, 0),
+            (9, 64, 10),
+        )]));
         save
     }
 
@@ -8920,8 +8698,9 @@ mod tests {
         let save = save_with_populated_tail(seed);
         let mut expected = save_with_populated_tail(seed);
         let mut body = bincode::serialize(&save).unwrap();
-        for index in (n + 1..=68).rev() {
+        for index in (n + 1..=69).rev() {
             let len = match index {
+                69 => { expected.works = None; bincode::serialize(&save.works).unwrap().len() }
                 68 => { expected.gates = None; bincode::serialize(&save.gates).unwrap().len() }
                 67 => { expected.plan_marks = None; bincode::serialize(&save.plan_marks).unwrap().len() }
                 66 => { expected.plan_makers = None; bincode::serialize(&save.plan_makers).unwrap().len() }
@@ -8978,7 +8757,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 83, "the build under test writes footer 83");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87, "the build under test writes footer 87");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {
@@ -9051,7 +8830,9 @@ mod tests {
         save.plan_makers = None;
         save.plan_marks = None;
         save.gates = None;
+        save.works = None;
         let mut old = bincode::serialize(&save).unwrap();
+        assert_eq!(old.pop(), Some(0), "the absent Works (field 69) are one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 68 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 67 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 66 is one None byte");

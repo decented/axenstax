@@ -299,6 +299,10 @@ mod native {
         if world.plan_keep.role() != KeepRole::Keeps {
             return Err(ClaimRefusal::NotKeptHere);
         }
+        // Tier 3 S6b-2 (m4): a claim naming a mark whose row signed another design is refused.
+        if world.plan_tables.marks.get(&mark).is_some_and(|row| row.design_hash != design_hash) {
+            return Err(ClaimRefusal::Failed);
+        }
         let desk = &mut world.plan_tables.desk;
         let world_session = match desk.session {
             Some(s) => s,

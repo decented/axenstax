@@ -1731,7 +1731,7 @@ fn game_harness_joined_map_marks_only_a_confirmed_grave() {
     );
     // An authority can already have a Hamlet while the joined view still
     // knows nothing of it. The death report alone gives no map location.
-    client.pending_life_events.push(OwnLifeEvent::Died(crate::survival::DamageCause::Generic));
+    client.pending_life_events.push(OwnLifeEvent::Died(crate::survival::DamageCause::Generic, None));
     hg.state.remote_client = Some(client);
     hg.state.handover_test_network_receive();
     assert!(hg.state.players[0].combat.just_died);
@@ -2855,4 +2855,201 @@ fn game_harness_a_joined_mirror_client_fuels_a_bloomery_through_its_own_chest_wi
     open_joined_chest(&mut hg, &mut server, out, false);
     assert_eq!(mirror_units(&hg, &iron), Some(1), "the ingot below, in its own view");
     assert!(joined_and_connected(&hg), "the session stays");
+}
+
+// ── Tier 3 S8a — the Gas Works through the client's own executions ──────────────────────────────────
+
+/// A powered Gas Works at `cell` (its Lever latched east of it) with `fuel` in a chest above it.
+fn stocked_gas_works_in(w: &mut crate::world::World, cell: [i32; 3], fuel: Option<ItemStack>) {
+    let at = (cell[0], cell[1], cell[2]);
+    w.set_block(at.0, at.1, at.2, block::GAS_WORKS);
+    w.insert_power_device(at, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::GasWorks, crate::meta::Facing::North));
+    crate::places::works::follow_block(w, at, block::AIR, block::GAS_WORKS);
+    let lever = (at.0 + 1, at.1, at.2);
+    w.set_block(lever.0, lever.1, lever.2, block::LEVER);
+    let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::North);
+    dev.on = true;
+    w.insert_power_device(lever, dev);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = fuel;
+    w.set_block(at.0, at.1 + 1, at.2, block::CHEST);
+    w.insert_chest((at.0, at.1 + 1, at.2), chest);
+}
+
+/// The Gas Works's burn time left, timer and stamp.
+fn gas_works_state(hg: &HeadlessGame, at: (i32, i32, i32)) -> (u32, u32, Option<u64>) {
+    let burn = hg.state.world.power_device_at(at).and_then(|d| d.fuel.as_ref()).map_or(0, |f| f.fuel_ticks_remaining);
+    let m = &hg.state.world.places.machines[&at];
+    (burn, m.timer, m.last_output_tick)
+}
+
+/// The third execution: the client's own, standalone (`GameState::tick` runs the machine phase) and
+/// `--solo-hosted` (the local authority borrows the world at the early machine boundary). Nine planks: the
+/// charge 1,996 ticks after the first draw (one phase a step), once, 160 burn ticks left; then it rests.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_gas_works_charges_once_per_cycle_through_the_client_in_both_routings() {
+    let plank = crate::item::Item::Block(block::OAK_PLANKS);
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("gas-works-cycle-{routing:?}").to_lowercase(), routing);
+        let cell = [feet[0], feet[1], feet[2] - 3];
+        let at = (cell[0], cell[1], cell[2]);
+        let fuel = (at.0, at.1 + 1, at.2);
+        stocked_gas_works_in(&mut hg.state.world, cell, Some(ItemStack::new_block(block::OAK_PLANKS, 9)));
+        let mut first = None;
+        for _ in 0..8 {
+            hg.logical_ticks(1);
+            if chest_units(&hg, fuel, &plank) < 9 {
+                first = Some(hg.state.tick_counter);
+                break;
+            }
+        }
+        let t1 = first.unwrap_or_else(|| panic!("{why}: the first draw within two steps"));
+        assert_eq!(gas_works_state(&hg, at), (236, 4, None), "{why}: one plank, four burn ticks");
+        let mut charged = None;
+        for _ in 0..2_100 {
+            hg.logical_ticks(1);
+            if gas_works_state(&hg, at).2.is_some() {
+                charged = Some(hg.state.tick_counter);
+                break;
+            }
+        }
+        let charged = charged.unwrap_or_else(|| panic!("{why}: a charge"));
+        assert_eq!(charged, t1 + 1_996, "{why}: 1,996 ticks after the first draw");
+        let stamp = gas_works_state(&hg, at).2.unwrap();
+        assert!(charged.abs_diff(stamp) <= 1, "{why}: stamped on the charge tick ({stamp} against {charged})");
+        assert_eq!((chest_units(&hg, fuel, &plank), gas_works_state(&hg, at)), (0, (160, 0, Some(stamp))), "{why}: nine planks, 160 left");
+        hg.logical_ticks(400);
+        assert_eq!(gas_works_state(&hg, at), (160, 0, Some(stamp)), "{why}: resting");
+        // The second cycle (S8a diff review, 3): nine more planks while it rests; it charges again at age 13,996.
+        hg.state.world.chest_at_mut(fuel).expect("the fuel chest").slots[0] = Some(ItemStack::new_block(block::OAK_PLANKS, 9));
+        let mut again = None;
+        for _ in 0..14_000 {
+            hg.logical_ticks(1);
+            if gas_works_state(&hg, at).2 != Some(stamp) {
+                again = gas_works_state(&hg, at).2;
+                break;
+            }
+        }
+        let again = again.unwrap_or_else(|| panic!("{why}: a second charge"));
+        assert_eq!(again, stamp + 12_000 + 1_996, "{why}: the second charge at age 13,996");
+        let (burn, timer, _) = gas_works_state(&hg, at);
+        assert_eq!((timer, burn + 240 * chest_units(&hg, fuel, &plank)), (0, 160 + 9 * 240 - 2_000), "{why}: the second 2,000 burn ticks");
+    }
+}
+
+/// When a charge lands on a recount tick, each local execution counts it on its own order (S8a diff review, 3):
+/// standalone (and the web build, which runs the same client tick) recounts the Places BEFORE the machine phase,
+/// so that recount still reads Air 0 and the charge first counts at the following recount; `--solo-hosted` runs
+/// the machine at the authority's early boundary and the Places later in its window, so the same recount reads
+/// Air 3. Seat 0 stands in a founded Place; the Gas Works inside it is unpowered with its timer at 1,999 and coal
+/// burning, its Lever thrown just before the step tick, and the Place's recount made due on that step.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_charge_on_a_recount_tick_counts_on_each_executions_order() {
+    use crate::places::state::Rung;
+    let air = Rung::Air.index();
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("gas-works-recount-{routing:?}").to_lowercase(), routing);
+        let hearth = [feet[0], feet[1], feet[2] - 3];
+        hold(&mut hg, 0, hearth_stack(1));
+        place_hearth_by_click(&mut hg, 0, hearth);
+        let key = key_of(hearth);
+        assert!(place_of(&hg, hearth).is_some(), "{why}: a Place was founded");
+        let cell = [feet[0] + 2, feet[1], feet[2] - 2];
+        let at = (cell[0], cell[1], cell[2]);
+        stocked_gas_works_in(&mut hg.state.world, cell, None);
+        let lever = (at.0 + 1, at.1, at.2);
+        hg.state.world.power_device_at_mut(lever).expect("the Lever").on = false;
+        {
+            let w = &mut hg.state.world;
+            w.places.machines.get_mut(&at).expect("its record").timer = crate::places::works::GAS_WORKS_PERIOD - 1;
+            w.power_device_at_mut(at).expect("its device").fuel = Some(crate::furnace::FurnaceData { fuel_ticks_remaining: 4_800, ..Default::default() });
+        }
+        // Two ticks before a step tick (no machine beat falls between: beats are every 4 ticks, steps every 20).
+        while hg.state.tick_counter % 20 != 18 {
+            hg.logical_ticks(1);
+        }
+        assert_eq!(gas_works_state(&hg, at).2, None, "{why}: unpowered, no charge yet");
+        hg.state.world.power_device_at_mut(lever).expect("the Lever").on = true;
+        hg.state.world.places.places.get_mut(&key).expect("the Place").counted_tick = None;
+        let mut on = None;
+        for _ in 0..3 {
+            hg.logical_ticks(1);
+            if let Some(s) = gas_works_state(&hg, at).2 {
+                on = Some(s);
+                break;
+            }
+        }
+        let s = on.unwrap_or_else(|| panic!("{why}: the charge on the step tick"));
+        let p = place_of(&hg, hearth).expect("the Place");
+        assert_eq!(p.counted_tick, Some(s), "{why}: the recount and the charge fell on one tick");
+        let want = if routing == LocalRouting::Standalone { 0 } else { 3 };
+        assert_eq!(p.capacity[air], want, "{why}: the recount on the charge tick reads Air {want}");
+        // The following recount counts it on both.
+        let recount = s + crate::places::step::RECOUNT_TICKS;
+        while hg.state.tick_counter < recount + 20 {
+            hg.logical_ticks(1);
+        }
+        let p = place_of(&hg, hearth).expect("the Place");
+        assert!(p.counted_tick.is_some_and(|t| t >= recount), "{why}: recounted again");
+        assert_eq!(p.capacity[air], 3, "{why}: the following recount counts the charge");
+    }
+}
+
+/// The chain on the client's tick: a powered Sawmill standing on the Gas Works's fuel chest fells a
+/// three-log oak (twelve planks) into it, and the Gas Works burns them to its first charge. Both routings.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+fn game_harness_a_sawmill_chain_fuels_a_gas_works_to_its_first_charge() {
+    let plank = crate::item::Item::Block(block::OAK_PLANKS);
+    for routing in both_routings() {
+        let why = format!("{routing:?}");
+        let (mut hg, feet) = boot(&format!("gas-works-chain-{routing:?}").to_lowercase(), routing);
+        let y = feet[1];
+        let gw = [feet[0], y - 2, feet[2] - 3];
+        let at = (gw[0], gw[1], gw[2]);
+        let fuel = (at.0, at.1 + 1, at.2);
+        let saw = (at.0, y, at.2);
+        let w = &mut hg.state.world;
+        stocked_gas_works_in(w, gw, None);
+        w.set_block(saw.0, saw.1, saw.2, block::SAWMILL);
+        w.insert_power_device(saw, crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Sawmill, crate::meta::Facing::North));
+        crate::places::works::follow_block(w, saw, block::AIR, block::SAWMILL);
+        let lever = (saw.0 + 1, saw.1, saw.2);
+        w.set_block(lever.0, lever.1, lever.2, block::LEVER);
+        let mut dev = crate::power::PowerDeviceData::new(crate::power::PowerDeviceKind::Lever, crate::meta::Facing::North);
+        dev.on = true;
+        w.insert_power_device(lever, dev);
+        for i in 0..4 {
+            w.set_block(saw.0 - 3 + i, y, saw.2 - 4, block::SAPLING_OAK);
+        }
+        w.set_block(saw.0 - 2, y - 1, saw.2, block::DIRT);
+        for i in 0..3 {
+            w.set_block(saw.0 - 2, y + i, saw.2, block::OAK_LOG);
+        }
+        w.places.machines.get_mut(&saw).expect("the Sawmill's record").timer = crate::places::works::SAWMILL_PERIOD - crate::sim_clock::MACHINE_BEAT as u32;
+        let mut stocked = false;
+        for _ in 0..8 {
+            hg.logical_ticks(1);
+            if chest_units(&hg, fuel, &plank) + gas_works_state(&hg, at).0 / 240 >= 11 {
+                stocked = true;
+                break;
+            }
+        }
+        assert!(stocked, "{why}: the Sawmill felled the oak into the fuel chest");
+        let mut charged = false;
+        for _ in 0..2_100 {
+            hg.logical_ticks(1);
+            if gas_works_state(&hg, at).2.is_some() {
+                charged = true;
+                break;
+            }
+        }
+        assert!(charged, "{why}: the planks burnt to the first charge");
+        let (burn, timer, _) = gas_works_state(&hg, at);
+        assert_eq!((timer, chest_units(&hg, fuel, &plank) * 240 + burn), (0, 12 * 240 - 2_000), "{why}: twelve planks, 2,000 burnt");
+    }
 }

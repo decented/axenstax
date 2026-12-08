@@ -121,6 +121,23 @@ impl HeadlessGame {
         }
     }
 
+    /// [`Self::frames`] that run no tick: everything a frame does (network receive and send,
+    /// handover polls, UI, a lent host's transport) except the fixed-rate tick loop. The tick
+    /// clock is set an hour ahead for the frame (a frame accumulates `now - last_tick`, which
+    /// saturates at zero) and reset after. For fixtures that advance the simulation by explicit
+    /// `ticks` / `hosted_ticks`: an ordinary frame turns its wall time into ticks, so on a slow
+    /// GPU it runs a wall-clock-dependent number of extra ticks (catch-up is not clamped while a
+    /// remote joiner is connected).
+    pub(crate) fn tickless_frames(&mut self, n: u32) {
+        for _ in 0..n {
+            self.state.last_tick = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+            self.state.tick_accumulator = std::time::Duration::ZERO;
+            self.state.harness_frame();
+            self.state.last_tick = std::time::Instant::now();
+            self.state.tick_accumulator = std::time::Duration::ZERO;
+        }
+    }
+
     /// Pump `n` frames that each run a real egui pass in every mode, the lobby and the pause
     /// menu included ([`crate::GameState::harness_frame`]).
     pub(crate) fn ui_frames(&mut self, n: u32) {
@@ -236,6 +253,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_more.rs"]
     mod plaque_window_more;
+    // Tier 3 S6b-2 fix F1 — a joined seat's confirmed capture earns its maker credit on the host.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "joined_capture_credit.rs"]
+    mod joined_capture_credit;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window_reach.rs"]
     mod plaque_window_reach;
@@ -265,6 +286,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "sim_machines.rs"]
     mod sim_machines;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "crews.rs"]
+    mod crews;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "growth_reload.rs"]
     mod growth_reload;
@@ -323,6 +347,12 @@ mod tests {
     #[path = "places.rs"]
     mod places;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "works.rs"]
+    mod great_works;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "works_raise.rs"]
+    mod great_works_raise;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
     #[cfg(not(target_arch = "wasm32"))]
@@ -337,6 +367,14 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "spyglass_shots.rs"]
     mod spyglass_shots;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "blimp_shots.rs"]
+    mod blimp_shots;
+    #[path = "grapple.rs"]
+    mod grapple;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "grapple_joined.rs"]
+    mod grapple_joined;
     use super::*;
 
     /// Point `AXENSTAX_WORLDS_DIR` at one pid-scoped temp dir shared by every
@@ -2673,6 +2711,20 @@ mod tests {
     }
 
     /// One right-click through the REAL click arms (one frame).
+    /// Whether a carried item's icon (`craft_ui::paint_carried_item`: a 38.4-point square, 48 x 0.8) is
+    /// painted centred on `anchor`: the shapes that lie inside that square together span most of it and are
+    /// centred on it. Measured by bounds, not by one shape's kind, so it holds whether the icon is the
+    /// inventory art (one image mesh over the square) or a drawn icon (the Plan's rects, inset).
+    fn carried_icon_at(shapes: &[egui::epaint::ClippedShape], anchor: egui::Pos2) -> bool {
+        let square = egui::Rect::from_center_size(anchor, egui::vec2(38.4, 38.4));
+        let inside = shapes
+            .iter()
+            .map(|s| s.shape.visual_bounding_rect())
+            .filter(|r| r.is_positive() && square.expand(0.5).contains_rect(*r))
+            .reduce(|a, b| a.union(b));
+        inside.is_some_and(|u| (u.center() - anchor).length() < 0.1 && u.width() >= 38.4 * 0.5 && u.height() >= 38.4 * 0.5)
+    }
+
     fn right_click(hg: &mut HeadlessGame) {
         hg.state.players[0].place_cooldown = 0;
         hg.state.input.cursor_captured = true;
@@ -3991,10 +4043,16 @@ mod tests {
             .filter(|a| matches!(crate::action_wire::ActionPacket::decode(&a.intent).map(|p| p.intent), Ok(crate::action_wire::ActionIntent::ToggleBlock { cell, .. }) if cell == bottom))
             .map(|a| a.sent)
             .collect::<Vec<_>>();
-        hg.state.last_tick = std::time::Instant::now();
+        // The click frame runs no tick, by construction: the tick clock is set
+        // an hour ahead (a frame adds `now - last_tick`, which saturates at
+        // zero), so however long the frame's work before its tick loop takes,
+        // nothing is accumulated. Reset straight after.
+        hg.state.last_tick = std::time::Instant::now() + std::time::Duration::from_secs(3600);
         hg.state.tick_accumulator = std::time::Duration::ZERO;
         let toast_before = toast_text(&hg);
         right_click(&mut hg);
+        hg.state.last_tick = std::time::Instant::now();
+        hg.state.tick_accumulator = std::time::Duration::ZERO;
         assert!(!hg.state.pending_block_changes.is_empty(), "the placement was still waiting at the click");
         for c in [bottom, top] {
             assert!(crate::block_shape::is_open(hg.state.world.meta_at(c[0], c[1], c[2])), "the door opens on the clicker's screen at once ({c:?})");
@@ -4220,31 +4278,79 @@ mod tests {
         }
     }
 
-    /// C3c-3r (decision 4) — the Plan Build panel's Auto choice while joined:
-    /// refused, nothing locked, no anchor, no cells; the panel's pending
-    /// choice stays so Guided is one click away. Alone it starts a build.
+    /// Tier 3 S6b-2 (§11, §8) — the joined panel's Auto refused on the client (a guest: "Sign in to build in
+    /// someone else's world."): nothing is uploaded or asked, no anchor, the bag untouched, and the panel stays,
+    /// so Guided is one click away; pressing it starts the guided build. Alone, the same Auto starts a build.
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
-    fn game_harness_a_joiner_cannot_auto_build() {
+    fn the_refused_panel_still_offers_guided() {
         isolate_saves();
-        let (mut hg, mut server, _slot) = joined_window_client("auto-build");
-        hg.state.set_play_mode(crate::play_mode::PlayMode::Creative);
+        let (mut hg, mut server, _slot) = joined_window_client("auto-refused");
         let feet = clear_pad(&mut hg, Some(&mut server));
         let anchor = [feet[0], feet[1] - 1, feet[2] - 4];
         let plan = crate::plan::PlanData::debug_3x3_stone();
-        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, Vec::new()));
-        let blocks_before = hg.state.world.get_block(anchor[0], anchor[1], anchor[2]);
+        let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, (anchor[0], anchor[1], anchor[2]), 0));
+        assert!(hg.state.players[0].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        let stone = |hg: &HeadlessGame| crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE);
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote.clone()));
         hg.state.choose_auto_build(0, &plan, anchor, 0);
-        assert_eq!(toast_text(&hg).as_deref(), Some(crate::remote_mobs::JOINED_AUTO_BUILD_TOAST));
-        assert!(hg.state.world.construction_anchors.is_empty(), "no build started");
-        assert_eq!(hg.state.world.get_block(anchor[0], anchor[1], anchor[2]), blocks_before);
-        assert!(hg.state.players[0].pending_build_choice.is_some(), "the panel stays for Guided");
+        for _ in 0..3 {
+            harness_step(&mut server, &mut hg);
+        }
+        assert_eq!(toast_text(&hg).as_deref(), Some("Sign in to build in someone else's world."));
+        assert_eq!(server.upload_charged_for_test(), 0, "nothing uploaded");
+        assert!(server.server.world.construction_anchors.is_empty() && hg.state.world.construction_anchors.is_empty(), "no build started");
+        assert_eq!(hg.state.build_choice_crew_line(0, anchor), None, "the joined panel shows no crew line");
+        assert_eq!(stone(&hg), 9, "the bag is untouched");
         assert_eq!(hg.state.joiner_actions.len(), 0);
-        // Alone, Auto starts the build.
+        assert!(hg.state.players[0].pending_build_choice.is_some(), "the panel stays for Guided");
+        hg.state.choose_guided_build(0, &plan, anchor, 0, crate::build_steps::StepMode::Layers);
+        assert!(hg.state.build_guide.is_some(), "the guided build starts");
+        assert!(hg.state.players[0].pending_build_choice.is_none());
+        assert_eq!(stone(&hg), 9, "Guided takes nothing at the start");
+        // Alone, Auto starts the build and locks the bag.
+        hg.state.build_guide = None;
         hg.state.remote_client = None;
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote));
         hg.state.choose_auto_build(0, &plan, anchor, 0);
         assert_eq!(hg.state.world.construction_anchors.len(), 1, "alone, the build starts");
-        assert!(hg.state.players[0].pending_build_choice.is_none());
+        assert_eq!(stone(&hg), 0, "alone, the same Auto locks the bag");
+    }
+
+    /// Tier 3 S6b-2 (§11) — a signed Mirror joiner presses Auto: the panel uploads the Plan, the host's `Ready`
+    /// equals the painted quote, so `PlanBuild` goes in the same frame; the host anchors the build with the
+    /// joiner's lock, and the panel closes saying so.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_joiner_auto_builds() {
+        isolate_saves();
+        let (mut hg, mut server, slot) = joined_window_client("auto-builds");
+        server.server.players[slot].verified_pubkey = Some([0x5a; 32]);
+        hg.state.remote_client.as_mut().unwrap().set_keyless_for_test(false);
+        let feet = clear_pad(&mut hg, Some(&mut server));
+        let anchor = [feet[0], feet[1] - 1, feet[2] - 4];
+        let plan = crate::plan::PlanData::debug_3x3_stone();
+        let quote = crate::plan::quote_rows(&crate::places::paid_cells(&hg.state.world, &plan, (anchor[0], anchor[1], anchor[2]), 0));
+        assert_eq!(quote, vec![(crate::block::STONE, 9)], "every cell is paid");
+        assert!(hg.state.players[0].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        assert!(server.server.players[slot].inventory.add_item(crate::item::ItemStack::new_block(crate::block::STONE, 9)).is_none());
+        hg.state.players[0].pending_build_choice = Some((plan.clone(), anchor, 0, quote));
+        hg.state.choose_auto_build(0, &plan, anchor, 0);
+        let at = (anchor[0], anchor[1], anchor[2]);
+        let mut steps = 0;
+        while steps < 120 && !server.server.world.construction_anchors.contains_key(&at) {
+            harness_step(&mut server, &mut hg);
+            steps += 1;
+        }
+        assert!(server.server.world.construction_anchors.contains_key(&at), "the host anchored the joined build (toast {:?})", toast_text(&hg));
+        for _ in 0..6 {
+            harness_step(&mut server, &mut hg);
+        }
+        assert_eq!(crate::plan::inventory_block_count(&server.server.players[slot].inventory, crate::block::STONE), 0, "the host's copy paid");
+        assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE), 0, "the bag paid once");
+        assert!(hg.state.players[0].pending_build_choice.is_none(), "the panel closed");
+        assert_eq!(toast_text(&hg).as_deref(), Some(format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)).as_str()));
+        assert_eq!(hg.state.plan_builds_client.len(), 0, "the record settled");
     }
 
     /// C3c-3-fix (M1) — fuelling a Steam Generator while joined: the fuel
@@ -4775,10 +4881,7 @@ mod tests {
         }).filter(|text| *text == plan.name).count();
         assert_eq!(texts(&hg.state.renderer.egui.last_shapes), 1, "first refusal frame paints its unique carried name once");
         let centre = egui::pos2(668.0, 388.0);
-        assert!(hg.state.renderer.egui.last_shapes.iter().any(|s| match &s.shape {
-            egui::Shape::Rect(r) => (r.rect.center() - centre).length() < 0.1 && (r.rect.width() - 38.4).abs() < 0.1,
-            _ => false,
-        }), "the actual carried icon uses the pointer-free viewport anchor");
+        assert!(carried_icon_at(&hg.state.renderer.egui.last_shapes, centre), "the actual carried icon uses the pointer-free viewport anchor");
         hg.state.players[0].crafting_ui.open = true;
         hg.state.players[0].crafting_ui.book_open = true;
         hg.frames(1);
@@ -4935,10 +5038,7 @@ mod tests {
             crate::craft_ui::paint_carried_item(&ctx, &viewport, 1, Some(&stack), None, controller, &hg.state.registry, &hg.state.renderer.egui);
             let output = ctx.end_pass();
             assert!(output.shapes.iter().all(|s| s.clip_rect == clip));
-            assert!(output.shapes.iter().any(|s| match &s.shape {
-                egui::Shape::Rect(r) => (r.rect.center() - egui::pos2(988.0, 388.0)).length() < 0.1 && (r.rect.width() - 38.4).abs() < 0.1,
-                _ => false,
-            }), "foreign pointer or missing controller uses its own viewport fallback");
+            assert!(carried_icon_at(&output.shapes, egui::pos2(988.0, 388.0)), "foreign pointer or missing controller uses its own viewport fallback");
         }
         hg.state.players[0].crafting_ui.cursor_item = Some(stack);
         hg.state.players[0].combat.dead = true;
@@ -5066,6 +5166,170 @@ mod tests {
         }
     }
 
+    /// Carrier note 22: a refill change made in Settings while a pack action
+    /// flies (a real joined Mirror entry, not the lent transport) is held
+    /// locally and on the wire: no seat release, and at retirement both
+    /// copies take it. A press made right after the flight retires is judged
+    /// with the new value on both sides: `Done`, never "try again".
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_mirror_refill_change_during_pack_flight_keeps_the_seat() {
+        use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
+        isolate_saves();
+        let (mut hg, mut server, slot) = joined_window_client_mode("carrier-refill-flight", InventoryMode::Mirror);
+        clear_pad(&mut hg, Some(&mut server));
+        let at = server.server.players[slot].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
+        let steed = crate::entity::spawn_mob(&mut server.server.ecs, crate::mob::MobType::Donkey, at);
+        {
+            let mut data = server.server.ecs.get::<&mut crate::horse_ai::HorseData>(steed).unwrap();
+            data.keeper = Some(crate::horse_ai::SteedKeeper::LegacyLocal(0));
+            data.pack = Some(crate::chest::ChestData::new());
+        }
+        pack_wait(&mut server, &mut hg, |server, hg| server.server.ecs.get::<&crate::entity::ProtocolId>(steed).is_ok_and(|key| hg.state.remote_mobs.position_of(key.0).is_some()));
+        aim_at(&mut hg, at + glam::Vec3::Y * 0.7);
+        pack_wait(&mut server, &mut hg, |server, hg| (server.server.players[slot].yaw - hg.state.players[0].camera.yaw).abs() < 0.01);
+        let target = ContainerTarget::Entity(server.server.ecs.get::<&crate::entity::ProtocolId>(steed).unwrap().0);
+        for round in 0..2 {
+            let before = hg.state.players[0].inventory.auto_refill;
+            assert!(hg.state.request_pack_action(0, target, PackOperation::Open), "round {round}: the press is sent");
+            assert!(hg.state.pack_window_frozen(0));
+            hg.state.graphics.auto_refill = !before;
+            hg.state.sync_graphics_to_engine();
+            assert_eq!(hg.state.players[0].inventory.auto_refill, before, "round {round}: held while the action flies");
+            // pack_wait asserts the connection every step: no release.
+            pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+            // The press in the retirement frame (round 1: before any flush
+            // of this frame could send the setting).
+            hg.state.toast = None;
+            let session = hg.state.players[0].shared_container.as_ref().and_then(|mirror| mirror.pack_session).expect("opened");
+            assert!(hg.state.request_pack_action(0, target, PackOperation::Close { incarnation: session.incarnation }));
+            assert_eq!(hg.state.players[0].inventory.auto_refill, !before, "round {round}: the held value took effect before the next press");
+            pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+            assert!(hg.state.toast.as_ref().is_none_or(|(text, _)| !text.contains("try again") && !text.contains("match")), "round {round}: the press was judged on equal settings: {:?}", hg.state.toast);
+            assert_eq!(server.server.players[slot].inventory.auto_refill, !before, "round {round}: the host copy took the setting");
+            assert!(hg.state.remote_client.as_ref().unwrap().is_connected());
+        }
+    }
+
+    /// Codex diff review (Major 1, 2): a joined Mirror client with an empty
+    /// kept pack open on both sides, auto-refill OFF on both copies, one stone
+    /// in hotbar slot 0 and five in bag slot 10. Returns the steed's target.
+    fn refill_retirement_fixture(tag: &str) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, crate::container_window::ContainerTarget) {
+        use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
+        isolate_saves();
+        let (mut hg, mut server, slot) = joined_window_client_mode(tag, InventoryMode::Mirror);
+        clear_pad(&mut hg, Some(&mut server));
+        hg.state.graphics.auto_refill = false;
+        hg.state.sync_graphics_to_engine();
+        pack_wait(&mut server, &mut hg, |server, _| !server.server.players[slot].inventory.auto_refill);
+        let at = server.server.players[slot].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
+        let steed = crate::entity::spawn_mob(&mut server.server.ecs, crate::mob::MobType::Donkey, at);
+        {
+            let mut data = server.server.ecs.get::<&mut crate::horse_ai::HorseData>(steed).unwrap();
+            data.keeper = Some(crate::horse_ai::SteedKeeper::LegacyLocal(0));
+            data.pack = Some(crate::chest::ChestData::new());
+        }
+        pack_wait(&mut server, &mut hg, |server, hg| server.server.ecs.get::<&crate::entity::ProtocolId>(steed).is_ok_and(|key| hg.state.remote_mobs.position_of(key.0).is_some()));
+        for inv in [&mut hg.state.players[0].inventory, &mut server.server.players[slot].inventory] {
+            inv.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::STONE, 1)));
+            inv.set_slot(10, Some(crate::item::ItemStack::new_block(crate::block::STONE, 5)));
+        }
+        hg.state.players[0].hotbar_slot = 0;
+        aim_at(&mut hg, at + glam::Vec3::Y * 0.7);
+        pack_wait(&mut server, &mut hg, |server, hg| (server.server.players[slot].yaw - hg.state.players[0].camera.yaw).abs() < 0.01);
+        let target = ContainerTarget::Entity(server.server.ecs.get::<&crate::entity::ProtocolId>(steed).unwrap().0);
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open), "the fixture's Open is sent");
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_some(), "the fixture's pack is open");
+        assert!(!hg.state.players[0].inventory.auto_refill && !server.server.players[slot].inventory.auto_refill);
+        (hg, server, slot, target)
+    }
+
+    /// Press Close, turn refill ON in Settings while it flies (held), then let
+    /// the server serve it and the client retire it through network intake
+    /// ALONE: no input send, no window-op flush, no tick.
+    fn close_with_refill_flip_retired_by_intake_only(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, target: crate::container_window::ContainerTarget) {
+        let session = hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).expect("opened");
+        assert!(hg.state.request_pack_action(0, target, crate::pack_wire::PackOperation::Close { incarnation: session.incarnation }));
+        hg.state.graphics.auto_refill = true;
+        hg.state.sync_graphics_to_engine();
+        assert!(!hg.state.players[0].inventory.auto_refill, "held while the Close flies");
+        for _ in 0..60 {
+            if !hg.state.remote_client.as_ref().unwrap().pack_request_pending() { break; }
+            server.tick();
+            hg.state.handover_test_network_receive();
+            assert!(hg.state.remote_client.as_ref().unwrap().is_connected());
+        }
+        assert!(!hg.state.remote_client.as_ref().unwrap().pack_request_pending(), "network intake alone retired the Close");
+    }
+
+    /// Codex diff review Major 1 + 2a: the held refill change is in effect
+    /// the moment the flight retires, before the first simulation tick, so
+    /// the next placement of the last stone in the selected slot refills it.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_retired_refill_change_is_in_effect_for_the_next_placement() {
+        let (mut hg, mut server, _slot, target) = refill_retirement_fixture("carrier-refill-place");
+        close_with_refill_flip_retired_by_intake_only(&mut hg, &mut server, target);
+        assert!(hg.state.players[0].inventory.auto_refill, "in effect at retirement, before any tick or flush");
+        // The next tick's placement spends the last stone of slot 0.
+        let feet = { let p = hg.state.players[0].player.pos; [p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32] };
+        let cell = [feet[0] + 2, feet[1], feet[2]];
+        aim_at(&mut hg, glam::Vec3::new(cell[0] as f32 + 0.5, cell[1] as f32 - 0.02, cell[2] as f32 + 0.5));
+        hg.state.players[0].hotbar_slot = 0;
+        right_click(&mut hg);
+        assert_eq!(hg.state.world.get_block(cell[0], cell[1], cell[2]), crate::block::STONE, "the last stone was placed");
+        assert_eq!(hg.state.players[0].inventory.slot(0), Some(&crate::item::ItemStack::new_block(crate::block::STONE, 5)), "slot 0 refilled from the bag");
+        assert_eq!(hg.state.players[0].inventory.slot(10), None);
+    }
+
+    /// Codex diff review Major 2b/2c: retired by intake alone, then a
+    /// digest-checked press (Open checks the digest; Close does not) through
+    /// the real client entry point at once. The setting goes on the wire
+    /// before the press, so the host judges equal windows: Accepted.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_retired_refill_change_goes_before_a_digest_checked_press() {
+        use crate::pack_wire::PackOperation;
+        let (mut hg, mut server, slot, target) = refill_retirement_fixture("carrier-refill-order");
+        close_with_refill_flip_retired_by_intake_only(&mut hg, &mut server, target);
+        hg.state.toast = None;
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open), "the press is sent in the retirement frame");
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_some(), "Accepted: the pack opened");
+        assert!(server.server.players[slot].pack_session.is_some(), "the host opened it too");
+        assert!(hg.state.toast.as_ref().is_none_or(|(text, _)| !text.contains("try again") && !text.contains("match")), "judged on equal windows: {:?}", hg.state.toast);
+        assert!(server.server.players[slot].inventory.auto_refill, "the host copy took the setting");
+    }
+
+    /// Codex diff review minor: the client guard on the production path
+    /// (`GameState::apply_pack_result`), not a rig. A Mirror client holds 21
+    /// bread the host's copy never saw. A drifted Close (no digest,
+    /// `NormalisedAcceptedNoop`) and then a refused Open (`Updated`) each keep
+    /// the client's own bag; the refusal says the bags differ.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_carrier_mirror_refusals_keep_the_clients_own_bag() {
+        use crate::pack_wire::PackOperation;
+        let (mut hg, mut server, slot, target) = refill_retirement_fixture("carrier-guard");
+        let bread = crate::item::ItemStack { item: crate::item::Item::Material(crate::item::MaterialId::Bread), count: 21 };
+        hg.state.players[0].inventory.set_slot(21, Some(bread.clone()));
+        let session = hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).expect("opened");
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Close { incarnation: session.incarnation }));
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(server.server.players[slot].pack_session.is_none(), "the drifted Close closed the host's session");
+        assert_eq!(hg.state.players[0].inventory.slot(21), Some(&bread), "the drifted Close kept the client's bread");
+        hg.state.toast = None;
+        assert!(hg.state.request_pack_action(0, target, PackOperation::Open));
+        pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+        assert!(hg.state.players[0].shared_container.as_ref().and_then(|m| m.pack_session).is_none(), "the drifted Open was refused");
+        assert_eq!(hg.state.players[0].inventory.slot(21), Some(&bread), "the refusal kept the client's bread");
+        assert_eq!(server.server.players[slot].inventory.slot(21), None, "the host's copy never had it");
+        assert_eq!(hg.state.players[0].inventory.slot(10), Some(&crate::item::ItemStack::new_block(crate::block::STONE, 5)), "the rest of the bag is unchanged");
+        assert!(hg.state.toast.as_ref().is_some_and(|(text, _)| text.contains("don't match")), "{:?}", hg.state.toast);
+        assert!(hg.state.remote_client.as_ref().unwrap().is_connected());
+    }
+
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
     fn game_harness_d2c2_local_pack_click_uses_live_cargo_without_snapshot_writeback() {
@@ -5104,14 +5368,27 @@ mod tests {
         let client = hg.state.hosted_server.as_mut().unwrap().attach_test_remote();
         client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::JoinRequest, &crate::remote_client::build_join_request_guest("Visitor", 0)));
         let mut accept = None;
+        // A typed action is refused until the joiner has acknowledged its
+        // initial personal snapshot ("Action arrived before personal
+        // initialisation"); a real client sends that Applied ack from its
+        // Inbox, so this raw client does too.
+        let mut personal = None;
         for _ in 0..100 {
             hg.hosted_ticks(1);
             while let Some(bytes) = client.try_recv_from_server() {
-                if let Some((crate::protocol::PacketType::JoinAccept, payload)) = crate::protocol::deserialize_header(&bytes) { accept = Some(crate::protocol::safe_deserialize::<crate::protocol::JoinAcceptPacket>(payload).unwrap()); }
+                match crate::protocol::deserialize_header(&bytes) {
+                    Some((crate::protocol::PacketType::JoinAccept, payload)) => accept = Some(crate::protocol::safe_deserialize::<crate::protocol::JoinAcceptPacket>(payload).unwrap()),
+                    Some((crate::protocol::PacketType::PersonalSync, payload)) => if let Ok(crate::protocol::PersonalSyncPacket::Snapshot(snapshot)) = crate::protocol::safe_deserialize(payload) { personal = Some(snapshot); },
+                    _ => {}
+                }
             }
-            if accept.is_some() { break; }
+            if accept.is_some() && personal.is_some() { break; }
         }
         let accept = accept.expect("the real lent join reached acceptance");
+        let personal = personal.expect("the real lent join issued its initial personal snapshot");
+        client.send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::PersonalSync, &crate::protocol::PersonalSyncPacket::Applied(crate::personal_sync::acknowledgement(&personal))));
+        hg.hosted_ticks(1);
+        assert!(hg.state.hosted_server.as_ref().unwrap().server.players.last().unwrap().personal_delivery.initialised, "the initial personal snapshot was acknowledged");
         clear_pad(&mut hg, None);
         let at = hg.state.players[0].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
         let steed = crate::entity::spawn_mob(&mut hg.state.ecs, crate::mob::MobType::Mule, at);

@@ -52,6 +52,7 @@ impl GameServer {
             return;
         };
         Self::forget_released_in(ecs, &self.released_joiners);
+        crate::works::raise::release_departed(world, &self.released_joiners);
         if lent {
             self.released_joiners.clear();
         }

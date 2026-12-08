@@ -54,6 +54,8 @@ pub fn scrub_for_export(meta: &WorldMeta, save: &mut WorldSave) -> Result<WorldM
     let mut shared = meta.clone();
     scrub_meta(&mut shared);
     scrub_save(save);
+    // Tier 3 S9-1 fix round — an export writes no Work Plaque or Ribbon stack (`works::scrub`).
+    crate::works::scrub::scrub_save(save);
     Ok(shared)
 }
 
@@ -95,8 +97,8 @@ fn scrub_pet(pet: &mut SavedTamedPet) {
             scrub_kept_by(&mut data.kept_by);
             *keeper = SteedKeeper::LegacyLocal(SEAT as u8);
         }
-        // A placed wild mob has no owner.
-        SavedTamedPetData::Authored { .. } => {}
+        // A placed wild mob has no owner; a blimp names nobody (Tier 3 S8b).
+        SavedTamedPetData::Authored { .. } | SavedTamedPetData::Blimp { .. } => {}
     }
 }
 
@@ -137,6 +139,8 @@ fn scrub_save(save: &mut WorldSave) {
         plan_makers, plan_marks,
         // Tier 3 S12a field 68 names a person (each line's destination): dropped (D14).
         gates,
+        // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
+        works,
     } = save;
 
     for plot in plots {
@@ -193,4 +197,5 @@ fn scrub_save(save: &mut WorldSave) {
     crate::plan_keep_save::rewrite_for_export(plan_keep);
     crate::plan_tables::scrub_for_export(plan_makers, plan_marks);
     crate::gates::scrub(gates);
+    crate::works::save::wash(works, crate::works::save::Boundary::Export);
 }

@@ -2103,3 +2103,36 @@ fn a_joiner_cannot_forge_a_shelfs_byte() {
 
 mod shelf_deeds; // Tier 3 S2 B4b — the Shelf hook for a Mirror joiner.
 mod bloomery_fuel; // Tier 3 S5 E2 — the Bloomery's fuel chest for Mirror joiners, dedicated, lent and --no-lend.
+mod gas_works_fuel; // Tier 3 S8a — the Gas Works's fuel chest for Mirror joiners and its charge, dedicated and lent.
+
+/// Tier 3 S8g-2 (plan §5, B3) — a Grappling Hook the server's copy lacks is never believed into a
+/// chest, with the believed bound full: the deposit is refused and corrected, the chest gains
+/// nothing. (A fish the copy lacks is believed: `a_locally_caught_fish_deposited_...`.)
+#[test]
+fn a_believed_hook_container_deposit_is_refused_so_nothing_to_withdraw() {
+    let mut rig = Rig::dedicated("hook-never-believed", 1);
+    let hook = ItemStack::new_tool(crate::crafting::Tool::new(
+        crate::crafting::ToolType::GrapplingHook,
+        crate::crafting::ToolMaterial::Wood,
+    ));
+    rig.cs[0].inv.set_slot(4, Some(hook.clone())); // the client's only
+    let chest = rig.place(0, 2, block::CHEST);
+    rig.world().insert_chest((chest[0], chest[1], chest[2]), ChestData::new());
+    rig.open(0, chest);
+    let eye = rig.eye(0);
+    rig.cs[0].click(ContainerClick::Deposit { slot: 4, all: false }, eye);
+    rig.cs[0].flush();
+    rig.tick();
+    assert_eq!(rig.server_container(0).and_then(|c| c.get(0).cloned()), None, "the real chest gains nothing");
+    let t = rig.tally(0);
+    assert_eq!((t.container_believed, t.container_refused), (0, 1), "refused, never believed");
+    rig.tick();
+    assert_eq!(rig.cs[0].count(&hook.item), 1, "corrected: the hook came back to the client");
+    // Nothing to withdraw: a take from the chest's first slot gains no hook anywhere.
+    rig.cs[0].click(ContainerClick::Withdraw { slot: 0, all: true }, eye);
+    rig.cs[0].flush();
+    rig.tick();
+    rig.tick();
+    assert_eq!(rig.server_container(0).and_then(|c| c.get(0).cloned()), None, "the chest is still empty");
+    assert_eq!(rig.cs[0].count(&hook.item), 1, "the client holds its one hook, no second");
+}

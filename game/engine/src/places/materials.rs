@@ -153,7 +153,10 @@ pub fn left_out(id: BlockId) -> Option<&'static str> {
         | CONSTRUCTION_ANCHOR | ARCHITECT_PLAQUE | SITE_BOARD | FEAST_TABLE | FEAST_MARKER
         // Tier 3 S12a: the Gate Arch (its line is a world table keyed by its cell, `World::gates`) and the
         // Signal Lamp beside its run-up.
-        | GATE_ARCH | SIGNAL_LAMP => "civic",
+        | GATE_ARCH | SIGNAL_LAMP
+        // Tier 3 S9-1: a Ribbon is a thanks hung by the authority, never an item (the Foundation Stone, a
+        // Keystone and the Work Plaque are keyed by their cell and answer "works" above).
+        | RIBBON => "civic",
         PISTON | PISTON_HEAD | STICKY_PISTON => "machine",
         HOPPER => "conduit",
         _ => return None,
@@ -247,6 +250,7 @@ mod tests {
         assert_eq!(left_out(block::SAWMILL), Some("works"));
         assert_eq!(left_out(block::STONE_MILL), Some("works"));
         assert_eq!(left_out(block::BLOOMERY), Some("works"));
+        assert_eq!(left_out(block::GAS_WORKS), Some("works"));
         assert_eq!(left_out(block::DRYING_RACK), Some("entity"));
         assert_eq!(left_out(block::OAK_SIGN), Some("entity"), "an entity block is never classed, whatever a list says");
     }
@@ -343,12 +347,14 @@ mod tests {
             block::SAWMILL,
             block::STONE_MILL,
             block::BLOOMERY,
+            block::GAS_WORKS,
         ] {
             assert!(class_of(id).is_none(), "block {id} is never in a class");
         }
         assert_eq!(left_out(block::SAWMILL), Some("works"));
         assert_eq!(left_out(block::STONE_MILL), Some("works"));
         assert_eq!(left_out(block::BLOOMERY), Some("works"));
+        assert_eq!(left_out(block::GAS_WORKS), Some("works"));
         assert_eq!(left_out(block::HOPPER), Some("conduit"));
         assert_eq!(left_out(block::CHEST), Some("entity"));
     }

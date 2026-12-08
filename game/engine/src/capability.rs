@@ -486,6 +486,24 @@ pub fn approval_switch_on(h: &Household) -> bool {
         .unwrap_or(true)
 }
 
+/// Guardian copy (GC-1, world-chat spec §3.4): the key `persona`'s own chat is copied to, and the
+/// relays it goes over, from the latest `chat-copy` record for `persona` signed by a current admin.
+/// `None` when there is none, when the latest turned it off, and when the household cannot be read:
+/// a broken file never forces a copy on (the limits fail closed separately).
+pub fn chat_copy(h: &Household, persona: &PublicKey) -> Option<(PublicKey, Vec<String>)> {
+    if h.restricted() {
+        return None;
+    }
+    active(h)
+        .filter(|r| h.is_admin(&r.signer()))
+        .filter_map(|r| match r.body() {
+            Body::ChatCopy { subject, to, relays } if subject == persona => Some(to.map(|t| (t, relays.clone()))),
+            _ => None,
+        })
+        .last()
+        .flatten()
+}
+
 /// Whether an admin approved `subject` to play here (`contact == None`) or to count `contact`.
 pub fn approved(h: &Household, subject: &PublicKey, contact: Option<&PublicKey>) -> bool {
     if h.restricted() {

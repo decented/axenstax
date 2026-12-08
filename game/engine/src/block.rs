@@ -732,6 +732,34 @@ pub const GATE_ARCH: BlockId = 386;
 /// world lighting never depends on who is looking. The Electric Lamp's unlit layer (the atlas is
 /// full). Drops itself.
 pub const SIGNAL_LAMP: BlockId = 387;
+// Tier 3 S8a (2026-12-03). Spec: docs/superpowers/specs/2026-11-15-living-world-tier3-the-turn.md §5.5.
+/// The Gas Works (a Works block, Tier 3 S8a): a powered consumer that burns fuel from the chest above it,
+/// as the Bloomery does, and makes no item: every 2,000 burn ticks it charges (its record is stamped),
+/// and a charge keeps it working, for the place's Air, for 24,000 ticks. It rests while its last charge
+/// is under 12,000 ticks old. Iron-block, furnace-top and cobblestone layers (the atlas is full), one
+/// block id (no lit variant); not flammable, not a falling block, blast-proof and never moved by a
+/// piston. Drops itself. A right-click on it has no use of its own.
+pub const GAS_WORKS: BlockId = 388;
+// Tier 3 S9-1 (2026-12-03). Spec: docs/superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md §3.
+/// The Foundation Stone of a Great Work (player name "Cornerstone": "Foundation Stone" is already the
+/// Construction Anchor's item name). Crafted from 4 cobblestone round a Blueprint Paper
+/// (`crafting::WORK_STONE_PATTERN`); from S9-3 a member of a Town uses it to choose a Work. Keyed by its
+/// cell (`places::protect::is_cell_keyed`, through `works::is_work_keyed`): blast-proof, never pushed,
+/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. No joined seat
+/// places one in S9 (`works::joined_placement_refusal`, `EditRefusal::WorkLater`).
+pub const WORK_STONE: BlockId = 389;
+/// A Keystone (`WORK_KEYSTONE`): 4 cobblestone, any dye and a gem or copper ingot
+/// (`crafting::WORK_KEYSTONE_PATTERN`). From S9-5 it is set in a Work's socket. Keyed by its cell, so it
+/// never moves; sandstone layers. Solid, pickaxe, drops itself. No joined seat places one in S9.
+pub const WORK_KEYSTONE: BlockId = 390;
+/// The Work Plaque: written only by the authority when a Work is raised (S9-7). Never an item
+/// (`works::never_an_item`): it drops nothing, is never given, picked, captured, stamped or copied,
+/// and a joined edit that places one is refused (`EditRefusal::Protected`). The Architect Plaque's
+/// layers. Keyed by its cell.
+pub const WORK_PLAQUE: BlockId = 391;
+/// A Ribbon: hung by a thanks (S9-8). Never an item, as the Work Plaque; a banner layer drawn as a
+/// cross, not solid. Not keyed by its cell.
+pub const RIBBON: BlockId = 392;
 
 /// The stone-tier crafting material (Minecraft's `stone_crafting_materials`):
 /// cobblestone and cobbled deepslate. The recipe matcher's one stone rule
@@ -1032,6 +1060,8 @@ pub fn is_power_block(id: BlockId) -> bool {
             | SAWMILL
             | STONE_MILL
             | BLOOMERY
+            // Tier 3 S8a — the Gas Works.
+            | GAS_WORKS
     )
 }
 
@@ -3676,6 +3706,40 @@ impl BlockRegistry {
             color: [0.85, 0.85, 0.60],
             tex_top: TEX_ELECTRIC_LAMP, tex_bottom: TEX_ELECTRIC_LAMP, tex_side: TEX_ELECTRIC_LAMP,
         });
+        // Tier 3 S8a — the Gas Works, on existing layers (the atlas is full).
+        debug_assert_eq!(blocks.len(), GAS_WORKS as usize, "the Gas Works follows the Signal Lamp");
+        blocks.push(BlockDef { // 388 GAS_WORKS
+            name: "genesis:gas_works",
+            solid: true, transparent: false, gravity: false,
+            color: [0.60, 0.62, 0.66],
+            tex_top: TEX_FURNACE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_IRON_BLOCK,
+        });
+        // Tier 3 S9-1 — the Great Works blocks, on existing layers (the atlas is full).
+        debug_assert_eq!(blocks.len(), WORK_STONE as usize, "the Foundation Stone follows the Gas Works");
+        blocks.push(BlockDef { // 389 WORK_STONE
+            name: "genesis:cornerstone",
+            solid: true, transparent: false, gravity: false,
+            color: [0.62, 0.62, 0.60],
+            tex_top: TEX_ARCHITECT_PLAQUE_TOP, tex_bottom: TEX_COBBLESTONE, tex_side: TEX_STONE,
+        });
+        blocks.push(BlockDef { // 390 WORK_KEYSTONE
+            name: "genesis:keystone",
+            solid: true, transparent: false, gravity: false,
+            color: [0.84, 0.78, 0.58],
+            tex_top: TEX_SANDSTONE, tex_bottom: TEX_SANDSTONE, tex_side: TEX_SANDSTONE,
+        });
+        blocks.push(BlockDef { // 391 WORK_PLAQUE
+            name: "genesis:work_plaque",
+            solid: true, transparent: false, gravity: false,
+            color: [0.92, 0.86, 0.62],
+            tex_top: TEX_ARCHITECT_PLAQUE_TOP, tex_bottom: TEX_ARCHITECT_PLAQUE_SIDE, tex_side: TEX_ARCHITECT_PLAQUE_SIDE,
+        });
+        blocks.push(BlockDef { // 392 RIBBON
+            name: "genesis:ribbon",
+            solid: false, transparent: true, gravity: false,
+            color: [0.82, 0.18, 0.16],
+            tex_top: TEX_BANNER_RED, tex_bottom: TEX_BANNER_RED, tex_side: TEX_BANNER_RED,
+        });
 
         Self { blocks, leaves_fast: false }
     }
@@ -3712,6 +3776,9 @@ impl BlockRegistry {
             WORN_PATH => ItemStack::new_block(DIRT, 1),
             // Living world Tier 2 S8 — a blighted crop breaks to nothing.
             BLIGHTED_CROP => ItemStack::empty(),
+            // Tier 3 S9-1 — a Work Plaque and a Ribbon are never items (`works::never_an_item`): they break to
+            // nothing.
+            WORK_PLAQUE | RIBBON => ItemStack::empty(),
             // Mob Bounty Board — drops itself as a placeable material.
             BOUNTY_BOARD => ItemStack::new_material(MaterialId::BountyBoardItem, 1),
             // Tip Jar — drops itself. Anti-grief on non-owner break is
@@ -4349,7 +4416,39 @@ mod tests {
             assert_eq!(reg.mine_drop(id), crate::item::ItemStack::new_block(id, 1), "it drops itself");
         }
         assert_eq!(reg.light_emission(SIGNAL_LAMP), 0, "the lamp's state is per viewer: it lights no block");
-        assert!(!reg.is_known(SIGNAL_LAMP + 1));
+        // Tier 3 S8a: the Gas Works (388) follows the Signal Lamp (the Great Works blocks follow it).
+        assert_eq!(SIGNAL_LAMP + 1, GAS_WORKS);
+        assert_eq!(reg.get(GAS_WORKS).name, "genesis:gas_works");
+        assert_eq!(crate::item::Item::Block(GAS_WORKS).name(&reg), "Gas Works");
+        assert!(reg.is_known(GAS_WORKS) && reg.is_solid(GAS_WORKS) && !reg.is_transparent(GAS_WORKS));
+        assert!(!flammable(GAS_WORKS) && !reg.get(GAS_WORKS).gravity, "a Works block neither burns nor falls");
+        assert_eq!(reg.mine_drop(GAS_WORKS), crate::item::ItemStack::new_block(GAS_WORKS, 1), "a Works block drops itself");
+        assert!(is_power_block(GAS_WORKS), "a Works block is a powered consumer");
+        assert_eq!(reg.light_emission(GAS_WORKS), 0, "no lit look");
+        // Tier 3 S9-1: the Great Works blocks (389 to 392) follow the Gas Works; the Ribbon is the last id.
+        assert_eq!([GAS_WORKS + 1, GAS_WORKS + 2, GAS_WORKS + 3, GAS_WORKS + 4], [WORK_STONE, WORK_KEYSTONE, WORK_PLAQUE, RIBBON]);
+        for (id, name, shown) in [
+            (WORK_STONE, "genesis:cornerstone", "Cornerstone"),
+            (WORK_KEYSTONE, "genesis:keystone", "Keystone"),
+            (WORK_PLAQUE, "genesis:work_plaque", "Work Plaque"),
+            (RIBBON, "genesis:ribbon", "Ribbon"),
+        ] {
+            assert!(reg.is_known(id), "{name}");
+            assert_eq!(reg.get(id).name, name);
+            assert_eq!(crate::item::Item::Block(id).name(&reg), shown);
+            assert!(!flammable(id) && !reg.get(id).gravity, "{name}: neither burns nor falls");
+            assert_eq!(reg.light_emission(id), 0, "{name}: no light of its own");
+        }
+        for id in [WORK_STONE, WORK_KEYSTONE] {
+            assert!(reg.is_solid(id) && !reg.is_transparent(id));
+            assert_eq!(reg.mine_drop(id), crate::item::ItemStack::new_block(id, 1), "it drops itself");
+        }
+        assert!(reg.is_solid(WORK_PLAQUE) && !reg.is_transparent(WORK_PLAQUE));
+        assert!(!reg.is_solid(RIBBON) && reg.is_transparent(RIBBON), "a Ribbon is hung, not built on");
+        for id in [WORK_PLAQUE, RIBBON] {
+            assert_eq!(reg.mine_drop(id).count, 0, "never an item: it drops nothing");
+        }
+        assert!(!reg.is_known(RIBBON + 1));
         assert!(!reg.is_known(u16::MAX));
     }
 

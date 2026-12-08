@@ -195,7 +195,7 @@ fn inspector(known: &Known, handle: &str, npub: &str) -> Vec<String> {
     open.store(&ctx);
     let mut roster = std::collections::HashMap::new();
     roster.insert(1u32, crate::remote_client::RemoteIdentity { handle: handle.to_string(), npub: npub.to_string() });
-    frames(&ctx, |ctx| crate::hud_ui::draw_player_inspect(ctx, &roster, known, false))
+    frames(&ctx, |ctx| crate::hud_ui::draw_player_inspect(ctx, &roster, &Default::default(), known, false))
 }
 
 /// The operator's Connected list.
@@ -216,7 +216,7 @@ fn delivered(book: Vec<Contact>, from: Key, name: &str, kind: crate::protocol::C
     let me = Keys::generate().public_key();
     let screen = crate::chat_rules::Screen { owner: Some(me), seats: 1 };
     let hearing = crate::chat_rules::Hearing::of(rig.store.household(), &screen, book, None, crate::admin::test_rig::now());
-    let packet = crate::protocol::ChatDeliverPacket { from_pubkey: Some(from), from_name: name.to_string(), text: "hello".to_string(), kind };
+    let packet = crate::protocol::ChatDeliverPacket { from_pubkey: Some(from), from_name: name.to_string(), text: "hello".to_string(), kind, room_shared: false, from_copied: false };
     let warning = hearing.look_alike(packet.from_pubkey, &packet.from_name);
     crate::GameState::chat_line_for_delivery(&packet, 0, warning.as_deref()).text
 }

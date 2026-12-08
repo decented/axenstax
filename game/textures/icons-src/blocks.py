@@ -515,6 +515,16 @@ def special(n):
             ),
             WOOD,
         )
+    if n in ("cornerstone", "keystone"):
+        # Tier 3 S9-1: a Great Work's Foundation Stone (a dressed block with its Plan laid on it) and a Keystone
+        # (a stone with a dyed wedge set in it).
+        c = "#8f8d86" if n == "cornerstone" else "#b9a27a"
+        body = cube(c, "masonry")
+        if n == "cornerstone":
+            body += inset(motif("map", c, CREAM), 27, 18, 0.45)
+        else:
+            body += path("M38 22L64 15L58 44L45 47Z", INK) + path("M41 24L61 18L56 41L46 43Z", "#5b7fb4")
+        return svg(body, c)
     if n in ("tent", "gate_arch"):
         if n == "tent":
             body = (
@@ -595,6 +605,7 @@ def machine(n):
         "electric_lamp": ("case", "#657477", "bulb"),
         "electric_lamp_lit": ("case", "#8b8769", "light"),
         "signal_lamp": ("tower", "#586f70", "signal"),
+        "gas_works": ("tower", "#8d989c", "pipes"),
         "bee_hive": ("case", "#bd9b59", "hive"),
         "hand_crank": ("case", "#87908a", "crank"),
         "lever": ("bench", "#74817b", "lever"),

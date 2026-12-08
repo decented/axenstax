@@ -61,6 +61,9 @@ pub(crate) fn restore_pets(ecs: &mut hecs::World, pets: &[SavedTamedPet], local_
 
 /// One saved pet in the ECS, its cargo already validated or to be refused here.
 pub(crate) fn spawn_pet(ecs: &mut hecs::World, pet: &SavedTamedPet, local_bodies: bool) -> Result<hecs::Entity, String> {
+    if let SavedTamedPetData::Blimp { gas } = pet.data {
+        return Ok(crate::blimp::spawn(ecs, glam::Vec3::new(pet.x, pet.y, pet.z), gas));
+    }
     let id = crate::entity::spawn_mob(ecs, pet.data.mob_type(), glam::Vec3::new(pet.x, pet.y, pet.z));
     match &pet.data {
         SavedTamedPetData::Wolf(data) => {
@@ -86,6 +89,7 @@ pub(crate) fn spawn_pet(ecs: &mut hecs::World, pet: &SavedTamedPet, local_bodies
             let _ = ecs.insert_one(id, data);
         },
         SavedTamedPetData::Authored { .. } => { let _ = ecs.insert_one(id, crate::entity::Authored); },
+        SavedTamedPetData::Blimp { .. } => {}
     }
     Ok(id)
 }

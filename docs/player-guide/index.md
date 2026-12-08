@@ -38,6 +38,7 @@ quick first-five-minutes summary.
 - **[Nostrich](nostrich.md)** — the purple-ostrich Nostr mascot. 21-chicken-egg-equivalent eggs, valuable feathers, and a curse mechanic if you hurt one
 - **[Armour](armour.md)** — the four armour slots and what each tier does
 - **[Off-hand, Shield & Lantern](off-hand-shield-lantern.md)** — F swaps your hands, a shield blocks hits from the front, a lantern lights the dark in your hand, on the ground or hanging
+- **[The Blimp](blimp.md)** — make an Envelope, fill it at a Gas Works, ride the sky, and hook it with a grappling hook
 - **[Skins & the Wardrobe](cosmetics.md)** — your avatar's look: keep a wardrobe of many skins, paint your own on a 3D mannequin in the Workshop, recolour, or upload a 64×64 PNG
 - **[Food & Cooking](food-and-cooking.md)** — hunger, eating, the campfire + Furnace workstations
 - **[Farming](farming.md)** — tilled soil, crops, watering, bread
@@ -56,12 +57,13 @@ quick first-five-minutes summary.
 - **[Blight](blight.md)** — what happens to a huge one-crop field, and how to keep a place well
 - **[The Commons Shelf](commons-shelf.md)** — a shared chest for a whole place
 - **[The Site Board](site-board.md)** — a shared job list for a crew (not the J-key Challenge Board)
-- **[Who Built It](who-built-it.md)** — block credit, Plan credit lines on the plaque, and Worn Paths
+- **[Who Built It](who-built-it.md)** — block credit, Plan credit lines on the plaque, a Great Work's plaque, and Worn Paths
 - **[Taking a Copy of a Plan](plan-copies.md)** — take a copy of a finished build's Plan from its plaque, what it costs, and what the limits are
 - **[The Grey Quarry](grey-quarry.md)** — a Trial: bring a stripped quarry back to life
 - **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)** — build, power and place both mills
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
+- **[Great Works: the Lighthouse](great-works.md)** — raise a big build with your place, stage by stage, and what the Lighthouse gives
 - **[Quiet nights](quiet-nights.md)** — what a Hamlet changes about monsters, raids and coming back at the Hearth
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
