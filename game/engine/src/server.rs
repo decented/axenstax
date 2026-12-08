@@ -3546,7 +3546,10 @@ impl GameServer {
         for (slot, sp) in self.players.iter().enumerate() {
             let here = if sp.server_simulated { sp.is_in_world() } else { sp.connected };
             bodies.positions.push(if here { sp.player.pos } else { crate::species_ai::ABSENT_PLAYER });
-            if here && let Some(rope) = sp.player.rope {
+            // A host's own (trusted) seats keep their rope in `trusted_rope` (synced from their
+            // client); a server-simulated body's rope is its own.
+            let rope = if sp.server_simulated { sp.player.rope } else { sp.trusted_rope };
+            if here && let Some(rope) = rope {
                 bodies.rope_cells.push(rope.cell);
             }
             bodies.yaws.push(sp.yaw);
@@ -4631,6 +4634,31 @@ pub fn use_seed_from(key: &[u8; 32], salt: u64, tick: u64, slot: u64) -> u64 {
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    /// S8b review fix 1 — a lending host's own seat keeps its rope in `trusted_rope`
+    /// (its body's `player.rope` stays empty on the server), so the bodies the blimp
+    /// hook reads must take it from there; a server-simulated body's from its own.
+    #[test]
+    fn a_host_seats_trusted_rope_is_a_rope_cell_for_the_blimp_hook() {
+        let mut server = GameServer::new(2, "w".to_string(), 42);
+        let rope = |x| crate::grapple::Rope { cell: glam::IVec3::new(x, 70, 0), face: 0, length: 4.0, taut: false };
+        let host = &mut server.players[0];
+        host.connected = true;
+        host.server_simulated = false;
+        host.player.rope = None;
+        host.trusted_rope = Some(rope(1));
+        let joiner = &mut server.players[1];
+        joiner.connected = true;
+        joiner.server_simulated = true;
+        joiner.player.rope = Some(rope(2));
+        joiner.trusted_rope = Some(rope(9));
+        let cells = server.mob_bodies().rope_cells;
+        assert!(cells.contains(&glam::IVec3::new(1, 70, 0)), "the host's trusted rope counts: {cells:?}");
+        assert!(!cells.contains(&glam::IVec3::new(9, 70, 0)), "a joiner's stale trusted rope does not: {cells:?}");
+        if server.players[1].is_in_world() {
+            assert!(cells.contains(&glam::IVec3::new(2, 70, 0)), "a joiner's own rope counts: {cells:?}");
+        }
+    }
 
     /// Terrain T1 review S2: `initial_load` placed a player from a fixed y 80,
     /// inside any terrain solid at 80. It now scans down from the column's top.
