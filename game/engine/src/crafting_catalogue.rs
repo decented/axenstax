@@ -1479,6 +1479,16 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 S8b P1 — the Blimp Envelope: 6 wool, 1 iron ingot and 2 leads, shaped → 1. Grid and bill from the
+    // matcher's own data line (`crafting::BLIMP_ENVELOPE_PATTERN`).
+    out.push(card(
+        "Blimp Envelope",
+        ItemStack::new_material(crate::item::MaterialId::BlimpEnvelope, 1),
+        bill_of_grid(&crate::crafting::BLIMP_ENVELOPE_PATTERN),
+        crate::crafting::BLIMP_ENVELOPE_PATTERN,
+        RecipeCategory::Transport,
+    ));
+
     // Tier 3 S9-1 — the Foundation Stone of a Great Work (shown as "Cornerstone"): 4 cobblestone round a
     // Blueprint Paper → 1. Grid and bill from the matcher's own data line (`crafting::WORK_STONE_PATTERN`).
     out.push(card(

@@ -1143,8 +1143,9 @@ fn view_correction(sp: &ServerPlayer, real: container_window::ContainerRef, invo
 /// Tier 3 S8g-2 (plan §5, B3) — an item the server never believes a joiner holds: a Grappling
 /// Hook (its possession is what lets a body fire a rope). A Q-drop, a container deposit or a
 /// believed pay of one the server's copy lacks is refused, in every mode, whatever the bound.
+/// Tier 3 S8b P1 — and a Blimp Envelope: a joiner places only an Envelope the server's copy holds.
 pub fn never_believed(item: &crate::item::Item) -> bool {
-    crate::grapple::is_hook(Some(item))
+    crate::grapple::is_hook(Some(item)) // RED stub
 }
 
 fn believed_units(sp: &ServerPlayer, r_gain: &container_window::ItemCounts) -> Vec<(crate::item::Item, u32)> {

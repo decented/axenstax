@@ -124,7 +124,8 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
             Pet::Steed { data, .. } | Pet::Steed2 { data, .. } => data.kept_by.is_some(),
             Pet::Steed3 { data, keeper, .. } => data.kept_by.is_some()
                 || matches!(keeper, crate::horse_ai::SteedKeeper::LegacyLocal(_)),
-            Pet::Authored { .. } => false,
+            // Tier 3 S8b — a blimp names no seat.
+            Pet::Authored { .. } | Pet::Blimp { .. } => false,
         });
     if unmapped {
         return Err(Error::Invalid("seat-numbered ownership"));

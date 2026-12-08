@@ -97,8 +97,8 @@ fn scrub_pet(pet: &mut SavedTamedPet) {
             scrub_kept_by(&mut data.kept_by);
             *keeper = SteedKeeper::LegacyLocal(SEAT as u8);
         }
-        // A placed wild mob has no owner.
-        SavedTamedPetData::Authored { .. } => {}
+        // A placed wild mob has no owner; a blimp names nobody (Tier 3 S8b).
+        SavedTamedPetData::Authored { .. } | SavedTamedPetData::Blimp { .. } => {}
     }
 }
 

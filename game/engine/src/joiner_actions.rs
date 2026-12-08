@@ -109,6 +109,9 @@ pub enum Asked {
     /// C3c-2 — place the cart in hand on the rail at `cell`
     /// (`ItemAction::PlaceCart`), claiming the one cart.
     PlaceCart { cell: [i32; 3] },
+    /// Tier 3 S8b P1 — make an empty blimp standing at `cell` from the Envelope in hand
+    /// (`ItemAction::PlaceBlimp`), claiming the one Envelope.
+    PlaceBlimp { cell: [i32; 3] },
     /// C3c-2 — light the unlit campfire at `cell` with `lighter` (sent as a
     /// campfire `ItemAction::UseBlock`; the client remembers it was a
     /// lighting for the feedback). Claims the stick, or flint and steel's
@@ -520,6 +523,7 @@ pub fn uses(kind: Asked) -> u8 {
         | Asked::Eat
         | Asked::Shoot { .. }
         | Asked::PlaceCart { .. }
+        | Asked::PlaceBlimp { .. }
         | Asked::Attach { .. } => 1,
         Asked::Interact(
             InteractKind::Shear | InteractKind::LeadDetach | InteractKind::SitToggle | InteractKind::Mount | InteractKind::LeadToPost { .. },
@@ -967,6 +971,7 @@ pub fn apply_outcome(
         | Asked::UseBlock { .. }
         | Asked::Shoot { .. }
         | Asked::PlaceCart { .. }
+        | Asked::PlaceBlimp { .. }
         | Asked::Light { .. }
         | Asked::Cast
         | Asked::Reel
@@ -1006,6 +1011,8 @@ pub fn apply_item_outcome(
                 | Asked::Light { .. }
                 | Asked::Shoot { .. }
                 | Asked::PlaceCart { .. }
+                | Asked::PlaceBlimp { .. }
+        | Asked::PlaceBlimp { .. }
                 | Asked::Attach { .. }
                 // Fix round (B4-B9 review): a joined Plan copy answered by the ledger alone (its copy record
                 // gone) still pays its paper; `held` is the paper only when the take was paid.

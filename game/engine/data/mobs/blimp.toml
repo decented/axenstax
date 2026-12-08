@@ -1,0 +1,10 @@
+# Tier 3 S8b P1 — the blimp (blimp.rs). Not a creature: `blimp::spawn` gives it no AI and no
+# Health, so `health` here is never read. The hull is 2 wide and 3 tall.
+id = "blimp"
+category = "passive"
+width = 2.0
+height = 3.0
+color = [0.92, 0.88, 0.78]
+health = 1
+speed = 0.0
+name = "Blimp"

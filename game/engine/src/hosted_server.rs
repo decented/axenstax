@@ -72,6 +72,7 @@ mod strict_edit;
 mod strict_attack;
 mod strict_interact;
 mod strict_door;
+mod blimp; // Tier 3 S8b P1 — a joiner places and recovers a blimp.
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
@@ -3123,7 +3124,9 @@ impl HostedServer {
             .find(|(_, p)| p.0 == id)
             .map(|(e, _)| e)?;
         let kind = ecs.get::<&crate::entity::MobKind>(e).ok()?.0;
-        if ecs.get::<&crate::combat::Health>(e).ok()?.is_dead() {
+        // Tier 3 S8b — a blimp has no Health (nothing damages it) and is still a swing's target: the
+        // punch that gives it back (`land_joiner_swing`).
+        if kind != crate::mob::MobType::Blimp && ecs.get::<&crate::combat::Health>(e).ok()?.is_dead() {
             return None;
         }
         if ecs
@@ -3184,6 +3187,11 @@ impl HostedServer {
         let Some(target) = self.check_joiner_swing(i, req) else {
             return false;
         };
+        // Tier 3 S8b — a punch at a blimp gives it back as an Envelope if it may (`blimp::recover`);
+        // nothing else of a swing happens to it.
+        if self.server.ecs.get::<&crate::blimp::BlimpData>(target).is_ok() {
+            return crate::blimp::recover(&mut self.server.ecs, &self.server.world, target);
+        }
         // BRIDGE: possession check — replace when phase C makes joiner
         // inventories server-authoritative. The held item is the client's
         // word (as a block placement's is, `validate_block_edit`): it sets
@@ -3389,6 +3397,10 @@ impl HostedServer {
             protocol::ItemAction::PlaceCart { cell, hotbar_slot, held_kind, held_id, held_full } => {
                 let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
                 return self.serve_place_cart(i, req.seq, *cell, *hotbar_slot, req.hand, held);
+            }
+            protocol::ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind, held_id, held_full } => {
+                let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);
+                return self.serve_place_blimp(i, req.seq, *cell, *hotbar_slot, req.hand, held);
             }
             protocol::ItemAction::Cast { held_kind, held_id, held_full, .. } => {
                 let held = held_item_from_wire(*held_kind, *held_id, held_full, &self.server.registry);

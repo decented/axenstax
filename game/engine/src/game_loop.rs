@@ -13980,6 +13980,12 @@ impl super::GameState {
                     }
                     self.send_entity_attack(pidx, target, intent.sprint, intent.sneak);
                     true
+                } else if let Some((blimp, Some(crate::mob::MobType::Blimp))) = peek {
+                    // Tier 3 S8b P1 — a punch at a blimp gives it back as an Envelope if it may
+                    // (`blimp::recover`: nobody rides it, it stands on something, no rope holds it).
+                    self.players[pidx].combat.attack_cooldown = crate::combat::ATTACK_COOLDOWN;
+                    crate::blimp::recover(&mut self.ecs, &self.world, blimp);
+                    true
                 } else {
                     let hit = crate::combat::player_attack(
                         &mut self.ecs,
@@ -17626,6 +17632,25 @@ impl super::GameState {
                             let _ = self.players[pidx].consume_one_material_for(hand, mat);
                             self.players[pidx].place_cooldown = 8;
                         }
+                        continue;
+                    } else if self.play_mode.can_edit_world()
+                        && self.players[pidx].held_for_use(hand).is_some_and(|s| crate::blimp::is_envelope(&s.item))
+                    {
+                        // Tier 3 S8b P1 — an Envelope used on a block makes an empty blimp standing on
+                        // it. A joiner asks the server (`ItemAction::PlaceBlimp`), which judges the hull
+                        // on its own world and takes the Envelope on the outcome.
+                        let cell = [pos[0], pos[1] + 1, pos[2]];
+                        if self.joined() {
+                            self.send_place_blimp(pidx, cell, hand);
+                            continue;
+                        }
+                        if crate::blimp::can_place(&self.world, cell)
+                            && self.hand_may_spend(pidx, hand)
+                            && self.players[pidx].consume_one_material_for(hand, crate::item::MaterialId::BlimpEnvelope)
+                        {
+                            crate::blimp::place(&mut self.ecs, cell);
+                        }
+                        self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if self.players[pidx].held_for_use(hand)
                         .map(|s| matches!(s.item, crate::item::Item::Material(crate::item::MaterialId::Bonemeal)))
@@ -26225,6 +26250,16 @@ impl super::GameState {
         let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, hand);
         let action = crate::protocol::ItemAction::PlaceCart { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
         self.send_use_request(pidx, crate::joiner_actions::Asked::PlaceCart { cell }, held, hot, hand, action);
+    }
+
+    /// Tier 3 S8b P1 — player `pidx` (a joiner) makes an empty blimp standing at `cell` from the Envelope
+    /// in hand (`ItemAction::PlaceBlimp`): the server judges it and spawns the real one, which reaches us
+    /// through the entity mirror; the outcome takes the Envelope.
+    pub(crate) fn send_place_blimp(&mut self, pidx: usize, cell: [i32; 3], hand: crate::hands::Hand) {
+        self.players[pidx].place_cooldown = 8;
+        let (hot, held, held_kind, held_id, held_full) = self.held_for_request(pidx, hand);
+        let action = crate::protocol::ItemAction::PlaceBlimp { cell, hotbar_slot: hot as u8, held_kind, held_id, held_full };
+        self.send_use_request(pidx, crate::joiner_actions::Asked::PlaceBlimp { cell }, held, hot, hand, action);
     }
 
     /// C3c-3b — player `pidx` (a joiner) paints the wallpaper, or lays the

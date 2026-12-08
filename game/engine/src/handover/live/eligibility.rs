@@ -309,7 +309,8 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
                     return Err(Refusal("A kept horse is held by seat number, which this version can't move yet."));
                 }
             }
-            SavedTamedPetData::Authored { .. } => {}
+            // Tier 3 S8b — a blimp names nobody: carried as is.
+            SavedTamedPetData::Authored { .. } | SavedTamedPetData::Blimp { .. } => {}
         }
     }
     if save.players.iter().any(|p| !p.tamed_pets.is_empty()) {

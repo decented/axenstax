@@ -20,7 +20,7 @@ pub fn sell_quote(stack: &ItemStack) -> Option<u64> {
         return None;
     }
     // A chance drop (Satori, or anything crafted from it) never sells for sats (Spec 06 §2.3).
-    if crate::economy::is_chance_drop(&stack.item) {
+    if crate::economy::never_for_sats(&stack.item) {
         return None;
     }
     let unit = stack.item.trade_value()?;

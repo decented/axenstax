@@ -1566,6 +1566,10 @@ pub enum ItemAction {
     /// `hotbar_slot` the selected slot. Fixed size: no rows travel. The authority rejudges everything
     /// and commits in one call; a press with no live matching offer is `ItemNote::LookAgain`.
     PlanBuild { upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, quote: [u8; 32] },
+    /// v115 (Tier 3 S8b P1) — place the Blimp Envelope claimed from `hotbar_slot` as an empty blimp
+    /// standing at `cell` (= 20). Judged as `PlaceCart` is: reach, play mode, plot and Place, the hull
+    /// clear (`blimp::can_place`), and an owed take; an Envelope is never believed.
+    PlaceBlimp { cell: [i32; 3], hotbar_slot: u8, held_kind: u8, held_id: u16, held_full: WireItem },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -2143,6 +2147,8 @@ pub enum EntityKind {
     // no health. `yaw` is its flight heading; `EntityUpdate.state` is 0 for
     // an arrow, 1 for a blunt slingshot ball. Render-only on the joiner.
     Projectile = 39,
+    // Tier 3 S8b P1 (v115) — the blimp (`MobType::Blimp`): a vehicle, no AI, no health. Appended.
+    Blimp = 40,
 }
 
 /// Server → client: a new entity appeared. Sent in the tick the entity spawns.
@@ -3464,7 +3470,10 @@ pub struct ServerAnnouncePacket {
 ///   `Head` 0, `Chunk` 1, `Cancel` 2; down `Ack` 0, `Ready` 1, `None` 2, `Taken` 3), `ItemAction::PlanBuild
 ///   { upload_seq, anchor, rot, marker, hotbar_slot, quote }` (= 19, fixed size: the quote travels as its
 ///   digest), `ItemNote` 42 to 45, packet 81's reply `MarkedHead` (= 3). A v113 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 114;
+///
+/// v115 (Tier 3 S8b P1): `EntityKind::Blimp` (= 40), `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind,
+///   held_id, held_full }` (= 20), `MaterialId::BlimpEnvelope` (wire 169). A v114 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 115;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3694,7 +3703,8 @@ mod tests {
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
-        assert_eq!(super::PROTOCOL_VERSION, 114);
+        // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
+        assert_eq!(super::PROTOCOL_VERSION, 115);
     }
 
     #[test]
@@ -4526,7 +4536,8 @@ mod tests {
         // v112 — Tier 3 S8g-2 (built as 111, renumbered at its merge above S6b-1): `InputPacket.grapple_fire`/`grapple_release`, `StateUpdatePacket.own_body`/`player_ropes`.
         // v113 — Tier 3 S9 (built as 111 on tier3-s9, renumbered at its merge above v112): blocks 389 to 392, packet 85 (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
         // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45, packet 81 MarkedHead (= 3).
-        assert_eq!(PROTOCOL_VERSION, 114);
+        // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
+        assert_eq!(PROTOCOL_VERSION, 115);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5071,6 +5082,18 @@ mod tests {
         let (_, payload) = deserialize_header(&bytes).unwrap();
         assert_eq!(safe_deserialize::<ItemActionPacket>(payload).unwrap(), build);
         assert_eq!(&payload[4..8], &19u32.to_le_bytes(), "PlanBuild = 19");
+        // v115 (Tier 3 S8b P1) — PlaceBlimp = 20: the foot cell, the slot and the held claim.
+        let blimp = ItemActionPacket {
+            seq: 29,
+            action: ItemAction::PlaceBlimp { cell: [4, 70, -2], hotbar_slot: 3, held_kind: 2, held_id: 169, held_full: WireItem::None },
+            events_applied: 0,
+            hand: crate::hands::Hand::Main,
+        };
+        let bytes = serialize_packet(PacketType::ItemAction, &blimp);
+        let (_, blimp_payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(blimp_payload).unwrap(), blimp);
+        assert_eq!(&blimp_payload[4..8], &20u32.to_le_bytes(), "PlaceBlimp = 20");
+        assert_eq!(EntityKind::Blimp as u32, 40, "EntityKind::Blimp = 40");
         assert_eq!(&payload[8..12], &0x0102_0304u32.to_le_bytes(), "the upload");
         assert_eq!(&payload[12..16], &(-7i32).to_le_bytes(), "the anchor");
         assert_eq!(&payload[20..24], &9i32.to_le_bytes());

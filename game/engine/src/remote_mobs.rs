@@ -533,6 +533,7 @@ pub fn mob_type_for(kind: EntityKind) -> Option<MobType> {
         EntityKind::Donkey => MobType::Donkey,
         EntityKind::Mule => MobType::Mule,
         EntityKind::Crab => MobType::Crab,
+        EntityKind::Blimp => MobType::Blimp,
         EntityKind::Cart | EntityKind::Item | EntityKind::Projectile => return None,
     })
 }
@@ -572,7 +573,7 @@ mod tests {
 
     /// Every mob species, for the round-trip check (keep in step with
     /// `MobType`; `wire_kind_for`'s exhaustive match is the compile-time net).
-    const ALL_MOBS: [MobType; 30] = [
+    const ALL_MOBS: [MobType; 31] = [
         MobType::Cow,
         MobType::Chicken,
         MobType::Pig,
@@ -603,6 +604,7 @@ mod tests {
         MobType::Donkey,
         MobType::Mule,
         MobType::Crab,
+        MobType::Blimp,
     ];
 
     fn spawn(id: u32, kind: EntityKind, at: Vec3) -> EntitySpawn {

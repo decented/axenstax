@@ -612,6 +612,19 @@ pub const GAS_WORKS_PATTERN: [[CraftSlot; 3]; 3] = {
     [[I, G, I], [K, B, K], [I, G, I]]
 };
 
+/// Tier 3 S8b P1 — the Blimp Envelope (plan "Numbers"; Spec W's 12 wool, 4 leads and 1 iron do not fit a 3x3
+/// grid, owner call 1): 6 wool, 1 iron ingot and 2 leads, shaped, its own mirror:
+///   W W W
+///   W I W
+///   L W L
+/// The ONE data line the matcher ([`match_recipe`]) and the catalogue card both read.
+pub const BLIMP_ENVELOPE_PATTERN: [[CraftSlot; 3]; 3] = {
+    const W: CraftSlot = CraftSlot::Material(MaterialId::Wool);
+    const I: CraftSlot = CraftSlot::Material(MaterialId::IronIngot);
+    const L: CraftSlot = CraftSlot::Material(MaterialId::Lead);
+    [[W, W, W], [W, I, W], [L, W, L]]
+};
+
 /// Tier 3 S9-1 — the Foundation Stone of a Great Work (Spec W §3.3; owner call 9 named "4 stone bricks", and
 /// the game has no stone brick, so cobblestone, the stone-tier material, stands for them): 4 cobblestone
 /// round a Blueprint Paper, shaped, its own mirror:
@@ -2454,6 +2467,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         // Tier 3 S9-1 — the Foundation Stone (W §3.3): the one data line, [`WORK_STONE_PATTERN`].
         if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == WORK_STONE_PATTERN[r][c])) {
             return Some(ItemStack::new_block(block::WORK_STONE, 1));
+        }
+
+        // Tier 3 S8b P1 — the Blimp Envelope: the one data line, [`BLIMP_ENVELOPE_PATTERN`].
+        if (0..3).all(|r| (0..3).all(|c| grid[min_r + r][min_c + c] == BLIMP_ENVELOPE_PATTERN[r][c])) {
+            return Some(ItemStack::new_material(MaterialId::BlimpEnvelope, 1));
         }
 
         // Tier 3 S8a — Gas Works (W §1, T §5.5): the one data line, [`GAS_WORKS_PATTERN`].

@@ -359,8 +359,8 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // (389 to 392) took it to revision 17, and its Works (field 69) to format 86. S6b-1's packet 81 took the
     // wire to 111, S8g-2's rope (no block id, no save change) to 112, and S9 (built as 111) to 113 at its merge.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 17);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 86, "69 fields + layout revision 17");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 114, "Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87, "69 fields + layout revision 18");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 115, "Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

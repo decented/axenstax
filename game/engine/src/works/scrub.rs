@@ -103,6 +103,7 @@ fn scrub_pet(pet: &mut SavedTamedPet) -> u32 {
         | SavedTamedPetData::Companion { .. }
         | SavedTamedPetData::Companion2 { .. }
         | SavedTamedPetData::Authored { .. }
+        | SavedTamedPetData::Blimp { .. }
         | SavedTamedPetData::Steed { .. } => 0,
     }
 }

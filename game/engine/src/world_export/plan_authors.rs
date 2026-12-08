@@ -80,6 +80,7 @@ fn pet_names_an_author(pet: &SavedTamedPet) -> bool {
         | SavedTamedPetData::Companion { .. }
         | SavedTamedPetData::Companion2 { .. }
         | SavedTamedPetData::Authored { .. }
+        | SavedTamedPetData::Blimp { .. }
         | SavedTamedPetData::Steed { .. } => false,
     }
 }

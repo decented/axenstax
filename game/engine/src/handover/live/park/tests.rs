@@ -113,14 +113,15 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // (Tier 3 S9, the Great Works, built as 111 and merged above S8g-2's 112): the same Python, which reproduced
     // all three 111 and 112 values exactly (34c05165.., 2c467c2b.., a8512ded..), gives the 113 fence and both
     // messages. Protocol 114 (Tier 3 S6b-2, packet 86 PlanUpload): the same Python, which reproduced all three 113
-    // values exactly (cb5ebf5a.., 8f1bbc4a.., 009ea616..), gives the 114 fence and both messages below.
+    // values exactly (cb5ebf5a.., 8f1bbc4a.., 009ea616..), gives the 114 fence and both messages. Protocol 115 (Tier 3 S8b P1, the blimp): the same Python reproduced all
+    // three 114 values exactly (3164ad9d.., 4ccb47f6.., 291270ac..) and gives the 115 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "3164ad9d0ba1d6748f51baa3f81abbcb5b359dd2ba143910b53a1bb43b6ad9a4"
+        "f8ff950699d7114cedd01c832997c78add52b24f3915106f358047bf1247240f"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -128,7 +129,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "4ccb47f6f6046caea8b63e67358a1b064d42469e9dc8b3625f562701b9de5fcb"
+        "d9330700df199e8bf046f6c22c7d2ac441331b938b26a5a20f2d8120c10bbf3e"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -145,7 +146,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "291270ac31d817f3e511bf680736f971dee4b98f247a8b542e87e6b6be26b19b"
+        "2367d63348c4deddff773d7d0c218e3ad61cd00a3e26ea2705f484e4c02d14e1"
     );
 }
 

@@ -1302,6 +1302,9 @@ pub enum SavedTamedPetData {
         keeper: crate::horse_ai::SteedKeeper,
         pack: Option<Box<crate::steed_save::SavedPack>>,
     },
+    /// Tier 3 S8b P1 — a blimp (`blimp.rs`) and its gas. It names nobody. APPENDED LAST (layout
+    /// revision 18: an older reader cannot decode the tag).
+    Blimp { gas: u32 },
 }
 
 impl SavedTamedPetData {
@@ -1316,6 +1319,7 @@ impl SavedTamedPetData {
             SavedTamedPetData::Companion2 { kind, .. } => *kind,
             SavedTamedPetData::Steed2 { kind, .. } => *kind,
             SavedTamedPetData::Steed3 { kind, .. } => *kind,
+            SavedTamedPetData::Blimp { .. } => crate::mob::MobType::Blimp,
         }
     }
 }
@@ -1410,6 +1414,11 @@ pub(crate) fn pet_rows(ecs: &hecs::World, only: Option<hecs::Entity>) -> Result<
                 },
             });
         }
+    }
+    // Tier 3 S8b — every blimp, with its gas (a rope's hold is live, never saved).
+    for (id, (pos, data)) in ecs.query::<(&Position, &crate::blimp::BlimpData)>().iter() {
+        if only.is_some_and(|only| only != id) || cfg!(not(target_os = "none")) { continue; } // RED stub
+        out.push(SavedTamedPet { x: pos.0.x, y: pos.0.y, z: pos.0.z, data: SavedTamedPetData::Blimp { gas: data.gas } });
     }
     // Tamed companions (Cat, Parrot, Fox) — share the generic CompanionData,
     // so the live MobKind supplies the species to re-spawn as. The command
@@ -8754,7 +8763,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 86, "the build under test writes footer 86");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87, "the build under test writes footer 87");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {

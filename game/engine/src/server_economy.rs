@@ -82,7 +82,7 @@ impl ServerEconomyConfig {
     pub fn sats_for(&self, item: &Item) -> Option<u64> {
         // A chance drop never carries a sats value, whatever the operator's
         // override table says (Spec 06 §2.3).
-        if crate::economy::is_chance_drop(item) {
+        if crate::economy::never_for_sats(item) {
             return None;
         }
         let value = self.trade_value(item)?;

@@ -442,6 +442,7 @@ pub(crate) fn wire_kind_for(kind: crate::mob::MobType) -> EntityKind {
         MobType::Donkey => EntityKind::Donkey,
         MobType::Mule => EntityKind::Mule,
         MobType::Crab => EntityKind::Crab,
+        MobType::Blimp => EntityKind::Blimp,
     }
 }
 

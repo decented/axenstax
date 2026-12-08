@@ -287,7 +287,8 @@ fn protocol_version_is_the_pinned_value() {
     // v113 — Tier 3 S9 (built as 111, renumbered at its merge above v112): blocks 389 to 392, packet 85
     // (WorkView), ItemAction::Work (= 18), ItemNote 35 to 41.
     // v114 — Tier 3 S6b-2: packet 86 (PlanUpload), ItemAction::PlanBuild (= 19), ItemNote 42 to 45.
-    assert_eq!(protocol::PROTOCOL_VERSION, 114);
+    // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), the Blimp Envelope (169).
+    assert_eq!(protocol::PROTOCOL_VERSION, 115);
 }
 
 #[test]

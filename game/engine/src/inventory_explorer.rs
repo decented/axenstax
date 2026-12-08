@@ -290,6 +290,7 @@ pub const ALL_MATERIAL_IDS: &[MaterialId] = &[
     MaterialId::CatTreat,
     MaterialId::CrabClaw,
     MaterialId::ReachClaw,
+    MaterialId::BlimpEnvelope,
 ];
 
 /// (ToolType, ToolMaterial) pairs that are actually valid in the engine.

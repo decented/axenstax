@@ -467,6 +467,7 @@ mod market_hub_ui;
 mod auction;
 mod auction_ui;
 mod bazaar;
+mod blimp;
 mod bazaar_ui;
 mod inventory_explorer;
 mod wolf;

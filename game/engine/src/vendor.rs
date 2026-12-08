@@ -411,7 +411,7 @@ pub fn find_barter_request_slot(
 /// slot is non-empty).
 pub fn slot_accepts_for_mode(mode: VendorMode, stack: &ItemStack) -> bool {
     // A chance drop (Satori) never takes a sats price — Barter only.
-    if mode.requires_sats() && crate::economy::is_chance_drop(&stack.item) {
+    if mode.requires_sats() && crate::economy::never_for_sats(&stack.item) {
         return false;
     }
     if mode.is_plan_mode() {
@@ -538,7 +538,7 @@ pub fn preview_refusal(
         if data
             .slot
             .as_ref()
-            .is_some_and(|s| crate::economy::is_chance_drop(&s.item))
+            .is_some_and(|s| crate::economy::never_for_sats(&s.item))
         {
             return Some(BuyRefusal::ChanceDropNotForSats);
         }

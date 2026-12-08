@@ -414,6 +414,10 @@ pub fn push_player_from_entities(
 /// additional components like `BrigandTier` / `HomeHideout` without an
 /// extra query. Pre-HP-3 callers safely discard the return.
 pub fn spawn_mob(ecs: &mut hecs::World, kind: MobType, position: Vec3) -> hecs::Entity {
+    // Tier 3 S8b — a blimp is a vehicle, not a creature: no AI, no Health (`blimp::spawn`), empty.
+    if kind == MobType::Blimp {
+        return crate::blimp::spawn(ecs, position, 0);
+    }
     let def = mob::mob_def(kind);
     let id = ecs.spawn((
         Position(position),

@@ -91,6 +91,13 @@ pub fn is_chance_drop(item: &crate::item::Item) -> bool {
     CHANCE_DERIVED_KEYS.contains(&item.sort_key())
 }
 
+/// Tier 3 S8b — may `item` never take a sats price: a chance drop ([`is_chance_drop`]) or a Blimp
+/// Envelope (a vehicle stays out of the sats economy; Barter is unchanged). Every sats price guard
+/// (Vendor listing and purchase, an Auction lot, the Bazaar, the operator's rate) asks this.
+pub fn never_for_sats(item: &crate::item::Item) -> bool {
+    is_chance_drop(item) // RED stub
+}
+
 /// Can this build show anything sats-related at all? False on the web
 /// taster (wasm32): it is an anonymous local sandbox, so no sats price,
 /// balance, tip, bid, bounty or fund UI ever renders there. Private: every

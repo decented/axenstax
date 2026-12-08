@@ -2634,6 +2634,8 @@ pub fn material_texture(id: crate::item::MaterialId) -> u32 {
         // `Item::color` tints them apart (ivory claw vs. rust-red tool).
         M::CrabClaw => TEX_ITEM_BONE,
         M::ReachClaw => TEX_ITEM_BONE,
+        // Tier 3 S8b — the Envelope is folded wool: the wool tile, tinted canvas by `Item::color`.
+        M::BlimpEnvelope => TEX_ITEM_WOOL,
     }
 }
 
