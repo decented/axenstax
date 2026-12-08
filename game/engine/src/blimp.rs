@@ -208,14 +208,11 @@ pub fn is_blimp(ecs: &hecs::World, mount: hecs::Entity) -> bool {
 /// fences the body before it, since a fence cuts the rope).
 pub fn rope_down(
     ecs: &mut hecs::World,
-    world: &World,
-    registry: &crate::block::BlockRegistry,
     mount: hecs::Entity,
     ride: &mut crate::riding::RideState,
     body: &mut crate::physics::Player,
     off_hook: bool,
 ) -> bool {
-    let _ = (world, registry);
     if !off_hook || !is_blimp(ecs, mount) {
         return false;
     }
@@ -748,7 +745,7 @@ mod tests {
         let (mut world, mut ecs) = ground();
         let (b, mut ride, mut body) = seated_rider(&world, &mut ecs, (FLOOR + 14) as f32);
         let keel = keel_of(&ecs, b);
-        assert!(rope_down(&mut ecs, &world, &reg, b, &mut ride, &mut body, true), "a hook in the off-hand: out onto the rope");
+        assert!(rope_down(&mut ecs, b, &mut ride, &mut body, true), "a hook in the off-hand: out onto the rope");
         assert!(ecs.get::<&crate::entity::Ridden>(b).is_err(), "the blimp is no longer ridden");
         let rope = body.rope.expect("a rope out");
         assert_eq!((rope.cell, rope.face, rope.taut), (keel, grapple::FACE_DOWN, false));
@@ -775,10 +772,10 @@ mod tests {
         let (world, mut ecs) = ground();
         let (b, mut ride, mut body) = seated_rider(&world, &mut ecs, (FLOOR + 14) as f32);
         let at = body.pos;
-        assert!(!rope_down(&mut ecs, &world, &reg, b, &mut ride, &mut body, false), "no hook: G does nothing");
+        assert!(!rope_down(&mut ecs, b, &mut ride, &mut body, false), "no hook: G does nothing");
         assert!(ecs.get::<&crate::entity::Ridden>(b).is_ok() && body.rope.is_none() && body.pos == at, "still seated, aloft");
         // Not a blimp: nothing either.
         let horse = ecs.spawn((MobKind(MobType::Horse), Position(Vec3::new(0.5, (FLOOR + 1) as f32, 0.5))));
-        assert!(!rope_down(&mut ecs, &world, &reg, horse, &mut ride, &mut body, true) && body.rope.is_none());
+        assert!(!rope_down(&mut ecs, horse, &mut ride, &mut body, true) && body.rope.is_none());
     }
 }

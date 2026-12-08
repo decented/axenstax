@@ -8594,7 +8594,7 @@ impl super::GameState {
             if seat_rope
                 && !joined
                 && let Some(mount) = slot.riding
-                && crate::blimp::rope_down(&mut self.ecs, &self.world, &self.registry, mount, &mut slot.ride, &mut slot.player, true)
+                && crate::blimp::rope_down(&mut self.ecs, mount, &mut slot.ride, &mut slot.player, true)
             {
                 slot.riding = None;
             }

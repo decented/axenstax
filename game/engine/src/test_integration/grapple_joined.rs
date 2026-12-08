@@ -672,6 +672,9 @@ fn a_joiner_riding_a_blimp_presses_g_and_hangs_from_its_keel() {
     assert!(sp.riding.is_none(), "off the seat");
     let rope = j.server_rope(&hs).expect("on a rope");
     assert_eq!((rope.cell, rope.face), (keel, crate::grapple::FACE_DOWN));
+    // A ridden blimp takes the wind while seated, so it may have drifted inside its keel cell; from here on
+    // the rope holds it where it stands.
+    let held = hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0;
     for _ in 0..40 {
         j.step(&mut hs, PlayerIntent::default());
     }
@@ -679,6 +682,6 @@ fn a_joiner_riding_a_blimp_presses_g_and_hangs_from_its_keel() {
     assert_eq!(sp.player.rope.map(|r| r.cell), Some(keel), "still hanging");
     assert!(sp.player.pos.y < foot.y && sp.player.pos.y > 80.5, "below the keel, off the floor: {}", sp.player.pos.y);
     assert!(hs.server.ecs.get::<&crate::blimp::BlimpData>(b).unwrap().hooked, "the server's blimp is hooked");
-    assert_eq!(hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0, foot, "and holds still");
+    assert_eq!(hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0, held, "and holds still");
     assert!(hs.server.ecs.get::<&crate::entity::Ridden>(b).is_err(), "nobody rides it");
 }

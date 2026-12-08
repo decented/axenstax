@@ -600,7 +600,7 @@ pub fn steer_seats(players: &mut [ServerPlayer], ecs: &mut hecs::World, world: &
         if std::mem::take(&mut sp.seat_rope_down) && crate::blimp::is_blimp(ecs, mount) && sp.effective_off_hook() {
             sp.riding = None;
             sp.fence_body();
-            crate::blimp::rope_down(ecs, world, registry, mount, &mut sp.ride, &mut sp.player, true);
+            crate::blimp::rope_down(ecs, mount, &mut sp.ride, &mut sp.player, true);
             continue;
         }
         if crate::riding::steer(ecs, world, mount, &sp.seat_input, &mut sp.ride).is_some() {
