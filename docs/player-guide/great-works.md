@@ -115,3 +115,23 @@ A dedicated server cannot start a Great Work: it has no host's screen.
   the plaque reads "Raised by the people of this place."
 
 [Places and the Turn](places.md) · [Quiet nights](quiet-nights.md) · [Who Built It](who-built-it.md) · [The Hearth](the-hearth.md)
+
+## The Station
+
+The second Great Work is **the Station**. It makes the place a **junction**: as well as the one Gate arch every
+world can run, the place may run **4 more** working arches inside it (a lesser Station: **2 more**), each a line to
+another friend's world (see [Play with a friend online](play-with-a-friend-online.md)). The extra arches work while
+the Station stands and the place is lively.
+
+It is begun like the Lighthouse, with a Cornerstone in a Town, but it needs only dry ground (2 blocks above sea
+level) and stands 22 blocks tall on the same 13 x 13 square. A place can raise both, one at a time.
+
+1. **The hall.** A square stone hall round the Cornerstone, with a door in each side. Build it like a footing.
+2. **The clock tower.** A small tower on the hall's roof. Then it asks for **2 Keystones**, in the gaps on its north
+   and south sides, each set by a different person (or one by you and one by a villager's hand).
+3. **The clock room.** A glass room on top of the tower. Then comes **the Raise**: hold Use on the Cornerstone until
+   the people holding, plus the village's ready hands, reach **2**.
+
+Raised by at least two different people, with no more than half of each step done by villager hands, it is the full
+Station (4 more arches); any other raising is the lesser Station (2 more).
+

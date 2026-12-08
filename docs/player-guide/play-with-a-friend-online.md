@@ -92,6 +92,11 @@ needs the same things.
 A world has **one working arch**. Any other arch stays dark, and says
 "One line runs from here. A Station lets a place hold more."
 
+A place that has raised **the Station** (a Great Work, see [Great Works](great-works.md#the-station))
+runs **4 more** arches inside the place (2 more for a lesser Station), each its own line to
+its own friend. The first arch you ever gave a line still works wherever it stands. The extra
+arches work while the Station stands and the place is lively; in a quiet place only the first runs.
+
 **Riding the line**
 
 - Get in your cart at the lamp's end of the run-up and ride all the way into the
