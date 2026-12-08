@@ -5457,8 +5457,8 @@ impl super::GameState {
         }
     }
 
-    /// Tier 3 S7 (T §8) — the Plan Build panel's crew line for seat `pidx` at `anchor` (none while joined:
-    /// joined Crews wait for S6b).
+    /// Tier 3 S7 (T §8) — the Plan Build panel's crew line for seat `pidx` at `anchor` (none while joined: the
+    /// authority grants a joined build its crew by the same rule, but the line stays local-only).
     pub(crate) fn build_choice_crew_line(&self, pidx: usize, anchor: [i32; 3]) -> Option<&'static str> {
         if self.joined() {
             return None;

@@ -2176,11 +2176,16 @@ place's crew [D] (delegated to this spec by the owner, 2026-11-16; the S7 sessio
   anchor (`crew_visuals.rs`); no villager is moved and no villager AI changes. With no villagers there (a dedicated
   server's world, J20) it is dust only, and a dedicated server's outbox is empty.
 
-**Joined Crews wait for S6b.** Today only a local seat can auto-build a Plan; a joiner is refused
-(`JOINED_AUTO_BUILD_TOAST`) because the authority never holds a joiner's Plan body. Crews for joiners need the
-Plan-bodies-on-the-authority slice of the companion spec (between worlds, §2). Until it lands, crews work for local
-seats, the refusal stays for joiners, a joined panel shows no crew line, and a dedicated server grants no row (a row
-arriving with a moved world raises its build at 4 with no villagers shown).
+**Joined Crews (as built, after S6b-2).** A joiner's Plan build (S6b-2, `ItemAction::PlanBuild`, served in
+`hosted_server/plan_build.rs`) gets the crew by the same rule: after the start, in the same call and world, the
+authority calls `places::crews::grant_after_start` with the joiner's `AuthorKey::Npub` (the key just written as the
+anchor's starter), so the member row is looked up by its npub, the anchor's own column decides, and only its own
+Survival build qualifies (a Creative joined build gets no row). Pinned by `hosted_server/plan_build_tests.rs`
+(`a_member_joiners_plan_build_gets_the_crew`: a member's build is granted and stamps 4 a beat;
+`a_guest_joiners_plan_build_gets_no_crew`: a guest gets no row and stamps 2). The panel line, the crew toast and the
+dust and hammer visuals stay local-only: a joined panel shows no crew line, no joined toast says crew, and the
+`CrewVisual` outbox is delivered to local seats only. A dedicated server grants by the same rule and raises the build
+at 4 with no villagers shown and an empty visual outbox.
 
 ## 9. Upkeep (J12)
 
@@ -3206,7 +3211,7 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   those bodies recently struck a hostile (§6.3).
 - Dedicated servers show no villagers, so greetings and crew figures are absent there until villager population
   reaches dedicated servers. They schedule no raids either.
-- Joined Crews wait for S6b (§8); "Lent a hand" waits on its companion slice.
+- Joined Crews are built (§8, after S6b-2; no crew line, toast or visuals on a joined client); "Lent a hand" waits on its companion slice.
 - A crew row survives a round trip through a build from before S7 [D] (S7 session, 2026-12-03, accepted). An older
   build neither clears nor removes `crews` rows, so a world opened in one keeps a completed build's row, and the next
   build at that anchor, whoever starts it, runs at 4 cells a beat once the world is back in this build. No item appears,

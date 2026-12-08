@@ -660,3 +660,74 @@ fn a_strict_seat_cannot_auto_build() {
     assert_eq!((out.accepted, ItemNote::from_wire(out.note)), (false, ItemNote::NotHere));
     assert_eq!(crate::plan_build_panel::build_refusal_words(ItemNote::from_wire(out.note)), "Auto build isn't open to this seat here. Use Guided.");
 }
+
+/// A 3 x 1 x 8 stone wall: 24 cells, so a few beats of either pace are still under way after `press`'s ticks.
+fn wall() -> (Vec<u8>, [u8; 32]) {
+    body_of((3, 1, 8), (0..3).flat_map(|rx| (0..8).map(move |ry| crate::plan::CapturedCell { rx, ry, rz: 0, block_id: crate::block::STONE })).collect())
+}
+
+/// A Village-stage Place (Food, Wood, Stone and Iron plentiful), alive, over the anchor's chunk column, founded by
+/// someone else; `member` adds a member row for the joiner's key. The world has a pace and is out of Creative.
+fn village(hs: &mut HostedServer, a: [i32; 3], member: Option<AuthorKey>) {
+    use crate::places::state::{Member, PlaceKey, RungState, Stage, FULL};
+    let w = &mut hs.server.world;
+    w.pace = 2;
+    w.places.creative = false;
+    let key = PlaceKey::new(a[0].div_euclid(16), a[2].div_euclid(16));
+    let hearth = (a[0] + 6, a[1] + 1, a[2]);
+    w.set_block(hearth.0, hearth.1, hearth.2, crate::block::HEARTH);
+    w.places.found_hearth(key, Some(AuthorKey::Npub("npub1someoneelse".into())), hearth, 0).expect("founded");
+    let p = w.places.places.get_mut(&key).unwrap();
+    if let Some(k) = member {
+        p.members.insert(k, Member { joined_seq: 9, joined_lived_day: 1, last_name: "Sam".into() });
+    }
+    for (i, r) in p.rungs.iter_mut().enumerate() {
+        let on = i < 4;
+        *r = RungState { progress: if on { FULL } else { 0 }, plentiful: on };
+    }
+    p.life = 800;
+    p.life_known = true;
+    p.was_alive = true;
+    assert!(p.alive());
+    assert_eq!(p.stage(), Stage::Village);
+}
+
+/// Start the joiner's wall at `a` and return the largest stride its cursor makes on any one tick after the start.
+fn joined_wall_stride(hs: &mut HostedServer, u: &mut Up, a: [i32; 3]) -> usize {
+    let slot = u.j.slot;
+    give(hs, slot, crate::block::STONE, 24);
+    let (marker, rows) = quote_with(hs, u, 1, a, 0, 0, wall()).expect("Ready");
+    let out = press(hs, u, 2, 1, a, 0, marker, 0, &rows);
+    assert!(out.accepted, "{:?}", refused(&out));
+    let mut before = anchor_at(hs, a).expect("still building").placed_index;
+    let mut stride = 0;
+    for _ in 0..4 {
+        run(hs, &mut [u], 1);
+        let Some(now) = anchor_at(hs, a).map(|d| d.placed_index) else { break };
+        stride = stride.max(now - before);
+        before = now;
+    }
+    stride
+}
+
+/// Tier 3 S7 joined (T §8): a joiner who is a member of a Village over the site gets the crew for its Plan build
+/// (its npub key, the anchor's column, its own Survival build) and the build stamps at crew pace.
+#[test]
+fn a_member_joiners_plan_build_gets_the_crew() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-crew-member");
+    let k = key_of(&hs, u.j.slot);
+    village(&mut hs, a, Some(k));
+    let stride = joined_wall_stride(&mut hs, &mut u, a);
+    assert!(hs.server.world.places.crews.contains(&(a[0], a[1], a[2])), "the crew row is granted");
+    assert_eq!(stride, crate::places::crews::CREW_CELLS_PER_BEAT, "a beat stamps at crew pace");
+}
+
+/// The same Village with the joiner a guest (no member row): no crew, the ordinary pace.
+#[test]
+fn a_guest_joiners_plan_build_gets_no_crew() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-crew-guest");
+    village(&mut hs, a, None);
+    let stride = joined_wall_stride(&mut hs, &mut u, a);
+    assert!(!hs.server.world.places.crews.contains(&(a[0], a[1], a[2])), "no crew row for a guest");
+    assert_eq!(stride, crate::plan::BLOCKS_PER_BUILD_TICK, "the ordinary pace");
+}

@@ -2283,8 +2283,8 @@ calls": whether a copied Plan may be a Save As parent (default no); the washed t
 
 ### S7. Crews
 - [x] Local seats (2026-12-03, T §8 as built): the grant at a seat's Auto start, the pace read, the scrubs, the restore
-      filter, the panel line and toast, dust and hammer motes. Joined Crews wait for S6b.
-- [ ] The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
+      filter, the panel line and toast, dust and hammer motes. Joined Crews: a joiner's S6b-2 Plan build is granted by the same rule (2026-12-08).
+- [x] (as built, local and joined) The crew flag as a row in field 64's `crews` list (reserved in S1; `ConstructionAnchorData` must not grow);
       pace 4, never scaled by head count; free-class cells per T §6.2's Plan-build rule; villager site animation
       where villagers exist; works with none on a dedicated server.
 
