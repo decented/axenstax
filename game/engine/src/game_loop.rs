@@ -27449,17 +27449,6 @@ impl super::GameState {
         false
     }
 
-    /// World chat (Phase 2) — turn one delivered line into a `ChatLine` of
-    /// the right kind for the HUD. `System` lines carry their own text
-    /// verbatim (there's no speaker to prefix); `Player`/`Room` lines are
-    /// prefixed with the server-chosen `from_name`. Native-only — the web
-    /// build never receives a `ChatDeliverPacket` to convert (see
-    /// `send_chat_line`).
-    #[cfg(not(target_arch = "wasm32"))]
-    ///
-    /// `look_alike` is the speaker's look-alike warning (Tier 3 S10 decision 12,
-    /// [`crate::chat_rules::Hearing::look_alike`]); it sits between the name and the words, on the
-    /// same line, so it hides with the line when the seats change.
     /// Guardian copy GC-2 — whether this machine's seat (seat 0, the one persona) has its chat
     /// copied to a grown-up now. Sent on every input as `InputPacket.chat_copied`. Never on the web.
     pub(crate) fn seat_chat_copied(&self) -> bool {
@@ -27473,6 +27462,17 @@ impl super::GameState {
         }
     }
 
+    /// World chat (Phase 2) — turn one delivered line into a `ChatLine` of
+    /// the right kind for the HUD. `System` lines carry their own text
+    /// verbatim (there's no speaker to prefix); `Player`/`Room` lines are
+    /// prefixed with the server-chosen `from_name`. Native-only — the web
+    /// build never receives a `ChatDeliverPacket` to convert (see
+    /// `send_chat_line`).
+    #[cfg(not(target_arch = "wasm32"))]
+    ///
+    /// `look_alike` is the speaker's look-alike warning (Tier 3 S10 decision 12,
+    /// [`crate::chat_rules::Hearing::look_alike`]); it sits between the name and the words, on the
+    /// same line, so it hides with the line when the seats change.
     pub(crate) fn chat_line_for_delivery(
         deliver: &crate::protocol::ChatDeliverPacket,
         tick: u64,
