@@ -186,3 +186,31 @@ fn the_trigger_fires_at_each_working_arch() {
     assert!(!gates::is_working(&w, dark));
     assert!(ride(&mut w, &mut ecs, inside(5)).is_empty(), "a dark arch fires nothing");
 }
+
+/// Review major 1 — two working arches whose run-ups lie either side of one Signal Lamp: the lamp block is drawn
+/// once, for the first arch in line order, so it never shows two looks at once.
+#[test]
+fn a_lamp_shared_by_two_working_arches_is_drawn_once() {
+    use crate::gate_lamp::{self, Look};
+    let (mut w, keys) = junction_world(1);
+    // A second arch two blocks east of the first, built by hand inside the first's cleared rig: it shares the
+    // first's east post, and its run-up's first cell is beside the first arch's lamp too.
+    let x = inside(0).0 + 2;
+    for z in 24..=40 {
+        w.set_block(x, Y, z, crate::rail::TRACK);
+    }
+    for dy in 0..=3 {
+        w.set_block(x + 1, Y + dy, 40, block::STONE);
+    }
+    w.set_block(x, Y + 3, 40, block::GATE_ARCH);
+    let second = (x, Y + 3, 40);
+    gates::set_line(&mut w, second, persona(1)).unwrap();
+    raise_station(&mut w, SIZE_FULL);
+    assert_eq!(working(&w), vec![keys[0], second], "both work");
+    let shared = gates::lamp_cells(&w, keys[0])[0];
+    assert!(gates::lamp_cells(&w, second).contains(&shared), "the rig shares the lamp");
+    let first = keys[0];
+    let drawn = gate_lamp::own_world(&w, |k| Some(if k == first { Look::Green } else { Look::Red }));
+    let on_shared: Vec<Look> = drawn.iter().filter(|(c, _)| *c == shared).map(|(_, l)| *l).collect();
+    assert_eq!(on_shared, vec![Look::Green], "the shared lamp shows the first arch's look, once");
+}

@@ -70,8 +70,15 @@ pub fn joined(world: &World, told: &RemoteGates) -> Vec<(Cell, Look)> {
     out
 }
 
+/// S12b (review major 1) — a Signal Lamp block is drawn for one arch only: two run-ups of a junction can lie
+/// either side of one lamp, and each arch would otherwise draw its own look on the same block. The first arch to
+/// claim a lamp (line order on the host's own machine, keystone order on a joined client) keeps it.
 fn push_lamp(world: &World, keystone: Cell, look: Look, out: &mut Vec<(Cell, Look)>) {
-    out.extend(gates::lamp_cells(world, keystone).into_iter().map(|cell| (cell, look)));
+    for cell in gates::lamp_cells(world, keystone) {
+        if !out.iter().any(|(c, _)| *c == cell) {
+            out.push((cell, look));
+        }
+    }
 }
 
 /// D5 — the hover line at an arch a viewer was told `(lamp, has_line)` of: [`A_LINE_ELSEWHERE`] when it has

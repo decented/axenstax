@@ -1073,6 +1073,13 @@ world keeps its one line. An arch outside the Station's place is never one of it
   a joiner sees the Station's state on the Site Board and in the Cornerstone view as it does the Lighthouse's).
 - *The dark arch's line is unchanged:* "One line runs from here. A Station lets a place hold more." (still true in a place
   whose Station is full: it is the line the window shows for any dark arch with a valid layout).
+- *A shared Signal Lamp* (review major 1): two run-ups of a junction may lie either side of one lamp block. The lamp is
+  drawn once, for the first arch that claims it (line order on the host's machine, keystone order on a joined client),
+  so it never shows two looks; the second arch's rider reads the first arch's colour there (a known limit; give each arch
+  its own lamp).
+- *An older build opening a world with a Station* (review known limit): a pre-S12b build does not know Work id 2, refuses
+  the whole field 69 at load and saves the world with no Works, the Lighthouse included. Open a Station world only in
+  S12b or later.
 - *Still not built (unchanged from S12a):* joiners riding out, `ItemAction::Gate`, `home_lines.json`, a cart on arrival, the
   Keep arch, letters and visas (S13).
 
