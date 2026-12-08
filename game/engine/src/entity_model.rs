@@ -303,6 +303,7 @@ static MODEL_CACHE: std::sync::LazyLock<std::collections::HashMap<MobType, Vec<M
         m.insert(MobType::Berserker, roster::polish(MobType::Berserker, villager_model()));
         m.insert(MobType::Knight, roster::polish(MobType::Knight, villager_model()));
         m.insert(MobType::Crab, roster::polish(MobType::Crab, retint(MobType::Crab, animals::crab())));
+        m.insert(MobType::Blimp, blimp_model());
         m
     });
 
@@ -748,6 +749,32 @@ fn hyena_model() -> Vec<ModelPart> {
 /// (non-animated) box such as a body, head, ear, or tail.
 fn box_part(origin: Vec3, size: Vec3, tex: [u32; 6]) -> ModelPart {
     ModelPart { origin, size, pivot: Vec3::ZERO, animated: false, phase: 0.0, tex_faces: tex, pitch_tracks_look: false }
+}
+
+/// Tier 3 S8b — the blimp: a canvas gas bag in the top two-thirds of its 3 x 3 x 3 hull (the foot
+/// is the hull's floor centre), a dark band round its waist, a small plank gondola on the floor
+/// slung from two struts, and a tail fin at the back (+z; a model's front is -z). Nothing animates:
+/// it flies, it does not walk, so every part is a static box.
+fn blimp_model() -> Vec<ModelPart> {
+    use crate::block::{TEX_DARK_OAK_PLANKS, TEX_SAIL_BROWN, TEX_SAIL_LIGHT_GREY, TEX_SAIL_WHITE, TEX_SPRUCE_PLANKS};
+    let canvas = [TEX_SAIL_WHITE; 6];
+    let mut parts = vec![
+        // The gas bag, y 1.05..2.85, and its rounded nose and tail caps (3.0 long in all).
+        box_part(Vec3::new(0.0, 1.95, 0.0), Vec3::new(2.6, 1.8, 2.6), canvas),
+        box_part(Vec3::new(0.0, 1.95, -1.4), Vec3::new(2.0, 1.3, 0.2), canvas),
+        box_part(Vec3::new(0.0, 1.95, 1.4), Vec3::new(2.0, 1.3, 0.2), canvas),
+        // The dark band round the bag's waist.
+        box_part(Vec3::new(0.0, 1.95, 0.0), Vec3::new(2.66, 1.86, 0.3), [TEX_SAIL_BROWN; 6]),
+        // The gondola on the hull's floor.
+        box_part(Vec3::new(0.0, 0.3, 0.0), Vec3::new(1.2, 0.6, 1.6), [TEX_DARK_OAK_PLANKS; 6]),
+    ];
+    // Two struts from the gondola's rim up into the bag.
+    for x in [-0.5, 0.5] {
+        parts.push(box_part(Vec3::new(x, 0.85, 0.0), Vec3::new(0.08, 0.5, 0.08), [TEX_SPRUCE_PLANKS; 6]));
+    }
+    // The tail fin, standing on the bag's back end.
+    parts.push(box_part(Vec3::new(0.0, 2.55, 1.3), Vec3::new(0.08, 0.7, 0.6), [TEX_SAIL_LIGHT_GREY; 6]));
+    parts
 }
 
 /// An animated leg — pivots at the hip (top-centre of the leg) so the

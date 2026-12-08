@@ -6,5 +6,7 @@ width = 2.0
 height = 3.0
 color = [0.92, 0.88, 0.78]
 health = 1
-speed = 0.0
+# Blocks per second, the toml's unit: blimp::STEER_SPEED (0.10 a tick) x 20. Nothing reads it
+# to move the blimp (no MobAi; `blimp::step` steers it); it keeps the roster honest.
+speed = 2.0
 name = "Blimp"

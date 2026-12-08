@@ -1878,7 +1878,7 @@ mod tests {
     }
 
     #[test]
-    fn the_catalogue_has_359_cards() {
+    fn the_catalogue_has_367_cards() {
         // Exact count locks the catalogue size (295 as of 2026-09-07: 294 prior
         // + 1, the Windmill card, Wind/Copper/Electricity wave §2.2. The 294
         // was 293 + the Water Wheel card, Spec 48 Phase 4; the 293 was 292 +
@@ -1904,7 +1904,8 @@ mod tests {
         // 363 as of Tier 3 S8a: + the Gas Works.
         // 364 as of Tier 3 S8g-1: + the Grappling Hook.
         // 366 as of the Tier 3 S9 merge: + the Cornerstone (the Foundation Stone of a Great Work) and the Keystone.
-        assert_eq!(all_cards().len(), 366, "catalogue size changed to {}", all_cards().len());
+        // 367 as of Tier 3 S8b: + the Blimp Envelope.
+        assert_eq!(all_cards().len(), 367, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

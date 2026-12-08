@@ -339,6 +339,13 @@ mod tests {
 
     const FLOOR: i32 = 64;
 
+    /// The mob roster's speed (blocks a second) is the steer's, so the toml cannot drift from it.
+    #[test]
+    fn the_roster_speed_is_the_steer_speed() {
+        let def = crate::mob::mob_def(crate::mob::MobType::Blimp);
+        assert!((def.speed - STEER_SPEED * 20.0).abs() < 1e-4, "blimp.toml speed {} vs steer {}", def.speed, STEER_SPEED * 20.0);
+    }
+
     /// A stone floor under (x, z) in -3..=3 (it conjures the chunks), and an ECS.
     fn ground() -> (World, hecs::World) {
         let mut w = World::new();

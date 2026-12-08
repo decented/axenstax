@@ -746,7 +746,8 @@ mod tests {
         // HempSeeds (Brown/Cyan/Magenta dyes, Lead/Cloth/Canvas, the three
         // flower seeds, the Bellows, and the three carts) had drifted off.
         // 2026-06-22: +2 — WaterBucket + LavaBucket (Buckets MC-parity).
-        assert_eq!(ALL_MATERIAL_IDS.len(), 169);
+        // Tier 3 S8b: 170, + the Blimp Envelope.
+        assert_eq!(ALL_MATERIAL_IDS.len(), 170);
         // ...and the count above is not a guess: it is the number of variants the enum is
         // declared with, read from its source, and every one of them is in the table.
         let source = include_str!("item.rs");

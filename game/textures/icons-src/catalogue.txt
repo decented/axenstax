@@ -554,3 +554,4 @@
 100a6 CatTreat
 100a7 CrabClaw
 100a8 ReachClaw
+100a9 BlimpEnvelope
