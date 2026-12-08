@@ -135,11 +135,15 @@ pub fn steer(ecs: &mut hecs::World, world: &World, mount: hecs::Entity, input: &
 /// The species pass's turn for every blimp (every path, once a tick): refill one standing within reach
 /// of a working Gas Works; hold an unridden one still (it hovers and burns nothing); give a ridden one
 /// this tick's wind nudge for [`steer`].
-pub fn rest(ecs: &mut hecs::World, world: &World, tick: u64, wind: crate::wind::WindSample) {
+///
+/// P3 — first, a blimp is hooked this tick when any body's rope cell (`rope_cells`) is its keel (the
+/// caller then rebuilds [`World::sky_hulls`] with [`sky_hulls`]).
+pub fn rest(ecs: &mut hecs::World, world: &World, tick: u64, wind: crate::wind::WindSample, rope_cells: &[glam::IVec3]) {
     for (_, (pos, vel, data, ridden)) in ecs
         .query::<(&Position, &mut Velocity, &mut BlimpData, Option<&crate::entity::Ridden>)>()
         .iter()
     {
+        let _ = rope_cells; // RED stub: no rope hooks a blimp yet
         if grounded(world, pos.0) && near_working_gas_works(world, pos.0, tick) {
             data.gas = (data.gas + REFILL_PER_TICK).min(GAS_FULL);
         }
@@ -150,6 +154,49 @@ pub fn rest(ecs: &mut hecs::World, world: &World, tick: u64, wind: crate::wind::
             vel.0 = Vec3::ZERO;
         }
     }
+}
+
+/// Tier 3 S8b P3 — a blimp's hull as a grapple sees it: its keel (the foot cell, where a hook takes
+/// it, on the face below) and the box its hull cells fill ([`hull_cells`]: 3 x 3 columns round the
+/// foot cell, 3 high). Kept in [`World::sky_hulls`], never saved or sent.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SkyHull {
+    pub keel: glam::IVec3,
+    pub min: Vec3,
+    pub max: Vec3,
+}
+
+impl SkyHull {
+    /// The hull of a blimp whose foot stands at `foot`.
+    pub fn at(foot: Vec3) -> Self {
+        let keel = foot.floor().as_ivec3();
+        let k = keel.as_vec3();
+        Self { keel, min: k + Vec3::new(-1.0, 0.0, -1.0), max: k + Vec3::new(2.0, 3.0, 2.0) }
+    }
+
+    /// How far along unit `dir` from `eye` the ray enters this hull, if it does ahead of the eye
+    /// (an eye inside the hull sees nothing of it).
+    pub fn ray_entry(&self, eye: Vec3, dir: Vec3) -> Option<f32> {
+        let (mut t0, mut t1) = (f32::NEG_INFINITY, f32::INFINITY);
+        for a in 0..3 {
+            let (o, d, lo, hi) = (eye[a], dir[a], self.min[a], self.max[a]);
+            if d.abs() < 1e-9 {
+                if o < lo || o > hi {
+                    return None;
+                }
+            } else {
+                let (a0, a1) = ((lo - o) / d, (hi - o) / d);
+                t0 = t0.max(a0.min(a1));
+                t1 = t1.min(a0.max(a1));
+            }
+        }
+        (t0 > 0.0 && t0 <= t1).then_some(t0)
+    }
+}
+
+/// The hulls of every blimp in `ecs`, for [`World::sky_hulls`].
+pub fn sky_hulls(ecs: &hecs::World) -> Vec<SkyHull> {
+    ecs.query::<(&Position, &BlimpData)>().iter().map(|(_, (p, _))| SkyHull::at(p.0)).collect()
 }
 
 /// Spawn a blimp standing at `foot` (the middle of its foot cell's floor), holding `gas` (capped full).
@@ -373,7 +420,12 @@ mod tests {
 
     /// One authority tick: the species pass (`rest`), then the seat's steer if ridden, then physics.
     fn tick(world: &World, ecs: &mut hecs::World, b: hecs::Entity, input: Option<&SeatInput>, wind: crate::wind::WindSample, t: u64) -> Option<Dismount> {
-        rest(ecs, world, t, wind);
+        tick_roped(world, ecs, b, input, wind, t, &[])
+    }
+
+    /// [`tick`] with these rope cells out this tick (P3).
+    fn tick_roped(world: &World, ecs: &mut hecs::World, b: hecs::Entity, input: Option<&SeatInput>, wind: crate::wind::WindSample, t: u64, ropes: &[glam::IVec3]) -> Option<Dismount> {
+        rest(ecs, world, t, wind, ropes);
         let off = input.and_then(|k| crate::riding::steer(ecs, world, b, k, &mut RideState::default()));
         crate::entity::tick_entities(ecs, world, &crate::block::BlockRegistry::new());
         off
@@ -436,7 +488,7 @@ mod tests {
         }
         let b2 = aloft(&world, &mut ecs, (FLOOR + 5) as f32, 0);
         for t in 0..400 {
-            rest(&mut ecs, &world, t, CALM);
+            rest(&mut ecs, &world, t, CALM, &[]);
             crate::riding::steer(&mut ecs, &world, b2, &keys(0.0, false, false), &mut RideState::default());
             crate::entity::tick_entities(&mut ecs, &world, &crate::block::BlockRegistry::new());
         }
@@ -499,13 +551,13 @@ mod tests {
         let b = spawn(&mut ecs, Vec3::new(0.5, (FLOOR + 1) as f32, 0.5), 0);
         let one = |world: &World, ecs: &mut hecs::World| {
             ecs.get::<&mut BlimpData>(b).unwrap().gas = 0;
-            rest(ecs, world, NOW, CALM);
+            rest(ecs, world, NOW, CALM, &[]);
             ecs.get::<&BlimpData>(b).unwrap().gas
         };
         set_last(&mut world, Some(NOW - 10));
         assert_eq!(one(&world, &mut ecs), REFILL_PER_TICK, "grounded, 3 blocks from a working Gas Works");
         ecs.get::<&mut BlimpData>(b).unwrap().gas = GAS_FULL - 5;
-        rest(&mut ecs, &world, NOW, CALM);
+        rest(&mut ecs, &world, NOW, CALM, &[]);
         assert_eq!(gas(&ecs, b), GAS_FULL, "capped at full");
         set_last(&mut world, None);
         assert_eq!(one(&world, &mut ecs), 0, "a Gas Works never charged");
@@ -536,10 +588,10 @@ mod tests {
         }
         let dx = pos(&ecs, b).x - 0.5;
         assert!((dx - 10.0 * WIND_NUDGE).abs() < 1e-3, "ridden: {WIND_NUDGE} a tick downwind: {dx}");
-        ecs.get::<&mut BlimpData>(b).unwrap().hooked = true;
         let at = pos(&ecs, b);
+        let keel = SkyHull::at(at).keel;
         for t in 0..10 {
-            tick(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, t);
+            tick_roped(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, t, &[keel]);
         }
         assert_eq!(pos(&ecs, b), at, "hooked: it holds still");
     }
@@ -553,4 +605,94 @@ mod tests {
         assert_eq!(crate::riding::mount_toast(MobType::Blimp), MOUNT_HINT);
     }
 
+    // ---- P3: the grapple on the blimp ----
+
+    use crate::grapple::{self, AnchorState};
+
+    fn keel_of(ecs: &hecs::World, b: hecs::Entity) -> glam::IVec3 {
+        SkyHull::at(pos(ecs, b)).keel
+    }
+
+    #[test]
+    fn a_hooked_blimp_holds_still() {
+        let (world, mut ecs) = ground();
+        let gale = crate::wind::WindSample { speed: 1.0, direction: 2 };
+        let b = aloft(&world, &mut ecs, (FLOOR + 10) as f32, GAS_FULL);
+        ride(&mut ecs, b);
+        let at = pos(&ecs, b);
+        let keel = keel_of(&ecs, b);
+        let fuel = gas(&ecs, b);
+        for t in 0..20 {
+            assert_eq!(tick_roped(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, t, &[keel]), None);
+            assert_eq!(pos(&ecs, b), at, "tick {t}: keys held and a gale, but the rope holds it");
+        }
+        assert!(ecs.get::<&BlimpData>(b).unwrap().hooked, "it knows it is hooked");
+        assert!(gas(&ecs, b) < fuel, "a ridden blimp still burns while it waits");
+        assert_eq!(tick_roped(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, 20, &[keel + glam::IVec3::X]), None);
+        assert_ne!(pos(&ecs, b), at, "a rope on another cell holds nothing");
+        let at = pos(&ecs, b);
+        tick(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, 21);
+        assert!(pos(&ecs, b).y > at.y && !ecs.get::<&BlimpData>(b).unwrap().hooked, "released: it climbs again");
+    }
+
+    #[test]
+    fn a_low_gas_blimp_under_a_rope_holds_until_released_then_sinks() {
+        let (world, mut ecs) = ground();
+        let b = aloft(&world, &mut ecs, (FLOOR + 10) as f32, GAS_LOW);
+        ride(&mut ecs, b);
+        let at = pos(&ecs, b);
+        let keel = keel_of(&ecs, b);
+        for t in 0..40 {
+            tick_roped(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, t, &[keel]);
+        }
+        assert_eq!(pos(&ecs, b), at, "low on gas, but the rope holds it up");
+        for t in 40..60 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, t);
+        }
+        let dy = at.y - pos(&ecs, b).y;
+        assert!((dy - 20.0 * LOW_SINK).abs() < 1e-3, "released: it sinks {LOW_SINK} a tick: {dy}");
+    }
+
+    #[test]
+    fn a_rope_on_a_blimp_holds_and_lets_go_when_it_is_recovered_or_gone() {
+        let reg = crate::block::BlockRegistry::new();
+        let (mut world, mut ecs) = ground();
+        // Aloft, hooked from below: the keel's underside.
+        let b = aloft(&world, &mut ecs, (FLOOR + 8) as f32, GAS_FULL);
+        world.sky_hulls = sky_hulls(&ecs);
+        let foot = Vec3::new(0.5, (FLOOR + 1) as f32, 0.5);
+        let eye = foot + Vec3::Y * 1.6;
+        let rope = grapple::fire(eye, Vec3::Y, foot, &world, &reg).expect("the hook takes the hull");
+        assert_eq!((rope.cell, rope.face), (keel_of(&ecs, b), grapple::FACE_DOWN));
+        assert!(grapple::cell_in_domain(rope.cell));
+        assert_eq!(grapple::anchor_state(&rope, &world, &reg), AnchorState::Holds, "the keel cell is air, but the hull holds");
+        // It moves: the keel cell is air and the rope goes as Broken.
+        ecs.get::<&mut Position>(b).unwrap().0.x += 2.0;
+        world.sky_hulls = sky_hulls(&ecs);
+        assert_eq!(grapple::anchor_state(&rope, &world, &reg), AnchorState::Broken, "moved");
+        // Gone.
+        ecs.despawn(b).unwrap();
+        world.sky_hulls = sky_hulls(&ecs);
+        assert_eq!(grapple::anchor_state(&rope, &world, &reg), AnchorState::Broken, "gone");
+        // Grounded, hooked from the side: a block nearer than the hull wins.
+        let g = spawn(&mut ecs, Vec3::new(0.5, (FLOOR + 1) as f32, 0.5), GAS_FULL);
+        world.sky_hulls = sky_hulls(&ecs);
+        let side = Vec3::new(-2.5, (FLOOR + 1) as f32, 0.5);
+        let rope = grapple::fire(side + Vec3::Y * 1.6, Vec3::X, side, &world, &reg).expect("the hull's side");
+        assert_eq!(rope.cell, keel_of(&ecs, g), "any face of the hull hooks its keel");
+        world.set_block(-2, FLOOR + 2, 0, crate::block::STONE);
+        let nearer = grapple::fire(Vec3::new(-2.9, (FLOOR + 2) as f32 + 0.6, 0.5), Vec3::X, side, &world, &reg);
+        assert_eq!(nearer.map(|r| r.cell), Some(glam::IVec3::new(-2, FLOOR + 2, 0)), "a block in the way is nearer: it takes the hook");
+        world.set_block(-2, FLOOR + 2, 0, crate::block::AIR);
+        world.set_block(-3, FLOOR + 3, 0, crate::block::STONE);
+        let stopped = grapple::fire(Vec3::new(-3.5, (FLOOR + 2) as f32 + 0.6, 0.5), Vec3::X, side, &world, &reg);
+        assert_eq!(stopped.map(|r| r.cell), Some(keel_of(&ecs, g)), "a block beside the ray does not");
+        // Recovery is refused while the rope holds it, then it comes back and the rope lets go.
+        rest(&mut ecs, &world, 0, CALM, &[rope.cell]);
+        assert!(!recover(&mut ecs, &world, g) && ecs.contains(g), "hooked: no recovery");
+        rest(&mut ecs, &world, 1, CALM, &[]);
+        assert!(recover(&mut ecs, &world, g), "unhooked: it comes back");
+        world.sky_hulls = sky_hulls(&ecs);
+        assert_eq!(grapple::anchor_state(&rope, &world, &reg), AnchorState::Broken, "recovered");
+    }
 }

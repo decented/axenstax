@@ -1010,6 +1010,11 @@ pub struct World {
     /// emptied by [`World::clear`] and by every Places restore, and it never
     /// changes what a machine does.
     pub(crate) bloomery_feed: crate::places::mill::FeedMemo,
+    /// Tier 3 S8b P3 — every blimp's hull as a grapple sees it (`blimp::SkyHull`). Transient:
+    /// never saved, digested or sent. The authority's blimp pass (`blimp::rest`) rebuilds it each
+    /// tick from the ECS; a joined client rebuilds it from the mob mirror's raw blimp positions
+    /// when a state update lands. Emptied by [`World::clear`].
+    pub sky_hulls: Vec<crate::blimp::SkyHull>,
     /// Tier 3 S3 (T §5.2) — the cells of logs a Sawmill felled since the leaf-decay pass last ran, each
     /// with the mill that felled it: a machine phase holds no `LeafDecaySystem`, so it leaves them here
     /// and the pass that owns decay (the host client's, or a dedicated server's) drains them into
@@ -1148,6 +1153,7 @@ impl World {
             free_cells: std::collections::BTreeMap::new(),
             places_memo: crate::bloom::natural::NaturalCache::default(),
             bloomery_feed: crate::places::mill::FeedMemo::default(),
+            sky_hulls: Vec::new(),
             log_falls: Vec::new(),
         }
     }
@@ -2471,6 +2477,7 @@ impl World {
         self.places = crate::places::state::Places::default();
         self.free_cells.clear();
         self.places_memo.clear();
+        self.sky_hulls.clear();
         self.bloomery_feed.clear();
         self.log_falls.clear();
         // Plan registry deliberately preserved — engine-bundled

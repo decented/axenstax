@@ -50,6 +50,9 @@ pub const FACE_NORMALS: [IVec3; 6] = [
     IVec3::new(0, 0, -1),
 ];
 
+/// The index of the downward face in [`FACE_NORMALS`] (a blimp's keel takes the hook there).
+pub const FACE_DOWN: u8 = 3;
+
 /// The face index of a unit normal, `None` for the zero normal (a ray that starts inside a block).
 pub fn face_of(normal: [i32; 3]) -> Option<u8> {
     FACE_NORMALS.iter().position(|n| n.to_array() == normal).map(|i| i as u8)
@@ -98,10 +101,31 @@ pub fn cell_in_domain(cell: IVec3) -> bool {
 /// id is solid (metadata ignored: a door hooks open or shut). Entities are never tested. A cell in
 /// an unloaded column stops it as a miss, and so does a ray that starts inside a solid block (no
 /// face). The rope's length is the hand-to-anchor distance, clamped to [`MIN_LEN`]..=[`MAX_LEN`].
+///
+/// Tier 3 S8b P3 — the ray also meets every blimp hull in [`World::sky_hulls`], and the nearer of
+/// block stop and hull wins. A hull takes the hook on its keel's underside:
+/// `Rope { cell: keel, face: DOWN, .. }`.
 pub fn fire(eye: Vec3, look: Vec3, foot: Vec3, world: &World, registry: &BlockRegistry) -> Option<Rope> {
     let hit = crate::raycast::cast_ray_with(eye, look, RANGE, world, registry, |c, b, r| {
         !column_loaded(world, c[0], c[2]) || r.is_solid(b)
-    })?;
+    });
+    let stop = hit.as_ref().map_or(RANGE, |h| h.distance.min(RANGE));
+    let dir = look.normalize_or_zero();
+    let hull = world
+        .sky_hulls
+        .iter()
+        .filter_map(|h| h.ray_entry(eye, dir).map(|t| (t, h.keel)))
+        .filter(|(t, _)| *t <= stop && false) // RED stub: hulls not cast yet
+        .min_by(|a, b| a.0.total_cmp(&b.0));
+    if let Some((_, keel)) = hull {
+        if !cell_in_domain(keel) {
+            return None;
+        }
+        let mut rope = Rope { cell: keel, face: FACE_DOWN, length: MIN_LEN, taut: false };
+        rope.length = (rope.anchor() - (foot + HAND)).length().clamp(MIN_LEN, MAX_LEN);
+        return Some(rope);
+    }
+    let hit = hit?;
     if hit.distance > RANGE || !registry.is_solid(hit.block) || !column_loaded(world, hit.block_pos[0], hit.block_pos[2]) {
         return None;
     }
@@ -136,9 +160,14 @@ pub enum AnchorState {
 }
 
 /// [`AnchorState`] of `rope` in `world`.
+///
+/// Tier 3 S8b P3 — a rope whose cell is a blimp's keel (in [`World::sky_hulls`]) holds; a blimp that
+/// moved or went back to an Envelope leaves its keel cell air, so the rope goes as `Broken`.
 pub fn anchor_state(rope: &Rope, world: &World, registry: &BlockRegistry) -> AnchorState {
     let c = rope.cell;
-    if !column_loaded(world, c.x, c.z) {
+    if false && world.sky_hulls.iter().any(|h| h.keel == c) { // RED stub
+        AnchorState::Holds
+    } else if !column_loaded(world, c.x, c.z) {
         AnchorState::Unknown
     } else if registry.is_solid(world.get_block(c.x, c.y, c.z)) {
         AnchorState::Holds

@@ -6171,6 +6171,7 @@ impl super::GameState {
                 &self.world.places, self.world.pace, s.player.pos, self.tick_counter, s.struck_hostile_tick,
             )).collect(),
             local_slots: (0..self.players.len()).collect(),
+            rope_cells: self.players.iter().filter_map(|s| s.player.rope.map(|r| r.cell)).collect(),
             ..Default::default()
         }
     }
@@ -25207,6 +25208,10 @@ impl super::GameState {
             &mut self.remote_projectiles,
             joined.then_some(&mut self.remote_mobs),
         );
+        // Tier 3 S8b P3 — a joined client's grapple sees the blimps where the server last put them.
+        if joined && !pending_entity_batches.is_empty() {
+            self.world.sky_hulls = self.remote_mobs.blimp_hulls();
+        }
         // The mirror glides every frame between the server's (changed-only)
         // updates.
         if joined {

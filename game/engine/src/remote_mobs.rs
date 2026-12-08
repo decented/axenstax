@@ -426,6 +426,17 @@ impl RemoteMobs {
         Some(glam::Vec2::new(v.x, v.z).length() * 20.0)
     }
 
+    /// Tier 3 S8b P3 — every mirrored blimp's hull at the position the server last sent (raw, not
+    /// the glide), for `World::sky_hulls` on a joined client.
+    pub fn blimp_hulls(&self) -> Vec<crate::blimp::SkyHull> {
+        self.ecs
+            .query::<(&MobKind, &Mirrored)>()
+            .iter()
+            .filter(|(_, (k, _))| k.0 == MobType::Blimp)
+            .map(|(_, (_, m))| crate::blimp::SkyHull::at(m.to))
+            .collect()
+    }
+
     /// Tier 3 S8b P2 — the gas band (`blimp::gas_band`, 0 = low) the server last sent for mirrored
     /// blimp `id`; `None` for anything else.
     pub fn blimp_gas_band(&self, id: u32) -> Option<u8> {

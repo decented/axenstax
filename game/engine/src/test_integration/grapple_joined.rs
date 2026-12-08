@@ -76,6 +76,9 @@ struct Joiner {
     outcomes: Vec<Reconciled>,
     /// Inputs that carried a fire, and their body epoch.
     fires_sent: Vec<(u64, u32)>,
+    /// Tier 3 S8b P3 — the mob mirror, folded in with each update; its blimps give this world's
+    /// `sky_hulls` as `game_loop` builds them.
+    mobs: crate::remote_mobs::RemoteMobs,
 }
 
 impl Joiner {
@@ -124,6 +127,7 @@ impl Joiner {
             compared: 0,
             outcomes: Vec::new(),
             fires_sent: Vec::new(),
+            mobs: Default::default(),
         };
         // Settle: the server's first echo is heard.
         for _ in 0..3 {
@@ -211,6 +215,14 @@ impl Joiner {
         hs.tick();
         self.ticks += 1;
         self.rc.poll();
+        // The mob mirror, as `game_loop` folds it in (and the hulls it gives, S8b P3).
+        let batches = std::mem::take(&mut self.rc.pending_entity_batches);
+        for b in &batches {
+            self.mobs.apply(&b.spawns, &b.updates, &b.despawns);
+        }
+        if !batches.is_empty() {
+            self.world.sky_hulls = self.mobs.blimp_hulls();
+        }
         // Life events arrive at once; updates after `lag` ticks.
         let epoch_before = self.pred.epoch();
         for ev in std::mem::take(&mut self.rc.pending_life_events) {
@@ -598,4 +610,39 @@ fn mount_and_dismount_in_one_poll_never_fires_the_old_shot() {
     }
     assert_eq!(j.server_rope(&hs).map(|r| r.cell.z), Some(WALL_Z), "the next G hooks on the server");
     assert_eq!(j.body.rope, j.server_rope(&hs), "and on the client");
+}
+
+/// Tier 3 S8b P3 — a joiner hooks the underside of a blimp over its head on both copies (its own
+/// from the mirror's hulls, the server's from its blimp pass), reels up off the floor and hangs:
+/// the blimp holds still and the echoes never correct the body.
+#[test]
+fn a_joiner_hooks_a_blimp_and_hangs_with_no_correction() {
+    let mut hs = start("blimp");
+    let mut j = Joiner::join(&mut hs, ARENA, 1);
+    let foot = Vec3::new(40.5, 86.0, 40.5);
+    let b = crate::blimp::spawn(&mut hs.server.ecs, foot, crate::blimp::GAS_FULL);
+    for _ in 0..4 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    let keel = crate::blimp::SkyHull::at(foot).keel;
+    assert_eq!(j.world.sky_hulls.iter().map(|h| h.keel).collect::<Vec<_>>(), vec![keel], "the mirror's hull is here");
+    j.outcomes.clear();
+    j.yaw = 0.0;
+    j.pitch = 1.5;
+    j.press();
+    j.step(&mut hs, PlayerIntent::default());
+    let rope = j.body.rope.expect("the keel is hooked");
+    assert_eq!((rope.cell, rope.face), (keel, crate::grapple::FACE_DOWN));
+    assert_eq!(j.server_rope(&hs), Some(rope), "the same rope on the server");
+    for n in 0..100 {
+        let jump_held = n < 40;
+        j.step(&mut hs, PlayerIntent { jump_held, ..Default::default() });
+    }
+    assert!(j.body.pos.y > 80.5, "reeled up off the floor: {}", j.body.pos.y);
+    assert_eq!(j.body.rope.map(|r| r.cell), Some(keel), "still hanging");
+    assert_eq!(j.body.rope, j.server_rope(&hs));
+    assert!(hs.server.ecs.get::<&crate::blimp::BlimpData>(b).unwrap().hooked, "the server's blimp is hooked");
+    assert_eq!(hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0, foot, "and holds still");
+    assert!(j.compared > 90, "compared {}", j.compared);
+    assert_eq!(j.corrections(), 0, "{:?}", j.outcomes);
 }

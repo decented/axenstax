@@ -3529,6 +3529,9 @@ impl GameServer {
         for (slot, sp) in self.players.iter().enumerate() {
             let here = if sp.server_simulated { sp.is_in_world() } else { sp.connected };
             bodies.positions.push(if here { sp.player.pos } else { crate::species_ai::ABSENT_PLAYER });
+            if here && let Some(rope) = sp.player.rope {
+                bodies.rope_cells.push(rope.cell);
+            }
             bodies.yaws.push(sp.yaw);
             bodies.spawn_protected.push(
                 (sp.server_simulated && crate::spawn_protection::shielded(sp))
