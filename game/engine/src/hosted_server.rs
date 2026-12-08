@@ -11438,6 +11438,13 @@ pub(crate) mod tests {
         out
     }
 
+    /// A joiner says whether its chat is copied, as its client's input does (sent raw, with an
+    /// explicit sequence number, so the test needs no personal window).
+    fn joiner_says_copied(rc: &crate::remote_client::RemoteClient, tick: u64, on: bool) {
+        let input = protocol::InputPacket { tick, health: 20.0, chat_copied: on, ..Default::default() };
+        rc.send_raw(&protocol::serialize_packet(protocol::PacketType::ClientInput, &input));
+    }
+
     /// The host's own seat says, over its loopback, whether its chat is copied.
     fn host_says_copied(hs: &mut HostedServer, tick: u64, on: bool) {
         let input = protocol::InputPacket { tick, health: 20.0, chat_copied: on, ..Default::default() };
@@ -11459,7 +11466,7 @@ pub(crate) mod tests {
         b.poll();
         assert!(b.copied().is_empty(), "nobody is copied yet");
 
-        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: true, ..Default::default() }).is_some());
+        joiner_says_copied(&a, 1001, true);
         hs.tick();
         assert!(hs.server.players[ia as usize].chat_copied);
         assert!(!hs.server.players[ib as usize].chat_copied, "a player who is not copied has no mark");
@@ -11480,7 +11487,7 @@ pub(crate) mod tests {
         assert!(!late.copied().contains(&ib));
 
         // Copy turns off: the mark clears.
-        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: false, ..Default::default() }).is_some());
+        joiner_says_copied(&a, 1002, false);
         hs.tick();
         assert!(!hs.server.players[ia as usize].chat_copied);
         assert_eq!(copied_events(&hs.local_transports[0]), vec![(ia, false)]);
@@ -11517,7 +11524,7 @@ pub(crate) mod tests {
         assert!(!crate::GameState::chat_line_for_delivery(said, 0, None).copied);
 
         // Copied: the joiner's own line, and the host's seat's line on its loopback.
-        assert!(a.send_input(&protocol::InputPacket { health: 20.0, chat_copied: true, ..Default::default() }).is_some());
+        joiner_says_copied(&a, 1003, true);
         hs.tick();
         hs.server.players[ia].chat_rate = crate::comms::RateLimiter::new();
         hs.handle_chat_say_packet(ia, "hello again");
