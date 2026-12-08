@@ -12592,9 +12592,6 @@ impl super::GameState {
                 return;
             }
 
-            // S11b G2: no Stash choice is shown while nothing uploads, so its flag is not read (a file read per
-            // paused frame) either.
-            let mut cloud_save = crate::save::STASH_UPLOADS && crate::save::load_world_meta(&self.world_name).cloud_save;
             // A scenario can lock creative (competition anti-cheat) — hides the
             // pause menu's "Switch to Creative" while such a run is active. So
             // does being in someone else's world: the host owns the mode.
@@ -12611,7 +12608,7 @@ impl super::GameState {
                     .as_ref()
                     .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
-            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), &mut cloud_save, is_trial, kept_autosave.as_deref());
+            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref());
             // World handover (M-A): world settings wait while play is held.
             #[cfg(not(target_arch = "wasm32"))]
             let clicked = self.handover_gate_pause_click(clicked);
@@ -12643,22 +12640,6 @@ impl super::GameState {
             }
 
             match clicked {
-                crate::menu::PAUSE_STASH_TOGGLED => {
-                    // The pause-menu Stash toggle was flipped — persist the new
-                    // value so the next Save honours it (and the lobby reflects
-                    // it). Mirrors the lobby world-card toggle. Native-only
-                    // trigger (the toggle button in `draw_pause_menu` is
-                    // `#[cfg(not(wasm32))]`); the web push-to-cloud branch that
-                    // used to live here was removed 2026-07-09 as confirmed dead
-                    // — see docs/superpowers/specs/2026-07-09-give-aliases-and-dead-web-stash-code.md.
-                    let mut meta = crate::save::load_world_meta(&self.world_name);
-                    meta.cloud_save = cloud_save;
-                    if self.persists_locally()
-                        && let Err(e) = crate::save::save_world_meta(&self.world_name, &meta)
-                    {
-                        log::error!("Failed to persist Stash toggle: {e}");
-                    }
-                }
                 crate::menu::PAUSE_RESUME => {
                     self.mode = GameMode::Playing;
                     self.reset_tick_timing();

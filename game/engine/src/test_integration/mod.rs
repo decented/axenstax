@@ -205,6 +205,7 @@ mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the pl
 mod garden_lint; // Tier 3 S9-6: every growth write site calls the garden's hook.
 mod socket_lint; // Tier 3 S9-5: only a judged commit counts a socket; every mover asks socket_refuses.
 mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
+mod outbound_write_lint; // Tier 3 S17 (B27): every outbound write is classed; nothing rests on a stranger's server.
 mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted like trials.
 mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
 mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.

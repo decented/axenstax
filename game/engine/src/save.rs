@@ -3922,6 +3922,8 @@ pub struct WorldMeta {
     /// The flag itself is left in place (read by the still-live cloud-world-list
     /// merge in `menu.rs::poll_cloud_worlds`); it no longer causes any upload.
     /// Original design: docs/superpowers/specs/2026-06-02-stash-opt-in-toggle-design.md
+    /// S17 (B27, 2026-12-08): no native writer or reader of this flag is left (the Stash toggles are gone); it
+    /// stays in the format, read and ignored, so an older `world_meta.json` still opens unchanged.
     #[serde(default)]
     pub cloud_save: bool,
     /// Has the Genesis Block — the *first* Satori in this world — been
@@ -4154,14 +4156,6 @@ pub fn seed_from_text(text: &str) -> u32 {
     }
     h
 }
-
-/// Whether this build uploads a world to the player's Stash. It does not: no native path uploads a world (the
-/// save writes local files only), so no Stash choice and no Stash wording on a Save button is shown anywhere
-/// (red line 4: no claim ahead of the code). `WorldMeta::cloud_save` is kept and read as before; it just claims
-/// nothing. Spec 02 §8.
-// BRIDGE: hides the native Stash choices (pause toggle, Save labels, More menu entry, create dialog) — flip to
-// `true` in the commit that ships a real native upload, and not before.
-pub(crate) const STASH_UPLOADS: bool = false;
 
 impl WorldMeta {
     /// Create default metadata for a new world.

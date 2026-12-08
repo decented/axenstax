@@ -3734,9 +3734,12 @@ refusal is broad by design.
       local game.
 
 ### S17. No storage on servers the player does not own
-- [ ] The read-first survey of B §1a, written into the spec as a table before any edit.
-- [ ] Remove or disable public storage paths; keep handshake and sign-in; the backup switch points at a Keep or is
-      absent. The outbound-writes test, `nothing_is_stored_on_a_server_the_player_does_not_own` (B §9).
+- [x] The read-first survey of B §1a, written into the spec as a table before any edit.
+- [x] Remove or disable public storage paths; keep handshake and sign-in; the backup switch points at a Keep or is
+      absent (absent: the Stash surface removed, kind 1099 expires; B §1a "As built (S17)"). The outbound-writes
+      test, `nothing_is_stored_on_a_server_the_player_does_not_own` (B §9).
+- [ ] Open: the backup to a Keep ("Back up to my Keep") once the Keep pipe carries a backup message; the owner
+      calls on KithMoot `/room` and the Server Card's relays (B §1a).
 
 ### S18. The Library (needs the Keep finished, S6b and S9)
 - [ ] Work id 3 definition and its gift (W §3.7): a Library block where every Plan first drawn in the place is

@@ -32,14 +32,8 @@ pub(crate) fn draw(
     #[cfg(not(target_arch = "wasm32"))]
     let last_played = crate::save::format_relative_time(entry.last_played);
     let size = crate::save::format_size(entry.size_bytes);
-    #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
     let cloud_only = entry.cloud_only;
     let folder = entry.folder_name.clone();
-    #[cfg(target_arch = "wasm32")]
-    let in_cloud = state.cloud_world_names.contains(&meta.display_name);
-    #[cfg(not(target_arch = "wasm32"))]
-    let in_cloud = false;
-    let _ = in_cloud;
 
     let frame = egui::Frame::new()
         .fill(brand::SURFACE)
@@ -89,6 +83,10 @@ pub(crate) fn draw(
                     facts.push(format!("Pace {name}"));
                 }
                 ui.label(egui::RichText::new(facts.join("  \u{00B7}  ")).size(m.body()).color(brand::MUTED_TEXT));
+                // S17 (B27): where the world is, and no promise of a backup anywhere else.
+                if !cloud_only {
+                    ui.label(egui::RichText::new(words::LIVES_HERE).size(m.body()).color(brand::MUTED_TEXT));
+                }
                 ui.add_space(m.px(14.0));
 
                 // ▶ Play: the one big thing.
@@ -143,7 +141,7 @@ pub(crate) fn draw(
                     ui.add_space(m.px(10.0));
                 }
 
-                let a = more_menu(ui, m, &meta, cloud_only, in_cloud, state.dialog_pending());
+                let a = more_menu(ui, m, state.dialog_pending());
                 if !matches!(a, CardAction::None) {
                     card_action = a;
                 }
@@ -157,16 +155,9 @@ fn entry_cloud_only(state: &MenuState, idx: usize) -> bool {
     state.worlds.get(idx).is_some_and(|e| e.cloud_only)
 }
 
-/// More ⋯: rename, copy, save a copy, the Stash toggle, then (after a divider) Delete.
-#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
-fn more_menu(
-    ui: &mut egui::Ui,
-    m: &Metrics,
-    meta: &crate::save::WorldMeta,
-    cloud_only: bool,
-    in_cloud: bool,
-    dialog_pending: bool,
-) -> CardAction {
+/// More ⋯: rename, copy, save a copy, then (after a divider) Delete. No backup entry: nothing uploads a world
+/// (S17, B27).
+fn more_menu(ui: &mut egui::Ui, m: &Metrics, dialog_pending: bool) -> CardAction {
     let mut out = CardAction::None;
     menu_button(ui, m, "More \u{2026}", |ui| {
         let mut pick = |ui: &mut egui::Ui, a: CardAction| {
@@ -196,19 +187,6 @@ fn more_menu(
         if ui.add(menu_entry(m, "Download a backup", brand::STONE)).clicked() {
             pick(ui, CardAction::Backup);
         }
-        // The per-world Stash toggle (native; a cloud-only world is already stashed). S11b G2 (red line 4):
-        // hidden until a real upload exists (`save::STASH_UPLOADS`).
-        #[cfg(not(target_arch = "wasm32"))]
-        if !cloud_only && crate::save::STASH_UPLOADS {
-            let (dot, label, colour, hint) = keep_style(meta.cloud_save, in_cloud);
-            if ui
-                .add(menu_entry(m, format!("{dot}  {label}"), colour))
-                .on_hover_text(hint)
-                .clicked()
-            {
-                pick(ui, CardAction::ToggleStash);
-            }
-        }
         ui.separator();
         if ui
             .add(menu_entry(m, "Delete this world…", egui::Color32::from_rgb(236, 104, 104)))
@@ -218,19 +196,6 @@ fn more_menu(
         }
     });
     out
-}
-
-/// The Stash entry's dot, words, colour and hint: off (red), on but not yet
-/// confirmed (amber), on and confirmed (green).
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn keep_style(cloud_save: bool, in_cloud: bool) -> (&'static str, &'static str, egui::Color32, &'static str) {
-    if !cloud_save {
-        ("\u{1F534}", words::KEEP_OFF, egui::Color32::from_rgb(210, 150, 150), words::KEEP_OFF_HINT)
-    } else if in_cloud {
-        ("\u{1F7E2}", words::KEEP_ON, egui::Color32::from_rgb(160, 220, 160), words::KEEP_ON_HINT)
-    } else {
-        ("\u{1F7E0}", words::KEEP_ON_UNCONFIRMED, egui::Color32::from_rgb(230, 190, 120), words::KEEP_ON_UNCONFIRMED_HINT)
-    }
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -254,9 +219,8 @@ mod tests {
     /// "Keep in your Stash" entry and claims no online saving, whatever the world's saved Stash flag says.
     #[test]
     fn the_world_page_claims_no_online_saving() {
-        for (cloud_save, in_cloud) in [(false, false), (true, false), (true, true)] {
+        {
             let ctx = egui::Context::default();
-            let meta = crate::save::WorldMeta { cloud_save, ..crate::save::WorldMeta::new("a world") };
             let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 900.0));
             let mut frame = |events: Vec<egui::Event>| {
                 let input = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
@@ -264,7 +228,7 @@ mod tests {
                     #[allow(deprecated)]
                     egui::CentralPanel::default().show(ctx, |ui| {
                         let m = Metrics::of(ui.ctx());
-                        let _ = more_menu(ui, &m, &meta, false, in_cloud, false);
+                        let _ = more_menu(ui, &m, false);
                     });
                 })
             };
@@ -283,17 +247,9 @@ mod tests {
                 let l = t.to_lowercase();
                 assert!(
                     !(l.contains("stash") || l.contains("any device") || l.contains("online") || l.contains("upload")),
-                    "the More menu claims online saving ({cloud_save}, {in_cloud}): {t:?}"
+                    "the More menu claims online saving {t:?}"
                 );
             }
         }
-    }
-
-    #[test]
-    fn the_stash_entry_keeps_its_three_states() {
-        assert_eq!(keep_style(false, false).1, words::KEEP_OFF);
-        assert_eq!(keep_style(true, false).1, words::KEEP_ON_UNCONFIRMED);
-        assert_eq!(keep_style(true, true).1, words::KEEP_ON);
-        assert_ne!(keep_style(false, false).2, keep_style(true, true).2);
     }
 }

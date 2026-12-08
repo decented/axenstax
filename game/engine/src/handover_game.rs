@@ -284,7 +284,7 @@ impl crate::GameState {
         use crate::menu::*;
         let world_setting = matches!(
             clicked,
-            PAUSE_STASH_TOGGLED | PAUSE_DIFFICULTY_CHANGED | PAUSE_SWITCH_CREATIVE | PAUSE_TRY_AGAIN
+            PAUSE_DIFFICULTY_CHANGED | PAUSE_SWITCH_CREATIVE | PAUSE_TRY_AGAIN
         ) || clicked >= PAUSE_PLAYER_LEAVE_BASE;
         if world_setting && self.handover_holds_play() {
             self.handover_toast(copy::SETTINGS_PAUSED);

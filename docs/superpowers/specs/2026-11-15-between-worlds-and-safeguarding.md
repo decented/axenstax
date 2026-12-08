@@ -319,6 +319,39 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
    frame, `EventBuilder` kind and HTTP method and fails on a kind outside 20000-29999 sent to a relay that is
    not the Keep's, with rows 7, 13 and 14 named until they are settled.
 
+**As built (S17, 2026-12-08)**
+
+- **Removed (rows 17, 18).** The native Stash surface is gone: `save::STASH_UPLOADS`, `CardAction::ToggleStash` and
+  its handler, the More menu entry and its `KEEP_*` words, the create dialog's "Save to your Stash" block and its
+  `cloud_save` plumbing, the pause menu's Stash toggle, `PAUSE_STASH_TOGGLED` and its handler, and the "Save & Stash"
+  labels. `WorldMeta.cloud_save` stays in the format, read and ignored, so an older `world_meta.json` opens
+  unchanged. A world's page now shows one line, "This world lives on this computer." ("this device" on Android),
+  and promises no backup. The backup switch is **absent** (no Keep backup message exists yet; edit 5 stays open).
+  The web's inert Beacon externs (`open_stash.rs`) and their `cloud.js` stubs are **kept, not removed**: the
+  Stash page browse and the follow/download paths in `game_loop.rs` and `stash_page_ui.rs` still call them, and
+  every stub answers "unavailable", so nothing leaves the page (the offline CSP and `forbidden-symbol.mjs` hold
+  this). Removing them is a wider cut of the web Stash page, left for its own change.
+- **Kind 1099 expires (row 13).** `handover::crypto::seal_phase` adds a NIP-40 `expiration` tag at the root
+  context's expiry, after the recipient's `p`. The readers (`open_candidates`, `stored::Route::matches`, the
+  retirement record) go through one rule, `handover::stored_recipient_tag`: the `p`, then either nothing (a
+  certificate sealed before S17) or exactly the root's expiration; any other shape names no recipient. Tests:
+  `handover_stored_certificate_carries_the_root_expiry`, and the seal test asserts the built event carries it.
+  The Keep's relay first in the root context is **not built** (the Keep is not finished).
+- **The test.** `test_integration/outbound_write_lint.rs`,
+  `nothing_is_stored_on_a_server_the_player_does_not_own`: a source scan of production code that tables every
+  `EventBuilder` kind, every relay publish frame `["EVENT", ev]`, every caller of `event_frame`,
+  `publish_event`, `publish_readback`, `publish_retired` and `copy_retired`, every KithMoot room post and every
+  HTTP client file, each with a class (HANDSHAKE, SIGN-IN, DIRECT-TO-HOST, OWN-KEEP, OPERATOR-ANNOUNCE,
+  HOST-ROOM, HANDOVER-SEALED, READ-ONLY). An unknown site or kind fails naming the file and asking for a class; a
+  stale row fails; an HTTP write method fails anywhere. The vendored `signet_nip46_client` (SIGN-IN) and
+  `decented_net` (HANDSHAKE) are classed whole.
+- **OWNER CALL (open): KithMoot `/room` (row 14).** It posts to whatever relays the host names in
+  `AXENSTAX_ROOM_RELAYS`, which may be public. Restrict it to the host's own Keep relay, or remove `/room` until
+  the Keep carries rooms. Classed HOST-ROOM until decided.
+- **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an
+  addressable 30422 on `--card-relays`, else `PUBLIC_DEFAULT_RELAYS`. Keep it, or require the operator's own
+  relay and drop the public fallback. Classed OPERATOR-ANNOUNCE until decided.
+
 ## 2. Open Plans: the world keeps the Plan behind every plaque (slices S6a and S6b)
 
 **Revised 2026-11-24 (S6's plan, thirty-two rounds of independent review).** The first draft of this section had
