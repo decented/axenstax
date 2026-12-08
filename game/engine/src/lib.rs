@@ -1816,6 +1816,9 @@ pub(crate) struct GameState {
     /// Tier 3 S10a: follows the household (a claim, an approval, a revoke) while the game runs.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) household_watch: crate::persona_gate::HouseholdWatch,
+    /// Guardian copy (GC-1): the signed-in seat's own chat, batched for the guardian's key.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) guardian_copy: crate::guardian_copy::Copier,
     /// Tier 3 S10a review fix D-R13: the sign-in generation last looked at. A sign-out, a new
     /// pairing or a restore (from the lobby too, which the household watch does not see) asks every
     /// join, visit and preparation again.
@@ -2686,6 +2689,8 @@ impl GameState {
             persona_watch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             household_watch: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            guardian_copy: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             seen_sign_in: crate::signet::native_signer::generation(),
             #[cfg(not(target_arch = "wasm32"))]

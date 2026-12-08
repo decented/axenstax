@@ -1322,6 +1322,10 @@ impl super::GameState {
         // session the gate no longer allows is ended; a change in the book's
         // approvals reaches the column and a hosted world.
         let household = self.household_watch.tick(wardrobe_now());
+        // Guardian copy (GC-1): copied only while seat 0's persona has a copy line and chat is on.
+        let chat_on = self.household_watch.seat_limits().allows(0, crate::capability::Limit::TypedChat);
+        let copy_line = self.household_watch.chat_copy().filter(|_| chat_on).cloned();
+        self.guardian_copy.set_line(copy_line.as_ref());
         if let Some(why) = household.signed_out {
             self.toast = Some((why.to_string(), Instant::now() + std::time::Duration::from_secs(8)));
         }
@@ -24421,6 +24425,11 @@ impl super::GameState {
         // A change of seats clears what the last player typed before chat is drawn (R3).
         #[cfg(not(target_arch = "wasm32"))]
         self.chat_seats.note(crate::chat_rules::Screen::now(self.players.len()), &mut self.chat);
+        // Guardian copy (GC-1): the child always knows, while copy is on.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.chat.guardian_copy = self.guardian_copy.is_on();
+        }
         let chat_action = crate::chat_ui::draw_chat(
             &self.renderer.egui.ctx,
             &mut self.chat,
@@ -25363,6 +25372,9 @@ impl super::GameState {
                     let warning = hearing.as_ref().and_then(|h| h.look_alike(deliver.from_pubkey, &deliver.from_name));
                     let line = Self::chat_line_for_delivery(deliver, self.tick_counter, warning.as_deref());
                     self.chat.push_log(line);
+                    if let Some(copied) = crate::guardian_copy::heard_line(deliver, self.tick_counter) {
+                        self.copy_chat(copied);
+                    }
                 }
             }
         }
@@ -27375,13 +27387,24 @@ impl super::GameState {
                 &crate::protocol::ChatSayPacket { text: text.to_string() },
             );
             server.local_transports[0].send_to_server(&pkt);
+            self.copy_chat(crate::guardian_copy::said_line(text, self.tick_counter));
             return true;
         }
         if let Some(ref mut client) = self.remote_client {
             client.send_chat(text);
+            self.copy_chat(crate::guardian_copy::said_line(text, self.tick_counter));
             return true;
         }
         false
+    }
+
+    /// Guardian copy (GC-1): one line of seat 0's own conversation, if copy is on.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn copy_chat(&mut self, line: crate::guardian_copy::CopiedLine) {
+        if self.guardian_copy.is_on() {
+            self.guardian_copy.set_world(&self.world_name);
+            self.guardian_copy.copy(line);
+        }
     }
 
     /// Whether a typed line would go to a server (host loopback or a joined world), not stay a

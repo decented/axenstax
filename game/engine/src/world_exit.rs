@@ -573,6 +573,9 @@ impl crate::GameState {
         // host down. Nothing on the way out unfreezes it.
         #[cfg(not(target_arch = "wasm32"))]
         let save = if self.source_handover_retired() { SaveChoice::Abandon } else { save };
+        // Guardian copy (GC-1): a partial batch goes on leaving, so the copy has no gaps.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.guardian_copy.flush();
         // World handover first: a source handover is cancelled while its world
         // and link still exist (pre-retirement, so play would resume), which
         // also lifts the freeze before the save below.

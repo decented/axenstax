@@ -179,6 +179,8 @@ pub enum Note {
     Refused(RecordError),
     SignerFailed(String),
     BadKey,
+    /// Guardian copy (GC-1): "Your relays" has no relay a copy may go over.
+    NoCopyRelays,
     Cleared,
     ClearRefused(ClearRefused),
     /// The signed record is kept, but the carried file could not be cleared (why): the game
@@ -711,6 +713,29 @@ pub fn revoke_body(id: EventId) -> Body {
 }
 
 /// An npub (or hex key) typed into the page.
+/// Guardian copy (GC-1): the record the page's "Copy this player's chat to me" box signs when
+/// clicked. Ticked (copied to `me` now): `to: None`, which stops it. Otherwise a copy to `me` over
+/// the first [`CHAT_COPY_MAX_RELAYS`](crate::admin::CHAT_COPY_MAX_RELAYS) `wss://` relays
+/// of "Your relays" that are not AxeNStax's own; none of those is [`Note::NoCopyRelays`].
+pub fn chat_copy_toggled(h: &Household, subject: PublicKey, me: PublicKey, relays: &[String]) -> Result<Body, Note> {
+    if capability::chat_copy(h, &subject).is_some_and(|(to, _)| to == me) {
+        return Ok(Body::ChatCopy { subject, to: None, relays: Vec::new() });
+    }
+    let mut picked: Vec<String> = Vec::new();
+    for r in relays.iter().map(|r| r.trim().to_string()) {
+        if picked.len() < crate::admin::CHAT_COPY_MAX_RELAYS
+            && !picked.contains(&r)
+            && crate::admin::chat_copy_relays_ok(std::slice::from_ref(&r))
+        {
+            picked.push(r);
+        }
+    }
+    if picked.is_empty() {
+        return Err(Note::NoCopyRelays);
+    }
+    Ok(Body::ChatCopy { subject, to: Some(me), relays: picked })
+}
+
 pub fn parse_key(s: &str) -> Option<PublicKey> {
     let s = s.trim();
     if s.is_empty() {

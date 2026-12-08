@@ -30,6 +30,10 @@ const AREA_ID: &str = "engine_chat_overlay";
 /// outside the game (`/room join`), every player sees this on the chat panel, and a small mark of it
 /// when the panel is closed. It has no dismiss.
 pub const ROOM_NOTICE: &str = "Chat here is shared with a room outside the game.";
+/// Guardian copy (GC-1, world-chat spec §3.4): while a grown-up of this computer has this seat's
+/// chat copied to them, the child sees this on the chat panel always (small when it is closed). It
+/// has no dismiss. Worded for the child it is about.
+pub const COPY_INDICATOR: &str = "A grown-up can read your chat.";
 /// The system line everyone gets when a room is attached.
 pub const ROOM_ATTACHED_LINE: &str = "This world's chat is now shared with a room outside the game.";
 /// The system line everyone gets when the room is removed.
@@ -63,6 +67,8 @@ pub struct ChatState {
     /// World chat §4.6 — the world's chat is shared with a room outside the game. Set from every
     /// delivered line's `room_shared` (the server's state); cleared with the world.
     pub room_shared: bool,
+    /// Guardian copy (GC-1): this seat's chat is copied to a grown-up (set each frame by the game).
+    pub guardian_copy: bool,
 }
 
 /// One Tab-completion in progress. It lasts only while the input line is
@@ -107,7 +113,14 @@ impl ChatState {
             cursor_to_end: false,
             reset_edit: false,
             room_shared: false,
+            guardian_copy: false,
         }
+    }
+
+    /// Every notice the panel shows, open or closed, never faded: the room notice (§4.6) and the
+    /// guardian-copy indicator (§3.4).
+    pub fn notices(&self) -> Vec<&'static str> {
+        self.room_notice().into_iter().chain(self.guardian_copy.then_some(COPY_INDICATOR)).collect()
     }
 
     /// World chat §4.6 — the notice to show, if any: on the open panel and, small, when it is
@@ -494,8 +507,8 @@ pub fn draw_chat(
         visible.drain(0..(total - MAX_LOG_LINES_VISIBLE));
     }
 
-    let notice = state.room_notice();
-    if visible.is_empty() && !state.open && notice.is_none() {
+    let notices = state.notices();
+    if visible.is_empty() && !state.open && notices.is_empty() {
         return action;
     }
 
@@ -535,7 +548,7 @@ pub fn draw_chat(
         _ => 0.0,
     };
     let input_h = if state.open { row_h + 28.0 } else { 0.0 };
-    let notice_h = if notice.is_some() { row_h + 4.0 } else { 0.0 };
+    let notice_h = notices.len() as f32 * (row_h + 4.0);
     let log_max_height = (screen.y * MAX_LOG_SCREEN_FRACTION)
         .min(screen.y - lay.bottom_offset.abs() - input_h - suggestion_h - notice_h - 8.0)
         .max(row_h * 2.0);
@@ -553,7 +566,7 @@ pub fn draw_chat(
             ui.set_max_width(lay.max_width);
             // World chat §4.6 — the room notice: full size on the open panel, a small mark when
             // closed. Always drawn while a room is attached, never faded, no dismiss.
-            if let Some(text) = notice {
+            for text in notices {
                 let (size, alpha) = if state.open { (lay.font, 255) } else { (lay.font * 0.8, 200) };
                 egui::Frame::new()
                     .fill(egui::Color32::from_rgba_unmultiplied(60, 40, 10, alpha))

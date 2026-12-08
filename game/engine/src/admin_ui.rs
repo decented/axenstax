@@ -59,6 +59,12 @@ pub const TURN_ON: &str = "Turn on:";
 pub const ONCE: &str = "Once (until the game closes)";
 pub const ALWAYS: &str = "Always";
 pub const IS_ON: &str = "on";
+/// Guardian copy (GC-1): the per-player box. Ticked means this player's own chat (what they say and
+/// what is said to them) is copied to the admin signing, and they always see that it is.
+pub const COPY_CHAT_TO_ME: &str = "Copy this player's chat to me";
+pub const COPY_CHAT_ELSEWHERE: &str = "Their chat is copied to another grown-up.";
+pub const NO_COPY_RELAYS: &str =
+    "Add a wss:// relay of your own to Your relays first: the copy goes there, sealed to you.";
 pub const LIMITS: &str = "Limits (ticked means turned off)";
 pub const EVERYONE: &str = "Everyone on this computer";
 pub const SWITCH: &str = "New contacts need my yes";
@@ -107,6 +113,7 @@ pub fn note_line(note: &Note) -> String {
     match note {
         Note::Saved => SAVED.to_string(),
         Note::BadKey => BAD_KEY.to_string(),
+        Note::NoCopyRelays => NO_COPY_RELAYS.to_string(),
         Note::Cleared => CLEARED.to_string(),
         Note::SignerFailed(e) => format!("It wasn't signed: {e}"),
         Note::ClearRefused(crate::persona_store::ClearRefused::Io(why)) => {
@@ -267,7 +274,7 @@ pub fn draw(ui: &mut egui::Ui, page: &mut AdminPage, known: &Known, relays: &[St
     draw_carried(ui, page, acting.is_some());
     if let Some(admin) = acting {
         draw_admins(ui, page, &h, admin, known, now);
-        draw_player(ui, page, &h, known, now);
+        draw_player(ui, page, &h, known, admin, relays, now);
         draw_everyone(ui, page, &h, now);
         draw_in_force(ui, page, &h, known, now);
     }
@@ -470,7 +477,15 @@ fn limit_boxes(ui: &mut egui::Ui, page: &mut AdminPage, h: &Household, subject: 
     }
 }
 
-fn draw_player(ui: &mut egui::Ui, page: &mut AdminPage, h: &Household, known: &Known, now: u64) {
+fn draw_player(
+    ui: &mut egui::Ui,
+    page: &mut AdminPage,
+    h: &Household,
+    known: &Known,
+    me: PublicKey,
+    relays: &[String],
+    now: u64,
+) {
     heading(ui, PLAYER);
     ui.text_edit_singleline(&mut page.form.player_npub);
     let Some(pk) = admin_page::parse_key(&page.form.player_npub) else { return };
@@ -504,6 +519,19 @@ fn draw_player(ui: &mut egui::Ui, page: &mut AdminPage, h: &Household, known: &K
     }
     heading(ui, LIMITS);
     limit_boxes(ui, page, h, Some(pk), now);
+    let copied_to = capability::chat_copy(h, &pk).map(|(to, _)| to);
+    let mut ticked = copied_to == Some(me);
+    if ui.checkbox(&mut ticked, COPY_CHAT_TO_ME).changed() {
+        match admin_page::chat_copy_toggled(h, pk, me, relays) {
+            Ok(body) => {
+                page.show(body, now);
+            }
+            Err(note) => page.set_note(note),
+        }
+    }
+    if copied_to.is_some_and(|to| to != me) {
+        ui.label(COPY_CHAT_ELSEWHERE);
+    }
 }
 
 fn grant_row(

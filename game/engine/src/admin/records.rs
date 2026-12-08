@@ -50,10 +50,12 @@ pub enum Role {
     ApprovalSwitch,
     AdminsIKnow,
     ClearCarried,
+    /// Guardian copy (GC-1): copy one persona's own chat to an admin's key, or stop.
+    ChatCopy,
 }
 
 impl Role {
-    pub const ALL: [Role; 10] = [
+    pub const ALL: [Role; 11] = [
         Role::AdminClaim,
         Role::AdminAdd,
         Role::AdminRemove,
@@ -64,6 +66,7 @@ impl Role {
         Role::ApprovalSwitch,
         Role::AdminsIKnow,
         Role::ClearCarried,
+        Role::ChatCopy,
     ];
 
     pub fn as_str(self) -> &'static str {
@@ -78,6 +81,7 @@ impl Role {
             Role::ApprovalSwitch => "approval-switch",
             Role::AdminsIKnow => "admins-i-know",
             Role::ClearCarried => "clear-carried",
+            Role::ChatCopy => "chat-copy",
         }
     }
 
@@ -126,6 +130,24 @@ pub enum Body {
     /// change (S10a review fix D-R7) and applied under the writers' lock by
     /// [`HouseholdStore::clear_carried`](super::HouseholdStore::clear_carried).
     ClearCarried,
+    /// Guardian copy (GC-1, world-chat spec §3.4): copy `subject`'s own chat (what they said and
+    /// what was said to them) to `to` over `relays` (1 to 3 `wss://` relays, never AxeNStax's own).
+    /// `to: None` (with no relays) turns it off. The latest such record for a subject wins.
+    ChatCopy { subject: PublicKey, to: Option<PublicKey>, relays: Vec<String> },
+}
+
+/// The most relays a guardian-copy record may name.
+pub const CHAT_COPY_MAX_RELAYS: usize = 3;
+
+/// Whether `relays` is a relay list a guardian-copy record may carry: 1 to
+/// [`CHAT_COPY_MAX_RELAYS`] distinct `wss://` URLs, none of them AxeNStax's own relay (linted like
+/// [`crate::world_room::lint_relays`]: nothing may be dropped).
+pub fn chat_copy_relays_ok(relays: &[String]) -> bool {
+    let distinct: BTreeSet<&String> = relays.iter().collect();
+    (1..=CHAT_COPY_MAX_RELAYS).contains(&relays.len())
+        && distinct.len() == relays.len()
+        && relays.iter().all(|r| r.starts_with("wss://") && r.trim() == r)
+        && crate::world_room::lint_relays(relays).is_ok_and(|l| l.dropped.is_empty() && l.kept.len() == relays.len())
 }
 
 impl Body {
@@ -141,6 +163,7 @@ impl Body {
             Body::ApprovalSwitch { .. } => Role::ApprovalSwitch,
             Body::AdminsIKnow { .. } => Role::AdminsIKnow,
             Body::ClearCarried => Role::ClearCarried,
+            Body::ChatCopy { .. } => Role::ChatCopy,
         }
     }
 }
@@ -173,6 +196,8 @@ const T_SWITCH: &str = "switch";
 const T_KNOW: &str = "know";
 const T_ASK: &str = "ask-each-time";
 const T_BASE: &str = "base";
+const T_TO: &str = "to";
+const T_RELAY: &str = "relay";
 
 impl Request {
     pub fn new(install_id: &str, created_at: u64, body: Body) -> Request {
@@ -246,6 +271,15 @@ impl Request {
                 }
             }
             Body::ClearCarried => {}
+            Body::ChatCopy { subject, to, relays } => {
+                rows.push(vec![T_SUBJECT.to_string(), subject.to_hex()]);
+                if let Some(t) = to {
+                    rows.push(vec![T_TO.to_string(), t.to_hex()]);
+                }
+                for r in relays {
+                    rows.push(vec![T_RELAY.to_string(), r.clone()]);
+                }
+            }
         }
         rows
     }
@@ -312,6 +346,10 @@ impl Request {
             }
             Body::AdminsIKnow { keys } => format!("Admins I know: {}.", keys.len()),
             Body::ClearCarried => "Clear the old Signet blocks carried on this computer.".to_string(),
+            Body::ChatCopy { subject, to: Some(to), .. } => {
+                format!("Copy {}'s chat to {}.", short_key(subject), short_key(to))
+            }
+            Body::ChatCopy { subject, to: None, .. } => format!("Stop copying {}'s chat.", short_key(subject)),
         }
     }
 
@@ -471,6 +509,20 @@ pub(super) fn parse_request(ev: &Event, install_id: &str) -> Result<Request, Rec
             Body::AdminsIKnow { keys }
         }
         Role::ClearCarried => Body::ClearCarried,
+        Role::ChatCopy => {
+            let subject = parse_pk(&need(one(&mut fields, T_SUBJECT)?, T_SUBJECT)?)?;
+            let to = one(&mut fields, T_TO)?.map(|t| parse_pk(&t)).transpose()?;
+            let relays: Vec<String> =
+                fields.remove(T_RELAY).unwrap_or_default().into_iter().map(str::to_string).collect();
+            let fits = match to {
+                Some(_) => chat_copy_relays_ok(&relays),
+                None => relays.is_empty(),
+            };
+            if !fits {
+                return Err(RecordError::Malformed("chat-copy relays".into()));
+            }
+            Body::ChatCopy { subject, to, relays }
+        }
     };
     if let Some(k) = fields.keys().next() {
         return Err(RecordError::Malformed(format!("tag {k} does not belong to {}", role.as_str())));

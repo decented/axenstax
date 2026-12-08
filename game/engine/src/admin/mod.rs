@@ -61,7 +61,7 @@ pub(crate) use once::end_once_grants_at;
 #[allow(unused_imports)]
 pub use paths::{system_record_path, AdminPaths};
 #[allow(unused_imports)]
-pub use records::{install_commitment, short_key, Body, Request, Role, ADMIN_RECORD_KIND};
+pub use records::{chat_copy_relays_ok, CHAT_COPY_MAX_RELAYS, install_commitment, short_key, Body, Request, Role, ADMIN_RECORD_KIND};
 #[allow(unused_imports)]
 pub use signing::{
     admin_session_path, begin_permissions_qr, permissions_scope, restore_permissions_session, sign_request,

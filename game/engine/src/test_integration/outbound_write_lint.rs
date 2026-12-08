@@ -10,6 +10,9 @@
 //! - `HOST-ROOM`: the KithMoot `/room` bridge, the host's own relays from `AXENSTAX_ROOM_RELAYS` (OWNER CALL open);
 //! - `HANDOVER-SEALED`: the kind 1099 handover certificates, NIP-44 sealed and carrying a NIP-40 expiration at the
 //!   root's expiry (S17), so a relay may drop them when the handover can no longer complete;
+//! - `GUARDIAN-COPY`: a child's own chat (said and heard), copied by the child's own client to the guardian an
+//!   admin of this computer named, as a NIP-17 gift wrap sealed to the guardian, on the relays the admin's record
+//!   names (the family's own, never AxeNStax's), with a NIP-40 expiration 30 days out (world-chat spec §3.4, GC-1);
 //! - `READ-ONLY`: an HTTP client that only GETs (no write).
 //!
 //! What it checks: every `EventBuilder` kind, every relay publish frame (`["EVENT", ev]`), every caller of a publish
@@ -41,6 +44,8 @@ const KINDS: &[(&str, &str, &str)] = &[
     ("handover/live/recipient.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("handover/live/retained.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("handover/live/source/offer.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
+    ("guardian_copy.rs", "private_msg_rumor", "GUARDIAN-COPY"),
+    ("guardian_copy.rs", "gift_wrap", "GUARDIAN-COPY"),
 ];
 
 /// The files that build a relay publish frame `["EVENT", <event>]`: (file, class).
@@ -57,6 +62,7 @@ const PUBLISH_CALLERS: &[(&str, &str, &str)] = &[
     ("rendezvous/relay_client.rs", "event_frame(", "HANDSHAKE"),
     ("server_identity/admin_relay.rs", "publish_event(", "OPERATOR-ANNOUNCE"),
     ("server_card_publish.rs", "publish_event(", "OPERATOR-ANNOUNCE"),
+    ("guardian_copy.rs", "publish_event(", "GUARDIAN-COPY"),
     ("server_main.rs", "publish_event(", "SIGN-IN"),
     ("handover/stored.rs", "publish_readback(", "HANDOVER-SEALED"),
     ("handover/stored.rs", "publish_retired(", "HANDOVER-SEALED"),
@@ -142,7 +148,7 @@ fn nothing_is_stored_on_a_server_the_player_does_not_own() {
     let mut problems = Vec::new();
     let mut seen: BTreeSet<String> = BTreeSet::new();
     let ask = "add it to a table in test_integration/outbound_write_lint.rs with a class (HANDSHAKE, SIGN-IN, \
-               DIRECT-TO-HOST, OWN-KEEP, OPERATOR-ANNOUNCE, HOST-ROOM, HANDOVER-SEALED), and to the between-worlds \
+               DIRECT-TO-HOST, OWN-KEEP, OPERATOR-ANNOUNCE, HOST-ROOM, HANDOVER-SEALED, GUARDIAN-COPY), and to the between-worlds \
                spec §1a survey; a write that rests on a server the player does not own has no class";
     for (file, code) in &files {
         for kind in built_kinds(code) {
@@ -208,4 +214,21 @@ fn the_outbound_scan_sees_what_it_looks_for() {
     assert!(builds_publish_frame("json!([\"EVENT\", ev])"));
     assert!(!builds_publish_frame("Some(\"EVENT\") if x"));
     assert!(!builds_publish_frame("json!([\"EVENT\", id, ev])"));
+}
+
+/// GC-1: the guardian copy is a known write, classed GUARDIAN-COPY, and what it publishes expires.
+#[test]
+fn the_guardian_copy_site_is_classed_and_expires() {
+    let files = production_files();
+    let (_, code) = files.iter().find(|(f, _)| f == "guardian_copy.rs").expect("guardian_copy.rs is production code");
+    let kinds = built_kinds(code);
+    assert!(!kinds.is_empty(), "the copy builds its events in guardian_copy.rs");
+    for k in &kinds {
+        assert!(
+            KINDS.iter().any(|(f, kind, class)| *f == "guardian_copy.rs" && kind == k && *class == "GUARDIAN-COPY"),
+            "guardian_copy.rs builds {k} without the GUARDIAN-COPY class"
+        );
+    }
+    assert!(PUBLISH_CALLERS.contains(&("guardian_copy.rs", "publish_event(", "GUARDIAN-COPY")));
+    assert!(code.contains("Tag::expiration("), "a copy batch carries a NIP-40 expiration");
 }
