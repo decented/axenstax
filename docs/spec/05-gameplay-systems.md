@@ -589,6 +589,73 @@ Pinned by `test_integration::{grapple_authority, grapple_joined, grapple_peers, 
 climb is at most 3 b/s with no step faster than the cap, and a release at the top rises at most 6.3 above the anchor.
 A line of trunks: peak speed at most the cap, height at most the trunks' tops + 6.3. The loaded edge: nothing hooks
 across it, and a rope to a column that leaves lets go.
+
+### 1.11 The Blimp (Tier 3 S8b, 2026-12-08, on `tier3-s8b`)
+
+**Why (owner).** A slow way to ride the sky in Survival that runs on what a place makes: gas from a working Gas Works.
+It sinks gently and never drops. Plan: internal `work/tier3/s8b-lean-plan.md`; as built: `s8b/lean-notes.md`. Module
+`blimp.rs` (one constant per number).
+
+**The Envelope.** `MaterialId::BlimpEnvelope` (wire 169), "Blimp Envelope", stack 1, complexity tier 2 (its trade
+value; Barter only, never for sats: `economy::never_for_sats`, Spec 06). Crafting grid (3 x 3),
+`crafting::BLIMP_ENVELOPE_PATTERN`: wool, wool, wool / wool, Iron Ingot, wool / Lead, wool, Lead (6 wool, 1 Iron Ingot,
+2 Leads). Spec W's 12 wool, 4 leads and 1 iron does not fit a 3 x 3 grid (owner call 1). Shown on the Transport card.
+`window_ops::never_believed` includes it: a joiner never places one the server's copy of its bag does not hold.
+
+**Placing.** Right-click a block with the Envelope in hand where the play mode lets you edit: the blimp's foot cell is
+the block above the one clicked. The hull is 3 x 3 x 3 (`Hitbox` 2.0 wide x 3.0 tall, `Flying`: no gravity, block
+collision kept). `blimp::can_place` needs every hull cell to be AIR (tall grass, snow layers and water block it), every
+hull chunk present, foot y 0 to 252, and no other blimp's hull overlapping (foot cells within 2 on every axis). A refusal
+is the existing "You can't use that here." (`ItemNote::NotHere`). One Envelope is spent. **A new blimp has no gas**, so
+place-then-punch is never a free refill. A blimp is a vehicle, not a creature: `MobType::Blimp`, no AI, no Health, no
+spawn table, no drops. A joiner places by `ItemAction::PlaceBlimp` (Spec 04 §4.2h).
+
+**Recovering.** Punch a blimp that is unridden, grounded (the cell under its foot is not AIR; a water or lava surface
+counts) and not held by a rope: it is gone and one Envelope drops. **Its gas is lost.** A ridden, airborne or hooked
+blimp takes no harm from a punch. A Strict seat's typed attack at a blimp does nothing (Mirror seats recover).
+
+**Riding.** Right-click to sit (`mob::is_rideable`; the hint "WASD to steer, Space up, Crouch down. Land to get off.").
+Steering is per tick (`blimp::steer`, via `riding::steer`): WASD along the camera at 0.10 b/tick (2 b/s; a horse is
+0.30), Space climbs and Crouch descends at 0.05 b/tick. Crouch on the ground gets off. The ceiling is foot y 252 (the
+world top 256 less the hull). A blimp is exempt from entity drag in `entity::tick_entities`: steer and rest set its
+velocity each tick, and that is its displacement in blocks per tick.
+
+**Gas.** Full is 24,000 ticks (one world day of riding). A ridden blimp burns 1 a tick; an unridden one burns nothing.
+At or below 2,400 (10%) it cannot climb and sinks at 0.02 b/tick until it stands on something (no sink when grounded);
+the one toast "Low on gas: it will come down gently." shows when the gas falls to that band. A grounded blimp with a
+working Gas Works (§16, S8a) within 3 blocks (Chebyshev) refills at 20 a tick, full in 1,200 ticks (1 minute), ridden
+or not; never in the air. The HUD shows four gas segments and "low" (`hud_ui::draw_blimp_gas`); a joiner reads the band
+off its mount's `EntityUpdate.state`. Gas is saved in the blimp's pet row (`SavedTamedPetData::Blimp { gas }`, Spec 02
+revision 18).
+
+**Wind.** A ridden, unhooked blimp drifts 0.01 x the derived wind speed b/tick along its 8-point direction
+(`wind::sample` at the blimp's foot height; no sync, no save). An unridden blimp stands still.
+
+**The hook (§1.10).** A grappling hook fired at a blimp hooks it: any face of the hull counts, and the rope always hangs
+from the keel's underside (the keel is the foot cell; the rope is `{keel, FACE_DOWN}`, so the rope's wire form does not
+change). The game keeps a transient list of hulls (`World::sky_hulls`, never saved or sent; a joined client rebuilds it
+from its mirror) and `grapple::fire` takes the nearer of the block and the hull. **A hooked blimp holds still** (no
+steer, no wind, no sink) and **cannot be recovered**. If the blimp moves or is gone, the rope lets go as Broken.
+**G from the seat** with a hook in the off-hand climbs out onto a rope from the keel (`blimp::rope_down`: unmount,
+no settle, rope length hand to anchor); with no hook the usual off-hand hint shows and the rider stays seated. A joiner
+sends the existing `grapple_fire` bit and follows the server's dismount (no wire change).
+
+**Accepted gaps / owner notes** (plan defaults taken; the owner may change any):
+1. "Grounded" is the cell under the foot not AIR (water and lava surfaces count), not `OnGround`, which a `Flying`
+   entity never sets.
+2. A hull that is not clear is refused with the existing "You can't use that here."; hull clear means AIR only.
+3. The Envelope's complexity tier is 2 (its default trade value, Barter only).
+4. A Strict seat's typed attack at a blimp does nothing; Mirror seats recover. No joined-punch integration test yet.
+5. Crouch while grounded gets off even when hooked (so a rider is never stranded).
+6. With low gas, Crouch descends at 0.05, faster than the 0.02 sink.
+7. The low-gas toast fires only on the fall into the low band; mounting an already low blimp shows the bar, no toast.
+8. Wind direction 0 is north (-z), clockwise; the nudge is sampled at the blimp's foot height.
+9. A blimp's broadcast yaw follows its heading, 0 when still.
+10. A rope fired at a moving ridden blimp hooks where the last species pass put it; if the blimp crosses a cell boundary
+    that tick the rope lets go at once. A held blimp does not move, so a held rope is stable.
+11. A ridden, hooked blimp still burns 1 gas a tick.
+12. Rope-down does not settle the body; the rider hangs from the keel on a rope about 1 to 2 long.
+13. A joined client does not predict the climb-out from the seat; it follows the server.
 ---
 
 ## 2. Block Interaction

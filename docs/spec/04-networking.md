@@ -3775,6 +3775,20 @@ Every seat shares `riding.rs`: steering runs once per tick immediately before en
 
 After mount physics the server pins the rider's body to the shared seat. Seated players skip walking physics, speed caps, entity pushes and fall accumulation; melee and hazards still hurt them. Mount disappearance or death, rider death, respawn and disconnect release the seat and `Ridden`. Dismount settles the body on nearby ground. Only one rider may occupy a mount or cart. Other players receive the pinned body with `SEATED` and the occupied mount with `RIDDEN`; seated animation is zero (no separate sit pose yet). Each connection receives its own appended `own_riding: Option<u32>`; accepted mounts fire the client's `RideEntity` Trial action.
 
+**The blimp seat (Tier 3 S8b, v115).** A blimp is `EntityKind::Blimp` (40) in the entity diff. It has no AI, so
+`entity_broadcast` sends it from its own loop (before P2 a blimp was not broadcast at all). Its `EntityUpdate.state` is the
+gas band, 0 to 4 (0 = low, then quarters), the `RIDDEN` flag marks an occupied seat, and its yaw follows its heading (0
+when still). The joiner's mirror keeps the state (`remote_mobs::blimp_gas_band`) for the HUD gas bar; no shape change.
+A joiner mounts by the same `EntityInteract(Mount)` and steers by the same seated input as any steed (`blimp::steer` on
+the server). A joiner places a blimp by `ItemAction::PlaceBlimp { cell, hotbar_slot, held_kind, held_id, held_full }`
+(20), served like `PlaceCart` (`hosted_server/blimp.rs`: present and alive, may edit, reach, may touch, the Envelope
+claimed and never believed, `blimp::can_place`, the owed take). A punch on a grounded, unridden, unhooked blimp gives the
+Envelope back. **Rope-down from the seat changes no wire:** a seated joiner's existing `InputPacket.grapple_fire` bit is
+kept as `ServerPlayer.seat_rope_down` (not in the authority checkpoint); `steer_seats` takes it first, and on a blimp with
+a hook in the effective off-hand the server unseats the joiner, fences the body and hangs it on a rope from the keel
+(`blimp::rope_down`), sent down in `own_body` as any rope. On anything else the edge is dropped. The client does not
+predict the climb-out. A blimp rope is the keel cell with the down face, so the rope's wire form is unchanged. Spec 05 §1.11.
+
 #### 4.2h.1 Shared entity packs — wire91, automated gates passed
 
 `ActionIntent::Pack` is appended at 12; `PackResult` and `PackView` use packet
