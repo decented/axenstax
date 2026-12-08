@@ -324,9 +324,13 @@ pub fn species(
     tick: u64,
     world_time: u32,
     difficulty: crate::survival::Difficulty,
+    wind: crate::wind::WindSample,
     out: &mut SimEvents,
 ) {
     use crate::survival::{scale_mob_damage, DamageCause};
+    // Tier 3 S8b P2 — every blimp: the Gas Works refill, an unridden one held still, a ridden one's
+    // wind nudge for `riding::steer` (`wind`: the authority's sea-level sample this tick).
+    crate::blimp::rest(ecs, world, tick, wind);
     let positions = &bodies.positions;
     // P3 — tamed-wolf companion follow.
     crate::block_interact::tick_wolf_companions(ecs, &bodies.owners(), tick);

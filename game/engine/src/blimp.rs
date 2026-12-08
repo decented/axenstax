@@ -6,7 +6,11 @@
 //! nobody rides, that stands on something and that no rope holds turns it back into an Envelope item drop;
 //! its gas is lost. A new blimp has no gas, so placing and punching can never be a free refill.
 //!
-//! Riding, gas burn and the refill beside a working Gas Works are P2.
+//! P2 — riding: [`steer`] (from `riding::steer`) flies a ridden blimp where the look points, Space
+//! climbs, Crouch descends, the wind nudges it, and it burns 1 gas a ridden tick; at or below
+//! [`GAS_LOW`] it cannot climb and sinks gently until it stands on something. Crouch on the ground gets
+//! the rider off. [`rest`] (the species pass, every path) holds an unridden blimp still and refills any
+//! blimp standing within 3 blocks of a working Gas Works.
 
 use glam::Vec3;
 
@@ -17,8 +21,7 @@ use crate::world::World;
 
 /// A full tank: one world day of riding (24,000 ridden ticks).
 pub const GAS_FULL: u32 = 24_000;
-/// At or below this (10%) a blimp cannot climb and sinks gently (P2).
-#[allow(dead_code)] // BRIDGE: P2's sink reads it — remove the allow in P2
+/// At or below this (10%) a blimp cannot climb and sinks gently.
 pub const GAS_LOW: u32 = 2_400;
 /// The hull: 2 blocks wide, 3 tall.
 pub const HULL_WIDTH: f32 = 2.0;
@@ -26,11 +29,127 @@ pub const HULL_HEIGHT: f32 = 3.0;
 /// The highest foot cell a blimp may stand in (world top 256 less the hull).
 pub const CEILING_FOOT_Y: i32 = 252;
 
-/// A blimp's own state. `hooked` is a live fact (a grapple rope holds it), never saved.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// Horizontal speed where the look points, b/tick (2 b/s).
+pub const STEER_SPEED: f32 = 0.10;
+/// Climb (Space) and descent (Crouch), b/tick.
+pub const CLIMB_SPEED: f32 = 0.05;
+/// The low-gas sink, b/tick: it comes down gently, never drops.
+pub const LOW_SINK: f32 = 0.02;
+/// The wind's nudge per unit of `wind::sample` speed, b/tick.
+pub const WIND_NUDGE: f32 = 0.01;
+/// Gas a grounded blimp takes a tick beside a working Gas Works (full in 1,200 ticks).
+pub const REFILL_PER_TICK: u32 = 20;
+/// How near (Chebyshev, blocks) the Gas Works must stand.
+pub const REFILL_REACH: i32 = 3;
+/// The one toast when the gas falls to [`GAS_LOW`].
+pub const LOW_GAS_TOAST: &str = "Low on gas: it will come down gently.";
+/// The line a rider sees on getting on.
+pub const MOUNT_HINT: &str = "WASD to steer, Space up, Crouch down. Land to get off.";
+
+/// A blimp's own state. `hooked` is a live fact (a grapple rope holds it), never saved; so is `wind`,
+/// the nudge the authority's species pass found for it this tick ([`rest`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BlimpData {
     pub gas: u32,
     pub hooked: bool,
+    pub wind: Vec3,
+}
+
+/// The gas band a joiner reads off its mount's `EntityUpdate.state`: 0 at or below [`GAS_LOW`], then
+/// 1..=4 by quarters of the rest of the tank.
+pub fn gas_band(gas: u32) -> u8 {
+    if gas <= GAS_LOW {
+        return 0;
+    }
+    (1 + (gas - GAS_LOW - 1) * 4 / (GAS_FULL - GAS_LOW)).min(4) as u8
+}
+
+/// Does a blimp with its foot at `foot` stand on something: the cell just under its foot is not air
+/// (ground, or a water or lava surface; a `Flying` entity never sets `OnGround`).
+pub fn grounded(world: &World, foot: Vec3) -> bool {
+    let below = (foot - Vec3::new(0.0, 0.05, 0.0)).floor();
+    world.get_block(below.x as i32, below.y as i32, below.z as i32) != crate::block::AIR
+}
+
+/// Is a Gas Works record within [`REFILL_REACH`] of `foot` standing over its block and working at `tick`.
+pub fn near_working_gas_works(world: &World, foot: Vec3, tick: u64) -> bool {
+    use crate::places::works;
+    let c = foot.floor();
+    let (x, y, z) = (c.x as i32, c.y as i32, c.z as i32);
+    let r = REFILL_REACH;
+    world.places.machines.range((x - r, i32::MIN, i32::MIN)..=(x + r, i32::MAX, i32::MAX)).any(|(&cell, m)| {
+        m.kind == works::GAS_WORKS_KIND
+            && (cell.1 - y).abs() <= r
+            && (cell.2 - z).abs() <= r
+            && works::holds_its_kind(world, cell, m)
+            && works::is_working(m, tick)
+    })
+}
+
+/// The wind's nudge at height `y` from the authority's sea-level `wind` sample: [`WIND_NUDGE`] x its
+/// speed along its 8-point direction (0 = north = -z, clockwise).
+pub fn wind_nudge(wind: crate::wind::WindSample, y: i32) -> Vec3 {
+    let s = crate::wind::with_altitude(wind, y);
+    let a = f32::from(s.direction % 8) * std::f32::consts::FRAC_PI_4;
+    Vec3::new(a.sin(), 0.0, -a.cos()) * (WIND_NUDGE * s.speed)
+}
+
+/// Steer ridden blimp `mount` one tick (from `riding::steer`, before entity physics). Burns 1 gas. Crouch
+/// while grounded gets the rider off; aloft it only descends. Hooked: it holds still.
+pub fn steer(ecs: &mut hecs::World, world: &World, mount: hecs::Entity, input: &crate::riding::SeatInput) -> Option<crate::riding::Dismount> {
+    let foot = ecs.get::<&Position>(mount).ok()?.0;
+    let on = grounded(world, foot);
+    let (low, hooked, wind) = {
+        let mut data = ecs.get::<&mut BlimpData>(mount).ok()?;
+        data.gas = data.gas.saturating_sub(1);
+        (data.gas <= GAS_LOW, data.hooked, data.wind)
+    };
+    if input.sneak && on {
+        return Some(crate::riding::Dismount::Sneak);
+    }
+    let v = if hooked {
+        Vec3::ZERO
+    } else {
+        let h = input.direction().normalize_or_zero() * STEER_SPEED + wind;
+        let mut vy = if input.sneak {
+            -CLIMB_SPEED
+        } else if input.jump && !low {
+            CLIMB_SPEED
+        } else if low {
+            -LOW_SINK
+        } else {
+            0.0
+        };
+        if on {
+            vy = vy.max(0.0);
+        }
+        vy = vy.min(CEILING_FOOT_Y as f32 - foot.y);
+        Vec3::new(h.x, vy, h.z)
+    };
+    if let Ok(mut vel) = ecs.get::<&mut Velocity>(mount) {
+        vel.0 = v;
+    }
+    None
+}
+
+/// The species pass's turn for every blimp (every path, once a tick): refill one standing within reach
+/// of a working Gas Works; hold an unridden one still (it hovers and burns nothing); give a ridden one
+/// this tick's wind nudge for [`steer`].
+pub fn rest(ecs: &mut hecs::World, world: &World, tick: u64, wind: crate::wind::WindSample) {
+    for (_, (pos, vel, data, ridden)) in ecs
+        .query::<(&Position, &mut Velocity, &mut BlimpData, Option<&crate::entity::Ridden>)>()
+        .iter()
+    {
+        if grounded(world, pos.0) && near_working_gas_works(world, pos.0, tick) {
+            data.gas = (data.gas + REFILL_PER_TICK).min(GAS_FULL);
+        }
+        if ridden.is_some() {
+            data.wind = if data.hooked { Vec3::ZERO } else { wind_nudge(wind, pos.0.y.floor() as i32) };
+        } else {
+            data.wind = Vec3::ZERO;
+            vel.0 = Vec3::ZERO;
+        }
+    }
 }
 
 /// Spawn a blimp standing at `foot` (the middle of its foot cell's floor), holding `gas` (capped full).
@@ -42,7 +161,7 @@ pub fn spawn(ecs: &mut hecs::World, foot: Vec3, gas: u32) -> hecs::Entity {
         Hitbox { width: HULL_WIDTH, height: HULL_HEIGHT },
         OnGround(false),
         Flying,
-        BlimpData { gas: gas.min(GAS_FULL), hooked: false },
+        BlimpData { gas: gas.min(GAS_FULL), hooked: false, wind: Vec3::ZERO },
     ))
 }
 
@@ -87,8 +206,7 @@ pub fn can_recover(ecs: &hecs::World, world: &World, e: hecs::Entity) -> bool {
         return false;
     }
     let Ok(pos) = ecs.get::<&Position>(e) else { return false };
-    let below = (pos.0 - Vec3::new(0.0, 0.05, 0.0)).floor();
-    world.get_block(below.x as i32, below.y as i32, below.z as i32) != crate::block::AIR
+    grounded(world, pos.0)
 }
 
 /// Punch blimp `e`: if it [`can_recover`], it is gone and one Envelope drops where it stood (its gas is
@@ -238,4 +356,195 @@ mod tests {
         crate::entity::tick_entities(&mut ecs, &w, &registry);
         assert_eq!(ecs.get::<&Position>(b).unwrap().0, p, "it sits where it was placed");
     }
+
+    // ---- P2: ride, gas, steer, wind, sink, refill ----
+
+    use crate::riding::{Dismount, RideState, SeatInput};
+
+    fn keys(forward: f32, jump: bool, sneak: bool) -> SeatInput {
+        SeatInput { forward, right: 0.0, yaw: std::f32::consts::PI, sneak, jump }
+    }
+
+    /// A blimp with `gas` at foot height `y` over the floor (feet at FLOOR + 1).
+    fn aloft(world: &World, ecs: &mut hecs::World, y: f32, gas: u32) -> hecs::Entity {
+        let _ = world;
+        spawn(ecs, Vec3::new(0.5, y, 0.5), gas)
+    }
+
+    /// One authority tick: the species pass (`rest`), then the seat's steer if ridden, then physics.
+    fn tick(world: &World, ecs: &mut hecs::World, b: hecs::Entity, input: Option<&SeatInput>, wind: crate::wind::WindSample, t: u64) -> Option<Dismount> {
+        rest(ecs, world, t, wind);
+        let off = input.and_then(|k| crate::riding::steer(ecs, world, b, k, &mut RideState::default()));
+        crate::entity::tick_entities(ecs, world, &crate::block::BlockRegistry::new());
+        off
+    }
+
+    fn ride(ecs: &mut hecs::World, b: hecs::Entity) {
+        assert_eq!(crate::riding::may_mount(ecs, b), Ok(()), "a blimp may be ridden");
+        crate::riding::mount(ecs, b, &mut RideState::default());
+    }
+
+    fn gas(ecs: &hecs::World, b: hecs::Entity) -> u32 {
+        ecs.get::<&BlimpData>(b).unwrap().gas
+    }
+
+    fn pos(ecs: &hecs::World, b: hecs::Entity) -> Vec3 {
+        ecs.get::<&Position>(b).unwrap().0
+    }
+
+    const CALM: crate::wind::WindSample = crate::wind::WindSample::CALM;
+
+    #[test]
+    fn gas_burns_only_while_ridden() {
+        let (world, mut ecs) = ground();
+        let b = aloft(&world, &mut ecs, 70.0, 5_000);
+        for t in 0..100 {
+            tick(&world, &mut ecs, b, None, CALM, t);
+        }
+        assert_eq!(gas(&ecs, b), 5_000, "unridden: no burn");
+        assert_eq!(pos(&ecs, b), Vec3::new(0.5, 70.0, 0.5), "unridden: it hovers where it is");
+        ride(&mut ecs, b);
+        for t in 0..100 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, t);
+        }
+        assert_eq!(gas(&ecs, b), 4_900, "ridden: 1 a tick");
+    }
+
+    #[test]
+    fn low_gas_sinks_gently_and_never_falls() {
+        let (mut world, mut ecs) = ground();
+        let b = aloft(&world, &mut ecs, (FLOOR + 11) as f32, 0);
+        ride(&mut ecs, b);
+        let mut last = pos(&ecs, b).y;
+        for t in 0..800 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, true, false)), CALM, t);
+            let y = pos(&ecs, b).y;
+            assert!(last - y <= LOW_SINK + 1e-4, "it sinks at most {LOW_SINK} a tick: {last} -> {y}");
+            assert!(y <= last + 1e-6, "Space does not climb on low gas");
+            last = y;
+        }
+        assert!((last - (FLOOR + 1) as f32).abs() < 0.05, "it landed on the floor: {last}");
+        for t in 0..20 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, t);
+        }
+        assert!((pos(&ecs, b).y - last).abs() < 1e-4, "and stays there");
+        // Over water it stops at the surface.
+        for x in -3..=3 {
+            for z in -3..=3 {
+                world.set_block(x, FLOOR + 1, z, crate::block::WATER);
+            }
+        }
+        let b2 = aloft(&world, &mut ecs, (FLOOR + 5) as f32, 0);
+        for t in 0..400 {
+            rest(&mut ecs, &world, t, CALM);
+            crate::riding::steer(&mut ecs, &world, b2, &keys(0.0, false, false), &mut RideState::default());
+            crate::entity::tick_entities(&mut ecs, &world, &crate::block::BlockRegistry::new());
+        }
+        let y = pos(&ecs, b2).y;
+        assert!(y >= (FLOOR + 2) as f32 - 1e-3 && y < (FLOOR + 2) as f32 + 0.05, "it rests on the water's surface: {y}");
+    }
+
+    #[test]
+    fn space_climbs_crouch_descends_and_the_ceiling_holds() {
+        let (world, mut ecs) = ground();
+        let b = aloft(&world, &mut ecs, 80.0, GAS_FULL);
+        ride(&mut ecs, b);
+        tick(&world, &mut ecs, b, Some(&keys(0.0, true, false)), CALM, 0);
+        assert!((pos(&ecs, b).y - (80.0 + CLIMB_SPEED)).abs() < 1e-4, "Space climbs {CLIMB_SPEED}");
+        tick(&world, &mut ecs, b, Some(&keys(0.0, false, true)), CALM, 1);
+        assert!((pos(&ecs, b).y - 80.0).abs() < 1e-4, "Crouch descends {CLIMB_SPEED}");
+        tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, 2);
+        assert!((pos(&ecs, b).y - 80.0).abs() < 1e-4, "no key: it holds its height");
+        tick(&world, &mut ecs, b, Some(&keys(1.0, false, false)), CALM, 3);
+        assert!((pos(&ecs, b).z - (0.5 + STEER_SPEED)).abs() < 1e-4, "the look (+z) steers it at {STEER_SPEED}");
+        ecs.get::<&mut Position>(b).unwrap().0.y = CEILING_FOOT_Y as f32 - 0.02;
+        for t in 0..20 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, true, false)), CALM, t);
+        }
+        assert!(pos(&ecs, b).y <= CEILING_FOOT_Y as f32 + 1e-4, "the ceiling holds: {}", pos(&ecs, b).y);
+    }
+
+    #[test]
+    fn crouch_aloft_does_not_dismount_crouch_grounded_does() {
+        let (world, mut ecs) = ground();
+        let b = aloft(&world, &mut ecs, (FLOOR + 3) as f32, GAS_FULL);
+        ride(&mut ecs, b);
+        assert_eq!(tick(&world, &mut ecs, b, Some(&keys(0.0, false, true)), CALM, 0), None, "aloft: Crouch only descends");
+        let mut off = None;
+        for t in 1..100 {
+            off = tick(&world, &mut ecs, b, Some(&keys(0.0, false, true)), CALM, t);
+            if off.is_some() {
+                break;
+            }
+        }
+        assert_eq!(off, Some(Dismount::Sneak), "grounded: Crouch gets the rider off");
+        assert!(grounded(&world, pos(&ecs, b)));
+    }
+
+    #[test]
+    fn it_refills_only_grounded_beside_a_working_gas_works() {
+        use crate::places::works;
+        const NOW: u64 = 100_000;
+        let (mut world, mut ecs) = ground();
+        let g = (3, FLOOR + 1, 0);
+        world.set_block(g.0, g.1, g.2, crate::block::GAS_WORKS);
+        works::follow_block(&mut world, g, crate::block::AIR, crate::block::GAS_WORKS);
+        let set_last = |world: &mut World, last: Option<u64>| world.places.machines.get_mut(&g).expect("the record").last_output_tick = last;
+        let b = spawn(&mut ecs, Vec3::new(0.5, (FLOOR + 1) as f32, 0.5), 0);
+        let one = |world: &World, ecs: &mut hecs::World| {
+            ecs.get::<&mut BlimpData>(b).unwrap().gas = 0;
+            rest(ecs, world, NOW, CALM);
+            ecs.get::<&BlimpData>(b).unwrap().gas
+        };
+        set_last(&mut world, Some(NOW - 10));
+        assert_eq!(one(&world, &mut ecs), REFILL_PER_TICK, "grounded, 3 blocks from a working Gas Works");
+        ecs.get::<&mut BlimpData>(b).unwrap().gas = GAS_FULL - 5;
+        rest(&mut ecs, &world, NOW, CALM);
+        assert_eq!(gas(&ecs, b), GAS_FULL, "capped at full");
+        set_last(&mut world, None);
+        assert_eq!(one(&world, &mut ecs), 0, "a Gas Works never charged");
+        set_last(&mut world, Some(NOW - works::WORKING_TICKS - 1));
+        assert_eq!(one(&world, &mut ecs), 0, "a record too old to count as working");
+        set_last(&mut world, Some(NOW - 10));
+        world.set_block(g.0, g.1, g.2, crate::block::STONE);
+        assert_eq!(one(&world, &mut ecs), 0, "a record not over its Gas Works");
+        world.set_block(g.0, g.1, g.2, crate::block::GAS_WORKS);
+        ecs.get::<&mut Position>(b).unwrap().0 = Vec3::new(-0.5, (FLOOR + 1) as f32, 0.5);
+        assert_eq!(one(&world, &mut ecs), 0, "4 blocks away");
+        ecs.get::<&mut Position>(b).unwrap().0 = Vec3::new(0.5, (FLOOR + 2) as f32, 0.5);
+        assert_eq!(one(&world, &mut ecs), 0, "aloft");
+    }
+
+    #[test]
+    fn the_wind_nudges_a_ridden_blimp_only() {
+        let (world, mut ecs) = ground();
+        let gale = crate::wind::WindSample { speed: 1.0, direction: 2 }; // east: +x
+        let b = aloft(&world, &mut ecs, 80.0, GAS_FULL);
+        for t in 0..10 {
+            tick(&world, &mut ecs, b, None, gale, t);
+        }
+        assert_eq!(pos(&ecs, b), Vec3::new(0.5, 80.0, 0.5), "unridden: the wind does not move it");
+        ride(&mut ecs, b);
+        for t in 0..10 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), gale, t);
+        }
+        let dx = pos(&ecs, b).x - 0.5;
+        assert!((dx - 10.0 * WIND_NUDGE).abs() < 1e-3, "ridden: {WIND_NUDGE} a tick downwind: {dx}");
+        ecs.get::<&mut BlimpData>(b).unwrap().hooked = true;
+        let at = pos(&ecs, b);
+        for t in 0..10 {
+            tick(&world, &mut ecs, b, Some(&keys(1.0, true, false)), gale, t);
+        }
+        assert_eq!(pos(&ecs, b), at, "hooked: it holds still");
+    }
+
+    #[test]
+    fn the_gas_band_is_zero_when_low_then_quarters() {
+        assert_eq!(gas_band(0), 0);
+        assert_eq!(gas_band(GAS_LOW), 0);
+        assert_eq!(gas_band(GAS_LOW + 1), 1);
+        assert_eq!(gas_band(GAS_FULL), 4);
+        assert_eq!(crate::riding::mount_toast(MobType::Blimp), MOUNT_HINT);
+    }
+
 }

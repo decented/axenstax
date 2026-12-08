@@ -2557,6 +2557,28 @@ pub fn draw_nostrich_speed(ctx: &egui::Context, viewport: &ViewportRect, speed: 
         });
 }
 
+/// Tier 3 S8b P2 — the blimp's gas bar (player 0, top-centre, where the Nostrich speedometer sits):
+/// four segments by `band` (`blimp::gas_band`); band 0 reads "low".
+pub fn draw_blimp_gas(ctx: &egui::Context, viewport: &ViewportRect, band: u8) {
+    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let meter: String = (0..4).map(|i| if i < band { '▰' } else { '▱' }).collect();
+    let label = if band == 0 { format!("Gas {meter}  low") } else { format!("Gas {meter}") };
+    let approx_w = 160.0_f32;
+    let origin = egui::pos2(vp.x + vp.width / 2.0 - approx_w / 2.0, vp.y + 46.0);
+    let fg = if band == 0 { egui::Color32::from_rgb(255, 170, 120) } else { egui::Color32::from_rgb(200, 230, 255) };
+    egui::Area::new(egui::Id::new("blimp_gas"))
+        .fixed_pos(origin)
+        .interactable(false)
+        .order(egui::Order::Tooltip)
+        .show(ctx, |ui| {
+            egui::Frame::popup(&ctx.global_style())
+                .fill(egui::Color32::from_rgba_premultiplied(20, 30, 45, 220))
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new(label).size(16.0).color(fg).strong());
+                });
+        });
+}
+
 pub fn draw_scenario_hud(
     ctx: &egui::Context,
     viewport: &ViewportRect,

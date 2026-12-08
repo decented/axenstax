@@ -1570,6 +1570,9 @@ pub(crate) struct GameState {
     pub(crate) p1_gamepad: Option<usize>,
     /// Toast notification message + expiry time.
     pub(crate) toast: Option<(String, Instant)>,
+    /// Tier 3 S8b P2 — the gas band player 0's blimp showed last frame (`None` off a blimp), so the
+    /// low-gas toast fires once, when the band falls to 0.
+    pub(crate) blimp_band_seen: Option<u8>,
     /// UX polish sweep Task 2 (2026-07-07) — session-only first-encounter
     /// hint tracker. Deliberately a plain runtime field: NOT in `Save` or
     /// `WorldMeta`, never serialized, resets to empty on every process start.
@@ -2582,6 +2585,7 @@ impl GameState {
             screens,
             p1_gamepad: None,
             toast: None,
+            blimp_band_seen: None,
             hints_shown: std::collections::HashSet::new(),
             passed_on_told: std::collections::HashSet::new(),
             gardener_told: crate::gardener_lines::Told::default(),

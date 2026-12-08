@@ -65,6 +65,8 @@ pub struct Mirrored {
     /// [`entity_flags2`] from the latest update (the server's breeding and
     /// ownership-relative facts).
     pub flags2: u8,
+    /// `EntityUpdate.state` from the latest update (a blimp's gas band).
+    pub state: u8,
     from: Vec3,
     to: Vec3,
     vel: Vec3,
@@ -74,7 +76,7 @@ pub struct Mirrored {
 
 impl Mirrored {
     fn new(id: u32, at: Vec3) -> Self {
-        Self { id, flags: 0, flags2: 0, from: at, to: at, vel: Vec3::ZERO, age: TICK_SECS }
+        Self { id, flags: 0, flags2: 0, state: 0, from: at, to: at, vel: Vec3::ZERO, age: TICK_SECS }
     }
 
     /// Where the entity is drawn `age` seconds after its latest update.
@@ -326,6 +328,7 @@ impl RemoteMobs {
             m.age = 0.0;
             m.flags = u.flags;
             m.flags2 = u.flags2;
+            m.state = u.state;
         }
         if let Ok(mut cart) = self.ecs.get::<&mut crate::cart::CartData>(e) {
             cart.facing = u.yaw;
@@ -421,6 +424,16 @@ impl RemoteMobs {
         }
         let v = self.ecs.get::<&Mirrored>(e).ok()?.vel;
         Some(glam::Vec2::new(v.x, v.z).length() * 20.0)
+    }
+
+    /// Tier 3 S8b P2 — the gas band (`blimp::gas_band`, 0 = low) the server last sent for mirrored
+    /// blimp `id`; `None` for anything else.
+    pub fn blimp_gas_band(&self, id: u32) -> Option<u8> {
+        let e = *self.ids.get(&id)?;
+        if self.ecs.get::<&MobKind>(e).ok()?.0 != MobType::Blimp {
+            return None;
+        }
+        Some(self.ecs.get::<&Mirrored>(e).ok()?.state)
     }
 
     /// MP-D2c-1 — the server cart standing on track cell `cell` (its

@@ -269,7 +269,7 @@ pub fn is_rideable(kind: MobType) -> bool {
     // drifting, water-skimming mount (see `nostrich_ride`).
     matches!(
         kind,
-        MobType::Horse | MobType::Donkey | MobType::Mule | MobType::Nostrich
+        MobType::Horse | MobType::Donkey | MobType::Mule | MobType::Nostrich | MobType::Blimp
     )
 }
 

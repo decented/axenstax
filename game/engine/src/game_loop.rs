@@ -8919,6 +8919,7 @@ impl super::GameState {
             // W2 — neutral-mob bites scale with the difficulty table too.
             let difficulty = crate::survival::Difficulty::from_meta_str(&self.difficulty);
             let mut events = crate::sim_mobs::SimEvents::default();
+            let wind = crate::wind::sample(self.tick_counter, self.weather(), self.biome_gen.seed, crate::biome::SEA_LEVEL);
             crate::sim_mobs::species(
                 &mut self.ecs,
                 &mut self.world,
@@ -8926,6 +8927,7 @@ impl super::GameState {
                 self.tick_counter,
                 self.world_time,
                 difficulty,
+                wind,
                 &mut events,
             );
             self.apply_sim_events(events.take());
@@ -23841,6 +23843,24 @@ impl super::GameState {
                     let joined_speed = self.players[0]
                         .mirror_mount
                         .and_then(|id| self.remote_mobs.nostrich_speed(id));
+                    // Tier 3 S8b P2 — the gas bar while riding a blimp: its own gas, or joined
+                    // the band the server sent on the mount's `state`.
+                    let local_band = self.players[0]
+                        .riding
+                        .and_then(|m| self.ecs.get::<&crate::blimp::BlimpData>(m).ok().map(|d| crate::blimp::gas_band(d.gas)));
+                    let band = local_band.or_else(|| {
+                        self.players[0].mirror_mount.and_then(|id| self.remote_mobs.blimp_gas_band(id))
+                    });
+                    if let Some(band) = band {
+                        crate::hud_ui::draw_blimp_gas(&self.renderer.egui.ctx, &screen.viewport, band);
+                        if band == 0 && self.blimp_band_seen.is_some_and(|b| b > 0) {
+                            self.toast = Some((
+                                crate::blimp::LOW_GAS_TOAST.to_string(),
+                                Instant::now() + Duration::from_secs(4),
+                            ));
+                        }
+                    }
+                    self.blimp_band_seen = band;
                     if on_nostrich || joined_speed.is_some() {
                         crate::hud_ui::draw_nostrich_speed(
                             &self.renderer.egui.ctx,

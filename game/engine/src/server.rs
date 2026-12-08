@@ -2808,6 +2808,7 @@ impl GameServer {
                 self.tick_counter,
                 self.world_time,
                 self.difficulty,
+                crate::wind::sample(self.tick_counter, self.weather, self.seed, crate::biome::SEA_LEVEL),
                 &mut mob_events,
             );
         }

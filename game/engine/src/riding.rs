@@ -80,7 +80,7 @@ impl SeatInput {
 
     /// The desired horizontal direction (`camera::Camera::horizontal_forward`
     /// × forward + `Camera::right` × right, from `yaw`), not normalised.
-    fn direction(&self) -> Vec3 {
+    pub(crate) fn direction(&self) -> Vec3 {
         let forward = Vec3::new(-self.yaw.sin(), 0.0, -self.yaw.cos());
         let right = Vec3::new(self.yaw.cos(), 0.0, -self.yaw.sin());
         forward * self.forward + right * self.right
@@ -114,8 +114,9 @@ pub enum MountRefusal {
 pub fn may_mount(ecs: &hecs::World, mount: hecs::Entity) -> Result<(), MountRefusal> {
     let rideable = match ecs.get::<&MobKind>(mount) {
         Ok(kind) => {
+            // A blimp has no Health (nothing damages it): it is always there to ride.
             crate::mob::is_rideable(kind.0)
-                && ecs.get::<&crate::combat::Health>(mount).is_ok_and(|h| !h.is_dead())
+                && (kind.0 == MobType::Blimp || ecs.get::<&crate::combat::Health>(mount).is_ok_and(|h| !h.is_dead()))
         }
         Err(_) => ecs.get::<&crate::cart::CartData>(mount).is_ok(),
     };
@@ -160,6 +161,7 @@ pub fn steer(
     let kind = ecs.get::<&MobKind>(mount).map(|k| k.0).ok();
     match kind {
         Some(MobType::Nostrich) => steer_nostrich(ecs, world, mount, input, ride),
+        Some(MobType::Blimp) => crate::blimp::steer(ecs, world, mount, input),
         Some(k) if crate::mob::is_rideable(k) => steer_horse(ecs, mount, input),
         // A cart rolls itself; the rider only hops off.
         _ => (input.jump && ecs.get::<&crate::cart::CartData>(mount).is_ok()).then_some(Dismount::HopOff),
@@ -311,7 +313,9 @@ pub fn settle(body: &mut Player, world: &World, registry: &BlockRegistry) {
 
 /// The toast a rider sees on getting on (single-player's wording).
 pub fn mount_toast(kind: MobType) -> &'static str {
-    if kind == MobType::Nostrich {
+    if kind == MobType::Blimp {
+        crate::blimp::MOUNT_HINT
+    } else if kind == MobType::Nostrich {
         "Yeehaw! Hold forward to wind up, hold Crouch to DRIFT, go FAST to skim water. Crouch when stopped to hop off."
     } else {
         "Mounted! WASD to ride, Space to jump, Sneak to dismount."
