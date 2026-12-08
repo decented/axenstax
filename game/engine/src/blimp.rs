@@ -143,7 +143,7 @@ pub fn rest(ecs: &mut hecs::World, world: &World, tick: u64, wind: crate::wind::
         .query::<(&Position, &mut Velocity, &mut BlimpData, Option<&crate::entity::Ridden>)>()
         .iter()
     {
-        let _ = rope_cells; // RED stub: no rope hooks a blimp yet
+        data.hooked = rope_cells.contains(&SkyHull::at(pos.0).keel);
         if grounded(world, pos.0) && near_working_gas_works(world, pos.0, tick) {
             data.gas = (data.gas + REFILL_PER_TICK).min(GAS_FULL);
         }

@@ -115,7 +115,7 @@ pub fn fire(eye: Vec3, look: Vec3, foot: Vec3, world: &World, registry: &BlockRe
         .sky_hulls
         .iter()
         .filter_map(|h| h.ray_entry(eye, dir).map(|t| (t, h.keel)))
-        .filter(|(t, _)| *t <= stop && false) // RED stub: hulls not cast yet
+        .filter(|(t, _)| *t <= stop)
         .min_by(|a, b| a.0.total_cmp(&b.0));
     if let Some((_, keel)) = hull {
         if !cell_in_domain(keel) {
@@ -165,7 +165,7 @@ pub enum AnchorState {
 /// moved or went back to an Envelope leaves its keel cell air, so the rope goes as `Broken`.
 pub fn anchor_state(rope: &Rope, world: &World, registry: &BlockRegistry) -> AnchorState {
     let c = rope.cell;
-    if false && world.sky_hulls.iter().any(|h| h.keel == c) { // RED stub
+    if world.sky_hulls.iter().any(|h| h.keel == c) {
         AnchorState::Holds
     } else if !column_loaded(world, c.x, c.z) {
         AnchorState::Unknown
