@@ -17674,7 +17674,8 @@ impl super::GameState {
                         }
                         if crate::blimp::can_place(&self.world, &self.ecs, cell)
                             && self.hand_may_spend(pidx, hand)
-                            && self.players[pidx].consume_one_material_for(hand, crate::item::MaterialId::BlimpEnvelope)
+                            && (self.play_mode.is_creative()
+                                || self.players[pidx].consume_one_material_for(hand, crate::item::MaterialId::BlimpEnvelope))
                         {
                             crate::blimp::place(&mut self.ecs, cell);
                         }
@@ -22999,7 +23000,16 @@ impl super::GameState {
                                 .auction_at(auc_pos)
                                 .map(|a| a.lot.is_some())
                                 .unwrap_or(false);
-                            if is_owner && !data.started && !lot_already_set {
+                            // Review fix 6 — an item that never takes a sats price never becomes a lot
+                            // (refused before it leaves the inventory).
+                            let never = self.players[pidx].inventory.slot(hot)
+                                .is_some_and(|s| crate::economy::never_for_sats(&s.item));
+                            if is_owner && !data.started && !lot_already_set && never {
+                                self.toast = Some((
+                                    "That can't go up for auction.".to_string(),
+                                    Instant::now() + Duration::from_secs(3),
+                                ));
+                            } else if is_owner && !data.started && !lot_already_set {
                                 let taken = self.players[pidx].inventory.take_slot(hot);
                                 if let Some(stack) = taken
                                     && let Some(a) = self.world.auction_at_mut(auc_pos) {
@@ -23026,7 +23036,7 @@ impl super::GameState {
                             // unconditionally, misleading the owner).
                             let mut started_now = false;
                             if let Some(a) = self.world.auction_at_mut(auc_pos)
-                                && !a.started && a.lot.is_some() {
+                                && !a.started && a.lot.as_ref().is_some_and(|l| !crate::economy::never_for_sats(&l.item)) {
                                     a.started = true;
                                     a.deadline_tick =
                                         tick + crate::auction::DEFAULT_DURATION_TICKS;

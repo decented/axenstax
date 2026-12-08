@@ -74,6 +74,25 @@ pub fn grounded(world: &World, foot: Vec3) -> bool {
     (-1..=1).any(|dx| (-1..=1).any(|dz| world.get_block(x + dx, y, z + dz) != crate::block::AIR))
 }
 
+/// Review fix 3 — a climb stops under a roof: entity physics only collides downward, so `steer` stops the
+/// hull's top at the bottom of the first non-air cell above any of its 3 x 3 columns.
+pub fn roof_clamp(world: &World, foot: Vec3, vy: f32) -> f32 {
+    if vy <= 0.0 {
+        return vy;
+    }
+    let top = foot.y + HULL_HEIGHT;
+    let next = top.ceil() as i32;
+    if top + vy <= next as f32 {
+        return vy;
+    }
+    let (x, z) = (foot.x.floor() as i32, foot.z.floor() as i32);
+    if (-1..=1).any(|dx| (-1..=1).any(|dz| world.get_block(x + dx, next, z + dz) != crate::block::AIR)) {
+        (next as f32 - top).max(0.0)
+    } else {
+        vy
+    }
+}
+
 /// Is a Gas Works record within [`REFILL_REACH`] of `foot` standing over its block and working at `tick`.
 pub fn near_working_gas_works(world: &World, foot: Vec3, tick: u64) -> bool {
     use crate::places::works;
@@ -127,6 +146,7 @@ pub fn steer(ecs: &mut hecs::World, world: &World, mount: hecs::Entity, input: &
             vy = vy.max(0.0);
         }
         vy = vy.min(CEILING_FOOT_Y as f32 - foot.y);
+        vy = roof_clamp(world, foot, vy);
         Vec3::new(h.x, vy, h.z)
     };
     if let Ok(mut vel) = ecs.get::<&mut Velocity>(mount) {
@@ -263,7 +283,10 @@ pub fn can_place(world: &World, ecs: &hecs::World, cell: [i32; 3]) -> bool {
         let (cx, cy, cz) = World::block_to_chunk(c[0], c[1], c[2]);
         world.has_chunk(cx, cy, cz) && world.get_block(c[0], c[1], c[2]) == crate::block::AIR
     });
-    clear && !blimp_in_hull(ecs, cell)
+    // Review fix 4 — the block it stands on must still be there (a joiner's place can arrive after the
+    // clicked block was broken; an unsupported empty blimp could never be punched back).
+    let supported = world.get_block(cell[0], cell[1] - 1, cell[2]) != crate::block::AIR;
+    clear && supported && !blimp_in_hull(ecs, cell)
 }
 
 /// Does another blimp's hull overlap the hull standing in foot cell `cell`: two 3 x 3 x 3 hulls overlap
@@ -801,4 +824,29 @@ mod tests {
         let horse = ecs.spawn((MobKind(MobType::Horse), Position(Vec3::new(0.5, (FLOOR + 1) as f32, 0.5))));
         assert!(!rope_down(&mut ecs, horse, &mut ride, &mut body, true) && body.rope.is_none());
     }
+
+    #[test]
+    fn a_climb_stops_under_a_roof() {
+        let (mut world, mut ecs) = ground();
+        let foot_y = (FLOOR + 5) as f32;
+        let roof = FLOOR + 5 + 3; // the cell right above the hull's top
+        world.set_block(1, roof, 1, crate::block::STONE);
+        let b = aloft(&world, &mut ecs, foot_y, GAS_FULL);
+        ride(&mut ecs, b);
+        for t in 0..40 {
+            tick(&world, &mut ecs, b, Some(&keys(0.0, true, false)), CALM, t);
+        }
+        let y = pos(&ecs, b).y;
+        assert!(y + HULL_HEIGHT <= roof as f32 + 1e-4, "the hull stops under the roof: top {}", y + HULL_HEIGHT);
+    }
+
+    #[test]
+    fn an_envelope_needs_the_block_under_it() {
+        let (mut world, ecs) = ground();
+        let cell = [0, FLOOR + 1, 0];
+        assert!(can_place(&world, &ecs, cell), "on the floor");
+        world.set_block(0, FLOOR, 0, crate::block::AIR);
+        assert!(!can_place(&world, &ecs, cell), "the block it was used on is gone");
+    }
+
 }

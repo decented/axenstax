@@ -60,7 +60,10 @@ impl HostedServer {
             }
         };
         crate::blimp::place(&mut self.server.ecs, cell);
-        let window_event = if believed > 0 {
+        // Review fix 5 — in Creative nothing is taken: no owed take and nothing consumed.
+        let window_event = if creative {
+            0
+        } else if believed > 0 {
             self.note_believed_use(i, believed, 0, now);
             0
         } else {
@@ -70,7 +73,7 @@ impl HostedServer {
         let out = protocol::ItemActionOutcomePacket {
             seq,
             accepted: true,
-            consume_held: 1,
+            consume_held: u8::from(!creative),
             note: 0,
             window_event,
             wear_held: false,
