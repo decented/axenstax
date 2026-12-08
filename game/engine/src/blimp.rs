@@ -455,8 +455,14 @@ mod tests {
         assert!((pos(&ecs, b).y - 80.0).abs() < 1e-4, "Crouch descends {CLIMB_SPEED}");
         tick(&world, &mut ecs, b, Some(&keys(0.0, false, false)), CALM, 2);
         assert!((pos(&ecs, b).y - 80.0).abs() < 1e-4, "no key: it holds its height");
+        // A ridden blimp takes the altitude wind every tick (calm weather still blows a little at y 80), so the
+        // forward step is measured from where the last tick left it: the steer plus that tick's nudge.
+        let before = pos(&ecs, b);
         tick(&world, &mut ecs, b, Some(&keys(1.0, false, false)), CALM, 3);
-        assert!((pos(&ecs, b).z - (0.5 + STEER_SPEED)).abs() < 1e-4, "the look (+z) steers it at {STEER_SPEED}");
+        let nudge = wind_nudge(CALM, 80);
+        let step = pos(&ecs, b) - before;
+        assert!((step.z - (STEER_SPEED + nudge.z)).abs() < 1e-4, "the look (+z) steers it at {STEER_SPEED} plus the nudge {nudge:?}: {step:?}");
+        assert!((step.x - nudge.x).abs() < 1e-4, "{step:?}");
         ecs.get::<&mut Position>(b).unwrap().0.y = CEILING_FOOT_Y as f32 - 0.02;
         for t in 0..20 {
             tick(&world, &mut ecs, b, Some(&keys(0.0, true, false)), CALM, t);
