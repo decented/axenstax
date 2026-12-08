@@ -112,14 +112,15 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // 111 values exactly (08752bda.., 1d4dfae4.., e9f5347a..), gives the 112 fence and both messages. Protocol 113
     // (Tier 3 S9, the Great Works, built as 111 and merged above S8g-2's 112): the same Python, which reproduced
     // all three 111 and 112 values exactly (34c05165.., 2c467c2b.., a8512ded..), gives the 113 fence and both
-    // messages below.
+    // messages. Protocol 114 (Tier 3 S6b-2, packet 86 PlanUpload): the same Python, which reproduced all three 113
+    // values exactly (cb5ebf5a.., 8f1bbc4a.., 009ea616..), gives the 114 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "cb5ebf5a2b0d8fdae871a261ae4e16ab88401c2242c69fecd6da91ac4749cb74"
+        "3164ad9d0ba1d6748f51baa3f81abbcb5b359dd2ba143910b53a1bb43b6ad9a4"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -127,7 +128,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "8f1bbc4a64d786a91b820d4eaeecc944b5c569d5757ab6a3ac52279b7bf62205"
+        "4ccb47f6f6046caea8b63e67358a1b064d42469e9dc8b3625f562701b9de5fcb"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -144,7 +145,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "009ea6161debd19529baf7b1a611327dc96e265753a34e7c0ab775c37a3fbaf7"
+        "291270ac31d817f3e511bf680736f971dee4b98f247a8b542e87e6b6be26b19b"
     );
 }
 

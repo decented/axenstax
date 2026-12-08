@@ -234,7 +234,7 @@ fn keystone_rig(tag: &str) -> Joined {
 /// the merge; v111 on `tier3-s9`): still refused, with no free item.
 #[test]
 fn a_joined_keystone_and_stone_are_still_refused_with_no_free_item_after_s9_9() {
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 113, "the protocol with ItemAction::Work served (111 on tier3-s9)");
+    assert!(crate::protocol::PROTOCOL_VERSION >= 113, "the protocol with ItemAction::Work served (111 on tier3-s9, 113 at its merge, 114 with S6b-2)");
     a_joined_client_refuses_a_keystone_or_stone_placement_before_taking_it();
     a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unchanged();
     a_forced_strict_keystone_is_refused_before_staging_and_its_window_is_unchanged();
