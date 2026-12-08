@@ -144,6 +144,8 @@ qrcode = { version = "0.14", default-features = false }
 # the `NostrSigner` trait. NATIVE-ONLY (never in the wasm32 graph).
 # Online play by contact uses NIP-44 to seal the rendezvous offer/answer
 # runtime-key to runtime-key. NATIVE-ONLY.
+# Guardian copy (GC-1) seals a child's chat batch to the guardian as a NIP-17
+# gift wrap (`nip59`, which needs only `nip44`). NATIVE-ONLY.
 nostr = { version = "=0.44.8", features = ["nip44", "nip59"] }
 # NOTE: `rfd` (native file dialogs) is NOT here: Android is also
 # `not(target_arch = "wasm32")` and rfd has no Android backend — see the

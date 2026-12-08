@@ -429,4 +429,20 @@ mod tests {
         assert_eq!(opened.rumor.content, "World chat copy — Home");
         assert_eq!(opened.rumor.tags.expiration(), Some(&expires));
     }
+
+    /// GC-1: the child's indicator is on the chat panel exactly while copy is on (the game sets the
+    /// flag from the copier each frame), beside the room notice, and gone when it is turned off.
+    #[test]
+    fn the_indicator_shows_exactly_while_copy_is_on() {
+        let mut c = Copier::default();
+        let mut chat = crate::chat_ui::ChatState::new();
+        chat.room_shared = true;
+        for line in [Some(guardian()), None, Some(guardian())] {
+            c.set_line(line.as_ref());
+            chat.guardian_copy = c.is_on();
+            let notices = chat.notices();
+            assert_eq!(notices.contains(&crate::chat_ui::COPY_INDICATOR), line.is_some(), "{line:?}");
+            assert!(notices.contains(&crate::chat_ui::ROOM_NOTICE), "the room notice stays too");
+        }
+    }
 }

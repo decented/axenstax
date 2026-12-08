@@ -342,7 +342,7 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
   `EventBuilder` kind, every relay publish frame `["EVENT", ev]`, every caller of `event_frame`,
   `publish_event`, `publish_readback`, `publish_retired` and `copy_retired`, every KithMoot room post and every
   HTTP client file, each with a class (HANDSHAKE, SIGN-IN, DIRECT-TO-HOST, OWN-KEEP, OPERATOR-ANNOUNCE,
-  HOST-ROOM, HANDOVER-SEALED, READ-ONLY). An unknown site or kind fails naming the file and asking for a class; a
+  HOST-ROOM, HANDOVER-SEALED, GUARDIAN-COPY, READ-ONLY). An unknown site or kind fails naming the file and asking for a class; a
   stale row fails; an HTTP write method fails anywhere. The vendored `signet_nip46_client` (SIGN-IN) and
   `decented_net` (HANDSHAKE) are classed whole.
 - **OWNER DECISION (2026-12-08): KithMoot `/room` (row 14) stays, opt-in and the host's.** The host attaches a
@@ -352,8 +352,15 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
   joiners, sees that chat may leave the game (built, S17 room notice, protocol 116: a notice on the chat panel and a small
   mark when it is closed, and a system line to everyone on attach and removal and to each joiner on join; world-chat
   spec §4.6). Classed HOST-ROOM. A parent who is not
-  the host follows their own child's chat by guardian copy (world-chat spec §3.4, built, not wired), not by a
-  room.
+  the host follows their own child's chat by guardian copy (world-chat spec §3.4), not by a room.
+- **GUARDIAN-COPY (built, GC-1, 2026-12-08).** An admin of the child's computer signs a `chat-copy` record
+  (kind 27424, `ChatCopy { subject, to, relays }`, `to: None` is off, latest per persona wins, 1 to 3 `wss://`
+  relays and never `relay.trotters.cc`; read by `capability::chat_copy`, no copy on an unreadable household).
+  While it is on and the seat's chat is on, the child's own client batches the child's own said and heard lines
+  (`guardian_copy::Copier`, 20 lines or on leaving the world) and publishes each batch from a worker thread as a
+  NIP-17 gift wrap sealed by the install's runtime key to the guardian, with a NIP-40 expiration 30 days out, to the
+  record's relays only. The child sees "A grown-up can read your chat." on the chat panel while it is on. Sites:
+  `guardian_copy.rs` (`private_msg_rumor`, `gift_wrap`, `publish_event`).
 - **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an
   addressable 30422 on `--card-relays`, else `PUBLIC_DEFAULT_RELAYS`. Keep it, or require the operator's own
   relay and drop the public fallback. Classed OPERATOR-ANNOUNCE until decided.
