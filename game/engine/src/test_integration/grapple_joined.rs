@@ -685,3 +685,29 @@ fn a_joiner_riding_a_blimp_presses_g_and_hangs_from_its_keel() {
     assert_eq!(hs.server.ecs.get::<&crate::entity::Position>(b).unwrap().0, held, "and holds still");
     assert!(hs.server.ecs.get::<&crate::entity::Ridden>(b).is_err(), "nobody rides it");
 }
+
+/// Tier 3 S8b P3b — with no hook in its off-hand, a joiner riding a blimp who presses G stays seated:
+/// the server does no rope-down, whatever the fire bit says.
+#[test]
+fn a_joiner_riding_a_blimp_without_a_hook_stays_seated() {
+    let mut hs = start("blimp_seat_nohook");
+    let mut j = Joiner::join(&mut hs, ARENA, 1);
+    hs.server.players[j.slot].offhand = None;
+    let foot = Vec3::new(40.5, 86.0, 40.5);
+    let b = crate::blimp::spawn(&mut hs.server.ecs, foot, crate::blimp::GAS_FULL);
+    hs.server.seat(j.slot, b);
+    for _ in 0..4 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    assert!(hs.server.players[j.slot].riding == Some(b), "seated");
+    j.yaw = 0.0;
+    j.pitch = 0.0;
+    j.press();
+    for _ in 0..5 {
+        j.step(&mut hs, PlayerIntent::default());
+    }
+    let sp = &hs.server.players[j.slot];
+    assert_eq!(sp.riding, Some(b), "still seated");
+    assert!(sp.player.rope.is_none(), "no rope");
+    assert!(!hs.server.ecs.get::<&crate::blimp::BlimpData>(b).unwrap().hooked, "the blimp is not hooked");
+}
