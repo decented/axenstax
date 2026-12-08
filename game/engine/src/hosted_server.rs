@@ -2513,7 +2513,7 @@ impl HostedServer {
         self.room_link = Some(link.to_string());
         self.room_relays = linted.kept;
         self.room_members = room.members();
-        let was_shared = self.world_room.is_some();
+        let was_shared = self.room_shared();
         self.world_room = Some(room);
         // §4.6 — players are always told when chat may leave the game.
         if !was_shared {
@@ -2527,7 +2527,7 @@ impl HostedServer {
     /// failure to report.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn room_leave(&mut self) -> Result<(), crate::world_room::RoomError> {
-        let was_shared = self.world_room.is_some();
+        let was_shared = self.room_shared();
         if let Some(mut room) = self.world_room.take() {
             room.stop()?;
         }
@@ -9109,7 +9109,7 @@ impl HostedServer {
                         from_name,
                         text,
                         kind: protocol::ChatWireKind::Player,
-                        room_shared: self.world_room.is_some(),
+                        room_shared: self.room_shared(),
                     },
                 );
                 self.send_raw_to_slot(sender, &pkt);
@@ -9149,7 +9149,7 @@ impl HostedServer {
                 from_name: "System".to_string(),
                 text: text.to_string(),
                 kind: protocol::ChatWireKind::System,
-                room_shared: self.world_room.is_some(),
+                room_shared: self.room_shared(),
             },
         );
         self.send_raw_to_slot(to, &pkt);
