@@ -6071,12 +6071,18 @@ impl HostedServer {
                             sp.player.reset_fall();
                             restored_at = Some(body_at);
                         }
-                        // Tier 3 S12a (D7) — a seated Gate join stands under the arch
+                        // Tier 3 S12a (D7), S12c — a seated Gate join rides out in a cart, else stands under the arch
                         // that named it, when a body can stand there: the body only
                         // (its spawn point stays its own). A dead life is restored
                         // dead where it would be, as for any join.
                         #[cfg(not(target_arch = "wasm32"))]
                         if let Some(keystone) = gate_arch
+                            && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
+                            && let Some(at) = self.gate_arrival_in_cart(i, keystone)
+                        {
+                            // S12c (spec B §5.4) — seated in a fresh cart rolling out of the arch.
+                            restored_at = Some(at);
+                        } else if let Some(keystone) = gate_arch
                             && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
                             && let Some(at) = self.gate_arrival(keystone)
                         {

@@ -108,6 +108,11 @@ impl Stores {
         self.dir_for_profile_files().map(|d| d.join(MIRROR_FILE))
     }
 
+    /// Tier 3 S12c — the ways home (`home_lines.json`): `None` signed out.
+    pub fn home_lines(&self) -> Option<PathBuf> {
+        self.dir_for_profile_files().map(|d| d.join(crate::home_lines::FILE_NAME))
+    }
+
     /// The saved Keeps (`keeps.json`).
     pub fn keeps(&self) -> Option<PathBuf> {
         self.dir_for_root_files().map(|d| d.join(KEEPS_FILE))

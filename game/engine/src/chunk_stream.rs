@@ -713,6 +713,10 @@ impl super::GameState {
             }
             self.pending_spawn_pref = crate::spawn_pref::SpawnPref::Default;
         }
+        // Tier 3 S12c (spec B §5.3) — a world reopened by the way home: the rider comes out of the arch
+        // that names the far host, in a cart (`gate_travel_game`).
+        #[cfg(not(target_arch = "wasm32"))]
+        self.arrive_home_by_line();
         // The start the player was finally given (a "Near village" or biome
         // preference moves it off the world spawn `start_at` recorded) is the
         // respawn point, so a first death does not send them back to a world
@@ -760,7 +764,7 @@ impl super::GameState {
     /// fills the rest in. Shared by the joined-world spawn and the spawn-pref
     /// override in `begin_load`. A push-only joiner (B2a) only moves: its
     /// ground is what the server pushes.
-    fn place_player0_and_pregen(&mut self, pos: glam::Vec3) {
+    pub(crate) fn place_player0_and_pregen(&mut self, pos: glam::Vec3) {
         let cs = CHUNK_SIZE as i32;
         self.players[0].player.pos = pos;
         self.players[0].player.velocity = glam::Vec3::ZERO;

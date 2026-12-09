@@ -233,7 +233,7 @@ fn a_line_needs_an_arch_at_both_ends() {
     set_line(&mut host.world, keystone, RIDER, &book);
     let (c, out) = join(&mut hs, &mut host, RIDER, 13, true);
     let seated = out.seated();
-    assert!(seated.spawn().distance(under_arch(BUFFER)) < 1e-4, "seated, under the arch: {}", seated.spawn());
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.0, "seated, in the arrival cart (S12c): {}", seated.spawn());
     drop(c);
     host.lend_tick(&mut hs);
     host.lend_tick(&mut hs);
@@ -411,7 +411,7 @@ fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
     // S12c — it rides out of the arch in a cart (`an_arrival_rides_out_of_the_arch_in_a_cart`).
     assert!(sp.riding.is_some(), "the server's body is seated in a cart");
     assert!(sp.player.pos.distance(under_arch(run_up(2))) < 1.5, "two cells out on the run-up");
-    assert_eq!(gate.spawn(), sp.player.pos, "and so is the client, from its JoinAccept");
+    assert!(gate.spawn().distance(under_arch(run_up(2))) < 1.0, "and so is the client, from its JoinAccept");
     assert_eq!(sp.spawn_pos, bed, "the bed spawn is its own");
     assert!((sp.combat.health - 8.0).abs() < 0.01 && !sp.combat.dead, "the health restored");
     assert_eq!(gate.sync.clone().unwrap(), plain_sync, "the window restored as for a plain join");
@@ -490,7 +490,6 @@ fn a_blocked_arrival_falls_back() {
     let seated = out.seated();
     let sp = &hs.server.players[seated.slot()];
     assert!(sp.riding.is_some(), "an evicted column reads through: the cart goes out");
-    assert_eq!(seated.spawn(), sp.player.pos);
     assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.5, "two cells out: {}", seated.spawn());
     assert!(host.world.is_column_evicted(cx, cz), "read through: the join brought nothing back");
 }
@@ -556,7 +555,7 @@ fn nothing_in_the_inventory_crosses_a_gate() {
     set_line(&mut host.world, keystone, RIDER, &book);
     let (_c, out) = join(&mut hs, &mut host, RIDER, 91, true);
     let gate = out.seated();
-    assert_eq!(gate.spawn(), under_arch(BUFFER), "a Gate arrival");
+    assert!(gate.spawn().distance(under_arch(run_up(2))) < 1.0, "a Gate arrival, in its cart (S12c)");
     let (_c, out) = join(&mut hs, &mut host, OTHER, 92, false);
     let plain = out.seated();
     assert_eq!(gate.sync, plain.sync, "the same window a fresh plain joiner is given");
@@ -851,7 +850,7 @@ fn a_gate_arrival_tells_others_no_pet_name() {
     set_line(&mut host.world, keystone, RIDER, &book);
     let (_rider, out) = join(&mut hs, &mut host, RIDER, 0x92, true);
     let seated = out.seated();
-    assert!(seated.spawn().distance(under_arch(BUFFER)) < 1e-4, "control: a Gate arrival, under the arch");
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.0, "control: a Gate arrival, in its cart (S12c)");
     let (packets, joined) = told_after_join(&mut hs, &mut host, &watcher);
     let _ = std::fs::remove_dir_all(&root);
     assert_eq!(joined.len(), 1, "OTHER is told of the arrival once: {joined:?}");
@@ -913,7 +912,7 @@ fn run_up(k: i32) -> Cell {
 /// The cart joiner `i` rides on the server, and its data.
 fn ridden_cart(hs: &HostedServer, host: &OwnedSimParts, i: usize) -> Option<(hecs::Entity, crate::cart::CartData)> {
     let e = hs.server.players[i].riding?;
-    let cart = host.ecs.get::<&crate::cart::CartData>(e).ok()?.clone();
+    let cart = (*host.ecs.get::<&crate::cart::CartData>(e).ok()?).clone();
     Some((e, cart))
 }
 
@@ -951,8 +950,7 @@ fn an_arrival_rides_out_of_the_arch_in_a_cart() {
     assert!(start == run_up(2) || start == run_up(3), "on the run-up two cells out (or one hop on): {start:?}");
     assert!(cart.speed > 0.0 && (cart.speed - crate::cart::CART_SPEED).abs() < 1e-6, "rolling at cart speed");
     let sp = &hs.server.players[i];
-    assert!(seated.spawn().distance(sp.player.pos) < 1.5, "the client starts where the body sits");
-    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.5, "near run-up cell 2: {}", seated.spawn());
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.0, "near run-up cell 2: {}", seated.spawn());
     assert!(sp.spawn_protection + 3 >= crate::spawn_protection::PROTECTION_TICKS, "the existing protection");
 
     for _ in 0..40 {

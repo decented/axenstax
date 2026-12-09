@@ -177,19 +177,21 @@ fn arrive_far(
             && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
     });
     let slot = joined_seat(hs);
-    // The client stands where its JoinAccept put it, and the far server's body with it: under the far arch,
-    // which only a via_gate join admitted by the line is given (D6, D7).
+    // S12c (spec B §5.4) — the client starts where its JoinAccept put it, and the far server's body with it:
+    // seated in a fresh cart two cells out on the far arch's run-up, which only a via_gate join admitted by the
+    // line is given (D6, D7).
+    let two_out = (far_buffer.0, far_buffer.1, far_buffer.2 - 2);
+    let near = |p: glam::Vec3| (p.x.floor() as i32, p.z.floor() as i32) == (two_out.0, two_out.2) && (p.y - two_out.1 as f32).abs() < 1.5;
     let at = h.hg.state.players[0].player.pos;
-    assert_eq!(
-        (at.x.floor() as i32, at.y.round() as i32, at.z.floor() as i32),
-        far_buffer,
-        "seated under the far arch: a via_gate join, admitted by the line (D6, D7); layout {} line {:?} spawn {:?}",
+    assert!(
+        near(at),
+        "in the arrival cart: a via_gate join, admitted by the line (D6, D7); at {at:?}, layout {} line {:?} spawn {:?}",
         gates::layout_valid(&host.world, far_keystone),
         gates::working_arch(&host.world).map(|(c, _)| c),
         hs.server.players[slot].spawn_pos,
     );
     let body = hs.server.players[slot].player.pos;
-    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), far_buffer, "and so does the far server's body");
+    assert!(near(body) && hs.server.players[slot].riding.is_some(), "and so is the far server's body, seated: {body:?}");
     for _ in 0..10 {
         host.lend_tick(hs);
         h.hg.state.harness_frame();
@@ -231,6 +233,10 @@ fn send_far_cart(
     slot: usize,
 ) -> hecs::Entity {
     let sp = &mut hs.server.players[slot];
+    // S12c — off the arrival cart first (it rolled out of the arch with the rider in it).
+    if let Some(arrived) = sp.riding.take() {
+        crate::riding::unmount(&mut host.ecs, arrived, &mut sp.ride);
+    }
     let id = send_cart(&mut host.ecs, &mut host.world, &mut sp.ride, far_keystone);
     sp.riding = Some(id);
     id
@@ -361,6 +367,14 @@ fn reopened_home_locally(h: &Home, why: &str) {
     assert!(s.hosted_server.is_none() && s.online_host.is_none(), "{why}: no listener, no invite (O-3 reversed)");
     assert!(s.transit.is_none() && s.crossing.is_none(), "{why}: the Transit is spent");
     assert_eq!(s.world.gates.line_at(h.keystone).map(|l| l.destination), Some(persona_of(OTHER)), "{why}: the home line is kept");
+    // S12c (spec B §5.3) — the rider comes out of the home arch in a cart two cells out, rolling away.
+    let cart = s.players[0].riding.unwrap_or_else(|| panic!("{why}: seated in a cart at the home arch"));
+    let data = (*s.ecs.get::<&crate::cart::CartData>(cart).expect("a cart")).clone();
+    let b = gates::buffer_of(h.keystone);
+    assert!(data.cell.0 == b.0 && data.cell.1 == b.1 && data.cell.2 <= b.2 - 2, "{why}: on the run-up: {:?}", data.cell);
+    assert!(data.speed > 0.0, "{why}: rolling");
+    let lines = crate::home_lines::current_path().map(|p| crate::home_lines::home_at(&p, &persona_of(OTHER)));
+    assert_eq!(lines, Some(None), "{why}: the home line on disk is spent");
 }
 
 /// D9, R-J3b1-4 — an eligible departure to a host who never answers: the cart rolled over the run-up, the
@@ -451,6 +465,24 @@ fn game_harness_a_real_ride_out_and_a_real_ride_home() {
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-real-far");
     let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3C);
+    ride_home_from_far(&mut h, &mut hs, &mut host, far_keystone, slot);
+    finish();
+}
+
+/// S12c (spec B §5.3) — the way home survives losing the Transit (as an app restart loses it): the ride out
+/// wrote the home line to the persona's own `home_lines.json`; with the in-memory Transit gone, the ride
+/// through the far arch still reopens the world left, puts the rider in a cart at the home arch, and spends
+/// the line on disk.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_the_way_home_is_kept_on_disk() {
+    let mut h = at_home("gate-disk");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, far_keystone) = far_host("gate-disk-far");
+    let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3D);
+    let path = crate::home_lines::current_path().expect("a signed-in persona's file");
+    assert_eq!(crate::home_lines::home_at(&path, &persona_of(OTHER)).as_deref(), Some(h.home.as_str()), "kept on disk");
+    h.hg.state.transit = None;
     ride_home_from_far(&mut h, &mut hs, &mut host, far_keystone, slot);
     finish();
 }

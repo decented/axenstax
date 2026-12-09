@@ -234,7 +234,14 @@ impl crate::GameState {
             log::info!("gate: the save before a ride out failed; the rider stays home");
             return;
         }
-        self.transit = Some(departure.transit(home));
+        let transit = departure.transit(home);
+        // S12c (spec B §5.3) — the way home survives an app restart: kept on disk, in this persona's folder.
+        if let Some(path) = crate::home_lines::current_path()
+            && let Err(why) = crate::home_lines::keep_at(&path, &transit.far_host, &transit.home_world)
+        {
+            log::warn!("gate: the way home was not written to disk ({why}); it is kept for this run only");
+        }
+        self.transit = Some(transit);
         self.crossing = Some(Crossing::Underway { to: departure.display_name.clone(), said: None });
         self.start_online_prep(departure.intent(), Some(departure.generation));
         // A preparation refused at once said why (`crossing_say`): the next frame's `poll_crossing` closes the
@@ -243,11 +250,22 @@ impl crate::GameState {
 
     /// D8 — the far host's server said this joined client rode the arch whose line names it: home, when the
     /// Transit says this visit is its crossing; otherwise [`gate_travel::IN_YOUR_LIST`] and nothing happens.
+    ///
+    /// S12c — with no Transit in memory (the app was closed while away), the signed-in persona's home line for
+    /// the host this client is joined to (`home_lines`) is the way home, judged by the same rule.
     fn ride_home(&mut self) {
-        let Some(transit) = self.transit.as_ref() else {
+        let joined = self.joined_host.as_ref().map(|h| h.persona);
+        let generation = crate::signet::native_signer::generation();
+        let from_disk = self.transit.is_none().then(|| {
+            let signed_in = Self::owner_persona_bytes()?;
+            let far = joined?;
+            let home_world = crate::home_lines::current_path().and_then(|p| crate::home_lines::home_at(&p, &far))?;
+            Some(gate_travel::Transit { persona: signed_in, sign_in_generation: generation, far_host: far, home_world })
+        });
+        let Some(transit) = self.transit.as_ref().or(from_disk.as_ref().and_then(Option::as_ref)) else {
             return self.say_in_your_list();
         };
-        let joined = self.joined_host.as_ref().map(|h| h.persona);
+        let far = transit.far_host;
         let home = transit
             .way_home(
                 Self::owner_persona_bytes(),
@@ -259,7 +277,7 @@ impl crate::GameState {
         match home {
             Ok(home) => {
                 if self.leave_world(SaveChoice::Save, ExitTo::Lobby) {
-                    self.reopen_home(home);
+                    self.reopen_home(home, far);
                 }
             }
             Err(_) => self.say_in_your_list(),
@@ -278,16 +296,21 @@ impl crate::GameState {
             self.transit = None;
             return false;
         }
-        let home = transit.home_world.clone();
-        self.reopen_home(home);
+        let (home, far) = (transit.home_world.clone(), transit.far_host);
+        self.reopen_home(home, far);
         true
     }
 
     /// Reopen `home` LOCALLY (D8, O-3 reversed: no listener, no invite) through the lobby's own Load, and spend
     /// the Transit. Called only once its save is known to exist (a missing world is never created fresh).
-    fn reopen_home(&mut self, home: String) {
+    ///
+    /// S12c — the home line to `far` is spent with it, and the rider arrives in a cart at the arch that names
+    /// `far` once the world is open (`arrive_home_by_line`).
+    fn reopen_home(&mut self, home: String, far: crate::gates::Persona) {
         self.transit = None;
         self.crossing = None;
+        Self::forget_home_line(&far);
+        self.home_arrival = Some((far, home.clone()));
         // S12a-09: the save was there at the check; if it has gone by the open, nothing is made.
         self.load_must_exist = Some(home.clone());
         self.pending_menu_action = Some((
@@ -383,8 +406,10 @@ impl crate::GameState {
                     }
                 }
                 TravelPress::Close => {
-                    // D8 "cancel": the Transit goes, and the world stays in the list.
-                    self.transit = None;
+                    // D8 "cancel": the Transit goes (S12c: and its home line), and the world stays in the list.
+                    if let Some(t) = self.transit.take() {
+                        Self::forget_home_line(&t.far_host);
+                    }
                     self.crossing = None;
                 }
             }
@@ -660,5 +685,53 @@ mod tests {
         let as_p = |p: &str| crate::save::with_signed_in_persona(Some(p), || Stamp::of(&[]));
         assert!(as_p("p").unchanged(&as_p("p")), "the same persona, no files: the same stamp");
         assert!(!as_p("p").unchanged(&as_p("q")), "the stamp names the persona signed in");
+    }
+}
+
+impl crate::GameState {
+    /// S12c — remove the signed-in persona's home line to `far` (a failure is only logged: a row left behind
+    /// is a way home the player still has).
+    fn forget_home_line(far: &crate::gates::Persona) {
+        if let Some(path) = crate::home_lines::current_path()
+            && let Err(why) = crate::home_lines::forget_at(&path, far)
+        {
+            log::warn!("gate: the used way home was not removed from disk ({why})");
+        }
+    }
+
+    /// S12c (spec B §5.3) — once a world reopened by the way home is loaded (`begin_load`'s common tail), put
+    /// seat 0 in a fresh cart on the run-up of the arch whose line names the far host, two cells out from the
+    /// buffer and rolling away from the arch (as the far side's arrival, `gates::arrival_cart_cells`); else on
+    /// the buffer when a body can stand there; else at its spawn point. Nothing when this load is not one.
+    pub(crate) fn arrive_home_by_line(&mut self) {
+        let Some((far, home)) = self.home_arrival.take() else { return };
+        if self.joined() || self.joined_push_only || self.world_name != home {
+            return;
+        }
+        let line = self.world.gates.lines().find(|(_, l)| l.destination == far).map(|(c, _)| c);
+        let Some(keystone) = line else {
+            log::info!("gate: no arch here names the far host now; home at the spawn point");
+            let spawn = self.players[0].spawn_pos;
+            self.place_player0_and_pregen(spawn);
+            return;
+        };
+        let (bx, by, bz) = crate::gates::buffer_of(keystone);
+        let buffer = glam::Vec3::new(bx as f32 + 0.5, by as f32, bz as f32 + 0.5);
+        // Brings in the columns round the arch first (its run-up's first cells are within two columns).
+        self.place_player0_and_pregen(buffer);
+        let (world, registry) = (&self.world, &self.registry);
+        let cart = crate::gates::spawn_arrival_cart(world, &mut self.ecs, keystone, |at| {
+            crate::spawn_safety::can_stand_exactly(world, registry, at)
+        });
+        if let Some(cart) = cart {
+            let seat = &mut self.players[0];
+            seat.riding = Some(cart);
+            seat.let_go_grapple();
+            crate::riding::mount(&mut self.ecs, cart, &mut seat.ride);
+            let _ = crate::riding::follow(&self.ecs, cart, &mut seat.player);
+        } else if !crate::spawn_safety::can_stand_exactly(&self.world, &self.registry, buffer) {
+            let spawn = self.players[0].spawn_pos;
+            self.place_player0_and_pregen(spawn);
+        }
     }
 }

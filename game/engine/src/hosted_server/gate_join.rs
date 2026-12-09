@@ -57,4 +57,27 @@ impl HostedServer {
         let owns = !self.lends_host_world();
         self.server.can_stand_exactly_loading(at, owns).then_some(at)
     }
+
+    /// S12c (spec B §5.4) — a seated Gate join arrives in a cart: a fresh cart on the arch's run-up
+    /// [`crate::gates::ARRIVAL_RUN_UP_CELL`] cells out from the buffer, rolling away from the arch at cart
+    /// speed, with joiner `i` seated in it (as `run_joiner_mount` seats a joiner, so the body is pinned and
+    /// the next StateUpdate's `own_riding` tells its client). The cart goes into whatever world and ECS the
+    /// server holds now (a lending host's own, lent for the tick). Returns where the seated body is;
+    /// `None` (nothing spawned) when the arch is not laid out, the cell is not track, a cart already
+    /// stands there or a body could not stand there, so the caller falls back to [`Self::gate_arrival`].
+    pub(super) fn gate_arrival_in_cart(&mut self, i: usize, keystone: Cell) -> Option<glam::Vec3> {
+        self.server.players.get(i).filter(|sp| sp.server_simulated && sp.riding.is_none())?;
+        let owns = !self.lends_host_world();
+        // The stand check may load columns on an owning server (a `&mut` borrow), so it is asked first.
+        let layout = crate::gates::layout_of(&self.server.world, keystone)?;
+        let (cell, _) = crate::gates::arrival_cart_cells(&layout)?;
+        let stands = self.server.can_stand_exactly_loading(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5), owns);
+        let server = &mut self.server;
+        let mount = crate::gates::spawn_arrival_cart(&server.world, &mut server.ecs, keystone, |_| stands)?;
+        server.seat(i, mount);
+        let sp = &mut server.players[i];
+        sp.player.velocity = glam::Vec3::ZERO;
+        sp.player.reset_fall();
+        Some(sp.player.pos)
+    }
 }

@@ -59,7 +59,7 @@ invite link from them. After that, **Join** works with no link.
 ## Ride a rail line to your friend's world
 
 Two friends who each host their own world can join the two with a **Gate**: an arch
-over a track. You ride a cart through your arch and arrive under your friend's. It
+over a track. You ride a cart through your arch and roll out of your friend's. It
 is a quicker way to make the same join as **Join** in your friends list, and it
 needs the same things.
 
@@ -105,11 +105,12 @@ arches work while the Station stands and the place is lively; in a quiet place o
 - Your lamp shows **green** when you can ride out now and **red** when you can't.
   Green doesn't promise your friend is there. You can't ride out while other
   players are in your world, or with a second player on your screen.
-- Your world is saved and you travel. You arrive standing under your friend's arch.
+- Your world is saved and you travel. You arrive in a cart rolling out of your friend's arch.
   **Nothing from your inventory comes with you.** In their world you have what you
   had there before, or a new player's start.
-- To come home, ride through the arch that points back at you. Your own world
-  opens again on your computer, not hosted. Press **Host online** if you want
+- To come home, ride through the arch that points back at you (this still works if
+  you closed the game while away). Your own world opens again on your computer, not
+  hosted, and you roll out of your own arch in a cart. Press **Host online** if you want
   friends back in.
 - If the line closes, the Travelling screen says why. **Go back** reopens your
   world; **Close** leaves it in your world list. Your world is already saved.

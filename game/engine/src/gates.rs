@@ -411,6 +411,43 @@ pub fn layout_of(world: &World, keystone: Cell) -> Option<Layout> {
     None
 }
 
+/// S12c (spec B §5.4) — how many cells out from the buffer an arrival's cart starts on the run-up.
+pub const ARRIVAL_RUN_UP_CELL: i32 = 2;
+
+/// S12c — an arrival's cart for `layout`: its run-up cell [`ARRIVAL_RUN_UP_CELL`] out from the buffer and
+/// the cell it is taken to have come from (the one nearer the buffer), so it rolls on away from the arch.
+/// `None` when the run-up is too short to hold it (never, for a laid-out arch).
+pub fn arrival_cart_cells(layout: &Layout) -> Option<(Cell, Cell)> {
+    if layout.cells < ARRIVAL_RUN_UP_CELL + 1 {
+        return None;
+    }
+    let (b, (dx, dz)) = (layout.buffer, layout.out);
+    let at = |k: i32| (b.0 + dx * k, b.1, b.2 + dz * k);
+    Some((at(ARRIVAL_RUN_UP_CELL), at(ARRIVAL_RUN_UP_CELL - 1)))
+}
+
+/// S12c (spec B §5.3, §5.4) — the one arrival cart, for both ends: a fresh cart on the run-up of the arch at
+/// `keystone` ([`arrival_cart_cells`]), rolling away from the arch at [`crate::cart::CART_SPEED`], spawned into
+/// `ecs` (the far authority's, or the rider's own world's). `None`, and nothing spawned, when the arch is not
+/// laid out, a cart already stands on the cell, or `can_stand` says a body could not stand on it (the caller
+/// then stands the rider on the buffer, else its ordinary place). The caller seats its rider in it.
+pub fn spawn_arrival_cart(
+    world: &World,
+    ecs: &mut hecs::World,
+    keystone: Cell,
+    can_stand: impl FnOnce(glam::Vec3) -> bool,
+) -> Option<hecs::Entity> {
+    let layout = layout_of(world, keystone)?;
+    let (cell, came_from) = arrival_cart_cells(&layout)?;
+    if crate::cart::cart_here(ecs, cell) || !can_stand(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5)) {
+        return None;
+    }
+    Some(crate::cart::spawn_cart_from(
+        ecs,
+        crate::cart::CartData { cell, came_from: Some(came_from), speed: crate::cart::CART_SPEED, ..Default::default() },
+    ))
+}
+
 /// D11's layout check for the arch at `keystone` ([`layout_of`]).
 pub fn layout_valid(world: &World, keystone: Cell) -> bool {
     layout_of(world, keystone).is_some()

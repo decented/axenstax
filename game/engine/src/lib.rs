@@ -374,6 +374,7 @@ mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
 mod gate_travel_game; // Tier 3 S12a J3b — the GameState side: the gate trigger acted on at the frame boundary. Native only.
+mod home_lines; // Tier 3 S12c — the way home kept on disk: far host persona -> home world folder (`home_lines.json`, per persona). Native only.
 mod gate_travel_ui; // Tier 3 S12a J3b-2 — the Travelling screen and the arch window (egui). Native only.
 mod gates_host; // Tier 3 S12a — the host book glue: the current Kin/Kith list and the one setter (D5, D13). Native only.
 mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew each design here, and each mark's signed row (decisions 2, 3, 15; T2, T7, T9).
@@ -1707,6 +1708,10 @@ pub(crate) struct GameState {
     /// lobby while the Transit stands; `None` once it arrives, goes back, or is closed (`gate_travel_game`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) crossing: Option<crate::gate_travel::Crossing>,
+    /// Tier 3 S12c (spec B §5.3) — the far host a world reopened by the way home was left for: once it is
+    /// loaded, the rider comes out of the arch whose line names them, in a cart (`arrive_home_by_line`).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) home_arrival: Option<(crate::gates::Persona, String)>,
     /// Tier 3 S12a (J3b-2) — a press on the Travelling screen, acted on at the next frame boundary.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) travel_press: Option<crate::gate_travel_ui::TravelPress>,
@@ -2629,6 +2634,8 @@ impl GameState {
             transit: None,
             #[cfg(not(target_arch = "wasm32"))]
             crossing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            home_arrival: None,
             #[cfg(not(target_arch = "wasm32"))]
             travel_press: None,
             #[cfg(not(target_arch = "wasm32"))]

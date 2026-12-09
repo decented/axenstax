@@ -1113,9 +1113,8 @@ rights"; there is no `ItemAction::Gate`. (c) §5.3 steps 1 to 5: the lamp is **e
 and a candidate is reachable"; there is no background preparation on the run-up (prepare late: the join starts after the
 saving leave); there is no `arriving_from` in the Offer, no `NoLine` in the Answer and no `begin_transit`; the refusal lives in
 the far host's join handshake. (d) §5.3's red lamp text "You don't know anyone down this line." is the contact-row refusals
-above. (e) §5.3's `home_lines.json` and "placing the rider in a cart at its arch" are not built: the Transit lives in memory
-and the way home reopens the world offline. (f) §5.4: the rider stands under the arch, not "in a fresh cart rolling away", and
-protection is the existing length. (g) §5.5: the wire is `JoinRequest.via_gate`, packets 83 and 84 and nothing in the
+above. (e) §5.3's `home_lines.json` and "placing the rider in a cart at its arch" were built in S12c (below). (f) §5.4: the
+rider arrives in a fresh cart since S12c; protection is the existing length. (g) §5.5: the wire is `JoinRequest.via_gate`, packets 83 and 84 and nothing in the
 rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`.
 
 **Not built / known limits.**
@@ -1123,7 +1122,7 @@ rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`
   destination it already knows.
 - **A moved or handed-over world drops its lines.** The handover copy is cleared; the authority checkpoint (crash recovery
   of the same world) keeps them.
-- **A cart is not seated on arrival,** and each host leaves an empty cart at the start of their own return run-up.
+- **Each host leaves an empty cart at the start of their own return run-up** (the arrival cart, S12c, is a fresh one).
 - **A grave in the arch puts the line out of work** until the grave is emptied and broken.
 - **A second screen seat blocks the host** (the departure check is red), and a second seat's ride triggers nothing.
 - **Administered machines:** the Gate follows the contact-join rule; there is no separate Gate limit beyond Railway.
@@ -1162,8 +1161,37 @@ world keeps its one line. An arch outside the Station's place is never one of it
 - *An older build opening a world with a Station* (review known limit): a pre-S12b build does not know Work id 2, refuses
   the whole field 69 at load and saves the world with no Works, the Lighthouse included. Open a Station world only in
   S12b or later.
-- *Still not built (unchanged from S12a):* joiners riding out, `ItemAction::Gate`, `home_lines.json`, a cart on arrival, the
-  Keep arch, letters and visas (S13).
+- *Still not built (unchanged from S12a):* joiners riding out, `ItemAction::Gate`, the Keep arch, letters and visas (S13;
+  `home_lines.json` and a cart on arrival are S12c's, below).
+
+**As built (S12c, 2026-12-09): arrivals.** Both ends of a crossing now put the rider in a cart, and the way home is kept on
+disk. No protocol, `WorldSave` field or block was added.
+- *A cart on arrival (§5.4, the far host).* A seated Gate join whose life is not dead arrives in a fresh cart the authority
+  spawns on the arch's run-up **two cells out from the buffer** (`gates::ARRIVAL_RUN_UP_CELL`), heading away from the arch
+  at cart speed, with the joiner seated in it as any joiner who mounts a cart is (`GameServer::seat`, so the body is pinned
+  and the next `StateUpdate.own_riding` tells the client). The one rule is `gates::spawn_arrival_cart`, used at both ends;
+  the far side is `HostedServer::gate_arrival_in_cart`, spawning into the world and entities the authority holds at the
+  join (a lending host's own). When the arch is not laid out, a cart already stands on that cell, or a body could not stand
+  there, nothing is spawned and the rider stands on the buffer as before (else the ordinary restore or join spawn). A dead
+  life is restored dead, as before; spawn protection is unchanged. The arrival cart rolls to the far end of the run-up and
+  parks there like any cart.
+- *The way home on disk (§5.3, "A host leaving their own world").* When a ride out's saving leave lands, the rider's machine
+  writes `{ far host persona hex -> home world folder }` to `home_lines.json` in the signed-in persona's own folder
+  (`profile/personas/<npub hex>/`, `persona_store::Stores::home_lines`; nothing is written signed out), private to this user
+  (0600 temporary file, renamed). A ride through a far arch that finds no Transit in memory (the app was closed while away)
+  reads the row for the host the client is joined to and judges it by the Transit's own rule (`Transit::way_home`: the
+  persona signed in now, the joined host the line named, the home save still there). The row is spent when the way home or
+  Go back is used, dropped when the Travelling screen is closed, and replaced by a newer crossing to the same host. The file
+  is read under a 16 KiB bound and keeps at most 32 rows; a file that cannot be read holds no way home. The sign-in
+  generation is not kept on disk (it counts within one run of the app), so a row belongs to the persona, whichever sign-in.
+- *Home in a cart (§5.3).* The world reopened by the way home or Go back is loaded as before, then (`arrive_home_by_line`,
+  at the load's common tail) seat 0 is put in a fresh cart two cells out on the run-up of the arch whose line names the far
+  host, rolling away from the arch; else on the buffer, when a body can stand there; else at its spawn point (also when no
+  arch names that host any more).
+- *Known limits.* An arrival cart is a cart like any other: it stays in the world where it parks. A home line left by a
+  crossing that never reached the far world (the app closed on the Travelling screen) stays until it is used, replaced or
+  the screen is closed on a later crossing to that host. The Go back and restart paths are proved by the headless game
+  harness (GPU), the far side's cart by `test_integration::gate_join`.
 
 ## 6. Red-line check
 
