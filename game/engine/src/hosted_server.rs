@@ -2220,6 +2220,13 @@ impl HostedServer {
     /// Tier 3 S12a (D5, D6) — replace the host's current Kin/Kith contacts (`gates_host::line_contacts`:
     /// the book's rule minus every block), pushed with every book push. Only a persona on it may see a
     /// line's lamp `LitForYou`; the next beat tells each joiner its lamp under the new list.
+    /// Tier 3 S13 — who holds an open letter for this world now (`<world dir>/letters.json`, read again;
+    /// unreadable or absent: nobody). A world that is not in this machine's saves has none.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn letter_holders(&self) -> Vec<[u8; 32]> {
+        crate::letters::holders_at(&crate::letters::path_for_world(&self.server.world_name), crate::letters::now_secs())
+    }
+
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn set_line_contacts(&mut self, contacts: crate::gates::LineContacts) {
         self.line_contacts = contacts;
@@ -2233,7 +2240,12 @@ impl HostedServer {
     fn current_line_contacts(&self) -> crate::gates::LineContacts {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            self.line_contacts.both(&(self.line_reader)(&self.book_source))
+            // Tier 3 S13: a letter holder pushed on the list stays while their letter is open in the file now.
+            let files = (self.line_reader)(&self.book_source);
+            let files = crate::gates::LineContacts::from_keys(
+                files.keys().iter().copied().chain(self.letter_holders()).collect(),
+            );
+            self.line_contacts.both(&files)
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -2330,6 +2342,20 @@ impl HostedServer {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn remote_connections(&self) -> usize {
         self.disconnected.iter().skip(self.num_local_players).filter(|d| !**d).count()
+    }
+
+    /// Tier 3 S13 — the remote players connected now who verified as a persona: (persona, roster name). The
+    /// arch window offers a letter to those who are not the host's contacts.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn remote_personas(&self) -> Vec<([u8; 32], String)> {
+        self.server
+            .players
+            .iter()
+            .enumerate()
+            .skip(self.num_local_players)
+            .filter(|(i, _)| self.disconnected.get(*i).is_some_and(|d| !*d))
+            .filter_map(|(_, sp)| sp.verified_pubkey.map(|pk| (pk, sp.display_name.clone())))
+            .collect()
     }
 
     /// `(players present, total slots)` — what the online host needs in order to

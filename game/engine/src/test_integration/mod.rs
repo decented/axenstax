@@ -38,6 +38,7 @@ mod refused_marks; // Tier 3 S11 H4 — plans_from_outside and the refused marks
 mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the admission path: no text, no title hash, the bounds, marks dropped not refused, parents verified elsewhere.
 mod gates; // Tier 3 S12a J1a — the lines (field 68): one working arch, ordinals, the scrubs, a `--no-lend` host, both layouts.
 pub(crate) mod gate_join; // Tier 3 S12a J2 — a Gate join at the far host: who is seated (D6) and where they arrive (D7).
+mod letters; // Tier 3 S13 — letters at the Gate: a holder may be named by a line and ride in; torn up, refused at once.
 mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
 mod station; // Tier 3 S12b — the Station Work and its gift: more working arches in its place.
 mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).

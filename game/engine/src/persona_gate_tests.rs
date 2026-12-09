@@ -465,7 +465,7 @@ const NOW: u64 = 1_700_000_000;
 /// allowlist, and the online host after `set_book`.
 fn readers_count(book: &[Contact], approvals: &Approvals, host_persona: [u8; 32], pk: [u8; 32]) -> [bool; 4] {
     let join = crate::contacts::find(book, &pk).is_some_and(|c| crate::friends_ui::can_join(c, approvals));
-    let admitted = admit(&pk, None, book, approvals, None, &[], NOW) == Admission::Accept(AdmitReason::AlreadyContact);
+    let admitted = admit(&pk, None, book, approvals, None, &[], &[], NOW) == Admission::Accept(AdmitReason::AlreadyContact);
     let listed = crate::online_host::access_allowlist(&host_persona, book, &[], &[], approvals).contains(&pk);
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut host, _) = crate::online_host::tests::a_host(&hub, Vec::new());
@@ -495,7 +495,7 @@ fn a_former_contact_left_only_as_a_visit_row_cannot_join_or_be_admitted() {
             assert_eq!(readers_count(&book, &approvals, c.to_bytes(), pk.to_bytes()), [false; 4], "{approvals:?}");
         }
         assert_eq!(
-            admit(&former.to_bytes(), None, &book, &approvals, None, &[], NOW),
+            admit(&former.to_bytes(), None, &book, &approvals, None, &[], &[], NOW),
             Admission::Refuse(Refusal::NotAContact)
         );
     }

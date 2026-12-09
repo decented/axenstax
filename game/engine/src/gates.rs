@@ -130,6 +130,12 @@ impl LineContacts {
         self.0.binary_search(persona).is_ok()
     }
 
+    /// Tier 3 S13 — the persona keys on the list (sorted).
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub fn keys(&self) -> &[Persona] {
+        &self.0
+    }
+
     /// S11b G3a (S12a-04) — who is on both lists (the last push and the host's files read now).
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub fn both(&self, other: &LineContacts) -> LineContacts {

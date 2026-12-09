@@ -237,6 +237,9 @@ pub struct OnlineHost {
     continuation: Option<crate::handover::live::continuation::Resolved>,
     retired_capabilities: Vec<crate::handover::phase::RetiredRoot>,
     continuation_revoked: bool,
+    /// Tier 3 S13 — this world's letters file (`<world dir>/letters.json`), read again at every offer and
+    /// book push: a letter written or torn up counts at the next one.
+    letters_path: std::path::PathBuf,
 }
 
 impl OnlineHost {
@@ -280,6 +283,7 @@ impl OnlineHost {
             world_name: world_name.clone(),
         };
 
+        let letters_path = crate::letters::path_for_world(&world_name);
         Ok(OnlineHost {
             identity,
             persona,
@@ -302,6 +306,7 @@ impl OnlineHost {
             continuation: None,
             retired_capabilities: Vec::new(),
             continuation_revoked: false,
+            letters_path,
         })
     }
 
@@ -466,6 +471,17 @@ impl OnlineHost {
     /// this session's admissions and (through [`OnlineHost::access_policy`]) the
     /// server's whitelist. A block keeps their claim: it must not free their
     /// bearer for somebody else.
+    /// Tier 3 S13 — who holds an open letter for this world now (the file read again; unreadable: nobody).
+    pub fn letter_holders(&self) -> Vec<[u8; 32]> {
+        crate::letters::holders_at(&self.letters_path, crate::letters::now_secs())
+    }
+
+    /// Test only: read letters from `path` instead of the world's folder.
+    #[cfg(test)]
+    pub(crate) fn set_letters_path_for_test(&mut self, path: std::path::PathBuf) {
+        self.letters_path = path;
+    }
+
     pub fn set_book(&mut self, book: Vec<Contact>, blocked: Vec<[u8; 32]>, approvals: Approvals) {
         self.book = book;
         self.book.retain(|c| !blocked.contains(&c.pubkey));
@@ -477,9 +493,14 @@ impl OnlineHost {
         self.guests.retain(|pk| crate::online_admission::invite_may_admit(pk, approvals));
         let new_book = &self.book;
         let guests = &self.guests;
+        // Tier 3 S13: a letter holder stays while their letter is open and the household lets it admit them
+        // (a torn-up or lapsed letter, or a withdrawn approval, takes them off at this push).
+        let letters = self.letter_holders();
         self.allowlist.retain(|pk| {
             !blocked.contains(pk)
-                && (guests.contains(pk) || crate::online_admission::counts_in(new_book, pk, approvals))
+                && (guests.contains(pk)
+                    || crate::online_admission::counts_in(new_book, pk, approvals)
+                    || (letters.contains(pk) && crate::online_admission::invite_may_admit(pk, approvals)))
         });
         self.blocked = blocked;
     }
@@ -553,6 +574,7 @@ impl OnlineHost {
             &self.approvals,
             (!self.continuation_revoked).then_some(&self.active_bearer),
             &self.claims,
+            &[],
             now,
         )
     }
@@ -681,6 +703,8 @@ impl OnlineHost {
                 ));
                 continue;
             }
+            // Tier 3 S13: the letters as they are now (read only when an offer is judged).
+            let letters = crate::letters::holders_at(&self.letters_path, now);
             let reason = match admit(
                 &verified.persona,
                 bearer,
@@ -688,6 +712,7 @@ impl OnlineHost {
                 &self.approvals,
                 Some(&self.active_bearer),
                 &self.claims,
+                &letters,
                 now,
             ) {
                 Admission::Accept(reason) => reason,
@@ -1670,6 +1695,47 @@ pub(crate) mod tests {
         events.iter().any(|e| {
             matches!(e, HostEvent::Admitted { reason: AdmitReason::ByInvite, .. })
         })
+    }
+
+    /// Tier 3 S13 — a persona holding an open letter for this world is admitted with no bearer (`ByLetter`)
+    /// and put on the allowlist; tearing the letter up takes them off it at the next book push, and a
+    /// stranger with no letter still hears nothing.
+    #[test]
+    fn a_letter_holder_is_admitted_and_a_torn_letter_takes_them_off() {
+        rt().block_on(async {
+            let hub = FakeRelayHub::new();
+            let (holder, stranger) = (Caller::new(), Caller::new());
+            let (mut host, host_runtime) = a_host(&hub, vec![]);
+            let dir = std::env::temp_dir().join(format!("axenstax-letters-host-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = crate::letters::path(&dir);
+            host.set_letters_path_for_test(path.clone());
+            let holder_pk = holder.persona.public_key().to_bytes();
+            let now = crate::letters::now_secs();
+            crate::letters::change(&path, |l| l.write(&holder_pk, "Carol", now)).unwrap();
+
+            let (events, answer) = present(&mut host, &hub, &holder, &host_runtime, None, NOW).await;
+            assert!(
+                events.iter().any(|e| matches!(e, HostEvent::Admitted { reason: AdmitReason::ByLetter, .. })),
+                "{events:?}"
+            );
+            assert!(answer.is_some(), "a letter holder is answered");
+            assert!(host.access_policy().0.admits(&holder_pk));
+
+            let (events, answer) = present(&mut host, &hub, &stranger, &host_runtime, None, NOW).await;
+            assert!(!events.iter().any(|e| matches!(e, HostEvent::Admitted { .. })), "{events:?}");
+            assert!(answer.is_none(), "a stranger hears nothing");
+
+            crate::letters::change(&path, |l| {
+                l.tear_up(&holder_pk, now);
+                Ok(())
+            })
+            .unwrap();
+            host.set_book(vec![], vec![], Approvals::NotNeeded);
+            assert!(!host.access_policy().0.admits(&holder_pk), "a torn-up letter admits nobody");
+            let _ = std::fs::remove_dir_all(&dir);
+        });
     }
 
     /// Tier 3 S10a (review item 6): a book push whose household approval no longer lets an

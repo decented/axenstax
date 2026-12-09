@@ -22,6 +22,21 @@ pub fn line_contacts(book: &[Contact], blocked: &[[u8; 32]], approvals: &Approva
     )
 }
 
+/// Tier 3 S13 — `contacts` and the holders of this world's open `letters` (`letters::Letters::holders`): a
+/// letter holder counts on the line list as a contact does, so a line may name them (D13), the lamp of the
+/// line naming them is lit for them, and their Gate join is seated (D6). A holder is left out when blocked,
+/// or when the household would not let an invite admit them (`online_admission::invite_may_admit`).
+pub fn with_letters(contacts: &LineContacts, letters: &[[u8; 32]], blocked: &[[u8; 32]], approvals: &Approvals) -> LineContacts {
+    let mut keys: Vec<Persona> = contacts.keys().to_vec();
+    keys.extend(
+        letters
+            .iter()
+            .filter(|pk| !blocked.contains(pk) && crate::online_admission::invite_may_admit(pk, approvals))
+            .copied(),
+    );
+    LineContacts::from_keys(keys)
+}
+
 /// S11b (S12a-04) — the host's current Kin/Kith list read now from this machine's files, as a book push
 /// makes it (`game_loop::push_book_to_hosted_world`): the book `source` names with its Signet blocks, and
 /// the household's approvals for the persona signed in. Signet blocks that cannot be read count nobody
@@ -51,17 +66,41 @@ pub fn set_line_from_book(
     blocked: &[[u8; 32]],
     approvals: &Approvals,
 ) -> Result<u64, LineRefusal> {
-    let contacts = line_contacts(book, blocked, approvals);
+    set_line_with_letters(world, seat, cell, destination, book, blocked, approvals, &[])
+}
+
+/// Tier 3 S13 — [`set_line_from_book`], where a holder of one of this world's open `letters` may be named
+/// too ([`with_letters`]).
+#[allow(clippy::too_many_arguments)] // the book's three reads, the letters, and the line
+pub fn set_line_with_letters(
+    world: &mut World,
+    seat: Seat,
+    cell: Cell,
+    destination: &Persona,
+    book: &[Contact],
+    blocked: &[[u8; 32]],
+    approvals: &Approvals,
+    letters: &[[u8; 32]],
+) -> Result<u64, LineRefusal> {
+    let contacts = with_letters(&line_contacts(book, blocked, approvals), letters, blocked, approvals);
     let persona = crate::contacts::find(book, destination).map_or(*destination, |row| row.pubkey);
     gates::set_line_as(world, seat, cell, persona, &contacts)
 }
 
 /// [`set_line_from_book`] with this machine's book, blocks and household now. Signet blocks that cannot be
 /// read refuse the line (a block exists and is not known: never the same as nobody).
-pub fn set_line_here(world: &mut World, seat: Seat, cell: Cell, destination: &Persona) -> Result<u64, LineRefusal> {
+///
+/// Tier 3 S13: `letters` is this world's open letters (`letters::holders_at`), whose holders may be named too.
+pub fn set_line_here(
+    world: &mut World,
+    seat: Seat,
+    cell: Cell,
+    destination: &Persona,
+    letters: &[[u8; 32]],
+) -> Result<u64, LineRefusal> {
     let (book, blocks) = crate::contacts::load_local_book_with_blocks();
     let SignetBlocks::Known(blocked) = blocks else {
         return Err(LineRefusal::NotAContact);
     };
-    set_line_from_book(world, seat, cell, destination, &book, &blocked, &crate::persona_gate::approvals_now())
+    set_line_with_letters(world, seat, cell, destination, &book, &blocked, &crate::persona_gate::approvals_now(), letters)
 }

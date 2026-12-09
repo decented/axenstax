@@ -432,21 +432,92 @@ impl crate::GameState {
     /// What the arch window shows: the lamp's line (`host_lamp`), the line's far end and the host's Kin and
     /// Kith contacts by their pet names here (the book's full contact-join rule, minus blocks; unreadable
     /// Signet blocks list nobody: fail closed).
+    ///
+    /// Tier 3 S13: and the world's letters (their holders may be named by a line too), with a letter offered
+    /// to each verified player here who is neither a contact that counts nor a holder.
     fn arch_view_of(&self, keystone: Cell) -> ArchView {
         let (book, blocks) = crate::contacts::load_local_book_with_blocks();
-        let contacts = match &blocks {
+        let approvals = crate::persona_gate::approvals_now();
+        let now = crate::letters::now_secs();
+        let letters = crate::letters::read(&self.letters_path()).unwrap_or_default();
+        let letter_name = |pk: &[u8; 32]| {
+            letters.letter_of(pk, now).map(|l| l.name.clone()).filter(|n| !n.trim().is_empty())
+        };
+        let mut counted = crate::gates::LineContacts::default();
+        let mut contacts: Vec<([u8; 32], String)> = match &blocks {
             crate::contacts::SignetBlocks::Known(blocked) => {
-                let list = crate::gates_host::line_contacts(&book, blocked, &crate::persona_gate::approvals_now());
-                book.iter().filter(|c| list.holds(&c.pubkey)).map(|c| (c.pubkey, pet_name(&book, &c.pubkey))).collect()
+                counted = crate::gates_host::line_contacts(&book, blocked, &approvals);
+                let list = crate::gates_host::with_letters(&counted, &letters.holders(now), blocked, &approvals);
+                list.keys()
+                    .iter()
+                    .map(|pk| {
+                        let name = if counted.holds(pk) { pet_name(&book, pk) } else { letter_name(pk).unwrap_or_else(|| pet_name(&book, pk)) };
+                        (*pk, name)
+                    })
+                    .collect()
             }
             crate::contacts::SignetBlocks::Unreadable => Vec::new(),
         };
+        contacts.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        let letter_rows = letters
+            .live(now)
+            .filter_map(|l| {
+                let pk = l.key()?;
+                let name = if l.name.trim().is_empty() { pet_name(&book, &pk) } else { l.name.clone() };
+                Some((pk, crate::letters::HOLDS_A_LETTER.replace("{name}", &name).replace("{days}", &l.days_left(now).to_string())))
+            })
+            .collect();
+        let write_to = self
+            .hosted_server
+            .as_ref()
+            .map(|server| server.remote_personas())
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(pk, _)| !counted.holds(pk) && !letters.holds(pk, now))
+            .collect();
         let line = self.world.gates.line_at(keystone);
         let lamp_line = match (&line, self.host_lamp(keystone)) {
             (None, _) | (Some(_), Ok(_) | Err(Refused::Off)) => None,
             (Some(_), Err(Refused::Dark(why) | Refused::Red(why))) => Some(why),
         };
-        ArchView { lamp_line, line_to: line.map(|l| pet_name(&book, &l.destination)), contacts }
+        let line_to = line.map(|l| letter_name(&l.destination).filter(|_| !counted.holds(&l.destination)).unwrap_or_else(|| pet_name(&book, &l.destination)));
+        ArchView { lamp_line, line_to, contacts, letters: letter_rows, write_to, letters_off: !crate::letters::may_write_now() }
+    }
+
+    /// Tier 3 S13 — this world's letters file.
+    pub(crate) fn letters_path(&self) -> std::path::PathBuf {
+        crate::letters::path_for_world(&self.world_name)
+    }
+
+    /// Tier 3 S13 — write (or renew) a letter to `persona` (a verified player here, called `name`), when the
+    /// household lets this player write letters; then the hosted world hears the new list at once.
+    pub(crate) fn write_letter(&mut self, persona: [u8; 32], name: &str) -> Result<(), &'static str> {
+        if !crate::letters::may_write_now() {
+            return Err(crate::letters::LETTERS_OFF);
+        }
+        let now = crate::letters::now_secs();
+        crate::letters::change(&self.letters_path(), |l| l.write(&persona, name, now))?;
+        self.push_letters();
+        Ok(())
+    }
+
+    /// Tier 3 S13 — tear up `persona`'s letter (always allowed: it only narrows); a holder here is sent out
+    /// at the push, as a dropped contact is.
+    pub(crate) fn tear_up_letter(&mut self, persona: [u8; 32]) -> Result<(), &'static str> {
+        let now = crate::letters::now_secs();
+        crate::letters::change(&self.letters_path(), |l| {
+            l.tear_up(&persona, now);
+            Ok(())
+        })?;
+        self.push_letters();
+        Ok(())
+    }
+
+    /// Tier 3 S13 — a book push, so the online host's allowlist and the hosted world's line list read the
+    /// letters as they are now.
+    fn push_letters(&mut self) {
+        let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+        crate::game_loop::push_book_to_hosted_world(self.online_host.as_mut(), self.hosted_server.as_mut(), &book, &blocks);
     }
 
     /// Draw seat `pidx`'s arch window and act on its press: the change goes through the one setter both host
@@ -480,8 +551,29 @@ impl crate::GameState {
                 }
                 return;
             }
+            Some(ArchPress::WriteLetter(persona)) => {
+                let name = self
+                    .hosted_server
+                    .as_ref()
+                    .and_then(|server| server.remote_personas().into_iter().find(|(pk, _)| *pk == persona))
+                    .map(|(_, name)| name);
+                match name {
+                    Some(name) => {
+                        if let Err(why) = self.write_letter(persona, &name) {
+                            log::info!("letters: not written: {why}");
+                        }
+                    }
+                    None => log::info!("letters: that player has left"),
+                }
+            }
+            Some(ArchPress::TearUp(persona)) => {
+                if let Err(why) = self.tear_up_letter(persona) {
+                    log::info!("letters: not torn up: {why}");
+                }
+            }
             Some(ArchPress::Set(persona)) => {
-                if let Err(why) = crate::gates_host::set_line_here(&mut self.world, seat, keystone, &persona) {
+                let letters = crate::letters::holders_at(&self.letters_path(), crate::letters::now_secs());
+                if let Err(why) = crate::gates_host::set_line_here(&mut self.world, seat, keystone, &persona, &letters) {
                     log::info!("gate: the line was not set: {why:?}");
                 }
             }

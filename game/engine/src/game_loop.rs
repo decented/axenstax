@@ -729,7 +729,9 @@ pub(crate) fn push_book_to_hosted_world_with(
     // way the world is hosted: who may see a line's lamp `LitForYou`, and whose Gate join is seated.
     // Signet blocks that cannot be read fail closed (R-J1b-2): nobody, until a push that reads them.
     server.set_line_contacts(if blocks_known {
-        crate::gates_host::line_contacts(book, &blocked, approvals)
+        // Tier 3 S13: and this world's letter holders, as contacts count.
+        let letters = server.letter_holders();
+        crate::gates_host::with_letters(&crate::gates_host::line_contacts(book, &blocked, approvals), &letters, &blocked, approvals)
     } else {
         crate::gates::LineContacts::default()
     });
@@ -1123,7 +1125,12 @@ impl super::GameState {
             blocked.clone(),
         );
         // Tier 3 S12a (D5, D6): and the host's current Kin/Kith list, from the same read.
-        server.set_line_contacts(crate::gates_host::line_contacts(&book, &blocked, &approvals));
+        server.set_line_contacts(crate::gates_host::with_letters(
+            &crate::gates_host::line_contacts(&book, &blocked, &approvals),
+            &server.letter_holders(),
+            &blocked,
+            &approvals,
+        ));
         let host_relays = prep
             .continuation
             .as_ref()

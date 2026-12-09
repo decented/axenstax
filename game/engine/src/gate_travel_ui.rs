@@ -10,7 +10,8 @@
 //! line's lamp (green, or the dark or red line that says why) and the line's far end by the host's own pet
 //! name, lists the host's Kin and Kith contacts under "Set a line", and offers "Clear the line". Pet names are
 //! drawn only here, on the host's own machine, from its own book (D5). A visitor's Use opens nothing (the
-//! arch is a plain block to them).
+//! arch is a plain block to them). Tier 3 S13: it also lists the world's letters (Tear up) and offers a
+//! letter to each player here who is not the host's contact (with the household's `TravelBeyondContacts`).
 #![cfg(not(target_arch = "wasm32"))]
 
 /// The Travelling screen's title while a crossing is under way.
@@ -96,8 +97,15 @@ pub struct ArchView {
     pub lamp_line: Option<&'static str>,
     /// The line's far end by pet name (or a short npub), `None` when no line runs.
     pub line_to: Option<String>,
-    /// The host's Kin and Kith contacts a line may run to: (persona, pet name).
+    /// The host's Kin and Kith contacts a line may run to: (persona, pet name). Tier 3 S13: and this world's
+    /// letter holders, by the name the letter was written to.
     pub contacts: Vec<([u8; 32], String)>,
+    /// Tier 3 S13 — this world's open letters: (persona, "name: N days left").
+    pub letters: Vec<([u8; 32], String)>,
+    /// Tier 3 S13 — players here now who are not the host's contacts and hold no letter: (persona, name).
+    pub write_to: Vec<([u8; 32], String)>,
+    /// Tier 3 S13 — the host may not write letters (no `TravelBeyondContacts` grant). Tearing up stays open.
+    pub letters_off: bool,
 }
 
 /// A press in the arch window.
@@ -106,6 +114,10 @@ pub enum ArchPress {
     Set([u8; 32]),
     Clear,
     Done,
+    /// Tier 3 S13 — write (or renew) a letter to this persona.
+    WriteLetter([u8; 32]),
+    /// Tier 3 S13 — tear up this persona's letter.
+    TearUp([u8; 32]),
 }
 
 /// Draw the arch window for `view` in the seat's `viewport`. Returns what was pressed.
@@ -145,6 +157,32 @@ pub fn draw_arch_window(
             for (persona, name) in &view.contacts {
                 if ui.button(name.as_str()).clicked() {
                     press = Some(ArchPress::Set(*persona));
+                }
+            }
+            ui.separator();
+            // Tier 3 S13 — letters.
+            ui.label(egui::RichText::new(crate::letters::LETTERS).strong());
+            ui.label(egui::RichText::new(crate::letters::LETTERS_ABOUT).small());
+            if view.letters.is_empty() {
+                ui.label(crate::letters::NO_LETTERS);
+            }
+            for (persona, row) in &view.letters {
+                ui.horizontal(|ui| {
+                    ui.label(row.as_str());
+                    if ui.small_button(crate::letters::TEAR_UP).clicked() {
+                        press = Some(ArchPress::TearUp(*persona));
+                    }
+                });
+            }
+            if view.letters_off {
+                if !view.write_to.is_empty() {
+                    ui.label(egui::RichText::new(crate::letters::LETTERS_OFF).small());
+                }
+            } else {
+                for (persona, name) in &view.write_to {
+                    if ui.button(crate::letters::WRITE_A_LETTER.replace("{}", name)).clicked() {
+                        press = Some(ArchPress::WriteLetter(*persona));
+                    }
                 }
             }
             ui.separator();

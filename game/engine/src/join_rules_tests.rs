@@ -243,7 +243,7 @@ fn an_invite_admits_only_a_persona_approved_for_a_childs_world() {
     let bearer = [7u8; crate::invite::BEARER_LEN];
     let live = ActiveBearer { bearer, expires_at: now() + 600 };
     let ask = |approvals: &crate::online_admission::Approvals| {
-        admit(&invitee.to_bytes(), Some(bearer), &[], approvals, Some(&live), &[], now())
+        admit(&invitee.to_bytes(), Some(bearer), &[], approvals, Some(&live), &[], &[], now())
     };
     let childs = crate::persona_gate::approvals_for(h.rig.store.household(), Some(&h.child));
     assert_eq!(ask(&childs), Admission::Refuse(Refusal::NotAContact));
