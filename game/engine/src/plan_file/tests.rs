@@ -239,8 +239,17 @@ fn a_named_file_reads_as_a_plan_and_names_only_its_maker() {
     let admitted = admit(decode(&plain).unwrap()).unwrap();
     let design = crate::plan_wash::design_hash(&admitted.plan);
     let maker = Keys::generate();
+    let mut b = [0u8; 32];
+    b[0] = 5;
+    b[31] = 1;
+    let secret = crate::plan_mark::MarkSecret::from_bytes(b);
     let statement = |design: &[u8; 32]| {
-        crate::plan_name::statement(maker.public_key(), design, &m.key).unwrap().sign_with_keys(&maker).unwrap().as_json()
+        let proof = crate::plan_mark::sign_name(&secret, design, &maker.public_key().to_bytes()).unwrap();
+        crate::plan_name::statement(maker.public_key(), design, &m.key, &proof)
+            .unwrap()
+            .sign_with_keys(&maker)
+            .unwrap()
+            .as_json()
     };
     let named = encode_named(&plan, &tables, &statement(&design)).unwrap();
     assert_eq!(named[MAGIC.len()], NAMED_FILE_VERSION);

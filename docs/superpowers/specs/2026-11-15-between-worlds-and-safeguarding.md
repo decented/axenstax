@@ -543,9 +543,14 @@ recorded in `plan_makers`). Attaching a persona name to a Plan file that travels
 **As built (S14, 2026-12-09; decision 09 option B, owner: "go with your recommendation").**
 - **The name is a statement the maker signs as themselves**: a Nostr event of kind **27425** (`plan_name.rs`,
   never published), content empty, tags `t = axenstax-plan-name`, `design = <design hash hex>`,
-  `mark = <mark key hex>`, signed by the persona through the **play pairing**, whose allow list gains 27425
+  `mark = <mark key hex>`, `proof = <128 hex>`, signed by the persona through the **play pairing**, whose allow list gains 27425
   (`native_signer::play_scope`). No display name is carried: a reader is shown the signer's persona as **their own
   book's pet name** for it, else a short npub (never hex), so no typed text crosses (§3.5).
+- **The proof binds the persona to the maker** (review blocker): `proof` is a BIP-340 signature by the **mark's own
+  secret** over `SHA-256("AxeNStax/plan-name/v1" || mark key || design hash || persona key)`
+  (`plan_mark::name_message`, `sign_name`, `verify_name`). Without it anyone holding a copy could sign their own
+  persona's statement over the public design and mark outside the game. The statement must carry exactly these
+  four tags, once each, and nothing else (review major: no extra tag carries text).
 - **The file**: `.axeplan` **version 2** is version 1's `Incoming` followed by `Option<String>` (the statement's
   JSON, at most 2,048 bytes): `magic | 2 | Incoming | Option<String>`. `plan_file::decode` reads versions 1 and 2
   and drops the name; `decode_named` keeps it; any other version is refused as before. The body is version 1's,
@@ -554,10 +559,12 @@ recorded in `plan_makers`). Attaching a persona name to a Plan file that travels
   shown only for a marked Plan whose mark secret the seat's persona keeps (`plan_claim::secret_kept`: the maker).
   At the press: the file limit (PlansOut), the household's `NameTravels` grant for that persona (off for everyone
   until an admin grants it), the mark the file's own admission checks, and a signer restored as that persona; the
-  phone has 120 s. The answer is checked again (it must name this design and mark, signed by that persona, and the
-  request must still hold) before the picker opens with the named file.
+  phone has 120 s. The answer is checked again (it must name this design and mark, signed by that persona, the
+  request must still hold, and `NameTravels` is asked again) before the picker opens with the named file, and the
+  picker's write asks `NameTravels` once more under the household writers' lock (`plan_file_action::named_gate`).
 - **What a reader checks** (`plan_name::named_by`, at a Drafting Table's file open): the event's id and signature,
-  the kind, the `t` tag, and that its design and mark are the ones admission recomputes and verifies. Anything else
+  the kind, the four tags and nothing else, that its design and mark are the ones admission recomputes and
+  verifies, and that the proof is the mark's signature naming this signer. Anything else
   is dropped, never refused on: the Plan opens unnamed. A good name adds "Drawn by <name>." to "Opened from a Plan
   file.".
 - **Re-pair**: a play session paired before S14 records the old list (21236, 30420); the vendored client refuses a
@@ -568,6 +575,9 @@ recorded in `plan_makers`). Attaching a persona name to a Plan file that travels
 - **Not built**: the name staying with the Plan once held (it is shown at the open; the Plan held carries its mark
   as before, so another person's save of it writes no name), names in the folio, on plaques, or on a joined upload,
   and public claiming of past marks. No protocol or save change (protocol 117, save 87).
+- **Known limits**: a named file copied unchanged keeps its name (it names the maker, which is true); the household
+  grant behind a name is not carried in the file (a reader trusts the maker's mark, not the maker's household); a
+  build before S14 refuses a version-2 file.
 
 ### 3.5 Text that crosses
 A Plan file has no name in it (§3.3). A Plan read from a file, or drawn from a folio, is shown by a **generated

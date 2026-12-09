@@ -5,8 +5,13 @@
 //! allow list gains this one kind), carrying the Plan's design hash and its mark key and nothing anyone typed:
 //!
 //! ```text
-//! kind 27425, content "", tags [["t","axenstax-plan-name"], ["design", <64 hex>], ["mark", <64 hex>]]
+//! kind 27425, content "", tags [["t","axenstax-plan-name"], ["design", <64 hex>], ["mark", <64 hex>],
+//!                                ["proof", <128 hex>]]
 //! ```
+//!
+//! `proof` is the mark's own secret signing `plan_mark::name_message(mark, design, persona)` (review blocker):
+//! a persona alone cannot name a Plan whose mark secret it does not keep, so someone holding a copy cannot sign
+//! their own statement for it. The statement carries exactly these four tags, once each, and nothing else.
 //!
 //! The "name" a reader is shown is the signer's persona: their own book's pet name for it when they have one,
 //! else a short npub. No display name is carried, so nothing typed crosses (B §3.5).
@@ -45,12 +50,13 @@ pub const NOT_SIGNED: &str =
 /// Said when a named file is opened (`{}`: who drew it, as the reader knows them).
 pub const DRAWN_BY: &str = "Drawn by {}.";
 
-/// The unsigned statement for `design` with `mark`, by `persona`.
-pub fn statement(persona: PublicKey, design: &DesignHash, mark: &MarkKey) -> Result<UnsignedEvent, String> {
+/// The unsigned statement for `design` with `mark`, by `persona`, carrying the mark secret's `proof`.
+pub fn statement(persona: PublicKey, design: &DesignHash, mark: &MarkKey, proof: &[u8; 64]) -> Result<UnsignedEvent, String> {
     let tags = [
         Tag::parse(["t", TOPIC]).map_err(|e| e.to_string())?,
         Tag::parse(["design", hex::encode(design).as_str()]).map_err(|e| e.to_string())?,
         Tag::parse(["mark", hex::encode(mark.0).as_str()]).map_err(|e| e.to_string())?,
+        Tag::parse(["proof", hex::encode(proof).as_str()]).map_err(|e| e.to_string())?,
     ];
     Ok(EventBuilder::new(Kind::Custom(PLAN_NAME_KIND), "").tags(tags).build(persona))
 }
@@ -66,16 +72,27 @@ pub fn signer_of(json: &str, design: &DesignHash, mark: Option<&MarkKey>) -> Opt
     if event.verify().is_err() || event.kind != Kind::Custom(PLAN_NAME_KIND) || !event.content.is_empty() {
         return None;
     }
+    // Exactly the four tags, once each, two fields each (review major: no other tag carries anything).
+    let tags: Vec<&[String]> = event.tags.iter().map(|t| t.as_slice()).collect();
+    if tags.len() != 4 || tags.iter().any(|s| s.len() != 2) {
+        return None;
+    }
     let tag = |name: &str| {
-        event.tags.iter().find_map(|t| {
-            let s = t.as_slice();
-            (s.len() == 2 && s[0] == name).then(|| s[1].clone())
-        })
+        let mut found = tags.iter().filter(|s| s[0] == name);
+        match (found.next(), found.next()) {
+            (Some(s), None) => Some(s[1].as_str()),
+            _ => None,
+        }
     };
-    (tag("t").as_deref() == Some(TOPIC)
-        && tag("design").as_deref() == Some(hex::encode(design).as_str())
-        && tag("mark").as_deref() == Some(hex::encode(mark.0).as_str()))
-    .then(|| event.pubkey.to_bytes())
+    if tag("t") != Some(TOPIC)
+        || tag("design") != Some(hex::encode(design).as_str())
+        || tag("mark") != Some(hex::encode(mark.0).as_str())
+    {
+        return None;
+    }
+    let proof: [u8; 64] = hex::decode(tag("proof")?).ok()?.try_into().ok()?;
+    let persona = event.pubkey.to_bytes();
+    crate::plan_mark::verify_name(mark, design, &persona, &proof).then_some(persona)
 }
 
 /// The persona whose name the Plan file `bytes` carries and checks out against the Plan as admitted here (its
@@ -91,11 +108,16 @@ pub fn named_by(bytes: &[u8]) -> Option<[u8; 32]> {
 /// Whether the persona signed in may put their name on a Plan now: the household's `NameTravels` grant for
 /// them (§7.5; off for everyone until an admin grants it), read from the files at the question.
 pub fn may_name_now(persona: &PublicKey) -> bool {
-    use crate::capability::{Capability, PlayerRef, PolicyCtx};
     let mut store = crate::admin::HouseholdStore::open(crate::admin::AdminPaths::for_this_machine());
-    let h = store.household();
+    may_name(store.household(), persona)
+}
+
+/// [`may_name_now`] against `household` as the caller read it (the final write asks it under the household
+/// writers' lock, review major).
+pub fn may_name(household: &crate::admin::Household, persona: &PublicKey) -> bool {
+    use crate::capability::{Capability, PlayerRef, PolicyCtx};
     let now = crate::letters::now_secs();
-    crate::capability::can(&PlayerRef::Persona(*persona), Capability::NameTravels, &PolicyCtx { household: h, now, operator_allows: true })
+    crate::capability::can(&PlayerRef::Persona(*persona), Capability::NameTravels, &PolicyCtx { household, now, operator_allows: true })
 }
 
 /// Said when the household has not given this player `NameTravels`.
@@ -117,40 +139,87 @@ pub fn reader_name(book: &[crate::contacts::Contact], persona: &[u8; 32]) -> Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::plan_mark::{fresh_secret, sign_name, MarkSecret};
     use nostr::Keys;
 
     const DESIGN: DesignHash = [7u8; 32];
-    const MARK: MarkKey = MarkKey([9u8; 32]);
 
-    fn signed(keys: &Keys, design: &DesignHash, mark: &MarkKey) -> String {
-        statement(keys.public_key(), design, mark).unwrap().sign_with_keys(keys).unwrap().as_json()
+    fn mark() -> (MarkSecret, MarkKey) {
+        let secret = fresh_secret().unwrap();
+        let key = secret.key().unwrap();
+        (secret, key)
+    }
+
+    /// The statement `keys` signs, with the proof `secret` gives for `persona` (normally `keys`' own).
+    fn signed_with(keys: &Keys, secret: &MarkSecret, design: &DesignHash, persona: &[u8; 32], extra: Option<Tag>) -> String {
+        let key = secret.key().unwrap();
+        let proof = sign_name(secret, design, persona).unwrap();
+        let mut unsigned = statement(keys.public_key(), design, &key, &proof).unwrap();
+        if let Some(tag) = extra {
+            unsigned = EventBuilder::new(Kind::Custom(PLAN_NAME_KIND), "")
+                .tags(unsigned.tags.iter().cloned().chain([tag]))
+                .build(keys.public_key());
+        }
+        unsigned.sign_with_keys(keys).unwrap().as_json()
+    }
+
+    fn signed(keys: &Keys, secret: &MarkSecret, design: &DesignHash) -> String {
+        signed_with(keys, secret, design, &keys.public_key().to_bytes(), None)
     }
 
     #[test]
     fn the_maker_s_statement_names_them_for_this_design_and_mark_only() {
         let keys = Keys::generate();
-        let json = signed(&keys, &DESIGN, &MARK);
-        assert_eq!(signer_of(&json, &DESIGN, Some(&MARK)), Some(keys.public_key().to_bytes()));
-        assert_eq!(signer_of(&json, &[8u8; 32], Some(&MARK)), None, "another design");
-        assert_eq!(signer_of(&json, &DESIGN, Some(&MarkKey([1u8; 32]))), None, "another mark");
+        let (secret, key) = mark();
+        let json = signed(&keys, &secret, &DESIGN);
+        assert_eq!(signer_of(&json, &DESIGN, Some(&key)), Some(keys.public_key().to_bytes()));
+        assert_eq!(signer_of(&json, &[8u8; 32], Some(&key)), None, "another design");
+        assert_eq!(signer_of(&json, &DESIGN, Some(&mark().1)), None, "another mark");
         assert_eq!(signer_of(&json, &DESIGN, None), None, "no checked mark, no name");
+    }
+
+    /// Review blocker — a persona that does not keep the mark's secret cannot name the Plan: its own statement
+    /// for the public design and mark has no proof, and the maker's proof is for the maker's persona.
+    #[test]
+    fn a_holder_of_a_copy_cannot_sign_their_own_name_onto_it() {
+        let maker = Keys::generate();
+        let taker = Keys::generate();
+        let (secret, key) = mark();
+        let stolen = signed_with(&taker, &secret, &DESIGN, &maker.public_key().to_bytes(), None);
+        assert_eq!(signer_of(&stolen, &DESIGN, Some(&key)), None, "the maker's proof does not name the taker");
+        let (own_secret, _) = mark();
+        let own = signed_with(&taker, &own_secret, &DESIGN, &taker.public_key().to_bytes(), None);
+        assert_eq!(signer_of(&own, &DESIGN, Some(&key)), None, "a proof by another mark's secret");
+    }
+
+    /// Review major — a statement with any tag beyond its four (or one twice) names nobody.
+    #[test]
+    fn a_statement_carrying_anything_else_names_nobody() {
+        let keys = Keys::generate();
+        let (secret, key) = mark();
+        let pk = keys.public_key().to_bytes();
+        for extra in [Tag::parse(["note", "hello"]).unwrap(), Tag::parse(["t", TOPIC]).unwrap()] {
+            let json = signed_with(&keys, &secret, &DESIGN, &pk, Some(extra));
+            assert_eq!(signer_of(&json, &DESIGN, Some(&key)), None);
+        }
     }
 
     #[test]
     fn a_tampered_or_foreign_statement_names_nobody() {
         let keys = Keys::generate();
-        let json = signed(&keys, &DESIGN, &MARK);
+        let (secret, key) = mark();
+        let json = signed(&keys, &secret, &DESIGN);
         let forged = json.replace(&keys.public_key().to_hex(), &Keys::generate().public_key().to_hex());
-        assert_eq!(signer_of(&forged, &DESIGN, Some(&MARK)), None, "the signature no longer checks out");
+        assert_eq!(signer_of(&forged, &DESIGN, Some(&key)), None, "the signature no longer checks out");
         let other_kind = EventBuilder::new(Kind::Custom(1), "")
             .tags([Tag::parse(["t", TOPIC]).unwrap()])
             .build(keys.public_key())
             .sign_with_keys(&keys)
             .unwrap()
             .as_json();
-        assert_eq!(signer_of(&other_kind, &DESIGN, Some(&MARK)), None);
-        assert_eq!(signer_of("not json", &DESIGN, Some(&MARK)), None);
-        assert_eq!(signer_of(&"x".repeat(MAX_NAME_BYTES + 1), &DESIGN, Some(&MARK)), None);
+        assert_eq!(signer_of(&other_kind, &DESIGN, Some(&key)), None);
+        assert_eq!(signer_of("not json", &DESIGN, Some(&key)), None);
+        assert_eq!(signer_of(&"x".repeat(MAX_NAME_BYTES + 1), &DESIGN, Some(&key)), None);
     }
 
     #[test]

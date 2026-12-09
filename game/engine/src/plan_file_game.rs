@@ -294,6 +294,11 @@ impl GameState {
             return Err(crate::plan_name::NOT_SIGNED);
         }
         let design = crate::plan_wash::design_hash(&admitted.plan);
+        // Review blocker — the mark's own secret says this persona made it (`plan_mark::name_message`).
+        let root = crate::data_dir::data_root();
+        let secrets = crate::plan_mark::MarkSecrets::load(&crate::plan_mark::secrets_path(&root, &persona.to_bytes()));
+        let secret = secrets.secret_for(&mark).ok_or(crate::plan_name::NOT_SIGNED)?;
+        let proof = crate::plan_mark::sign_name(secret, &design, &persona.to_bytes()).map_err(|_| crate::plan_name::NOT_SIGNED)?;
         let signer = match crate::signet::native_signer::restore_signer() {
             Ok(Some(s)) if s.owner == persona.to_bytes() => s,
             _ => return Err(crate::plan_name::NOT_SIGNED),
@@ -305,9 +310,10 @@ impl GameState {
             .spawn(move || {
                 let res = (|| -> Result<String, String> {
                     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
-                    let unsigned = crate::plan_name::statement(persona, &design, &mark)?;
+                    let unsigned = crate::plan_name::statement(persona, &design, &mark, &proof)?;
+                    // Review blocker — the timeout is made inside the runtime (a timer outside one panics).
                     let signed = rt
-                        .block_on(tokio::time::timeout(NAME_SIGN_WAIT, unsigned.sign(&signer.session)))
+                        .block_on(async { tokio::time::timeout(NAME_SIGN_WAIT, unsigned.sign(&signer.session)).await })
                         .map_err(|_| "the phone did not answer".to_string())?
                         .map_err(|e| e.to_string())?;
                     Ok(nostr::JsonUtil::as_json(&signed))
@@ -353,11 +359,13 @@ impl GameState {
         let paths = AdminPaths::for_this_machine();
         let mut store = HouseholdStore::open(paths.clone());
         action::still_holds(&job.ask, &here, store.household())?;
-        if here.persona(job.ask.seat).map(|p| p.to_bytes()) != Some(job.owner) {
-            return Err(action::SOMEONE_ELSE_NOW);
+        let persona = here.persona(job.ask.seat).filter(|p| p.to_bytes() == job.owner).ok_or(action::SOMEONE_ELSE_NOW)?;
+        // Review major — `NameTravels` asked again when the phone answers, and at the write itself.
+        if !crate::plan_name::may_name(store.household(), &persona) {
+            return Err(crate::plan_name::NAMES_OFF);
         }
         let bytes = crate::plan_file::encode_named(&job.plan, &self.world.plan_tables, &json).map_err(|r| r.words())?;
-        let gate = action::gate(job.ask, self.plan_files_watch(), paths);
+        let gate = action::named_gate(job.ask, persona, self.plan_files_watch(), paths);
         let rx = crate::native_file_dialog::spawn_dialog(FileDialogRequest::SavePlan { bytes, gate });
         self.plan_files.pending = Some((job.ask, rx));
         Ok(())

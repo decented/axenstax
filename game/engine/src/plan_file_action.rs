@@ -159,12 +159,22 @@ pub fn signed_in_now() -> Option<PublicKey> {
 /// says now, the persona signed in now ([`signed_in_now`], S11b S11-06) and the household at `paths` as it is then, under the household writers' lock, which it holds
 /// while the I/O runs (a household change is ordered before or after it, never between). No lock, no I/O.
 pub fn gate(ask: Ask, watch: Watch, paths: AdminPaths) -> PlanGate {
+    gate_with(ask, watch, paths, None)
+}
+
+/// [`gate`], and (`named`, Tier 3 S14) the household's `NameTravels` for that persona under the same lock.
+#[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
+fn gate_with(ask: Ask, watch: Watch, paths: AdminPaths, named: Option<PublicKey>) -> PlanGate {
     Box::new(move |io| {
         let mut store = HouseholdStore::open(paths);
         store
             .under_writers_lock(|store| {
                 let here = *watch.lock().unwrap_or_else(|e| e.into_inner());
                 still_holds(&ask, &here, store.household())?;
+                #[cfg(not(target_arch = "wasm32"))]
+                if named.is_some_and(|persona| !crate::plan_name::may_name(store.household(), &persona)) {
+                    return Err(crate::plan_name::NAMES_OFF);
+                }
                 // S11b (S11-06) — and the persona signed in now, not only as the game last published it: a
                 // sign-out or a sign-in since that frame stops the I/O.
                 // G3b (F1): and the sign-in generation now, read before the persona.
@@ -173,6 +183,13 @@ pub fn gate(ask: Ask, watch: Watch, paths: AdminPaths) -> PlanGate {
             })
             .unwrap_or(Err(NOT_CHECKED))
     })
+}
+
+/// Tier 3 S14 (review major) — [`gate`] for a named file: and the household's `NameTravels` for `persona`,
+/// asked under the same writers' lock, so a grant revoked while the phone or the picker was open stops the write.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn named_gate(ask: Ask, persona: PublicKey, watch: Watch, paths: AdminPaths) -> PlanGate {
+    gate_with(ask, watch, paths, Some(persona))
 }
 
 /// Decision 10 — "Save to file" pressed for `plan`, held in `world`: asked now (`ask` against `here` and

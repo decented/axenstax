@@ -28,6 +28,22 @@ pub const MARK_DOMAIN: &[u8] = b"AxeNStax/plan-mark/v1";
 #[cfg(not(target_arch = "wasm32"))] // the web signs no claims (decision 13)
 pub const CLAIM_DOMAIN: &[u8] = b"AxeNStax/plan-claim/v1";
 
+/// Tier 3 S14 (review blocker) — the domain of a name proof: the mark's secret saying which persona made it.
+#[cfg(not(target_arch = "wasm32"))]
+pub const NAME_DOMAIN: &[u8] = b"AxeNStax/plan-name/v1";
+
+/// Tier 3 S14 — `SHA-256("AxeNStax/plan-name/v1" || mark key || design hash || persona key)`: what the mark's
+/// secret signs to say `persona` made this design under this mark. Every field is 32 bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn name_message(mark: &MarkKey, design_hash: &[u8; 32], persona: &[u8; 32]) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(NAME_DOMAIN);
+    h.update(mark.0);
+    h.update(design_hash);
+    h.update(persona);
+    h.finalize().into()
+}
+
 /// A Plan's mark key: the x-only public key of the pair made for that one Plan. Never shown as hex; see
 /// [`two_words`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -116,7 +132,7 @@ pub use native::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{claim_message, mark_message, Mark, MarkKey};
+    use super::{claim_message, mark_message, name_message, Mark, MarkKey};
     use crate::persona_store::Owner;
     use crate::plan::PlanData;
     use secp256k1::{Keypair, Message, Secp256k1};
@@ -225,6 +241,17 @@ mod native {
     ) -> bool {
         let msg = claim_message(nonce, mark, design_hash, world_session, claimant);
         crate::signet::verify::schnorr_verify_bip340(&mark.0, &msg, sig)
+    }
+
+    /// Tier 3 S14 — the name proof ([`name_message`]) signed with the secret of the mark.
+    pub fn sign_name(secret: &MarkSecret, design_hash: &[u8; 32], persona: &[u8; 32]) -> Result<[u8; 64], MarkError> {
+        let key = secret.key().ok_or(MarkError::Random)?;
+        secret.sign(&name_message(&key, design_hash, persona))
+    }
+
+    /// Tier 3 S14 — does `sig` prove the holder of `mark`'s secret said `persona` made this design?
+    pub fn verify_name(mark: &MarkKey, design_hash: &[u8; 32], persona: &[u8; 32], sig: &[u8; 64]) -> bool {
+        crate::signet::verify::schnorr_verify_bip340(&mark.0, &name_message(mark, design_hash, persona), sig)
     }
 
     /// `profile/personas/<npub hex>/plan_marks.json` under `root`.
