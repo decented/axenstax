@@ -202,9 +202,9 @@ fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         options.mode(0o600);
     }
     let written = (|| -> Result<(), String> {
-        let mut f = options.open(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        let mut f = crate::fsync::open_written(&mut options, &tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
         f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-        f.sync_all().map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+        crate::fsync::sync_written(&f).map_err(|e| format!("sync {}: {e}", tmp.display()))?;
         crate::save_fence::check(path)?;
         std::fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))
     })();
