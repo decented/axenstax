@@ -881,6 +881,36 @@ For a rider who is **not** the destination host's contact:
 - This is the step up of B8. It is **off for everyone** by default and opens for a player by an admin's
   `TravelBeyondContacts` grant (§7.5).
 
+**As built (S13, 2026-12-09; decision 09 option A, owner: "go with your recommendation").** Where this and the
+bullets above differ, this wins.
+- **A letter is a host-side pass, not a signed claim.** The host keeps `<world dir>/letters.json` (`letters.rs`:
+  version 1, rows `{persona hex, name, issued_at, expires_at}`, at most 64, read bounded to 64 KiB, written 0600
+  through the save fence). Nothing is signed, nothing is sent, and the traveller keeps nothing: the host already
+  verifies who a rider is at every join (kind 21236), so a letter is checked by persona. A letter lasts 30 days;
+  writing one again renews it; **Tear up** removes the row. Revoking is local and immediate.
+- **Where a letter counts.** (1) The online door: `online_admission::admit` accepts a holder as
+  `AdmitReason::ByLetter`, after the household's approval check an invite gets (`invite_may_admit`), with no
+  bearer; the holder goes on the session allowlist and nowhere in the book. The file is read again at every offer
+  and every book push, so a torn-up letter takes the holder off the allowlist at the push that follows (the arch
+  window pushes at once) and a seated holder is sent out, as a dropped contact is. (2) The line list
+  (`gates_host::with_letters`): a holder counts as a Kin/Kith contact does, so the host's seat may set a line to
+  them (D13, `set_line_with_letters`), the line naming them is lit for them, and their Gate join is seated (D6).
+  D6's read now is the pushed list narrowed to the book read now **plus the letters file read now**
+  (`HostedServer::letter_holders`), so a torn-up letter refuses the next Gate join before any push. A block beats
+  a letter everywhere; on an administered machine a holder counts only where an admin approved that persona.
+- **Writing one** is the arch window's **Letters** section (the host's seat in their own world): it lists the open
+  letters ("Carol: 27 days left", Tear up) and offers "Write a letter to <name>" for each verified remote player
+  here who is neither a counted contact nor a holder. Writing needs the host persona's `TravelBeyondContacts`
+  grant (`capability::can`, asked at the press; off for everyone until an admin grants it); tearing up is always
+  open.
+- **Not built:** visas (no host honours another's letters), the traveller's `profile/letters.json`, a letter to
+  someone who has never been in the world (the window offers only players present), a line to a dedicated server
+  (§5.7), and the rider side for a non-contact (a rider still needs the far host at Kin or Kith in their own book
+  with its runtime key, D1 and D2: a letter lets someone the host does not count ride **in**).
+- **What stays put.** The file names people, so it stays on the host's machine: a fork's allow-list does not copy
+  it, world export and the handover pack never read it, and the web build has none of it. No protocol or save
+  change (protocol 117, save 87).
+
 ### 5.7 Dedicated and public servers
 A Gate's destination is a contact (a person who hosts). A line to a dedicated server (`axenstax://<operator npub>`)
 is part of the letters slice, not v1. Whoever runs a public world is the operator and sets its admission; AxeNStax
@@ -889,7 +919,7 @@ runs no line, no station list and no index of worlds.
 **As built (S12a, 2026-11-29).** S12a built the crafted arch and the Gate between two home hosts: one working arch per
 world, one line to one friend's world. It is on branch `tier3-s12a`, was reviewed once by an independent reader (0 blockers,
 1 major, 9 minors) and fixed. The plan's "S12" section (`docs/superpowers/plans/2026-11-15-tier3-build-plan.md`) carries the
-status; the decisions behind it are kept with the session notes, not in this repository. **Not built:** the Station (S9), letters and visas (S13), the Keep arch, joiners
+status; the decisions behind it are kept with the session notes, not in this repository. **Not built:** the Station (S9; built in S12b), letters and visas (S13; letters built, visas dropped, §5.6 "As built (S13)"), the Keep arch, joiners
 riding out, members or remote seats setting a line, `home_lines.json`, and a cart on arrival. Where this part and §5.1 to §5.5
 differ, this part wins.
 

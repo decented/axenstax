@@ -117,6 +117,23 @@ arches work while the Station stands and the place is lively; in a quiet place o
 If your friend's arch doesn't point at you, or you aren't their Kin or Kith, you
 get "There's no line from them to you." and nothing else.
 
+**Letters**
+
+A letter lets someone ride into your world for 30 days, even though they aren't your
+Kin or Kith. Say a friend of a friend came in once with an invite link, and you'd like
+them to be able to come back by rail:
+
+- While they're in your world, use your arch. Under **Letters**, press **Write a letter
+  to** their name. The letter lasts 30 days. Writing another one starts the 30 days again.
+- Now **Set a line** lists them too, so your arch can point at them, and they can ride in
+  from their own arch.
+- **Tear up** ends a letter at once. If they're in your world when you do, they're sent out.
+- A letter stays in your world's folder on your computer. It isn't sent anywhere, and
+  your other worlds don't see it.
+- Writing letters needs a grown-up's yes on this computer (an admin's "travel and send
+  letters beyond contacts"). Until an admin gives it, the arch says "Writing letters
+  needs a grown-up's yes on this computer." Tearing up always works.
+
 ## Your address
 
 At the top of the Friends column is **your address** — an `npub`, with a QR code
@@ -134,8 +151,8 @@ address; nobody can do anything with it except invite you.
 
 ## Who can join
 
-Only people in your friends list at **Kin** or **Kith**, plus the one person each
-invite link has let in. Everyone else gets nothing at all — the game doesn't even
+Only people in your friends list at **Kin** or **Kith**, the one person each
+invite link has let in, and anyone holding one of this world's letters. Everyone else gets nothing at all — the game doesn't even
 answer them, so a stranger can't tell whether you're there.
 
 ## What the relays see

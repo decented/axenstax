@@ -458,7 +458,7 @@ impl crate::GameState {
             }
             crate::contacts::SignetBlocks::Unreadable => Vec::new(),
         };
-        contacts.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+        contacts.sort_by_key(|c| c.1.to_lowercase());
         let letter_rows = letters
             .live(now)
             .filter_map(|l| {

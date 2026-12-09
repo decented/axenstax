@@ -3718,7 +3718,9 @@ refusal is broad by design.
       rides out; the way in is the Keep's) after re-reading the Keep join code.
 - [ ] Owner test between two home hosts who have chosen each other; a second with a Keep end when one exists.
 ### S13. Letters and visas
-- [ ] B §5.6 as written, opened per player by `TravelBeyondContacts`.
+- [x] B §5.6 as decided on 2026-12-09 (decision 09 option A, owner: "go with your recommendation"): letters are
+      host-side passes (`<world dir>/letters.json`, 30 days, no signature), written from the arch window with
+      `TravelBeyondContacts`; visas are not built. See B §5.6 "As built (S13)".
 
 ### S14. Names that travel
 - [ ] A name field on the Plan file, written only with `NameTravels`; public claiming of past marks (B §3.4).

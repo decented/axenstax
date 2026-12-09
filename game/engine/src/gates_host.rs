@@ -57,6 +57,7 @@ pub fn read_line_contacts_with(source: &crate::persona_store::BookSource, approv
 /// D13 — set the line at `cell` to the contact row of `destination` in `book`, for `seat`. The row must be
 /// one of the host's current Kin/Kith contacts ([`line_contacts`]); the line stores the row's persona key
 /// and nothing else of it (no runtime key, no pet name).
+#[cfg(test)]
 pub fn set_line_from_book(
     world: &mut World,
     seat: Seat,

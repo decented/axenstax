@@ -300,7 +300,10 @@ per-install **runtime key** the persona attested once with `role=player`), punch
 through their routers, and connect **directly**. The QUIC join handshake and
 `PROTOCOL_VERSION` are unchanged. Admission is "in my contacts at Kin or Kith,
 or the one persona my invite bearer has let in" (this hosted world only, no contact
-row); everyone else gets silence. Relays carry
+row), or (Tier 3 S13) a persona holding one of this world's open letters
+(`letters.rs`, `<world dir>/letters.json`: a host-side 30-day pass, no signature,
+written from the arch window with `TravelBeyondContacts`; a holder also counts on
+the Gate's line list); everyone else gets silence. Relays carry
 setup only and never game traffic. Modules: `invite.rs`, `runtime_identity.rs`,
 `online_admission.rs`, `rendezvous/`, `nat/`, `online_host.rs`,
 `online_join.rs`, `friends_ui.rs`. Spec:
