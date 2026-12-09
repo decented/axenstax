@@ -3,7 +3,8 @@
 //! that lists every outbound write the survey in the between-worlds spec §1a found, each with its class:
 //!
 //! - `HANDSHAKE`: setup a join needs, on an ephemeral kind or with nothing left resting (rendezvous 20900/20901);
-//! - `SIGN-IN`: identity events signed for a join, a pairing or a local record (21236, 30420, 27421 to 27424);
+//! - `SIGN-IN`: identity events signed for a join, a pairing or a local record (21236, 30420, 27421 to 27424, and
+//!   S14's 27425, the maker's name written into a Plan file on their own disk, never published);
 //! - `DIRECT-TO-HOST`: signed and carried over the live link to the host, never to a relay;
 //! - `OPERATOR-ANNOUNCE`: the Server Card, kind 30422, the operator's opt-in `--announce` (red line 1; OWNER CALL
 //!   open: it defaults to public relays);
@@ -44,6 +45,7 @@ const KINDS: &[(&str, &str, &str)] = &[
     ("handover/live/recipient.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("handover/live/retained.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
     ("handover/live/source/offer.rs", "Kind::Custom(crate::handover::STORED_KIND)", "DIRECT-TO-HOST"),
+    ("plan_name.rs", "Kind::Custom(PLAN_NAME_KIND)", "SIGN-IN"),
     ("guardian_copy.rs", "private_msg_rumor", "GUARDIAN-COPY"),
     ("guardian_copy.rs", "gift_wrap", "GUARDIAN-COPY"),
 ];
