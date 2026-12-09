@@ -367,8 +367,8 @@ fn a_plain_join_is_unchanged() {
 
 // ── Where a Gate join arrives (D7) ──────────────────────────────────
 
-/// D7 [R2-7] — on a lending host, a seated Gate join's body and its client (the `JoinAccept` position)
-/// stand on the buffer under the arch; everything else is restored as for a plain join of the same record:
+/// D7 [R2-7], S12c — on a lending host, a seated Gate join's body and its client (the `JoinAccept` position)
+/// ride out of the arch in a cart; everything else is restored as for a plain join of the same record:
 /// the bed spawn, the health, the window (Sync1 equal) and the existing spawn protection. A rider whose
 /// saved life is dead gets no override: restored dead, where a plain join would be.
 #[test]
@@ -408,8 +408,10 @@ fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
     let (c, out) = join(&mut hs, &mut host, RIDER, 53, true);
     let gate = out.seated();
     let sp = &hs.server.players[gate.slot()];
-    assert_eq!(sp.player.pos, under_arch(BUFFER), "the server's body stands on the buffer under the keystone");
-    assert_eq!(gate.spawn(), under_arch(BUFFER), "and so does the client, from its JoinAccept");
+    // S12c — it rides out of the arch in a cart (`an_arrival_rides_out_of_the_arch_in_a_cart`).
+    assert!(sp.riding.is_some(), "the server's body is seated in a cart");
+    assert!(sp.player.pos.distance(under_arch(run_up(2))) < 1.5, "two cells out on the run-up");
+    assert_eq!(gate.spawn(), sp.player.pos, "and so is the client, from its JoinAccept");
     assert_eq!(sp.spawn_pos, bed, "the bed spawn is its own");
     assert!((sp.combat.health - 8.0).abs() < 0.01 && !sp.combat.dead, "the health restored");
     assert_eq!(gate.sync.clone().unwrap(), plain_sync, "the window restored as for a plain join");
@@ -464,6 +466,8 @@ fn a_blocked_arrival_falls_back() {
     let keystone = build_arch(&mut host.world, BUFFER);
     set_line(&mut host.world, keystone, secret, &book);
     host.world.set_block(x, y - 1, z, crate::block::AIR);
+    // S12c — nor in the arrival's cart two cells out.
+    host.world.set_block(x, y - 1, z - 2, crate::block::AIR);
     assert!(gates::working_arch(&host.world).is_some(), "{what}: the line still stands");
     let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
     let seated = out.seated();
@@ -484,8 +488,10 @@ fn a_blocked_arrival_falls_back() {
     assert!(host.world.is_column_evicted(cx, cz));
     let (_c, out) = join(&mut hs, &mut host, RIDER, 81, true);
     let seated = out.seated();
-    assert_eq!(seated.spawn(), under_arch(BUFFER), "an evicted column reads through");
-    assert_eq!(hs.server.players[seated.slot()].player.pos, under_arch(BUFFER));
+    let sp = &hs.server.players[seated.slot()];
+    assert!(sp.riding.is_some(), "an evicted column reads through: the cart goes out");
+    assert_eq!(seated.spawn(), sp.player.pos);
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.5, "two cells out: {}", seated.spawn());
     assert!(host.world.is_column_evicted(cx, cz), "read through: the join brought nothing back");
 }
 
@@ -895,4 +901,87 @@ fn a_gate_join_after_a_revoke_not_yet_pushed_is_refused() {
     push(&mut hs, &book, known());
     let (_c, out) = join(&mut hs, &mut host, RIDER, 0x95, true);
     let _ = out.seated();
+}
+
+// ── S12c: a cart on arrival (spec B §5.4) ───────────────────────────
+
+/// Run-up cell `k` of the arch at [`BUFFER`] (its run-up goes along -z).
+fn run_up(k: i32) -> Cell {
+    (BUFFER.0, BUFFER.1, BUFFER.2 - k)
+}
+
+/// The cart joiner `i` rides on the server, and its data.
+fn ridden_cart(hs: &HostedServer, host: &OwnedSimParts, i: usize) -> Option<(hecs::Entity, crate::cart::CartData)> {
+    let e = hs.server.players[i].riding?;
+    let cart = host.ecs.get::<&crate::cart::CartData>(e).ok()?.clone();
+    Some((e, cart))
+}
+
+/// The `own_riding` of the latest StateUpdate the client was sent.
+fn own_riding(client: &ChannelClientTransport) -> Option<Option<u32>> {
+    let mut last = None;
+    while let Some(pkt) = client.try_recv_from_server() {
+        if let Some((PacketType::StateUpdate, body)) = protocol::deserialize_header(&pkt) {
+            let s: protocol::StateUpdatePacket = protocol::safe_deserialize(body).unwrap();
+            last = Some(s.own_riding);
+        }
+    }
+    last
+}
+
+/// S12c (spec B §5.4) — a seated Gate join arrives in a fresh cart the authority spawns on the run-up two
+/// cells out from the buffer, seated in it, rolling AWAY from the arch at cart speed; its client hears it
+/// rides that cart (`own_riding`), and the spawn protection is the existing one.
+#[test]
+fn an_arrival_rides_out_of_the_arch_in_a_cart() {
+    let _g = WorldsRootGuard::new("gate-join-cart");
+    let (mut hs, mut host) = start_lent("gate-cart");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let carts_before = host.ecs.query::<&crate::cart::CartData>().iter().count();
+
+    let (c, out) = join(&mut hs, &mut host, RIDER, 91, true);
+    let seated = out.seated();
+    let i = seated.slot();
+    let (e, cart) = ridden_cart(&hs, &host, i).expect("the joiner rides a cart");
+    assert_eq!(host.ecs.query::<&crate::cart::CartData>().iter().count(), carts_before + 1, "one fresh cart");
+    let start = cart.cell;
+    assert!(start == run_up(2) || start == run_up(3), "on the run-up two cells out (or one hop on): {start:?}");
+    assert!(cart.speed > 0.0 && (cart.speed - crate::cart::CART_SPEED).abs() < 1e-6, "rolling at cart speed");
+    let sp = &hs.server.players[i];
+    assert!(seated.spawn().distance(sp.player.pos) < 1.5, "the client starts where the body sits");
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.5, "near run-up cell 2: {}", seated.spawn());
+    assert!(sp.spawn_protection + 3 >= crate::spawn_protection::PROTECTION_TICKS, "the existing protection");
+
+    for _ in 0..40 {
+        host.lend_tick(&mut hs);
+    }
+    let (e2, cart) = ridden_cart(&hs, &host, i).expect("still seated after two seconds");
+    assert_eq!(e, e2);
+    let k = cart.cell.2;
+    assert!(k < run_up(3).2, "rolled away from the arch: {:?}", cart.cell);
+    let id = host.ecs.get::<&crate::entity::ProtocolId>(e).expect("broadcast with a wire id").0;
+    assert_eq!(own_riding(&c), Some(Some(id)), "its client is told it rides that cart");
+}
+
+/// S12c — the arrival falls back to the buffer when the cart cannot go out (a cart already stands on the
+/// cell two out), and nothing new is spawned.
+#[test]
+fn an_arrival_with_the_cart_cell_taken_stands_at_the_buffer() {
+    let _g = WorldsRootGuard::new("gate-join-cart-taken");
+    let (mut hs, mut host) = start_lent("gate-cart-taken");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    crate::cart::spawn_cart(&mut host.ecs, run_up(2));
+    let carts_before = host.ecs.query::<&crate::cart::CartData>().iter().count();
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 92, true);
+    let seated = out.seated();
+    let sp = &hs.server.players[seated.slot()];
+    assert!(sp.riding.is_none(), "not seated");
+    assert_eq!(sp.player.pos, under_arch(BUFFER), "stands on the buffer");
+    assert_eq!(host.ecs.query::<&crate::cart::CartData>().iter().count(), carts_before, "no cart spawned");
 }
