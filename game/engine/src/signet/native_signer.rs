@@ -119,14 +119,34 @@ fn is_valid_pubkey_hex(s: &str) -> bool {
 // ─── The play pairing's allow list (Tier 3 S10a, decision 1) ────────────────
 
 /// The kinds the player's **play pairing** may sign, and the only ones its QR asks the
-/// signer for (`perms`): the join auth event (21236) and the player attestation over
-/// the runtime key (30420). It can never sign a household record
-/// (`admin::ADMIN_RECORD_KIND`) or any other kind, whatever the signer allows.
+/// signer for (`perms`): the join auth event (21236), the player attestation over
+/// the runtime key (30420) and, since Tier 3 S14, the maker's name on a Plan file
+/// (`plan_name::PLAN_NAME_KIND`, 27425: a statement the player makes as themselves, asked
+/// only when they press "Save to file with my name"). It can never sign a household record
+/// (`admin::ADMIN_RECORD_KIND`) or any other kind, whatever the signer allows. A pairing made
+/// before S14 asked the signer for the first two only: its signer may refuse the third until
+/// the player pairs again.
 pub fn play_scope() -> SignScope {
     SignScope::kinds([
         AUTH_EVENT_KIND as u16,
         crate::server_identity::attestation::ATTESTATION_KIND,
+        crate::plan_name::PLAN_NAME_KIND,
     ])
+}
+
+/// Tier 3 S14 — the play pairing's list before S14 (21236 and 30420): a session paired under it
+/// still restores, with that list (the vendored client refuses a saved session whose recorded
+/// list differs from the one it is restored with), so nobody is signed out by the upgrade. It
+/// cannot sign a name on a Plan until the player pairs again.
+pub fn play_scope_before_names() -> SignScope {
+    SignScope::kinds([AUTH_EVENT_KIND as u16, crate::server_identity::attestation::ATTESTATION_KIND])
+}
+
+/// Tier 3 S14 — the play pairing's list to restore `persisted` with: the list before S14 for a
+/// session paired under it, else [`play_scope`].
+pub fn play_scope_for(persisted: &PersistedSession) -> SignScope {
+    let before = play_scope_before_names();
+    if persisted.scope.as_ref() == Some(&before) { before } else { play_scope() }
 }
 
 // ─── Offline identity load / cache (NO network) ──────────────────────────────
@@ -666,6 +686,8 @@ fn restore_bound_at(path: &Path, generation: u64, bound: Option<&Binding>, scope
         return Ok(Bound::WrongOwner(id));
     }
     let confirmed = recorded.is_some();
+    // Tier 3 S14: a play session paired before names could travel restores with its own list.
+    let scope = if scope == play_scope() { play_scope_for(&persisted) } else { scope };
     BunkerSession::restore(persisted, SessionOptions::default(), scope)
         .map(|session| Bound::Signer(Box::new(OwnerSigner { session, owner, generation, id, confirmed })))
         .map_err(|e| e.to_string())
@@ -1204,6 +1226,34 @@ mod tests {
         assert!(matches!(restore_bound_from(&path, Some(&bound), play_scope()), Ok(Bound::Signer(s)) if s.confirmed));
         save_session_to(&path, &session).unwrap();
         assert!(matches!(restore_bound_from(&path, Some(&bound), play_scope()), Ok(Bound::Signer(s)) if !s.confirmed));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tier 3 S14 — a play session paired before names could travel (its file records 21236 and 30420
+    /// only) still restores for its owner, keeping that list: nobody is signed out by the upgrade, and it
+    /// cannot sign a Plan's name (27425) until the player pairs again. A new pairing may.
+    #[test]
+    fn a_play_session_paired_before_names_still_restores_without_the_name_kind() {
+        let dir = temp_path("before-names");
+        let path = dir.join("signet_session.json");
+        let me = Keys::generate().public_key();
+        let session = PersistedSession { scope: Some(play_scope_before_names()), ..a_play_session() };
+        let bound = Binding { owner: me.to_hex(), session: Some(session_id(&session)), provenance: Provenance::OfflineCache };
+        save_owned_session_to(&path, &session, &me.to_hex()).unwrap();
+        match restore_bound_from(&path, Some(&bound), play_scope()) {
+            Ok(Bound::Signer(s)) => {
+                assert!(!s.session.may_sign(nostr::Kind::Custom(crate::plan_name::PLAN_NAME_KIND)));
+                assert!(s.session.may_sign(nostr::Kind::Custom(AUTH_EVENT_KIND as u16)));
+            }
+            _ => panic!("a session from before names restores"),
+        }
+        let fresh = a_play_session();
+        let bound = Binding { owner: me.to_hex(), session: Some(session_id(&fresh)), provenance: Provenance::OfflineCache };
+        save_owned_session_to(&path, &fresh, &me.to_hex()).unwrap();
+        match restore_bound_from(&path, Some(&bound), play_scope()) {
+            Ok(Bound::Signer(s)) => assert!(s.session.may_sign(nostr::Kind::Custom(crate::plan_name::PLAN_NAME_KIND))),
+            _ => panic!("a new session restores"),
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

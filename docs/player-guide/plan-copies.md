@@ -117,6 +117,23 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 - The browser keeps the body of every Plan you have held, copies as well as your own captures, in its Plan cache on your device. It does not shrink it.
 - The kept Plans belong to the world. If you give a world to someone as a file, they go with it, washed, with no name in them. When the game opens or imports a world it drops any kept Plan that has a person's name or a typed title in it, so such a Plan is never handed out, and exporting a world is refused while a kept Plan names someone.
 
+## Your name on a Plan file
+
+A Plan you save to a file carries no name: only its blocks, its two-word name and its maker's mark. If you drew it,
+you can put **your own name** on the file, so whoever opens it sees who drew it.
+
+- On the Plan's inspect window, press **Save to file with my name**. You see it only on a Plan you drew yourself,
+  signed in as the player who drew it.
+- Your phone asks you to sign. Say yes there, then choose where to save the file.
+- Whoever opens the file at a Drafting Table sees "Opened from a Plan file. Drawn by …", with the name they have
+  for you in their own friends list, or the start of your address if they don't have you.
+- Only your name travels, never a name you typed for the Plan.
+- Putting your name on Plans needs a grown-up's yes on this computer (an admin's "put a name on Plans that leave a
+  world"). Until then the game says "Putting your name on Plans needs a grown-up's yes on this computer."
+- If you paired your phone before this update, your phone may say no. Sign out and pair again once.
+- The name is shown when the file is opened. The Plan you then hold carries its mark as before, not the name, so
+  saving it again from someone else's game writes no name.
+
 ## See also
 
 - **[Build Schematics](build-schematics.md)** — capture, develop and build a Plan, and read the plaque.

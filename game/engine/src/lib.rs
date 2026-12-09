@@ -398,6 +398,8 @@ mod refused_marks; // Tier 3 S11 H4 — the marks a host refuses: `refused-marks
 #[cfg(not(target_arch = "wasm32"))]
 mod letters; // Tier 3 S13 — letters: a host's 30-day pass into one world for one non-contact (`<world dir>/letters.json`). Native only.
 #[cfg(not(target_arch = "wasm32"))]
+mod plan_name; // Tier 3 S14 — names that travel: the maker's signed name on a Plan file (kind 27425). Native only.
+#[cfg(not(target_arch = "wasm32"))]
 mod plan_file; // Tier 3 S11 H3a — the `.axeplan` file and the one admission path for a Plan from outside (decision 6; T3, T4, T5, T8). Native only.
 mod plan_mark; // Tier 3 S11 — the maker's mark: keys, signing, two words and a persona's mark secrets (decisions 3, 5, 7).
 mod plan_wash; // Tier 3 S6a — the washed copy of a Plan, and the shipped Plans' awarded forms (decision 1).

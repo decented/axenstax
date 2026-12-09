@@ -227,3 +227,35 @@ fn a_files_body_keeps_its_key_and_an_uploads_body_carries_none() {
     let file = encode(&bare, &PlanTables::default()).unwrap();
     assert_eq!(file[MAGIC.len() + 1..], bincode::serialize(&up).unwrap()[..]);
 }
+
+/// Tier 3 S14 — a named file (version 2) carries the maker's signed statement after the body: every reader
+/// still reads the Plan ([`decode`] drops the name), [`decode_named`] keeps it, and the name checks out only
+/// for the maker's own statement over this Plan's design and mark (`plan_name::named_by`).
+#[test]
+fn a_named_file_reads_as_a_plan_and_names_only_its_maker() {
+    use nostr::{JsonUtil as _, Keys};
+    let (plan, tables, m) = vouched_marked(5);
+    let plain = encode(&plan, &tables).unwrap();
+    let admitted = admit(decode(&plain).unwrap()).unwrap();
+    let design = crate::plan_wash::design_hash(&admitted.plan);
+    let maker = Keys::generate();
+    let statement = |design: &[u8; 32]| {
+        crate::plan_name::statement(maker.public_key(), design, &m.key).unwrap().sign_with_keys(&maker).unwrap().as_json()
+    };
+    let named = encode_named(&plan, &tables, &statement(&design)).unwrap();
+    assert_eq!(named[MAGIC.len()], NAMED_FILE_VERSION);
+    assert_eq!(decode(&named).unwrap(), decode(&plain).unwrap(), "the same Plan, the name dropped");
+    assert_eq!(decode_named(&plain).unwrap().1, None, "a version-1 file has no name");
+    assert!(decode_named(&named).unwrap().1.is_some());
+    assert_eq!(crate::plan_name::named_by(&named), Some(maker.public_key().to_bytes()));
+    assert_eq!(crate::plan_name::named_by(&plain), None);
+    // A statement over another design names nobody here.
+    let wrong = encode_named(&plan, &tables, &statement(&[0xEE; 32])).unwrap();
+    assert_eq!(crate::plan_name::named_by(&wrong), None);
+    // The name is only ever a key: nothing it carries is typed text the Plan shows.
+    assert_eq!(admit(decode(&named).unwrap()).unwrap().plan, admitted.plan);
+    // A file version this build does not know is refused.
+    let mut later = named.clone();
+    later[MAGIC.len()] = 3;
+    assert_eq!(decode(&later), Err(FileRefusal::Malformed));
+}

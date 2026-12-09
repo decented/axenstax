@@ -259,7 +259,9 @@ personas that signed a claim. Spec: `docs/superpowers/specs/2026-11-15-between-w
   resolver: `can()`, `allowed()`, `approved()`. Default deny; `Sats` is a reserved
   slot with no line, no grant and no request; `ChatAnyone` has no admin line yet.
 - **Two pairings, kept apart.** The player's pairing asks the signer, by name on
-  the QR code, for kinds 21236 and 30420 only. The permissions pairing (its own
+  the QR code, for kinds 21236 and 30420 only, and since Tier 3 S14 also 27425 (a
+  maker's signed name on a Plan file, `plan_name.rs`, `.axeplan` version 2, written
+  only with `NameTravels`; a session paired before S14 restores with its old list). The permissions pairing (its own
   session file `profile/admin_session.json`, app name "Axe'n'Stax permissions")
   asks for 27424 only. The vendored `signet-nip46-client` refuses to sign a kind
   outside its session's list (`SignScope`). A pasted `bunker://` address cannot

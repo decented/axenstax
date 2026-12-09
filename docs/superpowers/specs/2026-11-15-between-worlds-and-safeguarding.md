@@ -539,6 +539,35 @@ host's nonce with the mark's secret; the plaque then shows "<roster name> holds 
 recorded in `plan_makers`). Attaching a persona name to a Plan file that travels needs the maker's
 `NameTravels` grant (§7.5) and is its own slice (S14).
 
+**As built (S14, 2026-12-09; decision 09 option B, owner: "go with your recommendation").**
+- **The name is a statement the maker signs as themselves**: a Nostr event of kind **27425** (`plan_name.rs`,
+  never published), content empty, tags `t = axenstax-plan-name`, `design = <design hash hex>`,
+  `mark = <mark key hex>`, signed by the persona through the **play pairing**, whose allow list gains 27425
+  (`native_signer::play_scope`). No display name is carried: a reader is shown the signer's persona as **their own
+  book's pet name** for it, else a short npub (never hex), so no typed text crosses (§3.5).
+- **The file**: `.axeplan` **version 2** is version 1's `Incoming` followed by `Option<String>` (the statement's
+  JSON, at most 2,048 bytes): `magic | 2 | Incoming | Option<String>`. `plan_file::decode` reads versions 1 and 2
+  and drops the name; `decode_named` keeps it; any other version is refused as before. The body is version 1's,
+  byte for byte, so the design and mark are unchanged.
+- **Who may sign**: "Save to file with my name" on the inspect window (seat 0, not joined, native, not Android) is
+  shown only for a marked Plan whose mark secret the seat's persona keeps (`plan_claim::secret_kept`: the maker).
+  At the press: the file limit (PlansOut), the household's `NameTravels` grant for that persona (off for everyone
+  until an admin grants it), the mark the file's own admission checks, and a signer restored as that persona; the
+  phone has 120 s. The answer is checked again (it must name this design and mark, signed by that persona, and the
+  request must still hold) before the picker opens with the named file.
+- **What a reader checks** (`plan_name::named_by`, at a Drafting Table's file open): the event's id and signature,
+  the kind, the `t` tag, and that its design and mark are the ones admission recomputes and verifies. Anything else
+  is dropped, never refused on: the Plan opens unnamed. A good name adds "Drawn by <name>." to "Opened from a Plan
+  file.".
+- **Re-pair**: a play session paired before S14 records the old list (21236, 30420); the vendored client refuses a
+  saved session whose list differs from the one it is restored with, so such a session is restored **with its own
+  old list** (`play_scope_for`, `play_scope_before_names`): nobody is signed out by the upgrade, and it cannot sign
+  a name ("If you paired your phone before names could travel, sign out and pair again."). A new pairing asks the
+  signer for all three kinds.
+- **Not built**: the name staying with the Plan once held (it is shown at the open; the Plan held carries its mark
+  as before, so another person's save of it writes no name), names in the folio, on plaques, or on a joined upload,
+  and public claiming of past marks. No protocol or save change (protocol 117, save 87).
+
 ### 3.5 Text that crosses
 A Plan file has no name in it (§3.3). A Plan read from a file, or drawn from a folio, is shown by a **generated
 name** (two words from its design hash). The holder may name their own copy; that name lives in this world and is

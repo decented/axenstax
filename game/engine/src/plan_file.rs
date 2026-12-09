@@ -40,6 +40,9 @@ use crate::world::World;
 pub const MAGIC: &[u8; 4] = b"AXPL";
 /// The file format's version (not the Plan's).
 pub const FILE_VERSION: u8 = 1;
+/// Tier 3 S14 — a file carrying its maker's signed name (`plan_name`) after the body: `magic | 2 | Incoming |
+/// Option<String>`. Read by every build of S14 on; [`decode`] reads both and drops the name.
+pub const NAMED_FILE_VERSION: u8 = 2;
 /// The largest file read or written: 512 KiB (decision 6).
 pub const MAX_FILE_BYTES: u64 = 512 * 1024;
 /// The file name extension.
@@ -285,21 +288,49 @@ pub fn read_file(path: &std::path::Path) -> Result<Vec<u8>, FileRefusal> {
 }
 
 /// Decision 6 — a file's contents, with the bounded decoder, and blanked again (a hand-edited file cannot
-/// smuggle text in). Checks the format only: [`admit`] judges the body.
+/// smuggle text in). Checks the format only: [`admit`] judges the body. A named file (S14) is read too; its
+/// name is dropped here ([`decode_named`] keeps it).
 pub fn decode(bytes: &[u8]) -> Result<Incoming, FileRefusal> {
+    decode_named(bytes).map(|(incoming, _)| incoming)
+}
+
+/// Tier 3 S14 — [`decode`], with the name statement a version-2 file carries (unchecked: `plan_name::signer_of`
+/// checks it against the admitted Plan). A version-1 file has none.
+pub fn decode_named(bytes: &[u8]) -> Result<(Incoming, Option<String>), FileRefusal> {
     if bytes.len() as u64 > MAX_FILE_BYTES {
         return Err(FileRefusal::TooLarge);
     }
     let rest = bytes.strip_prefix(MAGIC.as_slice()).ok_or(FileRefusal::Malformed)?;
     let (&version, payload) = rest.split_first().ok_or(FileRefusal::Malformed)?;
-    if version != FILE_VERSION {
-        return Err(FileRefusal::Malformed);
-    }
     // S11b G3b (H3) — the limit really kept (`bounded::decode`).
-    let mut incoming: Incoming = crate::bounded::decode(payload, MAX_FILE_BYTES, crate::bounded::Trailing::Reject)
-        .map_err(|_| FileRefusal::Malformed)?;
+    let (mut incoming, name) = match version {
+        FILE_VERSION => (
+            crate::bounded::decode::<Incoming>(payload, MAX_FILE_BYTES, crate::bounded::Trailing::Reject)
+                .map_err(|_| FileRefusal::Malformed)?,
+            None,
+        ),
+        NAMED_FILE_VERSION => crate::bounded::decode::<(Incoming, Option<String>)>(
+            payload,
+            MAX_FILE_BYTES,
+            crate::bounded::Trailing::Reject,
+        )
+        .map_err(|_| FileRefusal::Malformed)?,
+        _ => return Err(FileRefusal::Malformed),
+    };
     blank(&mut incoming.plan);
-    Ok(incoming)
+    Ok((incoming, name))
+}
+
+/// Tier 3 S14 — [`encode`]'s file with the maker's signed name statement `name` after the body (version 2).
+pub fn encode_named(plan: &PlanData, tables: &PlanTables, name: &str) -> Result<Vec<u8>, FileRefusal> {
+    let incoming = incoming_for(plan, tables, Keyed::OnBody)?;
+    let mut bytes = MAGIC.to_vec();
+    bytes.push(NAMED_FILE_VERSION);
+    bincode::serialize_into(&mut bytes, &(&incoming, Some(name))).map_err(|_| FileRefusal::Malformed)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES {
+        return Err(FileRefusal::TooLarge);
+    }
+    Ok(bytes)
 }
 
 /// The file at `path`, read ([`read_file`]), decoded ([`decode`]) and admitted ([`admit`]), in one step. The

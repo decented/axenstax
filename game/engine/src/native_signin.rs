@@ -473,7 +473,7 @@ fn spawn_worker(session: BunkerSession, initial: SignInStatus) {
 pub fn start_restore(claimed_hex: String) {
     let paths = crate::persona_gate::SignInPaths::for_this_machine();
     let crate::persona_gate::SessionRead::Present(loaded) = paths.read_session() else { return };
-    let session = match BunkerSession::restore(loaded.persisted.clone(), SessionOptions::default(), native_signer::play_scope()) {
+    let session = match BunkerSession::restore(loaded.persisted.clone(), SessionOptions::default(), native_signer::play_scope_for(&loaded.persisted)) {
         Ok(s) => s,
         Err(_) => return,
     };
@@ -574,8 +574,9 @@ mod tests {
             .filter(|(k, _)| k == "perms")
             .map(|(_, v)| v.into_owned())
             .collect();
-        assert_eq!(perms, vec!["sign_event:21236,sign_event:30420".to_string()]);
-        assert_eq!(session.allow_list().as_slice(), &[21236, 30420]);
+        // Tier 3 S14: and the maker's name on a Plan file (27425).
+        assert_eq!(perms, vec!["sign_event:21236,sign_event:27425,sign_event:30420".to_string()]);
+        assert_eq!(session.allow_list().as_slice(), &[21236, 27425, 30420]);
         assert!(session.signer_scoped());
         let pasted = native_signer::pair(
             "bunker://79dff8f82963424e0bb02708a22e44b4980893e3a4be0fa3cb60a43b946764e3?relay=wss://relay.example.org",

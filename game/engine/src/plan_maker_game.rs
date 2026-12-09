@@ -191,7 +191,33 @@ impl crate::GameState {
         let naming = pidx == 0 && !self.joined() && plan.marker.is_none();
         // Tier 3 S11 H3b-2 — "Save to file" for seat 0 (the pointer's seat) where this build has file actions.
         let save_to_file = pidx == 0 && !self.joined() && plan.marker.is_none() && cfg!(not(any(target_arch = "wasm32", target_os = "android")));
-        (InspectMaker { lines: view.lines, claim: view.claim.is_some(), naming, save_to_file }, view.claim)
+        // Tier 3 S14 — "Save to file with my name" for the maker: a marked Plan whose mark's secret the seat's
+        // persona keeps (`NameTravels` is asked at the press).
+        let save_with_name = save_to_file && plan.mark.is_some_and(|m| self.keeps_mark_secret(pidx, m));
+        (InspectMaker { lines: view.lines, claim: view.claim.is_some(), naming, save_to_file, save_with_name }, view.claim)
+    }
+
+    /// Tier 3 S14 — whether seat `pidx` is signed in as a persona that keeps `mark`'s secret (the maker), read
+    /// once per persona and mark (the claim's cache).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn keeps_mark_secret(&mut self, pidx: usize, mark: MarkKey) -> bool {
+        use crate::persona_store::Owner;
+        let owner = crate::plan_tables::seat_owner(pidx);
+        let Owner::Persona(pk) = owner else { return false };
+        let cache: &mut plan_claim::SeatCache = &mut self.players[pidx].maker_cache;
+        match cache.secret {
+            Some((p, m, kept)) if p == pk && m == mark => kept,
+            _ => {
+                let kept = plan_claim::secret_kept(&crate::data_dir::data_root(), owner, &mark);
+                cache.secret = Some((pk, mark, kept));
+                kept
+            }
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn keeps_mark_secret(&mut self, _pidx: usize, _mark: MarkKey) -> bool {
+        false
     }
 
     /// Seat `pidx` names the Plan in its bag slot `slot` (decision 10): only its name changes, the body is

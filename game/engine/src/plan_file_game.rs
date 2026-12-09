@@ -26,7 +26,23 @@ pub(crate) struct PlanFiles {
     watch: Watch,
     visit: u64,
     pending: Option<(Ask, Receiver<FileDialogResult>)>,
+    /// Tier 3 S14 — the maker's name being signed on their phone, before the picker opens.
+    naming: Option<NameJob>,
 }
+
+/// Tier 3 S14 — "Save to file with my name" while the phone is asked: the request, the Plan as pressed, who
+/// signs, the design and mark the statement must name, and the signer's answer (the statement's JSON).
+pub(crate) struct NameJob {
+    ask: Ask,
+    plan: crate::plan::PlanData,
+    owner: [u8; 32],
+    design: crate::plan_tables::DesignHash,
+    mark: crate::plan_mark::MarkKey,
+    rx: Receiver<Result<String, String>>,
+}
+
+/// How long the phone has to answer.
+const NAME_SIGN_WAIT: std::time::Duration = std::time::Duration::from_secs(120);
 
 impl PlanFiles {
     /// A world change: a new visit, so a picker opened in the last one changes nothing here.
@@ -48,6 +64,7 @@ impl GameState {
     pub(crate) fn tick_plan_files(&mut self) {
         let here = self.plan_file_here();
         *self.plan_files.watch.lock().unwrap_or_else(|e| e.into_inner()) = here;
+        self.tick_plan_name();
         let Some((ask, rx)) = &self.plan_files.pending else { return };
         let ask = *ask;
         let result = match rx.try_recv() {
@@ -87,8 +104,16 @@ impl GameState {
         // Review m2 — the table the seat's window is open on, if it still is (checked before payment).
         let table = slot.open_drafting.as_ref().map(|w| w.cell);
         let seat = Seat::local(slot, ask.seat, mode);
+        // Tier 3 S14 — a name the file carries that checks out against this Plan, shown as the reader knows them.
+        let named = read.as_ref().ok().and_then(|bytes| crate::plan_name::named_by(bytes));
         match action::open_picked(&mut self.world, seat, table, read, &ask, &here, store.household(), &outside, &root) {
-            Ok(_) => action::OPENED_FROM_FILE.to_string(),
+            Ok(_) => match named {
+                Some(persona) => {
+                    let who = crate::plan_name::reader_name(&crate::contacts::load_local_book(), &persona);
+                    format!("{} {}", action::OPENED_FROM_FILE, crate::plan_name::DRAWN_BY.replace("{}", &who))
+                }
+                None => action::OPENED_FROM_FILE.to_string(),
+            },
             Err(why) => why.to_string(),
         }
     }
@@ -234,6 +259,108 @@ impl GameState {
                 self.plan_files.pending = Some((ask, rx));
             }
         }
+    }
+
+    /// Tier 3 S14 — "Save to file with my name" pressed on seat `pidx`'s inspect window for the Plan in bag slot
+    /// `slot`: asked now (the file limit, the maker, `NameTravels`, the signer is the seat's persona), then the
+    /// phone is asked to sign the statement off the game loop; [`Self::tick_plan_name`] takes the answer.
+    pub(crate) fn press_save_with_name(&mut self, pidx: usize, slot: usize) {
+        if let Err(why) = self.start_name_job(pidx, slot) {
+            self.toast = Some((why.to_string(), Instant::now() + Duration::from_secs(5)));
+        }
+    }
+
+    fn start_name_job(&mut self, pidx: usize, slot: usize) -> Result<(), &'static str> {
+        if !crate::drafting_ui::FILE_ACTIONS || self.plan_files.pending.is_some() || self.plan_files.naming.is_some() {
+            return Ok(());
+        }
+        let Some(crate::item::Item::Plan(plan)) = self.players[pidx].inventory.slot(slot).map(|s| s.item.clone()) else {
+            return Ok(());
+        };
+        let here = self.plan_file_here();
+        let ask = here.ask(pidx, Way::Out);
+        let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
+        action::still_holds(&ask, &here, store.household())?;
+        let persona = here.persona(pidx).ok_or(crate::plan_name::NOT_SIGNED)?;
+        if !crate::plan_name::may_name_now(&persona) {
+            return Err(crate::plan_name::NAMES_OFF);
+        }
+        // The design and mark a reader will recompute: this Plan as its file admits it.
+        let bytes = crate::plan_file::encode(&plan, &self.world.plan_tables).map_err(|r| r.words())?;
+        let admitted =
+            crate::plan_file::admit(crate::plan_file::decode(&bytes).map_err(|r| r.words())?).map_err(|r| r.words())?;
+        let mark = admitted.mark.map(|m| m.key).ok_or(crate::plan_name::NOT_SIGNED)?;
+        if !self.keeps_mark_secret(pidx, mark) {
+            return Err(crate::plan_name::NOT_SIGNED);
+        }
+        let design = crate::plan_wash::design_hash(&admitted.plan);
+        let signer = match crate::signet::native_signer::restore_signer() {
+            Ok(Some(s)) if s.owner == persona.to_bytes() => s,
+            _ => return Err(crate::plan_name::NOT_SIGNED),
+        };
+        let owner = signer.owner;
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("plan-name-sign".into())
+            .spawn(move || {
+                let res = (|| -> Result<String, String> {
+                    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
+                    let unsigned = crate::plan_name::statement(persona, &design, &mark)?;
+                    let signed = rt
+                        .block_on(tokio::time::timeout(NAME_SIGN_WAIT, unsigned.sign(&signer.session)))
+                        .map_err(|_| "the phone did not answer".to_string())?
+                        .map_err(|e| e.to_string())?;
+                    Ok(nostr::JsonUtil::as_json(&signed))
+                })();
+                let _ = tx.send(res);
+            })
+            .map_err(|_| crate::plan_name::NOT_SIGNED)?;
+        self.plan_files.naming = Some(NameJob { ask, plan, owner, design, mark, rx });
+        self.toast = Some((crate::plan_name::ASKING_THE_PHONE.to_string(), Instant::now() + Duration::from_secs(8)));
+        Ok(())
+    }
+
+    /// Tier 3 S14 — the phone answered: the statement must name this Plan's design and mark and be signed by the
+    /// persona that asked, and the request must still hold; then the picker opens with the named file.
+    fn tick_plan_name(&mut self) {
+        let Some(job) = &self.plan_files.naming else { return };
+        let answer = match job.rx.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("the signer stopped".to_string()),
+            Ok(r) => r,
+        };
+        let Some(job) = self.plan_files.naming.take() else { return };
+        let line = match self.finish_name_job(job, answer) {
+            Ok(()) => return,
+            Err(why) => why,
+        };
+        self.toast = Some((line.to_string(), Instant::now() + Duration::from_secs(6)));
+    }
+
+    fn finish_name_job(&mut self, job: NameJob, answer: Result<String, String>) -> Result<(), &'static str> {
+        let json = answer.map_err(|e| {
+            log::info!("plan name: not signed: {e}");
+            crate::plan_name::NOT_SIGNED
+        })?;
+        if crate::plan_name::signer_of(&json, &job.design, Some(&job.mark)) != Some(job.owner) {
+            log::warn!("plan name: the signed statement does not name this Plan as its maker");
+            return Err(crate::plan_name::NOT_SIGNED);
+        }
+        if self.plan_files.pending.is_some() {
+            return Err(crate::plan_name::NOT_SIGNED);
+        }
+        let here = self.plan_file_here();
+        let paths = AdminPaths::for_this_machine();
+        let mut store = HouseholdStore::open(paths.clone());
+        action::still_holds(&job.ask, &here, store.household())?;
+        if here.persona(job.ask.seat).map(|p| p.to_bytes()) != Some(job.owner) {
+            return Err(action::SOMEONE_ELSE_NOW);
+        }
+        let bytes = crate::plan_file::encode_named(&job.plan, &self.world.plan_tables, &json).map_err(|r| r.words())?;
+        let gate = action::gate(job.ask, self.plan_files_watch(), paths);
+        let rx = crate::native_file_dialog::spawn_dialog(FileDialogRequest::SavePlan { bytes, gate });
+        self.plan_files.pending = Some((job.ask, rx));
+        Ok(())
     }
 
     /// H4 (decisions 11, 12) — this world's `<world dir>/refused-marks.txt`.

@@ -312,6 +312,8 @@ pub enum InspectDialogOutcome {
     Rename(String),
     /// Tier 3 S11 H3b-2 (decision 10; B §3.3) — "Save to file" was pressed (native, not Android).
     SaveToFile,
+    /// Tier 3 S14 — "Save to file with my name" was pressed (the maker; native, not Android).
+    SaveWithName,
     /// Place button pressed — caller transitions to Phase 8 Ghost mode
     /// (when Ghost ships) or to a direct Phase 10+11 build at the
     /// player's facing position (pre-Phase-8 fallback).
@@ -358,6 +360,8 @@ pub struct InspectMaker {
     pub naming: bool,
     /// Tier 3 S11 H3b-2 — "Save to file" is offered (seat 0, not joined, a build with file actions).
     pub save_to_file: bool,
+    /// Tier 3 S14 — "Save to file with my name" is offered (and the seat is this marked Plan's maker).
+    pub save_with_name: bool,
 }
 
 /// Render the Inspect dialog for a Plan in the player's inventory.
@@ -508,6 +512,10 @@ pub fn show_inspect_dialog(
                     ui.add_space(20.0);
                     if ui.button(egui::RichText::new(SAVE_TO_FILE).size(13.0)).clicked() {
                         outcome = InspectDialogOutcome::SaveToFile;
+                    }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if maker.save_with_name && ui.button(egui::RichText::new(crate::plan_name::SAVE_WITH_MY_NAME).size(13.0)).clicked() {
+                        outcome = InspectDialogOutcome::SaveWithName;
                     }
                 });
                 ui.add_space(8.0);

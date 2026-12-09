@@ -23361,6 +23361,11 @@ impl super::GameState {
                             #[cfg(not(target_arch = "wasm32"))]
                             self.press_save_to_file(pidx, inspect_slot);
                         }
+                        crate::plan_ui::InspectDialogOutcome::SaveWithName => {
+                            // Tier 3 S14 — the phone signs the maker's name, then the picker (`plan_file_game`).
+                            #[cfg(not(target_arch = "wasm32"))]
+                            self.press_save_with_name(pidx, inspect_slot);
+                        }
                         crate::plan_ui::InspectDialogOutcome::Closed => {
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }

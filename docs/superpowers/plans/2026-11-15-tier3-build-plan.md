@@ -3723,7 +3723,9 @@ refusal is broad by design.
       `TravelBeyondContacts`; visas are not built. See B §5.6 "As built (S13)".
 
 ### S14. Names that travel
-- [ ] A name field on the Plan file, written only with `NameTravels`; public claiming of past marks (B §3.4).
+- [x] A name on the Plan file, written only with `NameTravels` (decision 09 option B: a persona-signed statement,
+      kind 27425, on the play pairing; `.axeplan` version 2). See B §3.4 "As built (S14)".
+- [ ] Public claiming of past marks (B §3.4): not built.
 
 ### S15. Guests on a shared machine
 - [ ] **Read first:** how a signed-in persona reaches its own Keep and its Stash from another machine, and
