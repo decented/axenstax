@@ -2240,12 +2240,9 @@ impl HostedServer {
     fn current_line_contacts(&self) -> crate::gates::LineContacts {
         #[cfg(not(target_arch = "wasm32"))]
         {
-            // Tier 3 S13: a letter holder pushed on the list stays while their letter is open in the file now.
-            let files = (self.line_reader)(&self.book_source);
-            let files = crate::gates::LineContacts::from_keys(
-                files.keys().iter().copied().chain(self.letter_holders()).collect(),
-            );
-            self.line_contacts.both(&files)
+            // Tier 3 S13: the reader applies this world's open letters through the same fresh read of the
+            // book, the blocks and the household (`gates_host::read_line_contacts_with`).
+            self.line_contacts.both(&(self.line_reader)(&self.book_source, &self.letter_holders()))
         }
         #[cfg(target_arch = "wasm32")]
         {
@@ -9789,7 +9786,8 @@ fn host_seat_chat(
 /// S11b (S12a-04): how a server reads its host's current Kin/Kith list from this machine's files
 /// (`HostedServer::line_reader`).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) type LineReader = Box<dyn Fn(&crate::persona_store::BookSource) -> crate::gates::LineContacts + Send + Sync>;
+/// The book source and this world's open letter holders, read now (Tier 3 S13).
+pub(crate) type LineReader = Box<dyn Fn(&crate::persona_store::BookSource, &[[u8; 32]]) -> crate::gates::LineContacts + Send + Sync>;
 
 /// The identity decision for a joining client.
 #[cfg(not(target_arch = "wasm32"))]

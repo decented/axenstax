@@ -150,6 +150,9 @@ pub fn draw_arch_window(
                 }
             }
             ui.separator();
+            // Tier 3 S13 review (Codex major): the lists scroll inside the window, so Tear up and Done stay in
+            // reach however many contacts and letters there are.
+            egui::ScrollArea::vertical().max_height((bounds.height() * 0.55).max(120.0)).show(ui, |ui| {
             ui.label(SET_A_LINE);
             if view.contacts.is_empty() {
                 ui.label(NO_CONTACTS);
@@ -185,6 +188,7 @@ pub fn draw_arch_window(
                     }
                 }
             }
+            });
             ui.separator();
             ui.horizontal(|ui| {
                 if view.line_to.is_some() && ui.button(CLEAR_THE_LINE).clicked() {

@@ -695,8 +695,8 @@ fn a_revoke_on_disk_not_yet_pushed_darkens_the_lamp_and_silences_the_ride() {
     hs.book_source = crate::persona_store::BookSource::Install(root.clone());
     push(&mut hs, &book, known());
     // The host's files are read for real (the household given, so no other test's counts).
-    hs.set_line_reader_for_test(Box::new(|source| {
-        crate::gates_host::read_line_contacts_with(source, &crate::online_admission::Approvals::NotNeeded)
+    hs.set_line_reader_for_test(Box::new(|source, letters| {
+        crate::gates_host::read_line_contacts_with(source, &crate::online_admission::Approvals::NotNeeded, letters)
     }));
     let (rider, out) = join(&mut hs, &mut host, RIDER, 1, false);
     let slot = out.seated().slot();

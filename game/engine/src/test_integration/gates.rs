@@ -662,7 +662,7 @@ fn no_viewer_receives_a_persona_key_or_pet_name() {
         crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &nobody_blocked, &NOT_NEEDED);
         // The host's files say what it pushed (S11b G3a: the lamps are judged on them too).
         let files = hs.line_contacts_for_test().clone();
-        hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
+        hs.set_line_reader_for_test(Box::new(move |_, _| files.clone()));
     };
     push(&mut hs, &full_book);
     assert!(hs.line_contacts_for_test().holds(&p1) && hs.line_contacts_for_test().holds(&ALICE));

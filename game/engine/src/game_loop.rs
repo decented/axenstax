@@ -1513,6 +1513,12 @@ impl super::GameState {
                 server.set_access_policy(true, list, blocklist);
             }
         }
+        // Tier 3 S13 review (Codex blocker): a letter that lapsed or changed while hosting takes its holder off
+        // the allowlist (and out of the world) at a book push, within `LETTERS_LOOK_EVERY` seconds.
+        if !frozen && self.online_host.as_mut().is_some_and(|host| host.letters_changed(now)) {
+            let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+            push_book_to_hosted_world(self.online_host.as_mut(), self.hosted_server.as_mut(), &book, &blocks);
+        }
 
         // 3 — the router lease. The tick only decides whether a renewal is due;
         // the SOAP round-trip itself runs on the keeper's worker.
@@ -11454,10 +11460,13 @@ impl super::GameState {
                             // read of the book (later pushes keep it current).
                             let (book, blocks) = crate::contacts::load_local_book_with_blocks();
                             if let crate::contacts::SignetBlocks::Known(blocked) = &blocks {
-                                server.set_line_contacts(crate::gates_host::line_contacts(
-                                    &book,
+                                // Tier 3 S13 (review minor): and this world's letter holders.
+                                let approvals = crate::persona_gate::approvals_now();
+                                server.set_line_contacts(crate::gates_host::with_letters(
+                                    &crate::gates_host::line_contacts(&book, blocked, &approvals),
+                                    &server.letter_holders(),
                                     blocked,
-                                    &crate::persona_gate::approvals_now(),
+                                    &approvals,
                                 ));
                             }
                             self.hosted_server = Some(server);

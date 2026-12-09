@@ -240,7 +240,13 @@ pub struct OnlineHost {
     /// Tier 3 S13 — this world's letters file (`<world dir>/letters.json`), read again at every offer and
     /// book push: a letter written or torn up counts at the next one.
     letters_path: std::path::PathBuf,
+    /// Review (Codex blocker) — the open letter holders as last looked at, and when (unix seconds): a letter
+    /// that lapses or is torn up while the host runs is noticed within [`LETTERS_LOOK_EVERY`].
+    letters_seen: (Vec<[u8; 32]>, u64),
 }
+
+/// How often a running host looks whether its letters changed (seconds).
+pub const LETTERS_LOOK_EVERY: u64 = 15;
 
 impl OnlineHost {
     /// Mint the first invite and subscribe for offers.
@@ -307,6 +313,7 @@ impl OnlineHost {
             retired_capabilities: Vec::new(),
             continuation_revoked: false,
             letters_path,
+            letters_seen: (Vec::new(), 0),
         })
     }
 
@@ -474,6 +481,19 @@ impl OnlineHost {
     /// Tier 3 S13 — who holds an open letter for this world now (the file read again; unreadable: nobody).
     pub fn letter_holders(&self) -> Vec<[u8; 32]> {
         crate::letters::holders_at(&self.letters_path, crate::letters::now_secs())
+    }
+
+    /// Review (Codex blocker) — whether this world's open letters changed since the host last looked (a letter
+    /// lapsed, or was written or torn up): asked by the game loop at most every [`LETTERS_LOOK_EVERY`] seconds,
+    /// which then pushes the book, so a lapsed holder leaves the allowlist and, if seated, the world.
+    pub fn letters_changed(&mut self, now: u64) -> bool {
+        if now < self.letters_seen.1.saturating_add(LETTERS_LOOK_EVERY) && self.letters_seen.1 != 0 {
+            return false;
+        }
+        let holders = crate::letters::holders_at(&self.letters_path, now);
+        let changed = holders != self.letters_seen.0;
+        self.letters_seen = (holders, now);
+        changed
     }
 
     /// Test only: read letters from `path` instead of the world's folder.
@@ -1736,6 +1756,28 @@ pub(crate) mod tests {
             assert!(!host.access_policy().0.admits(&holder_pk), "a torn-up letter admits nobody");
             let _ = std::fs::remove_dir_all(&dir);
         });
+    }
+
+    /// Tier 3 S13 review (Codex blocker) — a running host notices a letter written, torn up or lapsed within
+    /// `LETTERS_LOOK_EVERY` seconds (the game loop then pushes the book, which takes a lapsed holder off).
+    #[test]
+    fn a_running_host_notices_its_letters_change() {
+        let hub = FakeRelayHub::new();
+        let (mut host, _) = a_host(&hub, vec![]);
+        let dir = std::env::temp_dir().join(format!("axenstax-letters-look-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = crate::letters::path(&dir);
+        host.set_letters_path_for_test(path.clone());
+        let t = crate::letters::now_secs();
+        assert!(!host.letters_changed(t), "no letters, nothing changed");
+        crate::letters::change(&path, |l| l.write(&[5; 32], "Carol", t)).unwrap();
+        assert!(!host.letters_changed(t + 1), "not looked at again so soon");
+        assert!(host.letters_changed(t + LETTERS_LOOK_EVERY), "a new letter is noticed");
+        assert!(!host.letters_changed(t + 2 * LETTERS_LOOK_EVERY), "and only once");
+        let lapsed = t + crate::letters::LETTER_DAYS * 86_400 + 1;
+        assert!(host.letters_changed(lapsed), "a lapsed letter is noticed");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Tier 3 S10a (review item 6): a book push whose household approval no longer lets an

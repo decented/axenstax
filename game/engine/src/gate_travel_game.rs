@@ -561,6 +561,7 @@ impl crate::GameState {
                     Some(name) => {
                         if let Err(why) = self.write_letter(persona, &name) {
                             log::info!("letters: not written: {why}");
+                            self.toast = Some((why.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(4)));
                         }
                     }
                     None => log::info!("letters: that player has left"),
@@ -569,6 +570,7 @@ impl crate::GameState {
             Some(ArchPress::TearUp(persona)) => {
                 if let Err(why) = self.tear_up_letter(persona) {
                     log::info!("letters: not torn up: {why}");
+                    self.toast = Some((why.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(4)));
                 }
             }
             Some(ArchPress::Set(persona)) => {

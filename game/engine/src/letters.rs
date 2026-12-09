@@ -185,18 +185,38 @@ pub fn change(path: &Path, change: impl FnOnce(&mut Letters) -> Result<(), &'sta
 
 /// Through the writer the other world files use (`save::write_atomic_unique_tmp`: the save fence), private
 /// to this user, then the folder synced.
+///
+/// Review (Codex major): the temporary file is created private (0600 on Unix) before any byte is written, so
+/// no name or key is ever readable by another user, then synced and renamed over the file.
 fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write as _;
     crate::save_fence::check(path)?;
     let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    crate::save::write_atomic_unique_tmp(path, bytes)?;
+    let tmp = dir.join(format!(".{FILE_NAME}.{}.{}.tmp", std::process::id(), now_nanos()));
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
     #[cfg(unix)]
     {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("chmod {}: {e}", path.display()))?;
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
     }
+    let written = (|| -> Result<(), String> {
+        let mut f = options.open(&tmp).map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
+        f.sync_all().map_err(|e| format!("sync {}: {e}", tmp.display()))?;
+        crate::save_fence::check(path)?;
+        std::fs::rename(&tmp, path).map_err(|e| format!("rename {}: {e}", path.display()))
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    written?;
     crate::fsync::sync_dir(dir).map_err(|e| format!("sync {}: {e}", dir.display()))
+}
+
+fn now_nanos() -> u128 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())
 }
 
 /// Whether the persona signed in on this machine may write letters now: the household's

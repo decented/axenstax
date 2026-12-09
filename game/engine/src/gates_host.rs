@@ -41,15 +41,18 @@ pub fn with_letters(contacts: &LineContacts, letters: &[[u8; 32]], blocked: &[[u
 /// makes it (`game_loop::push_book_to_hosted_world`): the book `source` names with its Signet blocks, and
 /// the household's approvals for the persona signed in. Signet blocks that cannot be read count nobody
 /// (R-J1b-2), as a push does. D6 reads it at a Gate join (`HostedServer::gate_line_for`).
-pub fn read_line_contacts(source: &crate::persona_store::BookSource) -> LineContacts {
-    read_line_contacts_with(source, &crate::persona_gate::approvals_now())
+pub fn read_line_contacts(source: &crate::persona_store::BookSource, letters: &[[u8; 32]]) -> LineContacts {
+    read_line_contacts_with(source, &crate::persona_gate::approvals_now(), letters)
 }
 
 /// [`read_line_contacts`] with the household's approvals given (a test gives them, so no other test's
 /// household counts; the book and its blocks are still read from `source`'s files).
-pub fn read_line_contacts_with(source: &crate::persona_store::BookSource, approvals: &Approvals) -> LineContacts {
+///
+/// Tier 3 S13: with this world's open `letters` (read now by the caller) through [`with_letters`] on the same
+/// read, so a holder newly blocked or no longer approved counts for nothing at once (review, Codex major).
+pub fn read_line_contacts_with(source: &crate::persona_store::BookSource, approvals: &Approvals, letters: &[[u8; 32]]) -> LineContacts {
     match crate::contacts::load_book_with_blocks(&source.stores()) {
-        (book, SignetBlocks::Known(blocked)) => line_contacts(&book, &blocked, approvals),
+        (book, SignetBlocks::Known(blocked)) => with_letters(&line_contacts(&book, &blocked, approvals), letters, &blocked, approvals),
         (_, SignetBlocks::Unreadable) => LineContacts::default(),
     }
 }

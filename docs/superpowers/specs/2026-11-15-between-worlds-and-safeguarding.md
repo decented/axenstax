@@ -907,6 +907,18 @@ bullets above differ, this wins.
   someone who has never been in the world (the window offers only players present), a line to a dedicated server
   (§5.7), and the rider side for a non-contact (a rider still needs the far host at Kin or Kith in their own book
   with its runtime key, D1 and D2: a letter lets someone the host does not count ride **in**).
+- **Review fixes (Codex, FIX FIRST: 1 blocker, 4 majors, 2 minors).** A running online host looks at its letters
+  every 15 s (`OnlineHost::letters_changed`) and pushes the book when they changed, so a letter that lapses or is
+  torn up while hosting takes its holder off the allowlist and out of the world within 15 s. D6's read now applies
+  the letters through the same fresh read of the book, blocks and household (`read_line_contacts_with`), so a
+  holder newly blocked or unapproved counts for nothing at once, and unreadable blocks count nobody. The file is
+  written through a private (0600) temporary file. The arch window's lists scroll, and a failed write or tear-up is
+  said. A Fray host's first line list includes letters. A name that slugs to nothing no longer opens an existing
+  `world` folder (`save::sanitize_folder_name`, a pre-existing bug that would also have reused that world's letters).
+- **Known limits.** A holder whose letter lapsed can still reconnect in the up-to-15-second window before the host
+  next looks. Tearing up a letter does not remove someone who is also in the world by an invite of this session or
+  as a contact, and the window does not say so. A hand-edited file with more than 64 rows is read if it fits in
+  64 KiB. A linked world folder or letters file is shared with whatever it links to.
 - **What stays put.** The file names people, so it stays on the host's machine: a fork's allow-list does not copy
   it, world export and the handover pack never read it, and the web build has none of it. No protocol or save
   change (protocol 117, save 87).

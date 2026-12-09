@@ -52,7 +52,7 @@ pub(crate) fn contact(secret: [u8; 32], tier: Tier) -> Contact {
 pub(crate) fn push(hs: &mut HostedServer, book: &[Contact], blocks: SignetBlocks) {
     crate::game_loop::push_book_to_hosted_world_with(None, Some(hs), book, &blocks, &NOT_NEEDED);
     let files = hs.line_contacts_for_test().clone();
-    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
+    hs.set_line_reader_for_test(Box::new(move |_, _| files.clone()));
 }
 
 pub(crate) fn known() -> SignetBlocks {
@@ -886,7 +886,7 @@ fn a_gate_join_after_a_revoke_not_yet_pushed_is_refused() {
     let revoked = crate::online_admission::Approvals::Needed { switch_on: true, approved: Vec::new() };
     let files = crate::gates_host::line_contacts(&book, &[], &revoked);
     assert!(!files.holds(&persona_of(RIDER)), "control: the household's files no longer count the rider");
-    hs.set_line_reader_for_test(Box::new(move |_| files.clone()));
+    hs.set_line_reader_for_test(Box::new(move |_, _| files.clone()));
     assert!(hs.line_contacts_for_test().holds(&persona_of(RIDER)), "the last push still does");
     let (_c, out) = join(&mut hs, &mut host, RIDER, 0x94, true);
     assert_eq!(out.refused().0, gates::NO_LINE, "refused on the files as they are now");

@@ -51,11 +51,22 @@ fn a_letter_holder_rides_in_on_a_line_that_names_them_until_it_is_torn_up() {
     let holders = crate::letters::holders_at(&letters_path(&hs), crate::letters::now_secs());
     assert_eq!(holders, vec![rider]);
     set(&mut host.world, &holders).expect("a letter holder may be named by a line");
-    // The game loop's push reads the letter; the host's files (its book) count only the contacts.
+    // The game loop's push reads the letter; the host's files read now are its book (contacts) plus the letters
+    // file read now, through the same rule (`with_letters`), as the production reader does.
     crate::game_loop::push_book_to_hosted_world_with(None, Some(&mut hs), &book, &known(), &Approvals::NotNeeded);
     assert!(hs.line_contacts_for_test().holds(&rider), "the push put the holder on the line list");
     let contacts_only = crate::gates_host::line_contacts(&book, &[], &Approvals::NotNeeded);
-    hs.set_line_reader_for_test(Box::new(move |_| contacts_only.clone()));
+    let blocked = std::sync::Arc::new(std::sync::Mutex::new(Vec::<[u8; 32]>::new()));
+    let reader_blocks = blocked.clone();
+    hs.set_line_reader_for_test(Box::new(move |_, letters| {
+        crate::gates_host::with_letters(&contacts_only, letters, &reader_blocks.lock().unwrap(), &Approvals::NotNeeded)
+    }));
+
+    // A block in the host's files counts at once, before any push (review, Codex major).
+    blocked.lock().unwrap().push(rider);
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 34, true);
+    assert_eq!(out.refused().0, gates::NO_LINE, "a block beats a letter at once");
+    blocked.lock().unwrap().clear();
 
     let (c, out) = join(&mut hs, &mut host, RIDER, 32, true);
     let _ = out.seated();
