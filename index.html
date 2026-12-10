@@ -1,0 +1,11 @@
+<!DOCTYPE html>
+<html lang="en"><meta charset="utf-8"><title>Axe'n'Stax apt repository</title>
+<body style="font-family:sans-serif;max-width:46em;margin:2em auto;line-height:1.5">
+<h1>Axe'n'Stax apt repository</h1>
+<p>On Debian, Ubuntu or Linux Mint (64-bit), run this once. After that, new versions of
+Axe'n'Stax arrive through your normal software updates.</p>
+<pre style="background:#eee;padding:1em;white-space:pre-wrap">curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
+echo "deb [arch=amd64 signed-by=/usr/share/keyrings/axenstax.gpg] https://decented.github.io/axenstax/apt stable main" | sudo tee /etc/apt/sources.list.d/axenstax.list
+sudo apt update && sudo apt install axe-n-stax</pre>
+<p><a href="https://github.com/decented/axenstax">Source and other downloads</a></p>
+</body></html>

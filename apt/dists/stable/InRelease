@@ -1,0 +1,33 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA512
+
+Architectures: amd64
+Codename: stable
+Components: main
+Date: Thu, 10 Dec 2026 19:31:41 +0000
+Label: Axe'n'Stax
+Origin: Axe'n'Stax
+Suite: stable
+MD5Sum:
+ 4bac131ae9c43485bd47bb3cb5b4fecf              144 Release
+ 06e70b6157ad4efd9b4a4a3e0fa40862              617 main/binary-amd64/Packages
+ 450ff92586dca5c9ec68d6d60b5f7259              461 main/binary-amd64/Packages.gz
+SHA1:
+ ec6af02c5ef420fb720074fe37986c701f599dbc              144 Release
+ c3aa4243292ec837a03c3b2e9b6954eedd437787              617 main/binary-amd64/Packages
+ 5d7f44f43dc87b18d759a4c4ebbcfbb3ec803fc3              461 main/binary-amd64/Packages.gz
+SHA256:
+ 82627e82222afdc493aa5a79598d28b4357ba2f9f78e031447c57f44b5610a27              144 Release
+ 28bbfd876912e97f8c9be31a8e81797aef72db824a32614bbdaef5d2581bafee              617 main/binary-amd64/Packages
+ f0911da6d2d59bd1e18755323e345c5c20c8391cd8a0b8fd89600d1f057cf41a              461 main/binary-amd64/Packages.gz
+SHA512:
+ f4c3dfeed038a2aff7abe2bd78e00a790f422f8d0755460bd44a5077b96542d73499f72339780c0fc88198bbf497a673427827578af393f42d00c38c42c90f44              144 Release
+ ea73da05e61763e3e6265dfc32f1f4fea8c4cd468638824d8e122f980310381fa1e9104127c68e5520725d2e3c4fe280f249b4c8f265e29a253c04b2b672fcd8              617 main/binary-amd64/Packages
+ 2b515d95e2e6acf1926a637b03e4765435318b73f83356ad81ef335347f0fdd1cc1c91a7b2e083e766af2df68762ca9fdd43cd82ea2282878ede2e89b6249f1e              461 main/binary-amd64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYKAB0WIQS1GMFMVvWgoxMcvtctGmGAu3ErbwUCaxr+HQAKCRAtGmGAu3Er
+b4LQAP4oqV7wMRKam8ICBz6Sk1956lRMghA7uTd224zCiLhmQgEA/XJ7lDiA2NW0
+7p3zVYIwc1Fkp7D+77+ab6Uhd80hXAo=
+=y4UL
+-----END PGP SIGNATURE-----
