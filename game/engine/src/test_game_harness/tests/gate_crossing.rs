@@ -737,10 +737,11 @@ fn game_harness_a_missing_home_world_is_never_created_fresh() {
     finish();
 }
 
-/// D3 — a joiner cannot ride a line out: the rider, joined to the far host, rides the far arch while its line
-/// names somebody else (a Kin contact of the far host). The cart parks under the arch, and nothing reaches the
-/// rider's client: no gate event, no departure, no line of copy; still joined, the Transit kept, and the
-/// joined client has no lamp of its own there. The control: the line pointed back at the rider, the same ride
+/// D3, S12d — a joiner rides a line it may not ride on: the rider, joined to the far host, rides the far arch
+/// while its line names somebody else (a Kin contact of the far host, not one of the rider's own). The cart
+/// parks under the arch; the ride is told (S12d), and the rider's own check refuses it with its one line,
+/// "You don't know anyone down this line.": no departure, still joined, the Transit (with its home world)
+/// kept, and the joined client has no host lamp of its own there. The control: the line pointed back at the rider, the same ride
 /// takes them home.
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
@@ -768,7 +769,8 @@ fn game_harness_a_joiner_cannot_ride_a_line_out() {
             "still joined"
         );
         assert!(s.transit.is_some(), "the Transit is kept for the way home");
-        assert!(s.toast.is_none(), "no line is shown: {:?}", s.toast);
+        assert_eq!(s.toast.as_ref().map(|t| t.0.as_str()), Some(gate_travel::NOBODY_DOWN_THE_LINE), "the rider's own check says why");
+        assert!(s.transit.as_ref().is_some_and(|t| t.home_world.is_some()), "the way home's Transit, untouched");
         assert!(matches!(s.host_lamp(far_keystone), Err(gate_travel::Refused::Off)), "a joined client has no lamp of its own there");
     }
     set_line(&mut host.world, far_keystone, RIDER, &book);
@@ -877,14 +879,18 @@ fn look_at_lamp(hg: &mut HeadlessGame, lamp: Cell) -> [f32; 3] {
 }
 
 /// Look straight up from where seat 0 stands (a rider seated under the far arch sees its keystone overhead)
-/// for up to `frames` frames with no tick in them: whether "A line to another world." was painted.
+/// for up to `frames` frames with no tick in them: whether a hover line of a far arch was painted ("A line to
+/// another world.", or S12d's joiner refusal "You don't know anyone down this line.").
 fn hover_painted(h: &mut Home, frames: u32) -> bool {
     for _ in 0..frames {
         h.hg.state.players[0].camera.pitch = 1.5;
         h.hg.state.last_tick = web_time::Instant::now();
         h.hg.state.tick_accumulator = std::time::Duration::ZERO;
         h.hg.state.harness_frame();
-        if texts(&h.hg.state).iter().any(|(t, _)| t.contains(crate::gate_lamp::A_LINE_ELSEWHERE)) {
+        if texts(&h.hg.state)
+            .iter()
+            .any(|(t, _)| t.contains(crate::gate_lamp::A_LINE_ELSEWHERE) || t.contains(gate_travel::NOBODY_DOWN_THE_LINE))
+        {
             return true;
         }
     }
@@ -977,10 +983,12 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     let book = [contact(RIDER, Tier::Kin), contact(THIRD, Tier::Kin)];
     push(&mut hs, &book, known());
     set_line(&mut host.world, far_keystone, THIRD, &book);
+    // S12d — a joined native client draws a line that does not name it green or red by its own check (amber
+    // stays the web's): THIRD is no contact of the rider's own, so red, with the rider's refusal as its line.
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is lit, not for the rider", |s| {
-        s.renderer.gate_lamps(0) == [(far_lamp, Look::Amber)]
+        s.renderer.gate_lamps(0) == [(far_lamp, Look::Red)]
     });
-    assert_eq!(h.hg.state.gate_hover_line(far_keystone), Some(crate::gate_lamp::A_LINE_ELSEWHERE), "a visitor reads that it runs elsewhere");
+    assert_eq!(h.hg.state.gate_hover_line(far_keystone), Some(gate_travel::NOBODY_DOWN_THE_LINE), "a visitor reads why it may not ride on");
     assert!(hover_painted(&mut h, 60), "the hover line is painted at the arch overhead (j4-11): {:?}", texts(&h.hg.state));
     gates::clear_line(&mut host.world, far_keystone).expect("the far host clears its line");
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is dark", |s| s.renderer.gate_lamps(0).is_empty());
