@@ -67,9 +67,14 @@ pub struct ArchGone {
 }
 
 /// The payload of packet 84, `PacketType::GateEntered`, authority to ONE joiner (D11): the joiner's cart
-/// entered the buffer of the working arch whose keystone is here, after a full run-up, and the line there
-/// names it (its lamp is `LitForYou`, D3, D5). The keystone's cell alone: the joiner already knows the arch
-/// from its `GateState`. What its client does with it (the way home) is the client's (J3b, D8).
+/// entered the buffer of the working arch whose keystone is here, after a full run-up. What its client does
+/// with it (the way home, riding on, or nothing) is the client's (J3b, D8, S12d).
+///
+/// S12d fix round 1 (v118) — the ride carries its own snapshot of the line, judged by the authority at the
+/// ride from the line and its current contacts: the lamp as this joiner sees it ([`Lamp::to_wire`]) and the
+/// line's [`dest_tag`] under the connection's salt. The client dispatches from these, never from its last
+/// `GateState` (up to a beat old: a line retargeted or an approval revoked since would send it down the old
+/// line).
 ///
 /// Native only (J4): the web taster joins nobody, so nothing there sends or reads it.
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,12 +83,21 @@ pub struct GateEnteredPacket {
     pub x: i32,
     pub y: i32,
     pub z: i32,
+    /// [`Lamp::to_wire`] at the ride: Dark 0, Lit 1, LitForYou 2.
+    pub lamp: u8,
+    /// [`dest_tag`] of the persona the line names at the ride (all zeros: no line).
+    pub dest_tag: [u8; 32],
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 impl GateEnteredPacket {
     pub const fn keystone(&self) -> Cell {
         (self.x, self.y, self.z)
+    }
+
+    /// The lamp the authority judged at the ride.
+    pub fn lamp(&self) -> Lamp {
+        Lamp::from_wire(self.lamp)
     }
 }
 
@@ -170,8 +184,7 @@ impl Default for GateSent {
 }
 
 impl GateSent {
-    /// S12d — this connection's salt.
-    #[cfg(test)]
+    /// S12d — this connection's salt (packet 84's tag is made under it too).
     pub fn salt(&self) -> [u8; 32] {
         self.salt
     }
@@ -294,6 +307,11 @@ impl RemoteGates {
         }
     }
 
+    /// S12d — the connection's salt, as its packets carried it (all zeros before the first).
+    pub fn salt(&self) -> [u8; 32] {
+        self.salt
+    }
+
     /// S12d — the salt and tag this client was told for the line at `cell` (`None`: no line told there, or
     /// an untagged one). [`match_tag`] reads which of the client's own contacts, if any, it runs to.
     pub fn tag_at(&self, cell: Cell) -> Option<([u8; 32], [u8; 32])> {
@@ -323,9 +341,12 @@ mod tests {
         let ArchGone { x, y, z } = ArchGone { x: 1, y: 2, z: 3 };
         assert_eq!((x, y, z), (1, 2, 3));
         assert_eq!(bincode::serialize(&ArchGone { x, y, z }).unwrap().len(), 12);
-        // Packet 84 is the keystone's cell alone (12).
-        let GateEnteredPacket { x, y, z } = GateEnteredPacket { x: 4, y: 5, z: 6 };
-        assert_eq!(bincode::serialize(&GateEnteredPacket { x, y, z }).unwrap().len(), 12);
+        // Packet 84 is the keystone's cell, the lamp at the ride and the line's tag (45; S12d fix round 1).
+        let GateEnteredPacket { x, y, z, lamp, dest_tag } = GateEnteredPacket { x: 4, y: 5, z: 6, lamp: 2, dest_tag: [9; 32] };
+        let bytes = bincode::serialize(&GateEnteredPacket { x, y, z, lamp, dest_tag }).unwrap();
+        assert_eq!(bytes.len(), 45);
+        assert_eq!(bytes[12], 2, "the lamp byte");
+        assert_eq!(&bytes[13..], &[9; 32], "then the tag");
         for (lamp, byte) in [(Lamp::Dark, 0), (Lamp::Lit, 1), (Lamp::LitForYou, 2)] {
             assert_eq!(lamp.to_wire(), byte);
             assert_eq!(Lamp::from_wire(byte), lamp);

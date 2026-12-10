@@ -371,3 +371,40 @@ fn a_crossing_at_ready_asks_signet_blocks_as_departure_does() {
         "control: readable blocks naming somebody else"
     );
 }
+
+/// S12d fix round 1 (review major: an onward Transit hid or deleted a saved way home) — a home line saved by
+/// an earlier ride out to host B survives a joiner's crossing to B, whether it lands or is closed, and the way
+/// home still finds it: a joiner's Transit (no home world) owns no row (a Close spends nothing), ends when it
+/// lands, and never stands in for the disk's line. The control: the host's own crossing owns its row.
+#[test]
+fn a_saved_home_line_survives_a_joiners_crossing() {
+    let dir = std::env::temp_dir().join(format!("axenstax-gate-travel-onward-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("home_lines.json");
+    let (me, b, a) = ([1u8; 32], [2u8; 32], [3u8; 32]);
+    let line = crate::home_lines::HomeLine { world: "home".into(), created_at: "2026-12-10T00:00:00Z".into(), seed: 7 };
+    crate::home_lines::keep_at(&path, &b, &line).unwrap();
+    let saved = crate::home_lines::Kept { path: path.clone(), far: b, line: line.clone() };
+    // J, joined to A, rides A's line on to B: the same far host as the saved line.
+    let onward = Transit { persona: me, sign_in_generation: 4, far_host: b, home_world: None, came_from: Some(a) };
+
+    // Failure: Close spends only a row this crossing owns. It owns none.
+    assert!(!onward.owns_row(&saved, Some(&path)), "a joiner's crossing wrote no home line");
+    if onward.owns_row(&saved, Some(&path)) {
+        saved.spend();
+    }
+    assert_eq!(crate::home_lines::home_at(&path, &b).map(|l| l.world), Some("home".into()), "kept after a failed crossing");
+
+    // Success: it ends on landing, and in memory it is no way home, so the way home reads the disk.
+    assert!(onward.ends_on_arrival() && !onward.leads_home());
+    assert_eq!(onward.way_home(Some(me), 4, Some(b), |_| true), Err(gate_travel::IN_YOUR_LIST), "never the way home itself");
+    let from_disk = crate::home_lines::home_at(&path, &b).expect("the way home still finds the saved line");
+    let home = Transit { home_world: Some(from_disk.world.clone()), came_from: None, ..onward.clone() };
+    assert_eq!(home.way_home(Some(me), 4, Some(b), |_| true), Ok("home"));
+
+    // Control: the host's own crossing to B owns the row its ride out wrote (and only in its own file).
+    assert!(home.owns_row(&saved, Some(&path)) && home.leads_home() && !home.ends_on_arrival());
+    assert!(!home.owns_row(&saved, Some(&dir.join("other.json"))), "another persona's file");
+    let _ = std::fs::remove_dir_all(&dir);
+}

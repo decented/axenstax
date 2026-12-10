@@ -530,11 +530,12 @@ pub struct RemoteClient {
     /// Tier 3 S12a (D5, packet 83): the lamp and `has_line` the authority told this client per arch.
     remote_gates: crate::gates_wire::RemoteGates,
     /// Tier 3 S12a (D11, packet 84): the far host's server said this client's cart entered the buffer of
-    /// the arch whose line names it (the keystone), not yet taken by the game loop (`take_gate_entered`).
+    /// a working arch (the keystone, and S12d fix round 1: the lamp and the line's tag judged at the ride), not
+    /// yet taken by the game loop (`take_gate_entered`).
     /// The latest wins: a ride is acted on at the next frame boundary. Part of the connection. Native only:
     /// the web taster joins nobody (J4).
     #[cfg(not(target_arch = "wasm32"))]
-    gate_entered: Option<crate::gates::Cell>,
+    gate_entered: Option<crate::gates_wire::GateEnteredPacket>,
     /// Tier 3 S2 B5b (§7.4) — what this connection last saw of each Place for the player's own
     /// sign (`standing_show::SignMemory`). It is part of the connection: a reconnect starts it
     /// empty, so the first look at the first snapshot never toasts.
@@ -1936,7 +1937,7 @@ impl RemoteClient {
                     #[cfg(not(target_arch = "wasm32"))]
                     PacketType::GateEntered => {
                         if let Ok(packet) = protocol::safe_deserialize::<crate::gates_wire::GateEnteredPacket>(payload) {
-                            self.gate_entered = Some(packet.keystone());
+                            self.gate_entered = Some(packet);
                         }
                     }
                     // Tier 3 S1 (§11.3): the answer to this client's Hearth window request. Only a
@@ -2525,10 +2526,10 @@ impl RemoteClient {
         &self.remote_gates
     }
 
-    /// Tier 3 S12a (D11): the keystone of the arch the far server last said this client rode into (packet
-    /// 84), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
+    /// Tier 3 S12a (D11): the far server's last word that this client rode into a working arch (packet 84,
+    /// with the lamp and tag judged at the ride), taken once. `GameState::take_gate_trigger` reads it as `gates::GateTrigger::Far`.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn take_gate_entered(&mut self) -> Option<crate::gates::Cell> {
+    pub fn take_gate_entered(&mut self) -> Option<crate::gates_wire::GateEnteredPacket> {
         self.gate_entered.take()
     }
 

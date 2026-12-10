@@ -212,13 +212,13 @@ impl crate::GameState {
     pub(crate) fn act_on_gate_trigger(&mut self) {
         match self.take_gate_trigger() {
             Some(GateTrigger::Own { keystone }) => self.ride_out(keystone),
-            Some(GateTrigger::Far { keystone }) => {
+            Some(GateTrigger::Far { keystone, lamp, told }) => {
                 // S12d — the line names this client: its way home (D8). Any other line: ride on, if it may.
-                let told = self.remote_client.as_ref().map(|c| c.remote_gates().at(keystone).0);
-                if told == Some(crate::gates::Lamp::LitForYou) {
-                    self.ride_home();
-                } else {
-                    self.ride_on(keystone);
+                // Fix round 1: from what the ride itself carried, not the last packet 83.
+                match gate_travel::far_ride(lamp, told) {
+                    gate_travel::FarRide::Home => self.ride_home(),
+                    gate_travel::FarRide::On(told) => self.ride_on(told),
+                    gate_travel::FarRide::Nothing => log::info!("gate: the ride at {keystone:?} carried no line"),
                 }
             }
             None => {}
@@ -264,7 +264,8 @@ impl crate::GameState {
         let joined = self.joined_host.as_ref().map(|h| h.persona);
         let generation = crate::signet::native_signer::generation();
         let signed_in = Self::owner_persona_bytes();
-        let (transit, kept) = if let Some(transit) = self.transit.clone() {
+        // S12d fix round 1: a joiner's Transit (no home world) never stands in for a home line on the disk.
+        let (transit, kept) = if let Some(transit) = self.transit.clone().filter(gate_travel::Transit::leads_home) {
             let kept = self.transit_kept(&transit);
             (transit, kept)
         } else {
@@ -298,10 +299,9 @@ impl crate::GameState {
         }
     }
 
-    /// S12d — the joined client's check for the far arch at `keystone` (its tag as told, against this player's
-    /// own book, `gate_travel::joiner_departure`), with the files read now.
-    fn joiner_lamp(&self, keystone: Cell) -> Result<Departure, &'static str> {
-        let told = self.remote_client.as_ref().and_then(|c| c.remote_gates().tag_at(keystone));
+    /// S12d — the joined client's check for a far line (its salt and tag as the ride told them, against this
+    /// player's own book, `gate_travel::joiner_departure`), with the files read now.
+    fn joiner_lamp(told: Option<([u8; 32], [u8; 32])>) -> Result<Departure, &'static str> {
         let (book, blocks) = crate::contacts::load_local_book_with_blocks();
         gate_travel::joiner_departure(told, &crate::join_rules::Here::now(), &book, &blocks)
     }
@@ -352,9 +352,9 @@ impl crate::GameState {
     /// to a contact of its own it may ride to (`joiner_lamp`), leave the joined world by the ordinary leave and
     /// make the contact join to that contact `via_gate`, saying whose world it came from (the verified host it
     /// is leaving). Its Transit has no home world, and no home line is written. Otherwise a toast, and nothing.
-    fn ride_on(&mut self, keystone: Cell) {
+    fn ride_on(&mut self, told: Option<([u8; 32], [u8; 32])>) {
         let came_from = self.joined_host.as_ref().map(|h| h.persona);
-        let departure = match (self.joiner_lamp(keystone), came_from) {
+        let departure = match (Self::joiner_lamp(told), came_from) {
             (Ok(departure), Some(came_from)) => (departure, came_from),
             (Err(why), _) => {
                 self.toast = Some((why.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(8)));
@@ -505,7 +505,8 @@ impl crate::GameState {
                     }
                 }
                 TravelPress::Close => {
-                    // D8 "cancel": the Transit goes (S12c: and its home line), and the world stays in the list.
+                    // D8 "cancel": the Transit goes (S12c: and the home line ITS ride out wrote; S12d fix round 1:
+                    // a joiner's Transit wrote none, so no row is spent), and the world stays in the list.
                     if let Some(t) = self.transit.take()
                         && let Some(kept) = self.transit_kept(&t)
                     {
@@ -526,6 +527,10 @@ impl crate::GameState {
             // In the far world (Loading, then Playing): the crossing arrived.
             if self.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. })) {
                 self.crossing = None;
+                // S12d fix round 1: a joiner's Transit ends here (nothing to go back to; the way home is the disk's).
+                if self.transit.as_ref().is_some_and(gate_travel::Transit::ends_on_arrival) {
+                    self.transit = None;
+                }
             }
             return;
         }
@@ -830,11 +835,8 @@ impl crate::GameState {
 
     /// The row the standing Transit's ride out wrote, if it is that crossing's.
     fn transit_kept(&self, transit: &gate_travel::Transit) -> Option<crate::home_lines::Kept> {
-        self.transit_line.clone().filter(|k| {
-            k.far == transit.far_host
-                && k.line.world == transit.home_world
-                && crate::home_lines::path_for(&transit.persona).as_ref() == Some(&k.path)
-        })
+        let path = crate::home_lines::path_for(&transit.persona);
+        self.transit_line.clone().filter(|k| transit.owns_row(k, path.as_deref()))
     }
 
     /// Whether the home world is there to reopen: with a home line, the world it names, still recorded as the

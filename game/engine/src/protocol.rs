@@ -3507,8 +3507,9 @@ pub struct ServerAnnouncePacket {
 /// v118 (Tier 3 S12d, joiners ride out): `GateStatePacket.salt` (appended, the connection's random 32
 ///   bytes), `ArchView.dest_tag` (appended, SHA-256 of "axenstax-gate-tag-v1", the salt and the persona
 ///   the line names), `JoinRequestPacket.arriving_from` (appended `Option<[u8; 32]>`). Packet 84 now
-///   also goes to a joiner for a full run-up ride into any working arch with a line. A v117 peer is
-///   refused at join.
+///   also goes to a joiner for a full run-up ride into any working arch with a line, and appends `lamp`
+///   (the rider's lamp) and `dest_tag` (the line's tag), both judged at the ride, so the client dispatches
+///   from the ride and not from its last packet 83. A v117 peer is refused at join.
 pub const PROTOCOL_VERSION: u32 = 118;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this

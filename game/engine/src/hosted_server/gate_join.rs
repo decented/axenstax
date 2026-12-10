@@ -20,18 +20,35 @@ impl HostedServer {
     /// Tier 3 S12d (spec B §5.3) — a ride into ANY working arch (every working arch has a line) is told too:
     /// the rider already sees the arch and its lamp, so nothing new is revealed, and its own client decides what
     /// the ride means (home when the line names it, on to a contact of its own when its tag matches one).
+    /// Fix round 1: the packet carries the lamp and tag judged here, at the ride.
     pub(super) fn send_gate_rides(&mut self, i: usize, rides: &[crate::gates::GateRide]) {
         if i < self.num_local_players || !self.honours_lines() || !rides.iter().any(|r| r.slot == i) {
             return;
         }
+        let viewer = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
+        let salt = self.gate_sent[i].salt();
+        let mut contacts = None;
         for ride in rides.iter().filter(|r| r.slot == i) {
-            if crate::gates::is_working(&self.server.world, ride.keystone) {
+            if crate::gates::is_working(&self.server.world, ride.keystone)
+                && let Some(line) = self.server.world.gates.line_at(ride.keystone)
+            {
+                // S12d fix round 1 — the line as it stands at the ride, judged against the host's contacts read
+                // now: the client dispatches from this snapshot, never from its last packet 83.
+                let contacts = contacts.get_or_insert_with(|| self.current_line_contacts());
+                let lamp = crate::gates::lamp_for(true, &line, viewer.as_ref(), contacts).to_wire();
+                let dest_tag = crate::gates_wire::dest_tag(&salt, &line.destination);
                 let (x, y, z) = ride.keystone;
-                let packet = crate::gates_wire::GateEnteredPacket { x, y, z };
+                let packet = crate::gates_wire::GateEnteredPacket { x, y, z, lamp, dest_tag };
                 let pkt = crate::protocol::serialize_packet(crate::protocol::PacketType::GateEntered, &packet);
                 self.transports[i].send_to_client(&pkt);
             }
         }
+    }
+
+    /// S12d fix round 1 — joiner `i`'s connection salt, for tests that check packet 84's tag.
+    #[cfg(test)]
+    pub(crate) fn gate_salt_for_test(&self, i: usize) -> [u8; 32] {
+        self.gate_sent[i].salt()
     }
 
     /// D6 — the working arch a Gate join by `rider` (its verified persona; `None` a guest) may arrive at.

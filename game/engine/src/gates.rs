@@ -592,8 +592,10 @@ pub enum GateTrigger {
     /// rolls the carts) or a lending host (its server does, `SimEvent::GateEntered`). The ride out (D9, D10).
     Own { keystone: Cell },
     /// The far host's server told this joined client that its cart entered a working arch (packet 84): the way
-    /// home (D8) when the line names it, else riding on (S12d, `GameState::ride_on`).
-    Far { keystone: Cell },
+    /// home (D8) when the line names it, else riding on (S12d, `GameState::ride_on`). S12d fix round 1: `lamp`
+    /// and `told` (the connection's salt and the line's tag) are the packet's own, judged at the ride
+    /// (`gate_travel::far_ride`).
+    Far { keystone: Cell, lamp: Lamp, told: Option<([u8; 32], [u8; 32])> },
 }
 
 // ── Save ─────────────────────────────────────────────────────────────

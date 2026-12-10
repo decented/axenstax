@@ -425,6 +425,89 @@ fn a_joined_rider_hears_every_working_arch_it_rides() {
     assert!(gate_entered(&other).is_empty());
 }
 
+/// Packet 84 as told (every field), and the connection's salt if a packet 83 carried it, drained.
+fn rides_told(client: &ChannelClientTransport, salt: &mut Option<[u8; 32]>) -> Vec<crate::gates_wire::GateEnteredPacket> {
+    let mut out = Vec::new();
+    while let Some(pkt) = client.try_recv_from_server() {
+        match protocol::deserialize_header(&pkt) {
+            Some((PacketType::GateEntered, body)) => out.push(protocol::safe_deserialize(body).unwrap()),
+            Some((PacketType::GateState, body)) => {
+                *salt = Some(protocol::safe_deserialize::<crate::gates_wire::GateStatePacket>(body).unwrap().salt);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// S12d fix round 1 (review major: a stale destination) — packet 84 carries the line as the authority judges
+/// it AT THE RIDE: the rider's own lamp and the line's tag under the connection's salt, from the line and the
+/// host's contacts read then. A line retargeted, or a rider's standing revoked, is what the ride says, so the
+/// client never dispatches from a packet 83 a beat old.
+#[test]
+fn a_ride_carries_the_line_as_it_stands_at_the_ride() {
+    let _g = WorldsRootGuard::new("gate-trigger-snapshot");
+    let (mut hs, mut host) = start_lent("gate-trigger-snapshot");
+    let buffer = (30, 120, -13);
+    let keystone = build_arch(&mut host.world, buffer);
+    let book = [contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let (rider, out) = join(&mut hs, &mut host, RIDER, 1, false);
+    let slot = out.seated().slot();
+    let mut salt = None;
+    let _ = rides_told(&rider, &mut salt);
+    let rider_p = super::gate_join::persona_of(RIDER);
+    let other_p = super::gate_join::persona_of(OTHER);
+
+    // The line names the rider: its way home.
+    let cart = joiner_rides(&mut hs, &mut host, slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    let told = rides_told(&rider, &mut salt);
+    let salt_seen = salt;
+    let salt = hs.gate_salt_for_test(slot);
+    assert!(salt_seen.is_none_or(|s| s == salt), "the salt packet 83 carried is the connection's");
+    assert_eq!(told.len(), 1, "told once");
+    assert_eq!((told[0].keystone(), told[0].lamp()), (keystone, gates::Lamp::LitForYou));
+    assert_eq!(told[0].dest_tag, crate::gates_wire::dest_tag(&salt, &rider_p));
+
+    // Retargeted to OTHER: the ride says so (Lit, OTHER's tag), whatever an older packet 83 said.
+    set_line(&mut host.world, keystone, OTHER, &book);
+    let cart = joiner_rides(&mut hs, &mut host, slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    let told = rides_told(&rider, &mut Some(salt));
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].lamp(), gates::Lamp::Lit, "not the rider's line any more");
+    assert_eq!(told[0].dest_tag, crate::gates_wire::dest_tag(&salt, &other_p), "the line as it stands");
+    assert_eq!(
+        crate::gate_travel::far_ride(told[0].lamp(), Some((salt, told[0].dest_tag))),
+        crate::gate_travel::FarRide::On(Some((salt, told[0].dest_tag))),
+        "the client rides on, not home"
+    );
+
+    // Back to the rider, but its standing revoked (Ken): the ride is no way home.
+    set_line(&mut host.world, keystone, RIDER, &book);
+    push(&mut hs, &[contact(RIDER, Tier::Ken), contact(OTHER, Tier::Kin)], known());
+    let cart = joiner_rides(&mut hs, &mut host, slot, buffer);
+    host.ecs.despawn(cart).unwrap();
+    let told = rides_told(&rider, &mut Some(salt));
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].lamp(), gates::Lamp::Lit, "a revoked rider is not told LitForYou");
+    assert_ne!(crate::gate_travel::far_ride(told[0].lamp(), None), crate::gate_travel::FarRide::Home);
+}
+
+/// S12d fix round 1 — the client's dispatch is the ride's lamp: home only for `LitForYou`, on for `Lit` (with
+/// the ride's tag), nothing for `Dark`.
+#[test]
+fn a_far_ride_dispatches_from_the_lamp_it_carried() {
+    use crate::gate_travel::{far_ride, FarRide};
+    let told = Some(([1; 32], [2; 32]));
+    assert_eq!(far_ride(gates::Lamp::LitForYou, told), FarRide::Home);
+    assert_eq!(far_ride(gates::Lamp::Lit, told), FarRide::On(told));
+    assert_eq!(far_ride(gates::Lamp::Lit, None), FarRide::On(None));
+    assert_eq!(far_ride(gates::Lamp::Dark, told), FarRide::Nothing);
+}
+
 // ── J3b-1 rulings (R-J3a-3, and every direction) ─────────────────────
 
 /// R-J3a-3 — the run-up count starts again when a cart takes a rider: an EMPTY cart set off from the lamp's

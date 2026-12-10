@@ -196,6 +196,27 @@ pub fn joiner_departure(
     to_contact(&destination, here, book, blocks)
 }
 
+/// S12d fix round 1 — what a joined client does with a ride the far server told it of (packet 84).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FarRide {
+    /// The line names this client (D8): its way home.
+    Home,
+    /// A line that does not name it: ride on, when the tag matches a contact of its own (`joiner_departure`).
+    On(Option<([u8; 32], [u8; 32])>),
+    /// No line at the ride: nothing.
+    Nothing,
+}
+
+/// S12d fix round 1 — the dispatch for a ride, from the lamp and tag packet 84 carried (judged by the authority
+/// at the ride), never from the client's last packet 83, which may be a beat old.
+pub fn far_ride(lamp: crate::gates::Lamp, told: Option<([u8; 32], [u8; 32])>) -> FarRide {
+    match lamp {
+        crate::gates::Lamp::LitForYou => FarRide::Home,
+        crate::gates::Lamp::Lit => FarRide::On(told),
+        crate::gates::Lamp::Dark => FarRide::Nothing,
+    }
+}
+
 /// D2, D10, spec B §5.3 (J4) — how the departing host's own Signal Lamp shows the [`departure`] check: green
 /// when the host may attempt the ride, red with a refusal (the line runs but the host may not leave now), and
 /// dark (nothing drawn) when the arch carries no line here (invalid layout, not the working arch, the Gate off).
@@ -244,6 +265,28 @@ impl Transit {
     /// sign-in (a sign-out, a persona switch or a new pairing clears it).
     pub fn survives(&self, signed_in: Option<Persona>, generation: u64) -> bool {
         signed_in == Some(self.persona) && generation == self.sign_in_generation
+    }
+
+    /// S12d fix round 1 — whether the crossing's successful landing ends this Transit: a joiner's (no home world)
+    /// has nothing to go back to and writes no home line, so it goes once it has arrived, and the way home is
+    /// read from the disk again (a saved home line is never hidden behind it).
+    pub fn ends_on_arrival(&self) -> bool {
+        self.home_world.is_none()
+    }
+
+    /// S12d fix round 1 — whether this Transit in memory is a way home at all (it left a world of its own).
+    /// One that is not never stands in for a home line on the disk.
+    pub fn leads_home(&self) -> bool {
+        self.home_world.is_some()
+    }
+
+    /// S12c fix round 1, S12d fix round 1 — whether `kept` (the row the last ride out wrote, in the file at
+    /// `path_now`, the crossing persona's file now) is THIS crossing's: the same far host, the same home world
+    /// and the same file. A joiner's Transit (no home world) owns no row, so a Close spends nothing.
+    pub fn owns_row(&self, kept: &crate::home_lines::Kept, path_now: Option<&std::path::Path>) -> bool {
+        kept.far == self.far_host
+            && self.home_world.as_deref() == Some(kept.line.world.as_str())
+            && path_now == Some(kept.path.as_path())
     }
 
     /// D8, D9 — whether a join landing now keeps the Transit: only the crossing it made (a `via_gate` join that

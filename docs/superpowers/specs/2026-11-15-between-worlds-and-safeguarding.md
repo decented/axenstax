@@ -808,7 +808,9 @@ persona B it names, when B is J's own Kin or Kith contact.
   `join_rules::crossing_verdict` (and Signet's blocks) allow the ride, red otherwise, with the hover line "You don't know
   anyone down this line." (or the contact-join refusal). The reads are the host lamp's (`LampReads`, two-second look).
 - *The ride.* The authority sends packet 84 to a joiner for a full run-up ride into **any** working arch with a line (not
-  only the one naming it). J's client: an arch told `LitForYou` is the way home (D8, unchanged); otherwise the check above,
+  only the one naming it), carrying the rider's lamp and the line's tag as the authority judges them **at the ride**, from
+  the line and its current contacts (fix round 1): a line retargeted or a standing revoked since the last packet 83 is
+  what the ride says (`gate_travel::far_ride`). J's client: a ride told `LitForYou` is the way home (D8, unchanged); otherwise the check above,
   then the ordinary joined leave and the contact join to B with `via_gate` and the new trailing
   `JoinRequestPacket.arriving_from = Some(A)` (A the verified host persona being left). The `Transit` is
   `{ persona, sign_in_generation, far_host, home_world: Option, came_from: Option }`: a joiner's has no home world and
@@ -820,6 +822,17 @@ persona B it names, when B is J's own Kin or Kith contact.
 - *Dedicated server and `--no-lend`:* unchanged. They honour no line, so no tag (all zeros), no packet 84 and a refused
   ride on.
 - Coming back is the same rule the other way: a ride on B's arch whose line names A.
+- *A joiner's Transit and a saved home line (fix round 1).* A joiner's Transit (no home world) ends once its crossing has
+  landed (`Transit::ends_on_arrival`), never stands in for the disk's home line in the way home (`Transit::leads_home`),
+  and owns no home-line row (`Transit::owns_row`), so a Close after a failed onward crossing spends nothing. A home line
+  saved by an earlier ride out to the same host survives the onward crossing, landed or closed, and the way home still
+  finds it.
+- *Known limits, stated plainly (independent review).* (1) A receiver can test guessed npubs against a tag and see, within
+  one connection, which lines run to the same destination (the salt is per connection; a reused slot gets a fresh one).
+  (2) `arriving_from` is a claim, evaluated after B's door has admitted J: it only chooses where an admitted rider stands.
+  If B refuses the onward join, J is already in the lobby (it left A by the ordinary leave) and can rejoin A only through
+  the ordinary join flow; there is no Go back for a joiner. (3) No GPU harness test yet drives a joiner riding on end to
+  end (it needs three worlds); the owner's three-host test stands.
 
 **Not built / known limits.**
 - **Joined players get nothing yet (S6b).** No maker row from a joiner's capture, no "Drawn here by" or "holds this mark" in a

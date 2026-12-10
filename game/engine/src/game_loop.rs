@@ -6420,8 +6420,11 @@ impl super::GameState {
         // The web taster joins nobody, so it is never told of a far ride (J4).
         #[cfg(not(target_arch = "wasm32"))]
         {
-            let keystone = self.remote_client.as_mut()?.take_gate_entered()?;
-            Some(crate::gates::GateTrigger::Far { keystone })
+            let client = self.remote_client.as_mut()?;
+            let packet = client.take_gate_entered()?;
+            // S12d fix round 1: the lamp and tag the ride carried; the salt is the connection's (packet 83).
+            let told = (packet.dest_tag != [0; 32]).then(|| (client.remote_gates().salt(), packet.dest_tag));
+            Some(crate::gates::GateTrigger::Far { keystone: packet.keystone(), lamp: packet.lamp(), told })
         }
         #[cfg(target_arch = "wasm32")]
         None
