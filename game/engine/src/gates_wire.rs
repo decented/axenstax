@@ -171,6 +171,7 @@ impl Default for GateSent {
 
 impl GateSent {
     /// S12d — this connection's salt.
+    #[cfg(test)]
     pub fn salt(&self) -> [u8; 32] {
         self.salt
     }
