@@ -6134,6 +6134,7 @@ impl HostedServer {
                         if let Some(personal) = &self.server.players[i].personal && crate::personal_sync::snapshot(personal, action_session, action_life, 1, 1).is_err() {
                             let _ = self.release_slot(i, Some("This player's complete progress is too large to deliver. Nothing was reset.")); break;
                         }
+                        #[cfg(not(target_arch = "wasm32"))]
                         if gate_join::refused_before_accept() {
                             let _ = self.release_slot(i, Some("refused before the accept (test)"));
                             break;
