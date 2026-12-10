@@ -212,7 +212,7 @@ fn a_crossing_refused_when_the_answering_host_is_not_the_one_named() {
 }
 
 fn transit(home: &str) -> Transit {
-    Transit { persona: [1; 32], sign_in_generation: 7, far_host: [2; 32], home_world: home.to_string() }
+    Transit { persona: [1; 32], sign_in_generation: 7, far_host: [2; 32], home_world: Some(home.to_string()), came_from: None }
 }
 
 /// D8 — the way home is only this Transit's crossing: the same persona under the same sign-in, joined to the

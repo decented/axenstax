@@ -290,7 +290,8 @@ fn protocol_version_is_the_pinned_value() {
     // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), the Blimp Envelope (169).
     // v116 — Tier 3 S17: ChatDeliverPacket.room_shared. v117 — guardian copy GC-2: InputPacket.chat_copied,
     // ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
-    assert_eq!(protocol::PROTOCOL_VERSION, 117);
+    // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
+    assert_eq!(protocol::PROTOCOL_VERSION, 118);
 }
 
 #[test]
@@ -307,6 +308,7 @@ fn join_request_round_trips_bincode() {
         render_distance: 0,
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
         via_gate: false,
+        arriving_from: None,
     };
     let pkt = protocol::serialize_packet(protocol::PacketType::JoinRequest, &req);
     let (ptype, payload) = protocol::deserialize_header(&pkt).unwrap();

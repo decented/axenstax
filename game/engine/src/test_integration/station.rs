@@ -145,7 +145,7 @@ fn each_working_arch_lights_and_admits_its_own_rider() {
     let contacts = LineContacts::from_keys((0..4).map(persona).collect());
     let held: std::collections::BTreeSet<(i32, i32)> =
         keys.iter().map(|k| (k.0.div_euclid(16), k.2.div_euclid(16))).collect();
-    let views = crate::gates_wire::views_for(&w, &held, Some(&persona(2)), &contacts, true);
+    let views = crate::gates_wire::views_for(&w, &held, Some(&persona(2)), &contacts, true, &[0; 32]);
     let lamp = |k: &Cell| Lamp::from_wire(views[k].lamp);
     assert_eq!(
         keys.iter().map(lamp).collect::<Vec<_>>(),

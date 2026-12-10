@@ -793,6 +793,34 @@ body is uploaded" and §3.6's "refused on upload" are S6b's; S11 refuses at a fi
 (c) §10's "its world records the local seat as maker" is `Anonymous`, shown as no line. (d) §3.6's "standing copies' plaques
 stop offering copies" is built: the plaque's offer becomes the line "The host of this world has refused this Plan's mark."
 
+**As built (S12d, joiners ride out, protocol 118).** A joiner J in host A's world may ride A's line on to the
+persona B it names, when B is J's own Kin or Kith contact.
+
+- *How J learns the destination without A naming it.* Packet 83 carries, per connection, a random 32-byte
+  `GateStatePacket.salt` (new with the slot, the same in every packet of a connection), and each view of an honoured line
+  carries `ArchView.dest_tag = SHA-256("axenstax-gate-tag-v1" || salt || destination persona)` (`gates_wire::dest_tag`).
+  J's client tests the tag against the Kin and Kith rows of its own book only (`gates_wire::match_tag`,
+  `gate_travel::joiner_departure`), so it never shows a persona it did not already hold. **Known limit, stated plainly:**
+  the tag is a commitment, not a secret. Anyone who receives it can test any persona they can guess (a dictionary of
+  npubs seen elsewhere, such as a relay's), so a joiner can learn "this line runs to X" for any X it already suspects.
+  It cannot read a name it has no guess for, and the salt stops tags being compared across connections.
+- *The lamp.* A joined client draws a lamp told `Lit` green when the tag matches a book contact with a runtime key and
+  `join_rules::crossing_verdict` (and Signet's blocks) allow the ride, red otherwise, with the hover line "You don't know
+  anyone down this line." (or the contact-join refusal). The reads are the host lamp's (`LampReads`, two-second look).
+- *The ride.* The authority sends packet 84 to a joiner for a full run-up ride into **any** working arch with a line (not
+  only the one naming it). J's client: an arch told `LitForYou` is the way home (D8, unchanged); otherwise the check above,
+  then the ordinary joined leave and the contact join to B with `via_gate` and the new trailing
+  `JoinRequestPacket.arriving_from = Some(A)` (A the verified host persona being left). The `Transit` is
+  `{ persona, sign_in_generation, far_host, home_world: Option, came_from: Option }`: a joiner's has no home world and
+  writes no home line; its closed Travelling screen says "The line closed." with Close only (no Go back).
+- *B's handshake.* `via_gate` with `arriving_from == Some(x)`, `x` not the verified rider: seated only when B honours lines
+  and a working arch's line names `x` while `x` is on B's current line list (`gates::line_for_rider(world, x, list)`, the
+  lamp's own predicate); the arrival is at that arch, in S12c's cart. The door (contact or letter) has already admitted the
+  rider; a forged `arriving_from` only chooses where an admitted rider stands. Otherwise today's rule.
+- *Dedicated server and `--no-lend`:* unchanged. They honour no line, so no tag (all zeros), no packet 84 and a refused
+  ride on.
+- Coming back is the same rule the other way: a ride on B's arch whose line names A.
+
 **Not built / known limits.**
 - **Joined players get nothing yet (S6b).** No maker row from a joiner's capture, no "Drawn here by" or "holds this mark" in a
   joined viewer's plaque window, no joined "Show this is mine" or "Open a Plan file" upload, no check by the authority of a
@@ -1118,8 +1146,6 @@ rider arrives in a fresh cart since S12c; protection is the existing length. (g)
 rendezvous; `Transit` is `{ persona, sign_in_generation, far_host, home_world }`.
 
 **Not built / known limits.**
-- **Hosts only ride.** A joiner who rides a line out is not offered it; a joiner has no way yet to learn a
-  destination it already knows.
 - **A moved or handed-over world drops its lines.** The handover copy is cleared; the authority checkpoint (crash recovery
   of the same world) keeps them.
 - **Each host leaves an empty cart at the start of their own return run-up** (the arrival cart, S12c, is a fresh one).

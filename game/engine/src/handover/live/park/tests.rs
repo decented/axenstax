@@ -117,14 +117,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // three 114 values exactly (3164ad9d.., 4ccb47f6.., 291270ac..) and gives the 115 fence and both messages. Protocol 116 (Tier 3 S17,
     // the room notice): the same Python reproduced all three 115 values exactly (f8ff9506.., d9330700.., 2367d633..) and gives
     // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
-    // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages below.
+    // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages. Protocol 118
+    // (Tier 3 S12d, joiners ride out): the same Python reproduced all three 117 values exactly (e4a8ed26.., b6abfd0a..,
+    // ac4ddd73..) and gives the 118 fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "e4a8ed267f64e6b5c9323473c0017d764f2bf4898494b9762bc9875aa09b2218"
+        "6adddc6b3bfb1ce19f05f89c42ca74c922bdd62597cd608af0bcdb86be602f19"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -132,7 +134,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "b6abfd0ac86fa325e5d8343cd8d7f09048536d8e49dc0e13352cd0ba6bd9db47"
+        "79ee98929d97918f22fce4fc3a5270af13d17429b2be420560cbbe667046be25"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -149,7 +151,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "ac4ddd734f53c7fc569e342be88d8e5034478db2620588758d791dc0f176a92f"
+        "b46dcbc7665ee24d70f7034ab75f09bc5a69342e828cf9be3c0cc6cc7379c448"
     );
 }
 

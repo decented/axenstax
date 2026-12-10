@@ -48,8 +48,11 @@ pub enum TravelPress {
 }
 
 /// Draw the Travelling screen for `crossing` (centred, over the lobby). Returns what was pressed.
-pub fn draw_travelling(ctx: &egui::Context, crossing: &crate::gate_travel::Crossing) -> Option<TravelPress> {
-    use crate::gate_travel::{Crossing, LINE_CLOSED};
+///
+/// S12d — `go_back`: the crossing left a world of this player's own (a host riding out). A joiner's crossing
+/// did not, so its closed screen says [`crate::gate_travel::LINE_CLOSED_JOINED`] and offers Close only.
+pub fn draw_travelling(ctx: &egui::Context, crossing: &crate::gate_travel::Crossing, go_back: bool) -> Option<TravelPress> {
+    use crate::gate_travel::{Crossing, LINE_CLOSED, LINE_CLOSED_JOINED};
     let mut press = None;
     egui::Window::new(TRAVELLING)
         .id(egui::Id::new("gate_travelling"))
@@ -70,13 +73,13 @@ pub fn draw_travelling(ctx: &egui::Context, crossing: &crate::gate_travel::Cross
                     }
                 }
                 Crossing::Closed { why } => {
-                    ui.heading(LINE_CLOSED);
+                    ui.heading(if go_back { LINE_CLOSED } else { LINE_CLOSED_JOINED });
                     if let Some(why) = why {
                         ui.label(why.as_str());
                     }
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
-                        if ui.button(GO_BACK).clicked() {
+                        if go_back && ui.button(GO_BACK).clicked() {
                             press = Some(TravelPress::GoBack);
                         }
                         if ui.button(CLOSE).clicked() {

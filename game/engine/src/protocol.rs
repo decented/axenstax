@@ -326,9 +326,16 @@ pub struct JoinRequestPacket {
     /// working arch names that rider (`gates::line_for_rider`); anything else, a guest included,
     /// is refused with [`crate::gates::NO_LINE`], whatever the cause. A seated Gate join arrives
     /// standing under the arch (D7). It carries nothing else: no items, no other persona.
-    /// `false` is a plain join, untouched. APPEND-ONLY: stays last.
+    /// `false` is a plain join, untouched.
     #[serde(default)]
     pub via_gate: bool,
+    /// v118 (Tier 3 S12d, joiners ride out): with `via_gate`, the persona of the host whose world this
+    /// joiner rode out of. A claim only: the far host seats it (a verified rider other than this persona,
+    /// already let in by the door) only when one of its working arches names this persona and this
+    /// persona is on its current line list; the arrival is at that arch. `None`: today's rule (the line
+    /// must name the rider). APPEND-ONLY: stays last.
+    #[serde(default)]
+    pub arriving_from: Option<[u8; 32]>,
 }
 
 /// One terrain generator's fingerprint a joiner announces
@@ -3496,7 +3503,13 @@ pub struct ServerAnnouncePacket {
 /// v117 (guardian copy GC-2, the name mark): `InputPacket.chat_copied` (appended bool),
 ///   `ChatDeliverPacket.from_copied` (appended bool), `PlayerEventType::ChatCopied { on }`. A v116 peer
 ///   is refused at join.
-pub const PROTOCOL_VERSION: u32 = 117;
+///
+/// v118 (Tier 3 S12d, joiners ride out): `GateStatePacket.salt` (appended, the connection's random 32
+///   bytes), `ArchView.dest_tag` (appended, SHA-256 of "axenstax-gate-tag-v1", the salt and the persona
+///   the line names), `JoinRequestPacket.arriving_from` (appended `Option<[u8; 32]>`). Packet 84 now
+///   also goes to a joiner for a full run-up ride into any working arch with a line. A v117 peer is
+///   refused at join.
+pub const PROTOCOL_VERSION: u32 = 118;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3729,7 +3742,8 @@ mod tests {
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
-        assert_eq!(super::PROTOCOL_VERSION, 117);
+        // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
+        assert_eq!(super::PROTOCOL_VERSION, 118);
     }
 
     #[test]
@@ -4577,7 +4591,8 @@ mod tests {
         // v115 — Tier 3 S8b P1: EntityKind::Blimp (= 40), ItemAction::PlaceBlimp (= 20), MaterialId::BlimpEnvelope (169).
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
-        assert_eq!(PROTOCOL_VERSION, 117);
+        // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
+        assert_eq!(PROTOCOL_VERSION, 118);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5888,6 +5903,7 @@ mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (ptype, payload) = deserialize_header(&bytes).unwrap();
@@ -5955,6 +5971,7 @@ mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let bytes = serialize_packet(PacketType::JoinRequest, &req);
         let (_ptype, payload) = deserialize_header(&bytes).unwrap();

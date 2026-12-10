@@ -118,6 +118,12 @@ arches work while the Station stands and the place is lively; in a quiet place o
 If your friend's arch doesn't point at you, or you aren't their Kin or Kith, you
 get "There's no line from them to you." and nothing else.
 
+**Riding on from a friend's world.** When you're visiting and their arch points at
+someone who is also your own Kin or Kith friend, its lamp shows green for you: ride
+through and you go on to that friend's world (their arch must point back at the world
+you came from). Red means "You don't know anyone down this line." If that line closes,
+you're back in your world list.
+
 **Letters**
 
 A letter lets someone ride into your world for 30 days, even though they aren't your

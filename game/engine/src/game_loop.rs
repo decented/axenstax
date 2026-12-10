@@ -1699,7 +1699,11 @@ impl super::GameState {
         };
         #[cfg(not(test))]
         let driver = native_join_sign_driver(session);
-        let mut client = crate::remote_client::RemoteClient::connect_authed_on_transport_as(transport, "Player", driver, None, via_gate);
+        // S12d — a joiner riding on out of a world it was joined to says whose world it came from (its Transit,
+        // kept only by this crossing's landing, above).
+        let arriving_from = if via_gate { self.transit.as_ref().and_then(|t| t.came_from) } else { None };
+        let mut client =
+            crate::remote_client::RemoteClient::connect_authed_on_transport_as(transport, "Player", driver, None, via_gate, arriving_from);
         // The world keeps the way in it was let in by (review fix D-R3), and the
         // sign-in it was checked under (D-R13).
         client.set_visit(visit, checked);
@@ -2326,7 +2330,15 @@ impl super::GameState {
     /// again), so every tick: the first tick in a new world replaces the last world's lamps.
     pub(crate) fn refresh_gate_lamps(&mut self) {
         let lamps = match self.remote_client.as_ref() {
-            Some(client) => crate::gate_lamp::joined(&self.world, client.remote_gates()),
+            Some(_) => {
+                // S12d — a line told `Lit` is drawn green where this joiner may ride on, red where not.
+                #[cfg(not(target_arch = "wasm32"))]
+                let on = self.joiner_lamp_looks();
+                #[cfg(target_arch = "wasm32")]
+                let on: std::collections::BTreeMap<crate::gates::Cell, crate::gate_lamp::Look> = std::collections::BTreeMap::new();
+                let client = self.remote_client.as_ref().expect("joined");
+                crate::gate_lamp::joined(&self.world, client.remote_gates(), |k| on.get(&k).copied())
+            }
             None => {
                 #[cfg(not(target_arch = "wasm32"))]
                 let looks = self.own_lamp_looks();
@@ -2345,6 +2357,13 @@ impl super::GameState {
     /// this machine owns shows none (its line is the host's own, set in the arch window).
     pub(crate) fn gate_hover_line(&self, cell: crate::gates::Cell) -> Option<&'static str> {
         let (lamp, has_line) = self.remote_client.as_ref()?.remote_gates().at(cell);
+        // S12d — at a line this joiner may not ride on, why (never who it runs to).
+        #[cfg(not(target_arch = "wasm32"))]
+        if lamp == crate::gates::Lamp::Lit
+            && let Some(why) = self.joiner_hover_line(cell)
+        {
+            return Some(why);
+        }
         crate::gate_lamp::hover_line(lamp, has_line)
     }
 
@@ -11067,8 +11086,13 @@ impl super::GameState {
             // Tier 3 S12a (D9) — the Travelling screen, over the world list while a crossing stands; its press
             // is acted on at the next frame boundary (`poll_crossing`).
             #[cfg(not(target_arch = "wasm32"))]
+            // S12d: a joiner's crossing left no world of its own, so it offers no Go back.
             if let Some(crossing) = self.crossing.as_ref()
-                && let Some(press) = crate::gate_travel_ui::draw_travelling(&self.renderer.egui.ctx, crossing)
+                && let Some(press) = crate::gate_travel_ui::draw_travelling(
+                    &self.renderer.egui.ctx,
+                    crossing,
+                    self.transit.as_ref().is_some_and(|t| t.home_world.is_some()),
+                )
             {
                 self.travel_press = Some(press);
             }

@@ -10401,6 +10401,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         }
     }
 
@@ -10462,6 +10463,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let err = verify_join_signet_auth(0, &req, &mut chals, TEST_ORIGIN).unwrap_err();
         assert!(err.contains("missing auth_event"));
@@ -10572,6 +10574,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let err = verify_join_signet_auth(0, &req, &mut chals, TEST_ORIGIN).unwrap_err();
         assert!(err.contains("signature length invalid"));
@@ -10677,6 +10680,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let err = resolve_join_identity(0, &req, true, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[]).unwrap_err();
         assert!(err.to_lowercase().contains("sign"), "got {err}");
@@ -10697,6 +10701,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("open server allows guests");
@@ -10755,6 +10760,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         // require_signin=false, but an allowlist forces sign-in.
         let allow = crate::access_policy::Allow::only([xonly_of([0x42; 32])]);
@@ -10954,6 +10960,7 @@ pub(crate) mod tests {
             render_distance: 0,
             generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
             via_gate: false,
+            arriving_from: None,
         };
         let id = resolve_join_identity(0, &req, false, &mut chals, TEST_ORIGIN, &[], &crate::access_policy::Allow::Open, &[])
             .expect("open server allows guests");
@@ -11638,6 +11645,17 @@ pub(crate) mod tests {
 
     /// [`send_signed_join`], saying whether the join is a ride through a Gate Arch (Tier 3 S12a, D6).
     pub(crate) fn send_signed_join_via(client: &ChannelClientTransport, seckey: [u8; 32], binding: Option<[u8; 32]>, via_gate: bool) {
+        send_signed_join_from(client, seckey, binding, via_gate, None);
+    }
+
+    /// [`send_signed_join_via`], saying which host's world the rider came from (Tier 3 S12d).
+    pub(crate) fn send_signed_join_from(
+        client: &ChannelClientTransport,
+        seckey: [u8; 32],
+        binding: Option<[u8; 32]>,
+        via_gate: bool,
+        arriving_from: Option<[u8; 32]>,
+    ) {
         use crate::transport::ClientTransport as _;
         let chal = loop {
             let pkt = client.try_recv_from_server().expect("challenge issued on attach");
@@ -11648,7 +11666,7 @@ pub(crate) mod tests {
         };
         let origin = crate::signet::join_origin(binding);
         let ev = signed_auth_event(seckey, &chal.nonce_hex, &origin, current_unix_ts());
-        let req = protocol::JoinRequestPacket { via_gate, ..join_with_auth(ev, None) };
+        let req = protocol::JoinRequestPacket { via_gate, arriving_from, ..join_with_auth(ev, None) };
         client.send_to_server(&protocol::serialize_packet(protocol::PacketType::JoinRequest, &req));
     }
 

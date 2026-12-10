@@ -393,7 +393,7 @@ fn game_harness_an_eligible_departure_to_an_offline_host_lands_in_the_list_with_
         let s = &h.hg.state;
         assert!(matches!(s.mode, GameMode::Menu(_)), "the world was left");
         assert!(crate::save::world_exists(&h.home), "and saved");
-        assert_eq!(s.transit.as_ref().map(|t| t.home_world.as_str()), Some(h.home.as_str()), "the Transit names the world left");
+        assert_eq!(s.transit.as_ref().and_then(|t| t.home_world.as_deref()), Some(h.home.as_str()), "the Transit names the world left");
         assert!(matches!(s.crossing, Some(Crossing::Underway { .. })), "under way");
     }
     let seen = painted_until(&mut h.hg.state, &[ui::TRAVELLING, "Riding the line to a pet name."]);
@@ -505,7 +505,7 @@ fn game_harness_home_away_home_away_again() {
     assert!(h.hg.state.host_lamp(h.keystone).is_ok(), "the home lamp is green again: {:?}", h.hg.state.host_lamp(h.keystone).err());
     let again = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3D);
     assert_eq!(
-        h.hg.state.transit.as_ref().map(|t| t.home_world.as_str()),
+        h.hg.state.transit.as_ref().and_then(|t| t.home_world.as_deref()),
         Some(h.home.as_str()),
         "away again, with a fresh Transit naming the world left"
     );
@@ -702,7 +702,7 @@ fn game_harness_a_failed_save_keeps_the_rider_home_and_starts_no_join() {
     ride_out(&mut h, &hub);
     let s = &h.hg.state;
     assert!(matches!(s.mode, GameMode::Menu(_)), "control: with the save mended, the next ride leaves");
-    assert_eq!(s.transit.as_ref().map(|t| t.home_world.as_str()), Some(h.home.as_str()), "with a Transit naming the world left");
+    assert_eq!(s.transit.as_ref().and_then(|t| t.home_world.as_deref()), Some(h.home.as_str()), "with a Transit naming the world left");
     assert!(s.online_prep.is_some() || s.online_join.is_some(), "and the crossing's preparation starts");
     finish();
 }
@@ -793,7 +793,7 @@ fn game_harness_a_ride_out_from_a_lending_host() {
         assert!(matches!(s.mode, GameMode::Menu(_)), "the world was left");
         assert!(crate::save::world_exists(&h.home), "and saved");
         assert!(s.hosted_server.is_none() && s.online_host.is_none(), "hosting stopped with the leave");
-        assert_eq!(s.transit.as_ref().map(|t| t.home_world.as_str()), Some(h.home.as_str()), "the Transit names the world left");
+        assert_eq!(s.transit.as_ref().and_then(|t| t.home_world.as_deref()), Some(h.home.as_str()), "the Transit names the world left");
         assert!(matches!(s.crossing, Some(Crossing::Underway { .. })), "under way");
     }
     arrive_far(&mut h, &mut hs, &mut host, far_keystone, 0x3E);

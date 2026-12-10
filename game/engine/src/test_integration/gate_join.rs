@@ -544,8 +544,11 @@ fn nothing_in_the_inventory_crosses_a_gate() {
         render_distance: _,
         generator_fingerprints: _,
         via_gate,
+        // S12d: a persona key only (where the rider says it came from), never an item.
+        arriving_from,
     } = req;
     assert!(!via_gate, "a plain join by default");
+    assert_eq!(arriving_from, None, "and from nowhere");
 
     let _g = WorldsRootGuard::new("gate-join-nothing-crosses");
     let (mut hs, mut host) = start_lent("gate-nothing-crosses");
@@ -1004,4 +1007,137 @@ fn a_gate_join_refused_before_its_accept_leaves_no_cart() {
     // Control: the same join, not refused, rides out in one.
     let (_c, out) = join(&mut hs, &mut host, RIDER, 94, true);
     assert!(hs.server.players[out.seated().slot()].riding.is_some(), "control: seated in a cart");
+}
+
+// ── S12d: joiners ride out ──────────────────────────────────────────
+
+/// A third persona: the host of the world a joiner rides on out of.
+const FROM: [u8; 32] = [0x5C; 32];
+
+/// A signed join by `secret` over a bound transport, `via_gate` and saying it came from `from`'s world,
+/// through one lent tick (as [`join`]).
+fn join_from(
+    hs: &mut HostedServer,
+    host: &mut OwnedSimParts,
+    secret: [u8; 32],
+    binding: u8,
+    from: Option<[u8; 32]>,
+) -> (ChannelClientTransport, Outcome) {
+    let client = hs.attach_test_remote_with_binding(Some([binding; 32]));
+    crate::hosted_server::tests::send_signed_join_from(&client, secret, Some([binding; 32]), true, from);
+    host.lend_tick(hs);
+    let out = outcome(&client);
+    (client, out)
+}
+
+/// S12d (spec B §5.3) — a joiner riding on out of host FROM's world is seated at the far host when one of its
+/// working arches names FROM and FROM is on its current line list, whoever the joiner is (the door let them
+/// in); the arrival rides out of THAT arch in a cart. The arch naming the rider itself is not needed.
+#[test]
+fn a_rider_from_a_named_world_is_seated_at_that_arch() {
+    let _g = WorldsRootGuard::new("gate-join-from-named");
+    let (mut hs, mut host) = start_lent("gate-from-named");
+    let book = vec![contact(RIDER, Tier::Kin), contact(FROM, Tier::Kith)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, FROM, &book);
+
+    let (_c, out) = join_from(&mut hs, &mut host, RIDER, 81, Some(persona_of(FROM)));
+    let seated = out.seated();
+    assert!(seated.spawn().distance(under_arch(run_up(2))) < 1.0, "in the cart on the arch naming FROM: {}", seated.spawn());
+    let (_, cart) = ridden_cart(&hs, &host, seated.slot()).expect("seated in the arrival cart");
+    assert!(cart.cell == run_up(2) || cart.cell == run_up(3), "on that arch's run-up: {:?}", cart.cell);
+    assert_eq!(gates::line_for_rider(&host.world, Some(&persona_of(FROM)), hs.line_contacts_for_test()), Some(keystone));
+}
+
+/// S12d — a ride on is refused with the one sentence when no working arch names the world it says it came
+/// from, when that host is no longer on the line list, and when it names the rider itself (today's rule: here
+/// the line names FROM, not the rider). A guest never rides on.
+#[test]
+fn a_rider_from_a_world_no_arch_names_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-from-refused");
+    let (mut hs, mut host) = start_lent("gate-from-refused");
+    let book = vec![contact(RIDER, Tier::Kin), contact(FROM, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, FROM, &book);
+
+    let (_c, out) = join_from(&mut hs, &mut host, RIDER, 82, Some(persona_of(OTHER)));
+    assert_eq!(out.refused().0, gates::NO_LINE, "no arch names OTHER");
+    let (_c, out) = join_from(&mut hs, &mut host, RIDER, 83, Some(persona_of(RIDER)));
+    assert_eq!(out.refused().0, gates::NO_LINE, "from itself: today's rule, and no arch names the rider");
+    assert!(holds_persona(&hs, RIDER).is_empty(), "nothing seated");
+
+    // FROM dropped from the host's book: the line still names FROM, but FROM is not on the line list now.
+    push(&mut hs, &[contact(RIDER, Tier::Kin), contact(FROM, Tier::Ken)], known());
+    let (_c, out) = join_from(&mut hs, &mut host, RIDER, 84, Some(persona_of(FROM)));
+    assert_eq!(out.refused().0, gates::NO_LINE, "FROM is no longer a current contact");
+
+    // Control: back on the list, seated.
+    push(&mut hs, &book, known());
+    let (_c, out) = join_from(&mut hs, &mut host, RIDER, 85, Some(persona_of(FROM)));
+    let _ = out.seated();
+}
+
+/// S12d — a dedicated server and a `--no-lend` host honour no line: a ride on, from a world their saved
+/// working arch names, is refused with the one sentence.
+#[test]
+fn a_ride_on_to_a_dedicated_server_is_refused() {
+    let _g = WorldsRootGuard::new("gate-join-from-dedicated");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    let name = "gate-from-dedicated";
+    saved_world_naming_the_rider(name, &book);
+    let mut hs = HostedServer::start(0, name.into(), 42, 0, RemoteTransport::WebSocket { port: 0 }).unwrap();
+    push(&mut hs, &book, known());
+    let client = hs.attach_test_remote_with_binding(Some([86; 32]));
+    crate::hosted_server::tests::send_signed_join_from(&client, OTHER, Some([86; 32]), true, Some(persona_of(RIDER)));
+    hs.tick();
+    assert_eq!(outcome(&client).refused().0, gates::NO_LINE);
+}
+
+/// S12d (protocol 118) — every packet 83 of a connection carries its one random salt, two connections carry
+/// different ones, and each line's view carries `dest_tag(salt, the persona it names)`: matched by a client
+/// that holds that persona, by nobody else; the lamp and line bit are as before.
+#[test]
+fn the_lines_carry_a_tag_under_the_connections_salt() {
+    let _g = WorldsRootGuard::new("gate-join-tags");
+    let (mut hs, mut host) = start_lent("gate-tags");
+    let book = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin), contact(FROM, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    let column = (keystone.0.div_euclid(16), keystone.2.div_euclid(16));
+    let mut clients = Vec::new();
+    for (secret, binding) in [(RIDER, 87u8), (OTHER, 88)] {
+        let (c, out) = join(&mut hs, &mut host, secret, binding, false);
+        hs.hold_column_for_test(out.seated().slot(), column);
+        clients.push(c);
+    }
+    // The line is set once both are seated, so it reaches them as a change on the beat.
+    set_line(&mut host.world, keystone, FROM, &book);
+    for _ in 0..25 {
+        host.lend_tick(&mut hs);
+    }
+    let mut seen = Vec::new();
+    for c in &clients {
+        let mut salts = Vec::new();
+        let mut tag = None;
+        while let Some(pkt) = c.try_recv_from_server() {
+            if let Some((PacketType::GateState, body)) = protocol::deserialize_header(&pkt) {
+                let p = protocol::safe_deserialize::<crate::gates_wire::GateStatePacket>(body).unwrap();
+                salts.push(p.salt);
+                if let Some(v) = p.arches.iter().find(|v| v.cell() == keystone) {
+                    assert_eq!(gates::Lamp::from_wire(v.lamp), gates::Lamp::Lit, "a line not naming them");
+                    tag = Some(v.dest_tag);
+                }
+            }
+        }
+        assert!(!salts.is_empty(), "told of the lines");
+        assert!(salts.iter().all(|s| *s == salts[0]), "one salt per connection");
+        let (salt, tag) = (salts[0], tag.expect("told of the arch"));
+        assert_eq!(tag, crate::gates_wire::dest_tag(&salt, &persona_of(FROM)));
+        assert_eq!(crate::gates_wire::match_tag(&salt, &tag, &[persona_of(OTHER), persona_of(FROM)]), Some(persona_of(FROM)));
+        assert_eq!(crate::gates_wire::match_tag(&salt, &tag, &[persona_of(OTHER)]), None);
+        seen.push(salt);
+    }
+    assert_ne!(seen[0], seen[1], "each connection its own salt");
 }

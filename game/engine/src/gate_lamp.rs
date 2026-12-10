@@ -28,8 +28,8 @@ pub enum Look {
     /// This viewer may ride: told `LitForYou` (a joined client), or the host's departure check says
     /// eligible (the host's own world).
     Green,
-    /// The host's own world: a line runs here but the departure check refuses (D2, D9, D10). Never on the web
-    /// taster, which rides no line.
+    /// The host's own world: a line runs here but the departure check refuses (D2, D9, D10); S12d, a joined
+    /// client: a line it may not ride on (it knows nobody down it). Never on the web taster, which rides no line.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Red,
 }
@@ -60,10 +60,18 @@ pub fn own_world(world: &World, look: impl Fn(Cell) -> Option<Look>) -> Vec<(Cel
 
 /// The lamps a joined client draws: what the authority told it, at the lamp blocks of the arches in `world`
 /// (the chunks it holds), `Dark` ones left out.
-pub fn joined(world: &World, told: &RemoteGates) -> Vec<(Cell, Look)> {
+///
+/// S12d — a lamp told `Lit` (a line that does not name this viewer) is drawn as `ride_on(keystone)` says when
+/// it says anything: green when this joiner may ride the line on to a contact of its own, red when not
+/// (`GameState::joiner_lamp_looks`); amber otherwise.
+pub fn joined(world: &World, told: &RemoteGates, ride_on: impl Fn(Cell) -> Option<Look>) -> Vec<(Cell, Look)> {
     let mut out = Vec::new();
     for (keystone, lamp) in told.lit() {
-        if let Some(look) = Look::told(lamp) {
+        let look = match lamp {
+            Lamp::Lit => ride_on(keystone).or(Look::told(lamp)),
+            _ => Look::told(lamp),
+        };
+        if let Some(look) = look {
             push_lamp(world, keystone, look, &mut out);
         }
     }

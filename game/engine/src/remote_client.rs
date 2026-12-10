@@ -821,6 +821,7 @@ pub fn build_join_request_guest(player_name: &str, skin_key: u64) -> protocol::J
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
         via_gate: false,
+        arriving_from: None,
     }
 }
 
@@ -871,6 +872,7 @@ pub fn build_join_request(
         render_distance: join_render_distance(),
         generator_fingerprints: crate::protocol::GeneratorFingerprint::ours(),
         via_gate: false,
+        arriving_from: None,
     }
 }
 
@@ -942,11 +944,13 @@ impl RemoteClient {
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
     ) -> Self {
-        Self::connect_authed_on_transport_as(transport, player_name, driver, pinned_op_npub, false)
+        Self::connect_authed_on_transport_as(transport, player_name, driver, pinned_op_npub, false, None)
     }
 
     /// [`Self::connect_authed_on_transport`], saying whether the join is a Gate crossing (Tier 3 S12a D1, D6:
-    /// `JoinRequestPacket::via_gate`, which the far host checks against its working arch).
+    /// `JoinRequestPacket::via_gate`, which the far host checks against its working arch), and, for a joiner
+    /// riding on out of a world it was joined to (S12d), the persona of the host it came from
+    /// (`JoinRequestPacket::arriving_from`).
     #[cfg(not(target_arch = "wasm32"))]
     pub fn connect_authed_on_transport_as(
         transport: Box<dyn ClientTransport>,
@@ -954,10 +958,12 @@ impl RemoteClient {
         driver: SignDriverFn,
         pinned_op_npub: Option<String>,
         via_gate: bool,
+        arriving_from: Option<[u8; 32]>,
     ) -> Self {
         log::info!("Joining over an online transport (QUIC, authed)...");
         let mut request = build_join_request_guest(player_name, 0);
         request.via_gate = via_gate;
+        request.arriving_from = arriving_from.filter(|_| via_gate);
         Self::from_transport_authed(transport, request, driver, pinned_op_npub)
     }
 

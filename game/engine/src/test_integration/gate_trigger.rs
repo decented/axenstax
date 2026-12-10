@@ -362,13 +362,12 @@ fn walking_through_the_arch_does_nothing() {
     assert!(host_rides(&mut host).is_empty(), "a joiner's ride is not the host's");
 }
 
-/// D3, D5, D11 — on a lending host, a joiner on a cart through the working arch is told of it only while the
-/// line there names it and it is a current Kin/Kith contact of the host: a joiner the line does not name
-/// hears nothing, and neither does the named one once demoted; the named one, current, is told once. The
-/// host's own seat riding it reaches the host's client through the outbox (slot 0, the keystone), and no
-/// joiner hears of that.
+/// D3, D5, D11, S12d — on a lending host, a joiner on a cart through a working arch with a line is told of it
+/// once (packet 84), whomever the line names: its own client decides what the ride means (home when the line
+/// names it, on when the line runs to a contact of its own). The host's own seat riding it reaches the host's
+/// client through the outbox (slot 0, the keystone), and no joiner hears of that.
 #[test]
-fn a_joined_rider_hears_the_gate_only_when_the_line_names_them() {
+fn a_joined_rider_hears_every_working_arch_it_rides() {
     let _g = WorldsRootGuard::new("gate-trigger-joined");
     let (mut hs, mut host) = start_lent("gate-trigger-joined");
     let buffer = (30, 120, -13);
@@ -382,11 +381,11 @@ fn a_joined_rider_hears_the_gate_only_when_the_line_names_them() {
     let other_slot = out.seated().slot();
     let _ = (gate_entered(&named), gate_entered(&other));
 
-    // The line does not name OTHER: nothing.
+    // S12d — the line does not name OTHER: OTHER is told it rode it, and nobody else is.
     let cart = joiner_rides(&mut hs, &mut host, other_slot, buffer);
     host.ecs.despawn(cart).unwrap();
-    assert!(gate_entered(&other).is_empty(), "a line that is not theirs says nothing");
-    assert!(gate_entered(&named).is_empty(), "nor to anyone else");
+    assert_eq!(gate_entered(&other), vec![keystone], "a line that is not theirs is told too (S12d)");
+    assert!(gate_entered(&named).is_empty(), "nobody else hears of it");
 
     // The host's own seat rides it: its client hears, through the outbox; no joiner does.
     let start = up(buffer, 16);
@@ -417,11 +416,13 @@ fn a_joined_rider_hears_the_gate_only_when_the_line_names_them() {
     assert_eq!(gate_entered(&named), vec![keystone], "the line names them: told once");
     assert!(gate_entered(&other).is_empty());
 
-    // Demoted (Ken): the line still names them, but they are not a current contact: nothing.
+    // Demoted (Ken): the line still names them but no longer for them (its lamp is not `LitForYou`); the ride
+    // is told as any ride into a working arch is (S12d), and their client finds no way home in it.
     let demoted = [contact(RIDER, Tier::Ken), contact(OTHER, Tier::Kin)];
     push(&mut hs, &demoted, known());
     joiner_rides(&mut hs, &mut host, named_slot, buffer);
-    assert!(gate_entered(&named).is_empty(), "a demoted contact hears nothing");
+    assert_eq!(gate_entered(&named), vec![keystone], "told as any rider is");
+    assert!(gate_entered(&other).is_empty());
 }
 
 // ── J3b-1 rulings (R-J3a-3, and every direction) ─────────────────────
@@ -600,16 +601,16 @@ fn the_signal_lamp_draws_the_working_arch_or_what_the_host_told() {
     client.plan_keep.set_role(crate::plan_keep::KeepRole::Off);
     let keystone = build_arch(&mut client, BUFFER);
     let elsewhere = (BUFFER.0 + 40, BUFFER.1, BUFFER.2);
-    let view = |k: Cell, lamp: Lamp| ArchView { x: k.0, y: k.1, z: k.2, lamp: lamp.to_wire(), has_line: true };
+    let view = |k: Cell, lamp: Lamp| ArchView { x: k.0, y: k.1, z: k.2, lamp: lamp.to_wire(), has_line: true, dest_tag: [0; 32] };
     let mut told = RemoteGates::default();
-    assert!(gate_lamp::own_world(&client, |_| Some(Look::Green)).is_empty() && gate_lamp::joined(&client, &told).is_empty(), "told nothing: dark");
-    told.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(keystone, Lamp::LitForYou), view(elsewhere, Lamp::Lit)], gone: vec![] });
-    assert_eq!(gate_lamp::joined(&client, &told), vec![(lamp, Look::Green)], "as told, at the lamp block (an arch it cannot see draws nothing)");
+    assert!(gate_lamp::own_world(&client, |_| Some(Look::Green)).is_empty() && gate_lamp::joined(&client, &told, |_| None).is_empty(), "told nothing: dark");
+    told.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(keystone, Lamp::LitForYou), view(elsewhere, Lamp::Lit)], gone: vec![], salt: [0; 32] });
+    assert_eq!(gate_lamp::joined(&client, &told, |_| None), vec![(lamp, Look::Green)], "as told, at the lamp block (an arch it cannot see draws nothing)");
     assert_eq!(told.at(keystone), (Lamp::LitForYou, true));
-    told.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(keystone, Lamp::Lit)], gone: vec![] });
-    assert_eq!(gate_lamp::joined(&client, &told), vec![(lamp, Look::Amber)], "the next telling: lit, not for you");
-    told.receive(GateStatePacket { seq: 3, full: false, arches: vec![view(keystone, Lamp::Dark)], gone: vec![] });
-    assert!(gate_lamp::joined(&client, &told).is_empty(), "told dark: nothing drawn");
+    told.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(keystone, Lamp::Lit)], gone: vec![], salt: [0; 32] });
+    assert_eq!(gate_lamp::joined(&client, &told, |_| None), vec![(lamp, Look::Amber)], "the next telling: lit, not for you");
+    told.receive(GateStatePacket { seq: 3, full: false, arches: vec![view(keystone, Lamp::Dark)], gone: vec![], salt: [0; 32] });
+    assert!(gate_lamp::joined(&client, &told, |_| None).is_empty(), "told dark: nothing drawn");
 }
 
 /// D3, D10 (m8) — on a lending host only the host's own seat (local seat 0) rides out: a second screen seat
@@ -676,8 +677,8 @@ fn lamp_told(states: &[crate::gates_wire::GateStatePacket], cell: Cell) -> (gate
 /// S11b G3a (S12a-04, packets 83 and 84) — the lamp a seated rider is told and the notice of its ride are
 /// judged on the host's book as its files hold it NOW, as D6 judges a join: the host's book on disk (an install
 /// store on a temporary root) demotes the rider (Kin to Ken) after the last push and before the next, and the
-/// rider is told the lamp `Lit` (not for them) on the next beat and nothing of its next ride. The control:
-/// with the files as pushed, `LitForYou`, and its ride told once.
+/// rider is told the lamp `Lit` (not for them) on the next beat; S12d, its next ride is told as any rider's
+/// is (the lamp says it is not theirs). The control: with the files as pushed, `LitForYou`, and its ride told once.
 #[test]
 fn a_revoke_on_disk_not_yet_pushed_darkens_the_lamp_and_silences_the_ride() {
     use crate::gates::Lamp;
@@ -725,5 +726,7 @@ fn a_revoke_on_disk_not_yet_pushed_darkens_the_lamp_and_silences_the_ride() {
     joiner_rides(&mut hs, &mut host, slot, buffer);
     let told = read_rider(&rider, &mut states);
     let _ = std::fs::remove_dir_all(&root);
-    assert!(told.is_empty(), "a ride after the revoke is told nothing: {told:?}");
+    // S12d — the ride is told as any ride into a working arch is; the lamp above says it is not theirs, so
+    // their client finds no way home in it.
+    assert_eq!(told, vec![keystone], "a ride after the revoke is told as any rider's: {told:?}");
 }

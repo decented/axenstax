@@ -13,6 +13,14 @@
 //! and sign-in, the verified host the one the line named, the home save still there); the home world is then
 //! reopened LOCALLY (D8, O-3 reversed: no listener, no invite). No match: [`IN_YOUR_LIST`], nothing happens.
 //!
+//! **On** (Tier 3 S12d, a `GateTrigger::Far` at an arch that does not name this joined client): the far host's
+//! line runs on to someone else. [`joiner_departure`] reads the arch's tag (packet 83) against this player's own
+//! book: a Kin/Kith contact with a runtime key that the tag was made for, and [`join_rules::crossing_verdict`].
+//! The joined world is left by the ordinary leave, and the contact join goes to that contact `via_gate`, saying
+//! which host's world it came from (`JoinRequestPacket::arriving_from`). Its Transit has no home world (none
+//! was left) and names the host it came from; no home line is written. Coming back is the same rule the other
+//! way: a ride on the far arch whose line names the host it came from.
+//!
 //! A Transit is consumed by the way home and cleared by a persona switch or any sign-in change
 //! ([`Transit::survives`]), by any join that is not this crossing, and by a cancel.
 #![cfg(not(target_arch = "wasm32"))]
@@ -37,6 +45,10 @@ pub const ONE_LINE: &str = "One line runs from here. A Station lets a place hold
 pub const LINE_CLOSED: &str = "The line closed. Your world is saved.";
 /// D8 — a ride through a far arch that is not this player's way home.
 pub const IN_YOUR_LIST: &str = "Your world is in your world list.";
+/// S12d — a joiner's crossing that did not reach the far world (no world of its own was left: no Go back).
+pub const LINE_CLOSED_JOINED: &str = "The line closed.";
+/// S12d — a joiner at a line that runs to nobody in its own book (Kin or Kith), or one told no tag.
+pub const NOBODY_DOWN_THE_LINE: &str = "You don't know anyone down this line.";
 
 /// What the departing host's own machine knows about the world and the arch, read at the question.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,7 +101,19 @@ impl Departure {
             persona: self.persona,
             sign_in_generation: self.generation,
             far_host: self.destination,
-            home_world,
+            home_world: Some(home_world),
+            came_from: None,
+        }
+    }
+
+    /// S12d — the [`Transit`] a joiner riding on out of the world of host `came_from` keeps: no home world.
+    pub fn joiner_transit(&self, came_from: Persona) -> Transit {
+        Transit {
+            persona: self.persona,
+            sign_in_generation: self.generation,
+            far_host: self.destination,
+            home_world: None,
+            came_from: Some(came_from),
         }
     }
 
@@ -135,11 +159,17 @@ pub fn departure(
     if side.screen_seats > 1 {
         return Err(Refused::Red(SCREEN_GUESTS));
     }
-    let persona = here.persona().ok_or(Refused::Red(crate::online_prep::NOT_SIGNED_IN))?;
-    join_rules::crossing_verdict(destination, here).map_err(Refused::Red)?;
-    join_rules::signet_lets_through(blocks, destination).map_err(Refused::Red)?;
-    let row = crate::contacts::find(book, destination).ok_or(Refused::Red(join_rules::HOST_NOT_A_FRIEND))?;
-    let host_runtime = row.runtime_pubkey.ok_or(Refused::Red(NO_KEY_YET))?;
+    to_contact(destination, here, book, blocks).map_err(Refused::Red)
+}
+
+/// The checks a ride to `destination` makes on this machine, host and joiner alike: signed in,
+/// [`join_rules::crossing_verdict`], Signet's blocks, the contact row and its runtime key (D1, D2).
+fn to_contact(destination: &Persona, here: &Here, book: &[Contact], blocks: &SignetBlocks) -> Result<Departure, &'static str> {
+    let persona = here.persona().ok_or(crate::online_prep::NOT_SIGNED_IN)?;
+    join_rules::crossing_verdict(destination, here)?;
+    join_rules::signet_lets_through(blocks, destination)?;
+    let row = crate::contacts::find(book, destination).ok_or(join_rules::HOST_NOT_A_FRIEND)?;
+    let host_runtime = row.runtime_pubkey.ok_or(NO_KEY_YET)?;
     let display_name = row.display_name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| {
         nostr::PublicKey::from_slice(destination)
             .ok()
@@ -147,6 +177,23 @@ pub fn departure(
             .map_or_else(String::new, |npub| crate::friends_ui::short_npub(&npub))
     });
     Ok(Departure { destination: *destination, host_runtime, display_name, persona, generation: here.generation() })
+}
+
+/// S12d — whether a joined client may ride on through the far arch whose line it was told as `tag` under the
+/// connection's `salt` (packet 83; `None`: no tag told). The line must run to a Kin or Kith row of this
+/// player's own `book` ([`crate::gates_wire::match_tag`] over those rows only: a persona this client does not
+/// already hold is never found), and the ride to it pass the host's own checks ([`to_contact`]). The one
+/// check, for the joiner's lamp and at the ride.
+pub fn joiner_departure(
+    told: Option<([u8; 32], [u8; 32])>,
+    here: &Here,
+    book: &[Contact],
+    blocks: &SignetBlocks,
+) -> Result<Departure, &'static str> {
+    let (salt, tag) = told.ok_or(NOBODY_DOWN_THE_LINE)?;
+    let rows = book.iter().filter(|c| crate::online_admission::admits_play(c.tier)).map(|c| &c.pubkey);
+    let destination = crate::gates_wire::match_tag(&salt, &tag, rows).ok_or(NOBODY_DOWN_THE_LINE)?;
+    to_contact(&destination, here, book, blocks)
 }
 
 /// D2, D10, spec B §5.3 (J4) — how the departing host's own Signal Lamp shows the [`departure`] check: green
@@ -168,8 +215,11 @@ pub struct Transit {
     pub sign_in_generation: u64,
     /// The persona the line named: the host a way home must be joined to.
     pub far_host: Persona,
-    /// The home world's folder.
-    pub home_world: String,
+    /// The home world's folder. S12d: `None` for a joiner riding on (it left no world of its own).
+    pub home_world: Option<String>,
+    /// S12d — the host whose world a joiner rode on out of (`JoinRequestPacket::arriving_from`); `None` for a
+    /// host riding out of its own world.
+    pub came_from: Option<Persona>,
 }
 
 impl Transit {
@@ -184,10 +234,9 @@ impl Transit {
         home_exists: impl FnOnce(&str) -> bool,
     ) -> Result<&str, &'static str> {
         let same_rider = signed_in == Some(self.persona) && generation == self.sign_in_generation;
-        if same_rider && joined_host == Some(self.far_host) && home_exists(&self.home_world) {
-            Ok(&self.home_world)
-        } else {
-            Err(IN_YOUR_LIST)
+        match self.home_world.as_deref() {
+            Some(home) if same_rider && joined_host == Some(self.far_host) && home_exists(home) => Ok(home),
+            _ => Err(IN_YOUR_LIST),
         }
     }
 

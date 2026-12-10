@@ -212,7 +212,15 @@ impl crate::GameState {
     pub(crate) fn act_on_gate_trigger(&mut self) {
         match self.take_gate_trigger() {
             Some(GateTrigger::Own { keystone }) => self.ride_out(keystone),
-            Some(GateTrigger::Far { .. }) => self.ride_home(),
+            Some(GateTrigger::Far { keystone }) => {
+                // S12d — the line names this client: its way home (D8). Any other line: ride on, if it may.
+                let told = self.remote_client.as_ref().map(|c| c.remote_gates().at(keystone).0);
+                if told == Some(crate::gates::Lamp::LitForYou) {
+                    self.ride_home();
+                } else {
+                    self.ride_on(keystone);
+                }
+            }
             None => {}
         }
     }
@@ -269,7 +277,8 @@ impl crate::GameState {
                     persona,
                     sign_in_generation: generation,
                     far_host: far,
-                    home_world: line.world.clone(),
+                    home_world: Some(line.world.clone()),
+                    came_from: None,
                 };
                 Some((transit, Some(crate::home_lines::Kept { path, far, line })))
             })();
@@ -289,6 +298,87 @@ impl crate::GameState {
         }
     }
 
+    /// S12d — the joined client's check for the far arch at `keystone` (its tag as told, against this player's
+    /// own book, `gate_travel::joiner_departure`), with the files read now.
+    fn joiner_lamp(&self, keystone: Cell) -> Result<Departure, &'static str> {
+        let told = self.remote_client.as_ref().and_then(|c| c.remote_gates().tag_at(keystone));
+        let (book, blocks) = crate::contacts::load_local_book_with_blocks();
+        gate_travel::joiner_departure(told, &crate::join_rules::Here::now(), &book, &blocks)
+    }
+
+    /// S12d — the joined client's lamps at arches told `Lit` (a line that does not name it), by keystone: green
+    /// when it may ride on ([`Self::joiner_lamp`]), red when not. The files come from [`LampReads`], as the
+    /// host's own lamp reads them; only arches in sight are judged.
+    pub(crate) fn joiner_lamp_looks(&mut self) -> BTreeMap<Cell, crate::gate_lamp::Look> {
+        let Some(client) = self.remote_client.as_ref() else { return BTreeMap::new() };
+        let seats: Vec<glam::Vec3> = self.players.iter().map(|p| p.player.pos).collect();
+        let distance = self.effective_render_distance();
+        let lit: Vec<(Cell, Option<([u8; 32], [u8; 32])>)> = client
+            .remote_gates()
+            .lit()
+            .filter(|(_, lamp)| *lamp == crate::gates::Lamp::Lit)
+            .filter(|(k, _)| crate::gates::lamp_cells(&self.world, *k).iter().any(|&l| crate::gate_lamp::in_sight(&seats, l, distance)))
+            .map(|(k, _)| (k, client.remote_gates().tag_at(k)))
+            .collect();
+        if lit.is_empty() {
+            return BTreeMap::new();
+        }
+        let generation = crate::signet::native_signer::generation();
+        let now = web_time::Instant::now();
+        if !self.lamp_reads.as_mut().is_some_and(|r| r.fresh.stands(generation, now, || Stamp::of(&lamp_inputs()))) {
+            self.lamp_reads = Some(LampReads::now());
+        }
+        let Some(r) = self.lamp_reads.as_ref() else { return BTreeMap::new() };
+        lit.into_iter()
+            .map(|(k, told)| {
+                let look = match gate_travel::joiner_departure(told, &r.here, &r.book, &r.blocks) {
+                    Ok(_) => crate::gate_lamp::Look::Green,
+                    Err(_) => crate::gate_lamp::Look::Red,
+                };
+                (k, look)
+            })
+            .collect()
+    }
+
+    /// S12d — the joined client's hover line at a far arch told `Lit`: why it may not ride on, from the reads
+    /// its lamp last made ([`Self::joiner_lamp_looks`]; none yet: nothing to add).
+    pub(crate) fn joiner_hover_line(&self, keystone: Cell) -> Option<&'static str> {
+        let told = self.remote_client.as_ref()?.remote_gates().tag_at(keystone);
+        let r = self.lamp_reads.as_ref()?;
+        gate_travel::joiner_departure(told, &r.here, &r.book, &r.blocks).err()
+    }
+
+    /// S12d — this joined client rode the far arch at `keystone`, whose line does not name it: when the line runs
+    /// to a contact of its own it may ride to (`joiner_lamp`), leave the joined world by the ordinary leave and
+    /// make the contact join to that contact `via_gate`, saying whose world it came from (the verified host it
+    /// is leaving). Its Transit has no home world, and no home line is written. Otherwise a toast, and nothing.
+    fn ride_on(&mut self, keystone: Cell) {
+        let came_from = self.joined_host.as_ref().map(|h| h.persona);
+        let departure = match (self.joiner_lamp(keystone), came_from) {
+            (Ok(departure), Some(came_from)) => (departure, came_from),
+            (Err(why), _) => {
+                self.toast = Some((why.to_string(), web_time::Instant::now() + std::time::Duration::from_secs(8)));
+                return;
+            }
+            (Ok(_), None) => {
+                log::info!("gate: no verified host to ride on from");
+                return;
+            }
+        };
+        let (departure, came_from) = departure;
+        if departure.destination == came_from {
+            // The line runs back to the host being left: nothing to ride to.
+            return;
+        }
+        if !self.leave_world(SaveChoice::Save, ExitTo::Lobby) {
+            log::info!("gate: the leave before riding on did not land; the rider stays");
+            return;
+        }
+        self.transit = Some(departure.joiner_transit(came_from));
+        self.crossing = Some(Crossing::Underway { to: departure.display_name.clone(), said: None });
+        self.start_online_prep(departure.intent(), Some(departure.generation));
+    }
+
     /// D9's "Go back" (J3b-2's button, in the lobby after a crossing failed): reopen the world the Transit left,
     /// locally, when it is still there and the same rider is signed in. Returns whether it was queued.
     pub(crate) fn go_back_home(&mut self) -> bool {
@@ -298,12 +388,14 @@ impl crate::GameState {
         let signed_in = Self::owner_persona_bytes();
         let generation = crate::signet::native_signer::generation();
         let kept = self.transit_kept(transit);
-        if !transit.survives(signed_in, generation) || !Self::home_is_there(&transit.home_world, transit, kept.as_ref()) {
+        let home = transit.home_world.clone().filter(|home| Self::home_is_there(home, transit, kept.as_ref()));
+        let Some(home) = home.filter(|_| transit.survives(signed_in, generation)) else {
+            // S12d: a joiner's crossing left no world of its own, so there is nothing to go back to.
             self.transit = None;
             self.transit_line = None;
             return false;
-        }
-        let (home, far) = (transit.home_world.clone(), transit.far_host);
+        };
+        let far = transit.far_host;
         self.reopen_home(home, far, kept);
         true
     }

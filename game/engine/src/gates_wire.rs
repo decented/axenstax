@@ -11,6 +11,11 @@
 //!   the slot's chunk push, so a reused slot starts again from a full snapshot for the persona it now holds.
 //!   Never saved.
 //! * [`RemoteGates`] is the joined client's map: what it was last told per arch, ordered by `seq` per arch.
+//! * Tier 3 S12d (protocol 118): each view of an honoured line carries [`dest_tag`], a 32-byte commitment to
+//!   the persona the line names under the connection's random `salt` (sent in every packet, the same for every
+//!   packet on a connection, new with the slot). A joiner learns only whether the line runs to a persona it
+//!   already holds (its own book's Kin and Kith, [`match_tag`]); it can also test any other persona it has a
+//!   guess for (a dictionary of npubs seen elsewhere). It never learns a name it did not have.
 //!
 //! The planning is pure over the world's lines, the joiner's pushed columns, its verified persona and the
 //! host's list, so it runs unchanged on a lending host, `--solo-hosted` and a dedicated server (whose list is
@@ -42,6 +47,9 @@ pub struct ArchView {
     /// The arch has a line ("A line to another world."). Every view the authority sends today has one: a
     /// line that is cleared, or whose arch goes, is sent as `gone`.
     pub has_line: bool,
+    /// S12d (v118): [`dest_tag`] of the persona the line names under the connection's salt; all zeros for a
+    /// view with no line (a server that honours no line). APPEND-ONLY: stays last.
+    pub dest_tag: [u8; 32],
 }
 
 impl ArchView {
@@ -86,17 +94,44 @@ pub struct GateStatePacket {
     pub full: bool,
     pub arches: Vec<ArchView>,
     pub gone: Vec<ArchGone>,
+    /// S12d (v118): the connection's random salt the views' `dest_tag`s are made under, the same in every
+    /// packet of a connection. APPEND-ONLY: stays last.
+    pub salt: [u8; 32],
+}
+
+/// S12d — the domain of [`dest_tag`].
+pub const TAG_DOMAIN: &[u8] = b"axenstax-gate-tag-v1";
+
+/// S12d — `SHA-256("axenstax-gate-tag-v1" || salt || destination)`: what a joiner is told of the persona a line
+/// names. It can be matched against a persona the joiner already has, never read back to one.
+pub fn dest_tag(salt: &[u8; 32], destination: &Persona) -> [u8; 32] {
+    use sha2::Digest as _;
+    let mut h = sha2::Sha256::new();
+    h.update(TAG_DOMAIN);
+    h.update(salt);
+    h.update(destination);
+    h.finalize().into()
+}
+
+/// S12d — the one of `candidates` whose [`dest_tag`] under `salt` is `tag`, if any. An all-zero tag (no line)
+/// matches nobody.
+pub fn match_tag<'a>(salt: &[u8; 32], tag: &[u8; 32], candidates: impl IntoIterator<Item = &'a Persona>) -> Option<Persona> {
+    if *tag == [0; 32] {
+        return None;
+    }
+    candidates.into_iter().find(|p| dest_tag(salt, p) == *tag).copied()
 }
 
 /// Every line of `world` in the columns `held`, as `viewer` (its verified persona; `None` a guest) is told
 /// of it, by cell. On a server that honours no line (`honours` false: a dedicated server, a `--no-lend`
-/// host; R-F1-2) every saved line is told dark, with no line.
+/// host; R-F1-2) every saved line is told dark, with no line and no tag. S12d: `salt` makes the tags.
 pub fn views_for(
     world: &World,
     held: &BTreeSet<(i32, i32)>,
     viewer: Option<&Persona>,
     contacts: &LineContacts,
     honours: bool,
+    salt: &[u8; 32],
 ) -> BTreeMap<Cell, ArchView> {
     let working: BTreeSet<Cell> = gates::working_arches(world).into_iter().map(|(c, _)| c).collect();
     world
@@ -104,23 +139,42 @@ pub fn views_for(
         .lines()
         .filter(|((x, _, z), _)| held.contains(&(x.div_euclid(16), z.div_euclid(16))))
         .map(|(cell, line)| {
-            let (lamp, has_line) =
-                if honours { (gates::lamp_for(working.contains(&cell), &line, viewer, contacts), true) } else { (Lamp::Dark, false) };
-            (cell, ArchView { x: cell.0, y: cell.1, z: cell.2, lamp: lamp.to_wire(), has_line })
+            let (lamp, has_line, dest_tag) = if honours {
+                (gates::lamp_for(working.contains(&cell), &line, viewer, contacts), true, dest_tag(salt, &line.destination))
+            } else {
+                (Lamp::Dark, false, [0; 32])
+            };
+            (cell, ArchView { x: cell.0, y: cell.1, z: cell.2, lamp: lamp.to_wire(), has_line, dest_tag })
         })
         .collect()
 }
 
 /// What the authority keeps per joiner connection.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GateSent {
     /// The last delivery number used (the first packet of a connection is 1).
     seq: u32,
     snapshot_sent: bool,
     told: BTreeMap<Cell, ArchView>,
+    /// S12d — this connection's random salt for the tags (new with every reset of the slot).
+    salt: [u8; 32],
+}
+
+impl Default for GateSent {
+    /// A fresh connection: nothing told, and a new random salt (S12d).
+    fn default() -> GateSent {
+        let mut salt = [0; 32];
+        getrandom::fill(&mut salt).expect("OS RNG unavailable");
+        GateSent { seq: 0, snapshot_sent: false, told: BTreeMap::new(), salt }
+    }
 }
 
 impl GateSent {
+    /// S12d — this connection's salt.
+    pub fn salt(&self) -> [u8; 32] {
+        self.salt
+    }
+
     /// S11b G3a (S12a-04) — whether [`Self::plan`] at `tick` would look at the lines at all (the
     /// connection's snapshot is not sent yet, or it is the beat), so the caller reads the host's current
     /// list only then.
@@ -154,7 +208,7 @@ impl GateSent {
             return Vec::new();
         }
         let held: BTreeSet<(i32, i32)> = held.collect();
-        let now = views_for(world, &held, viewer, contacts, honours);
+        let now = views_for(world, &held, viewer, contacts, honours, &self.salt);
         let views: Vec<ArchView> = now.iter().filter(|(c, v)| self.told.get(c) != Some(v)).map(|(_, v)| *v).collect();
         let gone: Vec<ArchGone> = self
             .told
@@ -177,6 +231,7 @@ impl GateSent {
                 full: full && i == 0,
                 arches: views.iter().skip(i * MAX_PER_PACKET).take(MAX_PER_PACKET).copied().collect(),
                 gone: gone.iter().skip(i * MAX_PER_PACKET).take(MAX_PER_PACKET).copied().collect(),
+                salt: self.salt,
             });
         }
         out
@@ -190,12 +245,16 @@ impl GateSent {
 pub struct RemoteGates {
     /// Per arch: the `seq` it was last told under, and its view (`None`: gone).
     arches: BTreeMap<Cell, (u32, Option<ArchView>)>,
+    /// S12d — the connection's salt, from its packets (one connection, one salt; this map lives and dies with
+    /// the connection's client).
+    salt: [u8; 32],
 }
 
 impl RemoteGates {
     /// Apply one received packet (at most [`MAX_PER_PACKET`] of each list are read).
     pub fn receive(&mut self, packet: GateStatePacket) {
         let seq = packet.seq;
+        self.salt = packet.salt;
         if packet.full {
             self.arches.retain(|_, (s, _)| *s > seq);
         }
@@ -233,22 +292,32 @@ impl RemoteGates {
             _ => (Lamp::Dark, false),
         }
     }
+
+    /// S12d — the salt and tag this client was told for the line at `cell` (`None`: no line told there, or
+    /// an untagged one). [`match_tag`] reads which of the client's own contacts, if any, it runs to.
+    pub fn tag_at(&self, cell: Cell) -> Option<([u8; 32], [u8; 32])> {
+        match self.arches.get(&cell) {
+            Some((_, Some(v))) if v.has_line && v.dest_tag != [0; 32] => Some((self.salt, v.dest_tag)),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// `ArchView` has exactly these fields, and no name or key among them: 14 bincode bytes. `ArchGone` is
-    /// the cell alone (12).
+    /// `ArchView` has exactly these fields, and no name or key among them: 46 bincode bytes (S12d: the tag
+    /// last). `ArchGone` is the cell alone (12).
     #[test]
-    fn an_arch_view_destructures_exhaustively_and_is_14_bytes() {
-        let v = ArchView { x: 1, y: -2, z: 3, lamp: Lamp::LitForYou.to_wire(), has_line: true };
-        let ArchView { x, y, z, lamp, has_line } = v;
-        assert_eq!((x, y, z, lamp, has_line), (1, -2, 3, 2, true));
+    fn an_arch_view_destructures_exhaustively_and_is_46_bytes() {
+        let v = ArchView { x: 1, y: -2, z: 3, lamp: Lamp::LitForYou.to_wire(), has_line: true, dest_tag: [7; 32] };
+        let ArchView { x, y, z, lamp, has_line, dest_tag } = v;
+        assert_eq!((x, y, z, lamp, has_line, dest_tag), (1, -2, 3, 2, true, [7; 32]));
         let bytes = bincode::serialize(&v).expect("a view serialises");
-        assert_eq!(bytes.len(), 14);
-        assert_eq!(&bytes[12..], &[2, 1], "the lamp byte, then the line bit");
+        assert_eq!(bytes.len(), 46);
+        assert_eq!(&bytes[12..14], &[2, 1], "the lamp byte, then the line bit");
+        assert_eq!(&bytes[14..], &[7; 32], "then the tag");
         assert_eq!(bincode::deserialize::<ArchView>(&bytes).expect("and back"), v);
         let ArchGone { x, y, z } = ArchGone { x: 1, y: 2, z: 3 };
         assert_eq!((x, y, z), (1, 2, 3));
@@ -267,16 +336,55 @@ mod tests {
     /// clears, and a full snapshot drops what was told before it.
     #[test]
     fn the_client_map_orders_by_seq_per_arch() {
-        let view = |x, lamp: Lamp| ArchView { x, y: 70, z: 0, lamp: lamp.to_wire(), has_line: true };
+        let view = |x, lamp: Lamp| ArchView { x, y: 70, z: 0, lamp: lamp.to_wire(), has_line: true, dest_tag: [0; 32] };
         let mut m = RemoteGates::default();
-        m.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(1, Lamp::Lit)], gone: vec![] });
-        m.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(1, Lamp::Dark), view(5, Lamp::Dark)], gone: vec![] });
+        m.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(1, Lamp::Lit)], gone: vec![], salt: [0; 32] });
+        m.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(1, Lamp::Dark), view(5, Lamp::Dark)], gone: vec![], salt: [0; 32] });
         assert_eq!(m.at((1, 70, 0)), (Lamp::Lit, true), "the snapshot arrived late: the newer view stands");
         assert_eq!(m.at((5, 70, 0)), (Lamp::Dark, true));
-        m.receive(GateStatePacket { seq: 3, full: false, arches: vec![], gone: vec![ArchGone { x: 5, y: 70, z: 0 }] });
+        m.receive(GateStatePacket { seq: 3, full: false, arches: vec![], gone: vec![ArchGone { x: 5, y: 70, z: 0 }], salt: [0; 32] });
         assert_eq!(m.at((5, 70, 0)), (Lamp::Dark, false), "gone: no line");
-        m.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(5, Lamp::Lit)], gone: vec![] });
+        m.receive(GateStatePacket { seq: 2, full: false, arches: vec![view(5, Lamp::Lit)], gone: vec![], salt: [0; 32] });
         assert_eq!(m.at((5, 70, 0)), (Lamp::Dark, false), "an older view does not come back");
         assert_eq!(m.at((9, 9, 9)), (Lamp::Dark, false), "never told: no line");
+    }
+
+    /// S12d — the tag is SHA-256 over the domain, the salt and the persona (pinned), differs by salt and by
+    /// persona, and [`match_tag`] finds the one candidate it was made for, none for another, and nobody for an
+    /// all-zero tag.
+    #[test]
+    fn a_tag_matches_only_the_persona_it_was_made_for() {
+        use sha2::Digest as _;
+        let (salt, b, c) = ([1u8; 32], [0xB0u8; 32], [0xC0u8; 32]);
+        let mut raw = b"axenstax-gate-tag-v1".to_vec();
+        raw.extend_from_slice(&salt);
+        raw.extend_from_slice(&b);
+        let want: [u8; 32] = sha2::Sha256::digest(&raw).into();
+        assert_eq!(dest_tag(&salt, &b), want);
+        assert_ne!(dest_tag(&salt, &b), dest_tag(&[2; 32], &b), "another connection, another tag");
+        assert_ne!(dest_tag(&salt, &b), dest_tag(&salt, &c));
+        let tag = dest_tag(&salt, &b);
+        assert_eq!(match_tag(&salt, &tag, &[c, b]), Some(b));
+        assert_eq!(match_tag(&salt, &tag, &[c]), None, "nobody the client holds");
+        assert_eq!(match_tag(&[2; 32], &tag, &[b]), None, "under another salt");
+        assert_eq!(match_tag(&salt, &[0; 32], &[b]), None, "no line, no match");
+    }
+
+    /// S12d — every packet of a connection carries its one salt, two connections draw different ones, and the
+    /// client keeps the salt and each line's tag (none for an untagged view or a gone arch).
+    #[test]
+    fn a_connection_keeps_one_salt_and_the_client_reads_the_tags() {
+        let (a, b) = (GateSent::default(), GateSent::default());
+        assert_ne!(a.salt(), b.salt(), "a new random salt per connection");
+        assert_ne!(a.salt(), [0; 32]);
+        let salt = a.salt();
+        let tag = dest_tag(&salt, &[0xB0; 32]);
+        let mut m = RemoteGates::default();
+        let view = |x, dest_tag| ArchView { x, y: 70, z: 0, lamp: Lamp::Lit.to_wire(), has_line: true, dest_tag };
+        m.receive(GateStatePacket { seq: 1, full: true, arches: vec![view(1, tag), view(2, [0; 32])], gone: vec![], salt });
+        assert_eq!(m.tag_at((1, 70, 0)), Some((salt, tag)));
+        assert_eq!(m.tag_at((2, 70, 0)), None, "untagged");
+        m.receive(GateStatePacket { seq: 2, full: false, arches: vec![], gone: vec![ArchGone { x: 1, y: 70, z: 0 }], salt });
+        assert_eq!(m.tag_at((1, 70, 0)), None, "gone");
     }
 }
