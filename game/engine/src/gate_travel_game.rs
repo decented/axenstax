@@ -527,6 +527,11 @@ impl crate::GameState {
             // In the far world (Loading, then Playing): the crossing arrived.
             if self.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. })) {
                 self.crossing = None;
+                // S12e: the crossing landed, so the home line its ride out wrote is a way home that survives a
+                // restart from now on (a row whose crossing never landed is none, and is cleaned away later).
+                if let Some(kept) = self.transit.as_ref().and_then(|t| self.transit_kept(t)) {
+                    kept.land();
+                }
                 // S12d fix round 1: a joiner's Transit ends here (nothing to go back to; the way home is the disk's).
                 if self.transit.as_ref().is_some_and(gate_travel::Transit::ends_on_arrival) {
                     self.transit = None;

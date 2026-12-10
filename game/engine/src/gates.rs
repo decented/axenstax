@@ -426,11 +426,50 @@ pub fn arrival_cart_cells(layout: &Layout) -> Option<(Cell, Cell)> {
     Some((at(ARRIVAL_RUN_UP_CELL), at(ARRIVAL_RUN_UP_CELL - 1)))
 }
 
-/// S12c (spec B §5.3, §5.4) — the one arrival cart, for both ends: a fresh cart on the run-up of the arch at
-/// `keystone` ([`arrival_cart_cells`]), rolling away from the arch at [`crate::cart::CART_SPEED`], spawned into
-/// `ecs` (the far authority's, or the rider's own world's). `None`, and nothing spawned, when the arch is not
-/// laid out, a cart already stands on the cell, or `can_stand` says a body could not stand on it (the caller
-/// then stands the rider on the buffer, else its ordinary place). The caller seats its rider in it.
+/// S12e — marks a cart the Gate put on a run-up for an arrival, so a later arrival may take it again instead
+/// of stacking a fresh one. An ECS tag only: never saved and never sent, so no save or wire change; after the
+/// world is saved and reopened the cart is an ordinary cart (still taken from the buffer, below).
+pub struct ArrivalCart;
+
+/// S12e — the cart an arrival at `layout` may take instead of a fresh one, if any: nobody rides it and it
+/// carries nothing, and it is either one the Gate put out for an arrival (this session, [`ArrivalCart`]) on
+/// the buffer or the run-up, or one parked on the buffer (it rode in through the arch and stayed behind,
+/// §5.3 step 5). The arrival's own cell first, then the buffer, then out along the run-up. A cart someone
+/// placed on the run-up, a ridden cart and a laden cart are never taken.
+fn reusable_arrival_cart(ecs: &hecs::World, layout: &Layout, arrival: Cell) -> Option<hecs::Entity> {
+    let (b, (dx, dz)) = (layout.buffer, layout.out);
+    let run_up_k = |c: Cell| -> Option<i32> {
+        let k = if dx != 0 { (c.0 - b.0) * dx } else { (c.2 - b.2) * dz };
+        (c == (b.0 + dx * k, b.1, b.2 + dz * k) && (0..=layout.cells).contains(&k)).then_some(k)
+    };
+    let mut best: Option<(i32, hecs::Entity)> = None;
+    for (e, (cart, marked, ridden)) in
+        ecs.query::<(&crate::cart::CartData, Option<&ArrivalCart>, Option<&crate::entity::Ridden>)>().iter()
+    {
+        let Some(k) = run_up_k(cart.cell) else { continue };
+        let empty = cart.cargo.slots.iter().all(Option::is_none);
+        let left_on_buffer = k == 0 && cart.speed <= 0.0;
+        if ridden.is_some() || !empty || !(marked.is_some() || left_on_buffer) {
+            continue;
+        }
+        // Rank: the arrival's own cell, then the buffer, then the rest outwards.
+        let rank = if cart.cell == arrival { -1 } else { k };
+        if best.is_none_or(|(r, _)| rank < r) {
+            best = Some((rank, e));
+        }
+    }
+    best.map(|(_, e)| e)
+}
+
+/// S12c (spec B §5.3, §5.4) — the one arrival cart, for both ends: a cart on the run-up of the arch at
+/// `keystone` ([`arrival_cart_cells`]), rolling away from the arch at [`crate::cart::CART_SPEED`], in `ecs`
+/// (the far authority's, or the rider's own world's). `None`, and nothing spawned or moved, when the arch is
+/// not laid out, `can_stand` says a body could not stand on the cell, or a cart that may not be taken stands
+/// on it (the caller then stands the rider on the buffer, else its ordinary place). The caller seats its rider
+/// in it.
+///
+/// S12e — an empty cart an earlier crossing left there ([`reusable_arrival_cart`]) is taken and sent out
+/// again before a fresh one is made, so arrivals do not pile carts up at the run-up's end.
 pub fn spawn_arrival_cart(
     world: &World,
     ecs: &mut hecs::World,
@@ -439,13 +478,29 @@ pub fn spawn_arrival_cart(
 ) -> Option<hecs::Entity> {
     let layout = layout_of(world, keystone)?;
     let (cell, came_from) = arrival_cart_cells(&layout)?;
-    if crate::cart::cart_here(ecs, cell) || !can_stand(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5)) {
+    if !can_stand(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5)) {
         return None;
     }
-    Some(crate::cart::spawn_cart_from(
-        ecs,
-        crate::cart::CartData { cell, came_from: Some(came_from), speed: crate::cart::CART_SPEED, ..Default::default() },
-    ))
+    let reuse = reusable_arrival_cart(ecs, &layout, cell);
+    if ecs.query::<&crate::cart::CartData>().iter().any(|(e, c)| c.cell == cell && Some(e) != reuse) {
+        return None;
+    }
+    let sent = crate::cart::CartData { cell, came_from: Some(came_from), speed: crate::cart::CART_SPEED, ..Default::default() };
+    let cart = match reuse {
+        Some(e) => {
+            if let Ok(mut data) = ecs.get::<&mut crate::cart::CartData>(e) {
+                // Its hull and (empty) store stay its own; where it is and how it moves are the arrival's.
+                *data = crate::cart::CartData { hull: data.hull, cargo: std::mem::take(&mut data.cargo), ..sent };
+            }
+            if let Ok(mut pos) = ecs.get::<&mut crate::entity::Position>(e) {
+                pos.0 = crate::cart::cell_centre(cell);
+            }
+            e
+        }
+        None => crate::cart::spawn_cart_from(ecs, sent),
+    };
+    let _ = ecs.insert_one(cart, ArrivalCart);
+    Some(cart)
 }
 
 /// D11's layout check for the arch at `keystone` ([`layout_of`]).

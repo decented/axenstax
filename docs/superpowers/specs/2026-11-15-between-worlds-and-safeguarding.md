@@ -1247,12 +1247,34 @@ disk. No protocol, `WorldSave` field or block was added.
   at the load's common tail) seat 0 is put in a fresh cart two cells out on the run-up of the arch whose line names the far
   host, rolling away from the arch; else on the buffer, when a body can stand there; else at its spawn point (also when no
   arch names that host any more).
-- *Known limits.* An arrival cart is a cart like any other: it stays in the world where it parks, so carts gather at the
-  end of a busy run-up (there is no existing despawn for an empty parked cart to reuse). A home line left by a
-  crossing that never reached the far world (the app closed on the Travelling screen) stays until it is used, replaced or
-  the screen is closed on a later crossing to that host. A legacy world with no `world_meta.json`, or one not recorded as the
-  rider's, gets no line on disk (the in-memory way home still works in that run). A far cart can park before a slow client
-  has loaded, so the rider may first see it standing at the run-up's end. The Go back and restart paths are proved by the headless game
+- *Known limits.* A world not recorded as the rider's (another persona's) gets no line on disk (the in-memory way home
+  still works in that run). A far cart can park before a slow client has loaded, so the rider may first see it standing at
+  the run-up's end. (The cart pile-up, the unlanded row and the legacy world are S12e's, below.)
+
+**As built (S12e, 2026-12-10): the three S12c limits.** No protocol, `WorldSave` field, save layout or block was added.
+- *Arrival carts are reused, not piled up (§5.4).* `gates::spawn_arrival_cart` (both ends) first takes a cart an earlier
+  crossing left: nobody rides it (`Ridden`), it carries nothing, and it is either one the Gate put out for an arrival in
+  this session (the ECS tag `gates::ArrivalCart`, never saved or sent) anywhere on the buffer or run-up, or one parked on
+  the buffer (it rode in through the arch and stayed behind, §5.3 step 5). The arrival's own cell first, then the buffer,
+  then out along the run-up. It keeps its hull and is sent out from two cells out as a fresh one is; only when there is
+  none is a fresh cart made. A cart someone placed on the run-up, a ridden cart and a laden cart are never taken or moved,
+  and when one of those stands on the arrival cell the rider stands on the buffer as before. So a round trip reuses one
+  cart at each end: the cart ridden through an arch parks on its buffer and carries the next arrival out.
+- *A row whose crossing never landed is no way home, and is cleaned away (§5.3).* A row of `home_lines.json` now carries
+  `unlanded_since` (Unix seconds) from the ride out until its crossing lands in the far world (`poll_crossing`, on
+  Connected: `Kept::land`, which marks only that crossing's own row). A row with it is never a way home read from the disk
+  (`HomeLines::home_for`), and every later change of the file drops such a row once it is older than an hour
+  (`home_lines::UNLANDED_SECS`, `HomeLines::expire`; also a time well in the future, a clock set back). A landed row is
+  never expired, and a crossing still in flight keeps its row. Go back, Close and the way home in memory work from the
+  in-memory row as before (spending matches the row whatever its mark). An S12c row (no field) reads as landed.
+- *A legacy world gets its row.* A world with a `world.dat` and no `world_meta.json` needed nothing new: the ride out's
+  saving leave writes the world's info (`save_world` reads the legacy defaults, `created_at` from the old file's time,
+  the seed, and claims the world for the signed-in persona), so the row is read from that and the way home opens it
+  (pinned by `home_lines::tests::a_legacy_world_left_by_a_ride_out_gets_a_row`). The S12c limit was stated wrongly.
+- *Known limits.* An arrival cart that has rolled on past the run-up (the track goes on beyond the lamp) is not taken
+  again, and after the world is saved and reopened an arrival cart is an ordinary cart unless it stands on the buffer.
+  A row whose crossing never landed stays in the file (inert) until the next change of the file after its hour. Two
+  copies of the game signed in as the same persona at once could each clean the other's stale rows, never a landed one. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
 
 ## 6. Red-line check

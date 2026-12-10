@@ -385,6 +385,8 @@ fn a_saved_home_line_survives_a_joiners_crossing() {
     let (me, b, a) = ([1u8; 32], [2u8; 32], [3u8; 32]);
     let line = crate::home_lines::HomeLine { world: "home".into(), created_at: "2026-12-10T00:00:00Z".into(), seed: 7 };
     crate::home_lines::keep_at(&path, &b, &line).unwrap();
+    // S12e: that earlier crossing landed in B, so its row is a way home on disk.
+    crate::home_lines::land_at(&path, &b, &line).unwrap();
     let saved = crate::home_lines::Kept { path: path.clone(), far: b, line: line.clone() };
     // J, joined to A, rides A's line on to B: the same far host as the saved line.
     let onward = Transit { persona: me, sign_in_generation: 4, far_host: b, home_world: None, came_from: Some(a) };

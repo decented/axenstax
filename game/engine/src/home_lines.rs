@@ -31,6 +31,9 @@ use std::path::{Path, PathBuf};
 pub const FILE_NAME: &str = "home_lines.json";
 /// The most bytes read.
 pub const MAX_BYTES: u64 = 16 * 1024;
+/// S12e — how long a row whose crossing has not landed is kept before the next change of the file cleans it
+/// away (it is no way home meanwhile). A crossing lands or fails within a few minutes; an hour is ample.
+pub const UNLANDED_SECS: u64 = 60 * 60;
 /// The most rows kept (one a far host).
 pub const MAX_LINES: usize = 32;
 /// The longest home world folder name kept.
@@ -48,13 +51,31 @@ pub struct HomeLine {
     pub seed: u32,
 }
 
+/// One row of the file: the way home, and (S12e) whether its crossing has landed yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    #[serde(flatten)]
+    pub line: HomeLine,
+    /// S12e — the time (Unix seconds) the row was written at the ride out, while its crossing has not yet
+    /// landed in the far world; `None` once it has. A row with a time is no way home ([`HomeLines::home_for`])
+    /// and is cleaned away once older than [`UNLANDED_SECS`] ([`HomeLines::expire`]). An S12c row has no
+    /// field and reads as landed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unlanded_since: Option<u64>,
+}
+
 /// The file's contents.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HomeLines {
     pub version: u32,
     /// Far host persona (64 lower-case hex) -> the way home.
     #[serde(default)]
-    pub lines: BTreeMap<String, HomeLine>,
+    pub lines: BTreeMap<String, Row>,
+}
+
+/// Now, in Unix seconds (0 if the clock reads before 1970).
+fn now_secs() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
 /// A world folder name a row may carry: one name as the game itself makes them (`save::sanitize_folder_name`:
@@ -127,13 +148,24 @@ pub fn check_home(line: &HomeLine, persona: &Persona) -> Result<(), &'static str
 }
 
 impl HomeLines {
-    /// The way home through `far`'s arch, if a row names one.
+    /// The way home through `far`'s arch, if a row names one whose crossing landed (S12e: a crossing that
+    /// never reached the far world leaves no way home on disk).
     pub fn home_for(&self, far: &Persona) -> Option<&HomeLine> {
-        self.lines.get(&hex::encode(far)).filter(|h| plain_folder(&h.world))
+        self.lines
+            .get(&hex::encode(far))
+            .filter(|r| r.unlanded_since.is_none())
+            .map(|r| &r.line)
+            .filter(|h| plain_folder(&h.world))
     }
 
-    /// Keep (or replace) the row for `far`. A full table drops its first row to make room.
+    /// Keep (or replace) the row for `far`, not landed yet (written now). A full table drops its first row to
+    /// make room.
     pub fn keep(&mut self, far: &Persona, home: HomeLine) -> Result<(), &'static str> {
+        self.keep_at_time(far, home, now_secs())
+    }
+
+    /// [`Self::keep`], written at `now`.
+    pub fn keep_at_time(&mut self, far: &Persona, home: HomeLine, now: u64) -> Result<(), &'static str> {
         if !plain_folder(&home.world) {
             return Err("not a world folder");
         }
@@ -144,14 +176,38 @@ impl HomeLines {
                 self.lines.remove(&first);
             }
         }
-        self.lines.insert(key, home);
+        self.lines.insert(key, Row { line: home, unlanded_since: Some(now) });
         Ok(())
+    }
+
+    /// S12e — the crossing that wrote `line` for `far` landed: the row is a way home from now on. Only that
+    /// row (a newer crossing's stays as it is); whether it changed.
+    pub fn land(&mut self, far: &Persona, line: &HomeLine) -> bool {
+        match self.lines.get_mut(&hex::encode(far)) {
+            Some(row) if row.line == *line && row.unlanded_since.is_some() => {
+                row.unlanded_since = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// S12e — drop every row whose crossing never landed and that was written more than [`UNLANDED_SECS`]
+    /// before `now` (or claims a time well after it: the clock was set back). A landed row is never dropped
+    /// here, and neither is a crossing's row still in flight. Whether anything went.
+    pub fn expire(&mut self, now: u64) -> bool {
+        let before = self.lines.len();
+        self.lines.retain(|_, r| match r.unlanded_since {
+            None => true,
+            Some(t) => now.saturating_sub(t) <= UNLANDED_SECS && t <= now.saturating_add(UNLANDED_SECS),
+        });
+        self.lines.len() != before
     }
 
     /// Remove the row for `far` only when it is `line` (a newer crossing's row stays); whether it was.
     pub fn forget(&mut self, far: &Persona, line: &HomeLine) -> bool {
         let key = hex::encode(far);
-        if self.lines.get(&key) != Some(line) {
+        if self.lines.get(&key).map(|r| &r.line) != Some(line) {
             return false;
         }
         self.lines.remove(&key).is_some()
@@ -194,7 +250,9 @@ pub fn change(path: &Path, change: impl FnOnce(&mut HomeLines) -> Result<bool, &
     };
     let mut lines = read(path).unwrap_or_default();
     lines.version = 1;
-    if !change(&mut lines).map_err(str::to_string)? {
+    // S12e — every change also cleans away the rows of crossings that never landed and are past their time.
+    let expired = lines.expire(now_secs());
+    if !change(&mut lines).map_err(str::to_string)? && !expired {
         return Ok(());
     }
     let bytes = serde_json::to_vec_pretty(&lines).map_err(|e| e.to_string())?;
@@ -206,12 +264,20 @@ pub fn keep_at(path: &Path, far: &Persona, home: &HomeLine) -> Result<(), String
     change(path, |l| l.keep(far, home.clone()).map(|()| true))
 }
 
-/// Forget the way home for `far` in `path` when it is still `line` (nothing written otherwise).
+/// Forget the way home for `far` in `path` when it is still `line`, landed or not (nothing written otherwise).
 pub fn forget_at(path: &Path, far: &Persona, line: &HomeLine) -> Result<(), String> {
-    if !read(path).is_ok_and(|l| l.home_for(far) == Some(line)) {
+    if !read(path).is_ok_and(|l| l.lines.get(&hex::encode(far)).map(|r| &r.line) == Some(line)) {
         return Ok(());
     }
     change(path, |l| Ok(l.forget(far, line)))
+}
+
+/// S12e — mark the row for `far` in `path` landed when it is still `line` (nothing written otherwise).
+pub fn land_at(path: &Path, far: &Persona, line: &HomeLine) -> Result<(), String> {
+    if !read(path).is_ok_and(|l| l.lines.get(&hex::encode(far)).is_some_and(|r| r.line == *line && r.unlanded_since.is_some())) {
+        return Ok(());
+    }
+    change(path, |l| Ok(l.land(far, line)))
 }
 
 /// The file of `persona` (never "whoever is signed in now": the persona that crossed).
@@ -240,6 +306,14 @@ impl Kept {
     pub fn spend(&self) {
         if let Err(why) = forget_at(&self.path, &self.far, &self.line) {
             log::warn!("gate: the used way home was not removed from disk ({why})");
+        }
+    }
+
+    /// S12e — this row's crossing landed in the far world: from now on it is a way home that survives a
+    /// restart (a failure is only logged: this run's way home is in memory).
+    pub fn land(&self) {
+        if let Err(why) = land_at(&self.path, &self.far, &self.line) {
+            log::warn!("gate: the way home was not marked as landed on disk ({why})");
         }
     }
 }
@@ -272,8 +346,11 @@ mod tests {
         assert_eq!(home_at(&path, &FAR), None, "no file, no way home");
         keep_at(&path, &FAR, &hl("my_world")).unwrap();
         keep_at(&path, &OTHER, &hl("other_world")).unwrap();
+        land_at(&path, &FAR, &hl("my_world")).unwrap();
+        land_at(&path, &OTHER, &hl("other_world")).unwrap();
         assert_eq!(world(home_at(&path, &FAR)).as_deref(), Some("my_world"));
         keep_at(&path, &FAR, &hl("newer")).unwrap();
+        land_at(&path, &FAR, &hl("newer")).unwrap();
         assert_eq!(world(home_at(&path, &FAR)).as_deref(), Some("newer"), "a newer crossing replaces the row");
         forget_at(&path, &FAR, &hl("my_world")).unwrap();
         assert!(home_at(&path, &FAR).is_some(), "a newer row is not spent by the older crossing");
@@ -307,7 +384,7 @@ mod tests {
         assert!(lines.keep(&FAR, hl("../escape")).is_err());
         assert!(lines.keep(&FAR, hl("a/b")).is_err());
         assert!(lines.keep(&FAR, hl("")).is_err());
-        lines.lines.insert(hex::encode(FAR), hl("../escape"));
+        lines.lines.insert(hex::encode(FAR), Row { line: hl("../escape"), unlanded_since: None });
         assert_eq!(lines.home_for(&FAR), None, "a hand-edited path part is not a way home");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -428,7 +505,7 @@ mod tests {
             lines.keep(&[n; 32], hl("w")).unwrap();
         }
         assert_eq!(lines.lines.len(), MAX_LINES);
-        assert!(lines.home_for(&[MAX_LINES as u8 + 4; 32]).is_some(), "the newest is kept");
+        assert!(lines.lines.contains_key(&hex::encode([MAX_LINES as u8 + 4; 32])), "the newest is kept");
     }
 
     #[test]
@@ -441,5 +518,91 @@ mod tests {
         assert_eq!(home_at(&theirs, &FAR), None, "another persona reads none of it");
         assert_eq!(crate::persona_store::Stores::signed_out_at(root.clone()).home_lines(), None, "signed out: no file");
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// S12e — a row is a way home from the disk only once its crossing has landed in the far world: a row whose
+    /// crossing never landed (the app closed on the Travelling screen, a join let go) is no way home, and the
+    /// landing marks it. Spending works on a landed row as on any.
+    #[test]
+    fn a_row_whose_crossing_never_landed_is_no_way_home() {
+        let d = dir("landed");
+        let path = d.join(FILE_NAME);
+        keep_at(&path, &FAR, &hl("home")).unwrap();
+        assert_eq!(home_at(&path, &FAR), None, "written at the ride out, not landed: no way home");
+        land_at(&path, &FAR, &hl("other")).unwrap();
+        assert_eq!(home_at(&path, &FAR), None, "another crossing's landing marks nothing");
+        land_at(&path, &FAR, &hl("home")).unwrap();
+        assert_eq!(world(home_at(&path, &FAR)).as_deref(), Some("home"), "landed: the way home");
+        forget_at(&path, &FAR, &hl("home")).unwrap();
+        assert_eq!(read(&path).unwrap().lines.len(), 0, "spent");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S12e — a row whose crossing never landed is cleaned from the file at the next change once it is older
+    /// than [`UNLANDED_SECS`]; a landed row of any age stays, and so does a newer crossing's unlanded row.
+    #[test]
+    fn an_unlanded_row_is_cleaned_after_its_time() {
+        let mut lines = HomeLines { version: 1, ..Default::default() };
+        let now = 10_000_000;
+        lines.keep_at_time(&FAR, hl("stale"), now - UNLANDED_SECS - 1).unwrap();
+        lines.keep_at_time(&OTHER, hl("landed"), now - 10 * UNLANDED_SECS).unwrap();
+        assert!(lines.land(&OTHER, &hl("landed")));
+        lines.keep_at_time(&[9; 32], hl("in_flight"), now - 5).unwrap();
+        assert!(lines.expire(now), "something was cleaned");
+        assert!(!lines.lines.contains_key(&hex::encode(FAR)), "the stale unlanded row is gone");
+        assert!(lines.home_for(&OTHER).is_some(), "a landed row stays, however old");
+        assert!(lines.lines.contains_key(&hex::encode([9u8; 32])), "a crossing in flight keeps its row");
+        assert!(!lines.expire(now), "nothing more to clean");
+
+        let d = dir("expire");
+        let path = d.join(FILE_NAME);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut on_disk = HomeLines { version: 1, ..Default::default() };
+        on_disk.keep_at_time(&FAR, hl("stale"), 1).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&on_disk).unwrap()).unwrap();
+        keep_at(&path, &OTHER, &hl("w")).unwrap();
+        assert!(!read(&path).unwrap().lines.contains_key(&hex::encode(FAR)), "cleaned at the next change");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S12e — a row in the S12c shape (no landing mark) reads as landed: that build wrote rows only for its
+    /// own crossings, and a crossing that never landed was its stated limit.
+    #[test]
+    fn an_s12c_row_reads_as_landed() {
+        let d = dir("s12c");
+        let path = d.join(FILE_NAME);
+        std::fs::create_dir_all(&d).unwrap();
+        let old = format!(
+            r#"{{"version":1,"lines":{{"{}":{{"world":"home","created_at":"2026-12-10T00:00:00Z","seed":7}}}}}}"#,
+            hex::encode(FAR)
+        );
+        std::fs::write(&path, old).unwrap();
+        assert_eq!(world(home_at(&path, &FAR)).as_deref(), Some("home"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// S12e — a legacy world (a `world.dat` and no `world_meta.json`) left by a ride out gets its row: the ride
+    /// out's saving leave writes the world's info (its `created_at` from the old file, its seed, and the persona
+    /// signed in as owner), so the line is read from that, and the way home opens it.
+    #[test]
+    fn a_legacy_world_left_by_a_ride_out_gets_a_row() {
+        let _g = crate::save::WorldsRootGuard::new("home-lines-legacy");
+        const ME: Persona = [3u8; 32];
+        let name = "legacy_home";
+        let world = crate::world::World::new();
+        let player = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.0, 90.0, 0.0), 1.0);
+        crate::save::with_signed_in_persona(None, || {
+            crate::save::save_world(name, &world, std::slice::from_ref(&player), 42, &[], &[], None, None)
+        })
+        .expect("a world saved");
+        std::fs::remove_file(crate::save::world_dir(name).join("world_meta.json")).unwrap();
+        assert!(departing_line(name, &ME).is_err(), "control: no info on disk, no row");
+        // The ride out's saving leave, signed in as ME.
+        crate::save::with_signed_in_persona(Some(&hex::encode(ME)), || {
+            crate::save::save_world(name, &world, std::slice::from_ref(&player), 42, &[], &[], None, None)
+        })
+        .expect("the saving leave");
+        let line = departing_line(name, &ME).expect("a legacy world left by a ride out gets its row");
+        assert_eq!(check_home(&line, &ME), Ok(()), "and the way home opens it");
     }
 }

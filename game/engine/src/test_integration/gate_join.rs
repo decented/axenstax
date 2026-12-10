@@ -1141,3 +1141,94 @@ fn the_lines_carry_a_tag_under_the_connections_salt() {
     }
     assert_ne!(seen[0], seen[1], "each connection its own salt");
 }
+
+// ── S12e: arrival carts do not pile up ──────────────────────────────
+
+/// The carts in `host`'s world.
+fn carts(host: &OwnedSimParts) -> usize {
+    host.ecs.query::<&crate::cart::CartData>().iter().count()
+}
+
+/// Joiner `i` gets off its cart on the server, as a hop off does.
+fn hop_off(hs: &mut HostedServer, host: &mut OwnedSimParts, i: usize) {
+    let sp = &mut hs.server.players[i];
+    if let Some(cart) = sp.riding.take() {
+        crate::riding::unmount(&mut host.ecs, cart, &mut sp.ride);
+    }
+}
+
+/// S12e (spec B §5.4) — one arrival after another reuses the arrival cart left on the run-up instead of
+/// stacking a fresh one each time: the second arrival rides the same cart, and the world holds one.
+#[test]
+fn a_second_arrival_reuses_the_arrival_cart() {
+    let _g = WorldsRootGuard::new("gate-join-cart-reuse");
+    let (mut hs, mut host) = start_lent("gate-cart-reuse");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let before = carts(&host);
+
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 71, true);
+    let first = out.seated().slot();
+    let (cart, _) = ridden_cart(&hs, &host, first).expect("arrives in a cart");
+    hop_off(&mut hs, &mut host, first);
+    for _ in 0..300 {
+        host.lend_tick(&mut hs);
+    }
+    let parked = (*host.ecs.get::<&crate::cart::CartData>(cart).unwrap()).clone();
+    assert_eq!(parked.speed, 0.0, "the empty arrival cart parked at the run-up's end: {:?}", parked.cell);
+
+    let (_c2, out) = join(&mut hs, &mut host, RIDER, 72, true);
+    let second = out.seated().slot();
+    let (again, data) = ridden_cart(&hs, &host, second).expect("the second arrival rides a cart");
+    assert_eq!(again, cart, "the same cart, sent back to the arch for the arrival");
+    assert!(data.cell == run_up(2) || data.cell == run_up(3), "two cells out, rolling away: {:?}", data.cell);
+    assert!(data.speed > 0.0);
+    assert_eq!(carts(&host), before + 1, "no pile: one arrival cart in the world");
+}
+
+/// S12e — the arrival takes the empty cart a crossing left parked on the buffer (it rode through and stayed
+/// behind), but never a cart someone rides, a cart carrying anything, or a cart someone placed on the run-up.
+#[test]
+fn an_arrival_takes_only_an_empty_cart_left_by_a_crossing() {
+    let _g = WorldsRootGuard::new("gate-cart-which");
+    let mut world = World::new();
+    let keystone = build_arch(&mut world, BUFFER);
+    let mut ecs = hecs::World::new();
+    let stands = |_: Vec3| true;
+
+    // Someone's own cart, parked mid run-up: never taken, a fresh one comes.
+    let placed = crate::cart::spawn_cart(&mut ecs, run_up(8));
+    // A cart with cargo on the buffer: never taken.
+    let laden = crate::cart::spawn_cart(&mut ecs, BUFFER);
+    ecs.get::<&mut crate::cart::CartData>(laden).unwrap().cargo.slots[0] =
+        Some(crate::item::ItemStack::new_block(crate::block::STONE, 3));
+    let fresh = gates::spawn_arrival_cart(&world, &mut ecs, keystone, stands).expect("a fresh cart");
+    assert!(fresh != placed && fresh != laden);
+    assert_eq!(ecs.query::<&crate::cart::CartData>().iter().count(), 3);
+    assert_eq!(ecs.get::<&crate::cart::CartData>(placed).unwrap().cell, run_up(8), "the placed cart is not moved");
+    assert_eq!(ecs.get::<&crate::cart::CartData>(laden).unwrap().cell, BUFFER, "the laden cart is not moved");
+
+    // The fresh cart, now ridden and parked on the buffer: not taken while someone rides it.
+    ecs.get::<&mut crate::cart::CartData>(fresh).unwrap().cell = BUFFER;
+    ecs.get::<&mut crate::cart::CartData>(fresh).unwrap().speed = 0.0;
+    let mut ride = crate::riding::RideState::default();
+    crate::riding::mount(&mut ecs, fresh, &mut ride);
+    let other = gates::spawn_arrival_cart(&world, &mut ecs, keystone, stands).expect("another cart");
+    assert_ne!(other, fresh, "a ridden cart is never taken");
+    crate::riding::unmount(&mut ecs, fresh, &mut ride);
+    let _ = ecs.despawn(other);
+
+    // An empty, unridden cart left on the buffer by a crossing (no mark: the world was saved and reopened).
+    let left = crate::cart::spawn_cart(&mut ecs, BUFFER);
+    let _ = ecs.despawn(fresh);
+    let n = ecs.query::<&crate::cart::CartData>().iter().count();
+    let taken = gates::spawn_arrival_cart(&world, &mut ecs, keystone, stands).expect("a cart");
+    assert_eq!(taken, left, "the cart left on the buffer is taken");
+    assert_eq!(ecs.query::<&crate::cart::CartData>().iter().count(), n, "nothing new spawned");
+    let data = (*ecs.get::<&crate::cart::CartData>(taken).unwrap()).clone();
+    assert_eq!(data.cell, run_up(2));
+    assert_eq!(data.came_from, Some(run_up(1)));
+    assert!(data.speed > 0.0);
+}
