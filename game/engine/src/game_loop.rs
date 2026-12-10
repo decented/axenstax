@@ -1513,7 +1513,7 @@ impl super::GameState {
                 server.set_access_policy(true, list, blocklist);
             }
         }
-        // Tier 3 S13 review (Codex blocker): a letter that lapsed or changed while hosting takes its holder off
+        // Tier 3 S13 review (blocker): a letter that lapsed or changed while hosting takes its holder off
         // the allowlist (and out of the world) at a book push, within `LETTERS_LOOK_EVERY` seconds.
         if !frozen && self.online_host.as_mut().is_some_and(|host| host.letters_changed(now)) {
             let (book, blocks) = crate::contacts::load_local_book_with_blocks();

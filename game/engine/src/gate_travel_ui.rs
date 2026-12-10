@@ -153,7 +153,7 @@ pub fn draw_arch_window(
                 }
             }
             ui.separator();
-            // Tier 3 S13 review (Codex major): the lists scroll inside the window, so Tear up and Done stay in
+            // Tier 3 S13 review (major): the lists scroll inside the window, so Tear up and Done stay in
             // reach however many contacts and letters there are.
             egui::ScrollArea::vertical().max_height((bounds.height() * 0.55).max(120.0)).show(ui, |ui| {
             ui.label(SET_A_LINE);

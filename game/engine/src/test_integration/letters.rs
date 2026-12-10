@@ -62,7 +62,7 @@ fn a_letter_holder_rides_in_on_a_line_that_names_them_until_it_is_torn_up() {
         crate::gates_host::with_letters(&contacts_only, letters, &reader_blocks.lock().unwrap(), &Approvals::NotNeeded)
     }));
 
-    // A block in the host's files counts at once, before any push (review, Codex major).
+    // A block in the host's files counts at once, before any push (review, major).
     blocked.lock().unwrap().push(rider);
     let (_c, out) = join(&mut hs, &mut host, RIDER, 34, true);
     assert_eq!(out.refused().0, gates::NO_LINE, "a block beats a letter at once");

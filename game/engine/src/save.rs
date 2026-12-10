@@ -4890,7 +4890,7 @@ pub fn off_arena_folder(base: String) -> String {
 /// worlds directory (native) with a `_2`, `_3`, … suffix. CP19: a reserved
 /// name (`is_reserved_folder`) counts as taken.
 pub fn sanitize_folder_name(display_name: &str) -> String {
-    // Tier 3 S13 review (Codex major): a name that slugs to nothing takes "world" through the same collision
+    // Tier 3 S13 review (major): a name that slugs to nothing takes "world" through the same collision
     // and reservation checks as any other, so it never opens (and reads the letters of) an existing world.
     let base = slug_or_fallback(display_name).unwrap_or_else(|| "world".to_string());
     let base = off_arena_folder(base);

@@ -186,7 +186,7 @@ pub fn change(path: &Path, change: impl FnOnce(&mut Letters) -> Result<(), &'sta
 /// Through the writer the other world files use (also S12c's home lines, `home_lines`) (`save::write_atomic_unique_tmp`: the save fence), private
 /// to this user, then the folder synced.
 ///
-/// Review (Codex major): the temporary file is created private (0600 on Unix) before any byte is written, so
+/// Review (major): the temporary file is created private (0600 on Unix) before any byte is written, so
 /// no name or key is ever readable by another user, then synced and renamed over the file.
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write as _;

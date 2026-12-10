@@ -240,7 +240,7 @@ pub struct OnlineHost {
     /// Tier 3 S13 — this world's letters file (`<world dir>/letters.json`), read again at every offer and
     /// book push: a letter written or torn up counts at the next one.
     letters_path: std::path::PathBuf,
-    /// Review (Codex blocker) — the open letter holders as last looked at, and when (unix seconds): a letter
+    /// Review (blocker) — the open letter holders as last looked at, and when (unix seconds): a letter
     /// that lapses or is torn up while the host runs is noticed within [`LETTERS_LOOK_EVERY`].
     letters_seen: (Vec<[u8; 32]>, u64),
 }
@@ -483,7 +483,7 @@ impl OnlineHost {
         crate::letters::holders_at(&self.letters_path, crate::letters::now_secs())
     }
 
-    /// Review (Codex blocker) — whether this world's open letters changed since the host last looked (a letter
+    /// Review (blocker) — whether this world's open letters changed since the host last looked (a letter
     /// lapsed, or was written or torn up): asked by the game loop at most every [`LETTERS_LOOK_EVERY`] seconds,
     /// which then pushes the book, so a lapsed holder leaves the allowlist and, if seated, the world.
     pub fn letters_changed(&mut self, now: u64) -> bool {
@@ -1758,7 +1758,7 @@ pub(crate) mod tests {
         });
     }
 
-    /// Tier 3 S13 review (Codex blocker) — a running host notices a letter written, torn up or lapsed within
+    /// Tier 3 S13 review (blocker) — a running host notices a letter written, torn up or lapsed within
     /// `LETTERS_LOOK_EVERY` seconds (the game loop then pushes the book, which takes a lapsed holder off).
     #[test]
     fn a_running_host_notices_its_letters_change() {

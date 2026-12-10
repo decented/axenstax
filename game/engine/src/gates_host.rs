@@ -49,7 +49,7 @@ pub fn read_line_contacts(source: &crate::persona_store::BookSource, letters: &[
 /// household counts; the book and its blocks are still read from `source`'s files).
 ///
 /// Tier 3 S13: with this world's open `letters` (read now by the caller) through [`with_letters`] on the same
-/// read, so a holder newly blocked or no longer approved counts for nothing at once (review, Codex major).
+/// read, so a holder newly blocked or no longer approved counts for nothing at once (review, major).
 pub fn read_line_contacts_with(source: &crate::persona_store::BookSource, approvals: &Approvals, letters: &[[u8; 32]]) -> LineContacts {
     match crate::contacts::load_book_with_blocks(&source.stores()) {
         (book, SignetBlocks::Known(blocked)) => with_letters(&line_contacts(&book, &blocked, approvals), letters, &blocked, approvals),
