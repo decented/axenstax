@@ -575,3 +575,39 @@ fn two_ancestor_marks_with_the_same_two_words_show_two_lines() {
     tables.marks.get_mut(&own.key).unwrap().ancestors = vec![Some((d_a, a)), Some((d_a, a))];
     assert_eq!(crate::plan_claim::after_design_lines(&tables, Some(&d_child), Some(own.key)).len(), 1, "each mark once");
 }
+
+/// Tier 3 S14 (mutation follow-up) — the named file's gate asks the household's `NameTravels` for the persona
+/// it was made for, under the writers' lock: with no grant it refuses and runs no I/O; with a standing grant for
+/// that persona it runs; a grant for someone else does not count.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn the_named_gate_asks_name_travels_for_its_persona() {
+    use crate::capability::Capability;
+    use crate::plan_file_action::named_gate;
+    let mut h = Rigged::new("s14-named-gate");
+    let _live = crate::save::signed_in_as(Some(&h.child.to_hex()));
+    let here = h.here();
+    let seen = watch(here);
+    let ask = here.ask(0, Way::Out);
+    let grant = |who| Body::Grant { subject: Some(who), capability: Capability::NameTravels, scope: crate::capability::GrantScope::Standing, expires: None };
+
+    let mut ran = false;
+    assert_eq!(named_gate(ask, h.child, seen.clone(), h.rig.paths.clone())(&mut || ran = true), Err(crate::plan_name::NAMES_OFF));
+    assert!(!ran, "no grant: the named write runs nothing");
+
+    let sibling = h.sibling;
+    h.rig.add(&h.admin, grant(sibling)).unwrap();
+    let mut ran = false;
+    assert_eq!(named_gate(ask, h.child, seen.clone(), h.rig.paths.clone())(&mut || ran = true), Err(crate::plan_name::NAMES_OFF));
+    assert!(!ran, "a grant for someone else does not count");
+
+    let mut ran = false;
+    assert_eq!(gate(ask, seen.clone(), h.rig.paths.clone())(&mut || ran = true), Ok(()), "control: the plain gate does not ask");
+    assert!(ran);
+
+    let child = h.child;
+    h.rig.add(&h.admin, grant(child)).unwrap();
+    let mut ran = false;
+    assert_eq!(named_gate(ask, h.child, seen, h.rig.paths.clone())(&mut || ran = true), Ok(()), "the child's own grant opens it");
+    assert!(ran);
+}
