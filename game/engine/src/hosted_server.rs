@@ -6071,18 +6071,14 @@ impl HostedServer {
                             sp.player.reset_fall();
                             restored_at = Some(body_at);
                         }
-                        // Tier 3 S12a (D7), S12c — a seated Gate join rides out in a cart, else stands under the arch
+                        // Tier 3 S12a (D7) — a seated Gate join stands under the arch
                         // that named it, when a body can stand there: the body only
                         // (its spawn point stays its own). A dead life is restored
-                        // dead where it would be, as for any join.
+                        // dead where it would be, as for any join. S12c's cart, which
+                        // goes into the world, is placed only once nothing can refuse
+                        // the join (below, just before the JoinAccept).
                         #[cfg(not(target_arch = "wasm32"))]
                         if let Some(keystone) = gate_arch
-                            && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
-                            && let Some(at) = self.gate_arrival_in_cart(i, keystone)
-                        {
-                            // S12c (spec B §5.4) — seated in a fresh cart rolling out of the arch.
-                            restored_at = Some(at);
-                        } else if let Some(keystone) = gate_arch
                             && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
                             && let Some(at) = self.gate_arrival(keystone)
                         {
@@ -6092,16 +6088,6 @@ impl HostedServer {
                             sp.player.reset_fall();
                             restored_at = Some(at);
                         }
-                        // Where this slot starts: a restored body's spot, else
-                        // the spawn point it was created at (`join_spawn`) —
-                        // which is also where it respawns.
-                        let spawn = if let Some(at) = restored_at {
-                            at
-                        } else if let Some(sp) = self.server.players.get(i) {
-                            sp.spawn_pos
-                        } else {
-                            self.server.world_spawn()
-                        };
                         // Track 3 — server-identity proof bound to the client's
                         // nonce, if this server is provisioned. Native-only
                         // (crypto); WASM hosts never reach here with remotes.
@@ -6152,6 +6138,26 @@ impl HostedServer {
                             let _ = self.release_slot(i, Some("refused before the accept (test)"));
                             break;
                         }
+                        // Tier 3 S12c (spec B §5.4; fix round 1) — nothing refuses the join
+                        // past this point: a seated Gate join (not dead) rides out in a fresh
+                        // cart, else stays where the arrival above stood it.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(keystone) = gate_arch
+                            && !saved_joiner.as_ref().is_some_and(|saved| saved.is_dead())
+                            && let Some(at) = self.gate_arrival_in_cart(i, keystone)
+                        {
+                            restored_at = Some(at);
+                        }
+                        // Where this slot starts: a restored body's spot, else
+                        // the spawn point it was created at (`join_spawn`) —
+                        // which is also where it respawns.
+                        let spawn = if let Some(at) = restored_at {
+                            at
+                        } else if let Some(sp) = self.server.players.get(i) {
+                            sp.spawn_pos
+                        } else {
+                            self.server.world_spawn()
+                        };
                         let accept = protocol::JoinAcceptPacket {
                             inventory_mode: self.inventory_mode,
                             action_session,

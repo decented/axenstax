@@ -373,7 +373,7 @@ pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's li
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
-mod gate_travel_game; // Tier 3 S12a J3b — the GameState side: the gate trigger acted on at the frame boundary. Native only.
+pub(crate) mod gate_travel_game; // Tier 3 S12a J3b — the GameState side: the gate trigger acted on at the frame boundary. Native only.
 mod home_lines; // Tier 3 S12c — the way home kept on disk: far host persona -> home world folder (`home_lines.json`, per persona). Native only.
 mod gate_travel_ui; // Tier 3 S12a J3b-2 — the Travelling screen and the arch window (egui). Native only.
 mod gates_host; // Tier 3 S12a — the host book glue: the current Kin/Kith list and the one setter (D5, D13). Native only.
@@ -1708,17 +1708,20 @@ pub(crate) struct GameState {
     /// lobby while the Transit stands; `None` once it arrives, goes back, or is closed (`gate_travel_game`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) crossing: Option<crate::gate_travel::Crossing>,
-    /// Tier 3 S12c (spec B §5.3) — the far host a world reopened by the way home was left for: once it is
-    /// loaded, the rider comes out of the arch whose line names them, in a cart (`arrive_home_by_line`).
+    /// Tier 3 S12c (fix round 1) — the home line the ride out wrote (its persona's file, the far host and the
+    /// row), so the way home checks that world's identity and spends only that row. Read only while the
+    /// Transit it was written with stands.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) home_arrival: Option<(crate::gates::Persona, String)>,
+    pub(crate) transit_line: Option<crate::home_lines::Kept>,
     /// Tier 3 S12a (J3b-2) — a press on the Travelling screen, acted on at the next frame boundary.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) travel_press: Option<crate::gate_travel_ui::TravelPress>,
-    /// Tier 3 S12a (D8), S11b (S12a-09) — the world the way home (or Go back) queued to reopen: its open must
-    /// find a save there, never make a fresh world (`begin_load` takes it at every load).
+    /// Tier 3 S12a (D8), S11b (S12a-09), S12c — the world the way home (or Go back) queued to reopen: its open
+    /// must find a save there, never make a fresh world; once open the rider arrives in a cart and the home
+    /// line is spent. Carried with the queued load and taken by `begin_load` at every load (a failed open
+    /// drops it unspent), or dropped with a superseded or timed-out queued load.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) load_must_exist: Option<String>,
+    pub(crate) way_home_load: Option<crate::gate_travel_game::WayHomeLoad>,
     /// Tier 3 S12a (D13) — the open arch window's view: (keystone, view, when read). Read on open, after a
     /// change and every two seconds (the lamp reads the household files and the book).
     #[cfg(not(target_arch = "wasm32"))]
@@ -2635,11 +2638,11 @@ impl GameState {
             #[cfg(not(target_arch = "wasm32"))]
             crossing: None,
             #[cfg(not(target_arch = "wasm32"))]
-            home_arrival: None,
+            transit_line: None,
             #[cfg(not(target_arch = "wasm32"))]
             travel_press: None,
             #[cfg(not(target_arch = "wasm32"))]
-            load_must_exist: None,
+            way_home_load: None,
             #[cfg(not(target_arch = "wasm32"))]
             arch_view: None,
             #[cfg(not(target_arch = "wasm32"))]

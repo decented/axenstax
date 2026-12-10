@@ -60,6 +60,47 @@ pub(crate) fn read_file(path: &std::path::Path, max: u64) -> std::io::Result<Opt
     Ok(Some(bytes))
 }
 
+/// [`read_file`] for a file that must be a plain file, never waited on: a link, a FIFO, a device or a folder
+/// at `path` is refused before it is opened (opening a FIFO waits for a writer), the Unix open neither follows
+/// a link nor waits (`O_NOFOLLOW | O_NONBLOCK`), and what was opened is checked again. Missing is `None`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_regular_file(path: &std::path::Path, max: u64) -> std::io::Result<Option<Vec<u8>>> {
+    use std::io::Read as _;
+    let not_plain = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "not a plain file");
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_file() => {}
+        Ok(_) => return Err(not_plain()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let f = match options.open(path) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let meta = f.metadata()?;
+    if !meta.is_file() {
+        return Err(not_plain());
+    }
+    let too_large = || std::io::Error::new(std::io::ErrorKind::FileTooLarge, "a file past its read bound");
+    if meta.len() > max {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    f.take(max.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > max {
+        return Err(too_large());
+    }
+    Ok(Some(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

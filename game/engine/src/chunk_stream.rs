@@ -271,7 +271,9 @@ impl super::GameState {
         // S11b (S12a-09) — the way home's reopen must find its save: taken at every load, so it never reaches a
         // later one.
         #[cfg(not(target_arch = "wasm32"))]
-        let must_exist = self.load_must_exist.take().is_some_and(|home| home == self.world_name);
+        let way_home = self.way_home_load.take().filter(|w| w.home == self.world_name);
+        #[cfg(not(target_arch = "wasm32"))]
+        let must_exist = way_home.is_some();
         let mut load_result = if !self.persists_locally() {
             None
         } else {
@@ -716,7 +718,9 @@ impl super::GameState {
         // Tier 3 S12c (spec B §5.3) — a world reopened by the way home: the rider comes out of the arch
         // that names the far host, in a cart (`gate_travel_game`).
         #[cfg(not(target_arch = "wasm32"))]
-        self.arrive_home_by_line();
+        if let Some(way_home) = way_home {
+            self.arrive_home_by_line(way_home);
+        }
         // The start the player was finally given (a "Near village" or biome
         // preference moves it off the world spawn `start_at` recorded) is the
         // respawn point, so a first death does not send them back to a world

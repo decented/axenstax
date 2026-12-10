@@ -235,12 +235,8 @@ impl crate::GameState {
             return;
         }
         let transit = departure.transit(home);
-        // S12c (spec B §5.3) — the way home survives an app restart: kept on disk, in this persona's folder.
-        if let Some(path) = crate::home_lines::current_path()
-            && let Err(why) = crate::home_lines::keep_at(&path, &transit.far_host, &transit.home_world)
-        {
-            log::warn!("gate: the way home was not written to disk ({why}); it is kept for this run only");
-        }
+        // S12c (spec B §5.3) — the way home survives an app restart: kept on disk, in the crossing persona's folder.
+        self.transit_line = Self::keep_home_line(&transit);
         self.transit = Some(transit);
         self.crossing = Some(Crossing::Underway { to: departure.display_name.clone(), said: None });
         self.start_online_prep(departure.intent(), Some(departure.generation));
@@ -253,31 +249,40 @@ impl crate::GameState {
     ///
     /// S12c — with no Transit in memory (the app was closed while away), the signed-in persona's home line for
     /// the host this client is joined to (`home_lines`) is the way home, judged by the same rule.
+    ///
+    /// Fix round 1 — the line's world must still be the world that was left, recorded as the rider's own
+    /// (`home_lines::check_home`); otherwise nothing is opened.
     fn ride_home(&mut self) {
         let joined = self.joined_host.as_ref().map(|h| h.persona);
         let generation = crate::signet::native_signer::generation();
-        let from_disk = self.transit.is_none().then(|| {
-            let signed_in = Self::owner_persona_bytes()?;
-            let far = joined?;
-            let home_world = crate::home_lines::current_path().and_then(|p| crate::home_lines::home_at(&p, &far))?;
-            Some(gate_travel::Transit { persona: signed_in, sign_in_generation: generation, far_host: far, home_world })
-        });
-        let Some(transit) = self.transit.as_ref().or(from_disk.as_ref().and_then(Option::as_ref)) else {
-            return self.say_in_your_list();
+        let signed_in = Self::owner_persona_bytes();
+        let (transit, kept) = if let Some(transit) = self.transit.clone() {
+            let kept = self.transit_kept(&transit);
+            (transit, kept)
+        } else {
+            // From the disk: the signed-in persona's own file, the row for the host this client is joined to.
+            let read = (|| {
+                let (persona, far) = (signed_in?, joined?);
+                let path = crate::home_lines::path_for(&persona)?;
+                let line = crate::home_lines::home_at(&path, &far)?;
+                let transit = gate_travel::Transit {
+                    persona,
+                    sign_in_generation: generation,
+                    far_host: far,
+                    home_world: line.world.clone(),
+                };
+                Some((transit, Some(crate::home_lines::Kept { path, far, line })))
+            })();
+            let Some(read) = read else { return self.say_in_your_list() };
+            read
         };
-        let far = transit.far_host;
         let home = transit
-            .way_home(
-                Self::owner_persona_bytes(),
-                crate::signet::native_signer::generation(),
-                joined,
-                crate::save::world_exists,
-            )
+            .way_home(signed_in, generation, joined, |world| Self::home_is_there(world, &transit, kept.as_ref()))
             .map(str::to_string);
         match home {
             Ok(home) => {
                 if self.leave_world(SaveChoice::Save, ExitTo::Lobby) {
-                    self.reopen_home(home, far);
+                    self.reopen_home(home, transit.far_host, kept);
                 }
             }
             Err(_) => self.say_in_your_list(),
@@ -292,27 +297,29 @@ impl crate::GameState {
         };
         let signed_in = Self::owner_persona_bytes();
         let generation = crate::signet::native_signer::generation();
-        if !transit.survives(signed_in, generation) || !crate::save::world_exists(&transit.home_world) {
+        let kept = self.transit_kept(transit);
+        if !transit.survives(signed_in, generation) || !Self::home_is_there(&transit.home_world, transit, kept.as_ref()) {
             self.transit = None;
+            self.transit_line = None;
             return false;
         }
         let (home, far) = (transit.home_world.clone(), transit.far_host);
-        self.reopen_home(home, far);
+        self.reopen_home(home, far, kept);
         true
     }
 
     /// Reopen `home` LOCALLY (D8, O-3 reversed: no listener, no invite) through the lobby's own Load, and spend
     /// the Transit. Called only once its save is known to exist (a missing world is never created fresh).
     ///
-    /// S12c — the home line to `far` is spent with it, and the rider arrives in a cart at the arch that names
-    /// `far` once the world is open (`arrive_home_by_line`).
-    fn reopen_home(&mut self, home: String, far: crate::gates::Persona) {
+    /// S12c — the rider arrives in a cart at the arch that names `far` once the world is open, and the home
+    /// line `kept` is spent then (`arrive_home_by_line`): carried with the queued load, so a failed or
+    /// superseded open spends nothing and leaves no arrival for a later load.
+    fn reopen_home(&mut self, home: String, far: crate::gates::Persona, kept: Option<crate::home_lines::Kept>) {
         self.transit = None;
+        self.transit_line = None;
         self.crossing = None;
-        Self::forget_home_line(&far);
-        self.home_arrival = Some((far, home.clone()));
         // S12a-09: the save was there at the check; if it has gone by the open, nothing is made.
-        self.load_must_exist = Some(home.clone());
+        self.way_home_load = Some(WayHomeLoad { home: home.clone(), far, kept });
         self.pending_menu_action = Some((
             crate::menu::MenuAction::LoadWorld(home, crate::spawn_pref::SpawnPref::default()),
             web_time::Instant::now(),
@@ -407,9 +414,12 @@ impl crate::GameState {
                 }
                 TravelPress::Close => {
                     // D8 "cancel": the Transit goes (S12c: and its home line), and the world stays in the list.
-                    if let Some(t) = self.transit.take() {
-                        Self::forget_home_line(&t.far_host);
+                    if let Some(t) = self.transit.take()
+                        && let Some(kept) = self.transit_kept(&t)
+                    {
+                        kept.spend();
                     }
+                    self.transit_line = None;
                     self.crossing = None;
                 }
             }
@@ -688,14 +698,63 @@ mod tests {
     }
 }
 
+/// S12c (fix round 1) — a reopen queued by the way home (or Go back), carried with its queued load.
+#[derive(Clone, Debug)]
+pub(crate) struct WayHomeLoad {
+    /// The home world's folder: the open must find its save.
+    pub home: String,
+    /// The far host whose arch's line the rider arrives at.
+    pub far: crate::gates::Persona,
+    /// The home line to spend once the world has opened.
+    pub kept: Option<crate::home_lines::Kept>,
+}
+
 impl crate::GameState {
-    /// S12c — remove the signed-in persona's home line to `far` (a failure is only logged: a row left behind
-    /// is a way home the player still has).
-    fn forget_home_line(far: &crate::gates::Persona) {
-        if let Some(path) = crate::home_lines::current_path()
-            && let Err(why) = crate::home_lines::forget_at(&path, far)
-        {
-            log::warn!("gate: the used way home was not removed from disk ({why})");
+    /// S12c (fix round 1) — write the home line for a crossing whose saving leave just landed: into the file of
+    /// the persona that crossed, only while it is still signed in under the sign-in it crossed with (a sign-in
+    /// change in between writes nothing; the Transit does not survive it either), and only for a world
+    /// recorded as that persona's. The row is returned even when the write failed, so this run's way home still
+    /// checks the world's identity.
+    fn keep_home_line(transit: &gate_travel::Transit) -> Option<crate::home_lines::Kept> {
+        if !transit.survives(Self::owner_persona_bytes(), crate::signet::native_signer::generation()) {
+            log::info!("gate: the sign-in changed during the ride out; no way home is written");
+            return None;
+        }
+        let path = crate::home_lines::path_for(&transit.persona)?;
+        let line = match crate::home_lines::departing_line(&transit.home_world, &transit.persona) {
+            Ok(line) => line,
+            Err(why) => {
+                log::warn!("gate: no way home is written to disk ({why}); it is kept for this run only");
+                return None;
+            }
+        };
+        if let Err(why) = crate::home_lines::keep_at(&path, &transit.far_host, &line) {
+            log::warn!("gate: the way home was not written to disk ({why}); it is kept for this run only");
+        }
+        Some(crate::home_lines::Kept { path, far: transit.far_host, line })
+    }
+
+    /// The row the standing Transit's ride out wrote, if it is that crossing's.
+    fn transit_kept(&self, transit: &gate_travel::Transit) -> Option<crate::home_lines::Kept> {
+        self.transit_line.clone().filter(|k| {
+            k.far == transit.far_host
+                && k.line.world == transit.home_world
+                && crate::home_lines::path_for(&transit.persona).as_ref() == Some(&k.path)
+        })
+    }
+
+    /// Whether the home world is there to reopen: with a home line, the world it names, still recorded as the
+    /// rider's (`home_lines::check_home`); without one (its write was refused), a save in the folder.
+    fn home_is_there(world: &str, transit: &gate_travel::Transit, kept: Option<&crate::home_lines::Kept>) -> bool {
+        match kept {
+            Some(kept) => match crate::home_lines::check_home(&kept.line, &transit.persona) {
+                Ok(()) => true,
+                Err(why) => {
+                    log::warn!("gate: the way home does not open '{world}': {why}");
+                    false
+                }
+            },
+            None => crate::home_lines::under_worlds_root(world) && crate::save::world_exists(world),
         }
     }
 
@@ -703,10 +762,14 @@ impl crate::GameState {
     /// seat 0 in a fresh cart on the run-up of the arch whose line names the far host, two cells out from the
     /// buffer and rolling away from the arch (as the far side's arrival, `gates::arrival_cart_cells`); else on
     /// the buffer when a body can stand there; else at its spawn point. Nothing when this load is not one.
-    pub(crate) fn arrive_home_by_line(&mut self) {
-        let Some((far, home)) = self.home_arrival.take() else { return };
+    pub(crate) fn arrive_home_by_line(&mut self, way_home: WayHomeLoad) {
+        let WayHomeLoad { home, far, kept } = way_home;
         if self.joined() || self.joined_push_only || self.world_name != home {
             return;
+        }
+        // The home world has opened: the way home is used.
+        if let Some(kept) = kept {
+            kept.spend();
         }
         let line = self.world.gates.lines().find(|(_, l)| l.destination == far).map(|(c, _)| c);
         let Some(keystone) = line else {

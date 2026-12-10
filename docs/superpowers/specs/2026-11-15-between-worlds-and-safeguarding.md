@@ -1171,26 +1171,42 @@ disk. No protocol, `WorldSave` field or block was added.
   at cart speed, with the joiner seated in it as any joiner who mounts a cart is (`GameServer::seat`, so the body is pinned
   and the next `StateUpdate.own_riding` tells the client). The one rule is `gates::spawn_arrival_cart`, used at both ends;
   the far side is `HostedServer::gate_arrival_in_cart`, spawning into the world and entities the authority holds at the
-  join (a lending host's own). When the arch is not laid out, a cart already stands on that cell, or a body could not stand
+  join (a lending host's own). The cart is placed only once nothing can refuse the join, immediately before the
+  `JoinAccept` is built (fix round 1: a join refused at the action session, the gameplay attachment or the personal
+  snapshot used to leave its cart in the host's world). When the arch is not laid out, a cart already stands on that cell, or a body could not stand
   there, nothing is spawned and the rider stands on the buffer as before (else the ordinary restore or join spawn). A dead
   life is restored dead, as before; spawn protection is unchanged. The arrival cart rolls to the far end of the run-up and
   parks there like any cart.
 - *The way home on disk (§5.3, "A host leaving their own world").* When a ride out's saving leave lands, the rider's machine
-  writes `{ far host persona hex -> home world folder }` to `home_lines.json` in the signed-in persona's own folder
-  (`profile/personas/<npub hex>/`, `persona_store::Stores::home_lines`; nothing is written signed out), private to this user
-  (0600 temporary file, renamed). A ride through a far arch that finds no Transit in memory (the app was closed while away)
-  reads the row for the host the client is joined to and judges it by the Transit's own rule (`Transit::way_home`: the
-  persona signed in now, the joined host the line named, the home save still there). The row is spent when the way home or
-  Go back is used, dropped when the Travelling screen is closed, and replaced by a newer crossing to the same host. The file
-  is read under a 16 KiB bound and keeps at most 32 rows; a file that cannot be read holds no way home. The sign-in
+  writes `{ far host persona hex -> home world folder, its created_at and seed }` to `home_lines.json` in the folder of the
+  persona that crossed (`profile/personas/<npub hex>/`, `home_lines::path_for`, chosen from the crossing, never from
+  whoever is signed in after the save; nothing is written when the sign-in changed during the saving leave, nor for a
+  world whose `world_meta.json` does not record that persona as its owner), private to this user (0600 temporary file,
+  renamed). A ride through a far arch that finds no Transit in memory (the app was closed while away) reads the row for the
+  host the client is joined to and judges it by the Transit's own rule (`Transit::way_home`: the persona signed in now, the
+  joined host the line named) and `home_lines::check_home`: the folder is one name as the game makes them
+  (`home_lines::plain_folder`: lower-case letters, digits, `_`, `-`, never a reserved name, a dot or a drive prefix), a
+  real folder directly under the resolved worlds folder whose `world.dat` and `world_meta.json` are plain files (no link
+  leads out), and the world there has the row's `created_at` and seed and records the rider as its owner. Anything else
+  opens nothing ("in your list"). The same check runs for the in-memory Transit (with the row it wrote). The row is
+  spent once the home world has opened (the queued load carries it, `gate_travel_game::WayHomeLoad`; a failed,
+  superseded or timed-out load spends nothing and leaves no arrival for a later load), and only when it is still the row
+  that crossing wrote; it is dropped when the Travelling screen is closed and replaced by a newer crossing to the same
+  host. The file is read under a 16 KiB bound as a plain file (a link, FIFO or device there is refused before any open;
+  on Unix the open is `O_NOFOLLOW | O_NONBLOCK`) and keeps at most 32 rows; a file that cannot be read holds no way home.
+  A change takes the file's lock without waiting (`file_lock::try_lock_exclusive`): when another process holds it,
+  nothing is written and it is logged (a ride out keeps its way home for this run only). The sign-in
   generation is not kept on disk (it counts within one run of the app), so a row belongs to the persona, whichever sign-in.
 - *Home in a cart (§5.3).* The world reopened by the way home or Go back is loaded as before, then (`arrive_home_by_line`,
   at the load's common tail) seat 0 is put in a fresh cart two cells out on the run-up of the arch whose line names the far
   host, rolling away from the arch; else on the buffer, when a body can stand there; else at its spawn point (also when no
   arch names that host any more).
-- *Known limits.* An arrival cart is a cart like any other: it stays in the world where it parks. A home line left by a
+- *Known limits.* An arrival cart is a cart like any other: it stays in the world where it parks, so carts gather at the
+  end of a busy run-up (there is no existing despawn for an empty parked cart to reuse). A home line left by a
   crossing that never reached the far world (the app closed on the Travelling screen) stays until it is used, replaced or
-  the screen is closed on a later crossing to that host. The Go back and restart paths are proved by the headless game
+  the screen is closed on a later crossing to that host. A legacy world with no `world_meta.json`, or one not recorded as the
+  rider's, gets no line on disk (the in-memory way home still works in that run). A far cart can park before a slow client
+  has loaded, so the rider may first see it standing at the run-up's end. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
 
 ## 6. Red-line check

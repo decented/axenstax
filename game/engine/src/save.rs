@@ -1608,6 +1608,15 @@ pub(crate) fn lock_beside(path: &std::path::Path) -> std::io::Result<fs::File> {
     crate::file_lock::lock_exclusive(&dir.join(format!(".{name}.lock")), 0o600, false)
 }
 
+/// [`lock_beside`] without waiting (`Ok(None)`: another holder has it now). For a caller on the frame path.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn try_lock_beside(path: &std::path::Path) -> std::io::Result<Option<fs::File>> {
+    let dir = path.parent().filter(|d| !d.as_os_str().is_empty()).ok_or_else(|| std::io::Error::other("no folder"))?;
+    let name = path.file_name().ok_or_else(|| std::io::Error::other("no file name"))?.to_string_lossy();
+    fs::create_dir_all(dir)?;
+    crate::file_lock::try_lock_exclusive(&dir.join(format!(".{name}.lock")), 0o600)
+}
+
 /// [`write_atomic`] through a temp name no other writer uses: `<path>.<pid>.<n>.tmp`.
 /// For a file that another process also replaces (the policy files in the identity
 /// directory, which the console writes too): with the shared `<path>.tmp` one

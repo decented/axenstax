@@ -11265,14 +11265,14 @@ impl super::GameState {
                         self.pending_menu_action = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
-                            self.load_must_exist = None;
+                            self.way_home_load = None;
                         }
                     }
                     QueuedLaunch::TimedOut => {
                         self.pending_menu_action = None;
                         #[cfg(not(target_arch = "wasm32"))]
                         {
-                            self.load_must_exist = None;
+                            self.way_home_load = None;
                         }
                         menu_state.notice =
                             Some(crate::world_exit::QUEUED_LAUNCH_TIMED_OUT.to_string());

@@ -34,6 +34,26 @@ pub(crate) fn lock_exclusive(lock_file: &Path, mode: u32, read_only_fallback: bo
     Ok(file)
 }
 
+/// [`lock_exclusive`] without waiting: `Ok(None)` when another holder has the lock now. On Unix the lock file
+/// is opened without waiting either (`O_NONBLOCK`), so a special file there cannot hold the caller up.
+pub(crate) fn try_lock_exclusive(lock_file: &Path, mode: u32) -> io::Result<Option<fs::File>> {
+    let mut options = fs::OpenOptions::new();
+    options.create(true).read(true).write(true).truncate(false);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(mode).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let file = options.open(lock_file)?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(fs::TryLockError::WouldBlock) => Ok(None),
+        Err(fs::TryLockError::Error(e)) => Err(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

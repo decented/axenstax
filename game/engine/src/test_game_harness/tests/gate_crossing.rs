@@ -483,7 +483,7 @@ fn game_harness_the_way_home_is_kept_on_disk() {
     let (mut hs, mut host, far_keystone) = far_host("gate-disk-far");
     let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x3D);
     let path = crate::home_lines::current_path().expect("a signed-in persona's file");
-    assert_eq!(crate::home_lines::home_at(&path, &persona_of(OTHER)).as_deref(), Some(h.home.as_str()), "kept on disk");
+    assert_eq!(crate::home_lines::home_at(&path, &persona_of(OTHER)).map(|l| l.world).as_deref(), Some(h.home.as_str()), "kept on disk");
     h.hg.state.transit = None;
     ride_home_from_far(&mut h, &mut hs, &mut host, far_keystone, slot);
     finish();
