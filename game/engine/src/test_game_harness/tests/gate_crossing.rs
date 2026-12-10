@@ -191,7 +191,9 @@ fn arrive_far(
         hs.server.players[slot].spawn_pos,
     );
     let body = hs.server.players[slot].player.pos;
-    assert!(near(body) && hs.server.players[slot].riding.is_some(), "and so is the far server's body, seated: {body:?}");
+    // The far server ticked on while the client loaded, so its body has rolled on out along the run-up.
+    let rolled_out = body.x.floor() as i32 == two_out.0 && body.z <= two_out.2 as f32 + 1.0 && (body.y - two_out.1 as f32).abs() < 1.5;
+    assert!(rolled_out && hs.server.players[slot].riding.is_some(), "and the far server's body is seated, rolling out: {body:?}");
     for _ in 0..10 {
         host.lend_tick(hs);
         h.hg.state.harness_frame();
