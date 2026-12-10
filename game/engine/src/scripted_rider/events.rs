@@ -23,10 +23,10 @@ pub(crate) fn event(started: Instant, name: &str, fields: Value) -> Value {
     Value::Object(map)
 }
 
-/// A persona as an npub.
-pub(crate) fn npub(pk: &Persona) -> String {
+/// A persona as an npub (`None`, printed as null, for bytes that are no key).
+pub(crate) fn npub(pk: &Persona) -> Option<String> {
     use nostr::ToBech32 as _;
-    nostr::PublicKey::from_slice(pk).ok().and_then(|k| k.to_bech32().ok()).unwrap_or_else(|| hex::encode(pk))
+    nostr::PublicKey::from_slice(pk).ok().and_then(|k| k.to_bech32().ok())
 }
 
 /// A persona from an npub or 64 hex characters.
@@ -60,7 +60,7 @@ pub(crate) fn owner() -> Option<Persona> {
 
 /// Who a tag names, among this machine's contacts and the persona signed in (the same match the lamp makes).
 fn dest_of(salt: &[u8; 32], tag: &[u8; 32], candidates: &[Persona]) -> Option<String> {
-    crate::gates_wire::match_tag(salt, tag, candidates.iter()).map(|p| npub(&p))
+    crate::gates_wire::match_tag(salt, tag, candidates.iter()).and_then(|p| npub(&p))
 }
 
 /// What the observer last saw, so it reports changes only.
@@ -77,6 +77,8 @@ pub(crate) struct Observer {
     landed: bool,
     /// The arch this client last landed under (this connection).
     landed_at: Option<Cell>,
+    /// In the far world for a while without a landing (this connection).
+    unconfirmed: bool,
     told: BTreeMap<Cell, (Lamp, Option<String>)>,
     entered: Option<(Cell, u8, [u8; 32])>,
     own_entered: bool,
@@ -177,6 +179,7 @@ impl Observer {
             self.entered = None;
             self.landed = false;
             self.landed_at = None;
+            self.unconfirmed = false;
             self.playing_since = None;
             if let Some(p) = now {
                 self.away = true;
@@ -242,12 +245,12 @@ impl Observer {
                 self.landed = true;
                 self.landed_at = Some(k);
                 out.push(ev("landed", json!({ "host": host.map(|p| npub(&p)), "keystone": cell(k), "cell": cell(c), "in_arrival_cart": true })));
-            } else if playing_since.elapsed() > std::time::Duration::from_secs(15) {
+            } else if !self.unconfirmed && playing_since.elapsed() > std::time::Duration::from_secs(15) {
                 // In the far world, but never seen seated on a told arch's run-up (an arrival stood on the buffer,
-                // or a plain join): landed all the same, and the log says where.
-                self.landed = true;
+                // or a plain join). Reported, and never taken as a landing: the next ride needs one.
+                self.unconfirmed = true;
                 let c = (at.x.floor() as i32, at.y.floor() as i32, at.z.floor() as i32);
-                out.push(ev("landed", json!({ "host": host.map(|p| npub(&p)), "keystone": null, "cell": cell(c), "in_arrival_cart": false })));
+                out.push(ev("arrived_unconfirmed", json!({ "host": host.map(|p| npub(&p)), "cell": cell(c) })));
             }
         }
     }
@@ -275,9 +278,14 @@ impl Observer {
         self.roster = now;
     }
 
-    /// The keystone this client landed under, else the first arch it was told of (this connection).
+    /// The keystone this client landed under (this connection): where its next ride boards.
     pub(crate) fn far_arch(&self) -> Option<Cell> {
-        self.landed_at.or_else(|| self.told.keys().next().copied())
+        self.landed_at
+    }
+
+    /// In the far world without a confirmed landing (this connection).
+    pub(crate) fn unconfirmed(&self) -> bool {
+        self.unconfirmed
     }
 
     /// Whether this client has landed in its arrival cart (this connection).

@@ -69,8 +69,9 @@ pub(crate) struct Opts {
     pub world: Option<String>,
     /// Make the world when there is none (a fresh world, the lobby's defaults).
     pub create: bool,
-    /// Lay out an arch (a fixture: platform, track, posts, lamp) when the world has none.
-    pub build_arch: bool,
+    /// The rider's own world is a test fixture: an arch is laid out when it has none, a parked cart is put at
+    /// the run-up's start, and the body is set down beside it. Without it nothing in the world is changed.
+    pub fixture: bool,
     /// The arch to use, by its keystone.
     pub arch: Option<(i32, i32, i32)>,
     /// Set the arch's line to this persona at start (through the arch window's setter).
@@ -86,8 +87,8 @@ pub(crate) struct Opts {
 }
 
 pub(crate) const USAGE: &str = "usage:
-  axenstax-rider host  --world NAME [--create] [--build-arch] [--arch X,Y,Z] [--line NPUB] [--print-invite] [--commands FILE]
-  axenstax-rider ride  --world NAME [--create] [--build-arch] [--arch X,Y,Z] [--line NPUB] [--commands FILE]
+  axenstax-rider host  --world NAME [--create] [--fixture] [--arch X,Y,Z] [--line NPUB] [--print-invite] [--commands FILE]
+  axenstax-rider ride  --world NAME [--create] [--fixture] [--arch X,Y,Z] [--line NPUB] [--commands FILE]
   axenstax-rider visit --invite LINK
   common: [--signin-timeout SECS] (default 180)
 commands (stdin or --commands FILE, one per line): ride | set_line NPUB | clear_line | go_back | status | quit";
@@ -106,7 +107,7 @@ impl Opts {
             role,
             world: None,
             create: false,
-            build_arch: false,
+            fixture: false,
             arch: None,
             line: None,
             print_invite: false,
@@ -119,7 +120,7 @@ impl Opts {
             match flag.as_str() {
                 "--world" => o.world = Some(value()?),
                 "--create" => o.create = true,
-                "--build-arch" => o.build_arch = true,
+                "--fixture" => o.fixture = true,
                 "--arch" => o.arch = Some(parse_cell(&value()?)?),
                 "--line" => o.line = Some(events::parse_persona(&value()?)?),
                 "--print-invite" => o.print_invite = true,
@@ -133,13 +134,21 @@ impl Opts {
             }
         }
         match o.role {
-            Role::Host | Role::Ride if o.world.as_deref().is_none_or(|w| w.trim().is_empty()) => {
-                Err(format!("{} needs --world NAME", o.role.name()))
+            Role::Host | Role::Ride if o.world.is_none() => Err(format!("{} needs --world NAME", o.role.name())),
+            Role::Host | Role::Ride if !o.world.as_deref().is_some_and(plain_folder_name) => {
+                Err("--world takes a world's folder name: 1 to 32 letters, digits, '-' or '_', not starting with '_' or '-'".into())
             }
             Role::Visit if o.invite.is_none() => Err("visit needs --invite LINK".into()),
             _ => Ok(o),
         }
     }
+}
+
+/// A world folder name as the lobby makes them (`save::sanitize_folder_name`): never a path.
+fn plain_folder_name(name: &str) -> bool {
+    (1..=32).contains(&name.len())
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !name.starts_with(['-', '_'])
 }
 
 fn parse_cell(s: &str) -> Result<(i32, i32, i32), String> {

@@ -10,8 +10,11 @@ const NPUB_HEX: &str = "7e7e9c42a91bfef19fa929e5fda1b72e0ebc1a4c1141673e2794234d
 
 #[test]
 fn options_name_a_role_and_a_world() {
-    let o = Opts::parse(&args("host --world b-world --build-arch --print-invite --commands /tmp/cmds")).unwrap();
-    assert_eq!((o.role, o.world.as_deref(), o.build_arch, o.print_invite), (Role::Host, Some("b-world"), true, true));
+    let o = Opts::parse(&args("host --world b-world --fixture --print-invite --commands /tmp/cmds")).unwrap();
+    assert_eq!((o.role, o.world.as_deref(), o.fixture, o.print_invite), (Role::Host, Some("b-world"), true, true));
+    for bad in ["../x", "/tmp/w", "a/b", ".hidden", "_x", "", "a b"] {
+        assert!(Opts::parse(&[String::from("ride"), "--world".into(), bad.into()]).is_err(), "{bad:?} is no folder name");
+    }
     assert_eq!(o.commands.as_deref(), Some(std::path::Path::new("/tmp/cmds")));
     let o = Opts::parse(&args(&format!("ride --world home --arch 1,-2,3 --line {NPUB_HEX} --signin-timeout 9"))).unwrap();
     assert_eq!((o.arch, o.signin_timeout), (Some((1, -2, 3)), Duration::from_secs(9)));
@@ -29,7 +32,7 @@ fn the_flags_are_these_and_none_skips_a_check() {
     let mut flags: Vec<&str> = flags.into_iter().collect();
     flags.sort_unstable();
     flags.dedup();
-    assert_eq!(flags, ["--arch", "--build-arch", "--commands", "--create", "--invite", "--line", "--print-invite", "--signin-timeout", "--world"]);
+    assert_eq!(flags, ["--arch", "--commands", "--create", "--fixture", "--invite", "--line", "--print-invite", "--signin-timeout", "--world"]);
 }
 
 #[test]
@@ -40,7 +43,7 @@ fn commands_are_plain_or_json() {
     assert_eq!(p(r#"{"cmd":"status"}"#), Ok(Command::Status));
     let pk = events::parse_persona(NPUB_HEX).unwrap();
     assert_eq!(p(&format!("set_line {NPUB_HEX}")), Ok(Command::SetLine(pk)));
-    let npub = events::npub(&pk);
+    let npub = events::npub(&pk).unwrap();
     assert!(npub.starts_with("npub1"));
     assert_eq!(p(&format!(r#"{{"cmd":"set_line","to":"{npub}"}}"#)), Ok(Command::SetLine(pk)));
     assert_eq!(p("clear_line"), Ok(Command::ClearLine));

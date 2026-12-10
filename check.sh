@@ -243,17 +243,40 @@ fi
 
 section "no test tooling in the player binary"
 # The scripted rider (feature `scripted-rider`, docs/testing/scripted-rider.md) must never reach a player
-# build: the engine binary built above, without the feature, must not hold its marker.
-engine_bin="${CARGO_TARGET_DIR:-$ROOT/game/engine/target}/$PROFILE_LABEL/axenstax-engine"
-if [ ! -f "$engine_bin" ]; then
-    fail "engine binary not found at $engine_bin"
-    failures=$((failures + 1))
-elif grep -aq "axenstax-scripted-rider" "$engine_bin"; then
-    fail "the engine binary contains the scripted rider"
-    failures=$((failures + 1))
-else
-    ok "the engine binary holds no scripted rider"
+# build. Cargo's own record of the build above (a no-op rebuild, read as JSON) must show the engine built
+# without the feature and no rider binary; then the engine binary Cargo names must not hold the marker.
+rider_verdict=$(cd game/engine && cargo build $PROFILE_FLAG --message-format=json 2>/dev/null | python3 -c '
+import json, subprocess, sys
+exe, bad = None, []
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("reason") != "compiler-artifact" or not m.get("package_id", "").count("axenstax-engine"):
+        continue
+    if "scripted-rider" in m.get("features", []):
+        bad.append("built with the scripted-rider feature")
+    if m["target"]["name"] == "axenstax-rider":
+        bad.append("the rider binary was built")
+    if m["target"]["name"] == "axenstax-engine" and m.get("executable"):
+        exe = m["executable"]
+if exe is None:
+    bad.append("no engine binary in the build record")
+else:
+    rc = subprocess.run(["grep", "-aq", "axenstax-scripted-rider", exe]).returncode
+    if rc == 0:
+        bad.append("the engine binary holds the marker: " + exe)
+    elif rc != 1:
+        bad.append("could not read " + exe)
+print("; ".join(bad) if bad else "clean")
+')
+if [ "$rider_verdict" = "clean" ]; then
+    ok "the engine build holds no scripted rider"
     verified+=("no rider in the engine binary")
+else
+    fail "scripted rider check: ${rider_verdict:-no answer}"
+    failures=$((failures + 1))
 fi
 
 section "licence audit (cargo-deny)"

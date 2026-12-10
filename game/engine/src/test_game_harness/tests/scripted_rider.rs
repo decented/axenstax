@@ -99,7 +99,7 @@ fn stand_in(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
 }
 
 fn is(who: [u8; 32]) -> impl Fn(&Value) -> bool {
-    move |e: &Value| e["host"] == events_npub(&persona_of(who))
+    move |e: &Value| e["host"] == Value::from(events_npub(&persona_of(who)))
 }
 
 /// The three-world run (`gate_crossing::game_harness_a_joiner_rides_on_across_three_worlds`) with every ride
@@ -119,7 +119,7 @@ fn game_harness_the_scripted_rider_rides_a_to_b_to_c_and_home() {
     push(&mut hs, &b_book, crate::test_integration::gate_join::known());
     let (mut cs, mut chost, _c_keystone) = onward_host("rider-three-c");
     let home = h.home.clone();
-    let mut run = Run::new(&["ride", "--world", &home]);
+    let mut run = Run::new(&["ride", "--world", &home, "--fixture"]);
     let npub = |who| Value::from(events_npub(&persona_of(who)));
 
     // Ready at home: signed in as the rider, the arch found with its line to B, the lamp green.
@@ -202,7 +202,7 @@ fn game_harness_the_scripted_host_hosts_sets_lines_and_reports_its_joiners() {
     hg.state.test_prep = Some(Ok(finished_prep()));
     hg.state.test_relay = Some(Box::new(hub.client()));
     let rider = hex::encode(persona_of(RIDER));
-    let mut run = Run::new(&["host", "--world", name, "--build-arch", "--line", &rider, "--print-invite"]);
+    let mut run = Run::new(&["host", "--world", name, "--fixture", "--line", &rider, "--print-invite"]);
     let deadline = Instant::now() + CROSSING_DEADLINE;
     while !run.d.is_ready() {
         assert!(Instant::now() < deadline, "the host never got ready: {:#?}", run.events);

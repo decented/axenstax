@@ -237,8 +237,11 @@ impl Driver {
         if crate::save::world_exists(&name) {
             s.pending_menu_action = Some((crate::menu::MenuAction::LoadWorld(name, crate::spawn_pref::SpawnPref::Default), web_time::Instant::now()));
         } else if self.opts.create {
-            s.world_name = name.clone();
-            s.mode = GameMode::Loading(crate::loading_screen::LoadingState::new(name));
+            // As the lobby's Create does with its defaults: the world's meta written, then its Play.
+            if let Err(e) = crate::save::save_world_meta(&name, &crate::save::WorldMeta::new(&name)) {
+                return self.fatal("world", &format!("The world could not be made: {e}"), 2);
+            }
+            s.pending_menu_action = Some((crate::menu::MenuAction::LoadWorld(name, crate::spawn_pref::SpawnPref::Default), web_time::Instant::now()));
         } else {
             return self.fatal("world", &format!("There is no world {name:?} here (--create makes one)."), 2);
         }
@@ -251,7 +254,7 @@ impl Driver {
         let found = self.opts.arch.or_else(|| gates::working_arches(&s.world).first().map(|(k, _)| *k)).or_else(|| {
             s.world.gates.lines().map(|(k, _)| k).find(|k| gates::layout_valid(&s.world, *k))
         });
-        let keystone = match (found, self.opts.build_arch) {
+        let keystone = match (found, self.opts.fixture) {
             (Some(k), _) => k,
             (None, true) => {
                 let at = s.players[0].player.pos;
@@ -259,7 +262,7 @@ impl Driver {
                 self.emit("setup", json!({ "what": "arch_built", "keystone": cell(k) }));
                 k
             }
-            (None, false) => return self.fatal("arch", "This world has no arch with a line (--build-arch lays one out, --arch X,Y,Z names one).", 2),
+            (None, false) => return self.fatal("arch", "This world has no arch with a line (--fixture lays one out, --arch X,Y,Z names one).", 2),
         };
         self.keystone = Some(keystone);
         if let Some(to) = self.opts.line {
@@ -325,8 +328,9 @@ impl Driver {
             }
             Command::Quit => {
                 use crate::world_exit::{ExitTo, SaveChoice};
-                if matches!(s.mode, GameMode::Playing) {
-                    s.leave_world(SaveChoice::Save, ExitTo::Lobby);
+                if matches!(s.mode, GameMode::Playing) && !s.leave_world(SaveChoice::Save, ExitTo::Lobby) {
+                    // The leave said why (a toast or notice); the world stays open, and quit may be sent again.
+                    return self.say_error("quit", "The world was not saved, so it was not left.");
                 }
                 self.emit("quit", json!({}));
                 self.phase = Phase::Leaving { code: 0 };
@@ -360,9 +364,13 @@ impl Driver {
                 }
             }
             Command::GoBack => {
-                if !s.go_back_home() {
-                    self.say_error("go_back", "There is no world to go back to.");
+                // Only where the Travelling screen offers it: in the lobby, after a crossing that closed. Pressed
+                // as its button is (`TravelPress::GoBack`, acted on at the next frame boundary).
+                let closed = matches!(s.crossing, Some(crate::gate_travel::Crossing::Closed { .. }));
+                if !(closed && matches!(s.mode, GameMode::Menu(_))) {
+                    return self.say_error("go_back", "Go back is offered only in the lobby after a crossing that closed.");
                 }
+                s.travel_press = Some(crate::gate_travel_ui::TravelPress::GoBack);
             }
         }
     }
@@ -394,7 +402,11 @@ impl Driver {
     fn board_start(&mut self, s: &crate::GameState) -> Result<Board, String> {
         let joined = s.remote_client.is_some();
         let keystone = if joined { self.seen.far_arch() } else { self.keystone };
-        let keystone = keystone.ok_or("No arch is known here yet (wait for gate_state).")?;
+        let keystone = keystone.ok_or(if joined {
+            "No landing here was confirmed (no landed event): the next ride boards at the arch landed under."
+        } else {
+            "No arch is known here."
+        })?;
         let layout = gates::layout_of(&s.world, keystone).ok_or("The arch's run-up is not laid out (or not loaded) here.")?;
         let (b, (dx, dz)) = (layout.buffer, layout.out);
         let start = (b.0 + dx * layout.cells, b.1, b.2 + dz * layout.cells);
@@ -423,7 +435,12 @@ impl Driver {
                 }
             }
             Stage::GetOff { pressed } => {
-                let key = if b.joined { winit::keyboard::KeyCode::ShiftLeft } else { winit::keyboard::KeyCode::Space };
+                // The player's own binding for Jump (at home) or Sneak (joined), as their key would press it.
+                let action = if b.joined { crate::keybindings::Action::Sneak } else { crate::keybindings::Action::Jump };
+                let crate::keybindings::Binding::Key(key) = s.input.bindings().binding_for(action) else {
+                    self.say_error("ride", "Jump or Sneak is bound to a mouse button here; the tool presses keys only.");
+                    return Phase::Ready;
+                };
                 s.input.cursor_captured = true;
                 if seated {
                     if !pressed {
@@ -439,6 +456,7 @@ impl Driver {
                 Ok(()) => b.stage = Stage::Click { held_frames: 0 },
                 Err(why) => {
                     self.say_error("ride", &why);
+                    release(s);
                     return Phase::Ready;
                 }
             },
@@ -467,6 +485,7 @@ impl Driver {
                 if since.elapsed() > Duration::from_secs(3) {
                     b.tries += 1;
                     if b.tries >= BOARD_TRIES {
+                        release(s);
                         self.say_error("ride", "The cart at the run-up's start never took the rider.");
                         return Phase::Ready;
                     }
@@ -491,6 +510,15 @@ impl Driver {
             }
         } else {
             let parked = s.ecs.query::<&crate::cart::CartData>().iter().any(|(_, c)| c.cell == b.start && c.speed <= 0.0);
+            let far = s.players[0].player.eye_pos().distance(target) > 3.0;
+            if !self.opts.fixture && (!parked || far) {
+                // Without --fixture the world is left as it is: the cart and the rider must already be there.
+                return Err(if parked {
+                    "The rider is not beside the cart at the run-up's start (--fixture sets it down there).".into()
+                } else {
+                    "No parked cart stands at the run-up's start (--fixture puts one there).".into()
+                });
+            }
             if !parked {
                 if crate::cart::cart_here(&s.ecs, b.start) {
                     return Err("A cart is still rolling at the run-up's start.".into());
@@ -498,7 +526,7 @@ impl Driver {
                 crate::cart::spawn_cart(&mut s.ecs, b.start);
                 self.emit("setup", json!({ "what": "cart_placed", "cell": cell(b.start) }));
             }
-            if s.players[0].player.eye_pos().distance(target) > 3.0 {
+            if far {
                 let stand = stand_cell(&s.world, b).ok_or("There is nowhere to stand beside the run-up's start.")?;
                 let p = &mut s.players[0].player;
                 p.pos = Vec3::new(stand.0 as f32 + 0.5, stand.1 as f32, stand.2 as f32 + 0.5);
@@ -529,6 +557,10 @@ impl Driver {
         let arrived = playing && self.seen.connected() && self.seen.landed();
         let at_home = playing && s.remote_client.is_none() && s.world_name == home;
         if left && (arrived || at_home) {
+            return Phase::Ready;
+        }
+        if left && self.seen.unconfirmed() {
+            self.say_error("ride", "Arrived in the far world, but not in an arrival cart on a told arch.");
             return Phase::Ready;
         }
         if since.elapsed() > RIDE_DEADLINE || (!left && since.elapsed() > Duration::from_secs(60)) {
@@ -573,8 +605,11 @@ impl Driver {
 /// Let go of every key and button the driver may hold.
 fn release(s: &mut crate::GameState) {
     s.input.right_held = false;
-    s.input.key_released(winit::keyboard::KeyCode::ShiftLeft);
-    s.input.key_released(winit::keyboard::KeyCode::Space);
+    for action in [crate::keybindings::Action::Sneak, crate::keybindings::Action::Jump] {
+        if let crate::keybindings::Binding::Key(key) = s.input.bindings().binding_for(action) {
+            s.input.key_released(key);
+        }
+    }
 }
 
 /// Where the click aims: just above the floor of the run-up's start cell, on its rail.

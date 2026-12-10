@@ -14,14 +14,18 @@ and `check.sh` fails if the engine binary ever contains its marker (`axenstax-sc
 - It uses this machine's own signed-in persona and its restored NIP-46 session. It never signs in, never
   adds a contact, never admits anyone, and has no flag that skips a check. Contacts, admission, the
   household's rules, the lamp and the departure check all apply as they do for a player.
-- It runs no service. Relays carry only the setup of each join, as they do in the game.
-- It opens and hosts worlds through the lobby's own actions, sets a line through the arch window's setter
-  (as the host's own seat), and boards a cart with the real right-click.
-- In the rider's **own** world only (a local world, where the player is the authority anyway), three
-  things stand in for walking about: `--build-arch` lays out a fixture arch, a parked cart is put at the
-  start of the run-up if none stands there, and the body is set down beside it. At a far host nothing is
-  stood in: the arrival cart rolls out to the run-up's start and parks, and the far server seats the rider
-  when it clicks, checking reach and the cart as for any joiner.
+- It adds no service of its own. A host role listens for joiners on its own machine exactly as the game's
+  Host online does; relays carry only the setup of each join, as they do in the game.
+- It opens, makes and hosts worlds through the lobby's own actions, sets a line through the arch window's
+  setter (as the host's own seat: a line may name a current Kin or Kith contact, or the holder of one of the
+  world's open letters, as in the game), and boards a cart with the real right-click.
+- Only with `--fixture`, and only in this machine's **own** world (a local world, or the host's world before
+  it is hosted), three things stand in for building and walking: an arch is laid out when the world has none,
+  a parked cart is put at the start of the run-up if none stands there, and the rider's body is set down
+  beside it. Use `--fixture` on worlds made for the test. Without it the tool changes nothing in a world: it
+  needs a real arch, a parked cart and the rider beside it. At a far host nothing is ever stood in: the
+  arrival cart rolls out to the run-up's start and parks, and the far server seats the rider when it clicks,
+  checking reach and the cart as for any joiner.
 
 ## What it needs
 
@@ -68,7 +72,7 @@ named by `--commands`. Run it in the background with stdout to a file, and read 
 ```bash
 R=<target dir>/release/axenstax-rider
 touch /tmp/rider.cmd
-$R host --world gate-b --create --build-arch --line <npub of A> --commands /tmp/rider.cmd > /tmp/rider.jsonl 2> /tmp/rider.log &
+$R host --world gate-b --create --fixture --line <npub of A> --commands /tmp/rider.cmd > /tmp/rider.jsonl 2> /tmp/rider.log &
 tail -f /tmp/rider.jsonl
 echo "set_line <npub of C>" >> /tmp/rider.cmd     # a command
 ```
@@ -76,23 +80,25 @@ echo "set_line <npub of C>" >> /tmp/rider.cmd     # a command
 ### Roles
 
 ```
-axenstax-rider host  --world NAME [--create] [--build-arch] [--arch X,Y,Z] [--line NPUB] [--print-invite] [--commands FILE]
-axenstax-rider ride  --world NAME [--create] [--build-arch] [--arch X,Y,Z] [--line NPUB] [--commands FILE]
+axenstax-rider host  --world NAME [--create] [--fixture] [--arch X,Y,Z] [--line NPUB] [--print-invite] [--commands FILE]
+axenstax-rider ride  --world NAME [--create] [--fixture] [--arch X,Y,Z] [--line NPUB] [--commands FILE]
 axenstax-rider visit --invite LINK
 common: [--signin-timeout SECS]   (how long to wait for the signed-in persona; default 180)
 ```
 
 - `host` (machines B and C): opens the world, finds its arch (`--arch`, else the world's working arch,
-  else `--build-arch` lays one out 30 blocks above the spawn), sets the line to `--line` if given, saves,
+  else, with `--fixture`, lays one out 30 blocks above the spawn), sets the line to `--line` if given, saves,
   and hosts the world online by contact through the lobby's Host online. `--print-invite` also prints the
-  invite link (a bearer link: pass it only to the machine that visits).
+  invite link. It is a bearer link: pass it only to the machine that visits, and cut the `invite` line out of
+  any log you share.
 - `ride` (machine A): opens the rider's own world, finds or lays out its arch, sets the line if given, and
   waits for `ride`.
 - `visit`: joins by an invite link, waits 5 seconds in the world, leaves, and exits. This teaches A the
   host's online key (step 3 above).
 
-`--create` makes the world when there is none. The world keeps its arch and line, so later runs need
-neither `--build-arch` nor `--line`.
+`--world` is a world's folder name (1 to 32 letters, digits, `-` or `_`), never a path. `--create` makes
+the world when there is none, as the lobby's Create does with its defaults. The world keeps its arch and
+line, so later runs need no `--line`; a rider still needs `--fixture` for the cart and its place.
 
 ### Commands
 
@@ -101,7 +107,7 @@ neither `--build-arch` nor `--line`.
 | `ride` | rider | Board the cart at the start of the arch's run-up (at home, or the arch landed under when joined) and ride it through. |
 | `set_line NPUB` | host, rider at home | Set the arch's line (the arch window's setter, as the host's seat). |
 | `clear_line` | host, rider at home | Clear it. |
-| `go_back` | rider | After a crossing that closed: the Travelling screen's Go back. |
+| `go_back` | rider | In the lobby after a crossing that closed: the Travelling screen's Go back button. |
 | `status` | both | Print a `status` event. |
 | `quit` | both | Save, leave, exit 0. |
 
@@ -109,7 +115,7 @@ A command may also be JSON: `{"cmd":"set_line","to":"npub1..."}`.
 
 ## The event log
 
-Every line is `{"event": NAME, "t": SECONDS, ...}`. Personas are npubs, cells `[x, y, z]`. Text the game
+Every line is `{"event": NAME, "t": SECONDS, ...}`. Personas are npubs (null for bytes that are no key), cells `[x, y, z]`. Text the game
 showed a player is passed on word for word.
 
 | Event | Fields | When |
@@ -119,7 +125,8 @@ showed a player is passed on word for word.
 | `signed_in` | `npub` | The persona this machine plays as. |
 | `setup` | `what` (`arch_built`, `cart_placed`, `stood_beside_run_up`), `keystone` or `cell` | A stand-in in the own world. |
 | `arch` | `keystone`, `layout_valid`, `line_to` | The arch found. |
-| `line_set` / `line_cleared` | `keystone`, `to`, `ordinal` | A line set or cleared. |
+| `line_set` | `keystone`, `to`, `ordinal` | A line set. |
+| `line_cleared` | `keystone` | A line cleared. |
 | `lamp` | `keystone`, `lamp`, `text` | The rider's own lamp after a line change. |
 | `home_ready` | `world`, `keystone`, `lamp` (`green`, `red`, `dark`, `off`), `text` | Rider ready at home; `text` is the lamp's reason when not green. |
 | `hosting_started` | `npub`, `world`, `keystone`, `line_to` | Host online. |
@@ -132,11 +139,12 @@ showed a player is passed on word for word.
 | `joined` | `host`, `world` | Connected to a far host. |
 | `gate_state` | `keystone`, `lamp`, `dest` | The far host told this client of an arch (packet 83); `dest` is matched against this machine's contacts. |
 | `home_line_offered` | `keystone` | An arch's lamp is `lit_for_you`: its line names the rider. |
-| `landed` | `host`, `keystone`, `cell`, `in_arrival_cart` | Seated in the arrival cart on a told arch's run-up. |
+| `landed` | `host`, `keystone`, `cell`, `in_arrival_cart` | Seated in the arrival cart on a told arch's run-up. The next `ride` boards at this arch. |
+| `arrived_unconfirmed` | `host`, `cell` | 15 s in the far world without being seen in an arrival cart. Not a landing: the ride is reported as an error, and a further `ride` is refused. |
 | `left` | `host` | The connection to that host ended. |
 | `crossed_home` | `world`, `in_cart` | Back in the own world, locally. |
 | `toast`, `notice` | `text` | A toast or lobby notice the game showed. |
-| `error` | `what`, `text`, and `why` / `refusal` | `crossing` (the line closed, with the reason), `connection`, `set_line` (`refusal`: `NotAContact`, ...), `ride`, `world`, `host`, `sign_in`, `visit`, `command`. |
+| `error` | `what`, `text`, and `why` / `refusal` | `crossing` (the line closed, with the reason), `connection`, `set_line` (`refusal`: `NotAContact`, ...), `ride`, `world`, `host`, `sign_in`, `visit`, `quit` (the world was not saved; send it again), `go_back`, `command`. |
 | `status`, `quit`, `visited` | | Replies. |
 
 Exit codes: 0 after `quit` or a visit; 2 for a bad command line, no sign-in, no world or no arch; 3 when
@@ -151,11 +159,11 @@ in this order; wait for each event named before going on.
 `axenstax-rider visit --invite <link from B>`, then again with C's link. Wait for `visited` each time.
 After that, A's lamps can turn green.
 
-1. **C**: `axenstax-rider host --world gate-c --create --build-arch --line B --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
+1. **C**: `axenstax-rider host --world gate-c --create --fixture --line B --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
    Wait for `hosting_started` (its `line_to` is B).
-2. **B**: `axenstax-rider host --world gate-b --create --build-arch --line A --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
+2. **B**: `axenstax-rider host --world gate-b --create --fixture --line A --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
    Wait for `hosting_started` (its `line_to` is A).
-3. **A**: `axenstax-rider ride --world gate-a --create --build-arch --line B --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
+3. **A**: `axenstax-rider ride --world gate-a --create --fixture --line B --commands /tmp/rider.cmd > /tmp/rider.jsonl &`
    Wait for `home_ready` with `"lamp":"green"`. If it is red, its `text` says why (for example, the key not
    learned yet: do the visit).
 4. **A**: `echo ride >> /tmp/rider.cmd`. Expect `boarded`, `gate_entered` (`own: true`, `dest` B),
@@ -188,6 +196,8 @@ to, and A is in the lobby: start A's `ride` role again).
 
 ## The engine's seams
 
-Three, each compiled only for tests or with the feature: the module declaration (`lib.rs`), the headless
+Three, each compiled only for tests or with the feature (`check.sh` reads Cargo's build record to confirm the
+engine binary was built without the feature and without the rider binary, then greps that binary for the
+marker): the module declaration (`lib.rs`), the headless
 `GameState` constructor (`GameState::new_headless_routed`, `lib.rs`), and the read-only peek at a received
 packet 84 (`RemoteClient::gate_entered_for_test`, `remote_client.rs`). No player-facing code changed.
