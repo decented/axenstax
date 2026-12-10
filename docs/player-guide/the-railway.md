@@ -13,8 +13,8 @@ your friend's game directly, just as **Join** in your friends list does (see
 - **Two computers**, each with the **desktop app** (the railway isn't in the browser),
   and each **signed in** with its own Signet persona.
 - **Each of you in the other's friends list at Kin or Kith.**
-- **Each of you has visited the other's world once already** (an invite link counts),
-  so your game knows how to reach them. If not, the lamp is red and says
+- **Each of you has visited the other's world once already**, after adding each other
+  (an invite link counts), so your game knows how to reach them. If not, the lamp is red and says
   "Visit them once by invite first, then the line opens."
 - Your "Your relays" lists (**Settings → Online**) share at least one relay.
 - The friend you ride to has their world open and is hosting it (**Host online**).
@@ -134,7 +134,8 @@ once with an invite link, and you'd like them to be able to come back:
 - **Tear up** ends a letter. If they're in your world, they're sent out within about
   15 seconds (unless they're also in by an invite link you sent this time, or are your
   contact).
-- They still need you in their own friends list at Kin or Kith to ride or join.
+- They still need you in their own friends list at Kin or Kith to ride or join, added
+  before their visit, so their game learned how to reach you.
 - A world keeps up to **64** letters. Past that: "This world has as many letters as it
   can keep. Tear one up first."
 - A letter stays in your world's folder on your computer. It isn't sent anywhere, your
