@@ -812,8 +812,10 @@ impl crate::GameState {
             log::info!("gate: the sign-in changed during the ride out; no way home is written");
             return None;
         }
+        // S12d: a joiner's Transit (no home world) writes no home line.
+        let home_world = transit.home_world.as_deref()?;
         let path = crate::home_lines::path_for(&transit.persona)?;
-        let line = match crate::home_lines::departing_line(&transit.home_world, &transit.persona) {
+        let line = match crate::home_lines::departing_line(home_world, &transit.persona) {
             Ok(line) => line,
             Err(why) => {
                 log::warn!("gate: no way home is written to disk ({why}); it is kept for this run only");
