@@ -4126,9 +4126,12 @@ impl GameServer {
     /// through the client's `save::save_world_wasm` (IndexedDB upload). Once
     /// single-player routes through HostedServer on WASM we'll add a WASM
     /// branch here.
+    /// Returns whether the save landed.
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn save(&self) {
-        match self.try_save() {
+    pub fn save(&self) -> bool {
+        let saved = self.try_save();
+        let landed = saved.is_ok();
+        match saved {
             Ok(()) => {
                 if self.too_big_logged.take().is_some() {
                     log::warn!("World '{}' fits again and saved; the save guard has stopped refusing it", self.world_name);
@@ -4149,6 +4152,7 @@ impl GameServer {
             }
             Err(e) => log::error!("Server save of world '{}' FAILED: {e}", self.world_name),
         }
+        landed
     }
 
     /// [`save`](Self::save), reporting failure instead of only logging it.

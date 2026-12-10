@@ -7897,7 +7897,15 @@ impl super::GameState {
                         before_commit,
                     );
                     match &self.hosted_server {
-                        Some(h) => h.server.save_with_joiners(save),
+                        // The save guard's preflight runs before the joiner stage is settled (Spec 02 §8.4).
+                        Some(h) => crate::save::check_world_save_size(
+                            &self.world, &self.players, self.biome_gen.seed,
+                            &carts,
+                            &pets,
+                            quest_world.as_ref(),
+                            Some(&clock),
+                        )
+                        .and_then(|()| h.server.save_with_joiners(save)),
                         None => save(&mut |_| Ok(())),
                     }
                 }
@@ -7912,6 +7920,9 @@ impl super::GameState {
                     )
                 }
             }) {
+                #[cfg(not(target_arch = "wasm32"))]
+                self.autosave_failed(&e);
+                #[cfg(target_arch = "wasm32")]
                 log::error!("Autosave failed: {e}");
             }
         }

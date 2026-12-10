@@ -2664,6 +2664,24 @@ pub fn try_build_world_save(
     Ok(save)
 }
 
+/// The save guard's preflight for a host's save (Spec 02 §8.4): build and encode the
+/// record a save of this live world would write, and refuse it past the bound, before
+/// `GameServer::save_with_joiners` settles any joiner stage. The writer checks its own
+/// bytes again; this one only runs first.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_world_save_size(
+    world: &World,
+    players: &[crate::player_slot::PlayerSlot],
+    seed: u32,
+    carts: &[SavedCart],
+    saved_mobs: &[SavedTamedPet],
+    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
+    authority_clock: Option<&crate::sim_clock::SavedClock>,
+) -> Result<(), String> {
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
+    crate::save_format::check_world_dat_size(&crate::save_format::encode_world_save(&save)?)
+}
+
 /// [`try_build_world_save`], `None` where it refuses.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn build_world_save(
@@ -2700,16 +2718,16 @@ fn save_world_at(
     let dir = world_dir(name);
     // Before anything — including the stale-chunk deletes below — is touched.
     refuse_world_write(&dir)?;
+    let save = build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)
+        .ok_or_else(|| "save_world: no players to save".to_string())?;
+    // The save guard (Spec 02 §8.4), before anything on disk changes: the publish of a
+    // committed first save below and the stale-chunk deletes after it.
+    let encoded = crate::save_format::encode_world_save(&save)?;
+    crate::save_format::check_world_dat_size(&encoded)?;
     // A committed first save cut short is published before any delete below,
     // so a chunk mined out since can't come back with it.
     finish_staged_first_save(&dir)?;
     let chunks_dir = dir.join("chunks");
-
-    let save = build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)
-        .ok_or_else(|| "save_world: no players to save".to_string())?;
-    // The save guard (Spec 02 §8.4, the save guard), before the stale-chunk deletes below.
-    let encoded = crate::save_format::encode_world_save(&save)?;
-    crate::save_format::check_world_dat_size(&encoded)?;
 
     // Increment version counter + flush proof-of-play stats into meta BEFORE
     // the folder write so world_meta.json on disk matches the live state.
@@ -5125,16 +5143,19 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
             }
         };
         carried += 1;
-        let path = dst.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
         // Tier 3 S9-2 (B2) — every carried save is decoded, scrubbed and written again: there is no byte-copy
         // path, so no field (field 69 alone included) can ride across unwashed.
         crate::gates::scrub(&mut save.gates);
         save.plan_makers = None;
         crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Fork);
         let out = crate::save_format::encode_world_save(&save)?;
+        // The save guard (Spec 02 §8.4): a fork the openers would refuse is not made (the
+        // caller removes the half-made fork; the source is never touched).
+        crate::save_format::check_world_dat_size(&out)?;
+        let path = dst.join(rel);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
         write_atomic(&path, &out)?;
         let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;
         fs::File::options()

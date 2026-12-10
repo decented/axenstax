@@ -80,9 +80,16 @@ fn the_guard_reads_the_openers_bound_and_counts_exact_bytes() {
 fn native_save_past_the_bound_deletes_and_writes_nothing() {
     let _g = WorldsRootGuard::new("guard_native");
     let world = mined_world("w");
+    // A crash-recovery autosave beside it, which the live session's save drops only on commit.
+    save::autosave_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("autosave");
     let before = tree(&world_dir("w"));
+    assert!(before.contains_key("autosave/world.dat"));
     let cap = one_under(&world);
     with_world_dat_cap(cap, || {
+        assert_too_big(
+            save::check_world_save_size(&world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "the host's preflight",
+        );
         assert_too_big(
             save::save_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
             "save_world",
@@ -99,6 +106,69 @@ fn native_save_past_the_bound_deletes_and_writes_nothing() {
     });
     assert!(!world_dir("w").join("chunks").join("0_4_0.chunk").exists());
     assert!(world_dir("w").join("chunks").join("2_4_2.chunk").is_file());
+    assert!(save::check_world_save_size(&world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).is_ok());
+}
+
+/// A first save that committed `world.dat` but was cut short before publishing
+/// `chunks.new/`: a refused save must not finish that publish either (review 1).
+#[test]
+fn refused_save_leaves_a_committed_first_save_unpublished() {
+    let _g = WorldsRootGuard::new("guard_staged");
+    let cut = |f: &mut dyn FnMut() -> Result<(), String>| {
+        save::FIRST_SAVE_CUT.with(|c| c.set(Some(save::FirstSaveCut::BeforePublish)));
+        let r = f();
+        save::FIRST_SAVE_CUT.with(|c| c.set(None));
+        r
+    };
+    // The native writer.
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    cut(&mut || save::save_world("n", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None))
+        .expect_err("cut short before the publish");
+    assert!(world_dir("n").join("world.dat").is_file() && world_dir("n").join(save::STAGED_CHUNKS).is_dir());
+    world.set_block(40, 70, 40, crate::block::STONE);
+    let before = tree(&world_dir("n"));
+    with_world_dat_cap(one_under(&world), || {
+        assert_too_big(
+            save::save_world("n", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "save_world over a staged first save",
+        );
+    });
+    assert_eq!(tree(&world_dir("n")), before, "chunks.new/ is still unpublished");
+
+    // The dedicated server.
+    let mut server = crate::server::GameServer::new(0, "d".to_string(), 1);
+    server.world.set_block(2, 70, 2, crate::block::STONE);
+    cut(&mut || server.try_save()).expect_err("cut short before the publish");
+    assert!(world_dir("d").join(save::STAGED_CHUNKS).is_dir());
+    server.world.set_block(40, 70, 40, crate::block::STONE);
+    let before = tree(&world_dir("d"));
+    let size = server.encode_world_dat(None, crate::save::tamed_mobs_to_saved(&server.ecs).unwrap()).unwrap().len();
+    with_world_dat_cap(size - 1, || assert_too_big(server.try_save(), "the server over a staged first save"));
+    assert_eq!(tree(&world_dir("d")), before);
+    // Under the bound both finish the publish and save.
+    save::save_world("n", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("saves");
+    server.try_save().expect("saves");
+    for name in ["n", "d"] {
+        assert!(!world_dir(name).join(save::STAGED_CHUNKS).exists(), "{name}: published");
+    }
+}
+
+/// A fork re-encodes the saves it carries: one past the bound is not made, and the
+/// source is untouched (review 1).
+#[test]
+fn fork_past_the_bound_is_not_made() {
+    let _g = WorldsRootGuard::new("guard_fork");
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    save::save_world("src", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("saves");
+    let before = tree(&save::worlds_root());
+    with_world_dat_cap(16, || {
+        let why = save::fork_world("src", "Src").expect_err("refused");
+        assert!(why.contains(TOO_BIG_TO_SAVE), "{why}");
+    });
+    assert_eq!(tree(&save::worlds_root()), before, "no fork folder, the source as it was");
+    save::fork_world("src", "Src").expect("forks under the bound");
 }
 
 /// The first save (native and the import's `write_world_folder`): a refused one
@@ -263,6 +333,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         "before_commit(",
     ];
     for (file, src, writer) in [
+        ("save.rs", save_rs, "scrub_for_fork"),
         ("save.rs", save_rs, "write_world_folder"),
         ("save.rs", save_rs, "autosave_world_with"),
         ("save.rs", save_rs, "write_first_save"),
@@ -283,6 +354,17 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let check = b.find("check_world_dat_size(").expect("save_world_at: no save guard");
     for step in ["remove_file", "write_world_folder_encoded("] {
         assert!(check < b.find(step).unwrap(), "save_world_at: `{step}` runs before the save guard");
+    }
+    // A host's saves run the preflight before `save_with_joiners` settles the joiner stage.
+    let world_exit_rs = include_str!("../world_exit.rs");
+    let game_loop_rs = include_str!("../game_loop.rs");
+    let live = body(world_exit_rs, "save_live_world");
+    let start = game_loop_rs.find("// Autosave every 5 minutes").expect("the autosave block");
+    let end = start + game_loop_rs[start..].find("// Spec 40 persistence").expect("its end");
+    for (what, b) in [("save_live_world", live.as_str()), ("the periodic autosave", &game_loop_rs[start..end])] {
+        let pre = b.find("check_world_save_size(").unwrap_or_else(|| panic!("{what}: no preflight"));
+        let joiners = b.find("save_with_joiners(").unwrap_or_else(|| panic!("{what}: no host save"));
+        assert!(pre < joiners, "{what}: save_with_joiners runs before the preflight");
     }
     // The pre-checked tail is reached only from those two callers.
     assert_eq!(save_rs.matches("write_world_folder_encoded(name").count(), 2);

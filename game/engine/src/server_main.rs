@@ -1387,8 +1387,9 @@ pub fn run(args: &[String]) {
         }
 
         if last_save.elapsed() >= autosave_dt {
-            hs.server.save();
-            log::info!("Autosaved '{}'", cfg.world);
+            if hs.server.save() {
+                log::info!("Autosaved '{}'", cfg.world);
+            }
             last_save = Instant::now();
         }
 

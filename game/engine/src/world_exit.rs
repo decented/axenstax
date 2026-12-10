@@ -140,6 +140,11 @@ pub(crate) struct SessionSaves {
     /// and quits either way, keeping the autosave if that fails too
     /// ([`after_close_save`]). Cleared by any save that lands.
     pub(crate) close_save_failed: bool,
+    /// When the player was last told an autosave was too big to save
+    /// (`GameState::autosave_failed`), so the toast comes once every
+    /// `server::TOO_BIG_LOG_EVERY`, not every five minutes. Cleared by any save
+    /// that lands.
+    pub(crate) too_big_told: Option<web_time::Instant>,
 }
 
 impl SessionSaves {
@@ -483,7 +488,17 @@ impl crate::GameState {
                     before_commit,
                 );
                 match &self.hosted_server {
-                    Some(h) => h.server.save_with_joiners(save),
+                    // The save guard's preflight runs before the joiner stage is settled (Spec 02 §8.4).
+                    Some(h) => crate::save::check_world_save_size(
+                        &self.world,
+                        &self.players,
+                        self.biome_gen.seed,
+                        &carts,
+                        &pets,
+                        quest_world.as_ref(),
+                        Some(&clock),
+                    )
+                    .and_then(|()| h.server.save_with_joiners(save)),
                     None => save(&mut |_| Ok(())),
                 }
             }
@@ -514,6 +529,30 @@ impl crate::GameState {
         } else {
             None
         }
+    }
+
+    /// A background autosave failed. The save guard's refusal (Spec 02 §8.4) is shown
+    /// to the player as a toast, once every `server::TOO_BIG_LOG_EVERY` while the
+    /// world stays too big (every autosave still tries, and the first that fits
+    /// lands); any other failure is logged as before.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn autosave_failed(&mut self, why: &str) {
+        if !why.starts_with(crate::save_format::TOO_BIG_TO_SAVE) {
+            log::error!("Autosave failed: {why}");
+            return;
+        }
+        let now = web_time::Instant::now();
+        if self
+            .session_saves
+            .too_big_told
+            .is_some_and(|at| now.duration_since(at) < crate::server::TOO_BIG_LOG_EVERY)
+        {
+            log::debug!("Autosave refused again: {why}");
+            return;
+        }
+        self.session_saves.too_big_told = Some(now);
+        log::error!("Autosave refused: {why}");
+        self.show_save_failed(why);
     }
 
     /// Tell the player a save failed (see [`save_failed_toast`]).
@@ -897,7 +936,7 @@ mod tests {
             (false, true, true),
             (true, true, true),
         ] {
-            let s = SessionSaves { save_failed, opened_from_autosave, close_save_failed: false };
+            let s = SessionSaves { save_failed, opened_from_autosave, close_save_failed: false, too_big_told: None };
             assert_eq!(s.keeps_autosave(), keeps, "{s:?}");
             assert_eq!(
                 should_clear_autosave(SaveChoice::Discard, false, local, false, s.keeps_autosave()),
