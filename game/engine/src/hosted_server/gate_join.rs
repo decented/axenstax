@@ -81,3 +81,24 @@ impl HostedServer {
         Some(sp.player.pos)
     }
 }
+
+#[cfg(test)]
+thread_local! {
+    /// Fix round 1 (test only) — refuse the next join on this thread at the handshake's last refusal check
+    /// before `JoinAccept` (where the action session, the gameplay attachment or the personal snapshot can
+    /// still refuse it), to prove a refusal there leaves nothing behind.
+    pub(crate) static REFUSE_BEFORE_ACCEPT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the test hook asks for that refusal (taken once).
+pub(super) fn refused_before_accept() -> bool {
+    #[cfg(test)]
+    {
+        REFUSE_BEFORE_ACCEPT.with(|r| r.replace(false))
+    }
+    #[cfg(not(test))]
+    {
+        false
+    }
+}
+

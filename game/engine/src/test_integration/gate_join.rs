@@ -983,3 +983,25 @@ fn an_arrival_with_the_cart_cell_taken_stands_at_the_buffer() {
     assert_eq!(sp.player.pos, under_arch(BUFFER), "stands on the buffer");
     assert_eq!(host.ecs.query::<&crate::cart::CartData>().iter().count(), carts_before, "no cart spawned");
 }
+
+/// Fix round 1 (review major) — a Gate join refused after the gate check (here at the handshake's last
+/// refusal before `JoinAccept`) leaves no arrival cart in the host's world: the cart is placed only once
+/// nothing can refuse the join.
+#[test]
+fn a_gate_join_refused_before_its_accept_leaves_no_cart() {
+    let _g = WorldsRootGuard::new("gate-join-cart-refused");
+    let (mut hs, mut host) = start_lent("gate-cart-refused");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    let carts_before = host.ecs.query::<&crate::cart::CartData>().iter().count();
+    crate::hosted_server::gate_join::REFUSE_BEFORE_ACCEPT.with(|r| r.set(true));
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 93, true);
+    assert!(matches!(out, Outcome::Refused { .. }), "the join is refused");
+    host.lend_tick(&mut hs);
+    assert_eq!(host.ecs.query::<&crate::cart::CartData>().iter().count(), carts_before, "no cart left behind");
+    // Control: the same join, not refused, rides out in one.
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 94, true);
+    assert!(hs.server.players[out.seated().slot()].riding.is_some(), "control: seated in a cart");
+}

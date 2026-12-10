@@ -85,7 +85,7 @@ mod plan_upload; // Tier 3 S6b-2 — packet 86: a joined seat's uploads, the fra
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_body; // Tier 3 S6b-1 — packet 81: a joined seat's read of a plaque's Plan, the host's budgets and the one-use offer. Native only.
 #[cfg(not(target_arch = "wasm32"))]
-mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
+pub(crate) mod gate_join; // Tier 3 S12a (D6, D7) — the authority's half of a Gate join.
 mod site_board; // Living world Tier 2 S7 — the authority's half of the Site Board.
 mod strict_item;
 mod strict_drop;
@@ -6147,6 +6147,10 @@ impl HostedServer {
                         #[cfg(not(target_arch = "wasm32"))]
                         if let Some(personal) = &self.server.players[i].personal && crate::personal_sync::snapshot(personal, action_session, action_life, 1, 1).is_err() {
                             let _ = self.release_slot(i, Some("This player's complete progress is too large to deliver. Nothing was reset.")); break;
+                        }
+                        if gate_join::refused_before_accept() {
+                            let _ = self.release_slot(i, Some("refused before the accept (test)"));
+                            break;
                         }
                         let accept = protocol::JoinAcceptPacket {
                             inventory_mode: self.inventory_mode,

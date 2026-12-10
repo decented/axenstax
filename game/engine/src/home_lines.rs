@@ -189,6 +189,59 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
     }
 
+    /// Fix round 1 (blocker) — only a folder name the game itself makes: one plain part of letters, digits,
+    /// `_` and `-`; never a Windows drive-relative name, a reserved device name, a dot or a separator.
+    #[test]
+    fn home_line_folder_is_one_name_the_game_makes() {
+        let mut lines = HomeLines { version: 1, ..Default::default() };
+        for bad in ["C:other", "c:", "con", "NUL", "com1", "lpt9.txt", "a.b", ".hidden", "exp-arena", "remote_game", "a b", "\\?\\x"] {
+            assert!(lines.keep(&FAR, bad).is_err(), "{bad:?} is not a world folder the game makes");
+        }
+        lines.keep(&FAR, "my_world-2").expect("a game-made name");
+    }
+
+    /// Fix round 1 (frame stall) — a home lines path that is a FIFO is never opened (it would block until a
+    /// writer came): no way home is read from it, at once.
+    #[cfg(unix)]
+    #[test]
+    fn home_line_fifo_is_not_waited_on() {
+        let d = dir("fifo");
+        std::fs::create_dir_all(&d).unwrap();
+        let path = d.join(FILE_NAME);
+        let c = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0, "made a fifo");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(home_at(&p, &FAR));
+        });
+        let read = rx.recv_timeout(std::time::Duration::from_secs(3));
+        // Unblock a reader that did open it, so the thread ends.
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = std::fs::OpenOptions::new().write(true).custom_flags(libc::O_NONBLOCK).open(&path);
+        }
+        assert_eq!(read, Ok(None), "the fifo is refused at once, with no way home");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// Fix round 1 (frame stall) — another process holding the file's lock does not hold up a change: it
+    /// gives up at once and says so.
+    #[test]
+    fn home_line_change_does_not_wait_for_a_held_lock() {
+        let d = dir("lock");
+        let path = d.join(FILE_NAME);
+        let _held = crate::save::lock_beside(&path).expect("held elsewhere");
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = path.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(keep_at(&p, &FAR, "w").is_err());
+        });
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(3)), Ok(true), "refused at once, not waited");
+        drop(_held);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
     #[test]
     fn home_line_table_is_bounded() {
         let mut lines = HomeLines { version: 1, ..Default::default() };
