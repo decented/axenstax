@@ -263,7 +263,14 @@ fn send_far_cart(
 fn send_cart(ecs: &mut hecs::World, world: &mut crate::world::World, ride: &mut crate::riding::RideState, keystone: Cell) -> hecs::Entity {
     let b = gates::buffer_of(keystone);
     let start = (b.0, b.1, b.2 - 16);
-    let id = crate::cart::spawn_cart(ecs, start);
+    // S12e — the cart parked at the run-up's start (an arrival cart rolls out there) is the one ridden; a fresh
+    // cart only when none stands there (the game never stacks two carts on a cell).
+    let parked = ecs
+        .query::<(&crate::cart::CartData, Option<&crate::entity::Ridden>)>()
+        .iter()
+        .find(|(_, (c, r))| c.cell == start && c.speed <= 0.0 && r.is_none())
+        .map(|(e, _)| e);
+    let id = parked.unwrap_or_else(|| crate::cart::spawn_cart(ecs, start));
     crate::riding::mount(ecs, id, ride);
     assert_eq!(crate::cart::dispatch_cart(ecs, world, start, glam::Vec3::Z), Some(id), "the cart is sent");
     id

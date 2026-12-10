@@ -433,8 +433,8 @@ pub struct ArrivalCart;
 
 /// S12e — the cart an arrival at `layout` may take instead of a fresh one, if any: nobody rides it and it
 /// carries nothing, and it is either one the Gate put out for an arrival (this session, [`ArrivalCart`]) on
-/// the buffer or the run-up, or one parked on the buffer (it rode in through the arch and stayed behind,
-/// §5.3 step 5). The arrival's own cell first, then the buffer, then out along the run-up. A cart someone
+/// the buffer or the run-up, or one on the buffer that rolled in from the run-up (it rode in through the arch
+/// and stayed behind, §5.3 step 5; parked, or saved on its hop in). The arrival's own cell first, then the buffer, then out along the run-up. A cart someone
 /// placed on the run-up, a ridden cart and a laden cart are never taken.
 fn reusable_arrival_cart(ecs: &hecs::World, layout: &Layout, arrival: Cell) -> Option<hecs::Entity> {
     let (b, (dx, dz)) = (layout.buffer, layout.out);
@@ -448,7 +448,9 @@ fn reusable_arrival_cart(ecs: &hecs::World, layout: &Layout, arrival: Cell) -> O
     {
         let Some(k) = run_up_k(cart.cell) else { continue };
         let empty = cart.cargo.slots.iter().all(Option::is_none);
-        let left_on_buffer = k == 0 && cart.speed <= 0.0;
+        // Rolled in from the run-up (review fix: a cart placed on the buffer has no `came_from`; a cart saved
+        // on its hop into the buffer still has its speed, so speed is not asked).
+        let left_on_buffer = k == 0 && cart.came_from == Some((b.0 + dx, b.1, b.2 + dz));
         if ridden.is_some() || !empty || !(marked.is_some() || left_on_buffer) {
             continue;
         }

@@ -1254,8 +1254,9 @@ disk. No protocol, `WorldSave` field or block was added.
 **As built (S12e, 2026-12-10): the three S12c limits.** No protocol, `WorldSave` field, save layout or block was added.
 - *Arrival carts are reused, not piled up (§5.4).* `gates::spawn_arrival_cart` (both ends) first takes a cart an earlier
   crossing left: nobody rides it (`Ridden`), it carries nothing, and it is either one the Gate put out for an arrival in
-  this session (the ECS tag `gates::ArrivalCart`, never saved or sent) anywhere on the buffer or run-up, or one parked on
-  the buffer (it rode in through the arch and stayed behind, §5.3 step 5). The arrival's own cell first, then the buffer,
+  this session (the ECS tag `gates::ArrivalCart`, never saved or sent) anywhere on the buffer or run-up, or one on the
+  buffer that rolled in from the run-up (its `came_from` is the run-up's first cell: it rode in through the arch and
+  stayed behind, §5.3 step 5, parked or saved on its hop in; review fix). A cart placed on the buffer is not taken. The arrival's own cell first, then the buffer,
   then out along the run-up. It keeps its hull and is sent out from two cells out as a fresh one is; only when there is
   none is a fresh cart made. A cart someone placed on the run-up, a ridden cart and a laden cart are never taken or moved,
   and when one of those stands on the arrival cell the rider stands on the buffer as before. So a round trip reuses one
@@ -1274,7 +1275,11 @@ disk. No protocol, `WorldSave` field or block was added.
 - *Known limits.* An arrival cart that has rolled on past the run-up (the track goes on beyond the lamp) is not taken
   again, and after the world is saved and reopened an arrival cart is an ordinary cart unless it stands on the buffer.
   A row whose crossing never landed stays in the file (inert) until the next change of the file after its hour. Two
-  copies of the game signed in as the same persona at once could each clean the other's stale rows, never a landed one. The Go back and restart paths are proved by the headless game
+  copies of the game signed in as the same persona at once could each clean the other's stale rows, never a landed one.
+  A clock jump or suspension of more than an hour between the ride out and the landing, or the file's lock held by
+  another process at the landing, leaves the row unlanded (no way home after a restart; this run's way home is in
+  memory). Pin by test only: the far side's reuse is proved end to end by `test_integration::gate_join`; the home
+  side's reuse shares the one rule and is not separately driven by the GPU harness. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
 
 ## 6. Red-line check

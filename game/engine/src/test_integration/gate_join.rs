@@ -1220,12 +1220,24 @@ fn an_arrival_takes_only_an_empty_cart_left_by_a_crossing() {
     crate::riding::unmount(&mut ecs, fresh, &mut ride);
     let _ = ecs.despawn(other);
 
-    // An empty, unridden cart left on the buffer by a crossing (no mark: the world was saved and reopened).
-    let left = crate::cart::spawn_cart(&mut ecs, BUFFER);
+    // Review major 1 — someone's own cart placed on the buffer (it never rolled in): not taken.
     let _ = ecs.despawn(fresh);
+    let on_buffer = crate::cart::spawn_cart(&mut ecs, BUFFER);
+    let other = gates::spawn_arrival_cart(&world, &mut ecs, keystone, stands).expect("another cart");
+    assert_ne!(other, on_buffer, "a cart placed on the buffer is never taken");
+    assert_eq!(ecs.get::<&crate::cart::CartData>(on_buffer).unwrap().cell, BUFFER, "and not moved");
+    let _ = ecs.despawn(other);
+    let _ = ecs.despawn(on_buffer);
+
+    // An empty, unridden cart a crossing left on the buffer (no mark: the world was saved and reopened). Review
+    // major 2: saved on the hop into the buffer, so still with its speed; it rolled in from the run-up.
+    let left = crate::cart::spawn_cart_from(
+        &mut ecs,
+        crate::cart::CartData { cell: BUFFER, came_from: Some(run_up(1)), speed: crate::cart::CART_SPEED, ..Default::default() },
+    );
     let n = ecs.query::<&crate::cart::CartData>().iter().count();
     let taken = gates::spawn_arrival_cart(&world, &mut ecs, keystone, stands).expect("a cart");
-    assert_eq!(taken, left, "the cart left on the buffer is taken");
+    assert_eq!(taken, left, "the cart a crossing left on the buffer is taken, rolling or parked");
     assert_eq!(ecs.query::<&crate::cart::CartData>().iter().count(), n, "nothing new spawned");
     let data = (*ecs.get::<&crate::cart::CartData>(taken).unwrap()).clone();
     assert_eq!(data.cell, run_up(2));
