@@ -225,6 +225,9 @@ mod tests {
     #[path = "gate_crossing.rs"]
     mod gate_crossing;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "scripted_rider.rs"]
+    mod scripted_rider;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "launch_link.rs"]
     mod launch_link;
     #[cfg(not(target_arch = "wasm32"))]

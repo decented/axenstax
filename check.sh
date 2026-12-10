@@ -241,6 +241,21 @@ else
     failures=$((failures + 1))
 fi
 
+section "no test tooling in the player binary"
+# The scripted rider (feature `scripted-rider`, docs/testing/scripted-rider.md) must never reach a player
+# build: the engine binary built above, without the feature, must not hold its marker.
+engine_bin="${CARGO_TARGET_DIR:-$ROOT/game/engine/target}/$PROFILE_LABEL/axenstax-engine"
+if [ ! -f "$engine_bin" ]; then
+    fail "engine binary not found at $engine_bin"
+    failures=$((failures + 1))
+elif grep -aq "axenstax-scripted-rider" "$engine_bin"; then
+    fail "the engine binary contains the scripted rider"
+    failures=$((failures + 1))
+else
+    ok "the engine binary holds no scripted rider"
+    verified+=("no rider in the engine binary")
+fi
+
 section "licence audit (cargo-deny)"
 # Keeps the third-party licence audit current instead of a one-time scan done
 # by hand: a future crate bump that pulls in GPL/AGPL/SSPL/unknown now fails

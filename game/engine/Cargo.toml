@@ -247,8 +247,26 @@ web-sys = { version = "0.3", features = [
     "AudioDestinationNode", "AudioNode", "AudioScheduledSourceNode", "GainNode", "AudioParam",
 ] }
 
+# Test tooling, never in a player build. `scripted-rider` builds the `axenstax-rider`
+# binary (docs/testing/scripted-rider.md): a headless client and host that run the Gate
+# ride between three machines over a real network, printing JSON events. It is off by
+# default, so `cargo build --release`, the packagers and trunk never compile any of it
+# (check.sh greps the engine binary for its marker). Native only.
+[features]
+default = []
+scripted-rider = []
+
+[[bin]]
+name = "axenstax-engine"
+path = "src/main.rs"
+
+[[bin]]
+name = "axenstax-rider"
+path = "src/bin/axenstax-rider.rs"
+required-features = ["scripted-rider"]
+
 [profile.dev]
-debug = 1          # Line tables only — saves ~1GB disk
+debug = 1         # Line tables only — saves ~1GB disk
 opt-level = 1      # Slight optimization even in dev (faster game, smaller artifacts)
 
 [profile.release]

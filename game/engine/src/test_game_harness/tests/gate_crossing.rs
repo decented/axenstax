@@ -24,9 +24,9 @@ use std::time::{Duration, Instant};
 
 /// The joiner's end of a channel that reports the connection's channel binding, as a QUIC connection does
 /// (the join is signed over it).
-struct BoundClient {
-    inner: crate::transport::ChannelClientTransport,
-    binding: [u8; 32],
+pub(super) struct BoundClient {
+    pub(super) inner: crate::transport::ChannelClientTransport,
+    pub(super) binding: [u8; 32],
 }
 
 impl crate::transport::ClientTransport for BoundClient {
@@ -41,11 +41,11 @@ impl crate::transport::ClientTransport for BoundClient {
     }
 }
 
-fn rider_keys() -> Keys {
+pub(super) fn rider_keys() -> Keys {
     Keys::new(nostr::SecretKey::from_slice(&RIDER).unwrap())
 }
 
-fn clear_household() {
+pub(super) fn clear_household() {
     let profile = crate::data_dir::profile_dir();
     for f in ["admin.json", "grants.json", "admin_session.json", "household.lock", "claim_question_asked"] {
         let _ = std::fs::remove_file(profile.join(f));
@@ -54,7 +54,7 @@ fn clear_household() {
 
 /// Sign the rider in as a QR pairing leaves it (a play session on disk, the owner bound to it), and attest
 /// this install's runtime key with the rider's persona, so a preparation needs no phone.
-fn sign_in_and_attest(keys: &Keys) {
+pub(super) fn sign_in_and_attest(keys: &Keys) {
     use crate::signet::native_signer as ns;
     let session = signet_nip46_client::PersistedSession {
         app_secret_key: Keys::generate().secret_key().to_secret_hex(),
@@ -74,7 +74,7 @@ fn sign_in_and_attest(keys: &Keys) {
     crate::runtime_identity::store_attestation(&crate::runtime_identity::attestation_path(), &attestation).unwrap();
 }
 
-fn finish() {
+pub(super) fn finish() {
     crate::native_signin::reset();
     crate::signet::native_signer::clear_owner();
     let _ = std::fs::remove_file(crate::signet::native_signer::session_path());
@@ -84,14 +84,14 @@ fn finish() {
 
 /// The rider at home: their own world, signed in and attested, the far host a Kin contact with a runtime
 /// key (pet name "a pet name"), an arch laid out above them, its line set through the arch window's press.
-struct Home {
-    hg: HeadlessGame,
-    keystone: Cell,
-    home: String,
+pub(super) struct Home {
+    pub(super) hg: HeadlessGame,
+    pub(super) keystone: Cell,
+    pub(super) home: String,
     _worlds: crate::save::WorldsRootGuard,
 }
 
-fn at_home(tag: &str) -> Home {
+pub(super) fn at_home(tag: &str) -> Home {
     let worlds = crate::save::WorldsRootGuard::new(tag);
     clear_household();
     let home = format!("gate-home-{tag}");
@@ -116,7 +116,7 @@ fn at_home(tag: &str) -> Home {
 /// The seat is stamped by hand: `HostedServer::start_host` stamps local seat 0 with this process's signed-in
 /// owner, and in this one process that is the rider (signed in at home), whereas on the far host's own
 /// machine it is the far host. Left as the rider, the far host's own seat holds the rider's persona too.
-fn far_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
+pub(super) fn far_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
     let (mut hs, mut host) = start_lent(name);
     hs.server.players[0].verified_pubkey = Some(persona_of(OTHER));
     let book = [contact(RIDER, Tier::Kin)];
@@ -297,7 +297,7 @@ fn ride_out(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
 }
 
 /// What an online preparation's worker hands back: a loopback socket and nothing else.
-fn finished_prep() -> crate::online_prep::OnlinePrep {
+pub(super) fn finished_prep() -> crate::online_prep::OnlinePrep {
     let socket = std::net::UdpSocket::bind("127.0.0.1:0").expect("a loopback socket");
     let punch_socket = socket.try_clone().expect("its clone");
     crate::online_prep::OnlinePrep { socket, punch_socket, candidates: Vec::new(), mapping: None, continuation: None, attestation: None }
@@ -345,7 +345,7 @@ fn click(state: &mut crate::GameState, label: &str) {
 /// S11b G3b (session call on G2's question) — how long a Gate crossing's harness loop waits: bounded, and past
 /// the test build's personal-state deadline (`personal_inbox::TEST_PERSONAL_DEADLINE`, 150 s), so under load the
 /// crossing's own deadlines, not the harness's, decide. Was 90 s.
-const CROSSING_DEADLINE: Duration = Duration::from_secs(240);
+pub(super) const CROSSING_DEADLINE: Duration = Duration::from_secs(240);
 
 /// Frames (and, once in a world, ticks and input) until `done`, or [`CROSSING_DEADLINE`].
 fn until(h: &mut Home, mut far: Option<(&mut crate::hosted_server::HostedServer, &mut crate::sim_lend::OwnedSimParts)>, why: &str, done: impl Fn(&crate::GameState) -> bool) {
@@ -372,7 +372,7 @@ fn until(h: &mut Home, mut far: Option<(&mut crate::hosted_server::HostedServer,
 
 /// One step of both machines: the far host's lent tick, the client's frame and, once joined, its tick and
 /// input.
-fn step(h: &mut Home, far: Option<(&mut crate::hosted_server::HostedServer, &mut crate::sim_lend::OwnedSimParts)>) {
+pub(super) fn step(h: &mut Home, far: Option<(&mut crate::hosted_server::HostedServer, &mut crate::sim_lend::OwnedSimParts)>) {
     if let Some((hs, host)) = far {
         host.lend_tick(hs);
     }
@@ -1535,12 +1535,12 @@ fn game_harness_a_screen_seat_that_joins_between_the_cart_event_and_departure_ke
 // ── S12f: a joiner rides on across three worlds (spec B §5, "As built (S12d)") ──
 
 /// The third host's persona: the far host's Kin contact, and the rider's.
-const ONWARD: [u8; 32] = [0x6F; 32];
+pub(super) const ONWARD: [u8; 32] = [0x6F; 32];
 
 /// The third host C: a lending `HostedServer` whose own seat is ONWARD, with the rider and the far host B
 /// (OTHER) Kin contacts in its book and its one arch, at the far arch's cell, naming B: the line a rider coming
 /// on from B's world arrives by. Returns the keystone.
-fn onward_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
+pub(super) fn onward_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
     let (mut hs, mut host) = start_lent(name);
     hs.server.players[0].verified_pubkey = Some(persona_of(ONWARD));
     let book = [contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];

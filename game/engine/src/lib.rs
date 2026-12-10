@@ -144,6 +144,10 @@ mod game_window;
 mod window_plan;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod test_game_harness;
+// Test tooling, never in a player build: the `scripted-rider` feature (off by default) builds the
+// `axenstax-rider` binary on it (docs/testing/scripted-rider.md). Compiled for the unit tests too.
+#[cfg(all(any(test, feature = "scripted-rider"), not(target_arch = "wasm32")))]
+pub mod scripted_rider;
 mod crafting;
 mod crafting_catalogue;
 mod scenario;
@@ -2339,8 +2343,9 @@ impl GameState {
         Self::new_headless_routed(width, height, crate::local_routing::LocalRouting::Standalone).await
     }
 
-    /// [`Self::new_headless`] with an injected single-player routing option.
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    /// [`Self::new_headless`] with an injected single-player routing option. Also the scripted rider's
+    /// client (test tooling, feature `scripted-rider`, never in a player build).
+    #[cfg(all(any(test, feature = "scripted-rider"), not(target_arch = "wasm32")))]
     pub(crate) async fn new_headless_routed(
         width: u32,
         height: u32,

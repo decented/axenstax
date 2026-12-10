@@ -2533,8 +2533,9 @@ impl RemoteClient {
         self.gate_entered.take()
     }
 
-    /// Tests (S12f): packet 84 as received and not yet taken, so a harness can read what the ride told.
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    /// Tests (S12f): packet 84 as received and not yet taken, so a harness can read what the ride told. Also the
+    /// scripted rider's event log (feature `scripted-rider`, never in a player build).
+    #[cfg(all(any(test, feature = "scripted-rider"), not(target_arch = "wasm32")))]
     pub(crate) fn gate_entered_for_test(&self) -> Option<&crate::gates_wire::GateEnteredPacket> {
         self.gate_entered.as_ref()
     }
