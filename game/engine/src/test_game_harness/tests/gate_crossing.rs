@@ -576,11 +576,14 @@ fn game_harness_a_line_set_on_a_lending_host_admits_the_reciprocal_join() {
     let spawn = seated.spawn();
     assert_eq!(
         (spawn.x.floor() as i32, spawn.y.round() as i32, spawn.z.floor() as i32),
-        buffer,
-        "the rider the line names is seated standing under the arch (D6, D7)"
+        (buffer.0, buffer.1, buffer.2 - crate::gates::ARRIVAL_RUN_UP_CELL),
+        "the rider the line names is seated, in the arrival cart two cells out on the run-up (D6, D7, S12c)"
     );
-    let body = hg.state.hosted_server.as_ref().unwrap().server.players[seated.slot()].player.pos;
-    assert_eq!((body.x.floor() as i32, body.y.round() as i32, body.z.floor() as i32), buffer, "and so is the server's body");
+    let sp = &hg.state.hosted_server.as_ref().unwrap().server.players[seated.slot()];
+    assert!(sp.riding.is_some(), "and the server's body rides that cart");
+    let body = sp.player.pos;
+    assert_eq!((body.x.floor() as i32, body.y.round() as i32), (buffer.0, buffer.1), "on the run-up");
+    assert!(body.z.floor() as i32 <= buffer.2 - crate::gates::ARRIVAL_RUN_UP_CELL, "two cells out or rolled on: {body}");
     drop(hg);
     finish();
     drop(worlds);
@@ -952,7 +955,20 @@ fn game_harness_the_signal_lamp_is_drawn_per_viewer() {
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let (mut hs, mut host, far_keystone) = far_host("gate-lamp-far");
     let far_lamp = gates::lamp_cells(&host.world, far_keystone)[0];
-    cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x40);
+    let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, far_keystone, 0x40);
+    // S12c — the rider arrives in a cart rolling away from the arch; the hover line is read looking up from
+    // under it, so the far server stands the rider back on the buffer (its forced dismount reaches the client).
+    {
+        let server = &mut hs.server;
+        server.players[slot].dismount(&mut host.ecs, &host.world, &server.registry);
+        let b = gates::buffer_of(far_keystone);
+        server.players[slot].player.pos = glam::Vec3::new(b.0 as f32 + 0.5, b.1 as f32, b.2 as f32 + 0.5);
+    }
+    until(&mut h, Some((&mut hs, &mut host)), "the rider stands under the far arch", |s| {
+        let b = gates::buffer_of(far_keystone);
+        let p = s.players[0].player.pos;
+        s.players[0].riding.is_none() && (p.x.floor() as i32, p.z.floor() as i32) == (b.0, b.2)
+    });
     until(&mut h, Some((&mut hs, &mut host)), "the far lamp is lit for the rider", |s| {
         s.renderer.gate_lamps(0) == [(far_lamp, Look::Green)]
     });
