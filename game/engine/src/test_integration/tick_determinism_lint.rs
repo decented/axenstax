@@ -149,6 +149,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // by a tick. Compared, never rolled. A scripted engagement would part twins
     // (Spec 01 §4.1.4: event paths aren't covered).
     ("quest_npcs.rs", "getrandom::fill(&mut value)"),
+    // `GameServer::too_big_logged` and `GameServer::save` — when the save
+    // guard last logged a refused save, so the dedicated server's log line
+    // repeats at most every 10 minutes. Only a log line; the save is refused
+    // either way and nothing in the world reads it.
+    ("server.rs", "too_big_logged: std::cell::Cell<Option<std::time::Instant>>"),
+    ("server.rs", "let now = std::time::Instant::now();"),
     // `GameState::begin_load` — how long a client shows a toast.
     ("chunk_stream.rs", "web_time::Instant::now() + std::time::Duration::from_secs(10)"),
     // `GameState` world entry — how long a joiner's loading screen waits for
