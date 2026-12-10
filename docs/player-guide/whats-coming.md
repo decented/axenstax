@@ -20,6 +20,13 @@ the relevant Player Guide pages:
 - **Rails & carts** — the engine's first vehicle. Lay **Track**, ride a **Cart**, load and
   unload cargo at depot chests, and speed carts up with powered rail. (A dedicated guide
   page is on the docs to-do list.)
+- **The railway between worlds** (0.5.0) — a **Gate Arch** over a track joins your world to a
+  friend's world on their computer: ride a cart through and roll out of their arch, ride
+  back to come home, or ride on to another friend. A **Station** (a Great Work) lets a place
+  run more lines, and a **letter** lets someone who isn't your contact come into one world
+  for 30 days. A Plan file can now carry **your name**. See
+  **[The railway between worlds](the-railway.md)** and
+  **[Taking a Copy of a Plan](plan-copies.md#your-name-on-a-plan-file)**.
 - **Building-detail blocks** — slabs (including **vertical** slabs), stairs, doors,
   trapdoors, fence gates, glass panes, iron bars, **signs** and **item frames** — all with
   proper shapes and collision. See **[Building Blocks](building-blocks.md)**.

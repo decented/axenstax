@@ -10,7 +10,9 @@ These controls are in the desktop app only. The web version is an anonymous, off
 
 - **Nothing goes to Axe'n'Stax.** There is no account with us, no analytics, no age or date of birth, and no feedback channel. We run no server that receives anyone's play.
 - **Your identity key goes to the hosts you join.** When you join a world, the game signs a short message with your Signet persona, and the host sees your public key (an `npub`) and the name your persona shows. That is how a host knows who you are.
-- **Setting up an online game by contact** sends a short encrypted message between you and your friend over the relays on your own "Your relays" list. The relays carry that set-up and nothing else. The game itself runs directly between the two computers.
+- **Setting up an online game by contact** sends a short encrypted message between you and your friend over the relays on your own "Your relays" list. The relays carry that set-up and nothing else. The game itself runs directly between the two computers. Riding the railway to a friend's world is the same kind of join.
+- **A Plan file saved "with my name"** carries a statement signed by the player's persona, so whoever opens the file sees who drew it (by the name they have for that persona, or the start of its public key). A plain Plan file carries no name. Only an admin's yes lets a player put their name on a file.
+- **Letters stay on the host's computer.** A letter is a row in that world's folder naming the person it lets in. It is not sent anywhere and is not copied when the world is saved to a file.
 
 ## What other players in a world can see
 
@@ -28,7 +30,7 @@ Once one grown-up has claimed the computer, it is an **administered** computer.
 - **Everything an admin changes is signed.** There is no PIN. Each change is a record signed over a separate permissions pairing, scanned by QR code, and each record carries a four-word check phrase that is also in what the signer is asked to sign.
 - **A new persona cannot sign in until an admin says yes.** On an administered computer, sign-in is by QR code only.
 - **A player who is not an admin plays online only with contacts an admin has approved**, one at a time. The "New contacts need my yes" switch is itself a signed record and is on by default.
-- **Each step up is its own line, off until an admin switches it on, once or always.** Play on the local network works now. Two more lines, putting a name on a Plan that leaves a world and travel and letters beyond contacts, are kept, but the features they open arrive later. Nothing opens everything at once.
+- **Each step up is its own line, off until an admin switches it on, once or always.** Three lines work now: play on the local network; putting a name on a Plan that leaves a world (the player's **Save to file with my name**, see [Taking a Copy of a Plan](plan-copies.md#your-name-on-a-plan-file)); and travel and letters beyond contacts (today this lets the player write **letters**, 30-day passes into one of their worlds for someone who isn't their contact, see [The railway between worlds](the-railway.md#letters)). On a computer with no admin the last two cannot be given at all. Nothing opens everything at once.
 - **An admin can turn things off, for one player or for the whole computer.** These work now: play in other people's worlds, host for others, sending Plans out to files (which stops saving a world to a file), typed chat, the Grown-up panel, railway travel and bringing Plans in from files. Guests are kept, but nothing reads that limit yet. A limit can only turn something off.
 - **A change takes effect at once.** If an admin revokes a grant, withdraws an approval or turns something off, a visit that the change no longer allows ends, and a world the player may no longer host stops letting visitors in.
 - **An admin's record can say "ask on my phone each time".** The game then ends that admin's session when it closes, so the next person to sit down is not the admin.
@@ -76,7 +78,7 @@ The admin controls are on a page in **Settings**, in a "Grown-ups" section near 
 **What the page lets you do.**
 - Add and remove admins (never the last one), and see who they are.
 - Say yes to a player's request to play on this computer, and say yes to a friend they may play with. A player who is refused at sign-in can press **Ask**; the request waits on the page under "Waiting for a yes" until you say yes or no.
-- Turn on each permission, one line at a time: putting a name on Plans that leave a world, and travel and letters beyond contacts (these open features that arrive later), and play on the local network for the whole computer. Each can be **Once** (until the game closes) or **Always**. Nothing opens everything at once.
+- Turn on each permission, one line at a time: putting a name on Plans that leave a world, travel and letters beyond contacts, and play on the local network for the whole computer. Each can be **Once** (until the game closes) or **Always**. Nothing opens everything at once.
 - Turn things off, for one player or for everyone on the computer: playing in other people's worlds, hosting for others, railway travel, bringing Plans in from files, sending Plans out to files, typed chat, and the Grown-up panel. "Guests" can be off, local game only, or local game and what their own permissions allow.
 - See who has a yes and which permissions are on, each with **Revoke**. A revoke ends that permission however it was given: if a permission was turned on both once and always, revoking either ends both.
 - Switch "New contacts need my yes" off (it is on by default).

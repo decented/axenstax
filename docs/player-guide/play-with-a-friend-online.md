@@ -59,87 +59,11 @@ invite link from them. After that, **Join** works with no link.
 ## Ride a rail line to your friend's world
 
 Two friends who each host their own world can join the two with a **Gate**: an arch
-over a track. You ride a cart through your arch and roll out of your friend's. It
-is a quicker way to make the same join as **Join** in your friends list, and it
-needs the same things.
-
-**What you both need first**
-
-- Everything above: the desktop app, signed in, and both online with a world open.
-- Each of you is in the other's friends list at **Kin** or **Kith**.
-- Each of you has joined the other's world once already, in each direction (an
-  invite link counts), so your game knows how to reach them. If it doesn't, the
-  lamp is red and says "Visit them once by invite first, then the line opens."
-- Your "Your relays" lists (Settings → Online) share at least one relay.
-- Each of you leaves an **empty cart** at the start of your own run-up. You arrive
-  on foot with no cart, so that cart is how you ride home.
-- If a grown-up runs your computer, they must have said yes to this friend, and must not have turned railway travel off.
-
-**Build your arch**
-
-1. Craft a **Gate Arch** at a workbench: cobblestone down both sides, an iron ingot
-   on top and a **Track** at the bottom (`C I C / C . C / C T C`). Craft a **Signal
-   Lamp** in your hand grid: glass over a torch.
-2. Lay **16 or more straight, flat Track** cells ending at a buffer cell of Track
-   with nothing beyond it. Put the Signal Lamp beside the track cell at the far
-   end, at least 16 cells from the arch. That cell is where your rides start.
-3. Over the buffer cell, build a frame three blocks wide and four tall out of
-   full blocks. Keep the two cells above the buffer clear, and put the Gate Arch
-   at the top in the middle.
-4. Use the arch. **Set a line** lists your Kin and Kith friends; pick the one it
-   should run to. Your friend does the same in their world, pointing back at you.
-
-A world has **one working arch**. Any other arch stays dark, and says
-"One line runs from here. A Station lets a place hold more."
-
-A place that has raised **the Station** (a Great Work, see [Great Works](great-works.md#the-station))
-runs **4 more** arches inside the place (2 more for a lesser Station), each its own line to
-its own friend. The first arch you ever gave a line still works wherever it stands. The extra
-arches work while the Station stands and the place is lively; in a quiet place only the first runs.
-
-**Riding the line**
-
-- Get in your cart at the lamp's end of the run-up and ride all the way into the
-  arch. Walking through does nothing, and neither does an empty cart or a ride that
-  starts fewer than 16 cells from the arch.
-- Your lamp shows **green** when you can ride out now and **red** when you can't.
-  Green doesn't promise your friend is there. You can't ride out while other
-  players are in your world, or with a second player on your screen.
-- Your world is saved and you travel. You arrive in a cart rolling out of your friend's arch.
-  **Nothing from your inventory comes with you.** In their world you have what you
-  had there before, or a new player's start.
-- To come home, ride through the arch that points back at you (this still works if
-  you closed the game while away). Your own world opens again on your computer, not
-  hosted, and you roll out of your own arch in a cart. Press **Host online** if you want
-  friends back in.
-- If the line closes, the Travelling screen says why. **Go back** reopens your
-  world; **Close** leaves it in your world list. Your world is already saved.
-
-If your friend's arch doesn't point at you, or you aren't their Kin or Kith, you
-get "There's no line from them to you." and nothing else.
-
-**Riding on from a friend's world.** When you're visiting and their arch points at
-someone who is also your own Kin or Kith friend, its lamp shows green for you: ride
-through and you go on to that friend's world (their arch must point back at the world
-you came from). Red means "You don't know anyone down this line." If that line closes,
-you're back in your world list.
-
-**Letters**
-
-A letter lets someone ride into your world for 30 days, even though they aren't your
-Kin or Kith. Say a friend of a friend came in once with an invite link, and you'd like
-them to be able to come back by rail:
-
-- While they're in your world, use your arch. Under **Letters**, press **Write a letter
-  to** their name. The letter lasts 30 days. Writing another one starts the 30 days again.
-- Now **Set a line** lists them too, so your arch can point at them, and they can ride in
-  from their own arch.
-- **Tear up** ends a letter at once. If they're in your world when you do, they're sent out.
-- A letter stays in your world's folder on your computer. It isn't sent anywhere, and
-  your other worlds don't see it.
-- Writing letters needs a grown-up's yes on this computer (an admin's "travel and send
-  letters beyond contacts"). Until an admin gives it, the arch says "Writing letters
-  needs a grown-up's yes on this computer." Tearing up always works.
+over a track. You ride a cart through your arch and roll out of your friend's, and
+ride back through theirs to come home. It needs everything above, and each of you in
+the other's friends list at **Kin** or **Kith**. A **letter** lets someone who isn't
+your Kin or Kith come into one of your worlds for 30 days. How to build the arch, ride
+out, come home and write letters: **[The railway between worlds](the-railway.md)**.
 
 ## Your address
 

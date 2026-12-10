@@ -58,12 +58,12 @@ quick first-five-minutes summary.
 - **[The Commons Shelf](commons-shelf.md)** — a shared chest for a whole place
 - **[The Site Board](site-board.md)** — a shared job list for a crew (not the J-key Challenge Board)
 - **[Who Built It](who-built-it.md)** — block credit, Plan credit lines on the plaque, a Great Work's plaque, and Worn Paths
-- **[Taking a Copy of a Plan](plan-copies.md)** — take a copy of a finished build's Plan from its plaque, what it costs, and what the limits are
+- **[Taking a Copy of a Plan](plan-copies.md)** — take a copy of a finished build's Plan from its plaque, what it costs, what the limits are, and saving a Plan file with your name on it
 - **[The Grey Quarry](grey-quarry.md)** — a Trial: bring a stripped quarry back to life
 - **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)** — build, power and place both mills
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
-- **[Great Works: the Lighthouse](great-works.md)** — raise a big build with your place, stage by stage, and what the Lighthouse gives
+- **[Great Works: the Lighthouse and the Station](great-works.md)** — raise a big build with your place, stage by stage, and what the Lighthouse and the Station give
 - **[Quiet nights](quiet-nights.md)** — what a Hamlet changes about monsters, raids and coming back at the Hearth
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
@@ -82,6 +82,7 @@ quick first-five-minutes summary.
 - **[Split-Screen (Couch Co-op)](split-screen.md)** — up to 4 players, controllers + keyboard
 - **[Multiplayer (LAN)](multiplayer-lan.md)** — host and join a game on your local network
 - **[Play with a friend online](play-with-a-friend-online.md)** — host a world at home and let a friend in another house join by invite, or by a rail line between your two worlds
+- **[The railway between worlds](the-railway.md)** — build a Gate Arch and Signal Lamp, ride a cart to a friend's world on their computer, find the way home, ride on, and write letters
 - **[Minigames](minigames.md)** — Hash Dash & Satori Rush rules (with links to win them)
 - **[What's Coming](whats-coming.md)** — what's recently shipped, what's partial, what's still pending
 - **[Tips & Tricks](tips-and-tricks.md)** — small things that make a big difference

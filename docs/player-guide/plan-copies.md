@@ -113,7 +113,7 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 - In the browser only the first player takes copies. A Spectator cannot take a copy. Only A and B work on a controller.
 - After a crash in the middle of a save, a plaque that was replaced at the same cell since the last whole save can give the older Plan until it is rebuilt, or, when it is the plaque's own chunk that was not written, can have no Plan or the newer build's.
 - While you host with `--no-lend` (an old option for running a second copy of the world), the world's Plan keep sleeps: no copy is taken, a build finished then has no Plan to copy afterwards either, and a plaque broken or replaced then keeps its old Plan until its ground is loaded again without the option.
-- A world file that has grown past 64 MiB will not be reopened by a dedicated server or by a player who is hosting, until it is made smaller. This was already true before copies. A bag full of copies of one very large design can take a file there on its own.
+- A world file can be at most 64 MiB, the most a world can be opened with. On the desktop app, a save that would pass it is refused before anything is written: "This world is too big to save: … Nothing was written. Your last save is safe." A bag full of copies of one very large design can take a world there on its own.
 - The browser keeps the body of every Plan you have held, copies as well as your own captures, in its Plan cache on your device. It does not shrink it.
 - The kept Plans belong to the world. If you give a world to someone as a file, they go with it, washed, with no name in them. When the game opens or imports a world it drops any kept Plan that has a person's name or a typed title in it, so such a Plan is never handed out, and exporting a world is refused while a kept Plan names someone.
 
@@ -122,15 +122,20 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 A Plan you save to a file carries no name: only its blocks, its two-word name and its maker's mark. If you drew it,
 you can put **your own name** on the file, so whoever opens it sees who drew it.
 
-- On the Plan's inspect window, press **Save to file with my name**. You see it only on a Plan you drew yourself,
-  signed in as the player who drew it.
-- Your phone asks you to sign. Say yes there, then choose where to save the file.
-- Whoever opens the file at a Drafting Table sees "Opened from a Plan file. Drawn by …", with the name they have
+- Hold the Plan and right-click to open its inspect window, then press **Save to file with my name**. You see it
+  only on a Plan you captured yourself while signed in, signed in now as that same player, on the desktop app as
+  the first player at the computer, in a world on your own computer (not while joined to a friend's).
+- The game says "Check your phone to put your name on this Plan." Say yes on your phone within 2 minutes, then
+  choose where to save the file.
+- Whoever opens the file at a Drafting Table (**Open a Plan file**) sees "Opened from a Plan file. Drawn by …", with the name they have
   for you in their own friends list, or the start of your address if they don't have you.
 - Only your name travels, never a name you typed for the Plan.
 - Putting your name on Plans needs a grown-up's yes on this computer (an admin's "put a name on Plans that leave a
-  world"). Until then the game says "Putting your name on Plans needs a grown-up's yes on this computer."
-- If you paired your phone before this update, your phone may say no. Sign out and pair again once.
+  world"). On a computer with no admin nobody can give that yes. Until it's given the game says "Putting your name
+  on Plans needs a grown-up's yes on this computer." A plain **Save to file** needs no yes, unless a grown-up has turned sending Plans out to files off.
+- If you paired your phone before this update, the game says "Your name wasn't put on it. If you paired your phone
+  before names could travel, sign out and pair again." Sign out and pair again once.
+- A game older than this update can't open a file with a name on it.
 - The name is shown when the file is opened. The Plan you then hold carries its mark as before, not the name, so
   saving it again from someone else's game writes no name.
 

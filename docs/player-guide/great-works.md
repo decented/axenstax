@@ -120,18 +120,20 @@ A dedicated server cannot start a Great Work: it has no host's screen.
 
 The second Great Work is **the Station**. It makes the place a **junction**: as well as the one Gate arch every
 world can run, the place may run **4 more** working arches inside it (a lesser Station: **2 more**), each a line to
-another friend's world (see [Play with a friend online](play-with-a-friend-online.md)). The extra arches work while
+another friend's world (see [The railway between worlds](the-railway.md)). The extra arches work while
 the Station stands and the place is lively.
 
 It is begun like the Lighthouse, with a Cornerstone in a Town, but it needs only dry ground (2 blocks above sea
 level) and stands 22 blocks tall on the same 13 x 13 square. A place can raise both, one at a time.
 
-1. **The hall.** A square stone hall round the Cornerstone, with a door in each side. Build it like a footing.
-2. **The clock tower.** A small tower on the hall's roof. Then it asks for **2 Keystones**, in the gaps on its north
+1. **The hall.** A square stone hall round the Cornerstone, with a door in each side: **269 cobblestone and 16 glass**. Build it like a footing.
+2. **The clock tower.** A small tower on the hall's roof: **154 cobblestone and 4 glass**. Then it asks for **2 Keystones**, in the gaps on its north
    and south sides, each set by a different person (or one by you and one by a villager's hand).
-3. **The clock room.** A glass room on top of the tower. Then comes **the Raise**: hold Use on the Cornerstone until
+3. **The clock room.** A glass room on top of the tower: **100 cobblestone and 72 glass**. Then comes **the Raise**: hold Use on the Cornerstone until
    the people holding, plus the village's ready hands, reach **2**.
 
 Raised by at least two different people, with no more than half of each step done by villager hands, it is the full
 Station (4 more arches); any other raising is the lesser Station (2 more).
+
+Gather **92 glass** in all; glass is never free to place, even in a Town.
 
