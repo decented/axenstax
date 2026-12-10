@@ -2760,7 +2760,8 @@ against the slice before allocating.
         05 §16.13). Binding never refuses: what was committed before, village awards and a build started asleep still bind,
         so the keep can pass its share by those and by nothing a player starts. The share is not a promise about the file: a
         dedicated server and a host will not open a `world.dat` over 64 MiB (`handover::checkpoint::WORLD_DATA_BYTES`), and
-        nothing stops a writer going past it today (CLAUDE.md, known debt).
+        since 2026-12-10 no writer goes past it: the save guard refuses the save before it touches anything (§8.4, "The
+        save guard").
       - **Checked before it leaves, washed when it is read.** The engine never offers, copies, exports or hands over a
         kept body it has not checked, and never writes an identity into field 65 itself: every insert goes through
         `plan_keep::bind`'s keepable check, `install_built`'s wash, or `restore` after the wash. One function
@@ -3139,6 +3140,45 @@ against the slice before allocating.
     `write_world_folder` run the newer/unreadable check AND the damaged-meta check
     (`meta_write_blocked`) first — before the stale-chunk deletes, chunk writes and
     `world.dat`.
+  - **The save guard: a world too big to reopen is never written** (As built,
+    2026-12-10). A dedicated server, a host and a handover read `world.dat` whole
+    under one bound, `handover::checkpoint::WORLD_DATA_BYTES` (64 MiB, inclusive),
+    and no writer used to check it, so a world could save a file its own opener then
+    refused. Every native `world.dat` writer now encodes the record first and passes
+    the exact bytes to `save_format::check_world_dat_size` (which reads that same
+    constant through `save_format::world_dat_cap`) before it deletes or writes a
+    chunk, stages a joiner sidecar, publishes a staged first save or replaces a file:
+    `save_world_at` (the live session's save and a host's, through
+    `save_with_joiners`; checked before its stale-chunk deletes, after only the
+    read-only refusals and the recovery of an earlier committed first save),
+    `write_world_folder` (the imports), `autosave_world_with` (`autosave/`),
+    `write_first_save` (checked again on its own, as the server's first save calls
+    it directly), `GameServer::try_save_returning` (the dedicated server, first save
+    included; the encode moved up, ahead of `finish_staged_first_save`, the joiner
+    settle and the stage) and `personal_adapter::write_world_snapshot` (the
+    selected-player snapshot). A refused save writes and deletes nothing: the last
+    `world.dat`, its chunks, the autosave and the sidecars stay byte for byte. The
+    refusal starts *"This world is too big to save: its world.dat would be N MiB,
+    over the 64.0 MiB a world can open with. Nothing was written"*
+    (`save_format::TOO_BIG_TO_SAVE`). On native the toast shows it as it is, ending
+    *"Your last save is safe."*, and the session keeps running (a failed Save &
+    Quit stays in the world, as for any failed save, and "Quit without saving" then
+    keeps the autosave). The dedicated server keeps running and every autosave
+    tries again (the first that fits lands); its log line is rate-limited to once
+    every 10 minutes (`server::TOO_BIG_LOG_EVERY`, `GameServer::too_big_logged`),
+    and a save that lands after it says so once. No save format or protocol change.
+    Tests: `test_integration/save_guard.rs` lowers the bound per thread
+    (`save_format::with_world_dat_cap`) and checks each writer refuses one byte
+    over and leaves the tree byte-identical, saves at exactly the bound, and a lint
+    that each writer's body calls the guard before its first destructive step.
+    **Known limits:** the web save (IndexedDB, `wasm_save::pack_world`) is not
+    guarded, as no web opener reads with this bound; the guard counts `world.dat`
+    only (chunk files, sidecars and `exhibits.json` are separate files with their
+    own reads); `.axeworld` export (`world_archive::pack_world`) is not refused, but
+    importing such an archive is (`write_world_folder`); and a world that has grown
+    past the bound cannot be saved until something in it is removed, so play since
+    the last save is lost if the player then quits without saving (the autosave is
+    guarded too, so it holds only what fitted).
   - **A world's first save stages its chunks, commits with `world.dat`, then
     publishes** (`save::write_first_save`; `save::is_first_save`: no `world.dat` and
     no `chunks/*.chunk` yet; used by `write_world_folder`, so `save_world` and the

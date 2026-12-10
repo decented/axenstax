@@ -1612,7 +1612,18 @@ pub struct GameServer {
     /// no file (`authority_checkpoint::manifest`).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) stored_records: crate::authority_checkpoint::StoredRecords,
+    /// When [`Self::save`] last logged the save guard's "too big to save" refusal,
+    /// so a world past the bound says so once every [`TOO_BIG_LOG_EVERY`], not at
+    /// every autosave (Spec 02 §8.4, the save guard).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) too_big_logged: std::cell::Cell<Option<std::time::Instant>>,
 }
+
+/// How often the dedicated server repeats the save guard's refusal in its log
+/// while the world stays too big to save (each autosave still tries, and the
+/// first one to fit lands).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOO_BIG_LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(600);
 
 impl GameServer {
     pub fn new(num_players: usize, world_name: String, seed: u32) -> Self {
@@ -1699,6 +1710,8 @@ impl GameServer {
             gameplay_preparation: None,
             #[cfg(not(target_arch = "wasm32"))]
             stored_records: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            too_big_logged: std::cell::Cell::new(None),
             next_attach_gen: 0,
             released_joiners: Vec::new(),
             released_mounts: Vec::new(),
@@ -4116,7 +4129,24 @@ impl GameServer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self) {
         match self.try_save() {
-            Ok(()) => log::info!("Server saved world '{}'", self.world_name),
+            Ok(()) => {
+                if self.too_big_logged.take().is_some() {
+                    log::warn!("World '{}' fits again and saved; the save guard has stopped refusing it", self.world_name);
+                }
+                log::info!("Server saved world '{}'", self.world_name)
+            }
+            Err(e) if e.starts_with(crate::save_format::TOO_BIG_TO_SAVE) => {
+                let now = std::time::Instant::now();
+                if self.too_big_logged.get().is_none_or(|at| now.duration_since(at) >= TOO_BIG_LOG_EVERY) {
+                    self.too_big_logged.set(Some(now));
+                    log::error!(
+                        "Server save of world '{}' REFUSED: {e}; the last save on disk is kept, the server keeps running, \
+                         and every autosave tries again (this line repeats every {} minutes until the world is smaller)",
+                        self.world_name,
+                        TOO_BIG_LOG_EVERY.as_secs() / 60
+                    );
+                }
+            }
             Err(e) => log::error!("Server save of world '{}' FAILED: {e}", self.world_name),
         }
     }
@@ -4168,6 +4198,10 @@ impl GameServer {
         // before the first chunk, since chunks are written before `world.dat`.
         crate::save::refuse_write_over_newer_save(&dir)?;
         let saved_mobs = crate::save::tamed_mobs_to_saved(&self.ecs)?;
+        // The save guard (Spec 02 §8.4, the save guard): a world.dat too big for this server's own
+        // opener is refused before anything is touched, a first save's publish included.
+        let encoded = self.encode_world_dat(local_personal, saved_mobs)?;
+        crate::save_format::check_world_dat_size(&encoded)?;
         // A committed first save cut short is published after death preflight.
         crate::save::finish_staged_first_save(&dir)?;
         self.settle_joiner_stage()?;
@@ -4179,7 +4213,6 @@ impl GameServer {
         if !refused.is_empty() {
             return Err(refused.join("; "));
         }
-        let encoded = self.encode_world_dat(local_personal, saved_mobs)?;
         if !joiner_rows.is_empty() {
             crate::joiner_stage::stage(&dir, &joiner_rows, &encoded)?;
         }

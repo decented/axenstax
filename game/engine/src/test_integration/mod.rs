@@ -213,3 +213,4 @@ mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, 
 mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
 pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
 mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.
+mod save_guard; // The save guard: every world.dat writer refuses a world too big for its opener, before touching anything (Spec 02 §8.4, the save guard).

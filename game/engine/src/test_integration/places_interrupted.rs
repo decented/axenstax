@@ -1,6 +1,6 @@
 //! Tier 3 S1 step 4b — interrupted saves (T §11.2): a save cut after any number of chunk writes and
 //! before `world.dat`, at each of the three sites that write chunks and then commit
-//! (`save::write_world_folder_at`, `save::autosave_world_with`, `GameServer::commit_world_files`),
+//! (`save::write_world_folder_encoded`, `save::autosave_world_with`, `GameServer::commit_world_files`),
 //! through the test-only `save::SAVE_CUT_AFTER_CHUNKS`. What each leaves: a Place's Hearth cell
 //! that holds no Hearth (the Place is Removed on the record's lived day, a village loses its
 //! hearth), a Hearth no standing Place names (an ordinary block), and a keg-lighter row with no
@@ -24,7 +24,7 @@ const KEY: PlaceKey = PlaceKey::new(25, 25);
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Site {
-    /// `save_world`, so `write_world_folder_at`.
+    /// `save_world`, so `write_world_folder_encoded`.
     Folder,
     /// `autosave_world`, so `autosave_world_with`.
     Autosave,

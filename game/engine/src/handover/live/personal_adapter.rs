@@ -464,6 +464,8 @@ pub(crate) fn write_world_snapshot(
         snapshot.plan_keep = keep;
     }
     let bytes = crate::save_format::encode_world_save(snapshot)?;
+    // The save guard (Spec 02 §8.4, the save guard): never replace a world.dat with one its opener refuses.
+    crate::save_format::check_world_dat_size(&bytes)?;
     crate::save::write_atomic(&selected.join("world.dat"), &bytes)?;
     crate::fsync::sync_dir(selected).map_err(|e| e.to_string())?;
     crate::fsync::sync_dir(world).map_err(|e| e.to_string())

@@ -228,6 +228,11 @@ pub(crate) fn close_again_hint(kept: Option<&str>) -> String {
 /// that copy is safe; the session itself is still in memory, and a failed Save &
 /// Quit keeps the player in it to retry (review 2026-10-06: it used to only log).
 pub(crate) fn save_failed_toast(why: &str) -> String {
+    // The save guard's refusal already says what happened (Spec 02 §8.4, the save guard).
+    #[cfg(not(target_arch = "wasm32"))]
+    if why.starts_with(crate::save_format::TOO_BIG_TO_SAVE) {
+        return format!("{why}. Your last save is safe.");
+    }
     format!("Couldn't save: {why}. Your last save is safe.")
 }
 

@@ -1,0 +1,295 @@
+//! The save guard (Spec 02 §8.4, the save guard): every `world.dat` writer encodes first, checks the
+//! exact bytes against the bound its opener reads with
+//! (`save_format::check_world_dat_size`, `handover::checkpoint::WORLD_DATA_BYTES`), and
+//! refuses a world past it BEFORE it deletes or writes a chunk, stages a sidecar or
+//! replaces a file. The bound is lowered per thread (`save_format::with_world_dat_cap`)
+//! rather than writing 64 MiB.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::Path;
+
+use crate::save::{self, WorldsRootGuard, world_dir};
+use crate::save_format::{TOO_BIG_TO_SAVE, with_world_dat_cap};
+use crate::world::World;
+
+/// Every file under `dir` with its bytes (an absent `dir` is empty).
+fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, at: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
+        let Ok(entries) = fs::read_dir(at) else { return };
+        for e in entries.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                // An empty directory still counts: a refused save must not make one.
+                out.insert(format!("{}/", p.strip_prefix(root).unwrap().display()), Vec::new());
+                walk(root, &p, out);
+            } else {
+                out.insert(p.strip_prefix(root).unwrap().display().to_string(), fs::read(&p).unwrap());
+            }
+        }
+    }
+    let mut out = BTreeMap::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+fn slot() -> crate::player_slot::PlayerSlot {
+    crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.5, 64.0, 0.5), 1.0)
+}
+
+/// A cap one byte under what this world encodes to: the save is "too big" by one byte.
+fn one_under(world: &World) -> usize {
+    let save = save::build_world_save(world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).unwrap();
+    crate::save_format::encode_world_save(&save).unwrap().len() - 1
+}
+
+fn assert_too_big(result: Result<(), String>, writer: &str) {
+    let why = result.expect_err(writer);
+    assert!(why.starts_with(TOO_BIG_TO_SAVE), "{writer}: {why}");
+    assert!(why.contains("Nothing was written"), "{writer}: {why}");
+}
+
+/// A world with a stone chunk already saved, then mined out (so the next save
+/// would delete that chunk's file) and a new stone chunk placed (which the next save
+/// would write): the refused save must do neither.
+fn mined_world(name: &str) -> World {
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    save::save_world(name, &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("first save");
+    assert!(world_dir(name).join("chunks").join("0_4_0.chunk").is_file());
+    world.set_block(2, 70, 2, crate::block::AIR);
+    world.set_block(40, 70, 40, crate::block::STONE);
+    world
+}
+
+#[test]
+fn the_guard_reads_the_openers_bound_and_counts_exact_bytes() {
+    assert_eq!(crate::save_format::world_dat_cap(), crate::handover::checkpoint::WORLD_DATA_BYTES);
+    assert_eq!(crate::save_format::world_dat_cap(), 64 * 1024 * 1024);
+    with_world_dat_cap(10, || {
+        assert!(crate::save_format::check_world_dat_size(&[0; 10]).is_ok(), "the bound is inclusive, as the opener's read");
+        assert!(crate::save_format::check_world_dat_size(&[0; 11]).is_err());
+    });
+    let why = crate::save_format::check_world_dat_size(&vec![0; 64 * 1024 * 1024 + 1]).unwrap_err();
+    assert!(why.contains("64.0 MiB a world can open with"), "{why}");
+}
+
+/// The native folder writer, a later save: the stale-chunk delete, the new chunk and
+/// `world.dat` all wait for the guard. And a world exactly at the bound saves.
+#[test]
+fn native_save_past_the_bound_deletes_and_writes_nothing() {
+    let _g = WorldsRootGuard::new("guard_native");
+    let world = mined_world("w");
+    let before = tree(&world_dir("w"));
+    let cap = one_under(&world);
+    with_world_dat_cap(cap, || {
+        assert_too_big(
+            save::save_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "save_world",
+        );
+        assert_too_big(
+            save::save_world_superseding_autosave("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "the live session's save",
+        );
+    });
+    assert_eq!(tree(&world_dir("w")), before, "the last save is untouched, its mined chunk file included");
+    // At exactly the bound it saves as before: the mined chunk goes, the new one lands.
+    with_world_dat_cap(cap + 1, || {
+        save::save_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("fits exactly")
+    });
+    assert!(!world_dir("w").join("chunks").join("0_4_0.chunk").exists());
+    assert!(world_dir("w").join("chunks").join("2_4_2.chunk").is_file());
+}
+
+/// The first save (native and the import's `write_world_folder`): a refused one
+/// leaves no `world.dat`, no `chunks/` and no `chunks.new/`.
+#[test]
+fn first_save_past_the_bound_leaves_a_new_world() {
+    let _g = WorldsRootGuard::new("guard_first");
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    let cap = one_under(&world);
+    with_world_dat_cap(cap, || {
+        assert_too_big(
+            save::save_world("n", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "first save_world",
+        );
+        let s = save::build_world_save(&world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).unwrap();
+        assert_too_big(save::write_world_folder("i", &save::WorldMeta::new("i"), &s, &world), "write_world_folder");
+        // `write_first_save` checks on its own too (the server's first save calls it directly).
+        fs::create_dir_all(world_dir("f")).unwrap();
+        let bytes = crate::save_format::encode_world_save(&s).unwrap();
+        assert_too_big(
+            save::write_first_save(
+                &world_dir("f"),
+                &world,
+                &bytes,
+                save::AtCommit::KeepAutosave,
+                save::ChunksToWrite::ChangedColumns,
+            ),
+            "write_first_save",
+        );
+    });
+    for name in ["n", "i", "f"] {
+        let left = tree(&world_dir(name));
+        assert!(left.is_empty(), "{name}: a refused first save writes nothing: {:?}", left.keys().collect::<Vec<_>>());
+    }
+    save::save_world("n", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("under the bound");
+    assert!(world_dir("n").join("world.dat").is_file());
+}
+
+/// The autosave: its own `autosave/` (its stale delete, chunks and `world.dat`) waits for the guard.
+#[test]
+fn autosave_past_the_bound_writes_nothing() {
+    let _g = WorldsRootGuard::new("guard_autosave");
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    save::autosave_world("a", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("first autosave");
+    world.set_block(2, 70, 2, crate::block::AIR);
+    world.set_block(40, 70, 40, crate::block::STONE);
+    let before = tree(&world_dir("a"));
+    with_world_dat_cap(one_under(&world), || {
+        assert_too_big(
+            save::autosave_world("a", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None),
+            "autosave_world",
+        );
+    });
+    assert_eq!(tree(&world_dir("a")), before);
+    save::autosave_world("a", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("under the bound");
+    assert_ne!(tree(&world_dir("a")), before);
+}
+
+/// The dedicated server's save, first and later: nothing staged, deleted or written.
+#[test]
+fn dedicated_save_past_the_bound_writes_nothing() {
+    let _g = WorldsRootGuard::new("guard_dedicated");
+    let mut server = crate::server::GameServer::new(0, "d".to_string(), 1);
+    server.world.set_block(2, 70, 2, crate::block::STONE);
+    let size = |s: &crate::server::GameServer| {
+        s.encode_world_dat(None, crate::save::tamed_mobs_to_saved(&s.ecs).unwrap()).unwrap().len()
+    };
+    with_world_dat_cap(size(&server) - 1, || assert_too_big(server.try_save(), "the server's first save"));
+    assert!(tree(&world_dir("d")).is_empty(), "a refused first save leaves the world new");
+
+    server.try_save().expect("first save");
+    server.world.set_block(2, 70, 2, crate::block::AIR);
+    server.world.set_block(40, 70, 40, crate::block::STONE);
+    let before = tree(&world_dir("d"));
+    with_world_dat_cap(size(&server) - 1, || {
+        assert_too_big(server.try_save(), "the server's later save");
+        // `save()` keeps running and logs the refusal once, not at every autosave.
+        server.save();
+        let first = server.too_big_logged.get().expect("the refusal is logged");
+        server.save();
+        assert_eq!(server.too_big_logged.get(), Some(first), "not again within the interval");
+    });
+    assert_eq!(tree(&world_dir("d")), before);
+    server.save();
+    assert!(server.too_big_logged.get().is_none(), "a save that lands clears it");
+    assert_ne!(tree(&world_dir("d")), before);
+}
+
+/// The selected-player snapshot (`personal_adapter::write_world_snapshot`).
+#[test]
+fn selected_snapshot_past_the_bound_keeps_the_old_world_dat() {
+    let _g = WorldsRootGuard::new("guard_snapshot");
+    let _world = mined_world("s");
+    let dir = world_dir("s");
+    let mut snapshot = save::read_world_save(&fs::read(dir.join("world.dat")).unwrap()).unwrap();
+    snapshot.seed = 7;
+    let before = tree(&dir);
+    let size = crate::save_format::encode_world_save(&snapshot).unwrap().len();
+    with_world_dat_cap(size - 1, || {
+        assert_too_big(
+            crate::handover::live::personal_adapter::write_world_snapshot(&dir, &dir, &mut snapshot),
+            "write_world_snapshot",
+        );
+    });
+    assert_eq!(tree(&dir), before);
+    crate::handover::live::personal_adapter::write_world_snapshot(&dir, &dir, &mut snapshot).expect("under the bound");
+    assert_ne!(tree(&dir), before);
+}
+
+#[test]
+fn the_player_is_told_plainly() {
+    let why = with_world_dat_cap(1, || crate::save_format::check_world_dat_size(&[0; 2]).unwrap_err());
+    let toast = crate::world_exit::save_failed_toast(&why);
+    assert!(toast.starts_with("This world is too big to save: "), "{toast}");
+    assert!(toast.ends_with("Nothing was written. Your last save is safe."), "{toast}");
+    assert!(!toast.contains("Couldn't save"), "{toast}");
+}
+
+/// The body of `fn name(` in `src`, braces matched from its first `{`, comment lines dropped.
+fn body(src: &str, name: &str) -> String {
+    let at = src.find(&format!("fn {name}(")).unwrap_or_else(|| panic!("fn {name} not found"));
+    let open = at + src[at..].find('{').unwrap();
+    let mut depth = 0usize;
+    let mut end = open;
+    for (i, c) in src[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = open + i;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    src[open..end].lines().filter(|l| !l.trim_start().starts_with("//")).collect::<Vec<_>>().join("\n")
+}
+
+/// Lint: each `world.dat` writer calls the guard before its first destructive step.
+/// A new writer, or a step moved above the check, fails here.
+#[test]
+fn every_writer_checks_before_its_first_destructive_step() {
+    let save_rs = include_str!("../save.rs");
+    let server_rs = include_str!("../server.rs");
+    let adapter_rs = include_str!("../handover/live/personal_adapter.rs");
+    const DESTRUCTIVE: &[&str] = &[
+        "remove_file",
+        "remove_dir_all",
+        "write_atomic",
+        "create_dir_all",
+        "joiner_stage::stage",
+        "joiner_stage::settle",
+        "finish_staged_first_save",
+        "settle_joiner_stage",
+        "commit_world_files",
+        "write_first_save(",
+        "write_world_folder_encoded(",
+        "before_commit(",
+    ];
+    for (file, src, writer) in [
+        ("save.rs", save_rs, "write_world_folder"),
+        ("save.rs", save_rs, "autosave_world_with"),
+        ("save.rs", save_rs, "write_first_save"),
+        ("server.rs", server_rs, "try_save_returning"),
+        ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
+    ] {
+        let b = body(src, writer);
+        let check = b.find("check_world_dat_size(").unwrap_or_else(|| panic!("{file} {writer}: no save guard"));
+        for step in DESTRUCTIVE {
+            if let Some(at) = b.find(step) {
+                assert!(check < at, "{file} {writer}: `{step}` runs before the save guard");
+            }
+        }
+    }
+    // `save_world_at` runs the read-only refusals and the recovery of a committed first save
+    // first (they keep the last save as it is), then the guard, then its stale-chunk deletes.
+    let b = body(save_rs, "save_world_at");
+    let check = b.find("check_world_dat_size(").expect("save_world_at: no save guard");
+    for step in ["remove_file", "write_world_folder_encoded("] {
+        assert!(check < b.find(step).unwrap(), "save_world_at: `{step}` runs before the save guard");
+    }
+    // The pre-checked tail is reached only from those two callers.
+    assert_eq!(save_rs.matches("write_world_folder_encoded(name").count(), 2);
+    // Every native `world.dat` write outside tests goes through one of the writers above.
+    let writes = |src: &str| {
+        src.split("#[cfg(test)]\nmod tests").next().unwrap().matches(".join(\"world.dat\"), ").count()
+    };
+    assert_eq!(writes(save_rs), 3, "save.rs: write_first_save, write_world_folder_encoded, autosave_world_with");
+    assert_eq!(writes(adapter_rs), 1, "personal_adapter.rs: write_world_snapshot");
+}

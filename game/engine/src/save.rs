@@ -1878,7 +1878,7 @@ thread_local! {
 
 /// Test hook: a later save (not a first one) stops after this many chunk files are
 /// written, on this thread, before `world.dat` (the commit point), as if the process were
-/// killed there: `write_world_folder_at`, `autosave_world_with` and the server's
+/// killed there: `write_world_folder_encoded`, `autosave_world_with` and the server's
 /// `commit_world_files`. `Some(0)` stops before the first chunk file.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 thread_local! {
@@ -2157,6 +2157,9 @@ pub(crate) fn write_first_save(
     at_commit: AtCommit,
     which: ChunksToWrite,
 ) -> Result<(), String> {
+    // The save guard (Spec 02 §8.4, the save guard): its callers check first; checked again here,
+    // before the staging directory is cleared, as this is a writer of its own.
+    crate::save_format::check_world_dat_size(encoded)?;
     let staging = dir.join(STAGED_CHUNKS);
     match fs::remove_dir_all(&staging) {
         Ok(()) => log::warn!("cleared {} left by a first save cut short", staging.display()),
@@ -2341,31 +2344,6 @@ pub fn write_world_folder(
     save: &WorldSave,
     world: &World,
 ) -> Result<(), String> {
-    write_world_folder_at(name, meta, save, world, AtCommit::KeepAutosave, &mut |_| Ok(()))
-}
-
-/// What a save runs with the exact `world.dat` bytes it is about to commit,
-/// before it touches a chunk: the joiner sidecars staged for that commit
-/// (`joiner_stage::stage`, Spec 02 §8.2.1). An `Err` stops the save there.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) type BeforeCommit<'a> = dyn FnMut(&[u8]) -> Result<(), String> + 'a;
-
-/// [`write_world_folder`], doing `at_commit` to the autosave the moment
-/// `world.dat` commits ([`world_dat_committed`]).
-#[cfg(not(target_arch = "wasm32"))]
-fn write_world_folder_at(
-    name: &str,
-    meta: &WorldMeta,
-    save: &WorldSave,
-    world: &World,
-    at_commit: AtCommit,
-    before_commit: &mut BeforeCommit<'_>,
-) -> Result<(), String> {
-    let dir = world_dir(name);
-    refuse_world_write(&dir)?;
-    finish_staged_first_save(&dir)?;
-    crate::joiner_stage::settle(&dir, crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
-
     // Seam A (offline-first login contract) — encryption-at-rest is NOT finalised
     // here; it is pinned by the owner's web-Stash blob format. This is the clean
     // serialization boundary kept WRAP-READY for it: `encoded` is the full save
@@ -2374,11 +2352,40 @@ fn write_world_folder_at(
     // `serialize` and the `write_atomic` below with **no format change** to any
     // caller. Implement no AEAD now (the recommended end-state per the contract);
     // until then `world.dat` stays plaintext bincode (+ the format-version footer).
+    // Encoded and size-checked first (the save guard, Spec 02 §8.4): a world too
+    // big to reopen is refused before anything in its folder is touched.
     let encoded = crate::save_format::encode_world_save(save)?;
-    before_commit(&encoded)?;
+    crate::save_format::check_world_dat_size(&encoded)?;
+    write_world_folder_encoded(name, meta, &encoded, world, AtCommit::KeepAutosave, &mut |_| Ok(()))
+}
+
+/// What a save runs with the exact `world.dat` bytes it is about to commit,
+/// before it touches a chunk: the joiner sidecars staged for that commit
+/// (`joiner_stage::stage`, Spec 02 §8.2.1). An `Err` stops the save there.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type BeforeCommit<'a> = dyn FnMut(&[u8]) -> Result<(), String> + 'a;
+
+/// [`write_world_folder`] from the `world.dat` bytes the caller has already
+/// encoded and passed through `save_format::check_world_dat_size` ([`save_world_at`]
+/// checks them before its stale-chunk deletes), doing `at_commit` to the autosave
+/// the moment `world.dat` commits ([`world_dat_committed`]).
+#[cfg(not(target_arch = "wasm32"))]
+fn write_world_folder_encoded(
+    name: &str,
+    meta: &WorldMeta,
+    encoded: &[u8],
+    world: &World,
+    at_commit: AtCommit,
+    before_commit: &mut BeforeCommit<'_>,
+) -> Result<(), String> {
+    let dir = world_dir(name);
+    refuse_world_write(&dir)?;
+    finish_staged_first_save(&dir)?;
+    crate::joiner_stage::settle(&dir, crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
+    before_commit(encoded)?;
 
     if is_first_save(&dir) {
-        write_first_save(&dir, world, &encoded, at_commit, ChunksToWrite::ChangedColumns)?;
+        write_first_save(&dir, world, encoded, at_commit, ChunksToWrite::ChangedColumns)?;
         return save_world_meta(name, meta);
     }
 
@@ -2411,7 +2418,7 @@ fn write_world_folder_at(
     }
     sync_dir(&chunks_dir);
 
-    write_atomic(&dir.join("world.dat"), &encoded)?;
+    write_atomic(&dir.join("world.dat"), encoded)?;
     world_dat_committed(&dir, at_commit);
     save_world_meta(name, meta)?;
 
@@ -2700,6 +2707,9 @@ fn save_world_at(
 
     let save = build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)
         .ok_or_else(|| "save_world: no players to save".to_string())?;
+    // The save guard (Spec 02 §8.4, the save guard), before the stale-chunk deletes below.
+    let encoded = crate::save_format::encode_world_save(&save)?;
+    crate::save_format::check_world_dat_size(&encoded)?;
 
     // Increment version counter + flush proof-of-play stats into meta BEFORE
     // the folder write so world_meta.json on disk matches the live state.
@@ -2727,7 +2737,7 @@ fn save_world_at(
 
     // Delegate the actual file writes (world.dat, world_meta.json, chunks/)
     // to the shared helper so import uses the same code path.
-    write_world_folder_at(name, &meta, &save, world, at_commit, before_commit)?;
+    write_world_folder_encoded(name, &meta, &encoded, world, at_commit, before_commit)?;
 
     // Log after the write so we can report the final version and chunk count.
     let saved = world.saved_chunks()
@@ -5220,15 +5230,15 @@ pub(crate) fn autosave_world_with(
         return Err("autosave_world: no players to save".to_string());
     }
     refuse_write_over_newer_save(&world_dir(name))?;
+    // The one record builder, as the manual save and the web save use (S8a diff review, 4),
+    // encoded and size-checked (the save guard, Spec 02 §8.4) before anything is touched.
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
+    let encoded = crate::save_format::encode_world_save(&save)?;
+    crate::save_format::check_world_dat_size(&encoded)?;
     crate::joiner_stage::settle(&world_dir(name), crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
     let dir = world_dir(name).join("autosave");
     let chunks_dir = dir.join("chunks");
     fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir autosave: {e}"))?;
-
-    // The one record builder, as the manual save and the web save use (S8a diff review, 4).
-    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
-
-    let encoded = crate::save_format::encode_world_save(&save)?;
     before_commit(&encoded)?;
 
     let mut saved = 0u32;

@@ -336,6 +336,63 @@ pub fn encode_world_save(save: &WorldSave) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
+/// How every refusal by [`check_world_dat_size`] starts, so the client can show it
+/// as it is (`world_exit::save_failed_toast`) and the dedicated server can tell it
+/// from other failures when it rate-limits its log line.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) const TOO_BIG_TO_SAVE: &str = "This world is too big to save";
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+thread_local! {
+    static WORLD_DAT_CAP_FOR_TESTS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+}
+
+/// Test hook: run `body` with the `world.dat` bound lowered to `cap` on this thread,
+/// so a test can make a world "too big" without writing 64 MiB.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) fn with_world_dat_cap<T>(cap: usize, body: impl FnOnce() -> T) -> T {
+    struct Reset(Option<usize>);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WORLD_DAT_CAP_FOR_TESTS.with(|c| c.set(self.0));
+        }
+    }
+    let _reset = Reset(WORLD_DAT_CAP_FOR_TESTS.with(|c| c.replace(Some(cap))));
+    body()
+}
+
+/// The most a `world.dat` may hold: the bound every opener reads it with
+/// (`gameplay_attachment`, `gameplay_preparation`, the handover's pack and import),
+/// the one constant `handover::checkpoint::WORLD_DATA_BYTES`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn world_dat_cap() -> usize {
+    #[cfg(test)]
+    if let Some(cap) = WORLD_DAT_CAP_FOR_TESTS.with(|c| c.get()) {
+        return cap;
+    }
+    crate::handover::checkpoint::WORLD_DATA_BYTES
+}
+
+/// The save guard (Spec 02 §8.4, the save guard): `encoded` is the exact `world.dat` a writer is
+/// about to commit. Past [`world_dat_cap`] the save is refused, and every writer
+/// calls this BEFORE it deletes or writes a chunk, stages a sidecar or replaces a
+/// file, so a refused save leaves the last save as it was. Without it a writer saved
+/// a file its own opener then refused (a dedicated server, a host, a handover).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn check_world_dat_size(encoded: &[u8]) -> Result<(), String> {
+    let cap = world_dat_cap();
+    if encoded.len() <= cap {
+        return Ok(());
+    }
+    let mib = |n: usize| n as f64 / (1024.0 * 1024.0);
+    Err(format!(
+        "{TOO_BIG_TO_SAVE}: its world.dat would be {:.1} MiB, over the {:.1} MiB a world can open with. \
+         Nothing was written",
+        mib(encoded.len()),
+        mib(cap)
+    ))
+}
+
 /// Read the version from a footer-sized tail, or `None` if it is not a footer.
 pub fn footer_version(tail: &[u8]) -> Option<u32> {
     if tail.len() != SAVE_FOOTER_LEN || tail[4..] != SAVE_FOOTER_MAGIC {
