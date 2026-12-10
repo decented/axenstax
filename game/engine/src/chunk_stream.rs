@@ -274,13 +274,17 @@ impl super::GameState {
         let way_home = self.way_home_load.take().filter(|w| w.home == self.world_name);
         #[cfg(not(target_arch = "wasm32"))]
         let must_exist = way_home.is_some();
+        // Opened from `world.dat`: an older autosave beside it is cleared only once this
+        // entry's own writes have landed (below), so an entry refused before then keeps it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut opened_last_save = false;
         let mut load_result = if !self.persists_locally() {
             None
         } else {
             match crate::world_open::open_world(
                 &self.world_name,
                 &mut self.world,
-                crate::world_open::AutosavePolicy::Prefer,
+                crate::world_open::AutosavePolicy::PreferKeepStale,
             ) {
                 // The world the way home queued went after its check (S12a-09): nothing is made, nothing is
                 // written, and the lobby says where the world would be.
@@ -297,6 +301,8 @@ impl super::GameState {
                 Ok(crate::world_open::OpenedWorld::Loaded { save, chunks, from }) => {
                     #[cfg(not(target_arch = "wasm32"))]
                     if from.opened_from_autosave() { selected_personal_directory = selected_personal_directory.join("autosave"); }
+                    #[cfg(not(target_arch = "wasm32"))]
+                    { opened_last_save = from == crate::world_open::OpenedFrom::LastSave; }
                     // An autosave the world opened from is KEPT until a save lands
                     // (`world_exit::should_clear_autosave`, `pause_save`): with a
                     // damaged world.dat it is the only good copy, and deleting it
@@ -378,6 +384,11 @@ impl super::GameState {
                 Err(why) => { self.leave_world_with_notice(crate::world_exit::SaveChoice::Abandon, format!("This world couldn't be opened: {why}")); return false; }
             }
         } else { None };
+        // The selected-player writes landed (or there were none): a stale autosave goes now.
+        #[cfg(not(target_arch = "wasm32"))]
+        if opened_last_save {
+            crate::world_open::clear_stale_autosave(&self.world_name);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         { self.local_personal = None; }
         // A world that opened (or is genuinely new) gets its Proof-of-Play secret

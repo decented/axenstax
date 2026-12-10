@@ -36,6 +36,11 @@ use crate::world::World;
 pub(crate) enum AutosavePolicy {
     /// The client: prefer `autosave/` (crash recovery), fall back to `world.dat`.
     Prefer,
+    /// [`Self::Prefer`], but an autosave older than the `world.dat` that opened is left
+    /// where it is: the client's world entry clears it ([`clear_stale_autosave`]) only
+    /// once its own writes have landed, so an entry refused after the open (the save
+    /// guard on the selected-player snapshot, Spec 02 §8.4) still has it.
+    PreferKeepStale,
     /// A hosted / dedicated server: `world.dat` only. The server never clears an
     /// autosave, so preferring one would shadow every later server save.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
@@ -162,7 +167,8 @@ pub(crate) fn open_world(
     // world.dat (third review, 2026-10-06): one older than world.dat is stale —
     // a save that committed but failed later, before this build dropped it at
     // the commit — and opening it rolled the newer save back.
-    let use_autosave = has_autosave && autosave == AutosavePolicy::Prefer;
+    let use_autosave =
+        has_autosave && matches!(autosave, AutosavePolicy::Prefer | AutosavePolicy::PreferKeepStale);
     if use_autosave && (!has_dat || autosave_is_newer(&dir)) {
         let autosave_err = match crate::save::load_autosave(name, world) {
             Ok((save, chunks)) => {
@@ -203,7 +209,7 @@ pub(crate) fn open_world(
                     chunks,
                     from: OpenedFrom::LastSave,
                 })?;
-                if use_autosave {
+                if use_autosave && autosave == AutosavePolicy::Prefer {
                     // Older than the world.dat that just opened: superseded, and
                     // left here it would mix its stale chunk files into the next
                     // autosave.
@@ -254,6 +260,19 @@ pub(crate) fn open_world(
         );
     }
     Ok(OpenedWorld::New)
+}
+
+/// The stale-autosave clear [`AutosavePolicy::PreferKeepStale`] leaves to its caller:
+/// an autosave no newer than the world's `world.dat` is superseded, and left there it
+/// would mix its stale chunk files into the next autosave. A newer one, or a world
+/// with no `world.dat`, is kept.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn clear_stale_autosave(name: &str) {
+    let dir = crate::save::world_dir(name);
+    if dir.join("world.dat").is_file() && dir.join("autosave").join("world.dat").is_file() && !autosave_is_newer(&dir) {
+        log::warn!("world '{name}': clearing a crash-recovery autosave older than world.dat");
+        crate::save::clear_autosave_in(&dir);
+    }
 }
 
 /// Was `autosave/world.dat` written after `world.dat`? Neither file records when

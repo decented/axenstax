@@ -1085,10 +1085,16 @@ impl crate::server::GameServer {
     /// for it, then publish them. A host's world saves past one joiner's refused
     /// record, which stands as it is on disk and is reported in the `Err`; a
     /// stage that can't be written stops the save before its commit.
+    ///
+    /// `preflight` runs first, before anything on disk changes: the save guard
+    /// (`save::check_world_save_size`, Spec 02 §8.4), so a world too big to save
+    /// never settles a pending stage.
     pub(crate) fn save_with_joiners(
         &self,
+        preflight: impl FnOnce() -> Result<(), String>,
         save: impl FnOnce(&mut crate::save::BeforeCommit<'_>) -> Result<(), String>,
     ) -> Result<(), String> {
+        preflight()?;
         self.settle_joiner_stage()?;
         let world = crate::save::world_dir(&self.world_name);
         let (rows, refused) = self.joiner_rows_by_seat();

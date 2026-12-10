@@ -480,9 +480,12 @@ fn c5_a_lent_autosave_at_the_cut_conserves_the_lock_and_the_record_through_a_reo
     let seat0 = [crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(0.5, 90.0, 0.5), 1.0)];
     let quests = crate::quest_npcs::capture(host.world.quest_scope, &host.ecs).expect("the quest capture");
     hs.server
-        .save_with_joiners(|bc| {
+        .save_with_joiners(
+            || crate::save::check_world_save_size(&host.world, &seat0, seed, &[], &[], quests.as_ref(), None),
+            |bc| {
             crate::save::autosave_world_with(&name, &host.world, &seat0, seed, &[], &[], quests.as_ref(), None, bc)
-        })
+        },
+        )
         .expect("the autosave");
     let saved = saved_stone(&hs, key);
     assert_eq!(saved, before - 8, "the record is the effective window");

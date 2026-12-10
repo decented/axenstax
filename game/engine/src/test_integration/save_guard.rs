@@ -171,6 +171,102 @@ fn fork_past_the_bound_is_not_made() {
     save::fork_world("src", "Src").expect("forks under the bound");
 }
 
+/// A source whose `world.dat` fits and whose autosave does not, for the fork tests:
+/// the autosave carries thirty seats, the primary one.
+fn source_with_a_bigger_autosave() -> (usize, usize) {
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    save::save_world("src", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("saves");
+    let seats: Vec<_> = (0..30).map(|_| slot()).collect();
+    let big = save::build_world_save(&world, &seats, 1, &[], &[], None, None).unwrap();
+    let big = crate::save_format::encode_world_save(&big).unwrap();
+    fs::create_dir_all(world_dir("src").join("autosave")).unwrap();
+    fs::write(world_dir("src").join("autosave").join("world.dat"), &big).unwrap();
+    (fs::read(world_dir("src").join("world.dat")).unwrap().len(), big.len())
+}
+
+/// Another fork picking the same folder name while this one runs (review 2, blocker 1):
+/// the hook drops that other fork's file into the folder this fork would pick. A fork
+/// refused for its autosave never removes it, and writes nothing of its own.
+#[test]
+fn a_refused_fork_never_removes_another_forks_folder() {
+    let _g = WorldsRootGuard::new("guard_fork_race");
+    let (primary, autosave) = source_with_a_bigger_autosave();
+    assert!(primary < autosave);
+    let name = save::sanitize_folder_name("Src (fork)");
+    let other = world_dir(&name).join("other-fork.txt");
+    let before = tree(&save::worlds_root());
+    let o = other.clone();
+    let refused = save::with_fork_read_hook(
+        Box::new(move |_| {
+            if !o.exists() {
+                fs::create_dir_all(o.parent().unwrap()).unwrap();
+                fs::write(&o, b"theirs").unwrap();
+            }
+        }),
+        || with_world_dat_cap(primary, || save::fork_world("src", "Src")),
+    );
+    assert!(refused.expect_err("the autosave is too big").contains(TOO_BIG_TO_SAVE));
+    assert_eq!(fs::read(&other).unwrap(), b"theirs", "the other fork's folder is kept");
+    let mut after = tree(&save::worlds_root());
+    after.remove(&format!("{name}/"));
+    after.remove(&format!("{name}/other-fork.txt"));
+    assert_eq!(after, before, "nothing of this fork was written");
+}
+
+/// The same race on a fork that fits: it takes the next free name, and the other
+/// fork's folder holds only what that fork put there.
+#[test]
+fn a_fork_reserves_its_folder() {
+    let _g = WorldsRootGuard::new("guard_fork_reserve");
+    source_with_a_bigger_autosave();
+    let name = save::sanitize_folder_name("Src (fork)");
+    let other = world_dir(&name).join("other-fork.txt");
+    let o = other.clone();
+    let made = save::with_fork_read_hook(
+        Box::new(move |_| {
+            if !o.exists() {
+                fs::create_dir_all(o.parent().unwrap()).unwrap();
+                fs::write(&o, b"theirs").unwrap();
+            }
+        }),
+        || save::fork_world("src", "Src"),
+    )
+    .expect("forks");
+    assert_ne!(made, name, "the fork took another folder");
+    let theirs = tree(&world_dir(&name));
+    assert_eq!(theirs.keys().collect::<Vec<_>>(), ["other-fork.txt"], "nothing of this fork in theirs");
+    assert!(world_dir(&made).join("world.dat").is_file() && world_dir(&made).join("autosave").join("world.dat").is_file());
+}
+
+/// An entry refused after the open keeps the stale autosave (review 2, major 2):
+/// `PreferKeepStale` leaves it, and `clear_stale_autosave` takes it only when it is
+/// older than `world.dat`.
+#[test]
+fn a_stale_autosave_waits_for_the_entry() {
+    let _g = WorldsRootGuard::new("guard_stale_autosave");
+    let mut world = World::new();
+    world.set_block(2, 70, 2, crate::block::STONE);
+    save::autosave_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("autosave");
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    save::save_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("a newer save");
+    let before = tree(&world_dir("w"));
+    let opened = crate::world_open::open_world("w", &mut World::new(), crate::world_open::AutosavePolicy::PreferKeepStale)
+        .expect("opens");
+    assert!(matches!(
+        opened,
+        crate::world_open::OpenedWorld::Loaded { from: crate::world_open::OpenedFrom::LastSave, .. }
+    ));
+    assert_eq!(tree(&world_dir("w")), before, "the open leaves the older autosave");
+    crate::world_open::clear_stale_autosave("w");
+    assert!(!world_dir("w").join("autosave").join("world.dat").exists(), "the entry's clear takes it");
+    // A newer autosave is never taken by it.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    save::autosave_world("w", &world, std::slice::from_ref(&slot()), 1, &[], &[], None, None).expect("autosave");
+    crate::world_open::clear_stale_autosave("w");
+    assert!(world_dir("w").join("autosave").join("world.dat").is_file());
+}
+
 /// The first save (native and the import's `write_world_folder`): a refused one
 /// leaves no `world.dat`, no `chunks/` and no `chunks.new/`.
 #[test]
@@ -333,7 +429,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         "before_commit(",
     ];
     for (file, src, writer) in [
-        ("save.rs", save_rs, "scrub_for_fork"),
+        ("save.rs", save_rs, "scrubbed_fork_saves"),
         ("save.rs", save_rs, "write_world_folder"),
         ("save.rs", save_rs, "autosave_world_with"),
         ("save.rs", save_rs, "write_first_save"),
@@ -362,10 +458,24 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let start = game_loop_rs.find("// Autosave every 5 minutes").expect("the autosave block");
     let end = start + game_loop_rs[start..].find("// Spec 40 persistence").expect("its end");
     for (what, b) in [("save_live_world", live.as_str()), ("the periodic autosave", &game_loop_rs[start..end])] {
-        let pre = b.find("check_world_save_size(").unwrap_or_else(|| panic!("{what}: no preflight"));
         let joiners = b.find("save_with_joiners(").unwrap_or_else(|| panic!("{what}: no host save"));
-        assert!(pre < joiners, "{what}: save_with_joiners runs before the preflight");
+        let pre = b[joiners..].find("check_world_save_size(").unwrap_or_else(|| panic!("{what}: no preflight"));
+        assert!(pre < 120, "{what}: save_with_joiners's preflight is the size check");
     }
+    // `save_with_joiners` runs its preflight before it settles anything.
+    let b = body(include_str!("../joiner_save.rs"), "save_with_joiners");
+    assert!(b.find("preflight()?").unwrap() < b.find("settle_joiner_stage").unwrap());
+    // A fork checks both saves before it reserves or fills its folder.
+    let b = body(save_rs, "fork_world");
+    let checked = b.find("scrubbed_fork_saves(").expect("fork_world checks its saves");
+    for step in ["reserve_world_folder(", "copy_recognised_for_fork(", "remove_dir_all"] {
+        assert!(checked < b.find(step).unwrap(), "fork_world: `{step}` runs before its saves are checked");
+    }
+    // A world entry clears a stale autosave only after its selected-player writes.
+    let cs = include_str!("../chunk_stream.rs");
+    let clear = cs.find("clear_stale_autosave(").expect("the deferred clear");
+    assert!(cs.rfind("write_world_snapshot(").unwrap() < clear, "the clear comes after the snapshot write");
+    assert!(!cs.contains("AutosavePolicy::Prefer,"), "the world entry leaves the stale autosave to that clear");
     // The pre-checked tail is reached only from those two callers.
     assert_eq!(save_rs.matches("write_world_folder_encoded(name").count(), 2);
     // Every native `world.dat` write outside tests goes through one of the writers above.

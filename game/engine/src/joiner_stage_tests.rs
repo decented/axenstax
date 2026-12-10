@@ -57,12 +57,14 @@ enum Route {
 fn save_by(route: Route, s: &GameServer) -> Result<(), String> {
     let slot = PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
     let seats = std::slice::from_ref(&slot);
+    // The preflight the game passes (`GameState::save_live_world`, the game loop's autosave).
+    let preflight = || crate::save::check_world_save_size(&s.world, seats, 42, &[], &[], None, None);
     match route {
         Route::Server => s.try_save(),
-        Route::HostSave => s.save_with_joiners(|hook: &mut crate::save::BeforeCommit<'_>| {
+        Route::HostSave => s.save_with_joiners(preflight, |hook: &mut crate::save::BeforeCommit<'_>| {
             crate::save::save_world_superseding_autosave_with(NAME, &s.world, seats, 42, &[], &[], None, None, hook)
         }),
-        Route::HostAutosave => s.save_with_joiners(|hook: &mut crate::save::BeforeCommit<'_>| {
+        Route::HostAutosave => s.save_with_joiners(preflight, |hook: &mut crate::save::BeforeCommit<'_>| {
             crate::save::autosave_world_with(NAME, &s.world, seats, 42, &[], &[], None, None, hook)
         }),
     }
@@ -563,5 +565,33 @@ fn c13_a_capture_error_on_a_lock_unsaved_seat_stops_the_host_save_before_its_com
         assert!(!s.players[0].lock_unsaved.get(), "{route:?}: a published record clears the flag");
         let (chest, joiners) = load(AutosavePolicy::Prefer);
         assert_eq!((chest, joiners), (STONE - 2, [0, 2]), "{route:?}: the debit and the world landed together");
+    }
+}
+
+/// The save guard (Spec 02 §8.4): a host's save or autosave of a world too big to save,
+/// with a joiner stage pending from a save cut short after its commit (a stage cut
+/// before its commit is dropped by that same save's settle, so none is left),
+/// leaves that stage and every sidecar as they were. Through the real hosted save
+/// (`GameServer::save_with_joiners`), not the size check alone.
+#[test]
+fn a_host_save_too_big_to_save_leaves_a_pending_stage_untouched() {
+    for route in [Route::HostSave, Route::HostAutosave] {
+        for at in [Cut::AfterCommit, Cut::DuringPublish(1), Cut::BeforeRemoval] {
+            let _root = WorldsRootGuard::new(&format!("stage-too-big-{route:?}-{at:?}"));
+            let mut s = rig();
+            hold(&mut s, 3);
+            save_by(route, &s).unwrap();
+            hold(&mut s, 20);
+            cut_short(at, || save_by(route, &s));
+            assert!(staging().exists(), "{route:?} {at:?}: a stage is pending");
+            hold(&mut s, 5);
+            let before = tree();
+            let refused = crate::save_format::with_world_dat_cap(16, || save_by(route, &s));
+            let why = refused.expect_err("too big to save");
+            assert!(why.starts_with(crate::save_format::TOO_BIG_TO_SAVE), "{route:?} {at:?}: {why}");
+            assert_eq!(tree(), before, "{route:?} {at:?}: the stage and the sidecars are untouched");
+            save_by(route, &s).expect("under the bound it saves");
+            assert!(!staging().exists(), "{route:?} {at:?}: and then settles");
+        }
     }
 }

@@ -4937,7 +4937,13 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // never forked under placeholder defaults (seed 42, v2) over copied chunks.
     let source_meta = peek_world_meta(source_folder)?;
     let new_display_name = format!("{source_display_name} (fork)");
-    let new_folder = sanitize_folder_name(&new_display_name);
+    // The save guard (Spec 02 §8.4): both saves the fork carries are read, scrubbed,
+    // encoded and checked before anything is made; a fork past the bound writes nothing.
+    let saves = scrubbed_fork_saves(&source_dir)?;
+    // The folder is reserved by a create that fails when it is there, so the cleanup
+    // below only ever removes a folder this call made (another fork of the same name
+    // takes the next one).
+    let new_folder = reserve_world_folder(&new_display_name)?;
     let dest_dir = world_dir(&new_folder);
 
     // CP14 (CP10 review LOW-4): a fork never carries `handover/` (the
@@ -4948,13 +4954,13 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // Tier 3 S12a (D14): a fork starts unowned, so another owner can claim it; the lines (field 68) name the
     // source host's contacts and stay behind, in `world.dat` and in the recoverable autosave alike, and so do
     // the maker rows (field 66, npubs; S11b, S11-01). So no save file is copied raw: the two the fork keeps
-    // are decoded and scrubbed into it ([`scrub_for_fork`]), one that does not decode cleanly is left out,
+    // are decoded and scrubbed into it ([`scrubbed_fork_saves`], [`write_fork_saves`]), one that does not decode cleanly is left out,
     // and so is every other copy of one (a quarantined `*.corrupt-*` copy, a stray
     // `world.dat*.tmp`). A copy that cannot be scrubbed is removed, never left playable with the lines in it.
     // S11b G3a (S12a-02, fail closed): nothing else is copied raw. Only the files the fork recognises go over,
     // each checked as what its name says ([`copy_recognised_for_fork`]); anything else is left out whatever its
     // name or footer (a damaged, renamed backup of a save could hold a line's destination).
-    if let Err(e) = copy_recognised_for_fork(&source_dir, &dest_dir).and_then(|()| scrub_for_fork(&source_dir, &dest_dir)) {
+    if let Err(e) = copy_recognised_for_fork(&source_dir, &dest_dir).and_then(|()| write_fork_saves(&dest_dir, saves)) {
         let _ = fs::remove_dir_all(&dest_dir);
         return Err(format!("fork copy: {e}"));
     }
@@ -5029,7 +5035,7 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
 const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 
 /// S11b G3a (S12a-02, fail closed) — the allow-list of a fork's raw copy: the files of the world folder `src`
-/// copied into the fork `dst` besides the two saves ([`scrub_for_fork`]) and `world_meta.json` (written new).
+/// copied into the fork `dst` besides the two saves ([`scrubbed_fork_saves`]) and `world_meta.json` (written new).
 /// Each is read once, bounded, and checked as what its name says before its bytes are written:
 /// - a chunk record `<cx>_<cy>_<cz>.chunk` in `chunks/`, `chunks.new/` (a first save cut short) or
 ///   `autosave/chunks/` that decodes as one (`chunk_record::decode`);
@@ -5119,9 +5125,13 @@ fn fork_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
 /// would (`world_open` prefers the autosave only when it is the newer). A source whose every save was left
 /// out fails the fork (ruling R18(3)): the copy would open as a new world under the fork's name. A source
 /// with no save at all (never saved) still forks.
+///
+/// Split in two by the save guard (Spec 02 §8.4): this half reads, scrubs, encodes and checks
+/// every save before the fork touches its folder, and [`write_fork_saves`] writes them.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+fn scrubbed_fork_saves(src: &std::path::Path) -> Result<Vec<ForkSave>, String> {
     let (mut carried, mut left_out) = (0, 0);
+    let mut out = Vec::new();
     for rel in FORKED_SAVES {
         let from = src.join(rel);
         // S11b G1 (S12a-13) — the bytes and their modification time from one open file: an autosave replacing
@@ -5148,26 +5158,66 @@ pub(crate) fn scrub_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Re
         crate::gates::scrub(&mut save.gates);
         save.plan_makers = None;
         crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Fork);
-        let out = crate::save_format::encode_world_save(&save)?;
-        // The save guard (Spec 02 §8.4): a fork the openers would refuse is not made (the
-        // caller removes the half-made fork; the source is never touched).
-        crate::save_format::check_world_dat_size(&out)?;
+        let bytes = crate::save_format::encode_world_save(&save)?;
+        // The save guard (Spec 02 §8.4): a fork the openers would refuse is not made.
+        crate::save_format::check_world_dat_size(&bytes)?;
+        let modified = modified.map_err(|e| std::io::Error::other(format!("{}: {e}", from.display())));
+        out.push((rel, bytes, modified));
+    }
+    if carried == 0 && left_out > 0 {
+        return Err("the world's save is damaged, so it was not copied".to_string());
+    }
+    Ok(out)
+}
+
+/// One save a fork carries, scrubbed and encoded ([`scrubbed_fork_saves`]): its path in the
+/// fork, its bytes, and the source's modification time.
+#[cfg(not(target_arch = "wasm32"))]
+type ForkSave = (&'static str, Vec<u8>, std::io::Result<std::time::SystemTime>);
+
+/// The write half of the fork scrub: each save [`scrubbed_fork_saves`] checked, into the fork
+/// `dst`, keeping its source's modification time.
+#[cfg(not(target_arch = "wasm32"))]
+fn write_fork_saves(dst: &std::path::Path, saves: Vec<ForkSave>) -> Result<(), String> {
+    for (rel, bytes, modified) in saves {
         let path = dst.join(rel);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        write_atomic(&path, &out)?;
-        let modified = modified.map_err(|e| format!("{}: {e}", from.display()))?;
+        write_atomic(&path, &bytes)?;
+        let modified = modified.map_err(|e| e.to_string())?;
         fs::File::options()
             .write(true)
             .open(&path)
             .and_then(|f| f.set_modified(modified))
             .map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    if carried == 0 && left_out > 0 {
-        return Err("the world's save is damaged, so it was not copied".to_string());
-    }
     Ok(())
+}
+
+/// Reserve a new world folder for `display_name`: the names [`sanitize_folder_name`] would
+/// try, each made by a create that fails when the folder (or a file) is there, so two
+/// callers never share one. Returns the folder name; the folder exists and is empty.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn reserve_world_folder(display_name: &str) -> Result<String, String> {
+    let root = worlds_root();
+    fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let base = off_arena_folder(slug_or_fallback(display_name).unwrap_or_else(|| "world".to_string()));
+    let stamp = std::time::UNIX_EPOCH.elapsed().unwrap_or_default().as_secs();
+    let candidates = std::iter::once(base.clone())
+        .chain((2..100).map(|i| format!("{base}_{i}")))
+        .chain((0..100).map(|i| format!("{base}_{stamp}_{i}")));
+    for candidate in candidates {
+        if is_reserved_folder(&candidate) {
+            continue;
+        }
+        match fs::create_dir(root.join(&candidate)) {
+            Ok(()) => return Ok(candidate),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("{}: {e}", root.join(&candidate).display())),
+        }
+    }
+    Err(format!("no free folder for '{display_name}'"))
 }
 
 /// S11b G1 (S12a-13) — a file's bytes and its modification time, both from the one open handle.

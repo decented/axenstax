@@ -7898,14 +7898,16 @@ impl super::GameState {
                     );
                     match &self.hosted_server {
                         // The save guard's preflight runs before the joiner stage is settled (Spec 02 §8.4).
-                        Some(h) => crate::save::check_world_save_size(
-                            &self.world, &self.players, self.biome_gen.seed,
-                            &carts,
-                            &pets,
-                            quest_world.as_ref(),
-                            Some(&clock),
-                        )
-                        .and_then(|()| h.server.save_with_joiners(save)),
+                        Some(h) => h.server.save_with_joiners(
+                            || crate::save::check_world_save_size(
+                                &self.world, &self.players, self.biome_gen.seed,
+                                &carts,
+                                &pets,
+                                quest_world.as_ref(),
+                                Some(&clock),
+                            ),
+                            save,
+                        ),
                         None => save(&mut |_| Ok(())),
                     }
                 }
