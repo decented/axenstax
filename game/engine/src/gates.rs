@@ -562,7 +562,9 @@ pub fn line_for_rider(world: &World, rider: Option<&Persona>, contacts: &LineCon
 }
 
 /// S12b — does the working arch at `keystone` name `rider` (its lamp `LitForYou` for them)? A ride into its
-/// buffer is the rider's way home (packet 84), whichever of the world's working arches it is.
+/// buffer is the rider's way home (packet 84), whichever of the world's working arches it is. (S12d: the
+/// authority tells every ride into a working arch, so only the tests ask this now.)
+#[cfg(test)]
 pub fn names_rider_at(world: &World, keystone: Cell, rider: Option<&Persona>, contacts: &LineContacts) -> bool {
     let Some(rider) = rider else { return false };
     working_arches(world)
@@ -573,8 +575,8 @@ pub fn names_rider_at(world: &World, keystone: Cell, rider: Option<&Persona>, co
 // ── The trigger (D11) ────────────────────────────────────────────────
 
 /// D11 — a joiner's ride through the working arch on the authority (`GameServer::gate_rides`): the slot
-/// riding and the arch's keystone. `HostedServer` tells the rider (packet 84) only when [`line_for_rider`]
-/// is this keystone for its verified persona (D3, D5); nobody else ever hears of it.
+/// riding and the arch's keystone. `HostedServer` tells the rider (packet 84) of a ride into any working arch
+/// (S12d; before it, only the arch naming the rider); nobody else ever hears of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GateRide {
     pub slot: usize,
@@ -589,8 +591,8 @@ pub enum GateTrigger {
     /// The host's own seat (local seat 0) rode its own world's working arch: a plain local world (its client
     /// rolls the carts) or a lending host (its server does, `SimEvent::GateEntered`). The ride out (D9, D10).
     Own { keystone: Cell },
-    /// The far host's server told this joined client that its cart entered the arch whose line names it
-    /// (packet 84, sent only for `LitForYou`). The way home (D8).
+    /// The far host's server told this joined client that its cart entered a working arch (packet 84): the way
+    /// home (D8) when the line names it, else riding on (S12d, `GameState::ride_on`).
     Far { keystone: Cell },
 }
 

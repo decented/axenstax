@@ -5863,7 +5863,11 @@ impl HostedServer {
                                     // A server that is not a lending home host (a dedicated
                                     // server, a `--no-lend` host) honours no line at all.
                                     if req.via_gate {
-                                        gate_arch = if self.honours_lines() { self.gate_line_for(id.pubkey.as_ref()) } else { None };
+                                        gate_arch = if self.honours_lines() {
+                                            self.gate_line_for(id.pubkey.as_ref(), req.arriving_from.as_ref())
+                                        } else {
+                                            None
+                                        };
                                         if gate_arch.is_none() {
                                             log::warn!("Refusing slot {i}: a Gate join with no line here");
                                             let _ = self.release_slot(i, Some(crate::gates::NO_LINE));
@@ -8780,7 +8784,7 @@ impl HostedServer {
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
             #[cfg(not(target_arch = "wasm32"))]
-            self.send_gate_rides(i, &gate_rides, &mut lines_now);
+            self.send_gate_rides(i, &gate_rides);
         }
     }
 

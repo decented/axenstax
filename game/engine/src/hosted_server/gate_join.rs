@@ -12,23 +12,20 @@ use super::HostedServer;
 use crate::gates::Cell;
 
 impl HostedServer {
-    /// D3, D5, D11 — tell joiner `i` of its own rides this tick into the working arch's buffer after a full
-    /// run-up (packet 84), only while the line there names it: its verified persona is the destination and a
-    /// current Kin/Kith contact of the host (`gates::line_for_rider`, the lamp's own predicate). A rider the
-    /// line does not name, a guest and a local seat hear nothing.
+    /// D3, D5, D11 — tell joiner `i` of its own rides this tick into a working arch's buffer after a full
+    /// run-up (packet 84). A local seat hears nothing here (its own client sees its ride), and neither does any
+    /// joiner of a server that honours no line.
     ///
-    /// S11b G3a (S12a-04) — judged on the host's list now ([`Self::current_line_contacts`]), not only the
-    /// last push: a rider whose approval was revoked, row dropped or block added since is told nothing.
-    /// `lines_now` is the tick's one read of it, made here only when joiner `i` has a ride to judge.
-    pub(super) fn send_gate_rides(&mut self, i: usize, rides: &[crate::gates::GateRide], lines_now: &mut Option<crate::gates::LineContacts>) {
+    ///
+    /// Tier 3 S12d (spec B §5.3) — a ride into ANY working arch (every working arch has a line) is told too:
+    /// the rider already sees the arch and its lamp, so nothing new is revealed, and its own client decides what
+    /// the ride means (home when the line names it, on to a contact of its own when its tag matches one).
+    pub(super) fn send_gate_rides(&mut self, i: usize, rides: &[crate::gates::GateRide]) {
         if i < self.num_local_players || !self.honours_lines() || !rides.iter().any(|r| r.slot == i) {
             return;
         }
-        let contacts = lines_now.get_or_insert_with(|| self.current_line_contacts()).clone();
-        let contacts = &contacts;
-        let rider = self.server.players.get(i).and_then(|sp| sp.verified_pubkey);
         for ride in rides.iter().filter(|r| r.slot == i) {
-            if crate::gates::names_rider_at(&self.server.world, ride.keystone, rider.as_ref(), contacts) {
+            if crate::gates::is_working(&self.server.world, ride.keystone) {
                 let (x, y, z) = ride.keystone;
                 let packet = crate::gates_wire::GateEnteredPacket { x, y, z };
                 let pkt = crate::protocol::serialize_packet(crate::protocol::PacketType::GateEntered, &packet);
@@ -43,8 +40,17 @@ impl HostedServer {
     /// S11b (S12a-04): the line must name the rider on the list the game loop last pushed AND on the host's
     /// files read now (`line_reader`: the book, the Signet blocks and the household's approvals), so an
     /// approval revoked, a row dropped or a block added since the last push refuses the join at once.
-    pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>) -> Option<Cell> {
-        crate::gates::line_for_rider(&self.server.world, rider, &self.current_line_contacts())
+    ///
+    /// Tier 3 S12d — a rider riding on out of another host's world (`arriving_from` = that host, not the rider
+    /// itself): the working arch whose line names THAT host while it is on this host's current line list (the
+    /// same predicate, asked of the host it came from). The door has already admitted the rider; a guest never
+    /// rides on.
+    pub(super) fn gate_line_for(&self, rider: Option<&[u8; 32]>, arriving_from: Option<&[u8; 32]>) -> Option<Cell> {
+        let contacts = self.current_line_contacts();
+        match (rider, arriving_from) {
+            (Some(rider), Some(from)) if from != rider => crate::gates::line_for_rider(&self.server.world, Some(from), &contacts),
+            _ => crate::gates::line_for_rider(&self.server.world, rider, &contacts),
+        }
     }
 
     /// D7 — where a seated Gate join stands: the centre of the buffer cell under `keystone`, feet on the

@@ -1930,8 +1930,8 @@ impl RemoteClient {
                             self.remote_gates.receive(packet);
                         }
                     }
-                    // Tier 3 S12a (D11): a ride through the arch whose line names this client, after a
-                    // full run-up (sent only for `LitForYou`). Held for the game loop's frame boundary.
+                    // Tier 3 S12a (D11), S12d: a ride through a working arch after a full run-up. Held for the
+                    // game loop's frame boundary.
                     // Native only (J4): a web build reads no gate message.
                     #[cfg(not(target_arch = "wasm32"))]
                     PacketType::GateEntered => {

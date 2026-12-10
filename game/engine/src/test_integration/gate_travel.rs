@@ -260,8 +260,7 @@ fn a_missing_home_world_is_never_created_fresh() {
     assert_eq!(t.way_home(rider.0, rider.1, rider.2, crate::save::world_exists), Ok("Gone Hollow"), "control: saved");
 }
 
-/// D3 — a joiner cannot ride a line out: the lamp of a joined client's world is no lamp of its own (no
-/// departure), and on the far host a joiner's ride through an arch whose line is not theirs reaches nobody.
+/// D3 — a joiner's world has no lamp of its own (no host departure; S12d rides on by `joiner_departure`).
 /// A joined player with no Transit who is told of a ride has no way home to take (the game says the world is in
 /// the world list).
 #[test]
@@ -272,6 +271,42 @@ fn a_joiner_cannot_ride_a_line_out() {
     let joined = HostSide { own_world: false, ..clear_side() };
     assert_eq!(departure(&joined, &far, &here, &book, &known()), Err(Refused::Off));
     assert!(gates::line_for_rider(&crate::world::World::new(), Some(&far), &gates::LineContacts::default()).is_none());
+}
+
+/// S12d — a joiner rides on only where the line's tag matches a Kin or Kith row of its own book, with a runtime
+/// key and the contact join's verdict: green for that contact (its own pet name, its key); red with "You don't
+/// know anyone down this line." for no tag, a tag of a persona it does not hold, a Ken row (never searched) and
+/// under another connection's salt; the host checks' refusals otherwise (no key yet, blocked, signed out).
+#[test]
+fn a_joiner_rides_on_only_to_a_contact_of_its_own() {
+    let far = persona_of(OTHER);
+    let salt = [0x3C; 32];
+    let told = Some((salt, crate::gates_wire::dest_tag(&salt, &far)));
+    let ask = |told, book: &[Contact], blocks: &SignetBlocks| {
+        gate_travel::joiner_departure(told, &open_here("gate-travel-ride-on", me(), book), book, blocks)
+    };
+    let kith = vec![contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kith)];
+    let on = ask(told, &kith, &known()).expect("a Kith contact with a key: green");
+    assert_eq!((on.destination, on.host_runtime, on.display_name.as_str()), (far, FAR_RUNTIME, "a pet name"));
+    let nobody = Err(gate_travel::NOBODY_DOWN_THE_LINE);
+    assert_eq!(ask(None, &kith, &known()).map(|d| d.destination), nobody, "no tag told");
+    assert_eq!(ask(told, &[contact(RIDER, Tier::Kin)], &known()).map(|d| d.destination), nobody, "not in the book");
+    assert_eq!(ask(told, &[contact(OTHER, Tier::Ken)], &known()).map(|d| d.destination), nobody, "a Ken row");
+    let other_salt = Some(([0x3D; 32], crate::gates_wire::dest_tag(&salt, &far)));
+    assert_eq!(ask(other_salt, &kith, &known()).map(|d| d.destination), nobody, "another connection's salt");
+    let mut no_key = contact(OTHER, Tier::Kith);
+    no_key.runtime_pubkey = None;
+    assert_eq!(ask(told, &[no_key], &known()).map(|d| d.destination), Err(gate_travel::NO_KEY_YET));
+    assert_eq!(ask(told, &kith, &SignetBlocks::Known(vec![far])).map(|d| d.destination), Err(join_rules::HOST_NOT_A_FRIEND));
+    let mut rig = Rig::new("gate-travel-ride-on-out");
+    let signed_out = Here::of(rig.store.household().clone(), None, kith.clone(), now());
+    assert_eq!(
+        gate_travel::joiner_departure(told, &signed_out, &kith, &known()).map(|d| d.destination),
+        Err(crate::online_prep::NOT_SIGNED_IN)
+    );
+    // Its Transit keeps no home world and names the host it came from.
+    let t = on.joiner_transit(persona_of(RIDER));
+    assert_eq!((t.home_world, t.came_from, t.far_host), (None, Some(persona_of(RIDER)), far));
 }
 
 /// J4 (D2, D10, spec B §5.3) — the host's own Signal Lamp shows the departure check: green when the host may
