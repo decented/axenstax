@@ -125,7 +125,9 @@ fn the_web_build_contains_no_gate_crossing_code() {
     // The D6/D7 half and packet 84's send live in `hosted_server/gate_join.rs`, declared native only.
     let hosted = crate::copy_lint::read_repo_file("game/engine/src/hosted_server.rs");
     let at = hosted.find("mod gate_join;").expect("mod gate_join; in hosted_server.rs");
-    assert_eq!(hosted[..at].trim_end().lines().last().map(str::trim), Some(NATIVE), "gate_join is native only");
+    // From the start of the declaration's line (it may carry a visibility, `pub(crate) mod gate_join;`).
+    let line_start = hosted[..at].rfind('\n').map_or(0, |n| n + 1);
+    assert_eq!(hosted[..line_start].trim_end().lines().last().map(str::trim), Some(NATIVE), "gate_join is native only");
     assert!(crate::copy_lint::read_repo_file("game/engine/src/hosted_server/gate_join.rs").contains("fn send_gate_rides"));
 
     // Each item of packet 84 in a shared file is native only: every occurrence, with its attributes and
