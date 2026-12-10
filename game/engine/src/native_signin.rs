@@ -242,8 +242,15 @@ pub fn start_qr(player_relays: &[String]) {
 }
 
 /// Begin the **paste** (`bunker://`) flow with a user-supplied URI.
+/// A pasted link with every space taken out: a `bunker://` link holds none, and a phone keyboard's
+/// autocorrect can slip one in (Android's text prompt).
+fn clean_paste(bunker_uri: &str) -> String {
+    bunker_uri.split_whitespace().collect()
+}
+
 pub fn start_paste(bunker_uri: &str) {
-    let uri = bunker_uri.trim();
+    let cleaned = clean_paste(bunker_uri);
+    let uri = cleaned.as_str();
     // Tier 3 S10 decision 1: a pasted `bunker://` cannot carry our `perms`, so
     // on a machine with an admin player sign-in is QR only.
     // An unreadable household refuses it too (S10a G2b-fix item 1).
@@ -551,6 +558,12 @@ pub fn sign_out_here() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_pasted_link_loses_every_space() {
+        assert_eq!(super::clean_paste("  bunker://ab cd?relay=wss://r.example\n"), "bunker://abcd?relay=wss://r.example");
+        assert_eq!(super::clean_paste("   "), "");
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicBool, Ordering};
 

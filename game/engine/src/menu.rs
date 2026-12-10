@@ -6498,144 +6498,154 @@ fn draw_signin_dialog(
     let status = native_signin::status();
 
     let mut result = SignInDialogResult::Stay;
+    // A phone held landscape is shorter than the QR plus the paste fallback, so the window is held to
+    // the safe area's height and its body scrolls; otherwise the bunker:// paste (the only way in when
+    // the signer is on this same phone) sits off the bottom of the screen.
+    let safe = crate::ui_safe_area::rect(ctx);
     egui::Window::new("Sign in with Signet")
-        .max_width(crate::ui_safe_area::rect(ctx).width() - 24.0)
+        .max_width(safe.width() - 24.0)
+        .max_height(safe.height() - 24.0)
         .collapsible(false)
         .resizable(false)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .show(ctx, |ui| {
-            ui.set_max_width(360.0);
-            match &status {
-                SignInStatus::AwaitingScan { uri } => {
-                    ui.label("Scan this with the Signet app on your phone, then approve.");
-                    ui.add_space(10.0);
-                    // 280 px: the URI carries up to three relays, so the code
-                    // has more modules than the old one-relay QR.
-                    ui.vertical_centered(|ui| draw_qr(ui, uri, 280.0));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Waiting for your phone…");
-                    });
-                    ctx.request_repaint();
+            egui::ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+                ui.set_max_width(360.0);
+                match &status {
+                    SignInStatus::AwaitingScan { uri } => {
+                        ui.label("Scan this with the Signet app on your phone, then approve.");
+                        ui.add_space(10.0);
+                        // 280 px: the URI carries up to three relays, so the code
+                        // has more modules than the old one-relay QR.
+                        ui.vertical_centered(|ui| draw_qr(ui, uri, 280.0));
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Waiting for your phone…");
+                        });
+                        ctx.request_repaint();
+                    }
+                    SignInStatus::AwaitingApproval => {
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            ui.spinner();
+                            ui.label("Connected — approve the sign-in in Signet on your phone.");
+                        });
+                        ctx.request_repaint();
+                    }
+                    SignInStatus::Success { npub } => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(150, 220, 150),
+                            format!("✓ Signed in as {}", crate::plan::short_npub(npub, 28)),
+                        );
+                        ui.add_space(10.0);
+                        if ui.button("Done").clicked() {
+                            result = SignInDialogResult::Close;
+                        }
+                    }
+                    SignInStatus::Failed { message } => {
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 150, 150),
+                            format!("Sign-in didn't complete: {message}"),
+                        );
+                        ui.add_space(10.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Try again").clicked() {
+                                // Back to Idle → the QR auto-restarts next frame.
+                                native_signin::reset();
+                            }
+                            if ui.button("Close").clicked() {
+                                result = SignInDialogResult::Close;
+                            }
+                        });
+                    }
+                    SignInStatus::Idle => {
+                        ui.label("Starting…");
+                        ctx.request_repaint();
+                    }
+                    SignInStatus::NeedsApproval { request } => {
+                        // Tier 3 S10 decision 3: signed out, nothing written for this
+                        // persona; "Ask" leaves the request for the admin page.
+                        ui.colored_label(
+                            egui::Color32::from_rgb(230, 200, 150),
+                            crate::persona_gate::NEEDS_YES,
+                        );
+                        // What the Ask asks for, and the key it asks for: a refused persona carries no
+                        // name, so there is nothing to compare and no look-alike line here (D-G4a-3,
+                        // revised). The player is told to check the key with the person.
+                        ui.label(egui::RichText::new(request.sentence()).size(12.0));
+                        crate::admin_ui::draw_asking_key(ui, request);
+                        ui.add_space(10.0);
+                        let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
+                        ui.horizontal(|ui| {
+                            if !asked && ui.button("Ask").clicked() {
+                                crate::persona_gate::ask(request.clone());
+                            }
+                            if ui.button("Try again").clicked() {
+                                native_signin::reset();
+                            }
+                            if ui.button("Close").clicked() {
+                                result = SignInDialogResult::Close;
+                            }
+                        });
+                        if asked {
+                            ui.label(
+                                egui::RichText::new("Asked. An admin can say yes on this computer's admin page.")
+                                    .size(11.0)
+                                    .color(SUBTITLE_COLOR),
+                            );
+                        }
+                    }
                 }
-                SignInStatus::AwaitingApproval => {
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Connected — approve the sign-in in Signet on your phone.");
-                    });
-                    ctx.request_repaint();
+
+                ui.add_space(12.0);
+                ui.separator();
+                let header = if *show_paste {
+                    "▾ Paste a bunker:// link instead"
+                } else {
+                    "▸ Trouble scanning? Paste a bunker:// link"
+                };
+                if ui.selectable_label(false, header).clicked() {
+                    *show_paste = !*show_paste;
                 }
-                SignInStatus::Success { npub } => {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(150, 220, 150),
-                        format!("✓ Signed in as {}", crate::plan::short_npub(npub, 28)),
+                if *show_paste {
+                    ui.add_space(4.0);
+                    ui.label(
+                        egui::RichText::new("Paste a bunker:// link from Signet, then Connect.")
+                            .size(11.0)
+                            .color(SUBTITLE_COLOR),
                     );
-                    ui.add_space(10.0);
-                    if ui.button("Done").clicked() {
+                    // A touch screen gets the OS text prompt (its keyboard and long-press Paste); egui's
+                // own field raises no keyboard on Android, where the signer is often on this phone.
+                let width = ui.available_width().min(340.0);
+                menu_text_field_tall(ui, paste_uri, "bunker:// link", "Tap to paste a bunker:// link", width, 14.0, 36.0);
+                    if ui.button("Connect with link").clicked() {
+                        native_signin::start_paste(paste_uri.as_str());
+                    }
+                }
+
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(format!(
+                        "Signing in through: {}",
+                        signin_relay_hosts(&native_signin::signin_relays(relays))
+                    ))
+                    .size(11.0)
+                    .color(SUBTITLE_COLOR),
+                );
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("Cancel").clicked() {
                         result = SignInDialogResult::Close;
                     }
-                }
-                SignInStatus::Failed { message } => {
-                    ui.colored_label(
-                        egui::Color32::from_rgb(230, 150, 150),
-                        format!("Sign-in didn't complete: {message}"),
-                    );
-                    ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Try again").clicked() {
-                            // Back to Idle → the QR auto-restarts next frame.
-                            native_signin::reset();
-                        }
-                        if ui.button("Close").clicked() {
-                            result = SignInDialogResult::Close;
-                        }
-                    });
-                }
-                SignInStatus::Idle => {
-                    ui.label("Starting…");
-                    ctx.request_repaint();
-                }
-                SignInStatus::NeedsApproval { request } => {
-                    // Tier 3 S10 decision 3: signed out, nothing written for this
-                    // persona; "Ask" leaves the request for the admin page.
-                    ui.colored_label(
-                        egui::Color32::from_rgb(230, 200, 150),
-                        crate::persona_gate::NEEDS_YES,
-                    );
-                    // What the Ask asks for, and the key it asks for: a refused persona carries no
-                    // name, so there is nothing to compare and no look-alike line here (D-G4a-3,
-                    // revised). The player is told to check the key with the person.
-                    ui.label(egui::RichText::new(request.sentence()).size(12.0));
-                    crate::admin_ui::draw_asking_key(ui, request);
-                    ui.add_space(10.0);
-                    let asked = crate::persona_gate::pending_ask().as_ref() == Some(request);
-                    ui.horizontal(|ui| {
-                        if !asked && ui.button("Ask").clicked() {
-                            crate::persona_gate::ask(request.clone());
-                        }
-                        if ui.button("Try again").clicked() {
-                            native_signin::reset();
-                        }
-                        if ui.button("Close").clicked() {
-                            result = SignInDialogResult::Close;
-                        }
-                    });
-                    if asked {
-                        ui.label(
-                            egui::RichText::new("Asked. An admin can say yes on this computer's admin page.")
-                                .size(11.0)
-                                .color(SUBTITLE_COLOR),
-                        );
+                    if ui
+                        .button("Relays")
+                        .on_hover_text("Choose the relays used to sign in, before you scan")
+                        .clicked()
+                    {
+                        *show_relays = true;
                     }
-                }
-            }
-
-            ui.add_space(12.0);
-            ui.separator();
-            let header = if *show_paste {
-                "▾ Paste a bunker:// link instead"
-            } else {
-                "▸ Trouble scanning? Paste a bunker:// link"
-            };
-            if ui.selectable_label(false, header).clicked() {
-                *show_paste = !*show_paste;
-            }
-            if *show_paste {
-                ui.add_space(4.0);
-                ui.label(
-                    egui::RichText::new("Paste a bunker:// link from Signet, then Connect.")
-                        .size(11.0)
-                        .color(SUBTITLE_COLOR),
-                );
-                ui.text_edit_singleline(paste_uri);
-                if ui.button("Connect with link").clicked() {
-                    native_signin::start_paste(paste_uri.as_str());
-                }
-            }
-
-            ui.add_space(10.0);
-            ui.label(
-                egui::RichText::new(format!(
-                    "Signing in through: {}",
-                    signin_relay_hosts(&native_signin::signin_relays(relays))
-                ))
-                .size(11.0)
-                .color(SUBTITLE_COLOR),
-            );
-            ui.add_space(6.0);
-            ui.horizontal(|ui| {
-                if ui.button("Cancel").clicked() {
-                    result = SignInDialogResult::Close;
-                }
-                if ui
-                    .button("Relays")
-                    .on_hover_text("Choose the relays used to sign in, before you scan")
-                    .clicked()
-                {
-                    *show_relays = true;
-                }
+                });
             });
         });
     result

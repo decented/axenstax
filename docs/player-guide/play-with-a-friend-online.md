@@ -12,6 +12,10 @@ join it. Your computer is the server. Nothing runs on ours.
 
 - The **desktop app** (this doesn't work in the browser).
 - To be **signed in** with your Signet persona, on both computers.
+  On an Android phone, where Signet is on the same phone and there is nothing
+  to scan the code with, open **Trouble scanning? Paste a bunker:// link**,
+  tap the box and paste the link Signet gives you, then **Connect with link**.
+  (On a computer with a grown-up admin, sign-in is by scanning only.)
 - To be **online at the same time** — you're calling each other, so you both
   have to pick up.
 
