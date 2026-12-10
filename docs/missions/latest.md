@@ -1,8 +1,8 @@
-# Axe'n'Stax playtest missions for build 0.5.0
+# Axe'n'Stax playtest missions for build 0.5.1
 
 ## Worlds connected: a line to a friend's world
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.5.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.5.0**), on every computer that plays.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.5.1** at the foot of **Esc → Settings** (it reads **AxeNStax v0.5.1**), on every computer that plays.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
@@ -47,7 +47,7 @@ Press **Tab** to finish an item name.
 
 **There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day in the same world: the arch, its line, the track and the carts are saved with the world. Even a tester who stops while visiting a friend's world can come home another day (Episode 3).
 
-**Co-host only: the railway needs two computers.** State it plainly at setup. Both computers run the **desktop app 0.5.0**, each **signed in** with its own Signet persona, and the two personas are **in each other's friends list**. If there is no second computer and friend today, do Episodes 1 and 5 and the Station, and save Episodes 2 to 4 for another day.
+**Co-host only: the railway needs two computers.** State it plainly at setup. Both computers run the **desktop app 0.5.1**, each **signed in** with its own Signet persona, and the two personas are **in each other's friends list**. If there is no second computer and friend today, do Episodes 1 and 5 and the Station, and save Episodes 2 to 4 for another day.
 
 **Getting the two computers ready (once, off camera).** Read this to the grown-up if they ask.
 1. On each computer: lobby → **Friends & servers**. Your own address (an `npub`) is at the top of the Friends column with a **Copy** button.
@@ -277,5 +277,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.5.0. The public missions page can be on a different build.
+- This mission text covers build 0.5.1. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the railway: `the-railway.md`).
