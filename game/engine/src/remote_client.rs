@@ -2533,6 +2533,12 @@ impl RemoteClient {
         self.gate_entered.take()
     }
 
+    /// Tests (S12f): packet 84 as received and not yet taken, so a harness can read what the ride told.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn gate_entered_for_test(&self) -> Option<&crate::gates_wire::GateEnteredPacket> {
+        self.gate_entered.as_ref()
+    }
+
     /// The Places this server has told this client of (Tier 3 S1, §11.3).
     pub fn remote_places(&self) -> &crate::places_client::RemotePlaces<crate::places_wire::PlaceView> {
         &self.remote_places

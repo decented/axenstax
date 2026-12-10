@@ -165,13 +165,29 @@ fn arrive_far(
     far_keystone: Cell,
     binding: u8,
 ) -> usize {
+    let slot = arrive_at(h, hs, host, far_keystone, binding, ("Far world", OTHER));
+    assert!(h.hg.state.transit.is_some(), "the Transit waits for the way home");
+    slot
+}
+
+/// The landing of any Gate crossing at the far host `hs` (named `far`: its world's name and its persona's
+/// secret): the call answered over a channel bound with `binding`, and the arrival in the cart on the run-up of
+/// the arch at `far_keystone` (client from its JoinAccept, and the far server's body). Returns the far seat.
+fn arrive_at(
+    h: &mut Home,
+    hs: &mut crate::hosted_server::HostedServer,
+    host: &mut crate::sim_lend::OwnedSimParts,
+    far_keystone: Cell,
+    binding: u8,
+    far: (&str, [u8; 32]),
+) -> usize {
     let far_buffer = gates::buffer_of(far_keystone);
     until(h, None, "the call goes out", |s| s.online_join.is_some());
     h.hg.state.test_join_keys = Some(rider_keys());
     let transport = BoundClient { inner: hs.attach_test_remote_with_binding(Some([binding; 32])), binding: [binding; 32] };
     let (join, _) = h.hg.state.online_join.as_mut().unwrap();
     assert!(join.via_gate(), "the call is a Gate crossing");
-    join.answered_for_test("Far world", persona_of(OTHER), Box::new(transport));
+    join.answered_for_test(far.0, persona_of(far.1), Box::new(transport));
     until(h, Some((&mut *hs, &mut *host)), "the rider arrives in the far world", |s| {
         matches!(s.mode, GameMode::Playing)
             && s.remote_client.as_ref().is_some_and(|c| matches!(c.state, crate::remote_client::ConnectionState::Connected { .. }))
@@ -199,7 +215,6 @@ fn arrive_far(
         h.hg.state.harness_frame();
     }
     assert!(h.hg.state.crossing.is_none(), "the crossing arrived: no Travelling screen");
-    assert!(h.hg.state.transit.is_some(), "the Transit waits for the way home");
     slot
 }
 
@@ -1507,5 +1522,169 @@ fn game_harness_a_screen_seat_that_joins_between_the_cart_event_and_departure_ke
     assert!(h.hg.state.gate_trigger.is_some(), "the trigger is still queued: departure has not run");
     h.hg.frames(1);
     kept_home(&h, gate_travel::SCREEN_GUESTS);
+    finish();
+}
+
+// ── S12f: a joiner rides on across three worlds (spec B §5, "As built (S12d)") ──
+
+/// The third host's persona: the far host's Kin contact, and the rider's.
+const ONWARD: [u8; 32] = [0x6F; 32];
+
+/// The third host C: a lending `HostedServer` whose own seat is ONWARD, with the rider and the far host B
+/// (OTHER) Kin contacts in its book and its one arch, at the far arch's cell, naming B: the line a rider coming
+/// on from B's world arrives by. Returns the keystone.
+fn onward_host(name: &str) -> (crate::hosted_server::HostedServer, crate::sim_lend::OwnedSimParts, Cell) {
+    let (mut hs, mut host) = start_lent(name);
+    hs.server.players[0].verified_pubkey = Some(persona_of(ONWARD));
+    let book = [contact(RIDER, Tier::Kin), contact(OTHER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, (30, 120, -13));
+    set_line(&mut host.world, keystone, OTHER, &book);
+    (hs, host, keystone)
+}
+
+/// Steps of the joined client and the host it is joined to until the client has been told (packet 83) a line
+/// at `keystone` whose tag is `dest`'s under the connection's salt: what its lamp and its ride check read.
+fn until_told_line(
+    h: &mut Home,
+    hs: &mut crate::hosted_server::HostedServer,
+    host: &mut crate::sim_lend::OwnedSimParts,
+    keystone: Cell,
+    dest: [u8; 32],
+) {
+    until(h, Some((&mut *hs, &mut *host)), "the joiner is told the line under its connection's salt", |s| {
+        s.remote_client.as_ref().is_some_and(|c| {
+            let g = c.remote_gates();
+            g.salt() != [0; 32] && g.tag_at(keystone) == Some((g.salt(), crate::gates_wire::dest_tag(&g.salt(), &persona_of(dest))))
+        })
+    });
+}
+
+/// The joined rider's far seat on `hs` is sent over the run-up of the arch at `keystone` by a cart; steps
+/// until its client holds the authority's word of the ride (packet 84, not yet acted on). Returns it, with
+/// the connection's salt as the authority keeps it. The network edges of whatever crossing follows are stood
+/// in for first (a finished preparation, the fake relay).
+fn ride_far_arch(
+    h: &mut Home,
+    hub: &crate::rendezvous::relay_client::FakeRelayHub,
+    hs: &mut crate::hosted_server::HostedServer,
+    host: &mut crate::sim_lend::OwnedSimParts,
+    keystone: Cell,
+    slot: usize,
+) -> (crate::gates_wire::GateEnteredPacket, [u8; 32]) {
+    let salt = hs.gate_salt_for_test(slot);
+    h.hg.state.test_prep = Some(Ok(finished_prep()));
+    h.hg.state.test_relay = Some(Box::new(hub.client()));
+    h.hg.state.toast = None;
+    send_far_cart(hs, host, keystone, slot);
+    let deadline = Instant::now() + CROSSING_DEADLINE;
+    loop {
+        step(h, Some((&mut *hs, &mut *host)));
+        if let Some(told) = h.hg.state.remote_client.as_ref().and_then(|c| c.gate_entered_for_test()) {
+            return (*told, salt);
+        }
+        assert!(Instant::now() < deadline, "the far host never told the ride");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Lent ticks of `hs` until the rider's connection there has gone.
+fn rider_left(hs: &mut crate::hosted_server::HostedServer, host: &mut crate::sim_lend::OwnedSimParts, why: &str) {
+    for _ in 0..200 {
+        if hs.remote_connections() == 0 {
+            break;
+        }
+        host.lend_tick(hs);
+    }
+    assert_eq!(hs.remote_connections(), 0, "{why}");
+}
+
+/// A ride on (S12d) as the joined client acts on it: the ordinary joined leave, a joiner's Transit (no home
+/// world, came from `from`, to `to`), the Travelling screen, and a contact call to `to` as a Gate crossing.
+fn rides_on(h: &mut Home, from: [u8; 32], to: [u8; 32]) {
+    until(h, None, "the ride on calls the next host", |s| s.online_join.is_some());
+    let s = &h.hg.state;
+    assert!(s.remote_client.is_none() && matches!(s.mode, GameMode::Menu(_)), "the joined world was left");
+    assert_ne!(s.toast.as_ref().map(|t| t.0.as_str()), Some(gate_travel::NOBODY_DOWN_THE_LINE), "the rider's own check let it ride");
+    let t = s.transit.as_ref().expect("a joiner's Transit");
+    assert_eq!((t.home_world.as_deref(), t.came_from, t.far_host), (None, Some(persona_of(from)), persona_of(to)), "a joiner's Transit");
+    assert!(matches!(s.crossing, Some(Crossing::Underway { .. })), "under way");
+    assert!(s.online_join.as_ref().is_some_and(|(j, _)| j.via_gate()), "a Gate crossing");
+}
+
+/// What a landed ride on leaves: joined to `to`, no Transit (a joiner's ends on landing), no Go back, and the
+/// home line the first ride out wrote still on disk.
+fn landed_on(h: &mut Home, to: [u8; 32]) {
+    let path = crate::home_lines::current_path().expect("a signed-in persona's file");
+    let s = &mut h.hg.state;
+    assert_eq!(s.joined_host.as_ref().map(|j| j.persona), Some(persona_of(to)), "joined to the host the line named");
+    assert!(s.transit.is_none(), "a joiner's Transit ends on landing");
+    assert!(!s.go_back_home(), "a joiner has no Go back");
+    assert_eq!(
+        crate::home_lines::home_at(&path, &persona_of(OTHER)).map(|l| l.world).as_deref(),
+        Some(h.home.as_str()),
+        "the home line the ride out wrote survives the ride on"
+    );
+}
+
+/// S12d (spec B §5, "As built (S12d)"), three worlds through the real GameState. The rider (host of world A)
+/// rides out of A to B (OTHER) and stands in B. B retargets its line to C (ONWARD), a Kin contact of the
+/// rider's: the rider's client is told the line by tag (packet 83) and draws the lamp green; the ride through
+/// B's arch is told with the lamp `Lit` and the tag of C under the connection's salt (packet 84, judged at the
+/// ride); the client leaves B by the ordinary leave and rides on, with a joiner's Transit (no home world, came
+/// from B), and lands in C in the arrival cart of C's arch naming B (`arriving_from`), the Transit ended. The
+/// way home as built: a joiner has no Go back, and coming back is the same rule the other way, so the ride
+/// through C's arch (naming B) rides on to B, landing at B's arch naming C; then, B's line naming the rider
+/// again, the ride through it is the way home from the home line kept on disk, reopening A locally.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_joiner_rides_on_across_three_worlds() {
+    let mut h = at_home("gate-three");
+    // The rider's book: B and C, both Kin with a runtime key.
+    let mirror = crate::contacts::current_mirror_path().expect("a contacts mirror");
+    crate::contacts::save_mirror(&mirror, &[contact(OTHER, Tier::Kin), contact(ONWARD, Tier::Kin)]).expect("write the mirror");
+    let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
+    let (mut hs, mut host, b_keystone) = far_host("gate-three-b");
+    let b_book = [contact(RIDER, Tier::Kin), contact(ONWARD, Tier::Kin)];
+    push(&mut hs, &b_book, known());
+    let (mut cs, mut chost, c_keystone) = onward_host("gate-three-c");
+
+    // 1. A's host rides out of A and stands in B.
+    let slot = cross_to_far(&mut h, &hub, &mut hs, &mut host, b_keystone, 0x41);
+
+    // 2. B's line now runs to C: told by tag, the lamp green for the rider.
+    set_line(&mut host.world, b_keystone, ONWARD, &b_book);
+    until_told_line(&mut h, &mut hs, &mut host, b_keystone, ONWARD);
+    let looks = h.hg.state.joiner_lamp_looks();
+    assert_eq!(looks.get(&b_keystone), Some(&crate::gate_lamp::Look::Green), "the joiner's lamp at B's arch: {looks:?}");
+    let (told, salt) = ride_far_arch(&mut h, &hub, &mut hs, &mut host, b_keystone, slot);
+    assert_eq!(told.keystone(), b_keystone, "the ride is told at B's arch");
+    assert_eq!(told.lamp(), gates::Lamp::Lit, "a line not naming the rider, as judged at the ride");
+    assert_eq!(told.dest_tag, crate::gates_wire::dest_tag(&salt, &persona_of(ONWARD)), "the tag of C under the connection's salt");
+    rides_on(&mut h, OTHER, ONWARD);
+    rider_left(&mut hs, &mut host, "B saw the rider leave");
+
+    // 3. Landed in C, in the cart of C's arch naming B.
+    let c_slot = arrive_at(&mut h, &mut cs, &mut chost, c_keystone, 0x42, ("Onward world", ONWARD));
+    landed_on(&mut h, ONWARD);
+
+    // 4. The way home as built: the same rule the other way, a ride on through C's arch naming B ...
+    let (told, salt) = ride_far_arch(&mut h, &hub, &mut cs, &mut chost, c_keystone, c_slot);
+    assert_eq!((told.keystone(), told.lamp()), (c_keystone, gates::Lamp::Lit), "C's line, not naming the rider");
+    assert_eq!(told.dest_tag, crate::gates_wire::dest_tag(&salt, &persona_of(OTHER)), "the tag of B under C's salt");
+    rides_on(&mut h, ONWARD, OTHER);
+    rider_left(&mut cs, &mut chost, "C saw the rider leave");
+    let b_again = arrive_at(&mut h, &mut hs, &mut host, b_keystone, 0x43, ("Far world", OTHER));
+    landed_on(&mut h, OTHER);
+
+    // ... and home from B by the line naming the rider: the home line on disk reopens A, locally.
+    set_line(&mut host.world, b_keystone, RIDER, &b_book);
+    let (told, _) = ride_far_arch(&mut h, &hub, &mut hs, &mut host, b_keystone, b_again);
+    assert_eq!(told.lamp(), gates::Lamp::LitForYou, "the line names the rider: the way home");
+    until(&mut h, Some((&mut hs, &mut host)), "the way home reopens the world left", |s| {
+        matches!(s.mode, GameMode::Playing) && s.remote_client.is_none() && s.world_name.starts_with("gate-home-")
+    });
+    reopened_home_locally(&h, "home from the third world's round");
+    rider_left(&mut hs, &mut host, "B saw the rider leave for home");
     finish();
 }

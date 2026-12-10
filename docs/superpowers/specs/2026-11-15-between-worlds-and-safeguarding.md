@@ -831,8 +831,15 @@ persona B it names, when B is J's own Kin or Kith contact.
   one connection, which lines run to the same destination (the salt is per connection; a reused slot gets a fresh one).
   (2) `arriving_from` is a claim, evaluated after B's door has admitted J: it only chooses where an admitted rider stands.
   If B refuses the onward join, J is already in the lobby (it left A by the ordinary leave) and can rejoin A only through
-  the ordinary join flow; there is no Go back for a joiner. (3) No GPU harness test yet drives a joiner riding on end to
-  end (it needs three worlds); the owner's three-host test stands.
+  the ordinary join flow; there is no Go back for a joiner. The owner's three-host test still stands for the real
+  network (relays, punching, two machines).
+- *Tested end to end (S12f).* The headless game harness drives a joiner riding on across three worlds
+  (`test_game_harness::tests::gate_crossing::game_harness_a_joiner_rides_on_across_three_worlds`): A's host rides out
+  of A to B; B's line is set to C, the joiner's lamp is green, and packet 84 at the ride carries `Lit` and C's tag under
+  the connection's salt; the joiner leaves B, rides on with a joiner's Transit (no home world, came from B) and lands in
+  C in the arrival cart of C's arch naming B, the Transit ended and no Go back. Its way home is as built: a ride through
+  C's arch (naming B) rides on back to B, landing at B's arch naming C, and once B's line names the rider again, the ride
+  through it reopens A locally from the home line kept on disk.
 
 **Not built / known limits.**
 - **Joined players get nothing yet (S6b).** No maker row from a joiner's capture, no "Drawn here by" or "holds this mark" in a
