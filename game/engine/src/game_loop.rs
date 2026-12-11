@@ -9719,7 +9719,8 @@ impl super::GameState {
                 self.p0_workstation_open(),
                 self.renderer.egui.ctx.text_edit_focused(),
             );
-        crate::keybindings::route_key(self.chat.open, egui_consumed && !workstation_close)
+        let escape = crate::keybindings::escape_passes(key, pressed, self.renderer.egui.ctx.text_edit_focused());
+        crate::keybindings::route_key(self.chat.open, egui_consumed && !workstation_close && !escape)
     }
 
     /// The panels a Gameplay toggle action opens and closes, as open now for player 0
