@@ -3453,14 +3453,16 @@ impl ApplicationHandler for App {
                 // Gated by `is_commands_enabled` — set per-world via the menu's
                 // Create dialog. Worlds created with Commands: OFF can't open
                 // chat at all (no /give, no /time, no /tp).
+                // No window of player 0's lets them through (a book, a sign, the inventory, ...):
+                // `keybindings::chat_opens`.
                 if matches!(key_state, ElementState::Pressed)
                     && !repeat
-                    && matches!(state.mode, GameMode::Playing)
-                    && state.is_commands_enabled
-                    && !state.players.first().map(|p| p.crafting_ui.open).unwrap_or(false)
-                    && let Some(prefix) = crate::keybindings::chat_prefix(
+                    && let Some(prefix) = crate::keybindings::chat_opens(
                         state.input.bindings(),
                         crate::keybindings::Binding::Key(key),
+                        matches!(state.mode, GameMode::Playing),
+                        state.is_commands_enabled,
+                        state.p0_ui_modal_open(),
                     )
                 {
                     // Tier 3 S8g (Codex S8g-1 recheck N3) — chat takes the keyboard seat's

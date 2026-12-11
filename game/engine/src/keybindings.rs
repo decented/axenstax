@@ -853,6 +853,18 @@ pub fn chat_prefix(bindings: &Bindings, binding: Binding) -> Option<&'static str
     }
 }
 
+/// The chat line a press opens chat with during play, if it opens chat at all: bound to Chat or
+/// Command ([`chat_prefix`]), in play (`playing`), in a world with commands on (`commands`), and with
+/// no window of player 0's open (`window_open`, `GameState::p0_ui_modal_open`). A window takes the
+/// keyboard: with the Book and Quill open and no page focused, T opened chat over it (device check
+/// 2026-12-11), and so did it over a sign, the Plan window and every other window but the inventory.
+pub fn chat_opens(bindings: &Bindings, binding: Binding, playing: bool, commands: bool, window_open: bool) -> Option<&'static str> {
+    if !playing || !commands || window_open {
+        return None;
+    }
+    chat_prefix(bindings, binding)
+}
+
 /// One log line for what a stored overrides map had that was ignored.
 pub fn log_ignored(ignored: &[String]) {
     if !ignored.is_empty() {
@@ -1248,6 +1260,21 @@ mod tests {
         assert_eq!(chat_prefix(&b, Binding::Key(KeyCode::KeyU)), Some(""));
         assert_eq!(chat_prefix(&b, Binding::Key(KeyCode::KeyT)), None, "T no longer opens chat");
         assert_eq!(chat_prefix(&b, Binding::Mouse(MouseButton::Forward)), Some("/"));
+    }
+
+    /// Device check 2026-12-11: T over an open book opened chat. No window of player 0's lets the chat
+    /// keys through; in play with none open they open chat as bound.
+    #[test]
+    fn the_chat_keys_open_nothing_while_a_window_is_open() {
+        let b = Bindings::defaults();
+        for key in [KeyCode::KeyT, KeyCode::Slash] {
+            let binding = Binding::Key(key);
+            assert_eq!(chat_opens(&b, binding, true, true, true), None, "{key:?} over an open window");
+            assert_eq!(chat_opens(&b, binding, false, true, false), None, "{key:?} out of play");
+            assert_eq!(chat_opens(&b, binding, true, false, false), None, "{key:?} with commands off");
+        }
+        assert_eq!(chat_opens(&b, Binding::Key(KeyCode::KeyT), true, true, false), Some(""));
+        assert_eq!(chat_opens(&b, Binding::Key(KeyCode::Slash), true, true, false), Some("/"));
     }
 
     #[test]
