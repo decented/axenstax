@@ -272,8 +272,8 @@ fn send_cart(ecs: &mut hecs::World, world: &mut crate::world::World, ride: &mut 
         .find(|(_, (c, r))| c.cell == start && c.speed <= 0.0 && r.is_none())
         .map(|(e, _)| e);
     let id = parked.unwrap_or_else(|| crate::cart::spawn_cart(ecs, start));
-    crate::riding::mount(ecs, id, ride);
     assert_eq!(crate::cart::dispatch_cart(ecs, world, start, glam::Vec3::Z), Some(id), "the cart is sent");
+    crate::riding::mount(ecs, id, ride);
     id
 }
 

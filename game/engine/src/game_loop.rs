@@ -17679,8 +17679,11 @@ impl super::GameState {
                         let look = self.players[pidx].camera.forward();
                         let empty_hand = self.players[pidx].held_for_use(hand)
                             .is_none();
+                        // A cart another seat (or a joiner) sits in is not sent from under them
+                        // (`dispatch_cart_as`); this seat's own cart is.
+                        let own = self.players[pidx].riding;
                         if let Some(cart_entity) =
-                            crate::cart::dispatch_cart(&mut self.ecs, &mut self.world, cell, look)
+                            crate::cart::dispatch_cart_as(&mut self.ecs, &mut self.world, cell, look, own)
                         {
                             if empty_hand && crate::riding::may_mount(&self.ecs, cart_entity).is_ok() {
                                 // Mount: pin the player to this cart's seat. The

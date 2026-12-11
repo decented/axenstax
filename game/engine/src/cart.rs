@@ -525,9 +525,15 @@ pub fn transfer_all(
 ///      the cart's cargo via [`transfer_all`] (cargo-cap respected; overflow
 ///      stays in the depot). No depot ⇒ just depart.
 ///
+/// A cart someone is seated in (`entity::Ridden`: an arrival cart parked with
+/// its rider still aboard, any seat's or joiner's) is never dispatched by
+/// anyone else: it is left exactly as it stands, its motion and cargo
+/// untouched, and the call returns `None` as for an empty cell
+/// ([`dispatch_cart_as`] lets a seat send the cart it rides itself).
+///
 /// Returns `Some(entity)` of the dispatched cart (so the ride-along path in
-/// Task 1.5 can attach a rider reference), or `None` if no parked cart was on
-/// the cell. Borrow-safe: the chest mutation runs after the cart query borrow
+/// Task 1.5 can attach a rider reference), or `None` if no parked, unridden
+/// cart was on the cell. Borrow-safe: the chest mutation runs after the cart query borrow
 /// is released, with the cargo taken out / written back (same split as the
 /// unload phase in [`tick_carts`]).
 pub fn dispatch_cart(
@@ -536,13 +542,26 @@ pub fn dispatch_cart(
     cell: Cell,
     look_dir: glam::Vec3,
 ) -> Option<hecs::Entity> {
+    dispatch_cart_as(ecs, world, cell, look_dir, None)
+}
+
+/// [`dispatch_cart`] for a seat that rides `own` (its `riding`, `None` for a
+/// seat on foot): a ridden cart is sent only when it is that seat's own, so a
+/// rider may send the cart it sits in, and no one may send another's.
+pub fn dispatch_cart_as(
+    ecs: &mut hecs::World,
+    world: &mut crate::world::World,
+    cell: Cell,
+    look_dir: glam::Vec3,
+    own: Option<hecs::Entity>,
+) -> Option<hecs::Entity> {
     let is_track = |c: Cell| world.get_block(c.0, c.1, c.2) == rail::TRACK;
     let seed = seed_came_from(cell, look_dir, is_track);
     let depot = rail::depot_chest_for(cell, |c| world.chest_at((c.0, c.1, c.2)).is_some());
 
     let mut dispatched_id: Option<hecs::Entity> = None;
-    for (id, cart) in ecs.query_mut::<&mut CartData>() {
-        if cart.cell == cell && cart.speed <= 0.0 {
+    for (id, (cart, ridden)) in ecs.query_mut::<(&mut CartData, Option<&crate::entity::Ridden>)>() {
+        if cart.cell == cell && cart.speed <= 0.0 && (ridden.is_none() || own == Some(id)) {
             cart.came_from = seed;
             cart.speed = CART_SPEED;
             dispatched_id = Some(id);

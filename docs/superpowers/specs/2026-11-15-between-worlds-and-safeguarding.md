@@ -1328,6 +1328,12 @@ or block was added; every new mark below is an ECS component or client state, ne
   degrees down, or whose cell box the look meets within reach and before the block the crosshair is on. It is the same
   ride the track-cell click gives (locally `cart::dispatch_cart` and a seat; joined, `InteractKind::Mount`, which the
   server already accepted from inside the cell).
+- *A cart someone sits in.* An arrival cart parked at the lamp still holds its rider until a hop off; another local
+  seat's (or the host's) Use on the track used to dispatch it from under them, because the dispatch set its speed and
+  direction and loaded the depot's freight before the seat check saw it was taken. `cart::dispatch_cart` now leaves a
+  ridden cart (`Ridden`) exactly as it is, motion and cargo untouched; only its own rider may send it
+  (`cart::dispatch_cart_as` with the seat's `riding`). A joiner's Mount already refused a taken cart before the
+  dispatch (`run_joiner_mount`).
 - *A Jump held over from the last ride.* The wire carries held Jump, and a cart's hop-off read it as held, so a joiner
   who got out of the arrival cart with Jump and clicked it again before its client was seen letting go of Space was
   seated and hopped off on the same tick; the cart, already dispatched, rolled back to the arch empty (the scripted

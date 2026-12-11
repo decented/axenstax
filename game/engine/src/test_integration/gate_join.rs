@@ -613,8 +613,8 @@ fn ride_the_run_up(hs: &mut HostedServer, slot: usize) {
     let id = crate::cart::spawn_cart(&mut hs.server.ecs, start);
     let server = &mut hs.server;
     server.players[slot].riding = Some(id);
-    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
     assert_eq!(crate::cart::dispatch_cart(&mut server.ecs, &mut server.world, start, Vec3::Z), Some(id));
+    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
     for _ in 0..400 {
         hs.tick();
         if hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().speed <= 0.0 {

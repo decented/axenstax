@@ -50,10 +50,10 @@ fn rig() -> (World, hecs::World, Cell) {
 /// A cart on `at`, ridden or not (`Ridden`, as a seat carries), and dispatched looking `look`.
 fn cart_at(w: &mut World, ecs: &mut hecs::World, at: Cell, ridden: bool, look: Vec3) -> hecs::Entity {
     let id = cart::spawn_cart(ecs, at);
+    assert_eq!(cart::dispatch_cart(ecs, w, at, look), Some(id), "the cart sets off");
     if ridden {
         ecs.insert_one(id, crate::entity::Ridden).unwrap();
     }
-    assert_eq!(cart::dispatch_cart(ecs, w, at, look), Some(id), "the cart sets off");
     id
 }
 
@@ -76,11 +76,37 @@ fn roll(w: &mut World, ecs: &mut hecs::World, max: u32) -> Vec<GateEntry> {
 /// Dispatch the parked cart `id` from where it stands, looking `look`, and roll it until it parks.
 fn send(w: &mut World, ecs: &mut hecs::World, id: hecs::Entity, look: Vec3) -> Vec<GateEntry> {
     let at = data(ecs, id).cell;
-    assert_eq!(cart::dispatch_cart(ecs, w, at, look), Some(id));
+    // Its own rider (if any) sends it.
+    assert_eq!(cart::dispatch_cart_as(ecs, w, at, look, Some(id)), Some(id));
     roll(w, ecs, RIDE_TICKS)
 }
 
 // ── The seam (a plain local world's client runs these carts) ─────────
+
+/// Rail polish — a parked cart someone sits in (an arrival cart at the lamp with its rider still aboard) is
+/// never sent from under them by another seat's Use: its motion and its cargo stay as they are, and the depot's
+/// freight stays in the depot. Its own rider may send it.
+#[test]
+fn a_ridden_cart_is_not_dispatched_by_another_seat() {
+    let (mut w, mut ecs, _keystone) = rig();
+    let at = run_up(16);
+    let depot = (at.0 - 1, at.1, at.2);
+    w.set_block(depot.0, depot.1, depot.2, block::CHEST);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = Some(crate::item::ItemStack::new_block(block::STONE, 5));
+    w.insert_chest(depot, chest);
+    let id = cart::spawn_cart(&mut ecs, at);
+    let mut ride = crate::riding::RideState::default();
+    crate::riding::mount(&mut ecs, id, &mut ride);
+    let before = data(&ecs, id);
+    assert_eq!(cart::dispatch_cart(&mut ecs, &mut w, at, TOWARDS_THE_ARCH), None, "another seat cannot send it");
+    assert_eq!(cart::dispatch_cart_as(&mut ecs, &mut w, at, TOWARDS_THE_ARCH, None), None);
+    let after = data(&ecs, id);
+    assert_eq!((after.speed, after.came_from), (before.speed, before.came_from), "its motion untouched");
+    assert!(after.cargo.slots.iter().all(Option::is_none), "no freight loaded");
+    assert!(w.chest_at(depot).unwrap().slots[0].is_some(), "the depot keeps its freight");
+    assert_eq!(cart::dispatch_cart_as(&mut ecs, &mut w, at, TOWARDS_THE_ARCH, Some(id)), Some(id), "its rider sends it");
+}
 
 /// D11 — a ridden cart that rolls the whole run-up into the buffer is reported once, naming the working arch,
 /// before it parks; it parks on the buffer, its count cleared. Lying there, or rolled out again (away from
@@ -314,8 +340,8 @@ fn joiner_rides(hs: &mut crate::hosted_server::HostedServer, host: &mut crate::s
     let id = cart::spawn_cart(&mut host.ecs, start);
     let sp = &mut hs.server.players[slot];
     sp.riding = Some(id);
-    crate::riding::mount(&mut host.ecs, id, &mut sp.ride);
     assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(id));
+    crate::riding::mount(&mut host.ecs, id, &mut sp.ride);
     for _ in 0..RIDE_TICKS {
         host.lend_tick(hs);
         if host.ecs.get::<&cart::CartData>(id).unwrap().speed <= 0.0 {
@@ -391,8 +417,8 @@ fn a_joined_rider_hears_every_working_arch_it_rides() {
     let start = up(buffer, 16);
     let cart = cart::spawn_cart(&mut host.ecs, start);
     let mut ride = crate::riding::RideState::default();
-    crate::riding::mount(&mut host.ecs, cart, &mut ride);
     assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(cart));
+    crate::riding::mount(&mut host.ecs, cart, &mut ride);
     for _ in 0..RIDE_TICKS {
         hs.server.lent_local_seats = vec![crate::sim_mobs::LocalSeat {
             slot: 0,
@@ -715,8 +741,8 @@ fn a_second_screen_seat_rides_out_nowhere() {
         let start = up(buffer, 16);
         let cart = cart::spawn_cart(&mut host.ecs, start);
         let mut ride = crate::riding::RideState::default();
-        crate::riding::mount(&mut host.ecs, cart, &mut ride);
         assert_eq!(cart::dispatch_cart(&mut host.ecs, &mut host.world, start, TOWARDS_THE_ARCH), Some(cart));
+        crate::riding::mount(&mut host.ecs, cart, &mut ride);
         for _ in 0..RIDE_TICKS {
             hs.server.lent_local_seats =
                 vec![crate::sim_mobs::LocalSeat { slot, mount: cart, input: Default::default(), ride, off: None }];
