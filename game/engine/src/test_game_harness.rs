@@ -338,6 +338,9 @@ mod tests {
     #[path = "water_shots.rs"]
     mod water_shots;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "terrain_v4_shots.rs"]
+    mod terrain_v4_shots;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "shield_shots.rs"]
     mod shield_shots;
     #[cfg(not(target_arch = "wasm32"))]

@@ -2,16 +2,17 @@
 //! `worldgen_golden.rs` and `worldgen_v4_golden.rs`, which stay pinned to v2
 //! and v3).
 //!
-//! v4 = v3 + the dry caves of design §7. A joiner regenerates a v4 host's
+//! v4 = v3 + the dry caves of design §7 and the trees and structures of §9-§10. A joiner regenerates a v4 host's
 //! untouched columns from the seed, so v4 output must be a pure function of the
 //! seed: the same blocks in any column
 //! order, on every machine. The golden hashes every cell y 0..=255 of a
 //! normal-terrain patch at the origin plus a mountain patch (peaks above y
 //! 150, so the 3D overhangs and the tall sections are covered).
 //!
-//! v4 is UNFROZEN and unreleased (`biome::V4_REVISION` 1): v4 will also get the
-//! §9-§10 trees and spawn before it ships. Any change to v4 output bumps
-//! `V4_REVISION` and `V4_GOLDEN_REVISION` and re-pins `V4_GOLDEN`. (Re-pinning
+//! v4 is FROZEN as shipped at `biome::V4_REVISION` 2 (with the §9-§10 trees and
+//! structures): it is stamped on every new world, so its output must never change
+//! again, or those worlds get seams. A later terrain change is a new generator with
+//! its own golden; do not re-pin this one. (Re-pinning
 //! the v2 or v3 golden is never the answer: those generators are frozen, and
 //! `v4_matches_v4_wherever_no_cave_is_carved` shows what a v4 cave changes.)
 
@@ -96,11 +97,12 @@ fn hash(w: &World, cols: &[(i32, i32)]) -> u64 {
 
 /// The pinned v4 output. When the v4 golden changes, bump this AND
 /// biome::V4_REVISION to match (`v4_golden_revision_matches_the_fingerprint_revision`).
-const V4_GOLDEN: u64 = 0x1c60_e89f_de18_ad0a;
+const V4_GOLDEN: u64 = 0xc766_24f6_a995_9a65;
 /// Revision 1 (2026-12-11): the sea-floor seal (Spec 02 §5.3.9). The golden patch holds no
 /// ravine or shaft that meets water, so its hash did not move; `worldgen_v3::seal_tests` pins
 /// the change on the chunks where it shows.
-const V4_GOLDEN_REVISION: u32 = 1;
+/// Revision 2 (2026-12-11): the v4 trees, flat sites and levelled pads (Spec 02 §5.3.10).
+const V4_GOLDEN_REVISION: u32 = 2;
 
 #[test]
 fn v4_terrain_does_not_depend_on_column_order() {

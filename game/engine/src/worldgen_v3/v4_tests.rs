@@ -22,15 +22,15 @@ fn only_v4_builds_cave_noise() {
 }
 
 #[test]
-fn v4_is_a_known_generator_new_worlds_do_not_get() {
+fn v4_is_the_generator_new_worlds_get() {
     assert_eq!(Generator::V4.version(), 4);
     assert_eq!(Generator::from_version(4), Ok(Generator::V4));
-    assert_eq!(crate::biome::NEW_WORLD_GENERATOR, 3, "v4 is not stamped on new worlds yet");
-    assert_eq!(Generator::for_new_world(), Generator::V3);
+    assert_eq!(crate::biome::NEW_WORLD_GENERATOR, 4, "every new world is v4");
+    assert_eq!(Generator::for_new_world(), Generator::V4);
     let next = Generator::ALL.iter().map(|g| g.version()).max().unwrap() + 1;
     assert!(Generator::from_version(next).is_err());
     assert_eq!(crate::biome::V3_REVISION, 1, "v3 is frozen at revision 1");
-    assert_eq!(crate::biome::V4_REVISION, 1, "revision 1: the sea-floor seal (Spec 02 §5.3.9)");
+    assert_eq!(crate::biome::V4_REVISION, 2, "v4 is frozen at revision 2 (Spec 02 §5.3.10)");
 }
 
 #[test]
