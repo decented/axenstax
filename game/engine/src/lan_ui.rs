@@ -241,67 +241,53 @@ pub fn draw_standing_deeds_row(ui: &mut egui::Ui, value: &mut u8) -> bool {
     *value != before
 }
 
-/// The share of the screen's safe height a hosting panel's page may take before it scrolls: on a
-/// compact screen (a phone) the panel sits over the pause menu, whose Resume and Save buttons are
-/// pinned at the top, so the page is held to the lower part and scrolls (owner, 2026-12-11: on a
-/// phone the page filled the screen and hid every way out of the pause menu).
-pub const HOST_PANEL_COMPACT_SHARE: f32 = 0.38;
-/// The same share on a tall screen.
-pub const HOST_PANEL_TALL_SHARE: f32 = 0.55;
-
-/// The most a hosting panel's page may be tall on a screen of `safe_height` points.
-pub fn host_panel_max_height(safe_height: f32, compact: bool) -> f32 {
-    let share = if compact { HOST_PANEL_COMPACT_SHARE } else { HOST_PANEL_TALL_SHARE };
-    (safe_height * share).max(96.0)
-}
-
 /// The heading a hosting panel's page folds under.
 pub const HOST_PANEL_FOLD: &str = "Hosting settings";
 
-/// Draws a hosting panel's page folded under [`HOST_PANEL_FOLD`] and in a vertical scroll held to
-/// [`host_panel_max_height`]. On a compact screen (a phone) the fold starts shut, so the pause menu's
-/// buttons stay in reach, and its heading, the one way to shut it again, is always on screen (owner,
-/// 2026-12-11: on a Pixel 8 held landscape the open page covered Resume and Quit and could not be closed).
-fn host_panel_scroll<R>(ui: &mut egui::Ui, page: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
-    let safe = crate::ui_safe_area::rect(ui.ctx()).height();
+/// The widest a hosting panel is (points).
+const HOST_PANEL_WIDTH: f32 = 420.0;
+
+/// Draws a hosting panel's page folded under [`HOST_PANEL_FOLD`]. On a compact screen (a phone) the fold
+/// starts shut. The panel is part of the pause menu's scrolling part (`menu::draw_pause_menu`'s `hosting`), so
+/// it is never over a pause button and the menu's own scroll reaches all of it (device check 2026-12-11: as an
+/// area over the pause menu it covered "Your look" on a desktop, and on a OnePlus held landscape the shut fold
+/// covered Quit Without Saving, Settings and Your look, and the open one Save and Quit).
+fn host_panel_fold<R>(ui: &mut egui::Ui, page: impl FnOnce(&mut egui::Ui) -> R) -> Option<R> {
     let compact = crate::menu::dialog_is_compact(ui.ctx());
-    let max = host_panel_max_height(safe, compact);
     egui::CollapsingHeader::new(egui::RichText::new(HOST_PANEL_FOLD).size(14.0))
         .id_salt("host_panel_fold")
         .default_open(!compact)
-        .show(ui, |ui| {
-            egui::ScrollArea::vertical()
-                .id_salt("host_panel_page")
-                .max_height(max)
-                .auto_shrink([false, true])
-                .show(ui, page)
-                .inner
-        })
+        .show(ui, page)
         .body_returned
+}
+
+/// A hosting panel's frame, as wide as [`HOST_PANEL_WIDTH`] or the column it is in, with its title.
+fn host_panel_frame<R>(ui: &mut egui::Ui, title: &str, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::popup(ui.style())
+        .show(ui, |ui| {
+            let width = HOST_PANEL_WIDTH.min(ui.available_width());
+            ui.set_max_width(width);
+            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                ui.label(egui::RichText::new(title).strong().size(15.0));
+                body(ui)
+            })
+            .inner
+        })
+        .inner
 }
 
 /// The panel an online host sees in the pause menu: the hosting panel's page
 /// ([`crate::hosting_panel`]), with the `standing_deeds` control (Tier 3 T §7.2). Returns a stricter
 /// chat level the host asked for.
 pub fn draw_online_host_panel(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     standing_deeds: &mut u8,
     plans: &mut crate::hosting_panel::PlanRows,
     view: Option<&crate::hosting_panel::HostingView>,
 ) -> Option<crate::comms::CommsLevel> {
-    egui::Area::new(egui::Id::new("online_host_panel"))
-        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style())
-                .show(ui, |ui| {
-                    ui.set_max_width(420.0);
-                    ui.label(egui::RichText::new("Hosting online").strong().size(15.0));
-                    host_panel_scroll(ui, |ui| crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)).flatten()
-                })
-                .inner
-        })
-        .inner
+    host_panel_frame(ui, "Hosting online", |ui| {
+        host_panel_fold(ui, |ui| crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)).flatten()
+    })
 }
 
 /// The pause-menu panel shown while this machine hosts: the room code, whether
@@ -309,7 +295,7 @@ pub fn draw_online_host_panel(
 /// ([`crate::hosting_panel`]): sign-in, the allow and block lists, the chat level and how many
 /// deeds make a guest of a place (`standing_deeds`). Returns a stricter chat level the host asked for.
 pub fn draw_host_panel(
-    ctx: &egui::Context,
+    ui: &mut egui::Ui,
     access: &HostAccess,
     room: &RoomView,
     players: (usize, usize),
@@ -317,46 +303,35 @@ pub fn draw_host_panel(
     plans: &mut crate::hosting_panel::PlanRows,
     view: Option<&crate::hosting_panel::HostingView>,
 ) -> Option<crate::comms::CommsLevel> {
-    egui::Area::new(egui::Id::new("lan_host_panel"))
-        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -28.0))
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_max_width(420.0);
-                ui.label(egui::RichText::new("Hosting on your network").strong().size(15.0));
-                // The fold holds everything under the title, the room code too, so a phone's shut panel is
-                // one line tall over the pause menu.
-                host_panel_scroll(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("{} of {} players in this world", players.0, players.1))
-                            .size(12.0)
-                            .color(egui::Color32::from_rgb(150, 150, 160)),
-                    );
-                    ui.add_space(4.0);
-                    if access.addresses.is_empty() {
-                        ui.label(
-                            egui::RichText::new(
-                                "No network connection found. Connect to Wi-Fi or Ethernet so friends can join.",
-                            )
-                            .color(egui::Color32::from_rgb(230, 150, 150)),
-                        );
-                    }
-                    ui.horizontal(|ui| {
-                        ui.label("Room code");
-                        ui.label(egui::RichText::new(&room.code).monospace().size(18.0).strong());
-                        if ui.small_button("Copy").clicked() {
-                            ui.ctx().copy_text(room.code.clone());
-                        }
-                    });
-                    ui.label(egui::RichText::new(code_status_line(room.status)).size(12.0));
-                    ui.add_space(4.0);
-                    crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)
-                })
-                .flatten()
-            })
-            .inner
+    host_panel_frame(ui, "Hosting on your network", |ui| {
+        // The fold holds everything under the title, the room code too, so a phone's shut panel is
+        // one line tall.
+        host_panel_fold(ui, |ui| {
+            ui.label(
+                egui::RichText::new(format!("{} of {} players in this world", players.0, players.1))
+                    .size(12.0)
+                    .color(egui::Color32::from_rgb(150, 150, 160)),
+            );
+            ui.add_space(4.0);
+            if access.addresses.is_empty() {
+                ui.label(
+                    egui::RichText::new("No network connection found. Connect to Wi-Fi or Ethernet so friends can join.")
+                        .color(egui::Color32::from_rgb(230, 150, 150)),
+                );
+            }
+            ui.horizontal(|ui| {
+                ui.label("Room code");
+                ui.label(egui::RichText::new(&room.code).monospace().size(18.0).strong());
+                if ui.small_button("Copy").clicked() {
+                    ui.ctx().copy_text(room.code.clone());
+                }
+            });
+            ui.label(egui::RichText::new(code_status_line(room.status)).size(12.0));
+            ui.add_space(4.0);
+            crate::hosting_panel::draw_page(ui, view, standing_deeds, plans)
         })
-        .inner
+        .flatten()
+    })
 }
 
 #[cfg(test)]
@@ -470,79 +445,8 @@ mod tests {
         }
     }
 
-    /// Owner, 2026-12-11: on a phone the hosting page filled the screen over the pause menu, so its
-    /// pinned Resume and Save buttons (and every way out) were hidden. On a phone-sized screen both
-    /// hosting panels now stay in the lower part of the screen, whatever the page holds.
-    #[test]
-    fn on_a_phone_the_host_panels_leave_the_pause_menus_buttons_uncovered() {
-        use crate::hosting_panel::{AllowView, HostingView, PlanRows};
-        let view = HostingView {
-            signin_required: true,
-            allow: AllowView::Open,
-            blocked: 3,
-            chat: crate::comms::CommsLevel::Anyone,
-            closed: false,
-        };
-        let access = HostAccess { addresses: vec![Ipv4Addr::new(192, 0, 2, 23)] };
-        let room = RoomView { code: "KMT RWX".into(), status: CodeStatus::Published { up: 2, total: 3 } };
-        for (w, h) in [(780.0, 360.0), (360.0, 780.0), (900.0, 420.0)] {
-            for online in [false, true] {
-                let ctx = egui::Context::default();
-                let id = egui::Id::new(if online { "online_host_panel" } else { "lan_host_panel" });
-                let mut top = 0.0;
-                for _ in 0..3 {
-                    let input = egui::RawInput {
-                        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
-                        ..Default::default()
-                    };
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-force-compact-dialog"), true));
-                    let _ = ctx.run(input, |ctx| {
-                        let (mut deeds, mut plans) = (2u8, PlanRows::default());
-                        if online {
-                            let _ = draw_online_host_panel(ctx, &mut deeds, &mut plans, Some(&view));
-                        } else {
-                            let _ = draw_host_panel(ctx, &access, &room, (1, 5), &mut deeds, &mut plans, Some(&view));
-                        }
-                    });
-                    top = ctx.memory(|m| m.area_rect(id)).expect("the panel was drawn").top();
-                }
-                // The panel's header and frame, over the scrolled page.
-                let header = if online { 60.0 } else { 150.0 };
-                let floor = h - 28.0 - host_panel_max_height(h, true) - header;
-                assert!(top >= floor, "{w}x{h} online={online}: panel top {top} rises above {floor}");
-                assert!(top > h * 0.25, "{w}x{h} online={online}: the top quarter stays clear (top {top})");
-            }
-        }
-    }
-
-    /// Opened (a tall screen's default), the page still scrolls inside the screen: the fold's heading, the
-    /// way to shut it, is never pushed off the top.
-    #[test]
-    fn an_open_host_panel_keeps_its_heading_on_screen() {
-        use crate::hosting_panel::{AllowView, HostingView, PlanRows};
-        let view = HostingView { signin_required: true, allow: AllowView::Open, blocked: 3, chat: crate::comms::CommsLevel::Anyone, closed: false };
-        for (w, h) in [(780.0, 360.0), (914.0, 411.0), (360.0, 780.0)] {
-            let ctx = egui::Context::default();
-            let mut top = 0.0;
-            for _ in 0..3 {
-                let input = egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h))),
-                    ..Default::default()
-                };
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("test-force-compact-dialog"), false));
-                let _ = ctx.run(input, |ctx| {
-                    let (mut deeds, mut plans) = (2u8, PlanRows::default());
-                    let _ = draw_online_host_panel(ctx, &mut deeds, &mut plans, Some(&view));
-                });
-                top = ctx.memory(|m| m.area_rect(egui::Id::new("online_host_panel"))).expect("drawn").top();
-            }
-            assert!(top >= 0.0, "{w}x{h}: the open panel's top {top} stays on screen");
-        }
-    }
-
     #[test]
     fn the_host_panel_draws_with_and_without_an_address_in_every_status() {
-        let ctx = egui::Context::default();
         let statuses = [
             CodeStatus::Publishing,
             CodeStatus::Published { up: 1, total: 3 },
@@ -553,12 +457,9 @@ mod tests {
             HostAccess { addresses: vec![] },
         ] {
             for status in statuses {
-                ctx.begin_pass(egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(800.0, 600.0))),
-                    ..Default::default()
-                });
-                let _ = draw_host_panel(&ctx, &access, &RoomView { code: "KMT RWX".into(), status }, (1, 5), &mut 2, &mut crate::hosting_panel::PlanRows::default(), None);
-                let _ = ctx.end_pass();
+                let room = RoomView { code: "KMT RWX".into(), status };
+                let asked = run_pass(|ui| draw_host_panel(ui, &access, &room, (1, 5), &mut 2, &mut crate::hosting_panel::PlanRows::default(), None));
+                assert_eq!(asked, None, "nothing asked");
             }
         }
     }

@@ -2109,6 +2109,24 @@ egui-winit's `on_touch` emits), per context, with no global flag.
 - "stays on this computer" and its neighbours now say "device" (the Stash hints, the pause
   menu's Stash line, the create-world dialog, the skin and port notes).
 
+### 8.3.4 Device check fixes: toast, Plan window, pause menu (2026-12-11)
+
+- **The toast sits over the HUD's name row** (`hud_ui::draw_toast_box`, `toast_lift`: the name row's top from
+  `hud_stack` plus 8 points), never on it. It was 134 points up, across the held item's name, so a Plan's refusal
+  read "Foundation isn't! Railway Station : fill underneath". Test: `the_toast_never_covers_the_held_items_name`.
+- **The Plan window fits its view** (`plan_ui::show_inspect_dialog`): placed in points (a phone draws 2 to 3
+  pixels a point), centred on the seat's view, at most 560 wide, never taller than the view less 12 points each
+  side; the footprint and the contents list scroll in what is left above the footer, so Close and Place in world
+  are inside the frame and on screen (the frame is painted to the contents' real height). Before, the Railway
+  Station's list ran out of a 1,028-pixel window and the buttons, drawn outside the frame, took no clicks. Test:
+  `the_plan_windows_buttons_stay_inside_its_frame_and_the_screen` (1920 x 1028, 1280 x 720, two phones).
+- **The pause menu's difficulty row is centred under its label** on every window (laid out at its measured
+  width, `menu::difficulty_row_width`); on a desktop it started at the window's left edge. Test:
+  `the_difficulty_buttons_are_centred_under_their_label`.
+- **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it
+  covers no pause button, open or shut. The short, wide phone's scrolling column grows to 460 points to hold it.
+  Tests: `the_hosting_panel_covers_no_pause_button_open_or_shut`, `the_first_tap_on_save_and_quit_while_hosting_saves`.
+
 ### 8.4 Resolution Independence
 
 UI scaling is handled by `egui`'s `pixels_per_point` setting:

@@ -310,7 +310,7 @@ impl PauseRig {
         let mut clicked = -1;
         let (cq, cc, diff, trial) = (&mut self.confirm_quit, &mut self.confirm_creative, &mut self.difficulty, self.is_trial);
         self.output = self.ctx.run(input, |ctx| {
-            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None);
+            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None, None);
         });
         if clicked != -1 {
             self.clicked = clicked;
@@ -923,3 +923,192 @@ fn the_controls_list_opens_and_scrolls_by_touch_on_a_phone() {
         assert!(rig.on_screen("Back"), "Back left the screen at {size:?}");
     }
 }
+
+// ---- The hosting panel in the pause menu (device check 2026-12-11) -------------------------
+
+/// A hosting pause menu, a frame at a time: the LAN host's panel drawn where the game draws it,
+/// as the pause menu's `hosting`. Records where the panel's frame was drawn and what it was clipped to.
+struct HostingRig {
+    ctx: egui::Context,
+    size: egui::Vec2,
+    clicked: i32,
+    output: egui::FullOutput,
+    /// The panel's frame as drawn, cut to the scroll area it is in; `None` while it is scrolled out.
+    panel: Option<egui::Rect>,
+}
+
+impl HostingRig {
+    fn new(ctx: egui::Context, size: egui::Vec2, compact: bool) -> HostingRig {
+        force_compact(&ctx, compact);
+        HostingRig { ctx, size, clicked: -1, output: Default::default(), panel: None }
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) {
+        use crate::fray_play::{CodeStatus, RoomView};
+        use crate::hosting_panel::{AllowView, HostingView, PlanRows};
+        use crate::lan_host::HostAccess;
+        let view = HostingView { signin_required: true, allow: AllowView::Open, blocked: 3, chat: crate::comms::CommsLevel::Anyone, closed: false };
+        let access = HostAccess { addresses: vec![std::net::Ipv4Addr::new(192, 0, 2, 23)] };
+        let room = RoomView { code: "KMT RWX".into(), status: CodeStatus::Published { up: 2, total: 3 } };
+        let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
+        let (mut cq, mut cc, mut diff) = (false, false, "normal".to_string());
+        let mut clicked = -1;
+        let mut panel = None;
+        self.output = self.ctx.run(input, |ctx| {
+            let (mut deeds, mut plans) = (2u8, PlanRows::default());
+            let mut draw = |ui: &mut egui::Ui| {
+                let top = ui.cursor().top();
+                let _ = crate::lan_ui::draw_host_panel(ui, &access, &room, (1, 5), &mut deeds, &mut plans, Some(&view));
+                let drawn = egui::Rect::from_min_max(egui::pos2(ui.min_rect().left(), top), ui.min_rect().right_bottom());
+                let seen = drawn.intersect(ui.clip_rect());
+                panel = (seen.is_positive()).then_some(seen);
+            };
+            let c = draw_pause_menu(ctx, "The Workshop", &mut cq, &mut cc, &mut diff, false, false, 1, false, None, Some(&mut draw));
+            if c != -1 {
+                clicked = c;
+            }
+        });
+        if clicked != -1 {
+            self.clicked = clicked;
+        }
+        self.panel = panel;
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
+    }
+
+    /// Every pause button seen on screen, as the rectangle the button takes (its text centred in a
+    /// 260 x 42 button, the difficulty buttons in a 60 x 30 one), cut to what clips it.
+    fn buttons(&self) -> Vec<(String, egui::Rect)> {
+        let mut labels: Vec<String> = leave_labels().to_vec();
+        labels.extend(["Peaceful", "Easy", "Normal", "Hard", "Controls", "Settings", "Your look", "Switch to Creative"].map(String::from));
+        labels
+            .into_iter()
+            .filter_map(|label| {
+                let (text, clip) = placed(&self.output, &label)?;
+                let size = if ["Peaceful", "Easy", "Normal", "Hard"].contains(&label.as_str()) { egui::vec2(text.width().max(60.0), 30.0) } else { egui::vec2(260.0, 42.0) };
+                let button = egui::Rect::from_center_size(text.center(), size).intersect(clip);
+                button.is_positive().then_some((label, button))
+            })
+            .collect()
+    }
+
+    fn assert_uncovered(&self, when: &str) {
+        let Some(panel) = self.panel else { return };
+        for (label, button) in self.buttons() {
+            assert!(
+                !panel.shrink(0.5).intersects(button),
+                "{:?} {when}: the hosting panel {panel:?} covers {label:?} {button:?}",
+                self.size
+            );
+        }
+    }
+
+    fn scroll_menu(&mut self, dy: f32) {
+        let at = REST_LABELS.iter().filter_map(|l| placed(&self.output, l)).map(|(r, _)| r.center()).last().unwrap_or(egui::pos2(self.size.x / 2.0, self.size.y / 2.0));
+        self.frame(wheel(at, dy));
+        self.settle();
+    }
+}
+
+/// Device check 2026-12-11: as an area over the pause menu the hosting panel covered "Your look" on a
+/// desktop, and on a OnePlus held landscape the shut fold covered Quit Without Saving, Settings and Your
+/// look and the open one Save and Quit. It is now the last thing in the menu's scrolling part: shut and
+/// open, scrolled to the top and to the end, it covers no pause button, on desktops and phones.
+#[test]
+fn the_hosting_panel_covers_no_pause_button_open_or_shut() {
+    let sizes: [(egui::Vec2, bool, bool); 6] = [
+        (egui::vec2(1920.0, 1028.0), false, false),
+        (DESKTOP, false, false),
+        (ONEPLUS_LANDSCAPE, true, true),
+        (PIXEL_LANDSCAPE, true, true),
+        (PIXEL_PORTRAIT, true, true),
+        (SMALL_LANDSCAPE, true, true),
+    ];
+    for (size, compact, phone) in sizes {
+        let ctx = if phone { phone_ctx() } else { egui::Context::default() };
+        let mut rig = HostingRig::new(ctx, size, compact);
+        rig.settle();
+        let mut seen_panel = false;
+        for fold in ["as it starts", "toggled"] {
+            if fold == "toggled" {
+                // Bring the fold's heading into view, then press it.
+                for _ in 0..40 {
+                    if placed(&rig.output, crate::lan_ui::HOST_PANEL_FOLD).is_some_and(|(t, c)| c.contains_rect(t)) {
+                        break;
+                    }
+                    rig.scroll_menu(-120.0);
+                }
+                let at = placed(&rig.output, crate::lan_ui::HOST_PANEL_FOLD).expect("the fold heading").0.center();
+                for events in tap_events(at) {
+                    rig.frame(events);
+                }
+                rig.settle();
+            }
+            for _ in 0..30 {
+                seen_panel |= rig.panel.is_some();
+                rig.assert_uncovered(fold);
+                rig.scroll_menu(-120.0);
+            }
+            for _ in 0..30 {
+                rig.assert_uncovered(fold);
+                rig.scroll_menu(120.0);
+            }
+        }
+        assert!(seen_panel, "{size:?}: the hosting panel was never on screen");
+        for label in leave_labels() {
+            assert!(on_screen(&rig.output, size, &label), "{size:?}: {label:?} is not on screen");
+        }
+    }
+}
+
+/// Device check 2026-12-11: right after the pause menu opened while hosting, the first tap (phone) or
+/// click (desktop) on Save and Quit did nothing. Not reproduced here: a tap or click two or more frames
+/// after the menu shows saves and quits at once, with the panel in the menu as it was over it. (A tap in the
+/// very first frame after a brand-new egui context is lost on a phone-styled screen with or without the
+/// hosting panel, which is the test rig's fresh context, not the game's.) This pins the menu answering the
+/// first press while hosting.
+#[test]
+fn the_first_tap_on_save_and_quit_while_hosting_saves() {
+    for (size, phone) in [(ONEPLUS_LANDSCAPE, true), (egui::vec2(1920.0, 1028.0), false)] {
+        for frames_before in [2usize, 4] {
+            let ctx = if phone { phone_ctx() } else { egui::Context::default() };
+            let mut rig = HostingRig::new(ctx, size, phone);
+            for _ in 0..frames_before {
+                rig.frame(vec![]);
+            }
+            let at = placed(&rig.output, "Save and Quit").expect("drawn").0.center();
+            let taps = if phone { touch_events::tap(at) } else { tap_events(at).to_vec() };
+            for events in taps {
+                rig.frame(events);
+            }
+            rig.frame(vec![]);
+            assert_eq!(rig.clicked, PAUSE_SAVE_QUIT, "{size:?}: a tap {frames_before} frame(s) after the menu opened");
+        }
+    }
+}
+
+/// Device check 2026-12-11: on a desktop window the Peaceful / Easy / Normal / Hard buttons sat at the
+/// window's left edge, away from the centred "Difficulty" label. The row is centred under it everywhere.
+#[test]
+fn the_difficulty_buttons_are_centred_under_their_label() {
+    let cases: [(egui::Vec2, bool, bool); 4] =
+        [(egui::vec2(1920.0, 1028.0), false, false), (DESKTOP, false, false), (ONEPLUS_LANDSCAPE, true, true), (PIXEL_PORTRAIT, true, true)];
+    for (size, compact, phone) in cases {
+        let ctx = if phone { phone_ctx() } else { egui::Context::default() };
+        let mut rig = PauseRig::build(ctx, size, false, compact);
+        if compact {
+            rig.reveal("Peaceful");
+            rig.reveal("Hard");
+        }
+        let label = placed(&rig.output, "Difficulty").expect("the label").0;
+        let left = placed(&rig.output, "Peaceful").expect("Peaceful").0.left();
+        let right = placed(&rig.output, "Hard").expect("Hard").0.right();
+        let middle = (left + right) / 2.0;
+        assert!((middle - label.center().x).abs() < 12.0, "{size:?}: the row's middle {middle} is not under the label's {}", label.center().x);
+    }
+}
+

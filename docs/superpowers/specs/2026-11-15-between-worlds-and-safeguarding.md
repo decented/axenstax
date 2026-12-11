@@ -1802,13 +1802,21 @@ Collected on one hosting panel page and as documented flags: require sign-in (bu
 letters and visa rules (when built). An operator can only tighten safeguards. The operator doc states what is not
 enforced.
 
-**Layout (2026-12-11, phone fix).** The hosting panel sits over the pause menu, so everything under its title folds
-under one heading, "Hosting settings" (`lan_ui::HOST_PANEL_FOLD`), and scrolls inside a share of the screen's safe
-height (`HOST_PANEL_COMPACT_SHARE` 0.38 on a compact screen, `HOST_PANEL_TALL_SHARE` 0.55 otherwise). On a compact
-screen (Android, or under 620 points tall) the fold starts shut. What went wrong before: on a Pixel 8 held landscape
-the open page filled the screen, covered the pause menu's pinned Resume and Quit, and had no way to close or
-scroll it, so the player could leave the game only by killing the app. Tests: `lan_ui::tests::on_a_phone_the_host_panels_leave_the_pause_menus_buttons_uncovered`,
-`an_open_host_panel_keeps_its_heading_on_screen`.
+**Layout (2026-12-11, phone fix; revised the same day after a device check).** Everything under the panel's title folds
+under one heading, "Hosting settings" (`lan_ui::HOST_PANEL_FOLD`), which starts shut on a compact screen (Android, or
+under 620 points tall) and open otherwise. The panel is **part of the pause menu**, not drawn over it: `menu::draw_pause_menu`
+takes it as `hosting` and draws it last in the menu's scrolling part, under Switch to Creative (the right-hand column
+on a short, wide phone, which grows to 460 points to hold it; under the pinned buttons on a portrait phone; the whole
+body on a desktop window). So it never covers a pause button and the menu's own scroll reaches all of it; it has no
+scroll of its own. What went wrong before: first, on a Pixel 8 held landscape the open page filled the screen, covered
+the pinned Resume and Quit, and could not be closed or scrolled; then, with the page held to a share of the screen
+(0.38 compact, 0.55 tall) at the bottom of the screen, it still sat over the menu: on a desktop it covered the lower
+edge of "Your look", and on a OnePlus held landscape the shut fold covered the right end of Quit Without Saving and
+the left edges of Settings and Your look, and the open one covered Save and Quit. The first tap on Save and Quit there
+was reported ignored, on a phone and on a desktop. On the phone the open panel lay over the button, so a tap there
+reached the panel; with the panel in the menu nothing lies over it. The headless test of a tap or click two and four
+frames after the menu opens clicks it at once, before and after this change, so the desktop report is not reproduced. Tests: `menu_phone_panels_tests::the_hosting_panel_covers_no_pause_button_open_or_shut`,
+`the_first_tap_on_save_and_quit_while_hosting_saves`.
 
 ### 7.8 What the game tells a grown-up
 A plain "For grown-ups" page in the player guide and in Settings: what leaves this device (nothing to AxeNStax;

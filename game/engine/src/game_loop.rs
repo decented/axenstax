@@ -3715,32 +3715,7 @@ impl super::GameState {
     fn draw_toast(&mut self) {
         if let Some((ref msg, expiry)) = self.toast {
             if Instant::now() < expiry {
-                let screen_w = self.renderer.width as f32;
-                // Wraps: the host/join toasts carry a full sentence (an address, or
-                // why hosting failed), which a fixed 240 px single line clipped.
-                let wrap_w = (screen_w - 64.0).clamp(240.0, 560.0);
-    
-                egui::Area::new(egui::Id::new("toast"))
-                    .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -134.0))
-                    .interactable(false)
-                    .show(&self.renderer.egui.ctx, |ui| {
-                        egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_unmultiplied(20, 37, 40, 240))
-                            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 135, 85)))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(14, 8))
-                            .show(ui, |ui| {
-                                ui.set_max_width(wrap_w);
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(msg.as_str())
-                                            .size(16.0)
-                                            .color(egui::Color32::from_rgb(246, 233, 206)),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                    });
+                crate::hud_ui::draw_toast_box(&self.renderer.egui.ctx, msg);
             } else {
                 self.toast = None;
             }
@@ -12681,35 +12656,62 @@ impl super::GameState {
                     .as_ref()
                     .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
-            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref());
-            // World handover (M-A): world settings wait while play is held.
+            // T2-10: while this machine hosts a game, the pause menu shows its room code. Tier 3 S10a (G4b-1): both
+            // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks for is only ever
+            // stricter, and reaches the host's own seat at once. The panel is drawn inside the pause menu, as the
+            // last thing in its scrolling part, so it never covers a pause button (device check 2026-12-11).
             #[cfg(not(target_arch = "wasm32"))]
-            let clicked = self.handover_gate_pause_click(clicked);
-            if clicked != -1 || !self.handover_holds_play() {
-                self.difficulty = difficulty;
-            }
-            // T2-10: while this machine hosts a game, show its room code. Tier 3 S10a (G4b-1): both
-            // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks
-            // for is only ever stricter, and reaches the host's own seat at once.
-            #[cfg(not(target_arch = "wasm32"))]
-            {
+            let clicked = {
+                // The prompts' flags are copied out of `self.mode` and put back after the draw: the Plan rows
+                // below need all of `self`.
+                let (mut confirm_quit, mut confirm_creative) = (*confirm_quit, *confirm_creative);
                 let view = self.hosted_server.as_ref().map(|hs| hs.hosting_view());
                 let mut asked = None;
                 // Tier 3 S11 H4 (decisions 11, 12) — the two Plan rows, from the game's state and back.
                 let mut plans = self.hosting_plan_rows();
-                if let (Some(room), Some(hs), Some(v)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
+                enum Panel {
+                    Lan(crate::lan_host::HostAccess, crate::fray_play::RoomView, (usize, usize)),
+                    Online,
+                }
+                let panel = if let (Some(room), Some(hs), Some(_)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
                     && let Some(rv) = room.view(hs)
                 {
-                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, &mut plans, Some(v));
+                    Some(Panel::Lan(room.access.clone(), rv, hs.occupancy()))
                 } else if self.lan_host.is_none() && self.online_host.is_some() {
                     // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same page.
-                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, &mut plans, view.as_ref());
+                    Some(Panel::Online)
+                } else {
+                    None
+                };
+                let standing_deeds = &mut self.standing_deeds;
+                let mut draw_panel = |ui: &mut egui::Ui| {
+                    asked = match panel.as_ref() {
+                        Some(Panel::Lan(access, rv, occupancy)) => {
+                            crate::lan_ui::draw_host_panel(ui, access, rv, *occupancy, standing_deeds, &mut plans, view.as_ref())
+                        }
+                        Some(Panel::Online) => crate::lan_ui::draw_online_host_panel(ui, standing_deeds, &mut plans, view.as_ref()),
+                        None => None,
+                    };
+                };
+                let hosting: Option<&mut dyn FnMut(&mut egui::Ui)> = if panel.is_some() { Some(&mut draw_panel) } else { None };
+                let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, &mut confirm_quit, &mut confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), hosting);
+                if let GameMode::Paused { confirm_quit: q, confirm_creative: c } = &mut self.mode {
+                    (*q, *c) = (confirm_quit, confirm_creative);
                 }
                 self.apply_hosting_plan_rows(plans);
                 if let (Some(level), Some(hs)) = (asked, self.hosted_server.as_mut()) {
                     hs.tighten_chat_level(level);
                     hs.resolve_host_seat_chat_now();
                 }
+                clicked
+            };
+            #[cfg(target_arch = "wasm32")]
+            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), None);
+            // World handover (M-A): world settings wait while play is held.
+            #[cfg(not(target_arch = "wasm32"))]
+            let clicked = self.handover_gate_pause_click(clicked);
+            if clicked != -1 || !self.handover_holds_play() {
+                self.difficulty = difficulty;
             }
 
             match clicked {
