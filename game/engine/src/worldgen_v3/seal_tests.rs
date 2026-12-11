@@ -200,3 +200,47 @@ fn only_v4_keeps_the_seal() {
     assert!((1..=SEA_LEVEL + 3).all(|y| bg.carver_keeps(x, y, z) == t.touches_water(x, y, z)));
     assert!(!bg.carver_keeps(x, SEA_LEVEL + 2, z), "nothing above sea level + 1 touches water");
 }
+
+/// A v4 shaft whose walkway or beam meets a cell the seal keeps: its seed, layout and those cells. Searched over
+/// a few seeds (a v4 shaft sits under its junction's surface, so only an arm running under a deeper sea or river
+/// reaches the water).
+fn v4_shaft_fitting_meeting_water() -> (u32, crate::mineshaft_gen::MineshaftLayout, Vec<(i32, i32, i32)>) {
+    for seed in [SEED, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16] {
+        let bg = BiomeGenerator::new(seed, Generator::V4);
+        for r in 0..24i32 {
+            for (gx, gz) in (-r..=r).flat_map(|a| [(a, -r), (a, r), (-r, a), (r, a)]) {
+                let Some(l) = crate::mineshaft_gen::layout_for_mineshaft_cell(seed, gx, gz, &bg) else { continue };
+                let kept: Vec<_> = crate::mineshaft_gen::written_cells(&l)
+                    .into_iter()
+                    .filter(|&(x, y, z)| (y == l.ay - 1 || y == l.ay + 2) && bg.carver_keeps(x, y, z))
+                    .collect();
+                if !kept.is_empty() {
+                    return (seed, l, kept);
+                }
+            }
+        }
+    }
+    panic!("no v4 shaft's walkway or beam meets water in the searched seeds");
+}
+
+/// Every write a v4 shaft makes (not only the hollowing: the walkway, the posts, the beams and the loot chest
+/// with its record) leaves a cell the seal keeps as it was.
+#[test]
+fn mineshaft_fittings_keep_the_seal_in_v4() {
+    let (seed, layout, _) = v4_shaft_fitting_meeting_water();
+    let bg = BiomeGenerator::new(seed, Generator::V4);
+    let kept: Vec<_> =
+        crate::mineshaft_gen::written_cells(&layout).into_iter().filter(|&(x, y, z)| bg.carver_keeps(x, y, z)).collect();
+    let mut w = World::new();
+    for &(x, y, z) in &kept {
+        w.set_block(x, y, z, block::WATER);
+    }
+    let columns: BTreeSet<(i32, i32)> = kept.iter().map(|&(x, _, z)| chunk_of(x, z)).collect();
+    for &(cx, cz) in &columns {
+        crate::mineshaft_gen::place_mineshafts_for_column(&mut w, cx, cz, &bg, seed);
+    }
+    for &(x, y, z) in &kept {
+        assert_eq!(w.get_block(x, y, z), block::WATER, "({x},{y},{z}) is kept by the seal (seed {seed})");
+        assert!(w.chest_at((x, y, z)).is_none(), "no chest record at a kept cell ({x},{y},{z})");
+    }
+}

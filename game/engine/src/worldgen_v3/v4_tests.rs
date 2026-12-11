@@ -30,7 +30,7 @@ fn v4_is_the_generator_new_worlds_get() {
     let next = Generator::ALL.iter().map(|g| g.version()).max().unwrap() + 1;
     assert!(Generator::from_version(next).is_err());
     assert_eq!(crate::biome::V3_REVISION, 1, "v3 is frozen at revision 1");
-    assert_eq!(crate::biome::V4_REVISION, 2, "v4 is frozen at revision 2 (Spec 02 §5.3.10)");
+    assert_eq!(crate::biome::V4_REVISION, 3, "v4 is frozen at revision 3 (Spec 02 §5.3.9, §5.3.10)");
 }
 
 #[test]

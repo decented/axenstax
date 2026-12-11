@@ -213,6 +213,14 @@ fn build_in_column(
     xmax: i32,
     zmax: i32,
 ) {
+    // Every write a shaft makes (the hollowed tunnel, the walkway, the posts and beams, the loot chest and its
+    // record) leaves alone a cell v4's sea-floor seal keeps, one that holds or touches water
+    // (`BiomeGenerator::carver_keeps`, never for v2 or v3, whose output is frozen).
+    let put = |world: &mut World, x: i32, y: i32, z: i32, b: crate::block::BlockId| {
+        if !biome_gen.carver_keeps(x, y, z) {
+            world.set_block(x, y, z, b);
+        }
+    };
     let y = layout.ay;
     for (arm_idx, &(dir_i, len)) in layout.arms.iter().enumerate() {
         let (dx, dz) = ARM_DIRS[dir_i];
@@ -230,23 +238,20 @@ fn build_in_column(
                     continue;
                 }
                 // Plank walkway under the whole 3-wide floor.
-                world.set_block(x, y - 1, z, OAK_PLANKS);
-                // Hollow the 2-tall tunnel, except where v4's sea-floor seal keeps a
-                // cell that holds or touches water (`BiomeGenerator::carver_keeps`).
+                put(world, x, y - 1, z, OAK_PLANKS);
+                // Hollow the 2-tall tunnel.
                 for ty in [y, y + 1] {
-                    if !biome_gen.carver_keeps(x, ty, z) {
-                        world.set_block(x, ty, z, AIR);
-                    }
+                    put(world, x, ty, z, AIR);
                 }
                 if on_support {
                     if w == 0 {
                         // Plank beam across the ceiling at the centre.
-                        world.set_block(x, y + 2, z, OAK_PLANKS);
+                        put(world, x, y + 2, z, OAK_PLANKS);
                     } else {
                         // Fence posts frame the two sides, floor to ceiling.
-                        world.set_block(x, y, z, FENCE_POST);
-                        world.set_block(x, y + 1, z, FENCE_POST);
-                        world.set_block(x, y + 2, z, OAK_PLANKS);
+                        put(world, x, y, z, FENCE_POST);
+                        put(world, x, y + 1, z, FENCE_POST);
+                        put(world, x, y + 2, z, OAK_PLANKS);
                     }
                 }
             }
@@ -256,9 +261,11 @@ fn build_in_column(
         // that streams out untouched is dropped (its chest's contents stay in
         // the side table), so skipping the block would lose the chest on
         // re-entry. Only the CONTENTS are guarded, so a looted chest is not
-        // refilled by a re-gen (as `brigand_hideout_gen` does).
+        // refilled by a re-gen (as `brigand_hideout_gen` does). A cell the seal
+        // keeps gets neither block nor record.
         if let Some((cxp, cyp, czp)) = chest
             && in_col(cxp, czp, xmin, zmin, xmax, zmax)
+            && !biome_gen.carver_keeps(cxp, cyp, czp)
         {
             world.set_block(cxp, cyp, czp, CHEST);
             if world.chest_at((cxp, cyp, czp)).is_none() {
@@ -271,6 +278,30 @@ fn build_in_column(
             }
         }
     }
+}
+
+/// Every cell a shaft writes (walkway, tunnel, posts, beams, chest), in write order. Test-only: the seal test
+/// looks for a v4 shaft whose writes meet water.
+#[cfg(test)]
+pub(crate) fn written_cells(layout: &MineshaftLayout) -> Vec<(i32, i32, i32)> {
+    let mut out = Vec::new();
+    let y = layout.ay;
+    for (arm_idx, &(dir_i, len)) in layout.arms.iter().enumerate() {
+        let (dx, dz) = ARM_DIRS[dir_i];
+        for s in 0..=len {
+            for w in -1..=1 {
+                let (x, z) = (layout.ax + dx * s + dz * w, layout.az + dz * s + dx * w);
+                for ty in [y - 1, y, y + 1] {
+                    out.push((x, ty, z));
+                }
+                if s % SUPPORT_SPACING == 0 && s > 0 {
+                    out.push((x, y + 2, z));
+                }
+            }
+        }
+        out.extend(chest_site(layout, arm_idx));
+    }
+    out
 }
 
 #[cfg(test)]

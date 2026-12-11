@@ -9,8 +9,8 @@
 //! normal-terrain patch at the origin plus a mountain patch (peaks above y
 //! 150, so the 3D overhangs and the tall sections are covered).
 //!
-//! v4 is FROZEN as shipped at `biome::V4_REVISION` 2 (with the §9-§10 trees and
-//! structures): it is stamped on every new world, so its output must never change
+//! v4 is FROZEN as shipped at `biome::V4_REVISION` 3 (with the §9-§10 trees and
+//! structures, and the seal over every mineshaft write): it is stamped on every new world, so its output must never change
 //! again, or those worlds get seams. A later terrain change is a new generator with
 //! its own golden; do not re-pin this one. (Re-pinning
 //! the v2 or v3 golden is never the answer: those generators are frozen, and
@@ -102,7 +102,11 @@ const V4_GOLDEN: u64 = 0xc766_24f6_a995_9a65;
 /// ravine or shaft that meets water, so its hash did not move; `worldgen_v3::seal_tests` pins
 /// the change on the chunks where it shows.
 /// Revision 2 (2026-12-11): the v4 trees, flat sites and levelled pads (Spec 02 §5.3.10).
-const V4_GOLDEN_REVISION: u32 = 2;
+/// Revision 3 (2026-12-11): the seal over every mineshaft write (walkway, posts, beams, chest; Spec 02
+/// §5.3.9). As at revision 1 the golden patch holds no shaft write that meets water, so its hash did not
+/// move (re-run and confirmed, 0xc766_24f6_a995_9a65 before and after);
+/// `worldgen_v3::seal_tests::mineshaft_fittings_keep_the_seal_in_v4` pins the change where it shows.
+const V4_GOLDEN_REVISION: u32 = 3;
 
 #[test]
 fn v4_terrain_does_not_depend_on_column_order() {

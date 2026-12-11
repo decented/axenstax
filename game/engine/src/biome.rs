@@ -148,13 +148,14 @@ pub const V3_REVISION: u32 = 1;
 /// Output revision of the **v4** generator, folded into its protocol
 /// fingerprint ([`crate::world::worldgen_fingerprint_for`]).
 ///
-/// Revision 1: the sea-floor seal; revision 2: the §9–§10 trees and structures.
-/// v4 is **frozen at revision 2** (it is stamped on new worlds,
+/// Revision 1: the sea-floor seal; revision 2: the §9–§10 trees and structures;
+/// revision 3: the seal over every mineshaft write (walkway, posts, beams, chest).
+/// v4 is **frozen at revision 3** (it is stamped on new worlds,
 /// [`NEW_WORLD_GENERATOR`] is 4): its output must not change, like
 /// [`V3_REVISION`], so a later terrain change is a new generator with its own
 /// golden. The revision stays in the fingerprint so a pre-release build with
-/// different v4 output (revision 0 or 1) is told apart. Spec 02 §5.2.
-pub const V4_REVISION: u32 = 2;
+/// different v4 output (revision 0, 1 or 2) is told apart. Spec 02 §5.2.
+pub const V4_REVISION: u32 = 3;
 
 /// The generator every newly created world is stamped with.
 pub const NEW_WORLD_GENERATOR: u32 = 4;
