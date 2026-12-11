@@ -36,6 +36,8 @@ mod metrics;
 mod v4_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod seal_tests;
 
 use crate::biome::Biome;
 use caves::Caves;
@@ -121,6 +123,33 @@ impl Terrain {
             }
         }
         lo - 1
+    }
+
+    /// Whether the v4 terrain fill leaves water at `(x, y, z)`: a cell the density
+    /// leaves empty at or below sea level. (The v4 caves never hold water; v3's
+    /// flooded caves are not counted, and v3 never asks: see [`Self::touches_water`].)
+    /// Pure, and cheap under the noisy band (every cell below it is solid).
+    pub fn water_at(&self, x: i32, y: i32, z: i32) -> bool {
+        if !(1..=crate::biome::SEA_LEVEL).contains(&y) {
+            return false;
+        }
+        let s = self.sample(x, z);
+        y >= density::noisy_band(s.h, s.j).0 && !self.density.solid_at(s.h, s.j, x, y, z)
+    }
+
+    /// The sea-floor seal (Spec 02 §5.3.9): whether `(x, y, z)` holds water or has
+    /// water on one of its six faces in the v4 fill. A carver that runs after the
+    /// fill (a ravine, a mineshaft) leaves such a cell as the fill made it, so it
+    /// never opens a dry pocket under the sea or a river bed. Pure, so it is the
+    /// same in any column order.
+    pub fn touches_water(&self, x: i32, y: i32, z: i32) -> bool {
+        if y > crate::biome::SEA_LEVEL + 1 {
+            return false;
+        }
+        self.water_at(x, y, z)
+            || [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+                .iter()
+                .any(|&(dx, dy, dz)| self.water_at(x + dx, y + dy, z + dz))
     }
 
     /// A small 2D detail noise in [-1, 1] at `wavelength`, offset by `salt`
