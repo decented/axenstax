@@ -219,6 +219,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         plan_marks: None,
         gates: None,
         works: None,
+        sign_writers: Vec::new(),
     }
 }
 

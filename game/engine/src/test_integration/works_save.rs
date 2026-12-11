@@ -141,7 +141,7 @@ fn as_footer_84(name: &str) {
 #[test]
 fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     let _g = WorldsRootGuard::new("works-save-footer-84");
-    assert_eq!(SAVE_FORMAT_VERSION, 87, "69 fields + layout revision 18");
+    assert_eq!(SAVE_FORMAT_VERSION, 89, "70 fields + layout revision 19");
     let mut h = fresh("w");
     h.server.world.set_block(3, Y, 3, block::COBBLESTONE);
     h.server.try_save().unwrap();
@@ -152,7 +152,7 @@ fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     assert!(back.server.world.works.is_empty(), "no Work");
     assert_eq!(back.server.world.get_block(3, Y, 3), block::COBBLESTONE, "and the rest of the world");
     back.server.try_save().unwrap();
-    assert_eq!(split_save_footer(&world_dat("w")).1, Some(87), "written back at 87");
+    assert_eq!(split_save_footer(&world_dat("w")).1, Some(89), "written back at 89");
     assert_eq!(saved("w").works, None);
 }
 
@@ -165,7 +165,7 @@ fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
     s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
     wsave::neutralise(&mut s.works);
     let bytes = encode_world_save(&s).unwrap();
-    assert_eq!(split_save_footer(&bytes).1, Some(87));
+    assert_eq!(split_save_footer(&bytes).1, Some(89));
     let (fork_read, damaged) = save::read_world_save_reporting(&bytes).expect("the fork's reader opens it");
     assert!(!damaged);
     assert_eq!(fork_read.works, s.works);
@@ -693,7 +693,7 @@ fn a_fork_has_no_byte_copy_path() {
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
     let fork = save::fork_world("w", "W").unwrap();
     for bytes in forked_files(&fork) {
-        assert_eq!(split_save_footer(&bytes).1, Some(87), "re-encoded, never copied");
+        assert_eq!(split_save_footer(&bytes).1, Some(89), "re-encoded, never copied");
     }
 }
 

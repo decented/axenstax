@@ -592,6 +592,8 @@ impl CraftSlot {
             // Spec 28e — armour can't be a crafting ingredient (no
             // recycling on alpha).
             Item::Armour(_) => CraftSlot::Empty,
+            // Tier 3 books — a written book is never an ingredient.
+            Item::Book(_) => CraftSlot::Empty,
         }
     }
 }
@@ -611,6 +613,33 @@ pub const GAS_WORKS_PATTERN: [[CraftSlot; 3]; 3] = {
     const B: CraftSlot = CraftSlot::Block(block::BLOOMERY);
     [[I, G, I], [K, B, K], [I, G, I]]
 };
+
+/// Tier 3 books — a Book: 3 Papyrus Sheets over 1 Leather (the matcher's own data line; the
+/// catalogue card reads it too).
+pub const BOOK_PATTERN: [[CraftSlot; 3]; 3] = {
+    const S: CraftSlot = CraftSlot::Material(MaterialId::PapyrusSheet);
+    const L: CraftSlot = CraftSlot::Material(MaterialId::Leather);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[S, S, S], [E, L, E], [E, E, E]]
+};
+
+/// Tier 3 books — the row a Book and Quill is made from, as the catalogue card shows it.
+pub const BOOK_AND_QUILL_PATTERN: [[CraftSlot; 3]; 3] = {
+    const B: CraftSlot = CraftSlot::Material(MaterialId::Book);
+    const F: CraftSlot = CraftSlot::Material(MaterialId::Feather);
+    const I: CraftSlot = CraftSlot::Material(MaterialId::InkSac);
+    const E: CraftSlot = CraftSlot::Empty;
+    [[B, F, I], [E, E, E], [E, E, E]]
+};
+
+/// Tier 3 books — whether a one-row grid makes a Book and Quill: one Book, one Feather (or a Nostrich
+/// Feather) and one ink (an Ink Sac or Black Dye), in any order.
+pub fn makes_book_and_quill(row: [CraftSlot; 3]) -> bool {
+    let is = |want: &[MaterialId]| row.iter().filter(|s| matches!(s, CraftSlot::Material(m) if want.contains(m))).count() == 1;
+    is(&[MaterialId::Book])
+        && is(&[MaterialId::Feather, MaterialId::NostrichFeather])
+        && is(&[MaterialId::InkSac, MaterialId::BlackDye])
+}
 
 /// Tier 3 S8b P1 — the Blimp Envelope (plan "Numbers"; Spec W's 12 wool, 4 leads and 1 iron do not fit a 3x3
 /// grid, owner call 1): 6 wool, 1 iron ingot and 2 leads, shaped, its own mirror:
@@ -1360,6 +1389,10 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
         }
         let r0 = [grid[min_r][min_c], grid[min_r][min_c+1], grid[min_r][min_c+2]];
         let r1 = [grid[min_r+1][min_c], grid[min_r+1][min_c+1], grid[min_r+1][min_c+2]];
+        // Tier 3 books — a Book: [`BOOK_PATTERN`], 3 Papyrus Sheets over 1 Leather.
+        if [r0, r1] == [BOOK_PATTERN[0], BOOK_PATTERN[1]] {
+            return Some(ItemStack::new_material(MaterialId::Book, 1));
+        }
         // Bed: WWW / PPP — 3 wool on top + 3 planks below.
         let wool = CraftSlot::Material(MaterialId::Wool);
         let planks = CraftSlot::Block(block::OAK_PLANKS);
@@ -2527,6 +2560,11 @@ fn match_recipe_exact(grid: &[[CraftSlot; 3]; 3]) -> Option<ItemStack> {
     // --- 1-tall recipes (Wave 26 farming bread + Spec 23 papyrus) ---
     if h == 1 && w == 3 {
         let r = [grid[min_r][min_c], grid[min_r][min_c + 1], grid[min_r][min_c + 2]];
+        // Tier 3 books — a Book and Quill: a Book, a Feather and an ink (an Ink Sac or Black Dye) in
+        // one row, in any order.
+        if makes_book_and_quill(r) {
+            return Some(ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 });
+        }
         let wheat = CraftSlot::Material(MaterialId::Wheat);
         // Bread: 3 wheat horizontal → 1 bread (Minecraft pattern).
         if r == [wheat, wheat, wheat] {
@@ -6690,5 +6728,31 @@ mod tests {
                 assert_ne!(m, MaterialId::DiamondCart, "no IronCart centre must NOT yield a Diamond Cart");
             }
         }
+    }
+
+    /// Tier 3 books — 3 Papyrus Sheets over 1 Leather make a Book; a Book, a feather and ink in one row, in any
+    /// order, make a blank Book and Quill; a written book is never an ingredient.
+    #[test]
+    fn a_book_and_a_book_and_quill_are_crafted() {
+        let s = CraftSlot::Material(MaterialId::PapyrusSheet);
+        let l = CraftSlot::Material(MaterialId::Leather);
+        let g = grid_from(&[(0, 0, s), (0, 1, s), (0, 2, s), (1, 1, l)]);
+        let out = match_recipe(&g).expect("a book");
+        assert_eq!((out.item, out.count), (Item::Material(MaterialId::Book), 1));
+        let b = CraftSlot::Material(MaterialId::Book);
+        let f = CraftSlot::Material(MaterialId::Feather);
+        let n = CraftSlot::Material(MaterialId::NostrichFeather);
+        let i = CraftSlot::Material(MaterialId::InkSac);
+        let d = CraftSlot::Material(MaterialId::BlackDye);
+        for row in [[b, f, i], [i, b, f], [d, n, b]] {
+            let g = grid_from(&[(1, 0, row[0]), (1, 1, row[1]), (1, 2, row[2])]);
+            let out = match_recipe(&g).expect("a book and quill");
+            assert_eq!((out.item, out.count), (Item::Book(crate::book::BookData::blank()), 1));
+        }
+        assert!(!makes_book_and_quill([b, f, f]), "no ink, no quill");
+        assert!(!makes_book_and_quill([b, b, i]), "two books");
+        let mut written = crate::book::BookData::blank();
+        written.write_page(0, "hello", None).unwrap();
+        assert_eq!(CraftSlot::from_item(&Item::Book(written)), CraftSlot::Empty);
     }
 }

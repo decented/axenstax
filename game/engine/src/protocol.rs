@@ -1179,6 +1179,11 @@ pub mod item_kind {
     /// reads a relayed kind 4 or 5 as an empty hand for possession
     /// (`joiner_inventory::Hand::from_wire`), as armour and a Plan always were.
     pub const ARMOUR: u8 = 5;
+    /// v119 (Tier 3 books) — reserved for [`super::WireStack`]: a book, id 0 a Book and Quill, id 1
+    /// a Written Book. Its pages and writer never cross the wire: it decodes to a body-less stand-in
+    /// (`book::BookData::stand_in`) a joiner can neither read nor take out of a shared container,
+    /// and it digests content-free (`window::digest_parts`), so the two copies of a window agree.
+    pub const BOOK: u8 = 6;
 }
 
 /// A reference to an item held by a player, encoded on the wire as a
@@ -2500,8 +2505,10 @@ pub struct PushedBlockEntity {
 /// What a joiner sees of a block entity (v69). APPEND-ONLY enum.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PushedEntity {
-    /// A sign's text (read on look; at most `sign::SIGN_MAX_CHARS`).
-    Sign { text: String },
+    /// A sign's text (read on look; at most `sign::SIGN_MAX_CHARS`). v119: `player` is whether the
+    /// words are a player's (or have no writer on record) rather than the game's, for the joiner's
+    /// reading rule (`writing::Reader`); who wrote them is never sent.
+    Sign { text: String, player: bool },
     /// An item frame's shown item, as the held-item `(kind, id)` pair plus
     /// [`WireItem`] fidelity (a framed plan shows as an empty frame), and
     /// its rotation.
@@ -3510,7 +3517,12 @@ pub struct ServerAnnouncePacket {
 ///   also goes to a joiner for a full run-up ride into any working arch with a line, and appends `lamp`
 ///   (the rider's lamp) and `dest_tag` (the line's tag), both judged at the ride, so the client dispatches
 ///   from the ride and not from its last packet 83. A v117 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 118;
+///
+/// v119 (Tier 3 books): `item_kind::BOOK` (= 6, a Book and Quill or a Written Book as a body-less
+///   stand-in: its pages never cross the wire), `MaterialId::Book` (wire 170), and
+///   `PushedEntity::Sign.player` (appended bool: the sign's words are a player's, not the game's, for
+///   the joiner's reading rule; the writer's key is never sent). A v118 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 119;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3744,7 +3756,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(super::PROTOCOL_VERSION, 118);
+        // v119 — Tier 3 books: item_kind::BOOK (= 6), MaterialId::Book (170), PushedEntity::Sign.player.
+        assert_eq!(super::PROTOCOL_VERSION, 119);
     }
 
     #[test]
@@ -4593,7 +4606,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(PROTOCOL_VERSION, 118);
+        // v119 — Tier 3 books: item_kind::BOOK (= 6), MaterialId::Book (170), PushedEntity::Sign.player.
+        assert_eq!(PROTOCOL_VERSION, 119);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

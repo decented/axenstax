@@ -252,8 +252,10 @@ pub fn apply_container(view: &mut WindowMut, click: &ContainerClick, ctx: &Click
     ContainerApplied { result, touched }
 }
 
+/// A Plan, or (Tier 3 books) a book: neither has a body on the wire, so in a shared container
+/// neither goes in nor comes out ([`ClickResult::PlanStays`]).
 fn is_plan(stack: Option<&ItemStack>) -> bool {
-    matches!(stack, Some(ItemStack { item: Item::Plan(_), .. }))
+    matches!(stack, Some(ItemStack { item: Item::Plan(_) | Item::Book(_), .. }))
 }
 
 fn done_if(ok: bool) -> ClickResult {
@@ -725,7 +727,7 @@ impl ItemDelta {
     pub fn from_counts(net: &ItemCounts, hint: impl Fn(&Item) -> u8) -> Self {
         let mut d = ItemDelta::default();
         for (item, n) in net {
-            if matches!(item, Item::Plan(_)) {
+            if matches!(item, Item::Plan(_) | Item::Book(_)) {
                 continue;
             }
             let max = i64::from(item.max_stack().max(1));
@@ -773,7 +775,7 @@ impl ItemDelta {
     pub fn from_wire(take: &[(u8, WireStack)], give: &[WireStack], registry: &crate::block::BlockRegistry) -> Self {
         let decode = |w: &WireStack| {
             crate::inventory::stack_from_wire(w, registry, crate::inventory::PlanDecode::Refuse)
-                .filter(|s| !matches!(s.item, Item::Plan(_)) && s.count <= s.item.max_stack())
+                .filter(|s| !matches!(s.item, Item::Plan(_) | Item::Book(_)) && s.count <= s.item.max_stack())
         };
         ItemDelta {
             take: take.iter().filter_map(|(hint, w)| decode(w).map(|s| (*hint, s))).collect(),
@@ -841,8 +843,8 @@ impl CorrectionDebt {
             if *units == 0 {
                 return Err("an owed entry of 0 units".into());
             }
-            if matches!(item, Item::Plan(_)) {
-                return Err("an owed Plan".into());
+            if matches!(item, Item::Plan(_) | Item::Book(_)) {
+                return Err("an owed Plan or book".into());
             }
             if owed[..at].iter().any(|(earlier, _)| earlier == item) {
                 return Err("two owed entries of the same item".into());
@@ -860,7 +862,7 @@ impl CorrectionDebt {
         let mut out: Vec<(Item, u32)> = Vec::new();
         let mut dropped = 0;
         for (item, units) in &self.owed {
-            if *units == 0 || matches!(item, Item::Plan(_)) {
+            if *units == 0 || matches!(item, Item::Plan(_) | Item::Book(_)) {
                 dropped += 1;
             } else if let Some((_, n)) = out.iter_mut().find(|(i, _)| i == item) {
                 *n = n.saturating_add(*units);
@@ -1019,8 +1021,11 @@ pub struct DebtApplied {
 /// Plan digests content-free, so every digest and slot print is unchanged).
 /// For the server's MODEL of that mirror only — never the real container.
 pub fn strip_plan_body(stack: &mut Option<ItemStack>) {
-    if let Some(ItemStack { item: Item::Plan(body), .. }) = stack {
-        *body = crate::plan::PlanData::placeholder();
+    match stack {
+        Some(ItemStack { item: Item::Plan(body), .. }) => *body = crate::plan::PlanData::placeholder(),
+        // Tier 3 books: the stand-in a joiner's mirror holds (its pages never cross the wire).
+        Some(ItemStack { item: Item::Book(body), .. }) => *body = crate::book::BookData::stand_in(body.is_signed()),
+        _ => {}
     }
 }
 
@@ -1504,6 +1509,29 @@ mod tests {
         assert_eq!(w.chest(ContainerClick::Withdraw { slot: 3, all: true }, false).result, ClickResult::Done);
         assert_eq!(w.chest(ContainerClick::Deposit { slot: 0, all: true }, false).result, ClickResult::Done);
         assert!(!ClickResult::PlanStays.ok());
+    }
+
+    /// Tier 3 books — a book stays with its holder in a shared container, as a Plan does (its pages
+    /// have no wire form), and its stand-in in the server's model of the mirror has no words.
+    #[test]
+    fn a_book_neither_goes_into_nor_comes_out_of_a_shared_container() {
+        let mut book = crate::book::BookData::blank();
+        book.write_page(0, "secret map", Some(&[3; 32])).unwrap();
+        book.sign("Map", Some(&[3; 32])).unwrap();
+        let stack = || ItemStack { item: Item::Book(book.clone()), count: 1 };
+        let mut w = Win::new();
+        w.inv.set_slot(0, Some(stack()));
+        assert_eq!(w.chest(ContainerClick::Deposit { slot: 0, all: true }, true).result, ClickResult::PlanStays);
+        w.chest.slots[3] = Some(stack());
+        w.chest.slots[4] = Some(stone(2));
+        assert_eq!(w.chest(ContainerClick::Withdraw { slot: 3, all: true }, true).result, ClickResult::PlanStays);
+        assert_eq!(w.chest(ContainerClick::TakeAll, true).result, ClickResult::Done);
+        assert!(w.chest.slots[3].is_some(), "the book stays");
+        assert_eq!(w.chest.slots[4], None, "the stone came out");
+        assert_eq!(w.chest(ContainerClick::Withdraw { slot: 3, all: true }, false).result, ClickResult::Done, "a host moves it");
+        let mut modelled = Some(stack());
+        strip_plan_body(&mut modelled);
+        assert_eq!(modelled.unwrap().item, Item::Book(crate::book::BookData::stand_in(true)));
     }
 
     fn put_ok(w: &Win) -> bool {

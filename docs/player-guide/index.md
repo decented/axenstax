@@ -26,6 +26,7 @@ quick first-five-minutes summary.
 - **[Building Blocks](building-blocks.md)** — slabs, stairs, doors, trapdoors, fence gates, walls, glass panes, iron bars, signs & item frames
 - **[Storage & Workstation Blocks](storage-blocks.md)** — furnace, mill, oven, chests, vendor block, and more
 - **[Crafting](crafting.md)** — the two crafting grids + grid diagrams for every recipe
+- **[Books and Signs](books-and-signs.md)** — write a book, sign it, write on a sign, and who can read them
 - **[Smelting](smelting.md)** — the Furnace: turning ore into metal ingots
 - **[Build Schematics](build-schematics.md)** — capture, develop & rebuild your builds
 - **[The Workshop](workshop.md)** — blow blocks up and reskin & reshape them — dyes, eyedropper, symmetry, pin, the Wardrobe

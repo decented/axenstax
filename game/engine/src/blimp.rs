@@ -440,8 +440,8 @@ mod tests {
         let got: Vec<_> = fresh.query::<(&Position, &BlimpData, &MobKind)>().iter().map(|(_, (p, d, k))| (p.0, d.gas, k.0)).collect();
         assert_eq!(got, vec![(Vec3::new(3.5, 80.0, -2.5), 1234, MobType::Blimp)]);
         assert!(fresh.query::<&crate::combat::Health>().iter().next().is_none(), "restored with no Health");
-        // Footer 87 is this build's; footer 86's world still opens.
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87);
+        // Footer 87 was S8b's (89 is this build's, Tier 3 books); footer 86's world still opens.
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 89);
         assert!(crate::save_format::check_version(Some(86)).is_ok());
         assert_eq!(crate::save_format::allowed_field_counts(86), &[69]);
     }

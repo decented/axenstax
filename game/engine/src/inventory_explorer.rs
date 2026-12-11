@@ -291,6 +291,7 @@ pub const ALL_MATERIAL_IDS: &[MaterialId] = &[
     MaterialId::CrabClaw,
     MaterialId::ReachClaw,
     MaterialId::BlimpEnvelope,
+    MaterialId::Book,
 ];
 
 /// (ToolType, ToolMaterial) pairs that are actually valid in the engine.
@@ -666,6 +667,7 @@ fn stack_for(item: &Item) -> ItemStack {
         Item::Material(m) => ItemStack::new_material(*m, 1),
         Item::Tool(t) => ItemStack::new_tool(*t),
         Item::Plan(_) => ItemStack::empty(),
+        Item::Book(_) => ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 },
         Item::Armour(a) => ItemStack::new_armour(a.slot, a.material),
     }
 }
@@ -746,8 +748,8 @@ mod tests {
         // HempSeeds (Brown/Cyan/Magenta dyes, Lead/Cloth/Canvas, the three
         // flower seeds, the Bellows, and the three carts) had drifted off.
         // 2026-06-22: +2 — WaterBucket + LavaBucket (Buckets MC-parity).
-        // Tier 3 S8b: 170, + the Blimp Envelope.
-        assert_eq!(ALL_MATERIAL_IDS.len(), 170);
+        // Tier 3 S8b: 170, + the Blimp Envelope. Tier 3 books: 171, + the Book.
+        assert_eq!(ALL_MATERIAL_IDS.len(), 171);
         // ...and the count above is not a guess: it is the number of variants the enum is
         // declared with, read from its source, and every one of them is in the table.
         let source = include_str!("item.rs");

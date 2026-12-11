@@ -85,7 +85,7 @@ pub fn places_as(item: &Item) -> Option<BlockId> {
         Item::Block(b) => Some(*b),
         Item::Material(MaterialId::PapyrusReed) => Some(block::PAPYRUS_STAGE_0),
         Item::Material(m) => material_as_placeable_block(*m).or_else(|| crate::use_edits::sown_crop(*m)),
-        Item::Tool(_) | Item::Plan(_) | Item::Armour(_) => None,
+        Item::Tool(_) | Item::Plan(_) | Item::Armour(_) | Item::Book(_) => None,
     }
 }
 

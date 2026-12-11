@@ -29,7 +29,7 @@ fn plan_names_an_author(plan: &PlanData) -> bool {
 fn item_names_an_author(item: &Item) -> bool {
     match item {
         Item::Plan(plan) => plan_names_an_author(plan),
-        Item::Block(_) | Item::Tool(_) | Item::Material(_) | Item::Armour(_) => false,
+        Item::Block(_) | Item::Tool(_) | Item::Material(_) | Item::Armour(_) | Item::Book(_) => false,
     }
 }
 
@@ -55,7 +55,8 @@ fn saved_slot_names_an_author(slot: &SavedSlot) -> bool {
         | SavedSlot::Block { .. }
         | SavedSlot::Tool { .. }
         | SavedSlot::Material { .. }
-        | SavedSlot::Armour { .. } => false,
+        | SavedSlot::Armour { .. }
+        | SavedSlot::Book { .. } => false,
     }
 }
 
@@ -141,6 +142,8 @@ pub(super) fn save_holds_a_plan_author(save: &WorldSave) -> bool {
         plan_keep,
         // Fields 66 and 67 (Tier 3 S11) hold design hashes, keys and marks: no Plan, no item.
         plan_makers: _, plan_marks: _, gates: _, works: _,
+        // Sign writers are washed by `book_writers`; they hold no Plan.
+        sign_writers: _,
     } = save;
 
     crate::plan_keep_save::keep_names_an_author(plan_keep, plan_names_an_author)

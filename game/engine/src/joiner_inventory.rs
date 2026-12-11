@@ -92,7 +92,7 @@ pub fn placeable_block(item: &Item) -> Option<BlockId> {
     match item {
         Item::Block(b) => Some(*b),
         Item::Material(m) => crate::item::material_as_placeable_block(*m),
-        Item::Tool(_) | Item::Plan(_) | Item::Armour(_) => None,
+        Item::Tool(_) | Item::Plan(_) | Item::Armour(_) | Item::Book(_) => None,
     }
 }
 

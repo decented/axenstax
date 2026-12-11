@@ -5378,7 +5378,7 @@ impl super::GameState {
     /// C3c-3r — a joiner's refusal: the toast, and nothing else. Callers
     /// have checked [`Self::joined`] before changing the inventory or the
     /// world.
-    fn refuse_joined(&mut self, msg: &str) {
+    pub(crate) fn refuse_joined(&mut self, msg: &str) {
         self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
     }
 
@@ -9774,6 +9774,7 @@ impl super::GameState {
                 || p.open_pack.is_some()
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
+                || p.open_book.is_some()
                 || p.open_site_board.is_some()
                 || p.open_work_stone.is_some()
                 || p.open_work_plaque.is_some()
@@ -9916,6 +9917,10 @@ impl super::GameState {
         }
         if p.open_sign.is_some() {
             p.open_sign = None;
+            return true;
+        }
+        if p.open_book.is_some() {
+            p.open_book = None;
             return true;
         }
         if p.open_site_board.is_some() {
@@ -13503,6 +13508,7 @@ impl super::GameState {
                     || self.players[pidx].open_vendor.is_some()
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
+                    || self.players[pidx].open_book.is_some()
                     || self.players[pidx].open_site_board.is_some()
                     || self.players[pidx].open_work_stone.is_some()
                     || self.players[pidx].open_work_plaque.is_some()
@@ -16831,6 +16837,14 @@ impl super::GameState {
                         }
                     }
 
+                // Tier 3 books — Use with a book in hand opens it (to write in, or to read),
+                // whatever the camera hits, as the whistle below does.
+                if self.players[pidx].held_for_use(hand).is_some_and(|s| matches!(s.item, crate::item::Item::Book(_))) {
+                    self.open_book_window(pidx, hand);
+                    self.players[pidx].place_cooldown = 8;
+                    continue;
+                }
+
                 // Pets wave Task 7 — Recall Whistle. Fires on right-click with
                 // the whistle held REGARDLESS of what the camera hits (sky, out
                 // of reach, a block — doesn't matter), which is why it sits
@@ -17511,13 +17525,15 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::OAK_SIGN {
-                        // Wave 2c — right-click a placed Sign to re-edit its text.
+                        // Wave 2c — right-click a placed Sign to re-edit its text. Tier 3 books: only a
+                        // seat that may write (`writing::write_refusal`, the typed-chat gate; never a
+                        // joined seat) opens the editor; any other is told why in one line.
                         let pos_key = (pos[0], pos[1], pos[2]);
                         if self.world.sign_at(pos_key).is_none() {
                             self.world.insert_sign(pos_key, crate::sign::SignData::new());
                         }
-                        self.players[pidx].open_sign = Some(pos_key);
-                        if pidx == 0 { self.release_cursor(); }
+                        self.open_sign_editor(pidx, pos_key);
+                        self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::ITEM_FRAME {
                         // Wave 2c — right-click an Item Frame: mount the held item
@@ -19302,14 +19318,13 @@ impl super::GameState {
                                     // Wave 2c — a freshly placed Sign gets an empty
                                     // text entity and opens its editor straight away
                                     // (Minecraft-style), so the player can type now.
+                                    // Tier 3 books: through the writing gate (a seat that may not
+                                    // write places a blank sign and is told why).
                                     if block_to_place == block::OAK_SIGN {
                                         let spos = (place_x, place_y, place_z);
                                         self.world
                                             .insert_sign(spos, crate::sign::SignData::new());
-                                        self.players[pidx].open_sign = Some(spos);
-                                        if pidx == 0 {
-                                            self.release_cursor();
-                                        }
+                                        self.open_sign_editor(pidx, spos);
                                     }
                                     // Wave 2c — a freshly placed Item Frame starts
                                     // empty; right-click later to mount an item.
@@ -20802,6 +20817,8 @@ impl super::GameState {
                 self.capture_cursor();
             }
 
+            // Tier 3 books — a sign editor that closed (any way) since last frame: note the write.
+            self.finish_sign_edit(pidx);
             let is_dead = self.players[pidx].is_dead();
             let crafting_open = self.players[pidx].crafting_ui.open;
             let dialogue_target = self.players[pidx].dialogue_villager;
@@ -21734,6 +21751,7 @@ impl super::GameState {
                             crate::item::Item::Tool(_) => "tool".to_string(),
                             crate::item::Item::Plan(_) => "plan".to_string(),
                             crate::item::Item::Armour(_) => "armour".to_string(),
+                            crate::item::Item::Book(_) => "book".to_string(),
                         });
                     let held_stack_owned: Option<crate::item::ItemStack> =
                         self.players[pidx].inventory.hotbar_slot(hotbar).cloned();
@@ -22480,6 +22498,10 @@ impl super::GameState {
                         sign_pos,
                     );
                     if let Some(s) = self.world.sign_at_mut(sign_pos) {
+                        // Tier 3 books — the text changed: it is this screen's writer's now.
+                        if s.text != data.text {
+                            data.writer = crate::writing::writer_now().map(crate::writing::Writer::Persona);
+                        }
                         *s = data;
                     }
                     if result.close_requested {
@@ -22491,6 +22513,9 @@ impl super::GameState {
                     self.players[pidx].open_sign = None;
                     if pidx == 0 { self.capture_cursor(); }
                 }
+            } else if self.players[pidx].open_book.is_some() {
+                // Tier 3 books — the book window (write, sign, or read).
+                self.draw_book_window(pidx);
             } else if let Some(board_pos) = self.players[pidx].open_site_board {
                 // Living world Tier 2 S7 — the Site Board window. It draws this
                 // client's copy of the list (a joiner's is the authority's, shown
@@ -23734,10 +23759,13 @@ impl super::GameState {
                     let tblk = self.world.get_block(tb[0], tb[1], tb[2]);
                     if slot.open_sign.is_none() && tblk == block::OAK_SIGN {
                         if let Some(s) = self.world.sign_at((tb[0], tb[1], tb[2])) {
+                            // Tier 3 books — the reading rule: a screen whose chat is off sees no
+                            // words another player wrote (`writing::Reader`).
+                            let reader = crate::writing::reader_cached(self.players.len(), self.tick_counter);
                             crate::hud_ui::draw_sign_text(
                                 &self.renderer.egui.ctx,
                                 &screen.viewport,
-                                &s.text,
+                                crate::writing::sign_text_for(&reader, s),
                             );
                         }
                     } else if tblk == block::ITEM_FRAME {

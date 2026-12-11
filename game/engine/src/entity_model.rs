@@ -2665,6 +2665,8 @@ pub fn material_texture(id: crate::item::MaterialId) -> u32 {
         M::ReachClaw => TEX_ITEM_BONE,
         // Tier 3 S8b — the Envelope is folded wool: the wool tile, tinted canvas by `Item::color`.
         M::BlimpEnvelope => TEX_ITEM_WOOL,
+        // Tier 3 books — a Book borrows the leather picture (its cover) until it has its own.
+        M::Book => TEX_ITEM_LEATHER,
     }
 }
 

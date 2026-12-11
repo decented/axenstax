@@ -279,6 +279,7 @@ fn a_footer_67_save_loads_with_no_boards() {
     let mut save = crate::save::minimal_world_save_for_tests(7);
     save.site_boards = None;
     let mut body = bincode::serialize(&save).unwrap();
+    crate::save::strip_sign_writers(&mut body); // field 70 (Tier 3 books): an older writer had none
     assert_eq!(body.pop(), Some(0), "the absent Works (field 69) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent lines (field 68) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent mark table (field 67) is one None byte");

@@ -361,6 +361,7 @@ mod site_board_client; // Living world Tier 2 S7 — the client half: where a wi
 mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's bloom (spec §7).
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
+mod book_game; // Tier 3 books — the client side of writing: the book window, the sign editor gate, the guardian copy of a write.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
 #[cfg(not(target_arch = "wasm32"))]
@@ -422,6 +423,9 @@ mod vendor_ui;
 mod chest;
 mod chest_ui;
 mod sign;
+mod book;
+mod book_ui;
+mod writing;
 mod sign_ui;
 mod item_frame;
 mod challenge_board_ui;
