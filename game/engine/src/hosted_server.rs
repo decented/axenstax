@@ -432,11 +432,12 @@ use std::time::Duration;
 
 /// How long (20 TPS ticks) a remote slot may sit without completing its join
 /// before it is freed. Tied to the join challenge's TTL
-/// (`signet::challenge::DEFAULT_TTL_SECS`, 30 s): past it the nonce is dead,
-/// so the slot could never authenticate anyway. Deliberately NOT 10 s — a
-/// Signet join waits on a human approving on their phone (the bunker's own
-/// round-trip timeout is 60 s), so a shorter window would refuse real joins.
-const PRE_AUTH_TIMEOUT_TICKS: u64 = 30 * 20;
+/// (`signet::challenge::DEFAULT_TTL_SECS`, 60 s since 2026-12-11, was 30): past
+/// it the nonce is dead, so the slot could never authenticate anyway. Deliberately
+/// NOT 10 s — a Signet join waits on a human approving on their phone (the
+/// bunker's own round-trip timeout is 60 s), so a shorter window would refuse
+/// real joins.
+const PRE_AUTH_TIMEOUT_TICKS: u64 = 60 * 20;
 
 /// The refusal text for a slot that did not complete its join in time when the host cannot
 /// say why (no join challenge went out). One that was waiting for a signed join request is

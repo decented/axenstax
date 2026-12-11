@@ -1,7 +1,7 @@
 //! # signet-nip46-client
 //!
-//! A thin, **generic** NIP-46 bunker signer for Rust. It wraps
-//! [`nostr_connect::prelude::NostrConnect`] and exposes a small **pair / sign / restore**
+//! A thin, **generic** NIP-46 bunker signer for Rust. It runs the NIP-46 round trips over
+//! its own relay link (`link.rs`) and exposes a small **pair / sign / restore**
 //! surface plus an implementation of [`nostr::signer::NostrSigner`], so a paired session
 //! is a drop-in signer anywhere rust-nostr wants one — `EventBuilder::sign`,
 //! `nostr-blossom`, or a save-sync layer like `stash-rs`.
@@ -45,6 +45,7 @@
 //! `NostrSigner` delegation are unit-tested with local keys.
 
 mod error;
+mod link;
 
 pub use error::Error;
 
@@ -52,7 +53,7 @@ use std::time::Duration;
 
 use nostr::prelude::*;
 use nostr::signer::{NostrSigner, SignerBackend, SignerError};
-use nostr_connect::prelude::NostrConnect;
+use nostr::nips::nip46::NostrConnectRequest;
 use nostr_relay_pool::prelude::{RelayOptions, RelayPool, RelayPoolNotification, SubscribeOptions};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -145,10 +146,10 @@ pub struct PersistedSession {
 pub struct BunkerSession {
     /// The per-session NIP-46 **client** keypair (never the user's key).
     app_keys: Keys,
-    /// The rust-nostr bunker client that does the signing round-trips. Seeded at
-    /// construction for `pair`/`restore`; for `pair_nostrconnect` it is filled only
-    /// once our own client-initiated handshake has discovered the remote signer.
-    inner: OnceCell<NostrConnect>,
+    /// The link to the remote signer that does the signing round-trips (`link::Link`).
+    /// Seeded at construction for `pair`/`restore`; for `pair_nostrconnect` it is filled
+    /// only once our own client-initiated handshake has discovered the remote signer.
+    inner: OnceCell<link::Link>,
     /// Present only for a client-initiated (`nostrconnect://`) pairing.
     pending: Option<PendingNostrConnect>,
     timeout: Duration,
@@ -203,8 +204,14 @@ impl BunkerSession {
         allow: SignScope,
         signer_scoped: bool,
     ) -> Result<Self, Error> {
-        let inner = NostrConnect::new(uri, app_keys.clone(), opts.timeout, None)
-            .map_err(|e| Error::Connect(e.to_string()))?;
+        let inner = match uri {
+            NostrConnectURI::Bunker { remote_signer_public_key, relays, secret } => {
+                link::Link::new(app_keys.clone(), remote_signer_public_key, relays, secret, opts.timeout)
+            }
+            NostrConnectURI::Client { .. } => {
+                return Err(Error::Uri("pair a nostrconnect:// URI with pair_nostrconnect".to_string()))
+            }
+        };
         Ok(Self {
             app_keys,
             inner: OnceCell::new_with(Some(inner)),
@@ -323,7 +330,7 @@ impl BunkerSession {
     /// The ready rust-nostr client. For a `nostrconnect://` pairing the first call runs
     /// the client-initiated handshake (waits for the signer to scan + approve), then
     /// hands the discovered signer to rust-nostr as a secret-less `bunker://` session.
-    async fn ready(&self) -> Result<&NostrConnect, Error> {
+    async fn ready(&self) -> Result<&link::Link, Error> {
         self.inner
             .get_or_try_init(|| async {
                 let pending = self.pending.as_ref().ok_or_else(|| {
@@ -340,13 +347,7 @@ impl BunkerSession {
                         )
                     })
                     .await?;
-                let bunker = NostrConnectURI::Bunker {
-                    remote_signer_public_key: remote,
-                    relays: pending.relays.clone(),
-                    secret: None,
-                };
-                NostrConnect::new(bunker, self.app_keys.clone(), self.timeout, None)
-                    .map_err(|e| Error::Connect(e.to_string()))
+                Ok::<_, Error>(link::Link::new(self.app_keys.clone(), remote, pending.relays.clone(), None, self.timeout))
             })
             .await
     }
@@ -375,10 +376,12 @@ impl BunkerSession {
                 .to_string(),
                 None => return Err(nostrconnect_not_ready()),
             },
-            (None, Some(inner)) => match inner.bunker_uri().await {
-                Ok(uri) => uri.to_string(),
-                Err(_) => self.secretless_original()?,
-            },
+            (None, Some(inner)) => NostrConnectURI::Bunker {
+                remote_signer_public_key: inner.remote(),
+                relays: inner.relays().to_vec(),
+                secret: None,
+            }
+            .to_string(),
             (None, None) => self.secretless_original()?,
         };
         Ok(PersistedSession {
@@ -390,11 +393,7 @@ impl BunkerSession {
 
     /// The persona pubkey this session signs as. Round-trips to the bunker on first call.
     pub async fn user_public_key(&self) -> Result<PublicKey, Error> {
-        self.ready()
-            .await?
-            .get_public_key()
-            .await
-            .map_err(|e| Error::Signer(e.to_string()))
+        self.ready().await?.user_public_key().await
     }
 
     /// Tear down relay connections held by the session.
@@ -616,13 +615,7 @@ impl NostrSigner for BunkerSession {
     }
 
     fn get_public_key(&self) -> BoxedFuture<'_, Result<PublicKey, SignerError>> {
-        Box::pin(async move {
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .get_public_key()
-                .await
-        })
+        Box::pin(async move { self.user_public_key().await.map_err(SignerError::backend) })
     }
 
     fn sign_event(&self, unsigned: UnsignedEvent) -> BoxedFuture<'_, Result<Event, SignerError>> {
@@ -634,11 +627,7 @@ impl NostrSigner for BunkerSession {
                     unsigned.kind.as_u16()
                 ))));
             }
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .sign_event(unsigned)
-                .await
+            self.ask(NostrConnectRequest::SignEvent(unsigned)).await?.to_sign_event().map_err(SignerError::backend)
         })
     }
 
@@ -648,11 +637,8 @@ impl NostrSigner for BunkerSession {
         content: &'a str,
     ) -> BoxedFuture<'a, Result<String, SignerError>> {
         Box::pin(async move {
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .nip04_encrypt(public_key, content)
-                .await
+            let req = NostrConnectRequest::Nip04Encrypt { public_key: *public_key, text: content.to_string() };
+            self.ask(req).await?.to_nip04_encrypt().map_err(SignerError::backend)
         })
     }
 
@@ -662,11 +648,8 @@ impl NostrSigner for BunkerSession {
         encrypted_content: &'a str,
     ) -> BoxedFuture<'a, Result<String, SignerError>> {
         Box::pin(async move {
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .nip04_decrypt(public_key, encrypted_content)
-                .await
+            let req = NostrConnectRequest::Nip04Decrypt { public_key: *public_key, ciphertext: encrypted_content.to_string() };
+            self.ask(req).await?.to_nip04_decrypt().map_err(SignerError::backend)
         })
     }
 
@@ -676,11 +659,8 @@ impl NostrSigner for BunkerSession {
         content: &'a str,
     ) -> BoxedFuture<'a, Result<String, SignerError>> {
         Box::pin(async move {
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .nip44_encrypt(public_key, content)
-                .await
+            let req = NostrConnectRequest::Nip44Encrypt { public_key: *public_key, text: content.to_string() };
+            self.ask(req).await?.to_nip44_encrypt().map_err(SignerError::backend)
         })
     }
 
@@ -690,12 +670,16 @@ impl NostrSigner for BunkerSession {
         payload: &'a str,
     ) -> BoxedFuture<'a, Result<String, SignerError>> {
         Box::pin(async move {
-            self.ready()
-                .await
-                .map_err(SignerError::backend)?
-                .nip44_decrypt(public_key, payload)
-                .await
+            let req = NostrConnectRequest::Nip44Decrypt { public_key: *public_key, ciphertext: payload.to_string() };
+            self.ask(req).await?.to_nip44_decrypt().map_err(SignerError::backend)
         })
+    }
+}
+
+impl BunkerSession {
+    /// One request to the signer over the session's link.
+    async fn ask(&self, req: NostrConnectRequest) -> Result<nostr::nips::nip46::ResponseResult, SignerError> {
+        self.ready().await.map_err(SignerError::backend)?.request(req).await.map_err(SignerError::backend)
     }
 }
 

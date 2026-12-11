@@ -38,6 +38,18 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > for an older file or a pasted `bunker://`, which cannot carry `perms`. `restore` refuses
 > a file recorded for a different scope. Generic NIP-46; upstream with the others.
 
+> **Fourth divergence (2026-12-11) — its own NIP-46 link (`src/link.rs`).** rust-nostr
+> 0.44's `NostrConnect` published each request with `RelayPool::send_event`, which waits
+> for an `OK` from every relay (10 s each, joined) before reading the reply; a sign-in is
+> three requests (`connect`, `get_public_key`, `sign_event`), so one relay that was down or
+> answered HTTP 503 put the signing request ~20 s late, and a join that waits 30 s timed out
+> (an AxeNStax device check). The link opens the reply subscription on every relay first,
+> publishes each request to every relay at once without waiting for any `OK`, and takes the
+> first reply (from the remote signer, validly signed, for the request's id) from any relay.
+> It sends the same methods, params and connect secret `NostrConnect` did. The
+> `nostr-connect` dependency is gone; `nostr` enables `nip44` and `nip46` itself. Test (in
+> the engine): `signet::nip46_link_tests`. Upstream with the others.
+
 ## Why vendored (not a path / git dependency)
 
 The engine's WASM bundle is rebuilt by `trunk build --release` on **every push to

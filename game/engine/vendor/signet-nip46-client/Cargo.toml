@@ -3,7 +3,7 @@ name = "signet-nip46-client"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "Thin NIP-46 bunker signer for Rust — pair / sign / restore over nostr-connect. Generic; ships sensible defaults for the Signet/Heartwood bunker flow."
+description = "Thin NIP-46 bunker signer for Rust — pair / sign / restore over NIP-46. Generic; ships sensible defaults for the Signet/Heartwood bunker flow."
 license = "MIT"
 repository = "https://github.com/forgesworn/signet-nip46-client"
 homepage = "https://github.com/forgesworn/signet-nip46-client"
@@ -15,11 +15,10 @@ categories = ["cryptography", "authentication", "api-bindings"]
 [dependencies]
 # rust-nostr family, pinned in lockstep (see the AxeNStax S0 spike). NIP-46 bunker
 # client + the NostrSigner trait this crate re-exposes.
-nostr = "=0.44.8"
-nostr-connect = "=0.44.1"
-# Relay transport for our own client-initiated (`nostrconnect://`) handshake —
-# rust-nostr 0.44's NostrConnect only accepts a literal "ack" there, while current
-# NIP-46 has the signer return the URI `secret` (see VENDOR.md). Same lockstep pin.
+nostr = { version = "=0.44.8", features = ["nip44", "nip46"] }
+# Relay transport for the NIP-46 link (`src/link.rs`) and our own client-initiated
+# (`nostrconnect://`) handshake. rust-nostr's `nostr-connect` client is no longer used:
+# it waited for an OK from every relay before reading a reply (see VENDOR.md).
 nostr-relay-pool = "=0.44.1"
 tokio = { version = "1", default-features = false, features = ["sync", "time", "rt"] }
 # Constant-time compare of the connect secret echo.

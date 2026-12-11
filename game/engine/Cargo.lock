@@ -2949,19 +2949,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nostr-connect"
-version = "0.44.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0055317f298380628e79c4663ea00bfab67d3cf4f00aefde5fc2b4f35f47d629"
-dependencies = [
- "async-utility",
- "nostr",
- "nostr-relay-pool",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "nostr-database"
 version = "0.44.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4536,7 +4523,6 @@ name = "signet-nip46-client"
 version = "0.1.0"
 dependencies = [
  "nostr",
- "nostr-connect",
  "nostr-relay-pool",
  "serde",
  "subtle",

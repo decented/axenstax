@@ -25,7 +25,7 @@
 //!   - **Stash** (`stash-rs` upload) is deferred + decoupled — not wired here.
 //!
 //! NATIVE-ONLY: the whole module is `#[cfg(not(target_arch = "wasm32"))]` at its
-//! `mod` declaration in `signet/mod.rs`; it pulls `nostr` / `nostr-connect`,
+//! `mod` declaration in `signet/mod.rs`; it pulls `nostr` / `nostr-relay-pool`,
 //! which never touch the wasm32 bundle.
 
 // This module is a deliberate sign-in **API surface** (same posture as the

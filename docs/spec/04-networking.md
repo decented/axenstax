@@ -5276,12 +5276,24 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   replaced by `ClosedTransport` (dropping it closes the socket), `ServerPlayer.connected = false`,
   `Left` broadcast if the slot had joined. Idempotent.
 - **Pre-auth timeout:** a slot that hasn't completed its join within `PRE_AUTH_TIMEOUT_TICKS`
-  (30 s — the join challenge's TTL, not shorter, because a Signet join waits on a human approving
-  on their phone) is freed with "Your signer didn't approve in time; try again." when the join
+  (60 s since 2026-12-11, was 30 s — the join challenge's TTL, `signet::challenge::DEFAULT_TTL_SECS`,
+  not shorter, because a Signet join waits on a human approving on their phone) is freed with "Your signer didn't approve in time; try again." when the join
   challenge went out and no `JoinRequest` came (the slot was waiting for a signed request;
   `awaiting_join_request`), and with "Join timed out" when no challenge was sent. The sentence is
   `remote_client::SIGNER_DID_NOT_APPROVE`, the one the client uses; a client that is awaiting its
   signer and is told exactly "Join timed out" (an older host) shows it as the same sentence.
+  **Device check 2026-12-11 (phones joining through a web signer).** Four joins in a row timed out: the
+  signing request reached the signer about 20 s after the join asked for it, leaving seconds to approve.
+  Cause: rust-nostr's NIP-46 client (`nostr-connect` 0.44) published each request with
+  `RelayPool::send_event`, which waits for an `OK` from every relay of the session (10 s each) before
+  reading the reply, and a join's signature is three requests in a row (`connect`, `get_public_key`,
+  `sign_event`), so one relay that was down or refused (an HTTP 503) cost 10 s each. Fix: the vendored
+  `signet-nip46-client` runs its own link (`link.rs`): the reply subscription is opened on every relay of
+  the session first, each request goes to every relay at once with no wait for any `OK`, and the first
+  valid reply from the signer on any relay is taken. What the signer is asked to sign and the pairing's
+  kinds are unchanged. The challenge TTL and the pre-auth wait are 60 s (the signer's own per-request
+  wait), so a person has time to approve; a pre-auth slot is held up to 60 s. An older host still frees
+  the slot at 30 s. Test: `signet::nip46_link_tests::a_join_is_signed_at_once_when_one_relay_hangs_and_one_refuses`.
 - **Slot reuse:** `attach_remote_transport` takes the lowest freed remote slot before growing the
   vectors, so they are bounded by peak concurrency. Slot index = wire `player_index` while live.
 - **One seat per verified npub:** on a channel-bound transport (QUIC) a verified join frees any

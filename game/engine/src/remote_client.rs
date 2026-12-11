@@ -94,13 +94,13 @@ pub const HOST_NO_ANSWER: &str = "The host didn't let us in. Try joining again."
 
 /// How long the loading screen waits for the host's `JoinAccept` before it
 /// gives up. This is the *client's* patience, and it is longer than the host's:
-/// a host frees a slot that has not completed its join after 30 s
+/// a host frees a slot that has not completed its join after 60 s (30 s before 0.5.3)
 /// (`hosted_server::PRE_AUTH_TIMEOUT_TICKS`, the join challenge's lifetime) and
 /// refuses it, with "Your signer didn't approve in time; try again." when it had sent
 /// the join challenge and was waiting for the signed request (an older host says "Join
 /// timed out", which the client maps to the same sentence while it awaits its signer).
 /// So a signed-in join that waits on a slow signer (possibly a phone) is cut off by the
-/// host at about 30 s, well before this clock; 90 s is only the backstop for a host that
+/// host at about 60 s, before this clock; 90 s is only the backstop for a host that
 /// neither accepts nor refuses — e.g. one on another protocol version that can't read
 /// our request.
 pub const JOIN_ACCEPT_TIMEOUT_SECS: f32 = 90.0;

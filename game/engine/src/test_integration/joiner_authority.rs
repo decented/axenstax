@@ -364,7 +364,7 @@ fn a_connection_that_never_joins_is_freed_after_the_pre_auth_timeout() {
     let slot = hs.server.players.len() - 1;
     hs.tick();
     assert!(!hs.slot_is_free(slot), "a fresh connection gets time to join");
-    hs.advance_clock_for_test(30 * 20);
+    hs.advance_clock_for_test(60 * 20);
     hs.tick();
     assert!(hs.slot_is_free(slot), "a silent connection doesn't hold a seat for ever");
     // The join challenge went out and no signed request came: the player's signer did not answer.
@@ -383,7 +383,7 @@ fn a_connection_that_was_never_challenged_is_refused_with_plain_join_timed_out()
     hs.tick();
     // The challenge table was full when it attached: nothing was sent, so the host cannot say why.
     hs.forget_join_challenge_for_test(slot);
-    hs.advance_clock_for_test(30 * 20);
+    hs.advance_clock_for_test(60 * 20);
     hs.tick();
     assert!(hs.slot_is_free(slot));
     assert_eq!(got_reject(&client).as_deref(), Some("Join timed out"));
