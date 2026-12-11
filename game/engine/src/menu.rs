@@ -3077,7 +3077,7 @@ pub(crate) fn menu_text_field_tall(
 
 /// Whether dialogs draw as the height-capped, scrolling phone card: always on Android, else
 /// when the window is under 620 points tall. A test can force it on a window of any size.
-fn dialog_is_compact(ctx: &egui::Context) -> bool {
+pub(crate) fn dialog_is_compact(ctx: &egui::Context) -> bool {
     #[cfg(test)]
     if let Some(forced) = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-force-compact-dialog"))) {
         return forced;

@@ -1647,6 +1647,14 @@ Collected on one hosting panel page and as documented flags: require sign-in (bu
 letters and visa rules (when built). An operator can only tighten safeguards. The operator doc states what is not
 enforced.
 
+**Layout (2026-12-11, phone fix).** The hosting panel sits over the pause menu, so everything under its title folds
+under one heading, "Hosting settings" (`lan_ui::HOST_PANEL_FOLD`), and scrolls inside a share of the screen's safe
+height (`HOST_PANEL_COMPACT_SHARE` 0.38 on a compact screen, `HOST_PANEL_TALL_SHARE` 0.55 otherwise). On a compact
+screen (Android, or under 620 points tall) the fold starts shut. What went wrong before: on a Pixel 8 held landscape
+the open page filled the screen, covered the pause menu's pinned Resume and Quit, and had no way to close or
+scroll it, so the player could leave the game only by killing the app. Tests: `lan_ui::tests::on_a_phone_the_host_panels_leave_the_pause_menus_buttons_uncovered`,
+`an_open_host_panel_keeps_its_heading_on_screen`.
+
 ### 7.8 What the game tells a grown-up
 A plain "For grown-ups" page in the player guide and in Settings: what leaves this device (nothing to AxeNStax;
 your identity key to the hosts you join), what other players in a world can see, what a Plan file contains, what

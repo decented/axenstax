@@ -785,6 +785,14 @@ pub fn workstation_close_passes(
         && bindings.action_for(Context::Gameplay, binding) == Some(Action::Inventory)
 }
 
+/// Escape, and the Android Back key folded onto it, reaches the game even when egui consumed it because a
+/// button holds the keyboard focus: only a focused text field keeps it (the field's own Escape). Without this a
+/// phone's Back did nothing on the pause menu after the pause button was tapped (owner, 2026-12-11: the tapped
+/// button kept the focus, so every Back was dropped as consumed). `GameState::key_route` asks this.
+pub fn escape_passes(key: winit::keyboard::KeyCode, pressed: bool, text_edit_focused: bool) -> bool {
+    pressed && key == winit::keyboard::KeyCode::Escape && !text_edit_focused
+}
+
 /// Which toggled panels are open now (the ones a Gameplay toggle action opens and closes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OpenPanels {
@@ -849,6 +857,23 @@ pub fn chat_prefix(bindings: &Bindings, binding: Binding) -> Option<&'static str
 pub fn log_ignored(ignored: &[String]) {
     if !ignored.is_empty() {
         log::warn!("Controls: ignored {} stored binding(s): {}", ignored.len(), ignored.join("; "));
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    fn back_reaches_the_game_past_a_focused_button_but_not_past_a_text_field() {
+        assert!(escape_passes(KeyCode::Escape, true, false), "a focused button does not keep Back");
+        assert!(!escape_passes(KeyCode::Escape, true, true), "a text field keeps its Escape");
+        assert!(!escape_passes(KeyCode::Escape, false, false), "a release is not a press");
+        assert!(!escape_passes(KeyCode::KeyE, true, false), "only Escape");
+        // The routing it feeds: a consumed key that passes is Play; chat still keeps everything.
+        assert_eq!(route_key(false, !escape_passes(KeyCode::Escape, true, false)), KeyRoute::Play);
+        assert_eq!(route_key(true, false), KeyRoute::ReleaseOnly);
     }
 }
 
