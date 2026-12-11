@@ -250,7 +250,8 @@ fn send_far_cart(
     slot: usize,
 ) -> hecs::Entity {
     let sp = &mut hs.server.players[slot];
-    // S12c — off the arrival cart first (it rolled out of the arch with the rider in it).
+    // S12c — off the arrival cart first (it rolled out of the arch with the rider in it, and holds them by the
+    // lamp until a hop off).
     if let Some(arrived) = sp.riding.take() {
         crate::riding::unmount(&mut host.ecs, arrived, &mut sp.ride);
     }
@@ -280,6 +281,10 @@ fn send_cart(ecs: &mut hecs::World, world: &mut crate::world::World, ride: &mut 
 /// taken at a frame boundary (the ride out).
 fn ride_out(h: &mut Home, hub: &crate::rendezvous::relay_client::FakeRelayHub) {
     let s = &mut h.hg.state;
+    // Rail polish — off the arrival cart first (it holds its rider by the lamp until a hop off).
+    if let Some(arrived) = s.players[0].riding.take() {
+        crate::riding::unmount(&mut s.ecs, arrived, &mut s.players[0].ride);
+    }
     let id = send_cart(&mut s.ecs, &mut s.world, &mut s.players[0].ride, h.keystone);
     s.players[0].riding = Some(id);
     s.test_prep = Some(Ok(finished_prep()));

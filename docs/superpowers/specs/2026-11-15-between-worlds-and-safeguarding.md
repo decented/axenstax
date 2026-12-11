@@ -943,7 +943,9 @@ Walking through the arch does nothing. Mobs, items and empty carts do nothing.
 ### 5.4 Arriving
 The destination authority seats the arriving joiner in a fresh cart on the track 2 cells inside its matching arch,
 rolling away from it at cart speed, with 15 seconds of the built spawn protection. If that track is blocked the
-joiner is placed standing at the arch.
+joiner is placed standing at the arch. (As built, rail polish: the cart brakes on the lamp's cell and holds its rider
+seated there until they jump out; with no deck under the arch the rider stands on ground near it. See "As built (rail
+polish)" below.)
 
 ### 5.5 What is on the wire
 - Offer payload (kind 20900, sealed, runtime key to runtime key): one appended optional field `arriving_from`.
@@ -1222,7 +1224,7 @@ disk. No protocol, `WorldSave` field or block was added.
   snapshot used to leave its cart in the host's world). When the arch is not laid out, a cart already stands on that cell, or a body could not stand
   there, nothing is spawned and the rider stands on the buffer as before (else the ordinary restore or join spawn). A dead
   life is restored dead, as before; spawn protection is unchanged. The arrival cart rolls to the far end of the run-up and
-  parks there like any cart.
+  parks there like any cart (since rail polish, below: it brakes on the lamp's cell and its rider stays seated).
 - *The way home on disk (§5.3, "A host leaving their own world").* When a ride out's saving leave lands, the rider's machine
   writes `{ far host persona hex -> home world folder, its created_at and seed }` to `home_lines.json` in the folder of the
   persona that crossed (`profile/personas/<npub hex>/`, `home_lines::path_for`, chosen from the crossing, never from
@@ -1281,6 +1283,64 @@ disk. No protocol, `WorldSave` field or block was added.
   memory). Pin by test only: the far side's reuse is proved end to end by `test_integration::gate_join`; the home
   side's reuse shares the one rule and is not separately driven by the GPU harness. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
+
+**As built (rail polish, 2026-12-11): what the three-device run found.** No protocol, `WorldSave` field, save layout
+or block was added; every new mark below is an ECS component or client state, never saved or sent.
+- *What the arrival bug was.* The S12c arrival cart was sent out from two cells out rolling away from the arch at
+  cart speed, with nothing to stop it, so it rolled the whole run-up and parked at the run-up's last track cell (the
+  lamp end, where the track usually ends). A parked cart ends any ride (`riding::follow` → `Follow::Arrived`), so the
+  rider was stood up there, and on a slow client (or a phone) the first thing they saw was themselves standing by the
+  lamp with no idea how they got there. Nothing drew the rider standing while seated; it was the park ending the ride.
+  Where the run-up's far end had no deck, the dismount's `riding::settle` dropped the rider up to 8 cells to whatever was
+  below, or let them fall from higher: that was "the arrival falls to the ground".
+- *The arrival now (§5.4).* The cart still starts two cells out and rolls away from the arch, and it **brakes on the
+  lamp's own cell**, never past it (`cart::StopAt`, a one-shot brake, spent when used, so the same cart sent off later
+  rolls as any cart does), and its **rider stays seated** when it stops (`cart::HoldsRider`: `riding::follow` does not
+  end that ride at the park; `riding::unmount` takes the mark off, so it lasts exactly the arrival's ride). The rider
+  gets out with Jump, as from any cart; their own client tells them "Jump to get out of the cart." once the cart has
+  stood still for half a second (`gate_checklist::HOP_OFF`). The stop is the furthest run-up cell, counting in from
+  the lamp's, where a body could stand and no other cart stands (`gates::arrival_stop_cell`), else the arrival's own
+  cell; so the rider never gets out over a drop. *Why the lamp's cell and not a few cells out* (the other design
+  weighed): the lamp's cell is where the ride back starts, so the arrival cart is already where the rider needs it to
+  go home (hop off, Use the cart, ride in); a cart stopped a few cells out would leave them a cart they cannot get to
+  the lamp. The roll out also reads as "you came out of that arch". The scripted rider (`docs/testing/scripted-rider.md`)
+  boards from there and gets off with Jump at both ends.
+- *No deck under the far arch (§5.4).* When neither the arrival cell nor the buffer will hold a body, the arrival
+  stands on ground near the arch (`gates::arrival_ground`): the highest spot from one cell over the track down 24
+  cells where a body can stand exactly (`spawn_safety::can_stand_exactly`), in the buffer's column, the run-up's (8
+  cells out) and two columns either side, so on the deck beside a gap or on the ground under a floating run-up,
+  never in the air. Only when nothing there holds a body does the old place stand (the restore or join spawn on the
+  far side, the spawn point at home); both of those were already safe ground. Both ends use the one rule
+  (`HostedServer::gate_arrival`, `GameState::arrive_home_by_line`).
+- *A ride started part-way (§5.3).* A ridden cart that enters a working arch's buffer with fewer than 16 run-up cells
+  behind it still rolls in and parks (nothing crosses), and its rider is now told "Start from the lamp to ride the
+  line." Each seat's own client watches its cart (`gate_checklist::RideWatch`, counting hops as `cart::tick_carts`
+  does): a local seat from its own world's working arches, a joined seat from the authority's latest position of its
+  mirrored cart (`remote_mobs::cart_reported_at`) and the working arches packet 83 told it of. No packet was needed.
+  A ride first seen within two cells of a lamp (`gate_checklist::LAMP_SLACK`) is taken to have started at the lamp,
+  because a joiner hears of its seat a tick or two after the cart sets off; so a ride started one or two cells short of
+  the lamp is not told (it still does not cross). The "Jump to get out" note is told only for a cart that holds its
+  rider: a local seat reads `cart::HoldsRider`; a joiner, which cannot see the mark, takes a cart standing still on a
+  working arch's run-up (never its buffer) with the rider still in it to be the arrival cart.
+- *Use on a cart you stand in.* The aim ray meets only a track cell's thin floor slab, so a player standing in a parked
+  cart's cell, or looking at the cart's body over the slab, clicked past it and nothing happened. Use with an empty hand
+  now takes such a cart (`cart::cart_to_use`): one whose cell the body overlaps while the look is at least about 30
+  degrees down, or whose cell box the look meets within reach and before the block the crosshair is on. It is the same
+  ride the track-cell click gives (locally `cart::dispatch_cart` and a seat; joined, `InteractKind::Mount`, which the
+  server already accepted from inside the cell).
+- *The arch window's checklist (§5.1).* When the arch is not laid out (so it carries no line), its window lists what
+  the layout needs, each part ticked or crossed: "A Gate Arch on top", "Two empty spaces under the arch", "Track under
+  those, ending there", "Solid blocks up both sides", "16 straight, flat track pieces leading out", "A Signal Lamp
+  beside the last track piece", then "A contact chosen for the line". `gate_checklist::layout_checks` judges each part
+  by `gates::layout_of`'s own rules, even when an earlier part is missing (the run-up's direction is the buffer's one
+  track link, else the side with the longest straight track); all six ticked is exactly `layout_of` saying yes (the
+  unit tests hold the two together).
+- *Known limits.* An arrival cart is held only while the world stays open: after a save and reopen it is an ordinary
+  cart, and a rider is never seated by a reopen anyway. If the arrival cart cannot reach the lamp's cell (a cart stands
+  there, or there is no ground under it) it stops short, and the ride back must still start from the lamp. A second
+  arrival while the first rider still sits in the held cart stops one cell short of them. The ride watch's note for a
+  joiner reads the authority's positions, so a ride the far host's world does not count (a cart that hops in a way the
+  watch did not see) could miss the note; it never changes what the ride does.
 
 ## 6. Red-line check
 

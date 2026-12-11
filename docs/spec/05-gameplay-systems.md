@@ -3158,6 +3158,13 @@ onward neighbour) — carts park at junctions in Phase 1 (no switching).
 **Ride-along** — right-click a parked cart with an empty hand to mount. Camera follows
 the cart for the real transit duration. Rider cannot act at distance while in transit.
 Dismount on arrival or jump. `PlayerSlot.riding` is transient (not persisted).
+Rail polish (2026-12-11): the aim ray meets only a track cell's thin floor slab, so Use with an
+empty hand also takes a parked cart whose cell the body overlaps while looking down (about 30
+degrees or more), or whose cell box the look meets within reach before the targeted block
+(`cart::cart_to_use`); the same ride as the track-cell click. Two ECS-only marks (never saved or
+sent) serve the Gate's arrival cart (Spec B §5.4): `cart::StopAt`, a one-shot brake that parks a
+moving cart on one cell, and `cart::HoldsRider`, under which the cart's park does not end the ride
+(the rider leaves with Jump; `riding::unmount` clears it).
 
 **Persistence** — `CartData` (cell / came\_from / progress / speed / facing / cargo)
 survives save/load via `WorldSave.carts: Vec<SavedCart>` (trailing `#[serde(default)]`

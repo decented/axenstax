@@ -414,6 +414,14 @@ impl RemoteMobs {
         self.ecs.get::<&Position>(e).ok().map(|p| p.0)
     }
 
+    /// Rail polish — where the authority last put the mirrored cart `id` (its latest update, not the glide),
+    /// for the seat's ride watch (`gate_checklist::RideWatch`); `None` when `id` is not a mirrored cart.
+    pub fn cart_reported_at(&self, id: u32) -> Option<Vec3> {
+        let e = *self.ids.get(&id)?;
+        self.ecs.get::<&crate::cart::CartData>(e).ok()?;
+        self.ecs.get::<&Mirrored>(e).ok().map(|m| m.to)
+    }
+
     /// MP-D2c-1 — the speed (b/s) of the mirrored Nostrich `id` as the
     /// server last moved it (its wire velocity), for a joiner's speedometer;
     /// `None` for anything else.
@@ -445,6 +453,17 @@ impl RemoteMobs {
             return None;
         }
         Some(self.ecs.get::<&Mirrored>(e).ok()?.state)
+    }
+
+    /// Rail polish — the cells of every mirrored cart nobody rides (the Use picker, `cart::cart_to_use`;
+    /// [`Self::parked_cart_at`] is the server's id at one).
+    pub fn free_cart_cells(&self) -> Vec<(i32, i32, i32)> {
+        self.ecs
+            .query::<(&crate::cart::CartData, &Mirrored)>()
+            .iter()
+            .filter(|(_, (_, m))| m.flags & entity_flags::RIDDEN == 0)
+            .map(|(_, (_, m))| (m.to.x.floor() as i32, m.to.y.floor() as i32, m.to.z.floor() as i32))
+            .collect()
     }
 
     /// MP-D2c-1 — the server cart standing on track cell `cell` (its

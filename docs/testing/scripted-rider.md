@@ -24,7 +24,8 @@ and `check.sh` fails if the engine binary ever contains its marker (`axenstax-sc
   a parked cart is put at the start of the run-up if none stands there, and the rider's body is set down
   beside it. Use `--fixture` on worlds made for the test. Without it the tool changes nothing in a world: it
   needs a real arch, a parked cart and the rider beside it. At a far host nothing is ever stood in: the
-  arrival cart rolls out to the run-up's start and parks, and the far server seats the rider when it clicks,
+  arrival cart rolls out to the run-up's start and stops there with the rider still in it; the tool gets off
+  with the player's Jump key (at home and joined alike), and the far server seats the rider when it clicks,
   checking reach and the cart as for any joiner.
 
 ## What it needs

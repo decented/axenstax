@@ -374,6 +374,7 @@ mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
+mod gate_checklist; // Rail polish — the arch window's checklist (by layout_of's rules) and the part-way ride note (client-side, no wire).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.

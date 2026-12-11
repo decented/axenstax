@@ -73,30 +73,42 @@ impl HostedServer {
     /// D7 — where a seated Gate join stands: the centre of the buffer cell under `keystone`, feet on the
     /// block beneath the track, when a body can stand exactly there (its two cells free, ground under it;
     /// an evicted column reads through, and an owning server loads the columns round it first, as a
-    /// restored pose is checked). `None`: blocked or not readable, so the ordinary position stands.
+    /// restored pose is checked). Rail polish (spec B §5.4): else on ground near the arch
+    /// (`gates::arrival_ground`: beside or under the run-up, never in the air over it). `None`: nothing near
+    /// the arch will hold a body, or it is not readable, so the ordinary position stands.
     pub(super) fn gate_arrival(&mut self, keystone: Cell) -> Option<glam::Vec3> {
         let (x, y, z) = crate::gates::buffer_of(keystone);
         let at = glam::Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5);
         let owns = !self.lends_host_world();
-        self.server.can_stand_exactly_loading(at, owns).then_some(at)
+        if self.server.can_stand_exactly_loading(at, owns) {
+            return Some(at);
+        }
+        let layout = crate::gates::layout_of(&self.server.world, keystone)?;
+        let (world, registry) = (&self.server.world, &self.server.registry);
+        crate::gates::arrival_ground(&layout, |at| crate::spawn_safety::can_stand_exactly(world, registry, at))
     }
 
     /// S12c (spec B §5.4) — a seated Gate join arrives in a cart: a fresh cart on the arch's run-up
     /// [`crate::gates::ARRIVAL_RUN_UP_CELL`] cells out from the buffer, rolling away from the arch at cart
     /// speed, with joiner `i` seated in it (as `run_joiner_mount` seats a joiner, so the body is pinned and
-    /// the next StateUpdate's `own_riding` tells its client). The cart goes into whatever world and ECS the
-    /// server holds now (a lending host's own, lent for the tick). Returns where the seated body is;
-    /// `None` (nothing spawned) when the arch is not laid out, the cell is not track, a cart already
-    /// stands there or a body could not stand there, so the caller falls back to [`Self::gate_arrival`].
+    /// the next StateUpdate's `own_riding` tells its client). Rail polish: it brakes by the lamp
+    /// (`gates::arrival_stop_cell`) and holds its rider there until a hop off. The cart goes into whatever
+    /// world and ECS the server holds now (a lending host's own, lent for the tick). Returns where the seated
+    /// body is; `None` (nothing spawned) when the arch is not laid out, the cell is not track, a cart already
+    /// stands there or a body could not stand there, so the caller keeps [`Self::gate_arrival`]'s place.
     pub(super) fn gate_arrival_in_cart(&mut self, i: usize, keystone: Cell) -> Option<glam::Vec3> {
         self.server.players.get(i).filter(|sp| sp.server_simulated && sp.riding.is_none())?;
         let owns = !self.lends_host_world();
-        // The stand check may load columns on an owning server (a `&mut` borrow), so it is asked first.
+        // The stand checks below read blocks only: an owning server loads the columns round the cart's cell
+        // first (a `&mut` borrow), as a restored pose is checked.
         let layout = crate::gates::layout_of(&self.server.world, keystone)?;
         let (cell, _) = crate::gates::arrival_cart_cells(&layout)?;
-        let stands = self.server.can_stand_exactly_loading(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5), owns);
+        let _ = self.server.can_stand_exactly_loading(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5), owns);
         let server = &mut self.server;
-        let mount = crate::gates::spawn_arrival_cart(&server.world, &mut server.ecs, keystone, |_| stands)?;
+        let (world, registry) = (&server.world, &server.registry);
+        let mount = crate::gates::spawn_arrival_cart(world, &mut server.ecs, keystone, |at| {
+            crate::spawn_safety::can_stand_exactly(world, registry, at)
+        })?;
         server.seat(i, mount);
         let sp = &mut server.players[i];
         sp.player.velocity = glam::Vec3::ZERO;

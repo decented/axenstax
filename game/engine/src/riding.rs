@@ -145,6 +145,8 @@ pub fn mount(ecs: &mut hecs::World, mount: hecs::Entity, ride: &mut RideState) {
 /// is still there).
 pub fn unmount(ecs: &mut hecs::World, mount: hecs::Entity, ride: &mut RideState) {
     let _ = ecs.remove_one::<Ridden>(mount);
+    // Rail polish — the Gate's hold on its arrival rider ends with that ride.
+    let _ = ecs.remove_one::<crate::cart::HoldsRider>(mount);
     *ride = RideState::default();
 }
 
@@ -258,7 +260,8 @@ fn steer_nostrich(
 pub enum Follow {
     /// Pinned: the rider's eye is here.
     Seated { eye: Vec3 },
-    /// Pinned, and the cart has parked: the ride ends here.
+    /// Pinned, and the cart has parked: the ride ends here (not for a cart that
+    /// holds its rider, `cart::HoldsRider`).
     Arrived { eye: Vec3 },
     /// The mount is gone or dead: the ride ends where the body is.
     Gone,
@@ -273,7 +276,9 @@ pub fn follow(ecs: &hecs::World, mount: hecs::Entity, body: &mut Player) -> Foll
         return Follow::Gone;
     };
     let eye = pin(at, body);
-    let parked = ecs.get::<&crate::cart::CartData>(mount).is_ok_and(|c| c.speed <= 0.0);
+    // Rail polish (spec B §5.4) — the Gate's arrival cart keeps its rider seated when it parks, until a hop off.
+    let parked = ecs.get::<&crate::cart::CartData>(mount).is_ok_and(|c| c.speed <= 0.0)
+        && ecs.get::<&crate::cart::HoldsRider>(mount).is_err();
     if parked { Follow::Arrived { eye } } else { Follow::Seated { eye } }
 }
 

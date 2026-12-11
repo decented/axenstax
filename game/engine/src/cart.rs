@@ -185,6 +185,79 @@ pub struct GateEntry {
     pub keystone: Cell,
 }
 
+/// Rail polish (spec B §5.4) — a one-shot brake: a moving cart carrying `StopAt(Some(cell))` parks on `cell`'s
+/// centre when it rolls onto it ([`tick_carts`]), and the brake is spent (`None`), so the same cart sent off
+/// again rolls on as any cart does. An ECS component only: never saved and never sent (no save or wire
+/// change); a cart saved mid-roll rolls on to its track's end after a reopen. The Gate's arrival cart carries
+/// one (`gates::spawn_arrival_cart`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StopAt(pub Option<Cell>);
+
+/// Rail polish (spec B §5.4) — the rider of a cart carrying this stays seated when the cart parks, until they
+/// hop off (Jump); every other cart's park ends its ride (`riding::follow`). Put on the Gate's arrival cart
+/// only, and taken off when its ride ends (`riding::unmount`). An ECS marker: never saved and never sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HoldsRider;
+
+/// Rail polish — how far down (the look's `y`, `-1` straight down) a player standing in a parked cart's cell
+/// must look for Use to take that cart: about 30 degrees below level.
+const LOOK_DOWN_AT_FEET: f32 = -0.5;
+
+/// Rail polish — the parked cart (by cell) a Use with an empty hand takes when the aim ray is not on a parked
+/// cart's track cell: the aim ray only meets a track cell's thin floor slab (`raycast`), so a cart drawn round
+/// the player's feet, or its body above the slab, was missed and Use did nothing. A cart in `parked` counts
+/// when the body (`feet`, `PLAYER_WIDTH` wide, `PLAYER_HEIGHT` tall) overlaps its cell and the look points down
+/// ([`LOOK_DOWN_AT_FEET`]), or when the ray from `eye` along `look` meets its cell's box within `reach` and
+/// before `block_hit` (the distance to the block the crosshair is on, if any). The nearest such cart.
+pub fn cart_to_use(
+    eye: glam::Vec3,
+    look: glam::Vec3,
+    reach: f32,
+    feet: glam::Vec3,
+    block_hit: Option<f32>,
+    parked: impl IntoIterator<Item = Cell>,
+) -> Option<Cell> {
+    use crate::physics::{PLAYER_HEIGHT, PLAYER_WIDTH};
+    let look = look.normalize_or_zero();
+    let half = PLAYER_WIDTH / 2.0;
+    let (body_min, body_max) = (feet - glam::Vec3::new(half, 0.0, half), feet + glam::Vec3::new(half, PLAYER_HEIGHT, half));
+    let limit = block_hit.map_or(reach, |d| d.min(reach));
+    let mut best: Option<(f32, Cell)> = None;
+    for cell in parked {
+        let min = glam::Vec3::new(cell.0 as f32, cell.1 as f32, cell.2 as f32);
+        let max = min + glam::Vec3::ONE;
+        let overlaps = body_min.cmplt(max).all() && body_max.cmpgt(min).all();
+        let dist = if overlaps && look.y <= LOOK_DOWN_AT_FEET {
+            Some(0.0)
+        } else {
+            ray_box(eye, look, min, max).filter(|&t| t <= limit)
+        };
+        if let Some(t) = dist
+            && best.is_none_or(|(b, _)| t < b)
+        {
+            best = Some((t, cell));
+        }
+    }
+    best.map(|(_, c)| c)
+}
+
+/// Where the ray from `origin` along the unit `dir` first meets the box `min..max` (`0` from inside it).
+fn ray_box(origin: glam::Vec3, dir: glam::Vec3, min: glam::Vec3, max: glam::Vec3) -> Option<f32> {
+    let (mut t0, mut t1) = (0.0f32, f32::INFINITY);
+    for a in 0..3 {
+        if dir[a].abs() < 1e-8 {
+            if origin[a] < min[a] || origin[a] > max[a] {
+                return None;
+            }
+            continue;
+        }
+        let (n, f) = ((min[a] - origin[a]) / dir[a], (max[a] - origin[a]) / dir[a]);
+        t0 = t0.max(n.min(f));
+        t1 = t1.min(n.max(f));
+    }
+    (t0 <= t1).then_some(t0)
+}
+
 /// Cart roll speed in cells/tick. 0.08 cells/tick ≈ 1.6 blocks/s at 20 TPS — a
 /// gentle, readable trundle. Tuned in playtest.
 pub const CART_SPEED: f32 = 0.08;
@@ -684,9 +757,12 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
             world.get_block(cell.0, cell.1, cell.2) == rail::TRACK
                 && crate::meta::state(world.meta_at(cell.0, cell.1, cell.2)) != 0
         };
-        for (id, (pos, cart, ridden)) in
-            ecs.query_mut::<(&mut crate::entity::Position, &mut CartData, Option<&crate::entity::Ridden>)>()
-        {
+        for (id, (pos, cart, ridden, stop_at)) in ecs.query_mut::<(
+            &mut crate::entity::Position,
+            &mut CartData,
+            Option<&crate::entity::Ridden>,
+            Option<&mut StopAt>,
+        )>() {
             let was_moving = cart.speed > 0.0;
             // R-J3a-3 — a cart that has just taken a rider starts counting again: the rider rides the run-up.
             let occupied = ridden.is_some();
@@ -706,6 +782,15 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
                 run_up = counted;
             });
             *cart = moved;
+            // Rail polish — a brake set for this cell parks the cart on its centre, once.
+            if let Some(stop) = stop_at
+                && stop.0 == Some(cart.cell)
+                && cart.speed > 0.0
+            {
+                cart.speed = 0.0;
+                cart.progress = 0.0;
+                stop.0 = None;
+            }
             // A stop starts the count again.
             cart.run_up = if cart.speed > 0.0 { run_up } else { 0 };
             cart.was_ridden = occupied;
@@ -750,6 +835,30 @@ pub fn tick_carts(ecs: &mut hecs::World, world: &mut crate::world::World) -> Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rail polish — Use takes a parked cart the player stands in while looking down at it, and one whose body
+    /// the crosshair is on above the track slab; never one behind the block the crosshair is on, out of reach,
+    /// or one the player stands in while looking ahead.
+    #[test]
+    fn use_takes_the_cart_the_player_stands_in_or_looks_at() {
+        use glam::Vec3;
+        let cell = (4, 64, 7);
+        let feet = Vec3::new(4.5, 64.0, 7.5);
+        let eye = feet + Vec3::Y * 1.62;
+        let down = Vec3::new(0.0, -0.9, -0.44);
+        assert_eq!(cart_to_use(eye, down, 4.5, feet, Some(2.0), [cell]), Some(cell), "standing in it, looking down past it");
+        assert_eq!(cart_to_use(eye, Vec3::NEG_Z, 4.5, feet, None, [cell]), None, "standing in it, looking ahead");
+        assert_eq!(cart_to_use(eye, down, 4.5, feet, None, [(9, 64, 7)]), None, "a cart elsewhere, not in the look");
+        // From two cells back, looking at the cart's body (the ray meets its cell above the slab).
+        let feet = Vec3::new(4.5, 64.0, 9.5);
+        let eye = feet + Vec3::Y * 1.62;
+        let at_body = (Vec3::new(4.5, 64.6, 7.5) - eye).normalize();
+        assert_eq!(cart_to_use(eye, at_body, 4.5, feet, None, [cell]), Some(cell), "the crosshair on the cart's body");
+        assert_eq!(cart_to_use(eye, at_body, 4.5, feet, Some(1.0), [cell]), None, "a block nearer than the cart");
+        assert_eq!(cart_to_use(eye, at_body, 1.5, feet, None, [cell]), None, "out of reach");
+        let nearer = (4, 64, 8);
+        assert_eq!(cart_to_use(eye, at_body, 4.5, feet, None, [cell, nearer]), Some(nearer), "the nearer of two in the look");
+    }
 
     /// C3c-2 — the guard sees a cart on its cell, and only there.
     #[test]
