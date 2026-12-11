@@ -214,7 +214,7 @@ mod tests {
     use crate::build_guide;
 
     fn cell(rx: u8, ry: u8, rz: u8, b: BlockId) -> CapturedCell {
-        CapturedCell { rx, ry, rz, block_id: b }
+        CapturedCell { rx, ry, rz, block_id: b, meta: 0 }
     }
 
     /// A 2×2 floor + a single block on the layer above (an L of 5 cells).
@@ -350,7 +350,7 @@ mod tests {
 
         let verify = |world: &HashMap<(i32, i32, i32), BlockId>| {
             build_guide::verify(&cells, origin, |x, y, z| {
-                *world.get(&(x, y, z)).unwrap_or(&block::AIR)
+                (*world.get(&(x, y, z)).unwrap_or(&block::AIR), 0)
             })
         };
 

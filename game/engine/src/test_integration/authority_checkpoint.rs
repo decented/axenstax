@@ -524,7 +524,7 @@ fn a_stale_chunk_file_under_a_live_empty_section_restores_empty() {
     let anchor = (planned.0, planned.1 - 1, planned.2);
     let mut plan = PlanData::debug_3x3_stone();
     (plan.width, plan.depth, plan.height) = (1, 1, 1);
-    plan.cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: OAK_PLANKS }];
+    plan.cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: OAK_PLANKS, meta: 0 }];
     a.server.world.construction_anchors.insert(
         anchor,
         ConstructionAnchorData {

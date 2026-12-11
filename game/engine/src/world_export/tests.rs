@@ -643,7 +643,7 @@ fn no_production_plan_has_an_author() {
     clean("small_hut", &PlanData::small_hut());
     clean(
         "from_imported",
-        &PlanData::from_imported("Imported".into(), 1, 1, 1, vec![plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE }]),
+        &PlanData::from_imported("Imported".into(), 1, 1, 1, vec![plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }]),
     );
     clean("the Satoshi starter hut", &crate::satoshi::starter_hut_plan());
     // The bundled registry (village generation's plans, with their synthetic self-links).

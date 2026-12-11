@@ -2488,7 +2488,7 @@ against the slice before allocating.
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69) +
-      `SAVE_LAYOUT_REVISION` (18 today, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 87. The current `SAVE_FORMAT_VERSION` is `87` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (19 today, Plans carrying block state: a version-3 `PlanData` appends one state byte per cell after its mark, a nested change as 14 was, no new field, above 18, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 88. The current `SAVE_FORMAT_VERSION` is `88` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2745,6 +2745,32 @@ against the slice before allocating.
       0, `is_master` false, `authored_in` "creative" or "survival"), so `plan_builds::build_key` is the same as the original's;
       a shipped Plan's award keeps its shipped name. It is **kept** only if it is sound (each side 1 to 32, at least one cell,
       every cell inside the sizes, every block known and not Air) and its store encoding is at most 1 MiB.
+      - **Block state in a Plan (format 88, 2026-12-11).** A Plan cell carries its block's state
+        (`CapturedCell::meta`): what `plan_meta::kept` keeps of the world's meta byte (§1.3's facing, state and aux),
+        the part that says how the block was built and none of its running state: a stair's facing and upside-down bit;
+        a slab's half; a door's facing, top bit, open bit and hinge (aux bit 0); a trapdoor's and gate's facing and state;
+        a bed's facing and foot bit; a sign's, item frame's, button's and lever's facing (not a lever's latch); a torch's
+        or ladder's recorded wall (the whole byte, only when it carries the recorded-face signature); a hanging lantern's
+        bit; a piston's, dispenser's, dropper's and power device's facing; a snow layer's depth. Everything else is 0
+        (water and lava levels, a shelf's fill, a crop's kind, connecting blocks). The binary form of a cell is
+        unchanged (four fields); a `PlanData` of version 3 (`plan::META_PLAN_VERSION`) encodes, after `mark`,
+        `cell_meta: Vec<u8>` of exactly one byte per cell, in cell order, and a reader refuses any other length. A Plan
+        is lifted to version 3 (`PlanData::lift_for_state`) only when a cell has a state, so every Plan without one
+        (every Plan written before) encodes, marks and hashes exactly as before; encoding a state on a lower version is
+        an error. The design hash (`plan_wash::design_hash`) hashes each cell of a version-3 Plan as six bytes, the
+        state after the block id. A sound Plan's every state is its own kept byte, and only a version-3 Plan has any
+        (`plan_wash::is_sound`), so the keep, a file and an upload refuse running state. The by-name form
+        (`.plan.json`) writes a cell's `meta` only when it is not 0. **A turn** rotates each state with its cell
+        (`plan_meta::rotate`: North to East to South to West, as `plan::rotate_cells` turns positions); a door's hinge
+        bit names a world axis, so it is chosen again so the open door swings to the turned wall. **Two-cell blocks**:
+        a capture leaves out a door's top half and a bed's head when their first cell is captured too; the stamp
+        (`plan::tick_build_reporting`) writes each stamped cell's state and then the second cell
+        (`plan_meta::companion`, `use_edits::door_top_meta`, `bed::head_meta`) into air no guard keeps, with the
+        first cell's author and free bit, at no cost, as a hand does: one door item builds one door. A Plan of
+        version 1 or 2 writes state 0 under every block it stamps and no second cell. A power device a stamp makes
+        faces the cell's state. The ghost and the guided build draw each cell in its own shape
+        (`plan_meta::ghost_boxes`), and the guide marks the right block standing the wrong way as wrong
+        (`plan_meta::guide_matches`: the facing and the stair, trapdoor or door half a hand can choose).
       - **`None` and `Some`.** `None` means "this world's old plaques have not been migrated yet". A world restored awake always
         saves `Some`, empty or not; a world opened asleep (both worlds of a two-world `--no-lend` host) saves back what it
         loaded, `None` included, byte for byte when nothing was dropped; a joined client keeps nothing (`None`).

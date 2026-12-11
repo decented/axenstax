@@ -1800,7 +1800,7 @@ pub(crate) fn a_handed_over_plan_is_presettled_by_the_successor() {
     let anchor = (400, 63, 420);
     let mut design = PlanData::debug_3x3_stone();
     (design.width, design.depth, design.height) = (3, 1, 1);
-    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK, meta: 0 }).collect();
     let mut world = World::new();
     world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);
     world.place_player_block(anchor.0, anchor.1 + 1, anchor.2, PLANK);
@@ -1878,7 +1878,7 @@ pub(crate) fn a_handed_over_crew_resumes_at_its_pace() {
     let anchor = (400, 63, 420);
     let mut design = PlanData::debug_3x3_stone();
     (design.width, design.depth, design.height) = (10, 1, 1);
-    design.cells = (0..10u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: STONE }).collect();
+    design.cells = (0..10u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: STONE, meta: 0 }).collect();
     let mut world = World::new();
     world.pace = 2;
     world.set_block(anchor.0, anchor.1, anchor.2, crate::block::DIRT);

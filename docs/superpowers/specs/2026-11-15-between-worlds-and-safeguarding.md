@@ -1288,23 +1288,34 @@ disk. No protocol, `WorldSave` field or block was added.
 ships one ready-made Plan, the **Railway Station**, so a player can put a working layout down without knowing
 them. The owner asked for it to look like a station ("Can't be just a box"): a small country station.
 
-**What it is** (`station_plan.rs`, `railway_station_plan()`): 8 cells across, 20 along, 8 high, built only
-from blocks the registry already has. A cobblestone deck under every column; the buffer and 16 run-up cells of
-Track, and no other track; full stone posts either side of the buffer up to the Gate Arch keystone, three
-above it, with the two cells between clear; the Signal Lamp on the deck beside the last run-up cell, under a
-stone slab hood, with a fence lamp post behind it; a cobblestone end wall behind the arch; a cornice of slabs
-and cobblestone wall caps with a lantern on each over the posts. Beside the run-up, a raised platform (a
-stone edge and oak boards) with a slab step at the far end, benches (spruce slabs), a spruce canopy on two
-spruce fence posts whose edge overhangs the track at three clear cells over the rails, and a waiting room
-(spruce log corners, a cobblestone course and oak plank walls, glass pane windows, an open doorway, benches and
-a ticket desk with a lantern inside, a pitched spruce roof with a chimney). Across the track, a lineside oak
-fence with three lanterns. The deck is level, so the run-up is level wherever the station stands.
+**What it is** (`station_plan.rs`, `railway_station_plan()`): 8 cells across, 20 along, 10 high, built only
+from blocks the registry already has. A cobblestone deck under every column, with a gravel ballast bed under
+the line from behind the arch to past the lamp; the buffer and 16 run-up cells of Track, and no other track;
+the Signal Lamp on the deck beside the last run-up cell, under a stone slab hood, with a fence lamp post behind
+it. **The arch is the station's front door** (second look, 2026-12-11, after the first renders showed it as a
+grey lump behind an end wall): two stone piers two cells deep either side of the buffer (full blocks from the
+buffer up to the keystone, as `layout_of` needs) rise two cells above the keystone into towers, with the Gate
+Arch keystone set in their face, stone behind it, a slab between the tower tops, a stone-stair hood over the
+opening on the run-up side, and a lantern on a wall cap on each tower; nothing stands behind the opening, so
+the keystone and the two clear cells under it are seen from the approach and from the platform. A lower stone
+buttress on the platform side steps down with stairs, and a lamp on a wall stands each side of the arch at eye
+height. **The line is open to view:** no fence beside it, only two lamp posts and the signal's. Beside the
+run-up, a raised platform (a stone edge and oak boards) with stone steps climbing onto it at the far end and
+benches (spruce stairs, their backs to the east, facing the track). A waiting room (spruce log corners, a
+cobblestone course and oak plank walls, glass pane windows, a spruce door onto the platform, stair benches
+against the back wall and a ticket desk with a lantern inside, a plank ceiling) sits under **one pitched roof**
+of spruce stairs that runs on over the platform as its canopy: it climbs from an eave over the track (three
+clear cells over the rails) and from the room's back wall to a ridge capped with spruce slabs, overhangs the
+room at each end, and rests on a spruce beam over the room's front wall and spruce fence posts where the room
+ends, with a cobblestone chimney through the back slope. The deck is level, so the run-up is level wherever
+the station stands.
 
-**Only stateless blocks.** A Plan cell holds a block id and no state (meta 0), and a Plan's turn does not
-turn a block's facing. So the station uses only blocks that look right that way: bottom slabs, connecting
-fences, walls and panes (their arms come from their neighbours), standing lanterns (each on a solid block),
-upright logs. It has no stairs (they would all face one way) and no door (a Plan cannot set a door's two
-halves): the waiting room has an open doorway.
+**Block state (2026-12-11).** Plans now carry each cell's block state (Spec 02 §8, "Block state in a
+Plan"), so the station is a version-3 Plan with real stairs and a door, and they turn with it: in each of the
+four turns every bench keeps its back to the wall, the roof climbs to its ridge and the steps climb onto the
+platform, and the door faces out of the doorway (`station_plan` tests). The door is its bottom half only
+(`station_plan::DOOR`, facing east, closed, left hinge): the build writes the top half with it, as a hand
+does, so it costs one door. Fences, walls, panes, standing lanterns and upright logs need no state.
 
 **Where players get it.** The Drafting Table's window has a third action of its own, **Ready-made Plans**
 (`drafting_ui::TableAction::ReadyMade`), listing the Railway Station with one line under it ("A station with
@@ -1327,9 +1338,9 @@ Plans are already drawn, so the ready-made list sits there.
 **Placing and cost.** It is placed and built as every Plan is (Spec 05; the ghost, any of four turns, Auto or
 Guided). The ordinary rule holds: every column needs solid ground at the anchor's level and the volume must
 be empty, so the deck evens out the run-up on flat ground but does not bridge a drop. Building it costs its
-real blocks (529 cells: 193 cobblestone, 29 stone, 10 stone slabs, 3 cobblestone walls, 79 oak planks, 15 oak
-fence posts, 87 spruce planks, 58 spruce slabs, 12 spruce logs, 6 spruce fence posts, 10 glass panes,
-8 lanterns, 17 Track, 1 Gate Arch, 1 Signal Lamp); nothing is free that is not free today
+real blocks (528 cells: 160 cobblestone, 19 gravel, 50 stone, 8 stone stairs, 3 stone slabs, 5 cobblestone
+walls, 103 oak planks, 6 oak fence posts, 34 spruce planks, 72 spruce stairs, 11 spruce slabs, 12 spruce logs,
+6 spruce fence posts, 1 spruce door, 10 glass panes, 9 lanterns, 17 Track, 1 Gate Arch, 1 Signal Lamp); nothing is free that is not free today
 (a place's free materials apply as to any Plan). A line is still set at the arch by hand (§5.2), and the
 far end still needs its own arch.
 
@@ -1338,8 +1349,9 @@ far end still needs its own arch.
 every track cell has two clear cells over it; every lantern is held (`support::is_supported`); the Plan is
 sound, built in, resolved by marker, its awarded form keepable, and every block is one a Survival player can
 gather or craft; the draw costs one paper in Survival and none in Creative, and a refused draw (no paper, no
-room, a Spectator) changes nothing. No protocol or save format change. An ignored GPU test, `station_plan_shot`, renders three views of the built
-station to PNG (`STATION_SHOT_DIR`).
+room, a Spectator) changes nothing. The station itself needs no protocol or save change. An ignored GPU test, `station_plan_shot`, renders five views of the built
+station to PNG (`STATION_SHOT_DIR`, names led by `STATION_SHOT_PREFIX`). The block-state version (protocol 119,
+save 88, Spec 02 §8) adds a test that every stair and the door face the turned way in all four turns.
 
 ## 6. Red-line check
 

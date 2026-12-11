@@ -125,7 +125,13 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 69;
 /// 18 (Tier 3 S8b P1, the blimp): an appended pet row (`SavedTamedPetData::Blimp { gas }`) and material id
 /// 169 (the Blimp Envelope), which an older reader cannot decode (precedent: revision 16, the hook). No new
 /// field: the footer is 87 = 69 fields + revision 18.
-pub const SAVE_LAYOUT_REVISION: u32 = 18;
+///
+/// 19 (Plans carry block state): a nested change, as 14 was. A `PlanData` of version 3
+/// (`plan::META_PLAN_VERSION`) appends one state byte per cell after its mark (`plan_codec`), so an older
+/// build could not decode a Plan with stairs or a door in a bag, chest, grave, the keep or `plan_store`. Every
+/// older body still decodes and re-encodes byte for byte (a Plan with no state keeps its version). No new
+/// field: the footer is 88 = 69 fields + revision 19.
+pub const SAVE_LAYOUT_REVISION: u32 = 19;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
 /// Monotonic: both terms only ever increase.
@@ -180,7 +186,8 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 83     | 68     | 15       | Tier 3 S12a, the Gate Arch and Signal Lamp (blocks 386, 387), the lines | `gates` |
 /// | 84     | 68     | 16       | Tier 3 S8a, the Gas Works (block 388), and S8g-1's Grappling Hook (tool variant) | `gates` |
 /// | 86     | 69     | 17       | Tier 3 S9, the Great Works (blocks 389 to 392)    | `works`           |
-/// | 87     | 69     | 18       | Tier 3 S8b, the blimp pet row and the Blimp Envelope (this build) | `works` |
+/// | 87     | 69     | 18       | Tier 3 S8b, the blimp pet row and the Blimp Envelope | `works` |
+/// | 88     | 69     | 19       | Plans carry block state (a version-3 Plan's state bytes) (this build) | `works` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
 /// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,
@@ -225,6 +232,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (84, &[68]),
     (86, &[69]),
     (87, &[69]),
+    (88, &[69]),
 ];
 
 /// The field counts a footer `version` was written with (empty for a footer the
@@ -570,21 +578,22 @@ mod tests {
     /// loading them as AIR and saving the holes back.
     #[test]
     fn a_world_written_now_carries_the_building_variants_version() {
+        // 88 as of Plans carrying block state (layout revision 19: a version-3 Plan's state bytes, no field), over
         // 87 as of Tier 3 S8b P1 (layout revision 18: the blimp pet row and the Blimp Envelope, no field), over
         // 86 as of Tier 3 S9-2 (field 69, `works`, and layout revision 17: the Great Works blocks 389 to 392), over
         // 84 as of Tier 3 S8a (layout revision 16: the Gas Works, block 388, and device tag 18), over
         // 83 as of Tier 3 S12a (field 68, `gates`, and layout revision 15: the Gate Arch and the Signal Lamp,
         // blocks 386 and 387), over 81 as of Tier 3 S11 (fields 66 and 67, `plan_makers` and `plan_marks`, and layout revision 14: the mark key on a Plan and a plaque row), over 78 = main 0.2.42 merged into Tier 3 (layout revision 13: Cobbled Deepslate, block 385, beside Tier 3's blocks 381..=384), over 77 = Tier 3 S6a's `plan_keep` field (65), 76 = Tier 3 S5's Bloomery (block 384, layout revision 12), 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64) and main 0.2.42's Cobbled Deepslate (63 fields + layout revision 10), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378).
-        assert_eq!(SAVE_FORMAT_VERSION, 87, "69 fields + layout revision 18");
+        assert_eq!(SAVE_FORMAT_VERSION, 88, "69 fields + layout revision 19");
         // The world holds no new block, and still carries the new version.
         let bytes = encode_world_save(&minimal_world_save_for_tests(5)).unwrap();
-        assert_eq!(split_save_footer(&bytes).1, Some(87));
+        assert_eq!(split_save_footer(&bytes).1, Some(88));
         assert!(check_version(split_save_footer(&bytes).1).is_ok(), "this build opens its own save");
         // A build that stopped at 84 refuses this footer (86 > 84) the same
-        // way this build refuses 87: `check_version` is the one rule.
+        // way this build refuses 89: `check_version` is the one rule.
         assert_eq!(
-            check_version(Some(87 + 1)),
-            Err(WorldSaveError::NewerVersion { found: 88, supported: 87 }),
+            check_version(Some(88 + 1)),
+            Err(WorldSaveError::NewerVersion { found: 89, supported: 88 }),
             "a footer one version past this build is refused"
         );
         let mut next = bincode::serialize(&minimal_world_save_for_tests(5)).unwrap();

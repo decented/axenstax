@@ -962,7 +962,7 @@ mod tests {
     use crate::plan::PlanLicense;
 
     fn cell(rx: u8, ry: u8, rz: u8, b: BlockId) -> CapturedCell {
-        CapturedCell { rx, ry, rz, block_id: b }
+        CapturedCell { rx, ry, rz, block_id: b, meta: 0 }
     }
 
     fn plan_with_cells(cells: Vec<CapturedCell>) -> PlanData {

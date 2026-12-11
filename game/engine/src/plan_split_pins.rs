@@ -53,8 +53,8 @@ fn scene() -> (World, PlanData) {
     plan.cells = Vec::new();
     for x in 0..3u8 {
         for z in 0..2u8 {
-            plan.cells.push(CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE });
-            plan.cells.push(CapturedCell { rx: x, ry: 1, rz: z, block_id: block::OAK_PLANKS });
+            plan.cells.push(CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE, meta: 0 });
+            plan.cells.push(CapturedCell { rx: x, ry: 1, rz: z, block_id: block::OAK_PLANKS, meta: 0 });
         }
     }
     (w, plan)
@@ -147,7 +147,7 @@ fn footprint_columns_turn_with_the_plan_and_refuse_overflow() {
     assert_eq!(footprint_columns(&plan, (0, i32::MAX, 0), 0), None, "y overflow");
     assert_eq!(footprint_columns(&plan, (0, 60, 0), 4), None, "rot 4");
     let mut bad = plan.clone();
-    bad.cells.push(CapturedCell { rx: 3, ry: 0, rz: 0, block_id: block::STONE });
+    bad.cells.push(CapturedCell { rx: 3, ry: 0, rz: 0, block_id: block::STONE, meta: 0 });
     assert_eq!(footprint_columns(&bad, (0, 60, 0), 1), None, "a cell outside its own footprint");
 }
 

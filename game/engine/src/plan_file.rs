@@ -345,7 +345,7 @@ pub fn open(path: &std::path::Path) -> Result<Admitted, FileRefusal> {
 
 /// T3, T4, T5 — the one admission path for a Plan body from outside this world (a file, a folio draw). Pure:
 /// nothing in any world changes; [`record`] does that once the Plan is held. In order: blank again; a Plan
-/// version newer than this build knows (above [`MARKED_PLAN_VERSION`]) refused as [`FileRefusal::Malformed`]
+/// version newer than this build knows (above [`crate::plan::NEWEST_PLAN_VERSION`]) refused as [`FileRefusal::Malformed`]
 /// (ruling R-H3a-2: one this build cannot read); refused unless sound; the mark kept only when it checks out against the recomputed design hash (a version-1 body
 /// carries none), each ancestor likewise (`None` in its place), the newest [`MAX_ANCESTORS`]; every chain
 /// hash rebuilt ([`rebuild_chain`]); washed (the generated name, not a Master); the mark key put back.
@@ -357,7 +357,7 @@ pub fn admit(incoming: Incoming) -> Result<Admitted, FileRefusal> {
     // signed over them no longer checks out).
     crate::works::scrub::strip_cells(&mut plan.cells);
     plan.marker = None;
-    if plan.version > MARKED_PLAN_VERSION {
+    if plan.version > crate::plan::NEWEST_PLAN_VERSION {
         return Err(FileRefusal::Malformed);
     }
     if !crate::plan_wash::is_sound(&plan, crate::plan_wash::blocks()) {

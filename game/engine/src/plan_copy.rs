@@ -471,7 +471,7 @@ pub fn canonical_copy(kept: &PlanData) -> PlanData {
 }
 
 /// Tier 3 S6b-1 — is `body` a canonical unmarked copy, exactly as a host hands one ([`canonical_copy`])? No
-/// marker, no mark, not a Master, a version this build reads (at most `plan::MARKED_PLAN_VERSION`; soundness does
+/// marker, no mark, not a Master, a version this build reads (at most `plan::NEWEST_PLAN_VERSION`; soundness does
 /// not check it), sound, and either its own canonical copy (washed, with the chain rebuilt from its own design
 /// hash) or one of the awarded shipped forms. A joined client refuses any body that is not.
 // The joined client's check (`plan_copy_client`); dead on the web, which joins nothing.
@@ -480,7 +480,7 @@ pub fn is_canonical_copy(body: &PlanData) -> bool {
     body.marker.is_none()
         && body.mark.is_none()
         && !body.is_master
-        && body.version <= crate::plan::MARKED_PLAN_VERSION
+        && body.version <= crate::plan::NEWEST_PLAN_VERSION
         && crate::plan_wash::is_sound(body, crate::plan_wash::blocks())
         && ((crate::plan_wash::is_washed(body) && *body == canonical_copy(body))
             || crate::plan_wash::shipped_awards().contains_key(&crate::plan::marker(body)))

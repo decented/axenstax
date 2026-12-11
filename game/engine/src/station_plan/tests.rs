@@ -111,6 +111,62 @@ fn every_attached_block_is_held_once_built() {
     }
 }
 
+/// The stairs and the door face the way the station was drawn, turned with it, in all four turns: every cell
+/// with a state stands where the turned Plan puts it with the turned state (a bench's back to the wall, the roof
+/// pitched up to its ridge, the steps climbing onto the platform), and the door stands whole, its top half over
+/// its bottom, closed, facing out of the doorway turned.
+#[test]
+fn the_stairs_and_the_door_face_the_right_way_in_every_turn() {
+    use crate::meta::{facing, Facing};
+    use crate::plan::{rotate_cells, stamp_destination};
+    use crate::plan_meta::turn;
+    let plan = railway_station_plan();
+    let stated = plan.cells.iter().filter(|c| c.meta != 0).count();
+    assert!(stated >= 30, "benches, roof, steps and the door carry a state ({stated})");
+    let stairs = spruce(VShape::Stairs);
+    for rotations in 0..4u8 {
+        let w = built(rotations);
+        let turned = rotate_cells(&plan.cells, rotations, plan.width, plan.depth);
+        for (cell, before) in turned.iter().zip(&plan.cells) {
+            let (x, y, z) = stamp_destination(ANCHOR, cell);
+            assert_eq!(w.get_block(x, y, z), cell.block_id, "turn {rotations}: {:?}", (x, y, z));
+            if cell.meta != 0 {
+                assert_eq!(w.meta_at(x, y, z), cell.meta, "turn {rotations}: the state at {:?}", (x, y, z));
+            }
+            if before.block_id == stairs || before.block_id == block::STONE_STAIRS {
+                assert_eq!(facing(cell.meta), turn(facing(before.meta), rotations), "turn {rotations}: a stair turns");
+            }
+        }
+        // The door: one, whole, closed, facing east turned.
+        let doors = cells_of(&w, spruce(VShape::Door));
+        assert_eq!(doors.len(), 2, "turn {rotations}: one door, two halves");
+        let (bottom, top) = if doors[0].1 < doors[1].1 { (doors[0], doors[1]) } else { (doors[1], doors[0]) };
+        assert_eq!((top.0, top.1, top.2), (bottom.0, bottom.1 + 1, bottom.2), "turn {rotations}: the top over the bottom");
+        let (bm, tm) = (w.meta_at(bottom.0, bottom.1, bottom.2), w.meta_at(top.0, top.1, top.2));
+        assert!(!crate::block_shape::door_is_top(bm) && crate::block_shape::door_is_top(tm), "turn {rotations}");
+        assert!(!crate::block_shape::is_open(bm) && !crate::block_shape::is_open(tm), "turn {rotations}: closed");
+        assert_eq!(facing(bm), turn(Facing::East, rotations), "turn {rotations}: the door turns");
+        assert_eq!(facing(tm), facing(bm));
+        assert_eq!(crate::two_cell::companion(&w, [bottom.0, bottom.1, bottom.2]), Some([top.0, top.1, top.2]), "a pair");
+        // One door item builds it: the Plan holds the bottom half only.
+        assert_eq!(plan.cells.iter().filter(|c| c.block_id == spruce(VShape::Door)).count(), 1);
+    }
+}
+
+/// The station is a Plan with block state: version 3, and its state is in its design hash.
+#[test]
+fn the_station_carries_its_state_in_its_design() {
+    let plan = railway_station_plan();
+    assert_eq!(plan.version, crate::plan::META_PLAN_VERSION);
+    let mut flat = plan.clone();
+    for c in &mut flat.cells {
+        c.meta = 0;
+    }
+    assert_ne!(crate::plan_wash::design_hash(&flat), crate::plan_wash::design_hash(&plan), "the state is hashed");
+    let bytes = bincode::serialize(&plan).unwrap();
+    assert_eq!(bincode::deserialize::<PlanData>(&bytes).unwrap(), plan, "and survives an encoding");
+}
+
 /// The Plan is a sound, built-in shipped Plan, its awarded form keepable (a plaque may keep it), resolved by
 /// every client without a stored body; it uses only blocks a Survival player can get, the Gate Arch, the
 /// Signal Lamp and the track among them, at full price (nothing is free).
@@ -131,8 +187,8 @@ fn the_plan_is_built_in_sound_and_costs_its_real_blocks() {
     assert_eq!(count(block::SIGNAL_LAMP), 1);
     assert_eq!(count(crate::rail::TRACK), RUN_UP_CELLS + 1);
     assert!(count(block::COBBLESTONE) as usize >= usize::from(WIDTH) * usize::from(DEPTH), "the deck");
-    // Mined, or smelted (stone), or crafted from a recipe card.
-    let gathered = [block::COBBLESTONE, block::STONE, block::SPRUCE_LOG];
+    // Mined or dug, or smelted (stone), or crafted from a recipe card.
+    let gathered = [block::COBBLESTONE, block::STONE, block::SPRUCE_LOG, block::GRAVEL];
     let reg = block::BlockRegistry::new();
     for (id, n) in &counts {
         assert!(
@@ -211,8 +267,8 @@ mod table {
     }
 }
 
-/// A look at the built station on the GPU (no assertion beyond the frame being written): two views, saved as
-/// PNG files under `STATION_SHOT_DIR` (default `/tmp/station-shots`).
+/// A look at the built station on the GPU (no assertion beyond the frame being written): five views, saved as
+/// PNG files under `STATION_SHOT_DIR` (default `/tmp/station-shots`), each name led by `STATION_SHOT_PREFIX` (default `station-`).
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas — run: cargo test --lib -- --ignored station_plan_shot"]
@@ -248,10 +304,13 @@ fn station_plan_shot() {
     }
     renderer.sync_micro_models(&w.micro_registry);
     let views = [
-        ("station-platform.png", glam::Vec3::new(15.0, 70.0, 27.0), glam::Vec3::new(3.0, 63.0, 8.0)),
-        ("station-arch.png", glam::Vec3::new(-7.0, 67.0, 13.0), glam::Vec3::new(2.0, 63.5, 2.0)),
-        ("station-above.png", glam::Vec3::new(20.0, 82.0, -6.0), glam::Vec3::new(4.0, 62.0, 10.0)),
+        ("platform.png", glam::Vec3::new(15.0, 70.0, 27.0), glam::Vec3::new(3.0, 63.0, 8.0)),
+        ("arch.png", glam::Vec3::new(-7.0, 67.0, 13.0), glam::Vec3::new(2.0, 63.5, 2.0)),
+        ("above.png", glam::Vec3::new(20.0, 82.0, -6.0), glam::Vec3::new(4.0, 62.0, 10.0)),
+        ("approach.png", glam::Vec3::new(1.5, 65.0, 32.0), glam::Vec3::new(1.5, 63.0, 1.0)),
+        ("from-platform.png", glam::Vec3::new(3.5, 63.6, 15.0), glam::Vec3::new(1.5, 63.5, 1.0)),
     ];
+    let prefix = std::env::var("STATION_SHOT_PREFIX").unwrap_or_else(|_| "station-".to_string());
     for (name, eye, target) in views {
         let view = glam::camera::rh::view::look_at_mat4(eye, target, glam::Vec3::Y);
         let proj = glam::camera::rh::proj::directx::perspective(60.0_f32.to_radians(), width as f32 / height as f32, 0.1, 300.0);
@@ -268,7 +327,7 @@ fn station_plan_shot() {
             carried: crate::camera::CARRIED_LIGHTS_OFF,
         };
         renderer.update_camera(0, &camera);
-        let path = format!("{dir}/{name}");
+        let path = format!("{dir}/{prefix}{name}");
         renderer.render_to_png(&path);
         assert!(std::path::Path::new(&path).exists(), "{path} written");
     }

@@ -40,7 +40,7 @@ pub(super) fn plan(name: &str, height: u8, mut cell: impl FnMut(u8, u8, u8) -> O
         for rx in 0..SIDE {
             for rz in 0..SIDE {
                 if let Some(block_id) = cell(rx, ry, rz) {
-                    cells.push(CapturedCell { rx, ry, rz, block_id });
+                    cells.push(CapturedCell { rx, ry, rz, block_id, meta: 0 });
                 }
             }
         }

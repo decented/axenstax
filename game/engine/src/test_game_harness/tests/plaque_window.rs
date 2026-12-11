@@ -37,7 +37,7 @@ pub(super) fn boot(tag: &str, routing: LocalRouting) -> HeadlessGame {
 pub(super) fn design(name: &str, n: u8) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
-    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     (p.width, p.depth, p.height) = (n, 1, 1);
     p.derivation_chain = vec![crate::plan::DerivationLink {
         author_npub: String::new(),

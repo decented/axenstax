@@ -141,8 +141,8 @@ fn no_item_path_yields_a_ribbon_or_a_work_plaque() {
     // its quote counts neither.
     let mut plan = PlanData::debug_3x3_stone();
     plan.height = 2;
-    plan.cells.push(CapturedCell { rx: 0, ry: 1, rz: 0, block_id: block::WORK_PLAQUE });
-    plan.cells.push(CapturedCell { rx: 2, ry: 1, rz: 2, block_id: block::RIBBON });
+    plan.cells.push(CapturedCell { rx: 0, ry: 1, rz: 0, block_id: block::WORK_PLAQUE, meta: 0 });
+    plan.cells.push(CapturedCell { rx: 2, ry: 1, rz: 2, block_id: block::RIBBON, meta: 0 });
     let quote = crate::places::hooks::paid_cells(&World::new(), &plan, (10, 64, 10), 0);
     assert_eq!(quote.get(&block::STONE), Some(&9), "the stones are quoted");
     assert!(crate::works::NEVER_AN_ITEM.iter().all(|b| !quote.contains_key(b)), "the quote counts neither");
@@ -332,8 +332,8 @@ fn a_capture_of_only_never_items_is_refused_as_empty() {
 fn a_builder_commission_quotes_no_never_item_cell() {
     let mut plan = PlanData::debug_3x3_stone();
     plan.height = 2;
-    plan.cells.push(CapturedCell { rx: 0, ry: 1, rz: 0, block_id: block::WORK_PLAQUE });
-    plan.cells.push(CapturedCell { rx: 2, ry: 1, rz: 2, block_id: block::RIBBON });
+    plan.cells.push(CapturedCell { rx: 0, ry: 1, rz: 0, block_id: block::WORK_PLAQUE, meta: 0 });
+    plan.cells.push(CapturedCell { rx: 2, ry: 1, rz: 2, block_id: block::RIBBON, meta: 0 });
     let counts = crate::builder::cell_block_counts(&plan);
     assert_eq!(counts, vec![(block::STONE, 9)], "the stones only");
 }

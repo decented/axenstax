@@ -119,14 +119,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
     // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages. Protocol 118
     // (Tier 3 S12d, joiners ride out): the same Python reproduced all three 117 values exactly (e4a8ed26.., b6abfd0a..,
-    // ac4ddd73..) and gives the 118 fence and both messages below.
+    // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 (Plans carry block state): the same Python
+    // reproduced all three 118 values exactly (6adddc6b.., 79ee9892.., b46dcbc7..) and gives the 119 fence and both
+    // messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "6adddc6b3bfb1ce19f05f89c42ca74c922bdd62597cd608af0bcdb86be602f19"
+        "5d5a68806653e769eaf2c87bab6f0b07d37fc21dbfabd95121434c93ace4a649"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -134,7 +136,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "79ee98929d97918f22fce4fc3a5270af13d17429b2be420560cbbe667046be25"
+        "81512062ea2350f04f382e7d19580a82e1ef693da819bb76918d287fead74f29"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -151,7 +153,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "b46dcbc7665ee24d70f7034ab75f09bc5a69342e828cf9be3c0cc6cc7379c448"
+        "5d2ba6701eaa9b8a1dc01a2b9df02add47530860b6c4a14aba9a17ae719a00dd"
     );
 }
 

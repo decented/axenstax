@@ -22,8 +22,8 @@ fn player_plan() -> PlanData {
         depth: 1,
         height: 1,
         cells: vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 },
         ],
         authored_in: "survival".into(),
         develop_state: DevelopState::Developed,
@@ -123,9 +123,9 @@ fn a_body_that_is_not_a_canonical_copy_is_refused() {
             b
         }),
         ("washed with the supplied hashes", washed(&twelve_links())),
-        ("version 3", {
+        ("a version newer than this build reads", {
             let mut b = good.clone();
-            b.version = 3;
+            b.version = crate::plan::NEWEST_PLAN_VERSION + 1;
             let mut b = washed(&b);
             crate::plan_wash::rebuild_chain(&mut b, &[]);
             let b = washed(&b);
@@ -141,12 +141,15 @@ fn a_body_that_is_not_a_canonical_copy_is_refused() {
 }
 
 #[test]
-fn version_2_with_no_mark_is_a_canonical_copy_and_version_3_is_not() {
+fn versions_2_and_3_with_no_mark_are_canonical_copies_and_a_newer_one_is_not() {
     let mut v = washed(&player_plan());
     v.version = crate::plan::MARKED_PLAN_VERSION;
     let at = canonical_copy(&washed(&v));
     assert!(is_canonical_copy(&at));
-    v.version = crate::plan::MARKED_PLAN_VERSION + 1;
+    v.version = crate::plan::META_PLAN_VERSION;
+    let stated = canonical_copy(&washed(&v));
+    assert!(is_canonical_copy(&stated), "a Plan that carries block state");
+    v.version = crate::plan::NEWEST_PLAN_VERSION + 1;
     let over = canonical_copy(&washed(&v));
     assert!(!is_canonical_copy(&over));
 }

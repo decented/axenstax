@@ -328,7 +328,7 @@ fn a_guide_opened_by_the_confirmation_uses_the_stamps_destinations_and_gathers_o
         h.server.world.set_block(at.0, at.1, at.2, block::STONE);
     }
     let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers);
-    let statuses = build_guide::verify(&guide.cells, guide.origin, |x, y, z| h.server.world.get_block(x, y, z));
+    let statuses = build_guide::verify(&guide.cells, guide.origin, |x, y, z| (h.server.world.get_block(x, y, z), h.server.world.meta_at(x, y, z)));
     assert!(statuses.iter().all(|(_, s)| *s == CellStatus::Correct), "every cell is Correct at the stamp's height: {statuses:?}");
     for c in &cells {
         let at = plan::stamp_destination(anchor, c);
@@ -353,7 +353,7 @@ fn sixteen_stones(h: &mut TestHost) -> (PlanData, Cell) {
     plan.width = 4;
     plan.depth = 4;
     plan.height = 1;
-    plan.cells = (0..4u8).flat_map(|x| (0..4u8).map(move |z| CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE })).collect();
+    plan.cells = (0..4u8).flat_map(|x| (0..4u8).map(move |z| CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE, meta: 0 })).collect();
     for dx in 0..4 {
         for dz in 0..4 {
             h.server.world.set_block(60 + dx, Y - 1, 60 + dz, block::DIRT);

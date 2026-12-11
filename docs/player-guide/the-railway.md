@@ -61,16 +61,19 @@ You don't have to lay it out yourself. At a **Drafting Table**, under **Ready-ma
 Plans**, press **Draw** next to **Railway Station** (1 Blueprint Paper; free in
 Creative). You get a Plan of a whole little country station: the Gate Arch and its
 posts, the 16-cell run-up and the Signal Lamp all in the right places, plus a
-platform, a canopy, a waiting room and lamps.
+stone archway you can see through, the line on a gravel bed, a platform with steps
+and benches, a waiting room with a door under a pitched roof that runs on over the
+platform, and lamps. Turn it any way you like: the stairs and the door turn with it.
 
 1. Hold the Plan and **Place** it on **flat ground** (every column needs solid ground
    under it, and the space must be empty). You can turn it before you place it.
 2. Build it with **Auto** or **Guided**, like any Plan. It costs the real blocks,
    including **1 Gate Arch**, **1 Signal Lamp** and **17 Track**, and a lot of
    cobblestone, stone, oak and spruce. The ghost shows the full list. For the whole
-   station: 193 cobblestone, 29 stone, 10 stone slabs, 3 cobblestone walls, 79 oak
-   planks, 15 oak fence posts, 87 spruce planks, 58 spruce slabs, 12 spruce logs,
-   6 spruce fence posts, 10 glass panes, 8 lanterns, 17 Track, 1 Gate Arch and
+   station: 160 cobblestone, 19 gravel, 50 stone, 8 stone stairs, 3 stone slabs,
+   5 cobblestone walls, 103 oak planks, 6 oak fence posts, 34 spruce planks,
+   72 spruce stairs, 11 spruce slabs, 12 spruce logs, 6 spruce fence posts,
+   1 spruce door, 10 glass panes, 9 lanterns, 17 Track, 1 Gate Arch and
    1 Signal Lamp.
 3. When it's finished, **use the arch and set a line** to your friend (step 5 above).
    The Plan builds the railway, but you still need a friend with their own arch at the

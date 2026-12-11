@@ -3510,7 +3510,12 @@ pub struct ServerAnnouncePacket {
 ///   also goes to a joiner for a full run-up ride into any working arch with a line, and appends `lamp`
 ///   (the rider's lamp) and `dest_tag` (the line's tag), both judged at the ride, so the client dispatches
 ///   from the ride and not from its last packet 83. A v117 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 118;
+///
+/// v119 (Plans carry block state): a `PlanData` of version 3 (`plan::META_PLAN_VERSION`) appends
+///   `cell_meta: Vec<u8>` after its `mark`, one state byte per cell (`plan_codec`, `plan_meta`), in every
+///   packet that carries a Plan (an item in a window or a grant, packet 81's body, packet 86's upload). A
+///   v118 peer would misread one, so it is refused at join. Plans with no state encode as before.
+pub const PROTOCOL_VERSION: u32 = 119;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3744,7 +3749,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(super::PROTOCOL_VERSION, 118);
+        // v119 — Plans carry block state: a version-3 PlanData appends cell_meta after its mark.
+        assert_eq!(super::PROTOCOL_VERSION, 119);
     }
 
     #[test]
@@ -4593,7 +4599,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(PROTOCOL_VERSION, 118);
+        // v119 — Plans carry block state: a version-3 PlanData appends cell_meta after its mark.
+        assert_eq!(PROTOCOL_VERSION, 119);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

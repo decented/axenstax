@@ -16,7 +16,7 @@ fn unique(tag: &str) -> String {
 fn design(name: &str) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
-    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     (p.width, p.depth, p.height) = (3, 1, 1);
     p.derivation_chain = vec![crate::plan::DerivationLink {
         author_npub: String::new(),

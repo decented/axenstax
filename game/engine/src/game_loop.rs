@@ -2214,7 +2214,7 @@ impl super::GameState {
         }
         let origin = guide.origin;
         let statuses = crate::build_guide::verify(&guide.cells, origin, |x, y, z| {
-            self.world.get_block(x, y, z)
+            (self.world.get_block(x, y, z), self.world.meta_at(x, y, z))
         });
         // Build-along complete — every cell is Correct. Auto-clear the finished
         // wireframe and celebrate, so the player isn't left with a lingering
@@ -2256,7 +2256,9 @@ impl super::GameState {
             Vec::new()
         };
         let current_y = crate::build_guide::current_layer(&statuses);
-        let markers: Vec<((i32, i32, i32), [f32; 4])> = statuses
+        // Each cell in its own shape (a stair's step, a door's panel and top half), so the guide shows which
+        // way each block faces (`plan_meta::ghost_boxes`).
+        let markers: Vec<(([f32; 3], [f32; 3]), [f32; 4])> = statuses
             .iter()
             .enumerate()
             .filter_map(|(i, (pos, s))| {
@@ -2284,7 +2286,11 @@ impl super::GameState {
                         }
                     }
                 };
-                Some(((pos[0], pos[1], pos[2]), color))
+                Some((i, (pos[0], pos[1], pos[2]), color))
+            })
+            .flat_map(|(i, pos, color)| {
+                let (id, m) = guide.cells.get(i).map_or((crate::block::STONE, 0), |c| (c.block_id, c.meta));
+                crate::plan_meta::ghost_boxes(id, m, pos).into_iter().map(move |b| (b, color))
             })
             .collect();
         if stepped && let Some(g) = self.build_guide.as_mut() {
@@ -13775,9 +13781,12 @@ impl super::GameState {
                         plan.width,
                         plan.depth,
                     );
-                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it.
-                    let cell_positions: Vec<(i32, i32, i32)> =
-                        rotated.iter().map(|c| crate::plan::stamp_destination(new_anchor, c)).collect();
+                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it,
+                    // in its own shape turned with the Plan (a stair's step, a door's panel and top half).
+                    let ghost_boxes: Vec<([f32; 3], [f32; 3])> = rotated
+                        .iter()
+                        .flat_map(|c| crate::plan_meta::ghost_boxes(c.block_id, c.meta, crate::plan::stamp_destination(new_anchor, c)))
+                        .collect();
                     let player_positions: Vec<(i32, i32, i32)> = self
                         .players
                         .iter()
@@ -13807,7 +13816,7 @@ impl super::GameState {
                     );
                     let (check, sufficient, tint) = (frame.check, frame.sufficient, frame.tint);
                     self.players[pidx].ghost_quote = (!self.is_creative).then_some(frame.quote);
-                    self.renderer.set_ghost_wireframe(pidx, &cell_positions, tint.rgb());
+                    self.renderer.set_ghost_boxes(pidx, &ghost_boxes, tint.rgb());
 
                     // Task 17 — surface WHY the ghost is blocked. The tint
                     // alone said nothing; this fires the message table
