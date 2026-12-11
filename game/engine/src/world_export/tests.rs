@@ -274,7 +274,7 @@ pub(crate) fn fixture() -> Fixture {
     save.raid_kills = vec![((0, 0), 0, 3)];
     save.signs = vec![SavedSign {
         x: 60, y: 80, z: 50,
-        data: crate::sign::SignData { text: "Keep out, said the goose".into() },
+        data: crate::sign::SignData { text: "Keep out, said the goose".into(), writer: None },
     }];
     let mut authors = crate::authorship::Authorship::new();
     authors.set((0, 0, 0), 1, Some(&crate::authorship::AuthorKey::Npub(npub.clone())));

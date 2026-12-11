@@ -135,6 +135,8 @@ pub fn unpack_world_for_import(
     crate::gates::scrub(&mut save.gates);
     // Tier 3 S9-2 — and no incoming person in the Works (field 69): washed as a fork washes it.
     crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Import);
+    // Tier 3 books — and no incoming writer: a hand-made file cannot name the importer as the writer of its words.
+    crate::world_export::book_writers::wash_writers(&mut save);
     Ok((meta, save, images))
 }
 
@@ -641,6 +643,7 @@ pub(crate) mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         }
     }
 

@@ -221,6 +221,8 @@ pub fn item_look(item: &Item, registry: &BlockRegistry) -> ItemLook {
         // Spec 28e — ground-dropped armour: its own small model (`armour_model`),
         // the one the hand holds and the avatar wears.
         Item::Armour(a) => ItemLook::Armour { slot: a.slot, material: a.material },
+        // Tier 3 books — a dropped book is the plain Book's cube.
+        Item::Book(_) => ItemLook::cube(material_texture(crate::item::MaterialId::Book)),
     }
 }
 

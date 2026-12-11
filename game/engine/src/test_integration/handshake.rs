@@ -291,7 +291,7 @@ fn protocol_version_is_the_pinned_value() {
     // v116 — Tier 3 S17: ChatDeliverPacket.room_shared. v117 — guardian copy GC-2: InputPacket.chat_copied,
     // ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
     // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-    // v119 — Plans carry block state: a version-3 PlanData appends cell_meta after its mark.
+    // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and Tier 3 books.
     assert_eq!(protocol::PROTOCOL_VERSION, 119);
 }
 

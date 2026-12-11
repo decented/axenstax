@@ -25,6 +25,8 @@ fn marker_item(item: &Item) -> Item {
         Item::Material(material) => Item::Material(*material),
         Item::Tool(tool) => Item::Tool(*tool),
         Item::Armour(armour) => Item::Armour(*armour),
+        // Tier 3 books: the body-less stand-in, as the wire carries it.
+        Item::Book(b) => Item::Book(crate::book::BookData::stand_in(b.is_signed())),
     }
 }
 

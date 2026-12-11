@@ -810,7 +810,11 @@ pub(crate) fn block_entries_in<'a, V>(
 /// What a joiner sees of a block entity, if anything.
 fn pushed_entity(e: &BlockEntityData) -> Option<PushedEntity> {
     match e {
-        BlockEntityData::Sign(s) => Some(PushedEntity::Sign { text: s.text.clone() }),
+        // Tier 3 books (v119): player-or-game only; the writer's key stays on this machine.
+        BlockEntityData::Sign(s) => Some(PushedEntity::Sign {
+            text: s.text.clone(),
+            player: s.writer != Some(crate::writing::Writer::Game),
+        }),
         BlockEntityData::ItemFrame(f) => {
             let (item_kind, item_id) = f.item.as_ref().map_or((protocol::item_kind::EMPTY, 0), |st| {
                 crate::inventory::item_to_ref(&st.item).to_wire()
@@ -1016,7 +1020,7 @@ mod tests {
         assert_eq!(p.entities.len(), 3, "sign, campfire, frame — not the chest: {:?}", p.entities);
         assert!(p.entities.contains(&PushedBlockEntity {
             cell: cell(18, 20, 2),
-            entity: PushedEntity::Sign { text: "Welcome".into() },
+            entity: PushedEntity::Sign { text: "Welcome".into(), player: true },
         }));
         assert!(p.entities.contains(&PushedBlockEntity {
             cell: cell(19, 21, 3),

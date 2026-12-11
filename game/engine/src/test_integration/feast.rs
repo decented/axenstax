@@ -359,10 +359,11 @@ fn the_save_and_the_wire_moved_with_the_new_block_ids() {
     // (389 to 392) took it to revision 17, and its Works (field 69) to format 86. S6b-1's packet 81 took the
     // wire to 111, S8g-2's rope (no block id, no save change) to 112, and S9 (built as 111) to 113 at its merge.
     // S6b-2's packet 86 took the wire to 114, and S8b P1's blimp (pet row, material 169, entity 40, action 20)
-    // took it to revision 18, format 87, protocol 115. Plans carrying block state took it to revision 19, format 88, protocol 119.
+    // took it to revision 18, format 87, protocol 115. Plans carrying block state and Tier 3 books (the Book item row,
+    // material 170, field 70) took it to revision 19, format 89, protocol 119.
     assert_eq!(crate::save_format::SAVE_LAYOUT_REVISION, 19);
-    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 88, "69 fields + layout revision 19");
-    assert_eq!(crate::protocol::PROTOCOL_VERSION, 119, "Plans carry block state (119) above Tier 3 S12d joiners ride out (118) above guardian copy GC-2 name mark (117) above Tier 3 S17 room notice (116) above Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
+    assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 89, "70 fields + layout revision 19");
+    assert_eq!(crate::protocol::PROTOCOL_VERSION, 119, "Plans carry block state and Tier 3 books (119) above Tier 3 S12d joiners ride out (118) above guardian copy GC-2 name mark (117) above Tier 3 S17 room notice (116) above Tier 3 S8b P1's blimp (115) above Tier 3 S6b-2's packet 86 (114) above S9's Great Works (113, built as 111) above S8g-2's rope (112)");
     let reg = block::BlockRegistry::new();
     for b in [block::FEAST_TABLE, block::FEAST_MARKER, block::COMMONS_STONE] {
         assert!(reg.is_known(b));

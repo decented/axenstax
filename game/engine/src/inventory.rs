@@ -37,7 +37,7 @@ pub fn item_to_ref(item: &crate::item::Item) -> crate::protocol::ItemRef {
         Item::Material(id) => ItemRef::Material(*id as u16),
         // Not in this pair (it is the claim as well): the avatar wire says them
         // through `HeldWire::of`.
-        Item::Plan(_) | Item::Armour(_) => ItemRef::Empty,
+        Item::Plan(_) | Item::Armour(_) | Item::Book(_) => ItemRef::Empty,
     }
 }
 
@@ -266,7 +266,9 @@ pub fn item_to_wire_full(item: &crate::item::Item) -> crate::protocol::WireItem 
             durability: a.durability,
         },
         Item::Plan(p) => plan_to_wire(p),
-        Item::Block(_) | Item::Material(_) => WireItem::None,
+        // A book's pages never cross the wire: a stack says which kind of book it is
+        // (`item_kind::BOOK`, [`stack_to_wire`]) and nothing more.
+        Item::Block(_) | Item::Material(_) | Item::Book(_) => WireItem::None,
     }
 }
 
@@ -381,6 +383,8 @@ pub enum PlanDecode {
 pub fn stack_to_wire(stack: &ItemStack) -> crate::protocol::WireStack {
     let (item_kind, item_id) = match &stack.item {
         crate::item::Item::Plan(_) => (crate::protocol::item_kind::PLAN, 0),
+        // Tier 3 books (v119): which kind of book, never its pages or writer.
+        crate::item::Item::Book(b) => (crate::protocol::item_kind::BOOK, u16::from(b.is_signed())),
         item => item_to_ref(item).to_wire(),
     };
     crate::protocol::WireStack { item_kind, item_id, count: stack.count, full_item: item_to_wire_full(&stack.item) }
@@ -398,7 +402,14 @@ pub fn stack_from_wire(
     if w.count == 0 {
         return None;
     }
-    let item = if w.item_kind == crate::protocol::item_kind::PLAN {
+    let item = if w.item_kind == crate::protocol::item_kind::BOOK {
+        // Tier 3 books (v119): the body-less stand-in, wherever a Plan would get one; nowhere a Plan
+        // is refused (a correction's delta, a block view, a grant). One book a stack.
+        if plan == PlanDecode::Refuse || w.count != 1 || w.item_id > 1 {
+            return None;
+        }
+        crate::item::Item::Book(crate::book::BookData::stand_in(w.item_id == 1))
+    } else if w.item_kind == crate::protocol::item_kind::PLAN {
         match plan {
             PlanDecode::Refuse => return None,
             PlanDecode::Placeholder => crate::item::Item::Plan(crate::plan::PlanData::placeholder()),
@@ -597,6 +608,7 @@ impl Inventory {
                 Item::Material(m) => (2u64 << 56) | (*m as u64),
                 Item::Plan(_) => 3u64 << 56,
                 Item::Armour(a) => (4u64 << 56) | ((a.slot as u64) << 8) | (a.material as u64),
+                Item::Book(b) => (5u64 << 56) | u64::from(b.is_signed()),
             };
             keys.insert(key);
         }
@@ -719,6 +731,7 @@ impl Inventory {
             crate::item::Item::Tool(_) => None,
             crate::item::Item::Plan(_) => None,
             crate::item::Item::Armour(_) => None,
+            crate::item::Item::Book(_) => None,
         }
     }
 
@@ -949,6 +962,8 @@ pub(crate) fn take_placeable_cell(cell: &mut Option<ItemStack>) -> Option<(Block
         crate::item::Item::Plan(_) => return None,
         // Spec 28e — armour is equip-only, not placeable.
         crate::item::Item::Armour(_) => return None,
+        // A book is opened with Use, never placed.
+        crate::item::Item::Book(_) => return None,
     };
     let stack = cell.as_mut()?;
     stack.count -= 1;
@@ -1019,6 +1034,44 @@ pub(crate) fn use_tool_cell(cell: &mut Option<ItemStack>) -> Option<ToolUseInfo>
         *cell = None;
     }
     Some(ToolUseInfo { before_pct, after_pct, just_broke, display_name })
+}
+
+/// Tier 3 books (v119) — a book on the wire says only which kind of book it is.
+#[cfg(test)]
+mod book_wire_tests {
+    use super::*;
+    use crate::book::BookData;
+    use crate::item::Item;
+    use crate::protocol::item_kind;
+
+    fn signed() -> BookData {
+        let mut b = BookData::blank();
+        b.write_page(0, "words", Some(&[5; 32])).unwrap();
+        b.sign("Title", Some(&[5; 32])).unwrap();
+        b
+    }
+
+    #[test]
+    fn a_book_crosses_the_wire_as_a_body_less_stand_in() {
+        let registry = crate::block::BlockRegistry::new();
+        for (book, id) in [(BookData::blank(), 0), (signed(), 1)] {
+            let w = stack_to_wire(&ItemStack { item: Item::Book(book.clone()), count: 1 });
+            assert_eq!((w.item_kind, w.item_id, w.full_item), (item_kind::BOOK, id, crate::protocol::WireItem::None));
+            let bytes = bincode::serialize(&w).unwrap();
+            assert!(!bytes.windows(5).any(|x| x == b"words"), "no page travels");
+            let back = stack_from_wire(&w, &registry, PlanDecode::Placeholder).unwrap();
+            assert_eq!(back.item, Item::Book(BookData::stand_in(book.is_signed())));
+            assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Refuse), None, "never in a delta, a view or a grant");
+        }
+        // A forged count or id decodes to nothing.
+        let mut w = stack_to_wire(&ItemStack { item: Item::Book(signed()), count: 1 });
+        w.count = 2;
+        assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Placeholder), None);
+        w.count = 1;
+        w.item_id = 7;
+        assert_eq!(stack_from_wire(&w, &registry, PlanDecode::Placeholder), None);
+        assert_eq!(item_to_ref(&Item::Book(signed())), crate::protocol::ItemRef::Empty);
+    }
 }
 
 #[cfg(test)]

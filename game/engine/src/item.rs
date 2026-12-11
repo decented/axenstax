@@ -401,6 +401,9 @@ pub enum MaterialId {
     /// (`blimp.rs`); punching an unridden, grounded, unhooked blimp gives it back and its gas is lost.
     /// Never takes a sats price (`economy::never_for_sats`). APPENDED LAST.
     BlimpEnvelope,
+    /// Tier 3 books — a plain Book (wire 170): 3 Papyrus Sheets over 1 Leather. With a Feather and
+    /// an Ink Sac (or Black Dye) it makes a Book and Quill (`Item::Book`). APPENDED LAST.
+    Book,
 }
 
 /// Recover a `MaterialId` from its positional bincode discriminant index.
@@ -596,6 +599,7 @@ impl TryFrom<u16> for MaterialId {
             167 => MaterialId::CrabClaw,
             168 => MaterialId::ReachClaw,
             169 => MaterialId::BlimpEnvelope,
+            170 => MaterialId::Book,
             other => return Err(other),
         })
     }
@@ -623,6 +627,10 @@ pub enum Item {
     /// helmet/chestplate/etc. wears independently. Never stacks. See
     /// `armour::ArmourItem` for the slot + material + durability.
     Armour(crate::armour::ArmourItem),
+    /// Tier 3 books — a Book and Quill (unsigned) or a Written Book (signed). Per-instance pages and
+    /// writer; never stacks. Writing in one is gated like typed chat (`writing.rs`); its pages never
+    /// cross the wire (a joiner's copy of a window holds a body-less stand-in). See `book::BookData`.
+    Book(crate::book::BookData),
 }
 
 impl Item {
@@ -667,6 +675,9 @@ impl Item {
             // Display only: the stored name and the Plan hash are untouched.
             Item::Plan(p) => crate::display_text::sanitise_line(&p.name),
             Item::Armour(a) => crate::armour::armour_label(a.slot, a.material).to_string(),
+            // The title is another player's words: shown only in the reading window, behind the
+            // reading rule (`writing::Reader`), never as the item's name.
+            Item::Book(b) => if b.is_signed() { "Written Book" } else { "Book and Quill" }.to_string(),
             Item::Material(m) => match m {
                 MaterialId::Bellows => "Bellows".to_string(),
                 MaterialId::Stick => "Stick".to_string(),
@@ -840,6 +851,7 @@ impl Item {
                 MaterialId::CrabClaw => "Crab Claw".to_string(),
                 MaterialId::ReachClaw => "Reach Claw".to_string(),
                 MaterialId::BlimpEnvelope => "Blimp Envelope".to_string(),
+                MaterialId::Book => "Book".to_string(),
             },
         }
     }
@@ -868,6 +880,8 @@ impl Item {
                 crate::armour::ArmourMaterial::Chainmail => [0.55, 0.55, 0.60],
                 crate::armour::ArmourMaterial::Rubber => [0.42, 0.30, 0.22],
             },
+            // A Book and Quill is leather brown; a Written Book a deeper red-brown.
+            Item::Book(b) => if b.is_signed() { [0.45, 0.16, 0.12] } else { [0.55, 0.30, 0.16] },
             Item::Material(m) => match m {
                 MaterialId::Bellows => [0.5, 0.42, 0.32],
                 MaterialId::Stick => [0.6, 0.45, 0.2],
@@ -1068,6 +1082,7 @@ impl Item {
                 MaterialId::CrabClaw => [0.90, 0.88, 0.80], // pale claw ivory
                 MaterialId::ReachClaw => [0.80, 0.35, 0.20], // rust-red, matches the Crab
                 MaterialId::BlimpEnvelope => [0.92, 0.88, 0.78], // pale canvas
+                MaterialId::Book => [0.55, 0.30, 0.16], // leather cover
             },
         }
     }
@@ -1075,7 +1090,7 @@ impl Item {
     /// Attack damage when used as a weapon.
     pub fn attack_damage(&self) -> f32 {
         match self {
-            Item::Block(_) | Item::Material(_) | Item::Plan(_) | Item::Armour(_) => 1.0,
+            Item::Block(_) | Item::Material(_) | Item::Plan(_) | Item::Armour(_) | Item::Book(_) => 1.0,
             Item::Tool(t) => t.attack_damage(),
         }
     }
@@ -1107,7 +1122,7 @@ impl Item {
             // Tier 3 S8b — a blimp is a vehicle: one Envelope a slot.
             Item::Material(MaterialId::BlimpEnvelope) => 1,
             Item::Block(_) | Item::Material(_) => 64,
-            Item::Tool(_) | Item::Plan(_) | Item::Armour(_) => 1,
+            Item::Tool(_) | Item::Plan(_) | Item::Armour(_) | Item::Book(_) => 1,
         }
     }
 
@@ -1400,6 +1415,8 @@ impl Item {
                 | MaterialId::ReachClaw => 1,
                 // Tier 3 S8b — wool, an iron ingot and leads, one craft of processed parts.
                 MaterialId::BlimpEnvelope => 2,
+                // Tier 3 books — paper and leather, one craft of processed parts.
+                MaterialId::Book => 2,
                 // Tier 2 — two-step processed
                 MaterialId::Sugar
                 | MaterialId::Butter
@@ -1474,6 +1491,8 @@ impl Item {
             // Plans are per-instance; complexity reflects effort to capture,
             // not a fixed tier. Default to 2 for trade pricing.
             Item::Plan(_) => 2,
+            // A book is paper, leather, a feather and ink: two steps from raw.
+            Item::Book(_) => 2,
             // Armour pieces scale by material tier — Leather T2, Iron T3,
             // Chainmail T3 (mob-drop rarity matches the craft effort),
             // Diamond T4, Satori T5.
@@ -1552,6 +1571,8 @@ impl Item {
             // Plans are per-instance with no meaningful order; bucket them last
             // together so a sort is still deterministic.
             Item::Plan(_) => (4, 0),
+            // Books after Plans: unsigned first, then signed (no order by content).
+            Item::Book(b) => (5, u32::from(b.is_signed())),
         }
     }
 }
@@ -2090,7 +2111,7 @@ mod tests {
         // desync the positional bincode wire decode. This round-trip + count
         // lock makes that fail loudly (engine audit 2026-06-04, E). When a new
         // MaterialId is legitimately appended, bump MATERIAL_ID_COUNT here.
-        const MATERIAL_ID_COUNT: u16 = 170; // ids 0..=169 (167: CrabClaw, 168: ReachClaw, 169: BlimpEnvelope)
+        const MATERIAL_ID_COUNT: u16 = 171; // ids 0..=170 (168: ReachClaw, 169: BlimpEnvelope, 170: Book)
         for n in 0..MATERIAL_ID_COUNT {
             let m = MaterialId::try_from(n)
                 .unwrap_or_else(|_| panic!("id {n} must decode (< MATERIAL_ID_COUNT)"));

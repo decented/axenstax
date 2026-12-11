@@ -1065,6 +1065,8 @@ impl Fnv32 {
                 _ => (4, 0, a.durability),
             },
             Item::Plan(_) => (5, 0, 0),
+            // Tier 3 books: content-free, as a Plan is (a joiner's copy holds a stand-in).
+            Item::Book(b) => (6, u16::from(b.is_signed()), 0),
         };
         self.byte(1);
         self.byte(kind);
@@ -1078,6 +1080,22 @@ impl Fnv32 {
 mod tests {
     //! Every `WindowClick` on plain values: no egui, no GPU.
     use super::*;
+
+    /// Tier 3 books — a book digests content-free, so a joiner's stand-in and the server's real book
+    /// agree; signed and unsigned differ.
+    #[test]
+    fn a_book_digests_content_free() {
+        let mut real = crate::book::BookData::blank();
+        real.write_page(0, "pages", Some(&[1; 32])).unwrap();
+        real.sign("T", Some(&[1; 32])).unwrap();
+        let d = |b: crate::book::BookData| {
+            let mut inv = Inventory::new();
+            inv.set_slot(0, Some(ItemStack { item: Item::Book(b), count: 1 }));
+            digest_parts(&inv, &[None, None, None, None], &None, &None, &CraftGrid::default(), Station::Player)
+        };
+        assert_eq!(d(real), d(crate::book::BookData::stand_in(true)));
+        assert_ne!(d(crate::book::BookData::stand_in(true)), d(crate::book::BookData::stand_in(false)));
+    }
     use crate::armour::ArmourMaterial;
     use crate::block;
     use crate::crafting::{Tool, ToolMaterial, ToolType};

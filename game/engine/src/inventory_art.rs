@@ -13,6 +13,9 @@ pub(crate) const HUD: u32 = 0x50000;
 pub(crate) fn item_key(item: &Item) -> u32 {
     match item {
         Item::Block(id) => u32::from(*id),
+        // BRIDGE: a book is drawn with the Leather picture (its cover) — replace when a book motif is
+        // drawn into the atlas (game/textures/icons-src: catalogue row 100aa, `generate.py`).
+        Item::Material(crate::item::MaterialId::Book) | Item::Book(_) => 0x10000 + crate::item::MaterialId::Leather as u32,
         Item::Material(id) => 0x10000 + *id as u32,
         Item::Tool(t) => 0x20000 + ((t.tool_type as u32) << 8) + t.material as u32,
         Item::Armour(a) => 0x30000 + ((a.slot as u32) << 8) + a.material as u32,

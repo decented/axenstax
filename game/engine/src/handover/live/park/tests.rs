@@ -119,7 +119,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
     // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages. Protocol 118
     // (Tier 3 S12d, joiners ride out): the same Python reproduced all three 117 values exactly (e4a8ed26.., b6abfd0a..,
-    // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 (Plans carry block state): the same Python
+    // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 (Plans carry block state, and Tier 3 books on the same number): the same Python
     // reproduced all three 118 values exactly (6adddc6b.., 79ee9892.., b46dcbc7..) and gives the 119 fence and both
     // messages below.
     assert_eq!(

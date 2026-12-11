@@ -2585,11 +2585,11 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (69 since Tier 3 S9-2's `works` field,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (70 since Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69) +
-      `SAVE_LAYOUT_REVISION` (19 today, Plans carrying block state: a version-3 `PlanData` appends one state byte per cell after its mark, a nested change as 14 was, no new field, above 18, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 88. The current `SAVE_FORMAT_VERSION` is `88` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70) +
+      `SAVE_LAYOUT_REVISION` (19 today, one revision for two unreleased lanes: Plans carrying block state (a version-3 `PlanData` appends one state byte per cell after its mark, a nested change as 14 was) and Tier 3 books (the item row `SavedSlot::Book { data }` appended and material 170 `Book`, with field 70); footer 88, 69 fields and revision 19, was written only by the block-state lane's unreleased commits and is still opened; above 18, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 89. The current `SAVE_FORMAT_VERSION` is `89` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -2846,7 +2846,7 @@ against the slice before allocating.
       0, `is_master` false, `authored_in` "creative" or "survival"), so `plan_builds::build_key` is the same as the original's;
       a shipped Plan's award keeps its shipped name. It is **kept** only if it is sound (each side 1 to 32, at least one cell,
       every cell inside the sizes, every block known and not Air) and its store encoding is at most 1 MiB.
-      - **Block state in a Plan (format 88, 2026-12-11).** A Plan cell carries its block's state
+      - **Block state in a Plan (layout revision 19, format 89 with the books; written alone as format 88 by its unreleased lane, 2026-12-11).** A Plan cell carries its block's state
         (`CapturedCell::meta`): what `plan_meta::kept` keeps of the world's meta byte (§1.3's facing, state and aux),
         the part that says how the block was built and none of its running state: a stair's facing and upside-down bit;
         a slab's half; a door's facing, top bit, open bit and hinge (aux bit 0); a trapdoor's and gate's facing and state;
@@ -2955,6 +2955,21 @@ against the slice before allocating.
       two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
       desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
       any release.
+    - **Layout revision 19 and field 70, `sign_writers` (format 89, Plans carrying block state and Tier 3 books,
+      2026-12-11).** One revision carries two unreleased lanes, merged before any release: a version-3 Plan's
+      block-state bytes (see the Plan bullets), and the books. For the books the revision moves
+      for the appended item save row `SavedSlot::Book { data: BookData }` (a Book and Quill or a Written Book: its
+      pages, its writer's key, and a title once signed; clamped to 20 pages of 256 characters and a 32-character
+      title when read) and material id 170 (`MaterialId::Book`), which a footer-87 reader cannot decode; field 70 is
+      appended in the same step, so the footer is 89 = 70 fields + revision 19. Footer 88 (69 fields, revision 19) was written only by the
+      block-state lane's unreleased commits before the books joined the revision; it stays in the table and opens.
+      `FOOTER_FIELD_COUNTS` gains `(89, [70])`. Field 70 is `Vec<SavedSignWriter { x, y, z, writer }>`, sorted by
+      position, `writer` a `writing::Writer` (`Game`, or `Persona([u8; 32])`): who wrote each sign, for the reading
+      rule. `SignData` keeps its own encoding (the text alone; its `writer` is `#[serde(skip)]`), so every older sign
+      reads unchanged and a sign with no row has no writer on record (read as another player's). Only the world save
+      carries the writers: a sign that travels by another path (a handover's checkpoint, an export) arrives with none,
+      which hides it from a blocked reader rather than showing it. A footer-87 world opens with no writers and is
+      written back at 89.
     - **Layout revision 17 and field 69, `works` (format 86, Tier 3 S9-2, 2026-12-04).** The revision moves for blocks
       389 to 392 (above) and the field is appended in the same step, so the footer is 86 = 69 fields + revision 17;
       footer 85 was written by none. `FOOTER_FIELD_COUNTS` gains `(86, [69])`. A footer-84 world opens with no Work and

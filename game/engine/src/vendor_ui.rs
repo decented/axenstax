@@ -600,6 +600,7 @@ fn format_slot(stack: Option<&crate::item::ItemStack>, registry: &BlockRegistry)
                 Item::Tool(_) => "tool".to_string(),
                 Item::Plan(_) => "plan".to_string(),
                 Item::Armour(_) => "armour".to_string(),
+                Item::Book(_) => "book".to_string(),
             };
             if s.count > 1 { format!("{label} ×{}", s.count) } else { label }
         }

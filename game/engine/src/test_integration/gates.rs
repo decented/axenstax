@@ -446,7 +446,7 @@ fn the_gates_field_reads_on_both_layouts() {
     // The previous layout: footer 81, the first 67 fields.
     let bytes = world_dat("w");
     let (body, version) = crate::save_format::split_save_footer(&bytes);
-    assert_eq!(version, Some(88), "the current footer (Plans with block state took 88 over S8b's 87 with no field; S8b took 87 over S9-2's 86 with no field; S9-2 took 86 over S8a's 84, which took 84 over S12a's 83 with no field)");
+    assert_eq!(version, Some(89), "the current footer (block state and Tier 3 books took 89 with field 70, 88 being the block-state lane's alone; S8b took 87 over S9-2's 86 with no field; S9-2 took 86 over S8a's 84, which took 84 over S12a's 83 with no field)");
     let mut old = save::body_before_gates(body);
     old.extend_from_slice(&crate::save_format::footer_bytes(81));
     let (back, damaged) = save::read_world_save_reporting(&old).expect("a footer-81 save loads");
@@ -832,6 +832,7 @@ fn a_fork_leaves_out_a_save_damaged_inside_the_lines() {
     let _g = WorldsRootGuard::new("gates-fork-damaged");
     let s = owned_world_with_a_line("w");
     let mut cut = bincode::serialize(&s).unwrap();
+    crate::save::strip_sign_writers(&mut cut); // field 70 (Tier 3 books): an older writer had none
     cut.truncate(cut.len() - 4);
     assert!(holds(&cut, &ALICE), "the cut body still holds the destination");
     let (read, damaged) = save::read_world_save_reporting(&cut).expect("a footerless cut body still reads");

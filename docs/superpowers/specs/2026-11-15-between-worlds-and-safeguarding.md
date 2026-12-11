@@ -1417,7 +1417,7 @@ sound, built in, resolved by marker, its awarded form keepable, and every block 
 gather or craft; the draw costs one paper in Survival and none in Creative, and a refused draw (no paper, no
 room, a Spectator) changes nothing. The station itself needs no protocol or save change. An ignored GPU test, `station_plan_shot`, renders five views of the built
 station to PNG (`STATION_SHOT_DIR`, names led by `STATION_SHOT_PREFIX`). The block-state version (protocol 119,
-save 88, Spec 02 §8) adds a test that every stair and the door face the turned way in all four turns.
+save 89 with the books (88 alone), Spec 02 §8) adds a test that every stair and the door face the turned way in all four turns.
 
 ## 6. Red-line check
 
@@ -1746,6 +1746,13 @@ always, or no; "no" may carry "don't ask again" (kept locally, cleared by the ad
 answer.
 
 **A shared screen.** Anything every seat can see or hear takes the tightest seat's permissions.
+
+**Signs and books (Tier 3 books, as built 2026-12-11).** A sign and a book are words other players read, so
+the typed-chat limit covers them: a seat may write one only where `chat_rules::send_refusal_now` lets it type
+chat ("Writing is off on this computer."), a shared screen with an unidentified seat writes nothing, a joined
+seat never writes ("Signs and books are written on the host's own screen."), and a screen at `Blocked` sees
+no words another player wrote ("Writing from other players is hidden."). Guardian copy covers a sign written and
+a book signed. `writing.rs`; the world-chat foundation §3.7; Spec 08 §9.7.1.
 
 ### 7.6 Guests on someone else's machine (B16)
 ("Guest" here is a visitor on a shared machine. It is not the "guest" of a Place, T §7, who is a person not yet of

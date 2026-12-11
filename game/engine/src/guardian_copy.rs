@@ -148,6 +148,22 @@ pub fn said_line(text: &str, at_tick: u64) -> CopiedLine {
     }
 }
 
+/// The name a copied written line gives for who reads it: a sign or a book is read by whoever comes
+/// to it (Tier 3 books).
+pub const WRITTEN_FOR: &str = "anyone who reads it";
+
+/// Words the child wrote where other players can read them (Tier 3 books: a sign's text, a book they
+/// signed), copied as said: `what` says what they did ("wrote a sign").
+pub fn written_line(what: &str, text: &str, at_tick: u64) -> CopiedLine {
+    CopiedLine {
+        direction: Direction::Said,
+        counterpart: String::new(),
+        counterpart_name: WRITTEN_FOR.to_string(),
+        text: format!("({what}) {text}"),
+        at_tick,
+    }
+}
+
 /// A line delivered to the child, as copied: a player's (or a room's) line said to them. A system
 /// line is the game talking, not a conversation, and is not copied.
 pub fn heard_line(deliver: &crate::protocol::ChatDeliverPacket, at_tick: u64) -> Option<CopiedLine> {
@@ -291,6 +307,15 @@ fn send_on_worker(out: Outgoing) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_written_line_is_copied_as_said_and_names_what_was_written() {
+        let l = super::written_line("wrote a sign", "Keep out", 7);
+        assert_eq!(l.direction, super::Direction::Said);
+        assert_eq!(l.counterpart_name, super::WRITTEN_FOR);
+        assert_eq!(l.text, "(wrote a sign) Keep out");
+        assert_eq!(l.at_tick, 7);
+    }
+
     use super::*;
 
     fn line(direction: Direction, text: &str, tick: u64) -> CopiedLine {

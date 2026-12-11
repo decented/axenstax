@@ -127,11 +127,16 @@ pub fn apply_column(world: &mut World, layout: &IslandLayout, cx: i32, cz: i32) 
             world.set_meta(pos, m);
             changed.push(pos);
         }
+        // The island's signs are the game's own words (`writing::Writer::Game`): a reader whose chat
+        // is off still sees them. A sign from a save made before writers were kept gets its mark here.
         if world.sign_at(pos).map(|s| s.text.as_str()) != Some(sign.text.as_str()) {
             let mut data = crate::sign::SignData::new();
             data.set_text(&sign.text);
+            data.writer = Some(crate::writing::Writer::Game);
             world.insert_sign(pos, data);
             changed.push(pos);
+        } else if let Some(s) = world.sign_at_mut(pos) {
+            s.writer = Some(crate::writing::Writer::Game);
         }
     }
     // Stray signs in the island's built area (left by an older layout).

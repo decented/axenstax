@@ -864,9 +864,12 @@ fn apply_side_data(
         }
         let pos = cell_pos(coord, e.cell);
         match &e.entity {
-            PushedEntity::Sign { text } => {
+            PushedEntity::Sign { text, player } => {
                 let mut sign = crate::sign::SignData::new();
                 sign.set_text(text);
+                // A joiner never writes a sign, so a player's words are always another player's
+                // (no writer on record); the game's are marked so a blocked reader still sees them.
+                sign.writer = (!*player).then_some(crate::writing::Writer::Game);
                 world.insert_sign(pos, sign);
             }
             PushedEntity::ItemFrame { item_kind, item_id, full_item, rotation } => {

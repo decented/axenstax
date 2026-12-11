@@ -382,6 +382,35 @@ the safeguarding spec (`docs/superpowers/specs/2026-11-15-between-worlds-and-saf
   (`look_alike.rs`). The warning hides with the line when the seats change.
 - **The world room is untouched** by any of this, and so is guardian copy (still not wired, §3.4).
 
+### 3.7 What counts as chat: signs and books (Tier 3 books, 2026-12-11)
+
+Typed chat is not the only way to put words in front of another player. A **sign** and a **book** do it
+too, more slowly, and they stay in the world. So both count as chat and sit behind the same rules
+(`writing.rs`; Spec 08 §9.7; safeguarding spec §7.5, "Signs and books"):
+
+- **Who may write.** One gate for both, asked when the sign editor or the book window opens: the
+  resolver typed chat uses (`chat_rules::send_refusal_now`: the household's typed-chat limit, the
+  policy file, and "a seat with no persona has no chat" on a shared screen). Refused, the seat sees one
+  line: "Writing is off on this computer." or "Writing is off while someone who isn't signed in is
+  playing on this screen.". There is no way round it in the game.
+- **Never from a joined seat.** A joiner has no wire to send a sign's text or a book's pages on, so
+  "Signs and books are written on the host's own screen.". Every word on a sign or in a book starts on
+  the machine that owns the world, under that household's rules. (Before this, a joined seat could open
+  the sign editor and change its own copy of a sign; nobody else saw it, and the next push put the
+  host's text back.)
+- **Who may read.** The receive filter's rule at `Blocked`: a screen whose chat level is `Blocked` sees
+  no words another player wrote, only its own and the game's (a trial's signs). In their place it shows
+  "Writing from other players is hidden.". Words with no writer on record (a sign from before writers
+  were kept) count as another player's. At `Approved`, unlike a delivered chat line, a sign or book from
+  a non-contact is still shown: the words are in the world, not sent to the reader.
+- **Who wrote it.** A book keeps its writer's key inside it (the first persona to write; nobody else
+  may write in it or sign it). A sign's writer is kept by the world (`WorldSave` field 70), never sent:
+  a joiner is told only whether a sign's words are a player's or the game's (protocol 119).
+- **Guardian copy.** When a persona's chat is copied (§3.4, GC-1), a sign it writes (once, when the
+  editor closes with new words) and a book it signs (the title and every page) are copied too, as said
+  lines to "anyone who reads it".
+- **Copy.** Books and signs are called books and signs: never chat, messaging or social.
+
 ---
 
 ## 4. The room plug
