@@ -536,7 +536,15 @@ const GROUND_DOWN: i32 = 24;
 /// then the sides). On ground beside or under a floating run-up rather than in the air over it, so an arrival
 /// is never dropped from a height. `None`: nothing near the arch (the caller keeps its own safe place, the join
 /// spawn or the world's spawn point).
-pub fn arrival_ground(layout: &Layout, can_stand: impl Fn(glam::Vec3) -> bool) -> Option<glam::Vec3> {
+///
+/// Each cell is tried at its foot heights: the cell's floor (a whole block's top under it) and, before it, the
+/// top of every collision box `tops` reports inside the cell (world y; a bottom slab's at half a cell, a
+/// stair's step), so a platform of partial blocks beside the run-up is found too.
+pub fn arrival_ground(
+    layout: &Layout,
+    tops: impl Fn(i32, i32, i32) -> Vec<f32>,
+    can_stand: impl Fn(glam::Vec3) -> bool,
+) -> Option<glam::Vec3> {
     let (b, (dx, dz)) = (layout.buffer, layout.out);
     let across = (dz, dx);
     let along = GROUND_ALONG.min(layout.cells);
@@ -545,11 +553,29 @@ pub fn arrival_ground(layout: &Layout, can_stand: impl Fn(glam::Vec3) -> bool) -
         .flat_map(|side| (0..=along).map(move |k| (b.0 + dx * k + across.0 * side, b.2 + dz * k + across.1 * side)))
         .collect();
     ((b.1 - GROUND_DOWN)..=(b.1 + 1)).rev().find_map(|y| {
-        columns
+        let floor = y as f32;
+        // The partial tops inside the cell, highest first, then the floor.
+        let mut heights: Vec<(f32, (i32, i32))> = columns
             .iter()
-            .map(|&(x, z)| glam::Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5))
+            .flat_map(|&(x, z)| tops(x, y, z).into_iter().filter(move |&t| t > floor && t < floor + 1.0).map(move |t| (t, (x, z))))
+            .collect();
+        heights.sort_by(|a, b| b.0.total_cmp(&a.0));
+        heights.extend(columns.iter().map(|&c| (floor, c)));
+        heights
+            .into_iter()
+            .map(|(h, (x, z))| glam::Vec3::new(x as f32 + 0.5, h, z as f32 + 0.5))
             .find(|&at| can_stand(at))
     })
+}
+
+/// [`arrival_ground`] in `world`: the collision tops its blocks have, and a body standing exactly there
+/// (`spawn_safety::can_stand_exactly`).
+pub fn arrival_ground_in(world: &World, registry: &crate::block::BlockRegistry, layout: &Layout) -> Option<glam::Vec3> {
+    arrival_ground(
+        layout,
+        |x, y, z| world.collision_boxes_at(x, y, z, registry).iter().map(|b| b.max[1]).collect(),
+        |at| crate::spawn_safety::can_stand_exactly(world, registry, at),
+    )
 }
 
 /// D11's layout check for the arch at `keystone` ([`layout_of`]).

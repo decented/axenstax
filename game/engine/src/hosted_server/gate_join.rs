@@ -85,7 +85,7 @@ impl HostedServer {
         }
         let layout = crate::gates::layout_of(&self.server.world, keystone)?;
         let (world, registry) = (&self.server.world, &self.server.registry);
-        crate::gates::arrival_ground(&layout, |at| crate::spawn_safety::can_stand_exactly(world, registry, at))
+        crate::gates::arrival_ground_in(world, registry, &layout)
     }
 
     /// S12c (spec B §5.4) — a seated Gate join arrives in a cart: a fresh cart on the arch's run-up

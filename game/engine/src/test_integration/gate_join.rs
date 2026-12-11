@@ -1026,15 +1026,39 @@ fn an_arrival_with_no_deck_lands_on_the_ground_below() {
     fn stands(w: &World) -> impl Fn(Vec3) -> bool + '_ {
         move |at: Vec3| crate::spawn_safety::can_stand_exactly(w, crate::plan_wash::blocks(), at)
     }
-    assert_eq!(gates::arrival_ground(&layout, stands(&world)), None, "no ground within reach: the caller keeps its own safe place");
+    assert_eq!(gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout), None, "no ground within reach: the caller keeps its own safe place");
     for dz in -10..=2 {
         for dx in -3..=3 {
             world.set_block(x + dx, y - 11, z + dz, crate::block::STONE);
         }
     }
-    let at = gates::arrival_ground(&layout, stands(&world)).expect("ground below");
+    let at = gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout).expect("ground below");
     assert_eq!(at, Vec3::new(x as f32 + 0.5, (y - 10) as f32, z as f32 + 0.5), "on the ground under the arch");
     assert!(gates::spawn_arrival_cart(&world, &mut hecs::World::new(), keystone, stands(&world)).is_none(), "and no cart over the drop");
+}
+
+/// Rail polish (spec B §5.4) — a platform of bottom slabs beside a run-up with no deck is ground too: the search
+/// tries each cell's collision tops (half a cell up on a bottom slab), not only whole-cell heights.
+#[test]
+fn an_arrival_finds_a_slab_platform_beside_a_floating_run_up() {
+    let mut world = World::new();
+    let keystone = build_arch(&mut world, BUFFER);
+    let (x, y, z) = BUFFER;
+    for dz in -18..=2 {
+        for dx in -2..=2 {
+            world.set_block(x + dx, y - 1, z + dz, crate::block::AIR);
+        }
+    }
+    for dz in -8..=-2 {
+        for dx in [-2, 2] {
+            world.set_block(x + dx, y - 1, z + dz, crate::block::STONE_SLAB);
+        }
+    }
+    let layout = gates::layout_of(&world, keystone).expect("laid out");
+    let at = gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout).expect("the slab platform holds a body");
+    assert_eq!(at.y, y as f32 - 0.5, "on the slabs' tops, half a cell below the run-up's level: {at:?}");
+    assert!([x - 2, x + 2].contains(&(at.x.floor() as i32)), "beside the run-up: {at:?}");
+    assert!(crate::spawn_safety::can_stand_exactly(&world, crate::plan_wash::blocks(), at));
 }
 
 /// Rail polish — the arrival cart brakes on the lamp's cell, else the furthest run-up cell the caller accepts,

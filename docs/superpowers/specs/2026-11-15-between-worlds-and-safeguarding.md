@@ -1309,7 +1309,8 @@ or block was added; every new mark below is an ECS component or client state, ne
   stands on ground near the arch (`gates::arrival_ground`): the highest spot from one cell over the track down 24
   cells where a body can stand exactly (`spawn_safety::can_stand_exactly`), in the buffer's column, the run-up's (8
   cells out) and two columns either side, so on the deck beside a gap or on the ground under a floating run-up,
-  never in the air. Only when nothing there holds a body does the old place stand (the restore or join spawn on the
+  never in the air. Each cell is tried at the top of every collision box in it (a bottom slab's half cell, a stair's
+  step) before its floor (`gates::arrival_ground_in`), so a platform of slabs beside the run-up is ground too. Only when nothing there holds a body does the old place stand (the restore or join spawn on the
   far side, the spawn point at home); both of those were already safe ground. Both ends use the one rule
   (`HostedServer::gate_arrival`, `GameState::arrive_home_by_line`).
 - *A ride started part-way (§5.3).* A ridden cart that enters a working arch's buffer with fewer than 16 run-up cells

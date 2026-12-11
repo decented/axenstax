@@ -907,7 +907,7 @@ impl crate::GameState {
             // only when nothing near the arch holds a body, the spawn point.
             let (world, registry) = (&self.world, &self.registry);
             let near = crate::gates::layout_of(world, keystone)
-                .and_then(|layout| crate::gates::arrival_ground(&layout, |at| crate::spawn_safety::can_stand_exactly(world, registry, at)));
+                .and_then(|layout| crate::gates::arrival_ground_in(world, registry, &layout));
             let at = near.unwrap_or(self.players[0].spawn_pos);
             self.place_player0_and_pregen(at);
         }
