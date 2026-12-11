@@ -409,7 +409,7 @@ pub fn draw_build_choice(
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::sanitise_line(plan_name)))
+                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::plan_name(plan_name)))
                         .size(18.0)
                         .strong()
                         .color(egui::Color32::from_rgb(230, 220, 150)),
@@ -719,7 +719,7 @@ pub fn draw_build_guide_panel(
     registry: &crate::block::BlockRegistry,
     inventory: Option<&crate::inventory::Inventory>,
 ) {
-    let name = crate::display_text::sanitise_line(&guide.name);
+    let name = crate::display_text::plan_name(&guide.name);
     let cells = guide.cells.as_slice();
     let origin = guide.origin;
     let statuses = crate::build_guide::verify(cells, origin, |x, y, z| world.get_block(x, y, z));

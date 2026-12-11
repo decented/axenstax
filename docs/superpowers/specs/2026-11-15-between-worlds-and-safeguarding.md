@@ -1614,8 +1614,12 @@ answer.
 the typed-chat limit covers them: a seat may write one only where `chat_rules::send_refusal_now` lets it type
 chat ("Writing is off on this computer."), a shared screen with an unidentified seat writes nothing, a joined
 seat never writes ("Signs and books are written on the host's own screen."), and a screen at `Blocked` sees
-no words another player wrote ("Writing from other players is hidden."). Guardian copy covers a sign written and
-a book signed. `writing.rs`; the world-chat foundation §3.7; Spec 08 §9.7.1.
+no words another player wrote ("Writing from other players is hidden."). At `Approved` a reader sees only a
+writer its typed chat would hear; a writer that cannot be judged is hidden. The rules are rechecked while a sign or
+book is open, a draft reaches the world only when published, and Plan names show as "Plan" on a `Blocked` screen.
+Guardian copy covers writing when it is published (a sign's close, a book's Done or Sign). No export, import or
+live handover carries a writer key, and the web build's shares carry none of its unrecorded writing (review of
+2026-12-11). `writing.rs`; the world-chat foundation §3.7; Spec 08 §9.7.1.
 
 ### 7.6 Guests on someone else's machine (B16)
 ("Guest" here is a visitor on a shared machine. It is not the "guest" of a Place, T §7, who is a person not yet of

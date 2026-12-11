@@ -673,7 +673,7 @@ impl Item {
             }
             Item::Tool(t) => t.name().to_string(),
             // Display only: the stored name and the Plan hash are untouched.
-            Item::Plan(p) => crate::display_text::sanitise_line(&p.name),
+            Item::Plan(p) => crate::display_text::plan_name(&p.name),
             Item::Armour(a) => crate::armour::armour_label(a.slot, a.material).to_string(),
             // The title is another player's words: shown only in the reading window, behind the
             // reading rule (`writing::Reader`), never as the item's name.

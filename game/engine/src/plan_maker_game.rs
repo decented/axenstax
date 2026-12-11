@@ -226,6 +226,11 @@ impl crate::GameState {
         if self.joined() || pidx != 0 {
             return false;
         }
+        // Tier 3 books — a Plan's name is player writing others can read: the writing gate.
+        if let Some(line) = self.writing_refusal() {
+            self.refuse_joined(line);
+            return false;
+        }
         let inventory = &mut self.players[pidx].inventory;
         let Some(mut stack) = inventory.slot(slot).cloned() else { return false };
         let crate::item::Item::Plan(plan) = &mut stack.item else { return false };
