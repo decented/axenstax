@@ -336,6 +336,10 @@ pub fn neutralise(save: &mut WorldSave, source_npub: &str) -> Result<(), Refusal
     // becomes `Someone`; `home_as` and the working figures stay behind (the receiver refuses a copy that
     // still holds one).
     crate::works::save::neutralise(&mut save.works);
+    // Tier 3 books (review finding 5): who wrote each book and each sign is a persona key; the transfer copy
+    // names none, as an export names none (`book_writers::wash_writers`; the receiver refuses a copy that
+    // still does). The game's own signs keep their mark.
+    crate::world_export::book_writers::wash_writers(save);
     // Tier 3 S6a field 65 (`plan_keep`, the keep): Plan bodies by marker and plaque bindings by cell. It
     // names no seat, so there is nothing to map here; but a load keeps its blobs unread, so a body may name
     // an author: the pack washes it before anything is written (`checkpoint::pack_snapshot`, review
@@ -672,5 +676,31 @@ mod tests {
         assert!(source_identity([1; 32], None).is_err());
         assert!(saved_records(&[[1; 32], [2; 32]], [1; 32], [2; 32]).is_ok());
         assert!(saved_records(&[[3; 32]], [1; 32], [2; 32]).is_err());
+    }
+
+    /// Review finding 5 — a live handover's copy names no writer, and the receiver's check (the one the
+    /// packer runs too) refuses a copy that still does.
+    #[test]
+    fn a_handover_copy_names_no_writer() {
+        let mut s = live_copy();
+        let mut book = crate::book::BookData::blank();
+        book.write_page(0, "a note", Some(&[6; 32])).unwrap();
+        let mut chest = crate::chest::ChestData::new();
+        chest.slots[0] = Some(crate::item::ItemStack { item: crate::item::Item::Book(book), count: 1 });
+        s.chests = vec![crate::save::SavedChest { x: 0, y: 64, z: 0, data: chest }];
+        s.sign_writers = vec![crate::save::SavedSignWriter { x: 1, y: 64, z: 1, writer: crate::writing::Writer::Persona([6; 32]) }];
+        let mut before = crate::save::minimal_world_save_for_tests(1);
+        before.sign_writers = s.sign_writers.clone();
+        assert!(
+            crate::handover::checkpoint::validate_neutral_for_tests(&before).is_err(),
+            "the receiver refuses a copy that names a writer"
+        );
+        neutralise(&mut s, SOURCE).unwrap();
+        assert!(s.sign_writers.is_empty());
+        let Some(crate::item::ItemStack { item: crate::item::Item::Book(b), .. }) = &s.chests[0].data.slots[0] else {
+            panic!("the book travels")
+        };
+        assert_eq!((b.writer, b.page(0)), (None, "a note"), "the words travel, the writer does not");
+        assert!(!crate::world_export::book_writers::names_a_writer(&s));
     }
 }

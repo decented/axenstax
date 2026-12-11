@@ -315,9 +315,9 @@ pub struct PlayerSlot {
     /// no sign editor showing. Set on right-click / on placement; cleared on
     /// Close / Esc / break. Mirrors `open_chest`.
     pub open_sign: Option<(i32, i32, i32)>,
-    /// Tier 3 books — the sign being edited and its text when the editor opened, so a write is
-    /// noticed once after the editor closes, however it closed (the guardian copy fed). Transient.
-    pub sign_text_at_open: Option<((i32, i32, i32), String)>,
+    /// Tier 3 books — the open sign editor's private draft (`sign_ui::SignDraft`): published onto
+    /// the sign only by Done. Transient.
+    pub sign_draft: Option<crate::sign_ui::SignDraft>,
     /// Tier 3 books — the open book window (`book_ui`). Transient, never saved.
     pub open_book: Option<crate::book_ui::BookWindow>,
     /// Living world Tier 2 S7 — world-space position of a Site Board the
@@ -566,7 +566,7 @@ impl PlayerSlot {
         self.open_pack = None;
         self.open_chest = None;
         self.open_sign = None;
-        self.sign_text_at_open = None;
+        self.sign_draft = None;
         self.open_book = None;
         self.open_site_board = None;
         self.open_work_stone = None;
@@ -694,7 +694,7 @@ impl PlayerSlot {
             open_pack: None,
             was_in_water: false,
             open_sign: None,
-            sign_text_at_open: None,
+            sign_draft: None,
             open_book: None,
             open_site_board: None,
             open_work_stone: None,

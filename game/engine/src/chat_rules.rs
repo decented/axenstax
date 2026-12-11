@@ -157,6 +157,22 @@ impl Hearing {
         crate::look_alike::note(&self.known, name, &key)
     }
 
+    /// The screen's level.
+    pub fn level(&self) -> CommsLevel {
+        self.level
+    }
+
+    /// The screen's own persona.
+    pub fn me(&self) -> Option<[u8; 32]> {
+        self.me
+    }
+
+    /// Every key this screen hears at `Approved` (Tier 3 books: the writers whose signs and books it
+    /// reads), by the one rule [`Self::keeps`] uses.
+    pub fn heard_keys(&self) -> Vec<[u8; 32]> {
+        self.book.iter().map(|c| c.pubkey).filter(|pk| self.hears(pk)).collect()
+    }
+
     /// A contact this screen may hear: any tier but a stranger's, where household approval lets it.
     fn hears(&self, pk: &[u8; 32]) -> bool {
         crate::contacts::find(&self.book, pk)

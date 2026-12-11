@@ -401,14 +401,17 @@ too, more slowly, and they stay in the world. So both count as chat and sit behi
 - **Who may read.** The receive filter's rule at `Blocked`: a screen whose chat level is `Blocked` sees
   no words another player wrote, only its own and the game's (a trial's signs). In their place it shows
   "Writing from other players is hidden.". Words with no writer on record (a sign from before writers
-  were kept) count as another player's. At `Approved`, unlike a delivered chat line, a sign or book from
-  a non-contact is still shown: the words are in the world, not sent to the reader.
+  were kept) count as another player's. At `Approved` the reader sees what its typed chat would hear: its
+  own words, the game's, and a writer who is a contact above stranger with the household's approval;
+  anything else, including words whose writer cannot be judged, is hidden (owner rule: a sign or book is
+  no easier than typed chat; review finding 4, 2026-12-11). Both rules are asked again while a sign or
+  book is open, and Plan names follow them (shown as "Plan" on a `Blocked` screen).
 - **Who wrote it.** A book keeps its writer's key inside it (the first persona to write; nobody else
   may write in it or sign it). A sign's writer is kept by the world (`WorldSave` field 70), never sent:
   a joiner is told only whether a sign's words are a player's or the game's (protocol 119).
-- **Guardian copy.** When a persona's chat is copied (§3.4, GC-1), a sign it writes (once, when the
-  editor closes with new words) and a book it signs (the title and every page) are copied too, as said
-  lines to "anyone who reads it".
+- **Guardian copy.** When a persona's chat is copied (§3.4, GC-1), its writing is copied when another player
+  can first read it: a sign when its editor closes with new words, a book's pages at Done and its title
+  and pages at Sign (a draft is private until then), as said lines to "anyone who reads it".
 - **Copy.** Books and signs are called books and signs: never chat, messaging or social.
 
 ---

@@ -25,7 +25,7 @@ Hold the Book and Quill and press **Use** (right-click). The book opens.
 
 - A book has **20 pages**. Each page holds **256 letters**.
 - Turn the pages with the **<** and **>** buttons.
-- Press **Done** to close it. Your words stay in the book.
+- Press **Done** to close it. Your words go into the book when you press Done. Until then nobody else can read them, and if the book closes another way (you drop it, or writing turns off) what you typed since you opened it is not kept.
 
 The first person to write in a book is its writer. Nobody else can write in it. They can still read it.
 
@@ -37,7 +37,7 @@ A Written Book can be read but never changed. Anyone who opens it sees the title
 
 ## Signs
 
-Place a sign and its editor opens. Right-click a sign to change its words. A sign holds 120 letters. Look at a sign to read it.
+Place a sign and its editor opens. Right-click a sign to change its words. A sign holds 120 letters. Your words go onto the sign when you close the editor. Look at a sign to read it.
 
 ## When writing is off
 
@@ -49,7 +49,11 @@ Writing on signs and in books follows the same rules as typed chat on your compu
 
 When typed chat is off for you, words other players wrote on signs and in books are hidden. You see "Writing from other players is hidden." instead. Your own writing, and the game's own signs (like the ones in a trial), are still shown.
 
-If a grown-up gets a copy of your typed chat, they also get a copy of what you write on a sign and of each book you sign.
+When typed chat is set to friends only, you see the words of a player whose chat you would hear: a friend a grown-up has said yes to. Words from anyone else, or from someone the game can't tell, are hidden in the same way.
+
+When typed chat is off, Plan names are hidden too: every Plan shows as "Plan", and you can't give a Plan a name of your own.
+
+If a grown-up gets a copy of your typed chat, they also get a copy of what you write: each time you close a sign's editor or press Done or Sign in a book, they get what is now there.
 
 ## Books in someone else's world
 
@@ -57,3 +61,7 @@ A book's pages stay on the computer where it was written:
 
 - In a world you joined, a book stays on the ground if you walk over it, and you can't take one out of a chest.
 - You can't put a book into a shared chest while you are a guest in someone's world.
+
+## Saving a world from the web game
+
+The web game has no sign-in, so nobody can tell who wrote on its signs or in its books. When you save a backup of a web world, or save your web worlds to a file, the words players wrote are left out: signs come out blank, and books come out as empty Book and Quills. The game's own signs keep their words.

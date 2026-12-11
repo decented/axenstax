@@ -212,7 +212,7 @@ pub fn show_capture_dialog(
             // Save-As checkbox — only renders when a parent was detected.
             if pending.parent_match.is_some() {
                 let parent_label = parent_name
-                    .map(crate::display_text::sanitise_line)
+                    .map(crate::display_text::plan_name)
                     .unwrap_or_else(|| "an existing plan".to_string());
                 ui.horizontal(|ui| {
                     ui.add_space(20.0);
@@ -436,7 +436,7 @@ pub fn show_inspect_dialog(
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new(format!("\u{1F4DC} {}", crate::display_text::sanitise_line(&plan.name)))
+                    egui::RichText::new(format!("\u{1F4DC} {}", crate::display_text::plan_name(&plan.name)))
                         .size(22.0)
                         .strong()
                         .color(egui::Color32::from_rgb(230, 200, 120)),
@@ -726,7 +726,7 @@ pub fn plaque_lines(chain: &[crate::plan::DerivationLink], counts: Option<crate:
         let after = if earlier.is_empty() {
             String::new()
         } else {
-            let names: Vec<String> = earlier.iter().map(|l| crate::display_text::sanitise_line(&l.plan_name)).collect();
+            let names: Vec<String> = earlier.iter().map(|l| crate::display_text::plan_name(&l.plan_name)).collect();
             format!(", after {}", names.join(", "))
         };
         lines.push(format!("{head}{after}"));
@@ -1037,7 +1037,7 @@ fn draw_lineage(
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             ui.label(
-                egui::RichText::new(format!("{arrow}  {}", crate::display_text::sanitise_line(&link.plan_name)))
+                egui::RichText::new(format!("{arrow}  {}", crate::display_text::plan_name(&link.plan_name)))
                     .size(14.0)
                     .strong()
                     .color(egui::Color32::from_rgb(220, 220, 220)),

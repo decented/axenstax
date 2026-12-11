@@ -30,8 +30,20 @@ pub fn revision(ecs: &hecs::World, entity: hecs::Entity) -> u64 {
 
 pub fn project(pack: &ChestData, registry: &crate::block::BlockRegistry) -> Result<ChestData, String> {
     if pack.tier != ChestTier::Wood || pack.slots.len() != CHEST_SLOTS { return Err("A pack must have 27 wooden slots".into()); }
-    let slots = pack.slots.iter().map(|slot| slot.as_ref().map(|stack| crate::staged_window::exact_marker(stack, registry).ok_or("Cargo cannot be projected exactly".to_string())).transpose()).collect::<Result<Vec<_>, _>>()?;
+    let slots = pack.slots.iter().map(|slot| slot.as_ref().map(|stack| project_stack(stack, registry)).transpose()).collect::<Result<Vec<_>, _>>()?;
     Ok(ChestData { slots, tier: ChestTier::Wood })
+}
+
+/// One cargo stack as the pack's view holds it: its exact marker projection, or (Tier 3 books, review
+/// finding 8) a book's body-free stand-in, which keeps whether it is signed and nothing of its words. The
+/// book itself stays in its live cargo slot; [`CargoCommit`] moves it there as it moves a Plan.
+fn project_stack(stack: &ItemStack, registry: &crate::block::BlockRegistry) -> Result<ItemStack, String> {
+    match &stack.item {
+        Item::Book(book) if stack.count == 1 => {
+            Ok(ItemStack { item: Item::Book(crate::book::BookData::stand_in(book.is_signed())), count: 1 })
+        }
+        _ => crate::staged_window::exact_marker(stack, registry).ok_or("Cargo cannot be projected exactly".to_string()),
+    }
 }
 
 /// One attempt's exact patch. Plans which stay inside the pack are moved
@@ -50,6 +62,19 @@ impl CargoCommit {
         let mut plan_sources = [None; CHEST_SLOTS];
         let mut used = [false; CHEST_SLOTS];
         for (destination, slot) in candidate.slots.iter().enumerate() {
+            // Tier 3 books — a book's projection is its stand-in: its live body (with its words) is moved
+            // from a slot holding a book of the same kind, as a Plan's is.
+            if let Some(ItemStack { item: Item::Book(stand_in), count }) = slot {
+                if *count != 1 { return Err("A cargo book must be one item".into()); }
+                let signed = stand_in.is_signed();
+                let source = current.slots.iter().enumerate().find_map(|(at, original)| match original {
+                    Some(ItemStack { item: Item::Book(original), count: 1 }) if !used[at] && original.is_signed() == signed => Some(at),
+                    _ => None,
+                }).ok_or("A cargo transition attempted book transfer")?;
+                used[source] = true;
+                plan_sources[destination] = Some(source);
+                continue;
+            }
             if let Some(ItemStack { item: Item::Plan(body), count }) = slot {
                 if *count != 1 { return Err("A cargo Plan must be one item".into()); }
                 let marker = crate::plan::marker(body);
@@ -66,7 +91,7 @@ impl CargoCommit {
         }
         // The shared rule cannot move a Plan out either. Every original body
         // remains in exactly one slot of the candidate before anything moves.
-        if current.slots.iter().enumerate().any(|(at, slot)| matches!(slot, Some(ItemStack { item: Item::Plan(_), .. })) && !used[at]) {
+        if current.slots.iter().enumerate().any(|(at, slot)| matches!(slot, Some(ItemStack { item: Item::Plan(_) | Item::Book(_), .. })) && !used[at]) {
             return Err("A cargo transition attempted to release a Plan".into());
         }
         Ok(Self { before, after: candidate.slots, plan_sources })
@@ -123,5 +148,29 @@ mod tests {
         let Item::Plan(body) = &live.slots[0].as_ref().unwrap().item else { panic!("body") };
         assert_eq!(bincode::serialize(body).unwrap(), bytes);
         assert!(live.slots[8].is_none());
+    }
+    /// Review finding 8 — a written book beside ordinary cargo: the pack still projects (before the fix one
+    /// book made the whole pack unavailable), the view holds no words, and moving the other cargo keeps the
+    /// book's body in its live slot.
+    #[test]
+    fn a_written_book_does_not_make_a_pack_unavailable_and_keeps_its_words() {
+        let registry = crate::block::BlockRegistry::new();
+        let mut live = ChestData::new();
+        let mut book = crate::book::BookData::blank();
+        book.write_page(0, "the map is under the tree", Some(&[4; 32])).unwrap();
+        book.sign("Map", Some(&[4; 32])).unwrap();
+        live.slots[2] = Some(ItemStack { item: Item::Book(book.clone()), count: 1 });
+        live.slots[5] = Some(ItemStack::new_block(crate::block::STONE, 3));
+        let mut candidate = project(&live, &registry).expect("a pack with a book still projects");
+        assert_eq!(candidate.slots[2].as_ref().unwrap().item, Item::Book(crate::book::BookData::stand_in(true)), "no words in the view");
+        candidate.slots.swap(2, 0);
+        candidate.slots[5] = None;
+        let patch = CargoCommit::prepare(&live, candidate).unwrap();
+        assert!(patch.commit(&mut live));
+        assert_eq!(live.slots[0].as_ref().unwrap().item, Item::Book(book), "the book's body moved with it");
+        assert!(live.slots[2].is_none() && live.slots[5].is_none());
+        let mut lost = project(&live, &registry).unwrap();
+        lost.slots[0] = None;
+        assert!(CargoCommit::prepare(&live, lost).is_err(), "a book never leaves by a cargo transition");
     }
 }

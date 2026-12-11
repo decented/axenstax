@@ -193,6 +193,18 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
     pack_world_for_export(&meta, save, &scratch, &images)
 }
 
+/// [`strip_secret_from_archive`] for the web build's share (a backup download, a profile bundle), which
+/// also carries none of the browser's writing (Tier 3 books, review finding 3): the web has no persona, so
+/// its signs and books name no writer that a reader could judge
+/// (`world_export::book_writers::strip_unrecorded_writing`). The game's own signs stay.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn strip_for_web_share(compressed: &[u8]) -> Result<Vec<u8>, String> {
+    let mut scratch = World::new();
+    let (meta, mut save, images) = unpack_world(compressed, &mut scratch)?;
+    crate::world_export::book_writers::strip_unrecorded_writing(&mut save);
+    pack_world_for_export(&meta, save, &scratch, &images)
+}
+
 /// Pack world state into a tar+gzip archive in memory.
 ///
 /// Produces bytes that can be written to a `.axeworld` file.  The format is

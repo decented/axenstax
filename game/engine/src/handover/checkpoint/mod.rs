@@ -88,6 +88,10 @@ fn validate_neutral(save: &WorldSave) -> Result<()> {
     if crate::works::save::check_neutral(&save.works).is_err() {
         return Err(Error::Invalid("a Work names the home credit or carries a working figure"));
     }
+    // Tier 3 books (review finding 5): a neutral copy names no writer (a book's, or a sign's but the game's).
+    if crate::world_export::book_writers::names_a_writer(save) {
+        return Err(Error::Invalid("a book or sign names its writer"));
+    }
     if save.authority_clock.as_ref().is_some_and(|clock| !clock.is_valid()) {
         return Err(Error::Invalid("world clock out of range"));
     }

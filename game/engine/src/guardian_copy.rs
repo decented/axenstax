@@ -112,20 +112,80 @@ impl CopyBuffer {
 ///
 /// The batch is sealed by this install's runtime key (the player's sign-in pairing cannot sign
 /// gift wraps), so the body names whose chat it is: the persona's npub, which the guardian set
-/// the copy line for.
+/// the copy line for. A batch goes as [`copy_bodies`] (the same text, split to fit); this whole form is
+/// what the tests compare it with.
+#[cfg(test)]
 pub fn build_copy_body(world: &str, subject: &str, lines: &[CopiedLine]) -> String {
-    let mut out = String::new();
-    out.push_str(&format!("World chat copy — {world}\nPlayer: {subject}\n\n"));
+    let mut out = copy_header(world, subject);
     for line in lines {
-        out.push_str(&format!(
-            "[{}] {} {}: {}\n",
-            line.at_tick,
-            line.direction.as_str(),
-            line.counterpart_name,
-            line.text
-        ));
+        out.push_str(&copy_row(line));
     }
     out
+}
+
+fn copy_header(world: &str, subject: &str) -> String {
+    format!("World chat copy — {world}\nPlayer: {subject}\n\n")
+}
+
+fn copy_row(line: &CopiedLine) -> String {
+    format!("[{}] {} {}: {}\n", line.at_tick, line.direction.as_str(), line.counterpart_name, line.text)
+}
+
+/// The most a batch's body may take once written as a JSON string (the rumor's `content`). The body is
+/// encrypted twice (NIP-44 for the seal, then for the gift wrap), each time padded (at most an eighth
+/// more) and base64-encoded (a third more) inside an event; NIP-44 takes at most 65,535 bytes of
+/// plaintext. 32 KiB of escaped body grows to under 50 KiB of seal before the wrap's encryption, with
+/// room for the events' tags, keys and signatures.
+pub const MAX_BODY_JSON_BYTES: usize = 32 * 1024;
+
+/// The length of `text` written as a JSON string (as the rumor's content is), quotes included.
+fn json_len(text: &str) -> usize {
+    serde_json::to_string(text).map_or(usize::MAX, |j| j.len())
+}
+
+/// Split one copied row too long for a body into pieces that fit (Tier 3 books: a book's pages can be long),
+/// in order, cut at character boundaries; each piece but the last says it continues.
+fn split_row(row: &str, room: usize) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut piece = String::new();
+    for ch in row.chars() {
+        piece.push(ch);
+        if json_len(&piece) + json_len(" (continued)\n") > room {
+            piece.pop();
+            pieces.push(format!("{piece} (continued)\n"));
+            piece = ch.to_string();
+        }
+    }
+    if !piece.is_empty() {
+        pieces.push(piece);
+    }
+    pieces
+}
+
+/// The bodies one batch is sent as (review finding 7): the rows in order, as few bodies as fit, each at most
+/// [`MAX_BODY_JSON_BYTES`] as a JSON string, so no batch is too big to seal and none is dropped. A row too
+/// long for a body of its own is cut into pieces ([`split_row`]); nothing is left out.
+pub fn copy_bodies(world: &str, subject: &str, lines: &[CopiedLine]) -> Vec<String> {
+    let header = copy_header(world, subject);
+    let room = MAX_BODY_JSON_BYTES.saturating_sub(json_len(&header));
+    let mut bodies = Vec::new();
+    let mut body = header.clone();
+    for line in lines {
+        for row in split_row(&copy_row(line), room) {
+            let mut next = body.clone();
+            next.push_str(&row);
+            if json_len(&next) > MAX_BODY_JSON_BYTES && body != header {
+                bodies.push(std::mem::replace(&mut body, header.clone()));
+                body.push_str(&row);
+            } else {
+                body = next;
+            }
+        }
+    }
+    if body != header || bodies.is_empty() {
+        bodies.push(body);
+    }
+    bodies
 }
 
 // The indicator text the child sees is `crate::chat_ui::COPY_INDICATOR` (drawn on the chat panel).
@@ -252,11 +312,13 @@ impl Copier {
 
     fn send(&mut self, batch: Vec<CopiedLine>) {
         let Some((to, relays)) = self.line.clone() else { return };
-        let out = Outgoing { to, relays, body: build_copy_body(&self.world, &self.subject, &batch) };
-        #[cfg(test)]
-        self.sent.push(out);
-        #[cfg(not(test))]
-        send_on_worker(out);
+        for body in copy_bodies(&self.world, &self.subject, &batch) {
+            let out = Outgoing { to, relays: relays.clone(), body };
+            #[cfg(test)]
+            self.sent.push(out);
+            #[cfg(not(test))]
+            send_on_worker(out);
+        }
     }
 }
 
@@ -483,5 +545,38 @@ mod tests {
             assert_eq!(notices.contains(&crate::chat_ui::COPY_INDICATOR), line.is_some(), "{line:?}");
             assert!(notices.contains(&crate::chat_ui::ROOM_NOTICE), "the room notice stays too");
         }
+    }
+
+    /// Review finding 7 — twenty full books in one batch are sent as several bodies, each small enough to
+    /// seal, with every page in order (before the fix the one body was too big to seal and the batch was lost).
+    #[test]
+    fn a_batch_too_big_to_seal_is_split_and_nothing_is_lost() {
+        let page = "é".repeat(100) + &"\"quoted\" ".repeat(15);
+        let pages: Vec<String> = (0..20).map(|i| format!("{i}:{page}")).collect();
+        let lines: Vec<CopiedLine> =
+            (0..20).map(|i| written_line("signed a book", &format!("\"Book {i}\": {}", pages.join(" / ")), i)).collect();
+        let whole = build_copy_body("Home", "npub1child", &lines);
+        assert!(json_len(&whole) > 65_535, "one body would not fit NIP-44");
+        let bodies = copy_bodies("Home", "npub1child", &lines);
+        assert!(bodies.len() > 1);
+        let header = copy_header("Home", "npub1child");
+        let mut rows = String::new();
+        for b in &bodies {
+            assert!(json_len(b) <= MAX_BODY_JSON_BYTES);
+            assert!(b.starts_with(&header));
+            rows.push_str(&b[header.len()..]);
+        }
+        assert_eq!(rows.replace(" (continued)\n", ""), whole[header.len()..], "every row, in order");
+        let child = nostr::Keys::generate();
+        let parent = nostr::Keys::generate();
+        for b in &bodies {
+            pollster::block_on(wrap_batch(&child, &parent.public_key(), b, 1_800_000_000)).expect("each body seals");
+        }
+        let mut c = Copier::default();
+        c.set_line(Some(&(parent.public_key(), vec!["wss://r.example".into()])));
+        for l in lines {
+            c.copy(l);
+        }
+        assert_eq!(c.sent.len(), bodies.len(), "the full batch went as every body");
     }
 }

@@ -5452,9 +5452,9 @@ impl super::GameState {
             self.toast = Some((
                 match res {
                     Ok(_) if crewed => {
-                        format!("Building «{}» with the place's crew…", crate::display_text::sanitise_line(&plan.name))
+                        format!("Building «{}» with the place's crew…", crate::display_text::plan_name(&plan.name))
                     }
-                    Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
+                    Ok(_) => format!("Building «{}»…", crate::display_text::plan_name(&plan.name)),
                     Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
                 Instant::now() + std::time::Duration::from_secs(3),
@@ -5487,7 +5487,7 @@ impl super::GameState {
             self.toast = Some((
                 format!(
                     "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                    crate::display_text::sanitise_line(&plan.name),
+                    crate::display_text::plan_name(&plan.name),
                     mode.label()
                 ),
                 Instant::now() + std::time::Duration::from_secs(4),
@@ -13896,7 +13896,7 @@ impl super::GameState {
                                 self.toast = Some((
                                     format!(
                                         "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        crate::display_text::sanitise_line(&plan.name)
+                                        crate::display_text::plan_name(&plan.name)
                                     ),
                                     Instant::now() + Duration::from_secs(4),
                                 ));
@@ -20859,8 +20859,10 @@ impl super::GameState {
                 self.capture_cursor();
             }
 
-            // Tier 3 books — a sign editor that closed (any way) since last frame: note the write.
-            self.finish_sign_edit(pidx);
+            // Tier 3 books — a screen whose typed chat is off sees no player-typed Plan name.
+            crate::writing::set_plan_names_hidden(
+                crate::writing::reader_cached(self.players.len(), self.tick_counter).is_blocked(),
+            );
             let is_dead = self.players[pidx].is_dead();
             let crafting_open = self.players[pidx].crafting_ui.open;
             let dialogue_target = self.players[pidx].dialogue_villager;
@@ -22530,31 +22532,9 @@ impl super::GameState {
                     if pidx == 0 { self.capture_cursor(); }
                 }
             } else if let Some(sign_pos) = self.players[pidx].open_sign {
-                // Wave 2c — Sign editor. Pure-render mutates a cloned SignData;
-                // commit it back through the world accessor on each frame.
-                let sign_data = self.world.sign_at(sign_pos).cloned();
-                if let Some(mut data) = sign_data {
-                    let result = crate::sign_ui::show_sign_dialog(
-                        &self.renderer.egui.ctx,
-                        &mut data,
-                        sign_pos,
-                    );
-                    if let Some(s) = self.world.sign_at_mut(sign_pos) {
-                        // Tier 3 books — the text changed: it is this screen's writer's now.
-                        if s.text != data.text {
-                            data.writer = crate::writing::writer_now().map(crate::writing::Writer::Persona);
-                        }
-                        *s = data;
-                    }
-                    if result.close_requested {
-                        self.players[pidx].open_sign = None;
-                        if pidx == 0 { self.capture_cursor(); }
-                    }
-                } else {
-                    // Sign was destroyed / replaced — close the editor.
-                    self.players[pidx].open_sign = None;
-                    if pidx == 0 { self.capture_cursor(); }
-                }
+                // Wave 2c — Sign editor (Tier 3 books: over a private draft, published on Done;
+                // `book_game::draw_sign_editor`).
+                self.draw_sign_editor(pidx, sign_pos);
             } else if self.players[pidx].open_book.is_some() {
                 // Tier 3 books — the book window (write, sign, or read).
                 self.draw_book_window(pidx);
@@ -25950,8 +25930,14 @@ impl super::GameState {
                 }
             });
         // Take the pending so commit can consume it.
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut pending = self.players[pidx].pending_capture.take().unwrap();
+        // Tier 3 books — a typed Plan name is player writing others can read: past the writing gate,
+        // else the name the capture gave it.
+        {
+            let data = &mut pending.candidate.data;
+            let default = format!("Plan: {}×{}", data.width, data.depth);
+            data.name = crate::writing::typed_name(&data.name, &default, self.writing_refusal());
+        }
         let consume_paper = !self.joined();
         // Tier 3 S6b-2 fix F1 — a joined seat's capture is marked here, as a local seat's is
         // (`plan_tables::prepare_capture`), only when the Plan will fit; its row is recorded once it is in the bag.
@@ -26007,7 +25993,7 @@ impl super::GameState {
         }
         if result.plan_inserted {
             self.toast = Some((
-                format!("Captured «{}» — saved", crate::display_text::sanitise_line(&result.committed_plan.name)),
+                format!("Captured «{}» — saved", crate::display_text::plan_name(&result.committed_plan.name)),
                 Instant::now() + Duration::from_secs(3),
             ));
             // UX polish sweep Task 1 — capture-commit burst

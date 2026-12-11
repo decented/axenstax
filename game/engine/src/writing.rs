@@ -8,10 +8,16 @@
 //!   the guardian policy file, and "a seat with no persona has no chat" on a shared screen). A
 //!   joined seat never writes: a sign's text and a book's pages only ever start on the machine
 //!   that owns the world, under that household's rules (a joiner has no wire to send them on).
-//! * **Who may read** ([`Reader::shows`]): a screen whose chat level is `Blocked` sees no words
-//!   another player wrote, only its own and the game's (the chat receive filter's rule at
-//!   `Blocked`). Words whose writer is not on record (a sign from before writers were kept) count
-//!   as another player's.
+//! * **Who may read** ([`Reader::shows`]): typed chat's receive filter, applied to the writer. A
+//!   screen whose chat level is `Blocked` sees no words another player wrote, only its own and the
+//!   game's; at `Approved` it sees the words of writers its chat would hear, and none whose writer
+//!   cannot be judged (not on record, or a joiner's view, which never names the writer); at
+//!   `Anyone` it sees everything.
+//! * **When**: the gate and the reader are asked again while an editor is open
+//!   ([`refusal_cached`], [`reader_cached`]), and an editor closes, its draft unsaved, when the
+//!   seats or the persona change ([`WriteSession`]). Words become readable by others only when a
+//!   draft is published (the sign editor's or the book window's Done, or signing), and the guardian
+//!   copy is queued then.
 //!
 //! The web build has no persona and no chat: there, writing stays on the device (nothing is sent),
 //! the writer is not recorded, and nothing is hidden.
@@ -59,25 +65,61 @@ pub fn write_refusal(chat: ChatSays, joined: bool) -> Option<&'static str> {
     }
 }
 
-/// What a screen may read of other players' writing.
+/// How much of other players' writing a screen may read: typed chat's receive level.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ReadLevel {
+    /// Typed chat hears anyone: every writing is shown.
+    #[default]
+    Anyone,
+    /// Typed chat hears approved contacts only: writing by them is shown, and writing whose writer
+    /// cannot be judged here (not on record, or a joiner's view that names no writer) is hidden.
+    Approved,
+    /// Typed chat hears nobody: only this screen's own and the game's words are shown.
+    Blocked,
+}
+
+/// What a screen may read of other players' writing: typed chat's receive filter
+/// (`chat_rules::Hearing::keeps`) applied to the writer of a sign or a book.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Reader {
-    /// The screen's chat level is `Blocked`.
-    pub blocked: bool,
+    /// The screen's chat level.
+    pub level: ReadLevel,
     /// The screen's own persona (its own writing is always shown).
     pub me: Option<[u8; 32]>,
+    /// At `Approved`: the keys typed chat would hear (contacts above stranger, with the household's
+    /// approval where it is needed).
+    pub heard: Vec<[u8; 32]>,
 }
 
 impl Reader {
-    /// Whether words by `writer` are shown. `None`: the writer is not on record, read as another
-    /// player's.
+    /// A reader that sees everything (the web build, and a screen whose chat hears anyone).
+    pub fn open(me: Option<[u8; 32]>) -> Self {
+        Reader { level: ReadLevel::Anyone, me, heard: Vec::new() }
+    }
+
+    /// A reader whose chat hears nobody.
+    pub fn blocked(me: Option<[u8; 32]>) -> Self {
+        Reader { level: ReadLevel::Blocked, me, heard: Vec::new() }
+    }
+
+    /// A reader whose chat hears `heard` only.
+    pub fn approved(me: Option<[u8; 32]>, heard: Vec<[u8; 32]>) -> Self {
+        Reader { level: ReadLevel::Approved, me, heard }
+    }
+
+    /// Whether the screen's chat is off.
+    pub fn is_blocked(&self) -> bool {
+        self.level == ReadLevel::Blocked
+    }
+
+    /// Whether words by `writer` are shown. `None`: the writer is not on record (or not sent), so
+    /// it cannot be judged: shown only to a reader that hears anyone.
     pub fn shows(&self, writer: Option<&Writer>) -> bool {
-        if !self.blocked {
-            return true;
-        }
         match writer {
             Some(Writer::Game) => true,
-            Some(Writer::Persona(k)) => self.me.as_ref() == Some(k),
+            Some(Writer::Persona(k)) if self.me.as_ref() == Some(k) => true,
+            _ if self.level == ReadLevel::Anyone => true,
+            Some(Writer::Persona(k)) => self.level == ReadLevel::Approved && self.heard.contains(k),
             None => false,
         }
     }
@@ -86,6 +128,23 @@ impl Reader {
     pub fn shows_book(&self, book: &crate::book::BookData) -> bool {
         (book.is_blank() && book.title.as_deref().is_none_or(|t| t.trim().is_empty()))
             || self.shows(book.writer.map(Writer::Persona).as_ref())
+    }
+}
+
+/// The writing session an editor was opened in: the screen's seat count and persona. An open sign
+/// editor or book window closes, its draft unsaved, when either changes (a seat joins or leaves,
+/// someone signs in or out), as typed chat forgets a draft when the seats change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WriteSession {
+    pub seats: usize,
+    pub me: Option<[u8; 32]>,
+}
+
+impl WriteSession {
+    /// Whether an editor opened in this session may go on writing now: the same seats and persona,
+    /// and the gate (`refusal_now`, asked again) still open.
+    pub fn may_go_on(&self, seats: usize, me: Option<[u8; 32]>, refusal_now: Option<&'static str>) -> bool {
+        self.seats == seats && self.me == me && refusal_now.is_none()
     }
 }
 
@@ -122,37 +181,88 @@ pub fn writer_now() -> Option<[u8; 32]> {
 /// (`chat_rules::screen_level`).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn reader_now(seats: usize) -> Reader {
-    use crate::admin::{AdminPaths, HouseholdStore};
-    let screen = crate::chat_rules::Screen::now(seats);
-    let file = screen.owner.and_then(|pk| crate::charter::file_entry(&pk.to_bytes()));
-    let mut store = HouseholdStore::open(AdminPaths::for_this_machine());
-    let level = crate::chat_rules::screen_level(store.household(), &screen, file, crate::keeps::unix_now());
-    Reader { blocked: level == crate::comms::CommsLevel::Blocked, me: screen.owner.map(|pk| pk.to_bytes()) }
+    reader_of(&crate::chat_rules::Hearing::now(seats))
+}
+
+/// The reader for typed chat's hearing `h`: its level, its persona and, at `Approved`, the keys it hears.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn reader_of(h: &crate::chat_rules::Hearing) -> Reader {
+    use crate::comms::CommsLevel;
+    match h.level() {
+        CommsLevel::Blocked => Reader::blocked(h.me()),
+        CommsLevel::Anyone => Reader::open(h.me()),
+        CommsLevel::Approved => Reader::approved(h.me(), h.heard_keys()),
+    }
 }
 
 #[cfg(target_arch = "wasm32")]
 pub fn reader_now(_seats: usize) -> Reader {
-    Reader::default()
+    Reader::open(None)
 }
 
 /// How often, in ticks, a screen's reader is read again for the sign readout (once a second).
 pub const READER_REFRESH_TICKS: u64 = 20;
 
 thread_local! {
-    static READER_CACHE: std::cell::Cell<Option<(usize, u64, Reader)>> = const { std::cell::Cell::new(None) };
+    static READER_CACHE: std::cell::RefCell<Option<(usize, u64, Reader)>> = const { std::cell::RefCell::new(None) };
+    static REFUSAL_CACHE: std::cell::Cell<Option<(usize, u64, Option<&'static str>)>> = const { std::cell::Cell::new(None) };
 }
 
 /// [`reader_now`], read at most once a [`READER_REFRESH_TICKS`] per screen shape: the sign readout
-/// asks every frame, and the household lives in files.
+/// and an open book window ask every frame, and the household lives in files.
 pub fn reader_cached(seats: usize, tick: u64) -> Reader {
-    READER_CACHE.with(|c| match c.get() {
+    READER_CACHE.with(|c| {
+        let mut c = c.borrow_mut();
+        match c.as_ref() {
+            Some((n, at, r)) if *n == seats && tick.wrapping_sub(*at) < READER_REFRESH_TICKS => r.clone(),
+            _ => {
+                let r = reader_now(seats);
+                *c = Some((seats, tick, r.clone()));
+                r
+            }
+        }
+    })
+}
+
+/// The writing gate ([`write_refusal`] over [`chat_says_now`]) for a screen of `seats` seats, read at
+/// most once a [`READER_REFRESH_TICKS`]: an open editor asks it every frame, so a guardian turning
+/// typed chat off closes it within a second.
+pub fn refusal_cached(seats: usize, tick: u64, joined: bool) -> Option<&'static str> {
+    if joined {
+        return Some(WRITING_JOINED);
+    }
+    REFUSAL_CACHE.with(|c| match c.get() {
         Some((n, at, r)) if n == seats && tick.wrapping_sub(at) < READER_REFRESH_TICKS => r,
         _ => {
-            let r = reader_now(seats);
+            let r = write_refusal(chat_says_now(seats), false);
             c.set(Some((seats, tick, r)));
             r
         }
     })
+}
+
+/// The generic label shown in place of a Plan's name on a screen whose typed chat is off.
+pub const PLAN_LABEL: &str = "Plan";
+
+thread_local! {
+    static PLAN_NAMES_HIDDEN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Set, once a frame, whether this screen hides Plan names (its reader is `Blocked`). Presentation
+/// only: the stored name and the Plan's hash are untouched.
+pub fn set_plan_names_hidden(hidden: bool) {
+    PLAN_NAMES_HIDDEN.with(|c| c.set(hidden));
+}
+
+/// Whether this screen hides Plan names now (`display_text::plan_name`).
+pub fn plan_names_hidden() -> bool {
+    PLAN_NAMES_HIDDEN.with(|c| c.get())
+}
+
+/// A player-typed name (a Plan's, at capture or when a copy is named) where it may be shared: the
+/// typed name past the writing gate, else `default` (the name the game gave it).
+pub fn typed_name(typed: &str, default: &str, refusal: Option<&'static str>) -> String {
+    if refusal.is_some() { default.to_string() } else { typed.to_string() }
 }
 
 /// The text a reader sees on a sign: the words, or [`OTHERS_HIDDEN`] in their place.
@@ -184,22 +294,22 @@ mod tests {
 
     #[test]
     fn a_blocked_reader_sees_only_its_own_and_the_games_words() {
-        let open = Reader { blocked: false, me: Some(ME) };
-        let blocked = Reader { blocked: true, me: Some(ME) };
+        let open = Reader::open(Some(ME));
+        let blocked = Reader::blocked(Some(ME));
         for w in [None, Some(Writer::Game), Some(Writer::Persona(ME)), Some(Writer::Persona(YOU))] {
-            assert!(open.shows(w.as_ref()), "an open reader sees everything");
+            assert!(open.shows(w.as_ref()), "a reader whose chat hears anyone sees everything");
         }
         assert!(blocked.shows(Some(&Writer::Persona(ME))));
         assert!(blocked.shows(Some(&Writer::Game)));
         assert!(!blocked.shows(Some(&Writer::Persona(YOU))));
         assert!(!blocked.shows(None), "a writer not on record is another player");
-        let nobody = Reader { blocked: true, me: None };
+        let nobody = Reader::blocked(None);
         assert!(!nobody.shows(Some(&Writer::Persona(ME))));
     }
 
     #[test]
     fn the_reading_rule_holds_for_signs() {
-        let blocked = Reader { blocked: true, me: Some(ME) };
+        let blocked = Reader::blocked(Some(ME));
         let mut s = crate::sign::SignData::new();
         s.set_text("Hello from over there");
         assert_eq!(sign_text_for(&blocked, &s), OTHERS_HIDDEN, "no writer on record: another player's");
@@ -210,12 +320,12 @@ mod tests {
         s.writer = Some(Writer::Game);
         assert_eq!(sign_text_for(&blocked, &s), "Hello from over there", "the game's words");
         s.writer = Some(Writer::Persona(YOU));
-        assert_eq!(sign_text_for(&Reader { blocked: false, me: Some(ME) }, &s), "Hello from over there");
+        assert_eq!(sign_text_for(&Reader::open(Some(ME)), &s), "Hello from over there");
     }
 
     #[test]
     fn the_reading_rule_holds_for_books() {
-        let blocked = Reader { blocked: true, me: Some(ME) };
+        let blocked = Reader::blocked(Some(ME));
         let mut mine = BookData::blank();
         mine.write_page(0, "mine", Some(&ME)).unwrap();
         let mut yours = BookData::blank();
@@ -224,6 +334,54 @@ mod tests {
         assert!(blocked.shows_book(&mine));
         assert!(!blocked.shows_book(&yours));
         assert!(blocked.shows_book(&BookData::blank()), "a blank book hides nothing");
-        assert!(Reader { blocked: false, me: Some(ME) }.shows_book(&yours));
+        assert!(Reader::open(Some(ME)).shows_book(&yours));
+    }
+
+    /// Review finding 4 — an `Approved` reader reads what its chat would hear, and nothing it
+    /// cannot judge (before the fix it read every writer).
+    #[test]
+    fn an_approved_reader_reads_only_writers_its_chat_would_hear() {
+        const FRIEND: [u8; 32] = [3; 32];
+        let r = Reader::approved(Some(ME), vec![FRIEND]);
+        assert!(r.shows(Some(&Writer::Persona(FRIEND))), "a heard contact");
+        assert!(!r.shows(Some(&Writer::Persona(YOU))), "a stranger's words are hidden, as their chat would be");
+        assert!(!r.shows(None), "a writer not on record (or a joiner's view) cannot be judged: hidden");
+        assert!(r.shows(Some(&Writer::Persona(ME))) && r.shows(Some(&Writer::Game)));
+        let mut s = crate::sign::SignData::new();
+        s.set_text("from a stranger");
+        s.writer = Some(Writer::Persona(YOU));
+        assert_eq!(sign_text_for(&r, &s), OTHERS_HIDDEN);
+        let mut book = BookData::blank();
+        book.write_page(0, "hi", Some(&YOU)).unwrap();
+        assert!(!r.shows_book(&book));
+    }
+
+    /// Review finding 1 — an open editor goes on only in its own session with the gate still open.
+    #[test]
+    fn an_open_editor_stops_when_the_gate_closes_or_the_seats_or_persona_change() {
+        let s = WriteSession { seats: 1, me: Some(ME) };
+        assert!(s.may_go_on(1, Some(ME), None));
+        assert!(!s.may_go_on(1, Some(ME), Some(WRITING_OFF)), "typed chat turned off while open");
+        assert!(!s.may_go_on(2, Some(ME), None), "a seat joined the screen");
+        assert!(!s.may_go_on(1, Some(YOU), None), "another persona signed in");
+        assert!(!s.may_go_on(1, None, None), "signed out");
+    }
+
+    /// Review finding 2 — a typed Plan name passes the writing gate, and a screen whose chat is off
+    /// sees the generic label wherever a Plan's name is shown.
+    #[test]
+    fn plan_names_follow_the_writing_gate_and_the_reader() {
+        assert_eq!(typed_name("bum face", "Plan: 3×3", Some(WRITING_OFF_SHARED)), "Plan: 3×3");
+        assert_eq!(typed_name("My house", "Plan: 3×3", None), "My house");
+        set_plan_names_hidden(true);
+        assert_eq!(crate::display_text::plan_name("bum face"), PLAN_LABEL);
+        let plan = crate::item::Item::Plan({
+            let mut p = crate::plan::PlanData::debug_3x3_stone();
+            p.name = "bum face".into();
+            p
+        });
+        assert_eq!(plan.name(&crate::block::BlockRegistry::new()), PLAN_LABEL, "a framed or bagged Plan too");
+        set_plan_names_hidden(false);
+        assert_eq!(crate::display_text::plan_name("My house"), "My house");
     }
 }
