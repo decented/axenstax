@@ -1328,6 +1328,11 @@ or block was added; every new mark below is an ECS component or client state, ne
   degrees down, or whose cell box the look meets within reach and before the block the crosshair is on. It is the same
   ride the track-cell click gives (locally `cart::dispatch_cart` and a seat; joined, `InteractKind::Mount`, which the
   server already accepted from inside the cell).
+- *A Jump held over from the last ride.* The wire carries held Jump, and a cart's hop-off read it as held, so a joiner
+  who got out of the arrival cart with Jump and clicked it again before its client was seen letting go of Space was
+  seated and hopped off on the same tick; the cart, already dispatched, rolled back to the arch empty (the scripted
+  rider found this on its second ride). A cart's hop-off now needs a Jump pressed after sitting down
+  (`RideState.jump_up`, fresh at every mount, so for local seats and joiners alike).
 - *The arch window's checklist (§5.1).* When the arch is not laid out (so it carries no line), its window lists what
   the layout needs, each part ticked or crossed: "A Gate Arch on top", "Two empty spaces under the arch", "Track under
   those, ending there", "Solid blocks up both sides", "16 straight, flat track pieces leading out", "A Signal Lamp
@@ -1336,7 +1341,8 @@ or block was added; every new mark below is an ECS component or client state, ne
   track link, else the side with the longest straight track); all six ticked is exactly `layout_of` saying yes (the
   unit tests hold the two together).
 - *Known limits.* An arrival cart is held only while the world stays open: after a save and reopen it is an ordinary
-  cart, and a rider is never seated by a reopen anyway. If the arrival cart cannot reach the lamp's cell (a cart stands
+  cart, and a rider is never seated by a reopen anyway (keeping the hold would add a field to `SavedCart`'s positional
+  bincode layout, a save format change, for a state that lasts seconds). If the arrival cart cannot reach the lamp's cell (a cart stands
   there, or there is no ground under it) it stops short, and the ride back must still start from the lamp. A second
   arrival while the first rider still sits in the held cart stops one cell short of them. The ride watch's note for a
   joiner reads the authority's positions, so a ride the far host's world does not count (a cart that hops in a way the

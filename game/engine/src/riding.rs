@@ -52,6 +52,11 @@ pub struct RideState {
     pub speed: f32,
     /// Drifted heading `(x, z)`.
     pub heading: Vec2,
+    /// Rail polish — Jump has been seen up since this rider sat down, so a cart's hop-off is a fresh press. The
+    /// wire carries held Jump, and a joiner's inputs from just before a new seat can still hold the Jump that
+    /// ended the last ride (the rider hops off at the lamp, clicks the cart again with Space not yet seen up):
+    /// read as held, it would end the new ride on its first tick and send the cart off empty.
+    pub jump_up: bool,
 }
 
 /// What a rider asks of its mount this tick: the movement axes, the look's
@@ -165,8 +170,12 @@ pub fn steer(
         Some(MobType::Nostrich) => steer_nostrich(ecs, world, mount, input, ride),
         Some(MobType::Blimp) => crate::blimp::steer(ecs, world, mount, input),
         Some(k) if crate::mob::is_rideable(k) => steer_horse(ecs, mount, input),
-        // A cart rolls itself; the rider only hops off.
-        _ => (input.jump && ecs.get::<&crate::cart::CartData>(mount).is_ok()).then_some(Dismount::HopOff),
+        // A cart rolls itself; the rider only hops off, with a Jump pressed after sitting down.
+        _ => {
+            let fresh = input.jump && ride.jump_up;
+            ride.jump_up |= !input.jump;
+            (fresh && ecs.get::<&crate::cart::CartData>(mount).is_ok()).then_some(Dismount::HopOff)
+        }
     }
 }
 
@@ -488,9 +497,13 @@ mod tests {
         let mut ride = RideState::default();
         assert_eq!(may_mount(&ecs, cart), Ok(()));
         mount(&mut ecs, cart, &mut ride);
-        assert_eq!(steer(&mut ecs, &world, cart, &ahead(1.0), &mut ride), None);
         let jump = SeatInput { jump: true, ..Default::default() };
-        assert_eq!(steer(&mut ecs, &world, cart, &jump, &mut ride), Some(Dismount::HopOff));
+        assert_eq!(steer(&mut ecs, &world, cart, &jump, &mut ride), None, "a Jump still held from before the seat is not a hop-off");
+        assert_eq!(steer(&mut ecs, &world, cart, &jump, &mut ride), None, "nor while it stays held");
+        assert_eq!(steer(&mut ecs, &world, cart, &ahead(1.0), &mut ride), None);
+        assert_eq!(steer(&mut ecs, &world, cart, &jump, &mut ride), Some(Dismount::HopOff), "a fresh press hops off");
+        mount(&mut ecs, cart, &mut ride);
+        assert_eq!(steer(&mut ecs, &world, cart, &jump, &mut ride), None, "a new seat forgets the last ride's Jump");
         let mut body = Player::new(Vec3::new(0.5, 64.0, 0.5));
         assert!(matches!(follow(&ecs, cart, &mut body), Follow::Arrived { .. }), "speed 0 = parked");
         ecs.get::<&mut crate::cart::CartData>(cart).unwrap().speed = crate::cart::CART_SPEED;

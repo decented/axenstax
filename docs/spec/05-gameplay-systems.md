@@ -3164,7 +3164,9 @@ degrees or more), or whose cell box the look meets within reach before the targe
 (`cart::cart_to_use`); the same ride as the track-cell click. Two ECS-only marks (never saved or
 sent) serve the Gate's arrival cart (Spec B §5.4): `cart::StopAt`, a one-shot brake that parks a
 moving cart on one cell, and `cart::HoldsRider`, under which the cart's park does not end the ride
-(the rider leaves with Jump; `riding::unmount` clears it).
+(the rider leaves with Jump; `riding::unmount` clears it). A cart's hop-off takes a Jump pressed
+after sitting down (`RideState.jump_up`): a Jump still held from the last ride (the wire carries
+held Jump) no longer ends the next ride on its first tick.
 
 **Persistence** — `CartData` (cell / came\_from / progress / speed / facing / cargo)
 survives save/load via `WorldSave.carts: Vec<SavedCart>` (trailing `#[serde(default)]`

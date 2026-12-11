@@ -16906,7 +16906,7 @@ impl super::GameState {
                 // ride the track-cell click below gives (`cart::cart_to_use`).
                 if self.players[pidx].held_for_use(hand).is_none()
                     && !self.play_mode.is_spectator()
-                    && self.players[pidx].riding.is_none()
+                    && !self.players[pidx].seated()
                     && let Some(cell) = self.cart_off_target(pidx)
                 {
                     let look = self.players[pidx].camera.forward();
