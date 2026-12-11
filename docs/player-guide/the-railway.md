@@ -67,7 +67,11 @@ platform, a canopy, a waiting room and lamps.
    under it, and the space must be empty). You can turn it before you place it.
 2. Build it with **Auto** or **Guided**, like any Plan. It costs the real blocks,
    including **1 Gate Arch**, **1 Signal Lamp** and **17 Track**, and a lot of
-   cobblestone, stone, oak and spruce. The ghost shows the full list.
+   cobblestone, stone, oak and spruce. The ghost shows the full list. For the whole
+   station: 193 cobblestone, 29 stone, 10 stone slabs, 3 cobblestone walls, 79 oak
+   planks, 15 oak fence posts, 87 spruce planks, 58 spruce slabs, 12 spruce logs,
+   6 spruce fence posts, 10 glass panes, 8 lanterns, 17 Track, 1 Gate Arch and
+   1 Signal Lamp.
 3. When it's finished, **use the arch and set a line** to your friend (step 5 above).
    The Plan builds the railway, but you still need a friend with their own arch at the
    other end.

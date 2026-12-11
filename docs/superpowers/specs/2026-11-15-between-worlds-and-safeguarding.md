@@ -1327,7 +1327,9 @@ Plans are already drawn, so the ready-made list sits there.
 **Placing and cost.** It is placed and built as every Plan is (Spec 05; the ghost, any of four turns, Auto or
 Guided). The ordinary rule holds: every column needs solid ground at the anchor's level and the volume must
 be empty, so the deck evens out the run-up on flat ground but does not bridge a drop. Building it costs its
-real blocks, the Gate Arch, the Signal Lamp and 17 Track among them; nothing is free that is not free today
+real blocks (529 cells: 193 cobblestone, 29 stone, 10 stone slabs, 3 cobblestone walls, 79 oak planks, 15 oak
+fence posts, 87 spruce planks, 58 spruce slabs, 12 spruce logs, 6 spruce fence posts, 10 glass panes,
+8 lanterns, 17 Track, 1 Gate Arch, 1 Signal Lamp); nothing is free that is not free today
 (a place's free materials apply as to any Plan). A line is still set at the arch by hand (§5.2), and the
 far end still needs its own arch.
 
@@ -1336,7 +1338,8 @@ far end still needs its own arch.
 every track cell has two clear cells over it; every lantern is held (`support::is_supported`); the Plan is
 sound, built in, resolved by marker, its awarded form keepable, and every block is one a Survival player can
 gather or craft; the draw costs one paper in Survival and none in Creative, and a refused draw (no paper, no
-room, a Spectator) changes nothing. No protocol or save format change.
+room, a Spectator) changes nothing. No protocol or save format change. An ignored GPU test, `station_plan_shot`, renders three views of the built
+station to PNG (`STATION_SHOT_DIR`).
 
 ## 6. Red-line check
 
