@@ -5290,7 +5290,12 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   `sign_event`), so one relay that was down or refused (an HTTP 503) cost 10 s each. Fix: the vendored
   `signet-nip46-client` runs its own link (`link.rs`): the reply subscription is opened on every relay of
   the session first, each request goes to every relay at once with no wait for any `OK`, and the first
-  valid reply from the signer on any relay is taken. What the signer is asked to sign and the pairing's
+  valid reply from the signer on any relay is taken. Each relay is its own lane: the request goes out on a relay
+  only after that relay has answered the reply subscription's `REQ` with `EOSE` on its current connection (a
+  request queued while a relay was down would reach the signer ahead of the re-subscription after a reconnect,
+  and the reply would be lost), and a reconnect while a request is out subscribes again and sends a fresh copy.
+  Request ids are 128 random bits and a reply must carry exactly the id, so a captured earlier reply cannot
+  answer a later request; a refused `connect` is retried alone, with no second subscription. What the signer is asked to sign and the pairing's
   kinds are unchanged. The challenge TTL and the pre-auth wait are 60 s (the signer's own per-request
   wait), so a person has time to approve; a pre-auth slot is held up to 60 s. An older host still frees
   the slot at 30 s. Test: `signet::nip46_link_tests::a_join_is_signed_at_once_when_one_relay_hangs_and_one_refuses`.

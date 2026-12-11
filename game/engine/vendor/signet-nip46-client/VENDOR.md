@@ -43,12 +43,24 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > for an `OK` from every relay (10 s each, joined) before reading the reply; a sign-in is
 > three requests (`connect`, `get_public_key`, `sign_event`), so one relay that was down or
 > answered HTTP 503 put the signing request ~20 s late, and a join that waits 30 s timed out
-> (an AxeNStax device check). The link opens the reply subscription on every relay first,
-> publishes each request to every relay at once without waiting for any `OK`, and takes the
-> first reply (from the remote signer, validly signed, for the request's id) from any relay.
-> It sends the same methods, params and connect secret `NostrConnect` did. The
-> `nostr-connect` dependency is gone; `nostr` enables `nip44` and `nip46` itself. Test (in
-> the engine): `signet::nip46_link_tests`. Upstream with the others.
+> (an AxeNStax device check). The link runs each relay as its own lane: it sends the reply
+> subscription (one fixed id per link) on the relay's current connection and sends the
+> request there only after that relay's `EOSE` on the same connection, never queued on a
+> relay that is not connected (the pool would flush a queued request ahead of its
+> re-subscription after a reconnect, losing a fast reply to `limit(0)`); a reconnect while a
+> request is out subscribes again and sends a fresh copy. No lane waits for any `OK` or for
+> another lane, and the first reply (from the remote signer, validly signed, for exactly the
+> request's id) from any relay is taken. Request ids are 128 random bits (rust-nostr's are
+> 32), so a captured earlier reply under the same app key cannot answer a later request. The
+> relays are opened once per link and a failed `connect` is retried alone; no subscription is
+> registered with the pool, so retries stack none. It sends the same methods, params and
+> connect secret `NostrConnect` did. The `nostr-connect` dependency is gone; `nostr` enables
+> `nip44` and `nip46` itself. Tests: `link::tests`, `link::relay_tests` (loopback fake relays:
+> a dropped first connection, a hung relay, a refused first `connect`, a replayed earlier
+> reply), and in the engine `signet::nip46_link_tests`. Upstream with the others.
+> Run them in this directory with `cargo test`. This crate's `Cargo.lock` is a copy of the
+> engine's: `nostr-relay-pool` 0.44.1 is yanked on crates.io, and only a lockfile that
+> already names it lets the crate build on its own (the engine ignores this file).
 
 ## Why vendored (not a path / git dependency)
 
