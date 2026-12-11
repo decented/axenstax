@@ -6,103 +6,69 @@
 //! that is down, refusing (an HTTP 503) or slow therefore cost 10 s per request, and a
 //! sign-in sends three in a row (`connect`, `get_public_key`, `sign_event`): the signer
 //! saw the signing request about 20 s after it was asked for, and a join that waits 30 s
-//! for it timed out. This link:
+//! for it timed out. This link does not use a relay pool at all. For each request:
 //!
-//! - takes the reply receiver before anything is sent, so no reply can slip past it;
-//! - runs each relay of the session as its own lane, so a relay that hangs, refuses or
-//!   drops never holds up another: a lane sends its reply subscription (`REQ`, one fixed
-//!   subscription id per link) on the relay's current connection, and sends the request
-//!   only once that relay has answered the `REQ` with `EOSE` on that same connection.
-//!   A request is never queued on a relay that is not connected (the pool would send a
-//!   queued request ahead of its re-subscription after a reconnect, and a fast signer's
-//!   reply would be lost to the `limit(0)` filter). If a relay reconnects while a request
-//!   is out, its lane subscribes again and sends a fresh copy (same request id);
-//! - waits for no relay's `OK`, and takes the first valid reply from any relay;
-//! - gives every request a 128-bit random id (rust-nostr's is 32 bits), and accepts a
-//!   reply only from the remote signer, with a valid signature, for exactly that id, so a
-//!   reply captured from an earlier session with the same app key cannot answer it;
-//! - opens the relays once per link and retries only the `connect` request, so a failed
-//!   `connect` leaves no extra subscription behind (the subscription is never registered
-//!   with the pool; each request's lanes send it themselves under the one id).
+//! - every relay of the session is its own lane, run at the same time as the others, and
+//!   the first valid reply from any lane is taken; a lane that hangs, refuses or drops
+//!   holds up no other, and no lane waits for any `OK`;
+//! - a lane opens its own WebSocket, sends the reply subscription (`REQ`) on it, and sends
+//!   the request on that SAME socket only after that socket answered the `REQ` with `EOSE`
+//!   (the reply filter is `limit(0)`, so a reply sent before the subscription was active
+//!   would be lost). Nothing is queued across sockets: what was sent on a socket that
+//!   drops goes with it, and the lane starts again on a new socket (subscription, `EOSE`,
+//!   then a fresh copy of the request, same request id). Readiness and replies are read
+//!   from the lane's own socket, never from a buffer shared with other relays;
+//! - every request gets a 128-bit random id (rust-nostr's is 32 bits), and a reply is
+//!   accepted only from the remote signer, with a valid signature, for exactly that id, so
+//!   a reply captured from an earlier session with the same app key cannot answer it;
+//! - `connect` is sent once per link and retried alone if it fails; each `REQ` uses the
+//!   link's one subscription id, so nothing accumulates.
 //!
 //! It asks the signer exactly what `NostrConnect` asked (the same methods, params and
 //! connect secret), so nothing about what is signed or the allow list changes.
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use futures_util::stream::FuturesUnordered;
+use futures_util::{SinkExt, StreamExt};
 use nostr::nips::nip46::{NostrConnectMessage, NostrConnectRequest, ResponseResult};
 use nostr::prelude::*;
 use nostr::secp256k1::rand::RngCore;
-use nostr_relay_pool::prelude::{Relay, RelayOptions, RelayPool, RelayPoolNotification};
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::OnceCell;
+use tokio_tungstenite::tungstenite::Message;
 
 use crate::Error;
 
-/// How often a request's lanes look again at their relays' connections.
-const LANE_POLL: Duration = Duration::from_millis(100);
+/// How long a lane waits for a relay's WebSocket to open.
+const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a lane waits before trying a relay again after its socket failed or closed.
+const RETRY_AFTER: Duration = Duration::from_millis(500);
 
 /// A live link to one remote signer over the session's relays.
 #[derive(Debug)]
 pub(crate) struct Link {
-    pool: RelayPool,
     app_keys: Keys,
     remote: PublicKey,
     relays: Vec<RelayUrl>,
     /// The `bunker://` URI's one-shot connect secret (a fresh `pair` only).
     secret: Option<String>,
     timeout: Duration,
-    /// The one reply subscription id of this link (every lane's `REQ` uses it, so a new
-    /// `REQ` replaces the last one on that relay instead of adding another).
+    /// The one reply subscription id of this link.
     sub_id: SubscriptionId,
-    relay_opts: RelayOptions,
-    /// Set once the relays are added and connecting (never redone, whatever `connect` says).
-    opened: OnceCell<()>,
     /// Set once `connect` answered (retried by the next request after a failure).
     started: OnceCell<()>,
     user_public_key: OnceCell<PublicKey>,
 }
 
-/// Where one relay's lane is for the request in flight.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Stage {
-    /// Not connected, or nothing sent on this connection yet.
-    Idle,
-    /// The `REQ` went out on connection `gen`; waiting for its `EOSE`.
-    Subscribing { gen: usize },
-    /// The request went out on connection `gen`, after its subscription was active there.
-    Sent { gen: usize },
-}
-
-struct Lane {
-    url: RelayUrl,
-    relay: Relay,
-    stage: Stage,
-}
-
 impl Link {
     pub(crate) fn new(app_keys: Keys, remote: PublicKey, relays: Vec<RelayUrl>, secret: Option<String>, timeout: Duration) -> Self {
-        Self::with_relay_options(app_keys, remote, relays, secret, timeout, RelayOptions::default())
-    }
-
-    fn with_relay_options(
-        app_keys: Keys,
-        remote: PublicKey,
-        relays: Vec<RelayUrl>,
-        secret: Option<String>,
-        timeout: Duration,
-        relay_opts: RelayOptions,
-    ) -> Self {
         Self {
-            pool: RelayPool::default(),
             app_keys,
             remote,
             relays,
             secret,
             timeout,
             sub_id: SubscriptionId::generate(),
-            relay_opts,
-            opened: OnceCell::new(),
             started: OnceCell::new(),
             user_public_key: OnceCell::new(),
         }
@@ -126,31 +92,9 @@ impl Link {
         Filter::new().pubkey(self.app_keys.public_key()).kind(Kind::NostrConnect).limit(0)
     }
 
-    /// Add the relays and start connecting to them (without waiting for any). Once per link.
-    async fn open(&self) -> Result<(), Error> {
-        self.opened
-            .get_or_try_init(|| async {
-                if self.relays.is_empty() {
-                    return Err(Error::Uri("the session names no relay".to_string()));
-                }
-                for url in &self.relays {
-                    self.pool
-                        .add_relay(url, self.relay_opts.clone())
-                        .await
-                        .map_err(|e| Error::Connect(e.to_string()))?;
-                }
-                // Starts each relay's connection task and returns at once.
-                self.pool.connect().await;
-                Ok(())
-            })
-            .await
-            .map(|_| ())
-    }
-
-    /// Open the relays, then send `connect` as rust-nostr's client did (retried on the next
-    /// request if it fails; the relays are not opened again).
+    /// Send `connect` as rust-nostr's client did, once per link (retried by the next
+    /// request if it fails).
     async fn start(&self) -> Result<(), Error> {
-        self.open().await?;
         self.started
             .get_or_try_init(|| async {
                 let req = NostrConnectRequest::Connect { remote_signer_public_key: self.remote, secret: self.secret.clone() };
@@ -166,94 +110,68 @@ impl Link {
     }
 
     /// The request event for `msg`, built afresh (a new encryption, so a new event id: a
-    /// copy sent again after a reconnect is not taken by a relay as a duplicate).
-    fn request_event(&self, msg: &NostrConnectMessage) -> Result<Event, Error> {
-        EventBuilder::nostr_connect(&self.app_keys, self.remote, msg.clone())
-            .and_then(|b| b.sign_with_keys(&self.app_keys))
-            .map_err(|e| Error::Connect(e.to_string()))
+    /// copy sent again on a new socket is not taken by a relay as a duplicate).
+    fn request_event(&self, msg: &NostrConnectMessage) -> Option<Event> {
+        EventBuilder::nostr_connect(&self.app_keys, self.remote, msg.clone()).and_then(|b| b.sign_with_keys(&self.app_keys)).ok()
     }
 
-    /// Move a lane on: subscribe on a new connection, forget a lost one.
-    fn advance(&self, lane: &mut Lane) {
-        if !lane.relay.is_connected() {
-            lane.stage = Stage::Idle;
-            return;
-        }
-        let gen = lane.relay.stats().success();
-        let current = match lane.stage {
-            Stage::Idle => false,
-            Stage::Subscribing { gen: g } | Stage::Sent { gen: g } => g == gen,
-        };
-        if !current {
-            // A new connection (or none used yet): the subscription must be active on it first.
-            lane.stage = match lane.relay.send_msg(ClientMessage::req(self.sub_id.clone(), self.reply_filter())) {
-                Ok(()) => Stage::Subscribing { gen },
-                Err(_) => Stage::Idle,
+    /// One socket of a lane: subscribe, wait for this socket's `EOSE`, send the request on
+    /// this socket, then read this socket for the reply. `None` when the socket failed,
+    /// closed or the relay closed the subscription.
+    async fn lane_once(&self, url: &RelayUrl, msg: &NostrConnectMessage, id: &str) -> Option<Reply> {
+        let (mut ws, _) = tokio::time::timeout(OPEN_TIMEOUT, tokio_tungstenite::connect_async(url.as_str())).await.ok()?.ok()?;
+        let req = ClientMessage::req(self.sub_id.clone(), self.reply_filter());
+        ws.send(Message::Text(req.as_json().into())).await.ok()?;
+        let mut sent = false;
+        while let Some(frame) = ws.next().await {
+            let text = match frame.ok()? {
+                Message::Text(t) => t,
+                Message::Close(_) => return None,
+                _ => continue,
             };
+            let Ok(message) = RelayMessage::from_json(text.as_str()) else { continue };
+            match message {
+                RelayMessage::EndOfStoredEvents(sub) if *sub == self.sub_id && !sent => {
+                    // The subscription is active on this socket: the request goes out on it.
+                    let event = self.request_event(msg)?;
+                    ws.send(Message::Text(ClientMessage::event(event).as_json().into())).await.ok()?;
+                    sent = true;
+                }
+                RelayMessage::Event { subscription_id, event } if *subscription_id == self.sub_id => {
+                    if let Some(reply) = read_reply(&event, &self.app_keys, &self.remote, id) {
+                        return Some(reply);
+                    }
+                }
+                RelayMessage::Closed { subscription_id, .. } if *subscription_id == self.sub_id => return None,
+                _ => {}
+            }
         }
+        None
     }
 
-    /// The relay answered the `REQ` with `EOSE`: if that is on the lane's current
-    /// connection, the subscription is active there, and the request goes out.
-    fn on_eose(&self, lane: &mut Lane, msg: &NostrConnectMessage) -> Result<(), Error> {
-        let Stage::Subscribing { gen } = lane.stage else { return Ok(()) };
-        if !lane.relay.is_connected() || lane.relay.stats().success() != gen {
-            return Ok(()); // a stale answer; `advance` subscribes again on the new connection
+    /// One relay's lane: new sockets until one brings the reply (the request's overall
+    /// timeout ends it otherwise).
+    async fn lane(&self, url: &RelayUrl, msg: &NostrConnectMessage, id: &str) -> Reply {
+        loop {
+            if let Some(reply) = self.lane_once(url, msg, id).await {
+                return reply;
+            }
+            tokio::time::sleep(RETRY_AFTER).await;
         }
-        let event = self.request_event(msg)?;
-        lane.stage = match lane.relay.send_msg(ClientMessage::event(event)) {
-            Ok(()) => Stage::Sent { gen },
-            Err(_) => Stage::Idle,
-        };
-        Ok(())
     }
 
     /// Send `req` and wait for its reply's `result`.
     async fn round_trip(&self, req: NostrConnectRequest) -> Result<String, Error> {
+        if self.relays.is_empty() {
+            return Err(Error::Uri("the session names no relay".to_string()));
+        }
         let id = fresh_request_id();
         let msg = NostrConnectMessage::Request { id: id.clone(), method: req.method(), params: req.params() };
-        // The receiver first: nothing is sent before it exists.
-        let mut notifications = self.pool.notifications();
-        let pool_relays = self.pool.relays().await;
-        let mut lanes: Vec<Lane> = self
-            .relays
-            .iter()
-            .filter_map(|url| pool_relays.get(url).map(|relay| Lane { url: url.clone(), relay: relay.clone(), stage: Stage::Idle }))
-            .collect();
-        if lanes.is_empty() {
-            return Err(Error::Connect("no relay of the session is open".to_string()));
-        }
-        let deadline = Instant::now() + self.timeout;
-        loop {
-            for lane in &mut lanes {
-                self.advance(lane);
-            }
-            let left = deadline.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return Err(Error::Signer("timed out waiting for the signer".to_string()));
-            }
-            let note = match tokio::time::timeout(left.min(LANE_POLL), notifications.recv()).await {
-                Err(_) => continue, // look at the connections again
-                Ok(note) => note,
-            };
-            match note {
-                Ok(RelayPoolNotification::Message { relay_url, message: RelayMessage::EndOfStoredEvents(sub) })
-                    if *sub == self.sub_id =>
-                {
-                    if let Some(lane) = lanes.iter_mut().find(|l| l.url == relay_url) {
-                        self.on_eose(lane, &msg)?;
-                    }
-                }
-                Ok(RelayPoolNotification::Event { event, .. }) => match read_reply(&event, &self.app_keys, &self.remote, &id) {
-                    Some(Reply::Result(result)) => return Ok(result),
-                    Some(Reply::Error(e)) => return Err(Error::Signer(e)),
-                    None => {}
-                },
-                Ok(RelayPoolNotification::Shutdown) | Err(RecvError::Closed) => {
-                    return Err(Error::Connect("the relay pool closed".to_string()))
-                }
-                Ok(_) | Err(RecvError::Lagged(_)) => {}
-            }
+        let mut lanes: FuturesUnordered<_> = self.relays.iter().map(|url| self.lane(url, &msg, &id)).collect();
+        match tokio::time::timeout(self.timeout, lanes.next()).await {
+            Ok(Some(Reply::Result(result))) => Ok(result),
+            Ok(Some(Reply::Error(e))) => Err(Error::Signer(e)),
+            Ok(None) | Err(_) => Err(Error::Signer("timed out waiting for the signer".to_string())),
         }
     }
 
@@ -278,9 +196,8 @@ impl Link {
             .copied()
     }
 
-    pub(crate) async fn shutdown(self) {
-        self.pool.shutdown().await;
-    }
+    /// Nothing outlives a request (each lane's sockets close with it).
+    pub(crate) async fn shutdown(self) {}
 }
 
 /// A request id: 128 random bits, hex. rust-nostr's is one random `u32`, and a reply
@@ -381,7 +298,6 @@ mod relay_tests {
     use futures_util::{SinkExt, StreamExt};
     use nostr::nips::nip46::{NostrConnectMessage, NostrConnectRequest};
     use nostr::prelude::*;
-    use nostr_relay_pool::prelude::RelayOptions;
     use serde_json::{json, Value};
     use tokio_tungstenite::tungstenite::Message;
 
@@ -403,6 +319,12 @@ mod relay_tests {
         seen: Seen,
         /// Close the first connection when its first message arrives.
         drop_first: bool,
+        /// On the first connection, answer the `REQ` with `EOSE` and close at once.
+        drop_after_eose: bool,
+        /// Answer each `REQ` with this many junk events before its `EOSE`.
+        flood: usize,
+        /// Never answer a request.
+        mute: bool,
         /// Refuse the first `connect`.
         refuse_first_connect: bool,
         /// Before answering `get_public_key`, replay this earlier reply (another id, another key).
@@ -422,7 +344,7 @@ mod relay_tests {
         let mut subs: Vec<Value> = Vec::new();
         while let Some(Ok(msg)) = ws.next().await {
             if rig.drop_first && n == 0 {
-                return; // the connection drops; the pool reconnects
+                return; // the connection drops; the lane opens a new one
             }
             let Message::Text(text) = msg else { continue };
             let Ok(Value::Array(a)) = serde_json::from_str::<Value>(&text) else { continue };
@@ -432,12 +354,29 @@ mod relay_tests {
                     rig.seen.sub_ids.lock().unwrap().push(a[1].as_str().unwrap_or_default().to_string());
                     subs.retain(|s| *s != a[1]);
                     subs.push(a[1].clone());
+                    if rig.flood > 0 {
+                        let junk = Keys::generate();
+                        let ev = EventBuilder::new(Kind::TextNote, "noise").sign_with_keys(&junk).unwrap();
+                        let ev: Value = serde_json::from_str(&ev.as_json()).unwrap();
+                        for _ in 0..rig.flood {
+                            out.push(json!(["EVENT", a[1], ev]));
+                        }
+                    }
                     out.push(json!(["EOSE", a[1]]));
+                    if rig.drop_after_eose && n == 0 {
+                        for frame in out {
+                            let _ = ws.send(Message::Text(frame.to_string().into())).await;
+                        }
+                        return; // closed right after its EOSE, before the request can arrive
+                    }
                 }
                 Some("EVENT") if a.len() == 2 => {
                     let Ok(ev) = Event::from_json(a[1].to_string()) else { continue };
                     out.push(json!(["OK", ev.id.to_hex(), true, ""]));
                     if ev.kind != Kind::NostrConnect {
+                        continue;
+                    }
+                    if rig.mute {
                         continue;
                     }
                     if subs.is_empty() {
@@ -513,19 +452,21 @@ mod relay_tests {
             user: Keys::generate(),
             seen: Seen::default(),
             drop_first: false,
+            drop_after_eose: false,
+            flood: 0,
+            mute: false,
             refuse_first_connect: false,
             replay: None,
         }
     }
 
     fn link(rig: &Rig, relays: Vec<RelayUrl>) -> Link {
-        let opts = RelayOptions::default().retry_interval(Duration::from_millis(200)).adjust_retry_interval(false);
-        Link::with_relay_options(Keys::generate(), rig.signer.public_key(), relays, None, Duration::from_secs(8), opts)
+        Link::new(Keys::generate(), rig.signer.public_key(), relays, None, Duration::from_secs(8))
     }
 
     /// Review finding 1: a request is sent on a relay only once its reply subscription is active on that
     /// relay's current connection. The relay drops the first connection as the first message arrives; the
-    /// pool reconnects, and the request must not reach the signer there ahead of the subscription (a fast
+    /// lane opens a new socket, and the request must not reach the signer there ahead of the subscription (a fast
     /// signer's reply would be lost to `limit(0)`). A relay that hangs holds up nothing.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_request_waits_for_the_subscription_on_the_relays_current_connection() {
@@ -535,10 +476,39 @@ mod relay_tests {
         let started = Instant::now();
         let key = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered").expect("the user's key");
         assert_eq!(key, rig.user.public_key());
-        assert!(rig.seen.connections.load(Ordering::SeqCst) >= 2, "the first connection dropped and the pool reconnected");
+        assert!(rig.seen.connections.load(Ordering::SeqCst) >= 2, "the first connection dropped and the lane opened another");
         assert_eq!(rig.seen.event_before_req.load(Ordering::SeqCst), 0, "no request went out ahead of its subscription");
         assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
         link.shutdown().await;
+    }
+
+    /// Second review, finding 1: a relay answers the `REQ` with `EOSE` and drops the socket at once. The
+    /// request sent on that socket goes nowhere else; the lane's next socket subscribes, gets its own
+    /// `EOSE`, and only then carries a fresh copy, so the signer never sees it ahead of a subscription.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_socket_that_drops_after_its_eose_takes_its_request_with_it() {
+        let rig = Arc::new(Rig { drop_after_eose: true, ..rig() });
+        let good = listen(rig.clone()).await;
+        let link = link(&rig, vec![good]);
+        let key = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered").expect("the user's key");
+        assert_eq!(key, rig.user.public_key());
+        assert!(rig.seen.connections.load(Ordering::SeqCst) >= 2, "the first socket dropped");
+        assert_eq!(rig.seen.event_before_req.load(Ordering::SeqCst), 0, "no request reached a socket before its REQ");
+    }
+
+    /// Second review, finding 2: one relay floods the link with events; another relay's readiness is read
+    /// from its own socket, so it is never lost in a buffer shared with the flood, and the answer comes
+    /// at once.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_flooding_relay_does_not_hide_another_relays_eose() {
+        let good = Arc::new(rig());
+        let flood = Arc::new(Rig { flood: 20_000, mute: true, signer: good.signer.clone(), ..rig() });
+        let (noisy, quiet) = (listen(flood.clone()).await, listen(good.clone()).await);
+        let link = link(&good, vec![noisy, quiet]);
+        let started = Instant::now();
+        let key = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered").expect("the user's key");
+        assert_eq!(key, good.user.public_key());
+        assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
     }
 
     /// Review finding 2: a reply to an earlier request, captured and replayed under the same app key,
@@ -553,15 +523,14 @@ mod relay_tests {
         r.replay = Some(old);
         let rig = Arc::new(r);
         let good = listen(rig.clone()).await;
-        let opts = RelayOptions::default().retry_interval(Duration::from_millis(200)).adjust_retry_interval(false);
-        let link = Link::with_relay_options(app, rig.signer.public_key(), vec![good], None, Duration::from_secs(8), opts);
+        let link = Link::new(app, rig.signer.public_key(), vec![good], None, Duration::from_secs(8));
         let key = link.user_public_key().await.expect("the user's key");
         assert_eq!(key, rig.user.public_key(), "the replayed reply's key was not taken");
         link.shutdown().await;
     }
 
     /// Review finding 3: a refused `connect` retried on the next request opens no second subscription:
-    /// every `REQ` the link sends carries its one subscription id, and the pool keeps none registered.
+    /// every `REQ` the link sends carries its one subscription id.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_retried_connect_keeps_one_subscription() {
         let rig = Arc::new(Rig { refuse_first_connect: true, ..rig() });
@@ -573,7 +542,6 @@ mod relay_tests {
         let ids = rig.seen.sub_ids.lock().unwrap().clone();
         assert!(ids.len() >= 2, "a REQ per request: {ids:?}");
         assert!(ids.iter().all(|i| *i == ids[0]), "one subscription id: {ids:?}");
-        assert!(link.pool.subscriptions().await.is_empty(), "nothing registered with the pool to resend");
         link.shutdown().await;
     }
 }
