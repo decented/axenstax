@@ -48,8 +48,11 @@ You need, for one arch:
    pointing back at you.
 
 If anything is out of place the lamp stays dark and the arch says "The line needs 16
-straight track up to the arch, ending under it." The Signal Lamp gives no light; it
-only shows the line's colour.
+straight track up to the arch, ending under it." **Use the arch** to see what's missing:
+its window shows a checklist, a tick for each part that's right and a cross for each
+part that isn't (the arch on top, two empty spaces under it, the track that ends under
+it, the solid posts, the 16 straight track pieces, the lamp, and a friend chosen for the
+line). The Signal Lamp gives no light; it only shows the line's colour.
 
 **One working arch per world.** Any other arch stays dark and says "One line runs from
 here. A Station lets a place hold more." The first arch you ever gave a line is the one
@@ -58,8 +61,11 @@ that works, wherever it stands.
 ## Riding out
 
 - Get in your cart at the lamp's end of the run-up and ride all the way into the arch.
-  Walking through does nothing, and neither does an empty cart, or a ride that starts
-  fewer than 16 cells from the arch.
+  Walking through does nothing, and neither does an empty cart. A ride that starts
+  part-way along rolls in and stops under the arch, and the game says "Start from the
+  lamp to ride the line."
+- To get in a cart, use it with an empty hand: look at the cart, or stand in it and look
+  down at it.
 - The lamp is **green** when you can ride out now and **red** when you can't. Ride in
   while it's red and the game tells you why. Green doesn't promise your friend is there.
 - You can't ride out while other players are in your world ("You're hosting. Others
@@ -67,7 +73,10 @@ that works, wherever it stands.
   would be left behind.").
 - Your world is saved, the Travelling screen shows "Riding the line to …", and you
   **arrive in a cart rolling out of your friend's arch**. It rolls along their run-up and
-  stops at the far end, by their lamp.
+  stops at the far end, by their lamp, with you still sitting in it: that's where the
+  ride back starts. Press **Jump** to get out.
+- If there's no floor under your friend's arch or run-up, you arrive standing on the
+  nearest ground by the arch instead, never in the air.
 - **Nothing from your bag comes with you.** In their world you have what you had there
   last time, or a new player's start. Your own things wait at home.
 
@@ -80,9 +89,10 @@ is saved." **Go back** reopens your world; **Close** leaves it in your world lis
 ## The way home
 
 - Get in a cart at the lamp's end of your friend's run-up (the cart you arrived in
-  stops there) and ride into the arch that points back at you. Its lamp is green for you.
+  stops there: jump out, then use it) and ride into the arch that points back at you.
+  Its lamp is green for you.
 - Your own world opens again on your computer and you roll out of your own arch in a
-  cart. Your world opens **not hosted**: press **Host online** if you want friends back in.
+  cart, which stops by your lamp. Your world opens **not hosted**: press **Host online** if you want friends back in.
 - **You can stop for the day while you're away.** Your game keeps the way home on your
   computer once you have arrived. Close the game, join your friend again another day,
   and ride through their arch as before: your own world opens.

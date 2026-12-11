@@ -69,6 +69,9 @@ impl Phase {
 }
 
 /// Boarding, step by step.
+/// How many frames a joined board waits for the cart at the run-up's start to read free (about two seconds).
+const PREPARE_WAIT_FRAMES: u32 = 120;
+
 struct Board {
     stage: Stage,
     since: Instant,
@@ -85,12 +88,14 @@ struct Board {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
-    /// Seated in a cart still rolling: wait for it to park (a parked cart ends the ride by itself).
+    /// Seated in a cart still rolling: wait for it to stop (a parked cart ends an ordinary ride by itself; the
+    /// Gate's arrival cart stops by the lamp and holds its rider).
     WaitStill,
-    /// Seated in a cart that has stopped: get off (jump at home, sneak when joined), the key held until off.
+    /// Seated in a cart that has stopped: get off with Jump, the key held until off.
     GetOff { pressed: bool },
-    /// Cart, place and hand ready.
-    Prepare,
+    /// Cart, place and hand ready. `waited`: frames spent waiting, joined, for the cart the rider just got out
+    /// of to read free (the authority's word on it can come a tick after the word that the rider is off).
+    Prepare { waited: u32 },
     /// The right-click is down until a click arm takes it.
     Click { held_frames: u32 },
     /// Waiting to be seated.
@@ -429,16 +434,17 @@ impl Driver {
         match b.stage {
             Stage::WaitStill => {
                 if !seated {
-                    b.stage = Stage::Prepare;
+                    b.stage = Stage::Prepare { waited: 0 };
                 } else if b.still_since.elapsed() > Duration::from_millis(1500) {
                     b.stage = Stage::GetOff { pressed: false };
                 }
             }
             Stage::GetOff { pressed } => {
-                // The player's own binding for Jump (at home) or Sneak (joined), as their key would press it.
-                let action = if b.joined { crate::keybindings::Action::Sneak } else { crate::keybindings::Action::Jump };
+                // The player's own binding for Jump, as their key would press it: a cart is left by a jump, at home
+                // and joined alike (`riding::steer`), and the Gate's arrival cart holds its rider until one.
+                let action = crate::keybindings::Action::Jump;
                 let crate::keybindings::Binding::Key(key) = s.input.bindings().binding_for(action) else {
-                    self.say_error("ride", "Jump or Sneak is bound to a mouse button here; the tool presses keys only.");
+                    self.say_error("ride", "Jump is bound to a mouse button here; the tool presses keys only.");
                     return Phase::Ready;
                 };
                 s.input.cursor_captured = true;
@@ -449,10 +455,13 @@ impl Driver {
                     }
                 } else {
                     s.input.key_released(key);
-                    b.stage = Stage::Prepare;
+                    b.stage = Stage::Prepare { waited: 0 };
                 }
             }
-            Stage::Prepare => match self.prepare(s, &b) {
+            Stage::Prepare { waited } if b.joined && waited < PREPARE_WAIT_FRAMES && s.remote_mobs.parked_cart_at(b.start).is_none() => {
+                b.stage = Stage::Prepare { waited: waited + 1 };
+            }
+            Stage::Prepare { .. } => match self.prepare(s, &b) {
                 Ok(()) => b.stage = Stage::Click { held_frames: 0 },
                 Err(why) => {
                     self.say_error("ride", &why);
@@ -489,7 +498,7 @@ impl Driver {
                         self.say_error("ride", "The cart at the run-up's start never took the rider.");
                         return Phase::Ready;
                     }
-                    b.stage = Stage::Prepare;
+                    b.stage = Stage::Prepare { waited: 0 };
                 }
             }
         }
@@ -498,7 +507,7 @@ impl Driver {
 
     /// The cart, the body and the hand, ready for the click. At home (the rider's own world): a parked cart is
     /// put at the start if none stands there, and the body is set down beside it. Joined: both must already be
-    /// so (the arrival cart parked there and the ride's end left the rider standing at it).
+    /// so (the arrival cart stopped there, by the lamp, and the rider got off beside it).
     fn prepare(&mut self, s: &mut crate::GameState, b: &Board) -> Result<(), String> {
         let target = target_of(b.start);
         if b.joined {

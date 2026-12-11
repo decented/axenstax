@@ -109,6 +109,10 @@ pub struct ArchView {
     pub write_to: Vec<([u8; 32], String)>,
     /// Tier 3 S13 — the host may not write letters (no `TravelBeyondContacts` grant). Tearing up stays open.
     pub letters_off: bool,
+    /// Rail polish — when the arch is not laid out (so it carries no line): what its layout needs, each part
+    /// ticked or crossed (`gate_checklist::layout_checks`), then whether a contact is chosen. Empty when the
+    /// layout is right.
+    pub checks: Vec<crate::gate_checklist::Check>,
 }
 
 /// A press in the arch window.
@@ -152,6 +156,7 @@ pub fn draw_arch_window(
                     ui.label(NO_LINE_SET);
                 }
             }
+            draw_checks(ui, &view.checks);
             ui.separator();
             // Tier 3 S13 review (major): the lists scroll inside the window, so Tear up and Done stay in
             // reach however many contacts and letters there are.
@@ -206,4 +211,24 @@ pub fn draw_arch_window(
         press = Some(ArchPress::Done);
     }
     press
+}
+
+/// Rail polish — the arch window's checklist: a heading, then one line a part, ticked or crossed.
+fn draw_checks(ui: &mut egui::Ui, checks: &[crate::gate_checklist::Check]) {
+    if checks.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(crate::gate_checklist::NEEDS).strong());
+    for check in checks {
+        let (mark, colour) = if check.ok {
+            ("\u{2713}", egui::Color32::from_rgb(110, 200, 120))
+        } else {
+            ("\u{2717}", egui::Color32::from_rgb(230, 120, 110))
+        };
+        ui.horizontal(|ui| {
+            ui.colored_label(colour, mark);
+            ui.label(check.need.label());
+        });
+    }
 }

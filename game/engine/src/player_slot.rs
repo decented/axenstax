@@ -447,6 +447,9 @@ pub struct PlayerSlot {
     /// seat and is not predicted; `None` on foot and always for a
     /// non-joined slot.
     pub mirror_mount: Option<u32>,
+    /// Rail polish — this seat's own watch on the cart it rides (`gate_checklist::RideWatch`): a ride into a
+    /// working arch from part-way along its run-up, and a stop with the rider held in. Transient.
+    pub ride_watch: crate::gate_checklist::RideWatch,
     /// #7 — WorldEdit region selection corners + clipboard. Transient (not
     /// persisted); single-player power-user editing.
     pub worldedit: crate::worldedit::WorldEditSession,
@@ -713,6 +716,7 @@ impl PlayerSlot {
             riding: None,
             ride: crate::riding::RideState::default(),
             mirror_mount: None,
+            ride_watch: crate::gate_checklist::RideWatch::default(),
             worldedit: crate::worldedit::WorldEditSession::default(),
             last_grave: None,
             death_kept_at_hearth: None,

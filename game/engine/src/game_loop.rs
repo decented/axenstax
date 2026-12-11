@@ -16902,6 +16902,33 @@ impl super::GameState {
                     continue;
                 }
 
+                // Rail polish — an empty hand's Use on a parked cart the aim ray misses (it meets only the
+                // track's thin slab, so a cart round the player's feet, or its body, was never hit): the same
+                // ride the track-cell click below gives (`cart::cart_to_use`).
+                if self.players[pidx].held_for_use(hand).is_none()
+                    && !self.play_mode.is_spectator()
+                    && !self.players[pidx].seated()
+                    && let Some(cell) = self.cart_off_target(pidx)
+                {
+                    let look = self.players[pidx].camera.forward();
+                    if self.joined() {
+                        if let Some(cart) = self.remote_mobs.parked_cart_at(cell) {
+                            self.players[pidx].place_cooldown = 8;
+                            self.send_interaction(pidx, None, cart, crate::protocol::InteractKind::Mount, intent.sneak, crate::hands::Hand::Main);
+                            continue;
+                        }
+                    } else if let Some(cart) = crate::cart::dispatch_cart(&mut self.ecs, &mut self.world, cell, look) {
+                        if crate::riding::may_mount(&self.ecs, cart).is_ok() {
+                            self.players[pidx].riding = Some(cart);
+                            self.players[pidx].let_go_grapple();
+                            crate::riding::mount(&mut self.ecs, cart, &mut self.players[pidx].ride);
+                            self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
+                        }
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    }
+                }
+
                 if let Some(pos) = self.players[pidx].target_block {
                     let target_blk = self.world.get_block(pos[0], pos[1], pos[2]);
                     if target_blk == block::CRAFTING_TABLE {
@@ -27703,6 +27730,77 @@ impl super::GameState {
                 }
                 crate::riding::Follow::Gone => self.dismount(i, mount),
             }
+        }
+        self.watch_cart_rides();
+    }
+
+    /// Rail polish — the parked cart seat `pidx`'s Use takes when its crosshair is not on a parked cart's track
+    /// cell (that click is the track arm's): `cart::cart_to_use` over the carts nobody rides, this client's own
+    /// or, joined, the mirrored ones. `None` when the crosshair's block is such a cell.
+    fn cart_off_target(&self, pidx: usize) -> Option<crate::rail::Cell> {
+        let seat = &self.players[pidx];
+        let parked: Vec<crate::rail::Cell> = if self.joined() {
+            self.remote_mobs.free_cart_cells()
+        } else {
+            self.ecs
+                .query::<(&crate::cart::CartData, Option<&crate::entity::Ridden>)>()
+                .iter()
+                .filter(|(_, (c, r))| c.speed <= 0.0 && r.is_none())
+                .map(|(_, (c, _))| c.cell)
+                .collect()
+        };
+        if parked.is_empty() || seat.target_block.is_some_and(|b| parked.contains(&(b[0], b[1], b[2]))) {
+            return None;
+        }
+        let (eye, look, reach) = (seat.player.eye_pos(), seat.camera.forward(), self.effective_reach(pidx));
+        let block_hit = cast_ray(eye, look, reach, &self.world, &self.registry).map(|h| h.distance);
+        crate::cart::cart_to_use(eye, look, reach, seat.player.pos, block_hit, parked)
+    }
+
+    /// Rail polish (spec B §5.6) — each seat's own watch on the cart it rides (`gate_checklist::RideWatch`): a
+    /// ride into a working arch from part-way along its run-up is told "Start from the lamp to ride the line.",
+    /// and a cart that has stopped with its rider held in (the Gate's arrival cart) is told how to get out. A
+    /// local seat's cart is read from this client's own world; a joiner's from the authority's latest word on
+    /// its mirrored cart and the working arches it was told of (packet 83), so no packet carries the note.
+    fn watch_cart_rides(&mut self) {
+        let mut layouts: Option<Vec<crate::gates::Layout>> = None;
+        for i in 0..self.players.len() {
+            // (ride key, where the cart is, whether it holds its rider: a local cart's own mark; `None` for a
+            // joiner's, judged below from where it stands)
+            let local = self.players[i].riding.and_then(|m| {
+                self.ecs.get::<&crate::cart::CartData>(m).ok()?;
+                let holds = self.ecs.get::<&crate::cart::HoldsRider>(m).is_ok();
+                self.ecs.get::<&crate::entity::Position>(m).ok().map(|p| (m.to_bits().get(), p.0, Some(holds)))
+            });
+            let mirrored = if i == 0 {
+                self.players[0]
+                    .mirror_mount
+                    .and_then(|id| self.remote_mobs.cart_reported_at(id).map(|p| (u64::from(id) | 1 << 63, p, None)))
+            } else {
+                None
+            };
+            let Some((ride, pos, holds)) = local.or(mirrored) else {
+                self.players[i].ride_watch.clear();
+                continue;
+            };
+            let layouts = layouts.get_or_insert_with(|| match self.remote_client.as_ref() {
+                Some(client) => client
+                    .remote_gates()
+                    .lit()
+                    .filter_map(|(k, _)| crate::gates::layout_of(&self.world, k))
+                    .collect(),
+                None => crate::gates::working_layouts(&self.world),
+            });
+            // A joiner cannot see the hold: a cart standing on a working arch's run-up (never its buffer) with
+            // the rider still in it is the Gate's arrival cart (any other cart's park ends the ride at once).
+            let cell = (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+            let holds = holds.unwrap_or_else(|| layouts.iter().any(|g| g.run_up_index(cell).is_some()));
+            let text = match self.players[i].ride_watch.step(ride, pos, holds, layouts) {
+                Some(crate::gate_checklist::RideNote::StartFromTheLamp) => crate::gate_checklist::START_FROM_THE_LAMP,
+                Some(crate::gate_checklist::RideNote::StoppedSeated) => crate::gate_checklist::HOP_OFF,
+                None => continue,
+            };
+            self.toast = Some((text.to_string(), Instant::now() + Duration::from_secs(4)));
         }
     }
 

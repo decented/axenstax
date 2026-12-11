@@ -459,6 +459,39 @@ fn a_joiner_rides_a_parked_server_cart_until_it_parks_and_a_full_hand_only_dispa
     assert!(rig.ecs().get::<&crate::cart::CartData>(cart).unwrap().speed > 0.0, "dispatched back");
 }
 
+/// Rail polish (spec B §5.6) — a joiner who hops off with Jump and clicks the cart again before its client is
+/// seen letting go of Space (the Gate rider at the lamp) stays on: the wire carries held Jump, and a cart's
+/// hop-off needs a press made after sitting down. Before, the held Jump ended the new ride on its first tick
+/// and the dispatched cart rolled off empty.
+fn a_jump_held_from_the_last_ride_does_not_end_the_next(mut rig: Rig) {
+    for z in CZ + 2..=CZ + 8 {
+        rig.world_mut().set_block(CX, FLOOR + 1, z, crate::rail::TRACK);
+    }
+    let cart = crate::cart::spawn_cart(rig.ecs_mut(), (CX, FLOOR + 1, CZ + 2));
+    rig.tick(1);
+    let id = rig.ecs().get::<&ProtocolId>(cart).expect("broadcast").0;
+    let jump = Keys { jump: true, ..Default::default() };
+    rig.joiners[0].input(jump);
+    let out = rig.mount(0, id, None);
+    assert!(out.accepted, "{out:?}");
+    rig.ride(0, jump, 4);
+    assert_eq!(rig.riding(0), Some(cart), "a Jump held from before the seat does not hop off");
+    rig.assert_seated(0, cart);
+    rig.ride(0, ahead(), 1);
+    rig.ride(0, jump, 1);
+    assert!(rig.riding(0).is_none(), "a fresh press does");
+}
+
+#[test]
+fn a_jump_held_from_the_last_ride_does_not_end_the_next_on_a_dedicated_server() {
+    a_jump_held_from_the_last_ride_does_not_end_the_next(Rig::new("cart-held-jump", 1));
+}
+
+#[test]
+fn a_jump_held_from_the_last_ride_does_not_end_the_next_on_a_lending_host() {
+    a_jump_held_from_the_last_ride_does_not_end_the_next(Rig::new_lent("cart-held-jump-lent", 1));
+}
+
 #[test]
 fn a_mounted_mob_dying_ends_the_ride() {
     let mut rig = Rig::new("mount-dies", 1);
