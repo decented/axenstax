@@ -382,31 +382,22 @@ pub fn show_inspect_dialog(
     maker: &InspectMaker,
     draft: &mut NameDraft,
 ) -> InspectDialogOutcome {
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
+    // Points, not pixels (a phone draws at 2 to 3 pixels a point). The panel is centred on the seat's view and
+    // never taller than it: what does not fit (the footprint and the contents list) scrolls, so Close and
+    // Place in world stay inside the frame and on screen (device check 2026-12-11: the Railway Station's list
+    // ran out of a 1,028-pixel window and took both buttons with it).
+    let ppp = ctx.pixels_per_point().max(1.0);
+    let view = egui::Rect::from_min_size(
+        egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
+        egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
     );
+    let panel_w = INSPECT_PANEL_W.min(view.width() - 2.0 * INSPECT_MARGIN);
+    let panel_max_h = (view.height() - 2.0 * INSPECT_MARGIN).max(INSPECT_FOOTER_H + 80.0);
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new(("plan_inspect_overlay", player_index)),
     ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    let panel_w = 560.0;
-    // Room for the maker lines and the two S11 rows below the fixed contents.
-    let panel_h = 520.0
-        + 20.0 * maker.lines.len() as f32
-        + if maker.claim { 44.0 } else { 0.0 }
-        + if maker.naming { 44.0 } else { 0.0 }
-        + if maker.save_to_file { 36.0 } else { 0.0 };
-    let origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
-    );
+    .rect_filled(view, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 180));
 
     // The Plan's contents, never its price: the price is the destination's (`inspect_place_enabled`).
     let rows = material_summary(plan);
@@ -415,24 +406,28 @@ pub fn show_inspect_dialog(
     let mut outcome = InspectDialogOutcome::InProgress;
 
     egui::Area::new(egui::Id::new(("plan_inspect", player_index)))
-        .fixed_pos(origin)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(view.center())
+        .constrain_to(view)
         .interactable(true)
         .order(egui::Order::Middle)
         .show(ctx, |ui| {
             ui.set_min_width(panel_w);
             ui.set_max_width(panel_w);
-            let bg = egui::Rect::from_min_size(origin, egui::vec2(panel_w, panel_h));
-            ui.painter().rect_filled(
-                bg,
-                6.0,
-                egui::Color32::from_rgb(28, 30, 40),
-            );
-            ui.painter().rect_stroke(
-                bg,
-                6.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)),
-                egui::StrokeKind::Inside,
-            );
+            let top = ui.max_rect().top();
+            // The frame is painted under the contents once their height is known.
+            let fill = ui.painter().add(egui::Shape::Noop);
+            let frame = ui.painter().add(egui::Shape::Noop);
+            // Everything above the footer scrolls in what the panel has left over the footer, whose height is
+            // the one measured last frame (`INSPECT_FOOTER_H` before the first).
+            let footer_key = egui::Id::new(("plan_inspect_footer", player_index));
+            let footer_h = ui.ctx().data(|d| d.get_temp::<f32>(footer_key)).unwrap_or(INSPECT_FOOTER_H);
+            let body_h = (panel_max_h - footer_h).max(48.0);
+            egui::ScrollArea::vertical()
+                .id_salt(("plan_inspect_body", player_index))
+                .max_height(body_h)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
@@ -563,6 +558,8 @@ pub fn show_inspect_dialog(
                     );
                 });
             }
+                });
+            let footer_top = ui.cursor().top();
             if !is_creative {
                 ui.horizontal(|ui| {
                     ui.add_space(20.0);
@@ -613,10 +610,27 @@ pub fn show_inspect_dialog(
                     outcome = InspectDialogOutcome::PlaceClicked;
                 }
             });
+            ui.add_space(14.0);
+            let footer = ui.min_rect().bottom() - footer_top;
+            ui.ctx().data_mut(|d| d.insert_temp(footer_key, footer));
+            let bg = egui::Rect::from_min_max(egui::pos2(ui.max_rect().left(), top), egui::pos2(ui.max_rect().left() + panel_w, ui.min_rect().bottom()));
+            ui.painter().set(fill, egui::Shape::rect_filled(bg, 6.0, egui::Color32::from_rgb(28, 30, 40)));
+            ui.painter().set(
+                frame,
+                egui::Shape::rect_stroke(bg, 6.0, egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)), egui::StrokeKind::Inside),
+            );
         });
 
     outcome
 }
+
+/// The Plan window's widest (points); a narrower view takes it less [`INSPECT_MARGIN`] each side.
+const INSPECT_PANEL_W: f32 = 560.0;
+/// What the Plan window keeps clear round it, top, bottom and sides (points).
+const INSPECT_MARGIN: f32 = 12.0;
+/// Room under the scrolling body for the survival line, the gap, the buttons and the bottom edge (points),
+/// until the footer has been measured.
+const INSPECT_FOOTER_H: f32 = 96.0;
 
 // ─── Plaque dialog (Phase 12) ────────────────────────────────────────
 
@@ -1161,6 +1175,64 @@ mod tests {
         NameDraft::for_window(&mut held, Stamp::of(0, a, 5), 3).buffer = "Secret den".into();
         assert_eq!(NameDraft::for_window(&mut held, Stamp::of(0, a, 5), 3).buffer, "Secret den", "the same sign-in keeps it");
         assert_eq!(NameDraft::for_window(&mut held, Stamp::of(0, a, 7), 3).buffer, "", "A, signed out, A again: a fresh draft");
+    }
+
+    /// Where `label` was drawn, and the clip it was drawn under.
+    fn drawn(output: &egui::FullOutput, label: &str) -> Option<(egui::Rect, egui::Rect)> {
+        fn walk(shape: &egui::epaint::Shape, clip: egui::Rect, label: &str, out: &mut Option<(egui::Rect, egui::Rect)>) {
+            match shape {
+                egui::epaint::Shape::Text(t) if t.galley.text() == label && out.is_none() => {
+                    *out = Some((t.galley.rect.translate(t.pos.to_vec2()), clip));
+                }
+                egui::epaint::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, clip, label, out)),
+                _ => {}
+            }
+        }
+        let mut out = None;
+        output.shapes.iter().for_each(|c| walk(&c.shape, c.clip_rect, label, &mut out));
+        out
+    }
+
+    /// Device check 2026-12-11: the Railway Station's contents ran out of the Plan window on a 1,028-pixel-tall
+    /// window, and Close and Place in world went with them. The list scrolls; the buttons stay in the frame
+    /// and on the screen, on a desktop window and on phones.
+    #[test]
+    fn the_plan_windows_buttons_stay_inside_its_frame_and_the_screen() {
+        let plan = crate::station_plan::railway_station_plan();
+        let registry = BlockRegistry::new();
+        let inventory = crate::inventory::Inventory::new();
+        let maker = InspectMaker { lines: vec!["Drawn here.".into()], save_to_file: true, ..Default::default() };
+        for (screen, ppp, phone) in [
+            (egui::vec2(1920.0, 1028.0), 1.0, false),
+            (egui::vec2(1280.0, 720.0), 1.0, false),
+            (egui::vec2(800.0, 360.0), 3.0, true),
+            (egui::vec2(412.0, 915.0), 2.625, true),
+        ] {
+            let ctx = egui::Context::default();
+            crate::egui_integration::configure_style_for(&ctx, phone);
+            ctx.set_pixels_per_point(ppp);
+            let viewport = crate::screen::ViewportRect::full((screen.x * ppp) as u32, (screen.y * ppp) as u32);
+            let mut draft = NameDraft { for_whom: (crate::persona_bound::Stamp::of(0, None, 0), 0), seeded: None, buffer: String::new() };
+            let mut output = egui::FullOutput::default();
+            for _ in 0..10 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
+                output = ctx.run(input, |ctx| {
+                    let _ = show_inspect_dialog(ctx, &viewport, 0, &plan, &inventory, false, &registry, &maker, &mut draft);
+                });
+            }
+            let panel = ctx.memory(|m| m.area_rect(egui::Id::new(("plan_inspect", 0usize)))).expect("drawn");
+            let shown = egui::Rect::from_min_size(egui::Pos2::ZERO, screen);
+            assert!(shown.contains_rect(panel), "{screen:?}: the window {panel:?} is off the screen");
+            for label in ["Close", "Place in world"] {
+                let (text, clip) = drawn(&output, label).unwrap_or_else(|| panic!("{screen:?}: no {label:?}"));
+                assert!(panel.contains_rect(text) && clip.contains_rect(text), "{screen:?}: {label:?} {text:?} is outside the window {panel:?}");
+                assert!(shown.contains_rect(text), "{screen:?}: {label:?} {text:?} is off the screen");
+            }
+            // On a short phone the heading is further down the scrolling body; a desktop window shows it.
+            if screen.y >= 700.0 {
+                assert!(drawn(&output, "Plan contents:").is_some(), "{screen:?}: the list's heading shows");
+            }
+        }
     }
 
     #[test]
