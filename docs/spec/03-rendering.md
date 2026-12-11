@@ -760,8 +760,9 @@ colour       = texture · light → emissive mix → bloom grade → fog → use
   float rounding). A `world_light` test pins this at times 12000, 19000 and 0.
 - **`fs_avatar`** takes `sky_light` as already scaled by `b` and the block level from
   `tex_layer` bits 20..23 (§4.2).
-- **`fs_water`**: `texture · (0.3, 0.5, 0.9) · max((0.3 + 0.7·b)·0.08, block_term)`, the
-  day-dimmed floor as before, and block light without time input.
+- **`fs_water`** (since 2026-12-11, §4.7b): `WATER_COLOUR · ripple · light`, the full rule with
+  both channels. (Until then: `texture · (0.3, 0.5, 0.9) · max((0.3 + 0.7·b)·0.08, block_term)`,
+  which read no sky channel.)
 - **`fs_decal`** uses the same rule as the wall under it. Wallpaper and blueprints therefore
   take the sun-and-ambient face shade too: in daylight they darken to match their wall,
   where they used to read brighter than it.
@@ -850,9 +851,9 @@ cap means a ninth, farther light is simply not drawn. The lantern's own look is 
 > face shows) and `world_light` (above).
 
 **Known issues (2026-11-12).**
-- **`fs_water` reads no sky channel.** The water mesh bakes both channels, but the shader
-  uses only `light`, so by day water is the 0.08 floor times its tint. This predates the
-  light rule and is a separate defect.
+- ~~**`fs_water` reads no sky channel.**~~ Fixed 2026-12-11 (§4.7b): by day water was the 0.08
+  floor times its tint, a near-black film at 65 % alpha that darkened the seabed instead of
+  reading as water.
 - **Particles** carry no split channels and dim by their own night factor (§7.6), which also
   dims torch-lit particles at night.
 - **Measuring.** Textures and the render target are `Rgba8UnormSrgb`, so "fraction of
@@ -860,6 +861,53 @@ cap means a ninth, farther light is simply not drawn. The lantern's own look is 
 - **WebGPU (Dawn)** output can only be judged in a browser; `check.sh` opens none by default.
 
 ---
+
+### 4.7b The water look (2026-12-11)
+
+**Why.** Playtest 2026-12-10: water was too hard to see. The cause was `fs_water` reading no sky
+channel (§4.7 known issues): open water by day was its texture × (0.3, 0.5, 0.9) × 0.08, near
+black, drawn at alpha 0.65, so a lake read as a darkened seabed, not as blue water; and under
+water the scene took a dark multiply (0.4, 0.6, 0.9) and a fog only some surfaces had (the water
+surface seen from below, glass and the sky took none).
+
+**As built.** The numbers live in one block of `shader.wgsl` ("The water look"); the CPU twin and
+its tests are `water_look.rs`, which checks those lines word for word:
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `WATER_COLOUR` | linear (0.0497, 0.1812, 0.7758) | the surface colour: Minecraft's default water tint #3F76E4 |
+| `WATER_TEX_LUMA` | 0.139 | the generated water texture's mean linear luminance |
+| `WATER_ALPHA` | 0.72 | how much of what is behind the surface it hides |
+| `UNDERWATER_FOG_COLOUR` | linear (0.02, 0.1, 0.35) | the fog when the camera is under water, by day |
+| `UNDERWATER_FOG_START` / `_END` | 2 / 40 blocks | where it starts and where it is whole |
+| `UNDERWATER_NIGHT` | 0.2 | the share of the day fog colour kept at night |
+| `UNDERWATER_TINT` | (0.45, 0.7, 1.0) | the tint on everything seen from under water, before the fog |
+
+- **Surface** (`fs_water`): `WATER_COLOUR · (luma(texel) / WATER_TEX_LUMA) · world_light(n, carried
+  block, sky)`, then bloom grade, then fog, at `WATER_ALPHA`. The colour is the constant; the
+  texture only ripples it (its luminance over its mean), so a resource-pack water texture, grey
+  or blue, gives the same blue. It is lit by the one light rule (§4.7) with both channels, so it
+  is a clear blue by day, dark at night and torch-lit by a torch. Over a sand seabed it reads
+  blue with the sand showing through.
+- **Fog above water**: the water's own nearer pair (`fog.zw`, §5.5) into `sky_horizon()`, as the
+  land fades (it used to fade into a fixed pale blue).
+- **Under water** (`camera_pos.w`): every lit world surface (`fs_main`/`fs_main_cutout` through
+  `shade_block`, `fs_plant`, `fs_avatar`, `fs_transparent`) goes through `world_fog`, and the water
+  surface seen from below through `underwater_fog`: `mix(colour · UNDERWATER_TINT, fog colour,
+  clamp((d − 2) / 38))`; the sky is the whole fog colour. So near things keep their colours with a
+  blue cast and fade into one blue by 40 blocks.
+- **Tests** (`water_look`): the texture constant matches the generated texture; noon water from
+  above is blue first, then green, and more than 10× the old blue; the four side faces are blue;
+  water over sand is blue and lets the sand through; the underwater fog is blue, thickens with
+  distance and is whole at 40, and is never black at night; the shader carries the constants and
+  has no old literal left. `world_light`'s drift guard checks the water takes the light rule.
+- **Shots** (GPU harness, `#[ignore]`d): `test_game_harness/tests/water_shots.rs` builds a walled
+  basin (shallow and deep halves, marker blocks on the floor) and shoots it at noon from above,
+  from the shore, and from under the surface across and up (`WATER_SHOTS_OUT=<dir> cargo test
+  --lib -- --ignored game_harness_water_shots`).
+- **Not built:** depth-based absorption (deep water reads deeper only through the darker seabed
+  under it), surface reflections, waves, the post-process waviness of §9.4, and biome water
+  colours (one colour everywhere).
 
 ## 5. View Distance & LOD
 
@@ -1115,8 +1163,8 @@ are computed each frame by `camera::fog_vec(render_distance)`:
   fades (clip at the far plane).
 
 Applied in `fs_main`, `fs_plant`, `fs_avatar` (terrain `.xy`) and `fs_water`
-(water `.zw`). The underwater murk pair (16/48) stays a literal — it's a water
-visibility effect, not render-distance fog. Fog colour still matches the sky
+(water `.zw`). The underwater fog (2/40 since 2026-12-11, §4.7b) is a constant, not
+render-distance fog: it is a water visibility effect. Fog colour still matches the sky
 brightness for seamless horizon blending.
 
 ### 5.5a Frame pacing & FPS cap (Spec 39 Phase 6, A3)
@@ -2142,7 +2190,8 @@ An exposure uniform (`u_exposure`, default 1.0) multiplies the HDR colour before
 
 ### 9.4 Conditional Effects
 
-**Underwater tint**: when the camera is submerged in water, the post-processing shader applies:
+**Underwater tint** (design; as built there is no post-process pass: the tint and fog are in the
+world fragment shaders, §4.7b): when the camera is submerged in water, the post-processing shader applies:
 - A blue-green colour multiply: `colour *= vec3(0.2, 0.5, 0.7)`
 - A subtle waviness distortion: UV offset by `sin(uv.y * 20.0 + time * 3.0) * 0.003`
 - Reduced view distance (fog pulled in to 3 chunks)

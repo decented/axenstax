@@ -112,6 +112,7 @@ mod texture_packs_web;
 mod texture_registry;
 mod world;
 mod world_light;
+mod water_look;
 mod worldgen_v3;
 mod campfire_ui;
 mod power_ui;
