@@ -3847,7 +3847,7 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   pasted message of several hundred, a `wss://` address may carry a long path, and the
   join parser has no fixed longest, so real join text is never cut. A
   prompt's cap is never below what its field already holds, so OK on an untouched
-  prefill cannot cut it. Chat is capped at `comms::MAX_CHAT_TEXT_LEN`. **Web:** `window.prompt()` at request time; the caller polls right after
+  prefill cannot cut it. Every lobby text field a phone can reach is this field (2026-12-11, after a phone playtest found Add a friend raised no keyboard): the sign-in window's bunker:// paste ("bunker:// link", 0.5.1), Add a friend ("Friend's address"), Your relays ("Relay address", in Settings and the sign-in window's Relays) and the Online port ("Port"); a field that reacts to edits compares its text before and after the draw, since the tap-to-type button reports no `changed()`. Chat is capped at `comms::MAX_CHAT_TEXT_LEN`. **Web:** `window.prompt()` at request time; the caller polls right after
   asking, so the answer lands on the tap's own frame, unchanged from before.
   **Android:** `AxenstaxActivity.showTextPrompt` (JNI instance call, no
   `FindClass`, no Java `native` methods) posts a dark AlertDialog with a one-line,

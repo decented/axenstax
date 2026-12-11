@@ -2609,7 +2609,9 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     let w = (crate::ui_safe_area::rect(ctx).width() - 40.0).min(420.0);
                     ui.set_max_width(w);
                     ui.label(crate::friends_ui::add_friend_lead());
-                    ui.add(egui::TextEdit::singleline(&mut input).desired_width(w));
+                    // The touch text field: on a phone a tap raises the OS keyboard (with Paste);
+                    // egui's own field raises none on Android.
+                    menu_text_field_tall(ui, &mut input, "Friend's address", "Paste an npub or invite link", w, 14.0, 36.0);
                     if let Some(e) = error.as_ref() {
                         ui.colored_label(egui::Color32::from_rgb(230, 150, 150), e);
                     }
@@ -5605,10 +5607,11 @@ pub fn draw_settings_panel(
                 let mut port = gfx.online_port.to_string();
                 ui.horizontal(|ui| {
                     ui.label("Port");
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut port).desired_width(70.0))
-                        .changed()
-                        && let Ok(p) = port.parse::<u16>()
+                    // The touch text field, so a phone raises its keyboard here too.
+                    let before = port.clone();
+                    menu_text_field(ui, &mut port, "Port", "0", 70.0, 14.0);
+                    if port != before
+                        && let Ok(p) = port.trim().parse::<u16>()
                     {
                         gfx.online_port = p;
                         gfx.save();
