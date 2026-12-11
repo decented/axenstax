@@ -150,7 +150,7 @@ pub const V3_REVISION: u32 = 1;
 /// land in it before it ships. Any change to v4 output bumps this and
 /// regenerates the v4 golden (`test_integration/worldgen_v4_golden.rs`); the
 /// first release freezes it, like [`V3_REVISION`]. Spec 02 §5.2.
-pub const V4_REVISION: u32 = 0;
+pub const V4_REVISION: u32 = 1;
 
 /// The generator every newly created world is stamped with.
 pub const NEW_WORLD_GENERATOR: u32 = 3;
@@ -567,6 +567,18 @@ impl BiomeGenerator {
             // asks (the v4 fill makes this decision itself); kept so the
             // answer is right for any caller.
             Generator::V4 => crate::worldgen_v3::caves::is_carved(self.v3_terrain(), x, y, z),
+        }
+    }
+
+    /// Whether a carver that runs after the terrain fill (a ravine, a mineshaft)
+    /// must leave `(x, y, z)` as the fill made it: the sea-floor seal of Spec 02
+    /// §5.3.9 (the cell holds water or touches water). v4 only: v2 and v3 are frozen
+    /// with carvers that can open dry pockets under the sea floor and river beds,
+    /// so they answer `false` and their output is unchanged.
+    pub fn carver_keeps(&self, x: i32, y: i32, z: i32) -> bool {
+        match self.generator {
+            Generator::V2 | Generator::V3 => false,
+            Generator::V4 => self.v3_terrain().touches_water(x, y, z),
         }
     }
 

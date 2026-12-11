@@ -141,6 +141,24 @@ pub fn chest_site(layout: &MineshaftLayout, arm_idx: usize) -> Option<(i32, i32,
     Some((layout.ax + dx * s, layout.ay, layout.az + dz * s))
 }
 
+/// Every cell a shaft's corridors hollow (two tall, three wide), before the
+/// sea-floor seal. Test-only: the seal test looks for shafts that meet water.
+#[cfg(test)]
+pub(crate) fn tunnel_cells(layout: &MineshaftLayout) -> Vec<(i32, i32, i32)> {
+    let mut out = Vec::new();
+    for &(dir_i, len) in &layout.arms {
+        let (dx, dz) = ARM_DIRS[dir_i];
+        for s in 0..=len {
+            for w in -1..=1 {
+                let (x, z) = (layout.ax + dx * s + dz * w, layout.az + dz * s + dx * w);
+                out.push((x, layout.ay, z));
+                out.push((x, layout.ay + 1, z));
+            }
+        }
+    }
+    out
+}
+
 /// Build every nearby mineshaft's contribution to this chunk-column.
 pub fn place_mineshafts_for_column(
     world: &mut World,
@@ -175,7 +193,7 @@ pub fn place_mineshafts_for_column(
                 continue;
             }
             build_in_column(
-                world, &layout, col_min_x, col_min_z, col_max_x, col_max_z,
+                world, &layout, biome_gen, col_min_x, col_min_z, col_max_x, col_max_z,
             );
         }
     }
@@ -189,6 +207,7 @@ fn in_col(x: i32, z: i32, xmin: i32, zmin: i32, xmax: i32, zmax: i32) -> bool {
 fn build_in_column(
     world: &mut World,
     layout: &MineshaftLayout,
+    biome_gen: &BiomeGenerator,
     xmin: i32,
     zmin: i32,
     xmax: i32,
@@ -212,9 +231,13 @@ fn build_in_column(
                 }
                 // Plank walkway under the whole 3-wide floor.
                 world.set_block(x, y - 1, z, OAK_PLANKS);
-                // Hollow the 2-tall tunnel.
-                world.set_block(x, y, z, AIR);
-                world.set_block(x, y + 1, z, AIR);
+                // Hollow the 2-tall tunnel, except where v4's sea-floor seal keeps a
+                // cell that holds or touches water (`BiomeGenerator::carver_keeps`).
+                for ty in [y, y + 1] {
+                    if !biome_gen.carver_keeps(x, ty, z) {
+                        world.set_block(x, ty, z, AIR);
+                    }
+                }
                 if on_support {
                     if w == 0 {
                         // Plank beam across the ceiling at the centre.

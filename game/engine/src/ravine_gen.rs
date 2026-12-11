@@ -227,7 +227,9 @@ fn carve_column(
             // terrain instead of a flat anchor height.
             let local_top = biome_gen.terrain_height(wx, wz).min(layout.top_y);
             for wy in layout.floor_y..=local_top {
-                if perp.abs() <= half_width_at(layout, along, wy) {
+                // v4's sea-floor seal: a cell holding or touching water stays as the
+                // fill made it (`BiomeGenerator::carver_keeps`, Spec 02 §5.3.9).
+                if perp.abs() <= half_width_at(layout, along, wy) && !biome_gen.carver_keeps(wx, wy, wz) {
                     if layout.lava_floor && wy <= layout.floor_y + 1 {
                         world.set_block(wx, wy, wz, LAVA);
                     } else {
