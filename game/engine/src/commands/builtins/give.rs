@@ -81,6 +81,11 @@ pub(super) fn resolve_known(name: &str, count: u8) -> Result<Option<ItemStack>, 
             count: 1,
         }));
     }
+    // Tier 3 books — a blank Book and Quill (`book` is the plain Book, a material, by its registry name). A
+    // Written Book is not given: it is a Book and Quill someone signed, and it names its writer.
+    if matches!(key.as_str(), "book_and_quill" | "book_quill" | "writable_book") {
+        return Ok(Some(crate::item::ItemStack { item: crate::item::Item::Book(crate::book::BookData::blank()), count: 1 }));
+    }
     // Last resort before the typo rule: any registered block or material by its display name
     // or registry name (`Spruce Planks`, `genesis:spruce_planks`).
     match super::give_names::registry_item_by_name(&key) {

@@ -6,7 +6,7 @@
 //! Every table row is `(names, value)`. The FIRST name is the canonical one
 //! (what completion offers); the rest are aliases that keep working when
 //! typed. `resolve_item` tries blocks, then tools, then bow-type tools, then
-//! materials, then armour (`<tier>_<slot>`), then the two plan keywords, and last the
+//! materials, then armour (`<tier>_<slot>`), then the plan keywords and `book_and_quill`, and last the
 //! registry fallback (below); within a table the first matching row
 //! wins. The test module `give_golden_tests` pins every accepted name and what
 //! it resolves to.
@@ -738,6 +738,7 @@ fn build_catalogue() -> Vec<(String, Item)> {
     offer(&["debug_plan"], Item::Plan(crate::plan::PlanData::debug_3x3_stone()));
     offer(&["hut_plan"], Item::Plan(crate::plan::PlanData::small_hut()));
     offer(&["station_plan"], Item::Plan(crate::station_plan::railway_station_plan()));
+    offer(&["book_and_quill"], Item::Book(crate::book::BookData::blank()));
     out.into_iter().collect()
 }
 

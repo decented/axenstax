@@ -19,6 +19,8 @@ Put a **Book**, a **Feather** and an **Ink Sac** in one row, in any order. Black
 
 Both recipes are in the recipe book.
 
+In a world with commands on, `/give book_and_quill` gives you a Book and Quill, and `/give book` a plain Book.
+
 ## Write in it
 
 Hold the Book and Quill and press **Use** (right-click). The book opens.

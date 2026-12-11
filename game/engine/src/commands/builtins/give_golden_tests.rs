@@ -24,6 +24,7 @@ enum Expect {
     DebugPlan,
     HutPlan,
     StationPlan,
+    BookAndQuill,
 }
 
 // GENERATED from the match arms of give.rs at the commit before the name tables were introduced.
@@ -670,6 +671,10 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("small_house", Expect::HutPlan),
     ("station_plan", Expect::StationPlan),
     ("railway_station", Expect::StationPlan),
+    ("book", Expect::Material(MaterialId::Book)),
+    ("book_and_quill", Expect::BookAndQuill),
+    ("book_quill", Expect::BookAndQuill),
+    ("writable_book", Expect::BookAndQuill),
 ];
 
 fn want(e: &Expect) -> Item {
@@ -681,6 +686,7 @@ fn want(e: &Expect) -> Item {
         Expect::DebugPlan => Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
         Expect::HutPlan => Item::Plan(crate::plan::PlanData::small_hut()),
         Expect::StationPlan => Item::Plan(crate::station_plan::railway_station_plan()),
+        Expect::BookAndQuill => Item::Book(crate::book::BookData::blank()),
     }
 }
 
@@ -721,6 +727,7 @@ fn golden_count_goes_to_stackables_and_is_ignored_for_tools_and_plans() {
     assert_eq!(resolve_item("iron_axe", 9).unwrap().count, 1);
     assert_eq!(resolve_item("bow", 9).unwrap().count, 1);
     assert_eq!(resolve_item("hut_plan", 9).unwrap().count, 1);
+    assert_eq!(resolve_item("book_and_quill", 9).unwrap().count, 1, "a Book and Quill does not stack");
     // A block named like a material wins (checked first).
     assert!(matches!(resolve_item("copper", 1).unwrap().item, Item::Block(id) if id == block::COPPER_ORE));
 }
@@ -787,7 +794,7 @@ fn canonical_spellings_are_suggested_and_aliases_are_not() {
         assert!(resolve_item(alias, 1).is_ok(), "alias '{alias}' must keep working");
     }
     for canon in ["oak_log", "cobblestone", "crafting_table", "torch", "spruce_stairs", "granite_wall",
-                  "dark_oak_door", "bow", "satori", "hut_plan", "debug_plan", "station_plan"] {
+                  "dark_oak_door", "bow", "satori", "hut_plan", "debug_plan", "station_plan", "book", "book_and_quill"] {
         assert!(has(canon), "{canon}");
     }
     // `copper_cable` is a block alias of `cable`; the MATERIAL is reached as
