@@ -142,7 +142,9 @@ site_tests=(
 # A linked git worktree has no .venv of its own (they are gitignored), so fall
 # back to the main checkout's venv for the same site rather than failing every
 # fresh worktree. Not a skip — the tests still run, in a venv with the right deps.
-main_checkout="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree / { sub(/^worktree /, ""); print; exit }')"
+# awk reads to the end (no early exit): an early exit can kill git with SIGPIPE,
+# and under pipefail that stops this whole script with status 141.
+main_checkout="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree / && !seen { sub(/^worktree /, ""); print; seen = 1 }')"
 
 site_venv_python() {
     local site="$1"
