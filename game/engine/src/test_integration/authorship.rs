@@ -321,7 +321,7 @@ fn an_npc_commission_credits_its_commissioner() {
     let plan = {
         let mut p = PlanData::debug_3x3_stone();
         // Three cells in a row: the plaque takes the middle one, the ends stay stone.
-        p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+        p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
         p.width = 3;
         p.depth = 1;
         p
@@ -487,7 +487,7 @@ fn outside_a_commons_a_joiner_may_break_anyones_block() {
 
 fn plan_of_stone_row() -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
-    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     p.width = 3;
     p.depth = 1;
     p

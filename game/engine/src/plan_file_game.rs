@@ -170,6 +170,12 @@ impl GameState {
                     w.line = Some(line.to_string());
                 }
             }
+            TableOutcome::DrawReadyMade(i) => {
+                let line = self.draw_ready_made(pidx, i);
+                if let Some(w) = self.players[pidx].open_drafting.as_mut() {
+                    w.line = Some(line.to_string());
+                }
+            }
             TableOutcome::OpenFile => {
                 let line = self.press_open_plan_file(pidx);
                 if let Some(w) = self.players[pidx].open_drafting.as_mut() {
@@ -216,6 +222,20 @@ impl GameState {
         }
         match drawn {
             Ok(_) => crate::drafting::DRAWN,
+            Err(r) => r.words(),
+        }
+    }
+
+    /// Spec B §5.8 — "Draw" pressed for the ready-made Plan at `index` (`drafting::draw_ready_made`). What to say.
+    pub(crate) fn draw_ready_made(&mut self, pidx: usize, index: usize) -> &'static str {
+        if self.joined() || self.players[pidx].open_drafting.is_none() {
+            return "";
+        }
+        let Some((plan, _)) = crate::station_plan::ready_made().into_iter().nth(index) else { return "" };
+        let mode = self.play_mode;
+        let seat = Seat::local(&mut self.players[pidx], pidx, mode);
+        match crate::drafting::draw_ready_made(seat, &plan) {
+            Ok(()) => crate::drafting::DRAWN_READY_MADE,
             Err(r) => r.words(),
         }
     }

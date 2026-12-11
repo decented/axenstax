@@ -140,8 +140,8 @@ fn body() -> (Vec<u8>, [u8; 32]) {
     body_of(
         (2, 1, 1),
         vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 },
         ],
     )
 }
@@ -487,8 +487,8 @@ fn a_marked_copy_taken_then_uploaded_for_a_build_keeps_its_mark() {
         1,
         1,
         vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 },
         ],
     );
     kept.authored_in = "survival".into();

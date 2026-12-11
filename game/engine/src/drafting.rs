@@ -104,6 +104,32 @@ pub fn draw_from_folio(
     hold_admitted(world, seat, admitted, outside, root, owner)
 }
 
+/// Said once a ready-made Plan is drawn.
+pub const DRAWN_READY_MADE: &str = "Drawn. Hold it and Place it where you want to build.";
+
+/// Spec B §5.8 — `seat` draws one of the Plans the engine ships (`station_plan::ready_made`) at a Drafting
+/// Table: 1 Blueprint Paper (nothing in a Creative world), taken only once there is room for it. No sign-in, no
+/// folio and no Plan file: the Plan is a built-in one every client resolves without a stored body
+/// (`plan_store::builtin_plans`), so nothing is written to disk and it is not a Plan from outside this world.
+/// A refusal changes nothing.
+pub fn draw_ready_made(seat: Seat<'_>, plan: &PlanData) -> Result<(), DrawRefusal> {
+    if !seat.may_take() {
+        return Err(DrawRefusal::NotNow);
+    }
+    debug_assert!(crate::plan_store::is_builtin(plan), "only a built-in Plan is ready-made");
+    let slot = seat.slot;
+    if slot.inventory.free_slot_count() == 0 {
+        return Err(DrawRefusal::NoRoom);
+    }
+    if !seat.mode.is_creative() {
+        let at = crate::plan_copy::paper_at(slot).ok_or(DrawRefusal::NoPaper)?;
+        crate::plan_copy::debit(slot, at);
+    }
+    let left = slot.inventory.add_item(ItemStack { item: Item::Plan(plan.clone()), count: 1 });
+    debug_assert!(left.is_none(), "room was judged before payment");
+    Ok(())
+}
+
 /// Decision 9 — the tail every Drafting Table action ends in, for a Plan already admitted (a folio draw, or
 /// H3b-2's opened file): room, paper and a checked store write, then the debit, the bag, the mark's row
 /// (`plan_file::record`) and the folio entry for `owner`. Nothing changes unless every check passes.

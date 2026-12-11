@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn content_hash_changes_with_any_plan_content_or_category() {
-        let cell = CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE };
+        let cell = CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 };
         let base = || plan("p", PlanLicense::CC0, vec![cell], 3, 3);
         let reg = |p: PlanData, c| PlanRegistry::from_entries(vec![(p, Some(c))]);
         let a = reg(base(), PlanCategory::SmallHouse).content_hash();
@@ -409,7 +409,7 @@ mod tests {
         // Post-merge review #5 — DRAFTING_TABLE (Spec 26) was missing
         // from `infer_category`. A captured building containing a
         // Drafting Table now classifies as Workshop(Builder).
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::DRAFTING_TABLE }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::DRAFTING_TABLE, meta: 0 }];
         let p = plan("drafting-room", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(
             infer_category(&p),
@@ -430,7 +430,7 @@ mod tests {
 
     #[test]
     fn infer_category_recognises_blacksmith_via_furnace() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::FURNACE }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::FURNACE, meta: 0 }];
         let p = plan("forge", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(infer_category(&p), PlanCategory::Workshop(Profession::Blacksmith)));
     }
@@ -438,7 +438,7 @@ mod tests {
     #[test]
     fn infer_category_recognises_miller_via_mill() {
         // Historical Pivot Sub 7 — Mill block claims a Miller workshop.
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::MILL }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::MILL, meta: 0 }];
         let p = plan("mill-room", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(
             infer_category(&p),
@@ -448,7 +448,7 @@ mod tests {
 
     #[test]
     fn infer_category_recognises_baker_via_oven() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OVEN }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OVEN, meta: 0 }];
         let p = plan("bakery", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(
             infer_category(&p),
@@ -458,7 +458,7 @@ mod tests {
 
     #[test]
     fn infer_category_recognises_brewer_via_aging_rack() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::AGING_RACK }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::AGING_RACK, meta: 0 }];
         let p = plan("brewery", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(
             infer_category(&p),
@@ -473,8 +473,8 @@ mod tests {
         // ordering of the arms in `infer_category` against accidental
         // reshuffle.
         let cells = vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::MILL },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::FURNACE },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::MILL, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::FURNACE, meta: 0 },
         ];
         let p = plan("mill-and-forge", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(
@@ -485,14 +485,14 @@ mod tests {
 
     #[test]
     fn infer_category_recognises_cook_via_campfire() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::CAMPFIRE }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::CAMPFIRE, meta: 0 }];
         let p = plan("kitchen", PlanLicense::CC0, cells, 3, 3);
         assert!(matches!(infer_category(&p), PlanCategory::Workshop(Profession::Cook)));
     }
 
     #[test]
     fn infer_category_recognises_small_house_via_bed() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED, meta: 0 }];
         let p = plan("cottage", PlanLicense::Ccbysa, cells, 3, 3);
         assert!(matches!(infer_category(&p), PlanCategory::SmallHouse));
     }
@@ -501,24 +501,24 @@ mod tests {
     fn infer_category_large_house_when_bed_plus_many_cells() {
         let mut cells = Vec::new();
         for i in 0..65 {
-            cells.push(CapturedCell { rx: (i % 8) as u8, ry: 0, rz: (i / 8) as u8, block_id: block::OAK_PLANKS });
+            cells.push(CapturedCell { rx: (i % 8) as u8, ry: 0, rz: (i / 8) as u8, block_id: block::OAK_PLANKS, meta: 0 });
         }
-        cells.push(CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED });
+        cells.push(CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED, meta: 0 });
         let p = plan("mansion", PlanLicense::Ccbysa, cells, 8, 9);
         assert!(matches!(infer_category(&p), PlanCategory::LargeHouse));
     }
 
     #[test]
     fn infer_category_decoration_when_no_bed_no_workstation() {
-        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OAK_PLANKS }];
+        let cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OAK_PLANKS, meta: 0 }];
         let p = plan("fountain", PlanLicense::Ccbysa, cells, 1, 1);
         assert!(matches!(infer_category(&p), PlanCategory::Decoration));
     }
 
     #[test]
     fn sample_filters_by_size() {
-        let small = plan("small", PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED }], 3, 3);
-        let too_big = plan("too-big", PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED }], 12, 12);
+        let small = plan("small", PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED, meta: 0 }], 3, 3);
+        let too_big = plan("too-big", PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED, meta: 0 }], 12, 12);
         let r = PlanRegistry::from_entries(vec![
             (small.clone(), Some(PlanCategory::SmallHouse)),
             (too_big.clone(), Some(PlanCategory::SmallHouse)),
@@ -530,8 +530,8 @@ mod tests {
 
     #[test]
     fn sample_filters_by_category_workshop_profession() {
-        let cook_kitchen = plan("kitchen", PlanLicense::CC0, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::CAMPFIRE }], 3, 3);
-        let forge = plan("forge", PlanLicense::CC0, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::FURNACE }], 3, 3);
+        let cook_kitchen = plan("kitchen", PlanLicense::CC0, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::CAMPFIRE, meta: 0 }], 3, 3);
+        let forge = plan("forge", PlanLicense::CC0, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::FURNACE, meta: 0 }], 3, 3);
         let r = PlanRegistry::from_entries(vec![
             (cook_kitchen, None),
             (forge, None),
@@ -625,7 +625,7 @@ mod tests {
     #[test]
     fn sample_is_deterministic_per_seed() {
         let entries = (0..5)
-            .map(|i| (plan(&format!("h{i}"), PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED }], 3, 3), Some(PlanCategory::SmallHouse)))
+            .map(|i| (plan(&format!("h{i}"), PlanLicense::Ccbysa, vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::BED, meta: 0 }], 3, 3), Some(PlanCategory::SmallHouse)))
             .collect();
         let r = PlanRegistry::from_entries(entries);
         let slot = SlotDims { width: 8, depth: 8 };

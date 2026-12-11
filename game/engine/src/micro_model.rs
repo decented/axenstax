@@ -794,7 +794,7 @@ mod tests {
         // catches it. This is the envelope-inconsistent (corrupt/hand-authored)
         // case OutOfBounds exists for.
         let mut plan = PlanData::debug_3x3_stone();
-        plan.cells.push(crate::plan::CapturedCell { rx: 20, ry: 0, rz: 0, block_id: STONE });
+        plan.cells.push(crate::plan::CapturedCell { rx: 20, ry: 0, rz: 0, block_id: STONE, meta: 0 });
         assert_eq!(
             MicroModelData::from_plan(&plan, MICRO_SCALE_16).unwrap_err(),
             BakeRefusal::OutOfBounds

@@ -43,7 +43,7 @@ pub(super) fn fixture_plan(cells: Vec<CapturedCell>) -> PlanData {
 }
 
 pub(super) fn cell(rx: u8, ry: u8, rz: u8, b: u16) -> CapturedCell {
-    CapturedCell { rx, ry, rz, block_id: b }
+    CapturedCell { rx, ry, rz, block_id: b, meta: 0 }
 }
 
 pub(super) fn spawn_builder_at(

@@ -116,7 +116,7 @@ fn the_drafting_table_draws_without_a_builder_and_a_failed_draw_debits_nothing()
     let unsound = FolioEntry { design_hash: design_hash(&bad), marker: marker(&bad), ..entry.clone() };
     refused(&mut b, &mut s, survival, &unsound, &dir, me, &pk, DrawRefusal::NotAdmitted(FileRefusal::Unsound));
     let mut newer = plan.clone();
-    newer.version = crate::plan::MARKED_PLAN_VERSION + 1;
+    newer.version = crate::plan::NEWEST_PLAN_VERSION + 1;
     crate::plan_store::remember(&newer);
     let newer = FolioEntry { design_hash: design_hash(&newer), marker: marker(&newer), ..entry.clone() };
     refused(&mut b, &mut s, survival, &newer, &dir, me, &pk, DrawRefusal::NotAdmitted(FileRefusal::Malformed));

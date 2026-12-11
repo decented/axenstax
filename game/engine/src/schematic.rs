@@ -203,6 +203,7 @@ pub fn schem_to_plan(root: &Nbt, name: String) -> Result<PlanData, String> {
             ry: y as u8,
             rz: z as u8,
             block_id: blk,
+            meta: 0,
         });
     }
 

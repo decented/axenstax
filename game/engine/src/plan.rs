@@ -160,14 +160,22 @@ pub fn short_npub(npub: &str, max: usize) -> String {
     npub.chars().take(max).collect()
 }
 
-/// One captured cell — relative position + block id. Only non-air cells
+/// One captured cell — relative position, block id and block state. Only non-air cells
 /// are stored.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+///
+/// Serialised by hand (`plan_codec`): the binary form is the four position and block fields exactly as
+/// before block state, and a Plan of [`META_PLAN_VERSION`] carries every cell's `meta` after its other fields;
+/// the by-name form writes `meta` only when it is not 0.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CapturedCell {
     pub rx: u8,
     pub ry: u8,
     pub rz: u8,
     pub block_id: BlockId,
+    /// The block's state, as `plan_meta::kept` keeps it from the world's meta byte (a stair's facing, a door's
+    /// half and hinge): 0 for a block with none, and for every cell of a Plan older than
+    /// [`META_PLAN_VERSION`].
+    pub meta: u8,
 }
 
 /// A captured-building blueprint. Embedded in `Item::Plan(PlanData)`.
@@ -246,6 +254,14 @@ pub struct PlanData {
 /// before S11.
 pub const MARKED_PLAN_VERSION: u8 = 2;
 
+/// The first [`PlanData::version`] whose encoding carries each cell's block state (`CapturedCell::meta`) after
+/// the mark, and whose design hash reads it. A Plan is lifted to it only when a cell has a state
+/// ([`PlanData::lift_for_state`]), so a Plan with none encodes and hashes exactly as before.
+pub const META_PLAN_VERSION: u8 = 3;
+
+/// The newest Plan version this build reads: a body above it is one this build cannot read.
+pub const NEWEST_PLAN_VERSION: u8 = META_PLAN_VERSION;
+
 impl PlanData {
     /// Tier 3 S11 (T1) — give this Plan the mark key `key`, lifting its version to [`MARKED_PLAN_VERSION`] so
     /// the key is encoded. The version is in the design hash, so a mark must sign the design hash computed
@@ -253,6 +269,20 @@ impl PlanData {
     pub fn set_mark(&mut self, key: crate::plan_mark::MarkKey) {
         self.version = self.version.max(MARKED_PLAN_VERSION);
         self.mark = Some(key);
+    }
+
+    /// Lift this Plan to [`META_PLAN_VERSION`] when any cell has a block state, so the states are encoded and
+    /// hashed. A Plan with none keeps its version. Called wherever a Plan is made from cells; the version is in
+    /// the design hash, so before any hash or mark.
+    pub fn lift_for_state(&mut self) {
+        if self.cells.iter().any(|c| c.meta != 0) {
+            self.version = self.version.max(META_PLAN_VERSION);
+        }
+    }
+
+    /// Does any cell carry a block state?
+    pub fn has_state(&self) -> bool {
+        self.cells.iter().any(|c| c.meta != 0)
     }
 }
 
@@ -361,7 +391,7 @@ impl PlanData {
         let mut cells = Vec::new();
         for x in 0..3u8 {
             for z in 0..3u8 {
-                cells.push(CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE });
+                cells.push(CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE, meta: 0 });
             }
         }
         let mut data = PlanData {
@@ -387,6 +417,7 @@ impl PlanData {
             kind: PlanKind::Building,
             marker: None,
         };
+        data.lift_for_state();
         let hash = content_hash(&data);
         data.derivation_chain.push(DerivationLink {
             author_npub: String::new(),
@@ -422,7 +453,7 @@ impl PlanData {
                     // A window in the middle of each side wall, upper course.
                     let window = !roof && ry == 1 && rz == 1 && (rx == 0 || rx == 2);
                     let block_id = if window { block::GLASS } else { block::OAK_PLANKS };
-                    cells.push(CapturedCell { rx, ry, rz, block_id });
+                    cells.push(CapturedCell { rx, ry, rz, block_id, meta: 0 });
                 }
             }
         }
@@ -443,6 +474,7 @@ impl PlanData {
             kind: PlanKind::Building,
             marker: None,
         };
+        data.lift_for_state();
         let hash = content_hash(&data);
         data.derivation_chain.push(DerivationLink {
             author_npub: String::new(),
@@ -495,6 +527,7 @@ impl PlanData {
             kind: PlanKind::Building,
             marker: None,
         };
+        data.lift_for_state();
         let hash = content_hash(&data);
         data.derivation_chain.push(DerivationLink {
             author_npub: String::new(),
@@ -934,13 +967,23 @@ pub fn capture_from_tiles(
     }
     // Build relative-coord cells. Tier 3 S9-1 — a Work Plaque or a Ribbon is captured as AIR (left out): it is
     // never an item, so no Plan carries one (`works::never_an_item`).
+    // Each cell keeps its block state (`plan_meta::kept`). The second cell of a two-cell block (a door's top
+    // half, a bed's head) is left out when its first cell is captured too: the stamp writes it from the first,
+    // as a hand does, so one door item builds one door.
+    let in_capture: std::collections::HashSet<(i32, i32, i32)> = captured.iter().map(|&(p, _)| p).collect();
     let cells: Vec<CapturedCell> = captured
         .iter()
+        .filter(|&&((x, y, z), block_id)| {
+            let m = world.meta_at(x, y, z);
+            !(crate::plan_meta::is_second_cell(block_id, m)
+                && crate::two_cell::companion(world, [x, y, z]).is_some_and(|f| in_capture.contains(&(f[0], f[1], f[2]))))
+        })
         .map(|&((x, y, z), block_id)| CapturedCell {
             rx: (x - min_x) as u8,
             ry: (y - min_y) as u8,
             rz: (z - min_z) as u8,
             block_id,
+            meta: crate::plan_meta::kept(block_id, world.meta_at(x, y, z)),
         })
         .filter(|c| !crate::works::never_an_item(c.block_id))
         .collect();
@@ -979,6 +1022,8 @@ pub fn capture_from_tiles(
         kind: PlanKind::Building,
         marker: None,
     };
+    let mut data = data;
+    data.lift_for_state();
     Ok(PlanCaptureCandidate { data, tile_positions: tiles })
 }
 
@@ -1093,6 +1138,7 @@ pub fn capture_art(
                 ry: (y - y_min) as u8,
                 rz: 0,
                 block_id: world.get_block(x, y, z),
+                meta: 0,
             }
         })
         // Tier 3 S9-1 — never a Work Plaque or a Ribbon (`works::never_an_item`).
@@ -1345,7 +1391,7 @@ pub fn start_admitted_build(
 /// the anchor's foundation [D] (S3, review of C3c, 2026-11-19), so a guide opened by the ghost's confirmation
 /// checks every cell where the stamp would write it (`stamp_destination`) and not one block lower.
 pub fn stamp_origin(anchor: [i32; 3]) -> [i32; 3] {
-    let at = stamp_destination((anchor[0], anchor[1], anchor[2]), &CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::AIR });
+    let at = stamp_destination((anchor[0], anchor[1], anchor[2]), &CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::AIR, meta: 0 });
     [at.0, at.1, at.2]
 }
 
@@ -1364,7 +1410,7 @@ pub fn rotate_cells(cells: &[CapturedCell], rotations: u8, width: u8, depth: u8)
                 2 => (width - 1 - c.rx, depth - 1 - c.rz, width, depth),
                 _ => (c.rz, width - 1 - c.rx, depth, width),
             };
-            CapturedCell { rx: nx, ry: c.ry, rz: nz, block_id: c.block_id }
+            CapturedCell { rx: nx, ry: c.ry, rz: nz, block_id: c.block_id, meta: crate::plan_meta::rotate(c.block_id, c.meta, n) }
         })
         .collect()
 }
@@ -2026,15 +2072,22 @@ pub fn tick_build_reporting(
         // entity that the write itself makes (a hive's), and the new one follows the write.
         release_power_device(world, (wx, wy, wz), standing, cell.block_id);
         world.place_player_block_as_deciding(wx, wy, wz, cell.block_id, starter.as_ref(), free);
+        // The cell's block state (its facing, a door's half and hinge), turned with the Plan. Written for every
+        // stamped cell, so a Plan with none leaves no stale byte under a block it writes.
+        world.set_meta((wx, wy, wz), cell.meta);
         // Tier 3 S3 (T §5.6) — a stamp makes a power device for every power block it places, by the
         // same call a joiner's accepted edit uses (the device follows the block kind), and a Works
         // block's machine record with it. Before this a Plan-built Water Wheel or lamp had no device.
-        stamp_power_device(world, (wx, wy, wz), standing, cell.block_id);
+        stamp_power_device(world, (wx, wy, wz), standing, cell.block_id, cell.meta);
         // Owner-inbox #1/2/3 — a build stamping over a painted block clears its
         // wallpaper overlays so none orphan beneath the newly-placed block. What they recover is handed
         // back (a laid captured Plan is a real item with its design), once, for the caller to spill.
         recovered.extend(take_recovered(world, (wx, wy, wz)));
         placed.push((wx, wy, wz, cell.block_id));
+        // A door's top half or a bed's head comes with its first cell, as from a hand: the one item pays for both.
+        if let Some((cx, cy, cz)) = stamp_companion(world, (wx, wy, wz), &cell, starter.as_ref(), free) {
+            placed.push((cx, cy, cz, cell.block_id));
+        }
         // Survival: consume from locked_materials. Creative: skip.
         // Tier 3 S2 (T §7.2, review of B4a) — only a cell whose material was paid for can earn the
         // starter a deed: a Survival cell took its block from the locked materials; a commission
@@ -2276,18 +2329,45 @@ fn add_locked(locked: &mut Vec<crate::item::ItemStack>, block: BlockId) {
 /// it is written, keyed on the kind changing as `finish_edit_world` keys it (the old device was already
 /// released by [`release_power_device`]), then the dirty and neighbour nudge that seeds the network so
 /// the next power tick sees it.
-fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId) {
+fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, new: BlockId, meta: u8) {
     let (old_kind, new_kind) = (crate::power::device_kind_for_block(old), crate::power::device_kind_for_block(new));
     if old_kind != new_kind
         && let Some(kind) = new_kind
     {
-        world.insert_power_device(cell, crate::power::PowerDeviceData::new(kind, crate::meta::facing(0)));
+        // The device faces the way the Plan's block state says (0, Down, for a Plan with none, as before).
+        world.insert_power_device(cell, crate::power::PowerDeviceData::new(kind, crate::meta::facing(meta)));
     }
     crate::places::works::follow_block(world, cell, old, new);
     if block::is_power_block(new) || block::is_power_block(old) {
         world.mark_dirty(cell);
         world.notify_neighbours(cell);
     }
+}
+
+/// The second cell of a two-cell block the stamp just wrote at `at` (a door's top half, a bed's head:
+/// `plan_meta::companion`), written as a hand placement writes it: the same block, author and free bit, its
+/// own half's state, and no cost (the first cell's unit pays for both). Written only into air that no guard
+/// keeps (a Great Work's socket, someone else's Plot or Commons work); otherwise the first cell stands alone,
+/// as a stamped door always did. The cell written, or `None`.
+fn stamp_companion(
+    world: &mut World,
+    at: (i32, i32, i32),
+    cell: &CapturedCell,
+    starter: Option<&crate::authorship::AuthorKey>,
+    free: bool,
+) -> Option<(i32, i32, i32)> {
+    let (to, m) = crate::plan_meta::companion(cell.block_id, [at.0, at.1, at.2], cell.meta)?;
+    let to = (to[0], to[1], to[2]);
+    if world.get_block(to.0, to.1, to.2) != block::AIR
+        || crate::works::sockets::socket_refuses(world, to)
+        || world.commons_protects(to.0, to.1, to.2, starter)
+        || starter.is_some_and(|key| stamp_plot_refuses(world, to.0, to.2, key))
+    {
+        return None;
+    }
+    world.place_player_block_as_deciding(to.0, to.1, to.2, cell.block_id, starter, free);
+    world.set_meta(to, m);
+    Some(to)
 }
 
 /// Spec 24 Phase 11 — cancel an in-progress build. Refunds any
@@ -2539,7 +2619,9 @@ pub fn complete_build(
     // anything; this closes the review of C3b's "free build plaque" finding. The free bit of the cell it
     // replaces is cleared by the write, like any block written paid.
     world.place_player_block_as_deciding(plaque_x, plaque_y, plaque_z, block::ARCHITECT_PLAQUE, starter.as_ref(), false);
-    stamp_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE);
+    // The plaque has no state: the replaced cell's (a stair's facing) does not stay under it.
+    world.set_meta(plaque_cell, 0);
+    stamp_power_device(world, plaque_cell, under, block::ARCHITECT_PLAQUE, 0);
     // Owner-inbox #1/2/3 — the plaque overrides whatever cell sat here; clear any
     // wallpaper overlays so none orphan beneath it.
     let recovered = take_recovered(world, (plaque_x, plaque_y, plaque_z));
@@ -2806,7 +2888,7 @@ mod tests {
     use crate::world::World;
 
     fn cell(rx: u8, ry: u8, rz: u8, b: BlockId) -> CapturedCell {
-        CapturedCell { rx, ry, rz, block_id: b }
+        CapturedCell { rx, ry, rz, block_id: b, meta: 0 }
     }
 
     /// The "Follow the Plan" Trial hands this plan over as a build-along guide,
@@ -3376,7 +3458,7 @@ mod tests {
     fn plain_3x3_plan() -> PlanData {
         let mut data = PlanData::debug_3x3_stone();
         data.cells = (0..3u8)
-            .flat_map(|rx| (0..3u8).map(move |rz| CapturedCell { rx, ry: 0, rz, block_id: block::STONE }))
+            .flat_map(|rx| (0..3u8).map(move |rz| CapturedCell { rx, ry: 0, rz, block_id: block::STONE, meta: 0 }))
             .collect();
         data.width = 3;
         data.depth = 3;
@@ -4166,7 +4248,7 @@ mod tests {
     fn stone_row(width: u8) -> PlanData {
         let mut cells = Vec::new();
         for x in 0..width {
-            cells.push(CapturedCell { rx: x, ry: 0, rz: 0, block_id: block::STONE });
+            cells.push(CapturedCell { rx: x, ry: 0, rz: 0, block_id: block::STONE, meta: 0 });
         }
         PlanData {
             mark: None,
@@ -4446,7 +4528,7 @@ mod tests {
         p.name = "Player's Cottage".to_string();
         // Stamp an extra cell to verify the wipe overrides.
         p.cells.push(CapturedCell {
-            rx: 9, ry: 9, rz: 9, block_id: block::OAK_LOG,
+            rx: 9, ry: 9, rz: 9, block_id: block::OAK_LOG, meta: 0,
         });
         let original_cell_count = PlanData::debug_3x3_stone().cells.len();
         p.wipe_captured_cells();

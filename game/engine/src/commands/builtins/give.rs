@@ -74,6 +74,13 @@ pub(super) fn resolve_known(name: &str, count: u8) -> Result<Option<ItemStack>, 
             count: 1,
         }));
     }
+    // Spec B §5.8 — the ready-made Railway Station (also drawn at a Drafting Table).
+    if matches!(key.as_str(), "station_plan" | "railway_station") {
+        return Ok(Some(crate::item::ItemStack {
+            item: crate::item::Item::Plan(crate::station_plan::railway_station_plan()),
+            count: 1,
+        }));
+    }
     // Last resort before the typo rule: any registered block or material by its display name
     // or registry name (`Spruce Planks`, `genesis:spruce_planks`).
     match super::give_names::registry_item_by_name(&key) {

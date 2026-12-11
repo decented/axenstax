@@ -2633,6 +2633,26 @@ impl Renderer {
         }
     }
 
+    /// A Plan's ghost drawn as boxes (`plan_meta::ghost_boxes`: each block's own shape, so a stair shows its
+    /// step and a door its panel), `(min, size)` in world space, in one colour. Same buffer and line weight as
+    /// [`Self::set_ghost_wireframe`]; an empty slice clears it.
+    pub fn set_ghost_boxes(&mut self, player_index: usize, boxes: &[([f32; 3], [f32; 3])], color_rgb: [f32; 3]) {
+        if boxes.is_empty() {
+            self.set_ghost_wireframe(player_index, &[], color_rgb);
+            return;
+        }
+        let color = [color_rgb[0], color_rgb[1], color_rgb[2], 0.75];
+        let mut verts: Vec<WireVertex> = Vec::with_capacity(boxes.len() * 12 * 6);
+        for &(min, size) in boxes {
+            verts.extend(build_wireframe_box_t(min, size, color, 0.004));
+        }
+        let (device, queue) = (&self.device, &self.queue);
+        if let Some(gpu) = self.player_gpu.get_mut(player_index) {
+            write_dynamic_vbuf(device, queue, &mut gpu.ghost_buffer, "ghost_wire_buffer", bytemuck::cast_slice(&verts));
+            gpu.ghost_vertex_count = verts.len() as u32;
+        }
+    }
+
     /// #8 — set the spawn-proof overlay: red wireframe cubes around the given
     /// surface cells (mirrors `set_ghost_wireframe` into its own buffer so it
     /// coexists with ghost placement + the targeting outline). Empty = clear.
@@ -2779,7 +2799,7 @@ impl Renderer {
     pub fn set_build_guide_markers(
         &mut self,
         player_index: usize,
-        cells: &[((i32, i32, i32), [f32; 4])],
+        cells: &[(([f32; 3], [f32; 3]), [f32; 4])],
     ) {
         if cells.is_empty() {
             if let Some(gpu) = self.player_gpu.get_mut(player_index) {
@@ -2789,8 +2809,9 @@ impl Renderer {
             return;
         }
         let mut verts: Vec<WireVertex> = Vec::with_capacity(cells.len() * 12 * 6);
-        for (pos, color) in cells {
-            verts.extend(build_wireframe_cube_colored_t([pos.0, pos.1, pos.2], *color, 0.01));
+        // Each marker is a box `(min, size)` in world space: a whole cell, or one of a shaped block's boxes.
+        for ((min, size), color) in cells {
+            verts.extend(build_wireframe_box_t(*min, *size, *color, 0.01));
         }
         let (device, queue) = (&self.device, &self.queue);
         if let Some(gpu) = self.player_gpu.get_mut(player_index) {

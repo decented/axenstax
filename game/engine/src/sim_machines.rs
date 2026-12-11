@@ -400,16 +400,16 @@ fn construction_loaded(world: &World, data: &crate::plan::ConstructionAnchorData
     } else {
         (data.plan.depth, data.plan.width)
     };
-    let present = |dx: u8, dy: u8, dz: u8| {
-        let Some(tx) = x.checked_add(i32::from(dx)) else {
+    let present = |dx: i32, dy: i32, dz: i32| {
+        let Some(tx) = x.checked_add(dx) else {
             return false;
         };
-        let Some(tz) = z.checked_add(i32::from(dz)) else {
+        let Some(tz) = z.checked_add(dz) else {
             return false;
         };
         let Some(ty) = y
             .checked_add(1)
-            .and_then(|base| base.checked_add(i32::from(dy)))
+            .and_then(|base| base.checked_add(dy))
         else {
             return false;
         };
@@ -419,7 +419,7 @@ fn construction_loaded(world: &World, data: &crate::plan::ConstructionAnchorData
     // Include actual targets and the final plaque before pace/material writes.
     // Side tables survive eviction; get_block alone is not a presence test.
     world.is_column_present_at(x, z)
-        && present(width / 2, 0, depth / 2)
+        && present(i32::from(width / 2), 0, i32::from(depth / 2))
         && crate::plan::rotate_cells(
             &data.plan.cells,
             data.rotations,
@@ -427,7 +427,12 @@ fn construction_loaded(world: &World, data: &crate::plan::ConstructionAnchorData
             data.plan.depth,
         )
         .iter()
-        .all(|cell| present(cell.rx, cell.ry, cell.rz))
+        .all(|cell| {
+            let at = [i32::from(cell.rx), i32::from(cell.ry), i32::from(cell.rz)];
+            // A door's top half or a bed's head is stamped with its first cell (`plan_meta::companion`).
+            present(at[0], at[1], at[2])
+                && crate::plan_meta::companion(cell.block_id, at, cell.meta).is_none_or(|(c, _)| present(c[0], c[1], c[2]))
+        })
 }
 
 #[cfg(test)]

@@ -938,6 +938,8 @@ rule produces the expected exclusion behaviours:
 builds are face-connected).
 
 The inspect/naming dialog and `commit_capture` are unchanged, except that since Tier 3 S6a the licence is not shown or chosen anywhere: the capture dialog has no picker, the first-time licence screen is gone, and a new capture always carries the default licence (§16.13).
+
+**Block state (2026-12-11).** A capture keeps each block's state with its id (a stair's facing and upside-down bit, a slab's half, a door's facing, hinge and open bit, a bed's way, a torch's or ladder's wall: `plan_meta::kept`; Spec 02 §8 "Block state in a Plan"), and leaves out a door's top half and a bed's head when their first cell is captured too. Every path honours it: the four turns turn each state with its cell (`plan_meta::rotate`; a door's hinge is chosen again so it swings to the turned wall); the stamp writes each cell's state and writes a door's top half or a bed's head with its first cell, at no extra cost (one door item, one door); the ghost and the guide draw each block in its own shape, turned (`plan_meta::ghost_boxes`); a guided build marks the right block standing the wrong way as wrong (`plan_meta::guide_matches`: the facing and the stair, trapdoor or door half a hand chooses, never a door's hinge or an open bit); the keep, `.axeplan` files and packets 81 and 86 carry it (protocol 119). A Plan with no state (every Plan made before) builds as before, except that a stamp now writes state 0 under every block it places rather than leaving a stale byte.
 - **Creative mode** → `DevelopState::Developed` immediately (blue; usable now).
 - **Survival mode** → `DevelopState::Latent { exposure_ticks: 0 }` (pale; requires
   sun-develop, see below).

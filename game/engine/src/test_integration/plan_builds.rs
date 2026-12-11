@@ -244,7 +244,7 @@ fn spawn_commissioned(ecs: &mut hecs::World, plan: PlanData, anchor: [i32; 3], w
 fn an_npc_commission_completing_counts_its_plan_and_a_refunded_one_counts_nothing() {
     let (mut plan, _) = derived_plan();
     // Three cells in a row keeps the commission short; the hash is of what it builds.
-    plan.cells = (0..3).map(|rx| crate::plan::CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    plan.cells = (0..3).map(|rx| crate::plan::CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     plan.width = 3;
     plan.depth = 1;
     plan.height = 1;

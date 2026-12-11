@@ -39,14 +39,20 @@ pub fn blocks() -> &'static BlockRegistry {
 /// cells)`, the blocks and the size and nothing a person typed. Byte layout: the domain string's 23 ASCII
 /// bytes; `version`, `width`, `depth`, `height` one byte each; then every cell in stored order as five bytes,
 /// `rx`, `ry`, `rz` and the block id as a little-endian `u16`. No length prefix: the four sizes are fixed
-/// width and the cells run to the end. Repeated cells and their order count.
+/// width and the cells run to the end. Repeated cells and their order count. From version 3
+/// (`plan::META_PLAN_VERSION`) each cell is six bytes, its block state (`CapturedCell::meta`) after the block id;
+/// a Plan of an earlier version hashes exactly as it always did.
 pub fn design_hash(plan: &PlanData) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(DESIGN_DOMAIN);
     h.update([plan.version, plan.width, plan.depth, plan.height]);
+    let with_state = plan.version >= crate::plan::META_PLAN_VERSION;
     for c in &plan.cells {
         h.update([c.rx, c.ry, c.rz]);
         h.update(c.block_id.to_le_bytes());
+        if with_state {
+            h.update([c.meta]);
+        }
     }
     h.finalize().into()
 }
@@ -145,10 +151,13 @@ pub fn is_award(plan: &PlanData) -> bool {
 
 /// Decision 1 — sound: width, depth and height 1 to 32, at least one cell, every cell inside the sizes,
 /// every block id known to the registry and none of them Air, and no marker (a body, not a stand-in).
-/// Repeated positions are allowed (two shipped Plans have them and stamp in order).
+/// Repeated positions are allowed (two shipped Plans have them and stamp in order). Every cell's block state is
+/// what a capture keeps (`plan_meta::kept`: no running state), and only a Plan of version 3 or later has any.
 pub fn is_sound(plan: &PlanData, registry: &BlockRegistry) -> bool {
     let axis = |n: u8| (1..=MAX_AXIS).contains(&n);
+    let stated = plan.version >= crate::plan::META_PLAN_VERSION;
     plan.marker.is_none()
+        && plan.cells.iter().all(|c| c.meta == if stated { crate::plan_meta::kept(c.block_id, c.meta) } else { 0 })
         && axis(plan.width)
         && axis(plan.depth)
         && axis(plan.height)

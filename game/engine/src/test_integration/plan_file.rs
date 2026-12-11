@@ -92,7 +92,7 @@ fn the_plan_file_has_no_text_and_rereading_blanks_again() {
 /// B §9 — a name typed into a file by hand is gone once the file is read.
 #[test]
 fn a_hand_edited_name_in_a_plan_file_is_blanked_on_read() {
-    let mut p = crate::plan::PlanData::from_imported(String::new(), 1, 1, 1, vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE }]);
+    let mut p = crate::plan::PlanData::from_imported(String::new(), 1, 1, 1, vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }]);
     p.name = "Meet me at the mill".into();
     let bytes = plan_file::encode_incoming(&Incoming { plan: p, mark: None, ancestors: Vec::new() }).unwrap();
     assert!(contains(&bytes, b"Meet me at the mill"));
@@ -424,7 +424,7 @@ fn a_stand_in_is_not_written_and_a_file_is_written_whole() {
     let w = World::new();
     let stub = PlanData::marker_placeholder([3; 32], true);
     assert_eq!(plan_file::encode(&stub, &w.plan_tables), Err(FileRefusal::Unsound));
-    let p = PlanData::from_imported("x".into(), 1, 1, 1, vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE }]);
+    let p = PlanData::from_imported("x".into(), 1, 1, 1, vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }]);
     let bytes = plan_file::encode(&p, &w.plan_tables).unwrap();
     assert!((bytes.len() as u64) < MAX_FILE_BYTES);
     let path = dir.join(format!("one.{}", plan_file::FILE_EXT));

@@ -27,7 +27,7 @@ fn plank_row() -> PlanData {
     p.width = 3;
     p.depth = 1;
     p.height = 1;
-    p.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: block::OAK_PLANKS }).collect();
+    p.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: block::OAK_PLANKS, meta: 0 }).collect();
     p
 }
 

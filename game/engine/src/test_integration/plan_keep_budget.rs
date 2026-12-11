@@ -41,7 +41,7 @@ const FEE: u32 = 160;
 /// ones.
 pub(super) fn wall(name: &str) -> PlanData {
     let mut p = design(name, 32);
-    p.cells = (0..4u8).flat_map(|ry| (0..32u8).map(move |rx| CapturedCell { rx, ry, rz: 0, block_id: block::STONE })).collect();
+    p.cells = (0..4u8).flat_map(|ry| (0..32u8).map(move |rx| CapturedCell { rx, ry, rz: 0, block_id: block::STONE, meta: 0 })).collect();
     p.height = 4;
     p.derivation_chain[0].plan_hash = plan::content_hash(&p);
     p

@@ -327,8 +327,8 @@ pub fn hut_cells() -> Vec<CapturedCell> {
     let mut cells = Vec::new();
     for rz in 0..w {
         for rx in 0..w {
-            cells.push(CapturedCell { rx, ry: 0, rz, block_id: block::OAK_PLANKS }); // floor
-            cells.push(CapturedCell { rx, ry: h - 1, rz, block_id: block::OAK_PLANKS }); // roof
+            cells.push(CapturedCell { rx, ry: 0, rz, block_id: block::OAK_PLANKS, meta: 0 }); // floor
+            cells.push(CapturedCell { rx, ry: h - 1, rz, block_id: block::OAK_PLANKS, meta: 0 }); // roof
         }
     }
     // Walls (ry 1..=h-2), perimeter only; log corners + plank infill; door gap.
@@ -344,7 +344,7 @@ pub fn hut_cells() -> Vec<CapturedCell> {
                 }
                 let corner = (rx == 0 || rx == w - 1) && (rz == 0 || rz == w - 1);
                 let blk = if corner { block::OAK_LOG } else { block::OAK_PLANKS };
-                cells.push(CapturedCell { rx, ry, rz, block_id: blk });
+                cells.push(CapturedCell { rx, ry, rz, block_id: blk, meta: 0 });
             }
         }
     }

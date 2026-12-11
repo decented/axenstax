@@ -1251,10 +1251,10 @@ mod tests {
     #[test]
     fn material_summary_aggregates_multiple_blocks_sorted_by_count() {
         let cells = vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::DIRT },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::STONE },
-            CapturedCell { rx: 0, ry: 0, rz: 1, block_id: block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 1, block_id: block::STONE },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::DIRT, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::STONE, meta: 0 },
+            CapturedCell { rx: 0, ry: 0, rz: 1, block_id: block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 1, block_id: block::STONE, meta: 0 },
         ];
         let plan = plan_with_cells(cells);
         let s = material_summary(&plan);
@@ -1299,10 +1299,10 @@ mod tests {
         //   #.
         //   ##
         let cells = vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::STONE },
-            CapturedCell { rx: 2, ry: 0, rz: 0, block_id: block::STONE },
-            CapturedCell { rx: 2, ry: 0, rz: 1, block_id: block::STONE },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: block::STONE, meta: 0 },
+            CapturedCell { rx: 2, ry: 0, rz: 0, block_id: block::STONE, meta: 0 },
+            CapturedCell { rx: 2, ry: 0, rz: 1, block_id: block::STONE, meta: 0 },
         ];
         let mut plan = plan_with_cells(cells);
         plan.width = 3;

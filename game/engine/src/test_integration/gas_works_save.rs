@@ -372,7 +372,7 @@ fn a_cable_fed_reopen_delays_a_charge_by_the_power_rebuild_and_never_loses_one()
 #[test]
 fn footer_84_round_trips_every_writer_and_a_genuine_footer_83_loads() {
     // S9-2 has since taken the build to footer 86 (field 69, layout revision 17); footer 84's row stays.
-    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (69, 18, 87));
+    assert_eq!((WORLD_SAVE_FIELD_COUNT, SAVE_LAYOUT_REVISION, SAVE_FORMAT_VERSION), (69, 19, 88));
     assert_eq!(allowed_field_counts(84), &[68]);
     assert_eq!(allowed_field_counts(83), &[68], "footer 83 is still in the table");
     let _root = WorldsRootGuard::new("gas-works-footer");
@@ -406,14 +406,14 @@ fn footer_84_round_trips_every_writer_and_a_genuine_footer_83_loads() {
     // The server's writer and opener.
     s.try_save().expect("the world saves");
     let bytes = world_dat(name);
-    assert_eq!(split_save_footer(&bytes).1, Some(87), "written at footer 87");
+    assert_eq!(split_save_footer(&bytes).1, Some(88), "written at footer 88");
     saved_row(&save::read_world_save(&bytes).expect("readable"), "the server's writer");
     check(&reopen(name).server.world, "the server's opener");
 
     // The folder writer and opener.
     save::save_world("folder", &s.world, std::slice::from_ref(&slot), 42, &[], &[], None, Some(&clock)).unwrap();
     let bytes = world_dat("folder");
-    assert_eq!(split_save_footer(&bytes).1, Some(87));
+    assert_eq!(split_save_footer(&bytes).1, Some(88));
     saved_row(&save::read_world_save(&bytes).expect("readable"), "the folder writer");
     let mut w = World::new();
     save::load_world("folder", &mut w).unwrap();
@@ -423,7 +423,7 @@ fn footer_84_round_trips_every_writer_and_a_genuine_footer_83_loads() {
     // The autosave: its own footer, and the block, device, burn, timer and stamp through its opener.
     save::autosave_world("auto", &s.world, std::slice::from_ref(&slot), 42, &[], &[], None, Some(&clock)).unwrap();
     let auto_bytes = std::fs::read(world_dir("auto").join("autosave").join("world.dat")).expect("autosave/world.dat");
-    assert_eq!(split_save_footer(&auto_bytes).1, Some(87), "the autosave is written at footer 87");
+    assert_eq!(split_save_footer(&auto_bytes).1, Some(88), "the autosave is written at footer 88");
     let mut w = World::new();
     let (auto, _) = save::load_autosave("auto", &mut w).unwrap();
     saved_row(&auto, "the autosave writer");
