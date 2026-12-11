@@ -2788,7 +2788,7 @@ pub fn validate_placement_for(
     for cx in min_chunk.0..=max_chunk.0 {
         for cy in min_chunk.1..=max_chunk.1 {
             for cz in min_chunk.2..=max_chunk.2 {
-                if world.get_chunk(cx, cy, cz).is_none() {
+                if !section_loaded(world, cx, cy, cz) {
                     return PlacementCheck::ChunksMissing;
                 }
             }
@@ -2823,7 +2823,7 @@ pub fn validate_placement_for(
     // build.
     let companions = companion_destinations(&rotated, anchor);
     for &((wx, wy, wz), _) in &companions {
-        if world.get_chunk(wx.div_euclid(16), wy.div_euclid(16), wz.div_euclid(16)).is_none() {
+        if !section_loaded(world, wx.div_euclid(16), wy.div_euclid(16), wz.div_euclid(16)) {
             return PlacementCheck::ChunksMissing;
         }
     }
@@ -2860,6 +2860,17 @@ pub fn validate_placement_for(
     }
 
     PlacementCheck::Valid
+}
+
+/// Is section `(cx, cy, cz)` known, for placement: held live, or an all-air section of a column that is
+/// loaded. A loaded column stores no section above its terrain (open air is never kept), so a site high
+/// over the ground read as unloaded: a Railway Station on a flat pad at y=95 was refused "Too close to
+/// unloaded chunks" because its top reached into section 6, which nothing had stored (device check
+/// 2026-12-11). A column that is not loaded (never generated, streamed out or evicted) still refuses,
+/// as does a section outside the world's height.
+fn section_loaded(world: &World, cx: i32, cy: i32, cz: i32) -> bool {
+    world.get_chunk(cx, cy, cz).is_some()
+        || ((0..=crate::world::MAX_CHUNK_Y).contains(&cy) && world.column_holds_blocks(cx, cz))
 }
 
 /// Human-readable toast for a placement check refusal. `Valid` returns
@@ -3604,6 +3615,23 @@ mod tests {
         let plan = plain_3x3_plan();
         let check = validate_placement(&world, &reg, &plan, (0, 60, 0), 0, &[]);
         assert_eq!(check, PlacementCheck::ChunksMissing);
+    }
+
+    /// Device check 2026-12-11: a flat pad high up (y=95) refused a tall Plan as "unloaded chunks",
+    /// because the open air above it (section 6) is never stored. Air over a loaded column is loaded.
+    #[test]
+    fn validate_placement_takes_unstored_air_above_a_loaded_column_as_loaded() {
+        let reg = crate::block::BlockRegistry::new();
+        let world = world_with_solid_floor((0, 95, 0), (3, 95, 3));
+        assert!(world.get_chunk(0, 6, 0).is_none(), "nothing stores the air above the pad");
+        let mut plan = plain_3x3_plan();
+        plan.height = 10;
+        assert_eq!(validate_placement(&world, &reg, &plan, (0, 95, 0), 0, &[]), PlacementCheck::Valid);
+        // A column nobody loaded still refuses, and so does a site over the world's top.
+        assert_eq!(validate_placement(&world, &reg, &plan, (64, 95, 64), 0, &[]), PlacementCheck::ChunksMissing);
+        let top = crate::world::WORLD_HEIGHT - 1;
+        let world = world_with_solid_floor((0, top - 4, 0), (3, top - 4, 3));
+        assert_eq!(validate_placement(&world, &reg, &plan, (0, top - 4, 0), 0, &[]), PlacementCheck::ChunksMissing);
     }
 
     #[test]

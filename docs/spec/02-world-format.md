@@ -2893,6 +2893,11 @@ against the slice before allocating.
         (`plan_meta::is_valid_state`): no facing code past the six faces (6 and 7 read as Down, so a door coded 6
         would stamp with no top and never turn), and a stair, door, trapdoor or gate never faces Up (Down, the zero
         default of a block built before it had a facing, stays valid); a stair's half is 0 or 1.
+        **Fix (2026-12-11, device check).** (5) A section the placement check needs counts as loaded when it is held live, or
+        when it is in the world's height and its column holds blocks (`plan::section_loaded`, `World::column_holds_blocks`):
+        a loaded column stores no all-air section above its terrain, so a tall Plan on a pad high up (the Railway Station
+        on a flat stone pad at y=95, its top in section 6) was refused "Too close to unloaded chunks". A column not loaded
+        (never generated, streamed out or evicted) still refuses. Test: `validate_placement_takes_unstored_air_above_a_loaded_column_as_loaded`.
       - **`None` and `Some`.** `None` means "this world's old plaques have not been migrated yet". A world restored awake always
         saves `Some`, empty or not; a world opened asleep (both worlds of a two-world `--no-lend` host) saves back what it
         loaded, `None` included, byte for byte when nothing was dropped; a joined client keeps nothing (`None`).
