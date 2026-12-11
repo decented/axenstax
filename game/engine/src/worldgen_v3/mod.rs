@@ -17,7 +17,8 @@
 //! Do not change v3 output. The dry caves of design §7 now exist for
 //! `biome::Generator::V4` only (`caves`, built by [`Terrain::new_v4`]; v3 builds
 //! no cave noise); v4 is v3 plus those caves and is not yet stamped on new
-//! worlds. The v3 trees and spawn of §9–§10 will land in v4 too, before it ships.
+//! worlds. v4 also has the jittered-grid trees of §9 (`trees`) and the flat,
+//! levelled village and hideout sites of §10 (Spec 02 §5.3.10).
 
 pub mod caves;
 pub mod climate;
@@ -27,6 +28,7 @@ pub mod labels;
 pub mod lattice;
 pub mod spline;
 pub mod surface;
+pub mod trees;
 
 #[cfg(test)]
 mod cave_metrics;
@@ -34,6 +36,10 @@ mod cave_metrics;
 mod metrics;
 #[cfg(test)]
 mod v4_tests;
+#[cfg(test)]
+mod v4_decor_tests;
+#[cfg(test)]
+mod v4_maps;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -52,6 +58,9 @@ pub struct Terrain {
     /// The dry caves of §7: `Some` only for a v4 world (v3 is frozen with
     /// v2's caves and never builds any cave noise).
     caves: Option<Caves>,
+    /// The grove-and-clearing field of the v4 trees (§9): `Some` only for a
+    /// v4 world (v3 is frozen with v2's tree dice).
+    clump: Option<trees::Clump>,
     detail: OpenSimplex,
 }
 
@@ -62,13 +71,19 @@ impl Terrain {
             lattice: Lattice::new(seed),
             density: Density::new(seed),
             caves: None,
+            clump: None,
             detail: OpenSimplex::new(seed.wrapping_add(31_201)),
         }
     }
 
-    /// The v4 terrain: v3's, plus the dry caves of §7.
+    /// The v4 terrain: v3's, plus the dry caves of §7 and the tree field of §9.
     pub fn new_v4(seed: u32) -> Self {
-        Self { caves: Some(Caves::new(seed)), ..Self::new(seed) }
+        Self { caves: Some(Caves::new(seed)), clump: Some(trees::Clump::new(seed)), ..Self::new(seed) }
+    }
+
+    /// The v4 trees' clump field; `None` for v3.
+    pub fn clump(&self) -> Option<&trees::Clump> {
+        self.clump.as_ref()
     }
 
     /// The dry-cave noise; `None` for v3.

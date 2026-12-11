@@ -3605,9 +3605,11 @@ impl World {
                 // the generator's terrain carries cave noise.
                 self.fill_column_v3(cx, cz, biome_gen);
                 // v3 is frozen with v2's decoration passes (trees root on the
-                // real surface, `BiomeGenerator::surface_y`); the v3 trees,
-                // villages and spawn of design §9–§10 belong to the next
-                // generator. `decorate_column_v2` is therefore frozen twice.
+                // real surface, `BiomeGenerator::surface_y`), so for v3 this
+                // is frozen twice. v4 runs the same passes in the same order,
+                // but its trees (`tree_at_column_cell` → design §9), village
+                // and hideout sites, pads and posts (§10) and the sea-floor
+                // seal of its carvers dispatch on the generator inside them.
                 self.decorate_column_v2(cx, cz, biome_gen);
             }
         }
@@ -3955,6 +3957,12 @@ pub(crate) fn tree_at_column_cell(
     wz: i32,
     biome_gen: &BiomeGenerator,
 ) -> Option<(crate::block::WoodSpecies, i32)> {
+    // v4: the jittered-grid trees of design §9 (`worldgen_v3::trees`). v2 and
+    // v3 are frozen with the per-column dice below.
+    if biome_gen.generator() == crate::biome::Generator::V4 {
+        let t = biome_gen.v3().expect("a V4 generator carries its v3 terrain");
+        return crate::worldgen_v3::trees::tree_at(biome_gen, t, wx, wz);
+    }
     let biome = biome_gen.biome_at(wx, wz);
     let threshold = tree_threshold_for_biome(biome)?;
     if tree_hash(wx, wz, biome_gen.seed).rem_euclid(threshold) != 0 {

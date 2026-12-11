@@ -122,11 +122,12 @@ pub enum Generator {
     V3,
     /// v3 plus the dry caves of design §7 (`worldgen_v3::caves`): cheese
     /// caverns and spaghetti tunnels, air above y 10 and lava below, never
-    /// flooded. Everything else (shape, surface, labels, height 256, v2's
-    /// decoration, structures, spawn) is exactly v3's. **Not stamped on new
-    /// worlds yet** ([`NEW_WORLD_GENERATOR`] is still 3) and **unfrozen**: the
-    /// v3 trees and spawn of §9–§10 will land here before v4 ships, each change
-    /// bumping [`V4_REVISION`].
+    /// flooded; the sea-floor seal of its carvers (Spec 02 §5.3.9); and the
+    /// trees and structures of design §9–§10 (jittered-grid trees,
+    /// `worldgen_v3::trees`; flat village and hideout sites on levelled pads,
+    /// Spec 02 §5.3.10). Shape, surface, labels, height 256 and spawn are
+    /// exactly v3's. **Not stamped on new worlds yet** ([`NEW_WORLD_GENERATOR`]
+    /// is still 3) and **unfrozen**: any change bumps [`V4_REVISION`].
     V4,
 }
 
@@ -146,11 +147,11 @@ pub const V3_REVISION: u32 = 1;
 /// fingerprint ([`crate::world::worldgen_fingerprint_for`]).
 ///
 /// v4 is **unfrozen and unreleased**: nothing stamps it on a world yet
-/// ([`NEW_WORLD_GENERATOR`] is 3), and the v3 trees and spawn (§9–§10) will
-/// land in it before it ships. Any change to v4 output bumps this and
+/// ([`NEW_WORLD_GENERATOR`] is 3). Revision 1: the sea-floor seal; revision 2:
+/// the §9–§10 trees and structures. Any change to v4 output bumps this and
 /// regenerates the v4 golden (`test_integration/worldgen_v4_golden.rs`); the
 /// first release freezes it, like [`V3_REVISION`]. Spec 02 §5.2.
-pub const V4_REVISION: u32 = 1;
+pub const V4_REVISION: u32 = 2;
 
 /// The generator every newly created world is stamped with.
 pub const NEW_WORLD_GENERATOR: u32 = 3;

@@ -37,6 +37,13 @@ pub const VILLAGE_CHUNK_REACH: i32 = 2;
 pub const HOUSES_MIN: u32 = 3;
 pub const HOUSES_MAX: u32 = 6;
 
+/// The square slot a house plan must fit (blocks).
+const HOUSE_SLOT: i32 = 8;
+/// The square slot a workshop plan must fit (blocks).
+const WORKSHOP_SLOT: i32 = 10;
+/// v4: air cleared above a pad's floor, past the building's own height.
+const PAD_HEADROOM: i32 = 2;
+
 #[derive(Clone, Debug)]
 pub struct VillageLayout {
     pub anchor_world: [i32; 3],
@@ -133,7 +140,74 @@ pub fn village_site(
     if surface < crate::biome::SEA_LEVEL + 2 {
         return None;
     }
+    // v4 (design §10): the ground round the anchor must be flat and dry.
+    if levels(biome_gen) && !flat_site(biome_gen, ax, az, VILLAGE_FLAT_RADIUS) {
+        return None;
+    }
     Some([ax, surface, az])
+}
+
+/// v4 (design §10): the radius of a village's flatness test.
+pub const VILLAGE_FLAT_RADIUS: i32 = 24;
+/// v4: the most the 2D height may vary over a site's flatness test.
+pub const FLAT_MAX_RISE: i32 = 5;
+/// v4: the lowest 2D height a site's flatness test accepts (two above the sea).
+pub const FLAT_MIN_TOP: i32 = 64;
+
+/// Whether this world's structures stand on levelled ground (design §10): v4
+/// only. v2 and v3 are frozen with buildings placed straight on the 2D height.
+pub(crate) fn levels(biome_gen: &BiomeGenerator) -> bool {
+    biome_gen.generator() == crate::biome::Generator::V4
+}
+
+/// The flatness test of design §10: `terrain_height` at `(x, z)` and at 8
+/// points on a circle of `radius` round it varies by at most [`FLAT_MAX_RISE`],
+/// and none is under [`FLAT_MIN_TOP`]. Pure.
+pub(crate) fn flat_site(biome_gen: &BiomeGenerator, x: i32, z: i32, radius: i32) -> bool {
+    // The diagonal points sit at radius / sqrt(2), rounded (integer only).
+    let d = (radius * 707 + 500) / 1000;
+    let points = [(0, 0), (radius, 0), (-radius, 0), (0, radius), (0, -radius), (d, d), (d, -d), (-d, d), (-d, -d)];
+    let (mut lo, mut hi) = (i32::MAX, i32::MIN);
+    for (dx, dz) in points {
+        let h = biome_gen.terrain_height(x + dx, z + dz);
+        lo = lo.min(h);
+        hi = hi.max(h);
+    }
+    lo >= FLAT_MIN_TOP && hi - lo <= FLAT_MAX_RISE
+}
+
+/// v4 (design §10): level a building's footprint `[x0, x0 + w) × [z0, z0 + d)`
+/// before it is placed. Each cell of it inside the column (`in_column`) gets
+/// DIRT from its real ground (`surface_y`) up to `floor − 1`, and AIR from
+/// `floor + 1` to `floor + clear` (only over cells that are not already air, so
+/// no empty chunk is made). Pure in its reads, so column order never matters.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn level_pad(
+    world: &mut World,
+    biome_gen: &BiomeGenerator,
+    in_column: impl Fn(i32, i32) -> bool,
+    x0: i32,
+    z0: i32,
+    w: i32,
+    d: i32,
+    floor: i32,
+    clear: i32,
+) {
+    for x in x0..x0 + w {
+        for z in z0..z0 + d {
+            if !in_column(x, z) {
+                continue;
+            }
+            for y in biome_gen.surface_y(x, z) + 1..floor {
+                world.set_block(x, y, z, block::DIRT);
+            }
+            for y in floor + 1..=floor + clear {
+                if world.get_block(x, y, z) != block::AIR {
+                    world.set_block(x, y, z, block::AIR);
+                }
+            }
+        }
+    }
 }
 
 /// Is there a village anchor strictly closer than `dist` blocks (Chebyshev,
@@ -197,7 +271,13 @@ pub fn layout_for_cell(
         let hx = ax + dx;
         let hz = az + dz;
         // House surface independently — terrain dips don't all match anchor.
-        let h_surface = biome_gen.terrain_height(hx, hz);
+        // v4 (design §10): the 2D height at the slot's centre, the floor of
+        // its levelled pad.
+        let h_surface = if levels(biome_gen) {
+            biome_gen.terrain_height(hx + HOUSE_SLOT / 2, hz + HOUSE_SLOT / 2)
+        } else {
+            biome_gen.terrain_height(hx, hz)
+        };
         // Door faces inward (back toward the anchor).
         let door_facing = inward_facing(dx, dz);
         houses.push(HouseSpec {
@@ -241,7 +321,11 @@ pub fn layout_for_cell(
         let dz = (radius * libm::sinf(angle)).round() as i32;
         let wx = ax + dx;
         let wz = az + dz;
-        let w_surface = biome_gen.terrain_height(wx, wz);
+        let w_surface = if levels(biome_gen) {
+            biome_gen.terrain_height(wx + WORKSHOP_SLOT / 2, wz + WORKSHOP_SLOT / 2)
+        } else {
+            biome_gen.terrain_height(wx, wz)
+        };
         workshops.push(WorkshopSpec {
             origin: [wx, w_surface, wz],
             profession: prof,
@@ -339,6 +423,7 @@ pub(crate) fn place_villages_for_column_with_plans(
                 col_min_x, col_min_z, col_max_x, col_max_z,
                 village_seed,
                 plans,
+                levels(biome_gen).then_some(biome_gen),
             );
             placed.insert((gx, gz), layout.anchor_world);
         }
@@ -354,10 +439,43 @@ fn apply_layout_to_column(
     col_max_z: i32,
     village_seed: u64,
     plans: &PlanRegistry,
+    pad: Option<&BiomeGenerator>,
 ) {
     let bounds = ColumnBounds {
         min_x: col_min_x, min_z: col_min_z, max_x: col_max_x, max_z: col_max_z,
     };
+
+    // v4 (design §10): every pad is levelled before anything is built, so one
+    // building's pad never clears another building.
+    if let Some(bg) = pad {
+        let inside = |x: i32, z: i32| bounds.contains(x, z);
+        for (idx, house) in layout.houses.iter().enumerate() {
+            let seed = village_seed.wrapping_mul(31).wrapping_add(idx as u64);
+            let [ox, oy, oz] = house.origin;
+            let plan = plans.sample_plan_for_slot(
+                PlanCategory::SmallHouse,
+                SlotDims { width: HOUSE_SLOT as u8, depth: HOUSE_SLOT as u8 },
+                seed,
+            );
+            let (w, d, h) = plan.map_or((3, 3, 4), |p| (p.width as i32, p.depth as i32, p.height as i32));
+            level_pad(world, bg, inside, ox, oz, w, d, oy, h + PAD_HEADROOM);
+        }
+        for (idx, ws) in layout.workshops.iter().enumerate() {
+            let seed = village_seed.wrapping_mul(37).wrapping_add(idx as u64 + 1000);
+            let [ox, oy, oz] = ws.origin;
+            let plan = plans.sample_plan_for_slot(
+                PlanCategory::Workshop(ws.profession),
+                SlotDims { width: WORKSHOP_SLOT as u8, depth: WORKSHOP_SLOT as u8 },
+                seed,
+            );
+            let (w, d, h) = plan.map_or((3, 3, 2), |p| (p.width as i32, p.depth as i32, p.height as i32));
+            level_pad(world, bg, inside, ox, oz, w, d, oy, h + PAD_HEADROOM);
+        }
+        // The well's 3×3 rim and the campfire's hearth.
+        for [x, y, z] in [layout.well, layout.campfire] {
+            level_pad(world, bg, inside, x - 1, z - 1, 3, 3, y, 2 + PAD_HEADROOM);
+        }
+    }
 
     // Houses. Per-house seed derived from village seed + index so a
     // village's house variants are stable but distinct from each
@@ -412,7 +530,7 @@ fn build_house(
     plans: &PlanRegistry,
 ) {
     let [ox, oy, oz] = house.origin;
-    let slot = SlotDims { width: 8, depth: 8 };
+    let slot = SlotDims { width: HOUSE_SLOT as u8, depth: HOUSE_SLOT as u8 };
     if let Some(plan) = plans.sample_plan_for_slot(PlanCategory::SmallHouse, slot, seed) {
         place_plan_via_procgen(world, plan, ox, oy, oz, bounds);
         return;
@@ -432,7 +550,7 @@ fn build_workshop(
     plans: &PlanRegistry,
 ) {
     let [ox, oy, oz] = ws.origin;
-    let slot = SlotDims { width: 10, depth: 10 };
+    let slot = SlotDims { width: WORKSHOP_SLOT as u8, depth: WORKSHOP_SLOT as u8 };
     if let Some(plan) = plans.sample_plan_for_slot(PlanCategory::Workshop(ws.profession), slot, seed) {
         place_plan_via_procgen(world, plan, ox, oy, oz, bounds);
         return;
