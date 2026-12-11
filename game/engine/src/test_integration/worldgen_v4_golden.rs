@@ -9,9 +9,10 @@
 //! normal-terrain patch at the origin plus a mountain patch (peaks above y
 //! 150, so the 3D overhangs and the tall sections are covered).
 //!
-//! v4 is UNFROZEN and unreleased (`biome::V4_REVISION` 2, with the §9-§10
-//! trees and structures). Any change to v4 output bumps
-//! `V4_REVISION` and `V4_GOLDEN_REVISION` and re-pins `V4_GOLDEN`. (Re-pinning
+//! v4 is FROZEN as shipped at `biome::V4_REVISION` 2 (with the §9-§10 trees and
+//! structures): it is stamped on every new world, so its output must never change
+//! again, or those worlds get seams. A later terrain change is a new generator with
+//! its own golden; do not re-pin this one. (Re-pinning
 //! the v2 or v3 golden is never the answer: those generators are frozen, and
 //! `v4_matches_v4_wherever_no_cave_is_carved` shows what a v4 cave changes.)
 

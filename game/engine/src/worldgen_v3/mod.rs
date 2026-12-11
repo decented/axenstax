@@ -16,8 +16,8 @@
 //! and trees, vegetation and structures v2's decoration (`World::generate_column`).
 //! Do not change v3 output. The dry caves of design §7 now exist for
 //! `biome::Generator::V4` only (`caves`, built by [`Terrain::new_v4`]; v3 builds
-//! no cave noise); v4 is v3 plus those caves and is not yet stamped on new
-//! worlds. v4 also has the jittered-grid trees of §9 (`trees`) and the flat,
+//! no cave noise); v4 is v3 plus those caves, and is what new worlds get
+//! (frozen at `biome::V4_REVISION` 2). v4 also has the jittered-grid trees of §9 (`trees`) and the flat,
 //! levelled village and hideout sites of §10 (Spec 02 §5.3.10).
 
 pub mod caves;

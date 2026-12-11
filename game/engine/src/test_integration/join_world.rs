@@ -158,7 +158,8 @@ fn joiner_of_a_v3_world_generates_with_v3() {
     let name = format!("t1-join-v3-{}", std::process::id());
     let mut meta = crate::save::WorldMeta::new(&name);
     meta.seed = 2026;
-    assert_eq!(meta.worldgen_version, crate::biome::NEW_WORLD_GENERATOR, "a new world is v3");
+    // New worlds are v4 now; a v3 world (every world made before) still joins as v3.
+    meta.worldgen_version = crate::biome::Generator::V3.version();
     crate::save::save_world_meta(&name, &meta).expect("meta written");
     let mut hs = start_open_server(&name, 2026);
     assert_eq!(hs.server.biome_gen.generator(), crate::biome::Generator::V3, "taken from the meta");

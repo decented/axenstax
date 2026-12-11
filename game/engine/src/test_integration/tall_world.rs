@@ -178,10 +178,10 @@ fn a_world_with_no_meta_takes_its_generator_from_world_dat() {
 }
 
 #[test]
-fn a_new_world_is_v3_and_an_old_one_v2() {
+fn a_new_world_is_v4_and_an_old_one_v2() {
     let fresh = save::WorldMeta::new("fresh");
     assert_eq!(fresh.worldgen_version, crate::biome::NEW_WORLD_GENERATOR);
-    assert_eq!(fresh.generator(), Ok(Generator::V3));
+    assert_eq!(fresh.generator(), Ok(Generator::V4));
     // A meta written before the field.
     let mut json = serde_json::to_value(&fresh).unwrap();
     json.as_object_mut().unwrap().remove("worldgen_version");
