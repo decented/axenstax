@@ -1530,6 +1530,9 @@ pub struct Presettled {
     pub debited: bool,
     /// Its place in the build's stamp order: a save adds a debit back only for a cell still ahead of the cursor.
     pub index: usize,
+    /// The block state the Plan designs there (its turned `CapturedCell::meta`), or `None` for a Plan that
+    /// holds no state (before `META_PLAN_VERSION`): the cell must still stand in it ([`stands_as_designed`]).
+    pub state: Option<u8>,
 }
 
 /// A build's presettled cells, by destination (`World::presettled`, keyed by the build's anchor). Runtime
@@ -2024,7 +2027,10 @@ pub fn tick_build_reporting(
         let free = own_materials && crate::places::free_here(world, (wx, wy, wz), cell.block_id);
         // [D] (S3, review of C3b, 2026-11-18) — a cell that already holds its block is settled by the block's own
         // bit below, so the decision made now (and a lock that may be spent) does not skip it.
-        let exact = settles_as(standing, cell.block_id);
+        // A Plan with block state settles a cell only in its designed state (`stands_as_designed`): the right block
+        // standing the wrong way (a stair a hand turned elsewhere) is written again like any other block in the
+        // way, under every guard below, and pays as one.
+        let exact = stands_as_designed(world, (wx, wy, wz), cell.block_id, cell.meta, data.plan.version);
         if own_materials && !free && !exact && !has_locked(&new_locked, cell.block_id) {
             skipped.push(cell.block_id);
             next_index += 1;
@@ -2068,6 +2074,16 @@ pub fn tick_build_reporting(
             continue;
         }
         crate::places::standing::forget_cells(world, &[(wx, wy, wz)]);
+        // The planned block standing in another state is written again: its power device (which faces the way
+        // the old state said) goes too, and the write makes it afresh below, facing the designed way.
+        let standing = if settles_as(standing, cell.block_id) {
+            if matches!(world.block_entities.get(&(wx, wy, wz)), Some(crate::world::BlockEntityData::PowerDevice(_))) {
+                world.block_entities.remove(&(wx, wy, wz));
+            }
+            block::AIR
+        } else {
+            standing
+        };
         // The old device goes before the new block is written, so the cleanup cannot delete a block
         // entity that the write itself makes (a hive's), and the new one follows the write.
         release_power_device(world, (wx, wy, wz), standing, cell.block_id);
@@ -2161,6 +2177,20 @@ pub fn stamp_destination(anchor: (i32, i32, i32), cell: &CapturedCell) -> (i32, 
     (anchor.0 + i32::from(cell.rx), anchor.1 + 1 + i32::from(cell.ry), anchor.2 + i32::from(cell.rz))
 }
 
+/// The second cells a stamp of the turned cells `rotated` at `anchor` writes itself (a door's top half, a bed's
+/// head: [`crate::plan_meta::companion`] of each cell's [`stamp_destination`]), with their block. The placement
+/// check and the joined build's Plot rule judge these with the Plan's own cells.
+pub fn companion_destinations(rotated: &[CapturedCell], anchor: (i32, i32, i32)) -> Vec<((i32, i32, i32), BlockId)> {
+    rotated
+        .iter()
+        .filter_map(|c| {
+            let (x, y, z) = stamp_destination(anchor, c);
+            let (to, _) = crate::plan_meta::companion(c.block_id, [x, y, z], c.meta)?;
+            Some(((to[0], to[1], to[2]), c.block_id))
+        })
+        .collect()
+}
+
 /// The distinct `(x, z)` columns of every [`stamp_destination`] of `plan` turned `rot` at `anchor`, sorted
 /// (Tier 3 S6b-2: a joined build's Plot and Commons rule is asked once per column). `None` on any
 /// overflow, a `rot` above 3, a footprint over [`MAX_FOOTPRINT`] or a cell outside the Plan's own
@@ -2177,8 +2207,12 @@ pub fn footprint_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> O
     for c in rotate_cells(&plan.cells, rot, plan.width, plan.depth) {
         let x = anchor.0.checked_add(i32::from(c.rx))?;
         let z = anchor.2.checked_add(i32::from(c.rz))?;
-        anchor.1.checked_add(1)?.checked_add(i32::from(c.ry))?;
+        let y = anchor.1.checked_add(1)?.checked_add(i32::from(c.ry))?;
         cols.push((x, z));
+        // A door's top or a bed's head the stamp writes itself is held to the same Plot rule.
+        if let Some((to, _)) = crate::plan_meta::companion(c.block_id, [x, y, z], c.meta) {
+            cols.push((to[0], to[2]));
+        }
     }
     cols.sort_unstable();
     cols.dedup();
@@ -2190,6 +2224,17 @@ pub fn footprint_columns(plan: &PlanData, anchor: (i32, i32, i32), rot: u8) -> O
 /// Plan stamps a furnace is that furnace. Air is never a match.
 pub fn settles_as(standing: BlockId, planned: BlockId) -> bool {
     planned != block::AIR && block::unlit_base(standing) == block::unlit_base(planned)
+}
+
+/// Does the cell `at` stand as a Plan of `plan_version` designs it: its planned block (or the lit twin,
+/// [`settles_as`]) and, for a Plan that holds block state (`plan_meta::plan_has_state`), in the state a hand
+/// chooses (`plan_meta::guide_matches`: the facing, a stair's or a door's half; not a door's hinge or whether a
+/// door or gate is open)? The one test the stamp's settlement and the restore's presettlement share, so a stair
+/// turned the wrong way is neither settled nor presettled.
+pub fn stands_as_designed(world: &World, at: (i32, i32, i32), planned: BlockId, planned_meta: u8, plan_version: u8) -> bool {
+    settles_as(world.get_block(at.0, at.1, at.2), planned)
+        && (!crate::plan_meta::plan_has_state(plan_version)
+            || crate::plan_meta::guide_matches(planned, planned_meta, world.meta_at(at.0, at.1, at.2)))
 }
 
 /// Settle a cell that already holds the block the Plan would stamp [D] (S3, review of C3b, 2026-11-18): read
@@ -2235,7 +2280,8 @@ fn settle_by_standing_bit(
 /// it, a save that writes the lock), so a cell broken or replaced since, or one whose bit changed, has left
 /// the set and keeps its debit for good.
 fn presettled_stands(world: &World, at: (i32, i32, i32), entry: &Presettled) -> bool {
-    settles_as(world.get_block(at.0, at.1, at.2), entry.planned) && world.is_free_cell(at.0, at.1, at.2) == entry.free
+    let state_ok = entry.state.is_none_or(|m| crate::plan_meta::guide_matches(entry.planned, m, world.meta_at(at.0, at.1, at.2)));
+    settles_as(world.get_block(at.0, at.1, at.2), entry.planned) && state_ok && world.is_free_cell(at.0, at.1, at.2) == entry.free
 }
 
 /// Tier 3 S3 (T §6.2, T §11.2, C3r) [D] (S3, review of C3c, 2026-11-19) — the restore's reconciliation of every
@@ -2268,12 +2314,13 @@ pub fn presettle_on_restore(world: &mut World) {
         let mut cells = PresettledCells::new();
         for (index, cell) in ordered.iter().enumerate().skip(data.placed_index) {
             let at = stamp_destination(data.anchor, cell);
-            if !settles_as(world.get_block(at.0, at.1, at.2), cell.block_id) {
+            if !stands_as_designed(world, at, cell.block_id, cell.meta, data.plan.version) {
                 continue;
             }
             let free = world.is_free_cell(at.0, at.1, at.2);
             let debited = !work && !free && consume_locked(&mut locked, cell.block_id);
-            cells.insert(at, Presettled { planned: cell.block_id, free, debited, index });
+            let state = crate::plan_meta::plan_has_state(data.plan.version).then_some(cell.meta);
+            cells.insert(at, Presettled { planned: cell.block_id, free, debited, index, state });
         }
         if cells.is_empty() {
             continue;
@@ -2346,7 +2393,8 @@ fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, ne
 
 /// The second cell of a two-cell block the stamp just wrote at `at` (a door's top half, a bed's head:
 /// `plan_meta::companion`), written as a hand placement writes it: the same block, author and free bit, its
-/// own half's state, and no cost (the first cell's unit pays for both). Written only into air that no guard
+/// own half's state, and no cost (the first cell's unit pays for both). Written only into air (or over the old
+/// second half of the same block, when its first cell was written again in its designed state) that no guard
 /// keeps (a Great Work's socket, someone else's Plot or Commons work); otherwise the first cell stands alone,
 /// as a stamped door always did. The cell written, or `None`.
 fn stamp_companion(
@@ -2358,7 +2406,11 @@ fn stamp_companion(
 ) -> Option<(i32, i32, i32)> {
     let (to, m) = crate::plan_meta::companion(cell.block_id, [at.0, at.1, at.2], cell.meta)?;
     let to = (to[0], to[1], to[2]);
-    if world.get_block(to.0, to.1, to.2) != block::AIR
+    // Air, or the old second half of the same block when the stamp just wrote its first cell again in its
+    // designed state (a door turned the wrong way: its top half turns with it).
+    let there = world.get_block(to.0, to.1, to.2);
+    let old_half = settles_as(there, cell.block_id) && crate::plan_meta::is_second_cell(there, world.meta_at(to.0, to.1, to.2));
+    if (there != block::AIR && !old_half)
         || crate::works::sockets::socket_refuses(world, to)
         || world.commons_protects(to.0, to.1, to.2, starter)
         || starter.is_some_and(|key| stamp_plot_refuses(world, to.0, to.2, key))
@@ -2765,6 +2817,17 @@ pub fn validate_placement_for(
         }
     }
 
+    // The second halves the stamp writes itself (a door's top, a bed's head: `plan_meta::companion`), turned
+    // with the Plan. They are judged with the cells: their chunks loaded, their cells clear, nobody in them, so
+    // a build never passes with someone standing where a bed's head goes, nor pays for a pair it can only half
+    // build.
+    let companions = companion_destinations(&rotated, anchor);
+    for &((wx, wy, wz), _) in &companions {
+        if world.get_chunk(wx.div_euclid(16), wy.div_euclid(16), wz.div_euclid(16)).is_none() {
+            return PlacementCheck::ChunksMissing;
+        }
+    }
+
     // 2. Empty volume — every captured cell's world position must be AIR.
     for c in &rotated {
         let wx = ax + c.rx as i32;
@@ -2776,13 +2839,18 @@ pub fn validate_placement_for(
             return PlacementCheck::VolumeOccupied;
         }
     }
+    for &((wx, wy, wz), id) in &companions {
+        let standing = world.get_block(wx, wy, wz);
+        if standing != block::AIR && !(rule == PlacementRule::Work && settles_as(standing, id)) {
+            return PlacementCheck::VolumeOccupied;
+        }
+    }
 
     // 3. No player inside.
+    let cells = rotated.iter().map(|c| stamp_destination(anchor, c)).chain(companions.iter().map(|&(at, _)| at));
+    let cells: Vec<(i32, i32, i32)> = cells.collect();
     for &(px, py, pz) in player_positions {
-        for c in &rotated {
-            let wx = ax + c.rx as i32;
-            let wy = ay + 1 + c.ry as i32;
-            let wz = az + c.rz as i32;
+        for &(wx, wy, wz) in &cells {
             if (wx, wy, wz) == (px, py, pz)
                 || (wx, wy + 1, wz) == (px, py, pz) // accommodate 2-block-tall player hitbox
             {

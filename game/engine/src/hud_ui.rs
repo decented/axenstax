@@ -722,7 +722,7 @@ pub fn draw_build_guide_panel(
     let name = crate::display_text::sanitise_line(&guide.name);
     let cells = guide.cells.as_slice();
     let origin = guide.origin;
-    let statuses = crate::build_guide::verify(cells, origin, |x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
+    let statuses = guide.verify(|x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
     let (correct, missing, wrong) = crate::build_guide::summarize(&statuses);
     let total = cells.len() as u32;
     let remaining =

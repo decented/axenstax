@@ -330,3 +330,139 @@ fn a_plan_with_no_state_builds_as_before() {
     assert_eq!(doors.len(), 2);
     assert!(got.iter().filter(|c| c.1 != block::ARCHITECT_PLAQUE).all(|c| c.2 == 0), "no state written");
 }
+
+// ── Second halves, legacy guides, wrong-facing settlement, valid states ─
+
+/// A one-cell Plan of `id` with state `m` (lifted to block state when `m` is not 0).
+fn one_cell(id: BlockId, m: u8) -> crate::plan::PlanData {
+    let cells = vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: id, meta: m }];
+    crate::plan::PlanData::built_in_from_cells("one".into(), 1, 1, 1, cells)
+}
+
+/// The placement check judges the second half the stamp writes itself (a bed's head one cell the way it points,
+/// a door's top half above it) with the Plan's own cells: nobody may stand in it and it must be clear, and the
+/// joined build's Plot rule asks its column too.
+#[test]
+fn placement_judges_the_second_halves_the_stamp_writes() {
+    use crate::plan::{validate_placement, PlacementCheck};
+    let reg = block::BlockRegistry::new();
+    let anchor = (6, BASE, 6);
+    let bed = one_cell(block::BED, crate::bed::foot_meta(Facing::South));
+    let head = (6, BASE + 1, 7);
+    let w = site();
+    assert_eq!(validate_placement(&w, &reg, &bed, anchor, 0, &[]), PlacementCheck::Valid);
+    assert_eq!(validate_placement(&w, &reg, &bed, anchor, 0, &[head]), PlacementCheck::PlayerInside, "someone in the head's cell");
+    let mut blocked = site();
+    blocked.set_block(head.0, head.1, head.2, block::STONE);
+    assert_eq!(validate_placement(&blocked, &reg, &bed, anchor, 0, &[]), PlacementCheck::VolumeOccupied, "the head's cell is not clear");
+    // Turned once, the bed points west: its head is one cell west of the foot.
+    let mut west = site();
+    west.set_block(5, BASE + 1, 6, block::STONE);
+    assert_eq!(validate_placement(&west, &reg, &bed, anchor, 1, &[]), PlacementCheck::VolumeOccupied, "the turned head");
+    assert_eq!(validate_placement(&blocked, &reg, &bed, anchor, 1, &[]), PlacementCheck::Valid, "the unturned head's cell is no longer asked");
+    assert_eq!(
+        crate::plan::footprint_columns(&bed, anchor, 0),
+        Some(vec![(6, 6), (6, 7)]),
+        "the head's column is held to the Plot rule"
+    );
+
+    let door = one_cell(block::OAK_DOOR, with_facing(0, Facing::North));
+    let mut capped = site();
+    capped.set_block(6, BASE + 2, 6, block::STONE);
+    assert_eq!(validate_placement(&capped, &reg, &door, anchor, 0, &[]), PlacementCheck::VolumeOccupied, "the door's top half");
+    assert_eq!(validate_placement(&w, &reg, &door, anchor, 0, &[(6, BASE + 2, 6)]), PlacementCheck::PlayerInside);
+}
+
+/// A guide laid from a Plan before block state matches by block alone (its stairs read meta 0, which no hand
+/// places); a Plan with state still asks the facing.
+#[test]
+fn a_legacy_guide_matches_by_block_alone() {
+    use crate::build_guide::{verify_cell, CellStatus};
+    let north = with_facing(0, Facing::North);
+    for v in [1, 2] {
+        assert_eq!(verify_cell(v, block::STONE_STAIRS, 0, block::STONE_STAIRS, north), CellStatus::Correct, "version {v}");
+        assert_eq!(verify_cell(v, block::STONE_STAIRS, 0, block::STONE, 0), CellStatus::Wrong);
+        assert_eq!(verify_cell(v, block::STONE_STAIRS, 0, block::AIR, 0), CellStatus::Missing);
+    }
+    let v3 = crate::plan::META_PLAN_VERSION;
+    assert_eq!(verify_cell(v3, block::STONE_STAIRS, north, block::STONE_STAIRS, north), CellStatus::Correct);
+    assert_eq!(verify_cell(v3, block::STONE_STAIRS, north, block::STONE_STAIRS, with_facing(0, Facing::East)), CellStatus::Wrong);
+    // Through a guide: a legacy stair placed by hand completes it.
+    let legacy = crate::plan::PlanData::built_in_from_cells(
+        "old".into(),
+        1,
+        1,
+        1,
+        vec![crate::plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE_STAIRS, meta: 0 }],
+    );
+    let guide = crate::build_guide::BuildGuide::new("old".into(), [0, 0, 0], legacy.cells.clone(), crate::build_steps::StepMode::Whole, legacy.version);
+    assert_eq!(guide.verify(|_, _, _| (block::STONE_STAIRS, north))[0].1, CellStatus::Correct);
+}
+
+/// An automated build does not settle its stair on one a hand put there facing the wrong way: the stamp writes
+/// it facing as designed, paid from the lock; and a restore does not presettle it either.
+#[test]
+fn a_wrong_facing_stair_is_not_settled() {
+    let reg = block::BlockRegistry::new();
+    let anchor = (6, BASE, 6);
+    let at = (6, BASE + 1, 6);
+    let north = with_facing(0, Facing::North);
+    let east = with_facing(0, Facing::East);
+    let plan = one_cell(block::STONE_STAIRS, north);
+    assert_eq!(plan.version, crate::plan::META_PLAN_VERSION);
+    let start = |w: &mut crate::world::World| {
+        let mut inv = crate::inventory::Inventory::new();
+        let _ = inv.add_item(crate::item::ItemStack::new_block(block::STONE_STAIRS, 1));
+        crate::plan::start_build(w, &reg, "survival", plan.clone(), 0, anchor, &mut inv, &[(100, 100, 100)]).unwrap();
+        assert_eq!(w.construction_anchors[&anchor].locked_materials.len(), 1, "one stair locked");
+    };
+    let put = |w: &mut crate::world::World, m: u8| {
+        w.set_block(at.0, at.1, at.2, block::STONE_STAIRS);
+        w.set_meta(at, m);
+    };
+
+    // The stamp.
+    let mut w = site();
+    start(&mut w);
+    put(&mut w, east);
+    while !crate::plan::build_is_complete(&w, anchor) {
+        crate::plan::tick_build(&mut w, anchor);
+    }
+    assert_eq!(w.get_block(at.0, at.1, at.2), block::STONE_STAIRS);
+    assert_eq!(meta::facing(w.meta_at(at.0, at.1, at.2)), Facing::North, "written again as designed");
+    assert!(w.construction_anchors[&anchor].locked_materials.is_empty(), "paid from the lock");
+
+    // The restore.
+    let mut w = site();
+    start(&mut w);
+    put(&mut w, east);
+    crate::plan::presettle_on_restore(&mut w);
+    assert!(!w.presettled.contains_key(&anchor), "a wrong-facing stair is not presettled");
+    assert_eq!(w.construction_anchors[&anchor].locked_materials.len(), 1, "nothing debited");
+    // One standing as designed is (the old rule, kept).
+    put(&mut w, north);
+    crate::plan::presettle_on_restore(&mut w);
+    assert!(w.presettled.get(&anchor).is_some_and(|c| c.contains_key(&at)));
+}
+
+/// Admission refuses a state its block cannot stand in: a facing code past the six faces, a door, stair,
+/// trapdoor or gate facing Up, a stair's half past 1. The zero default (Down) stays valid.
+#[test]
+fn soundness_refuses_states_a_block_cannot_stand_in() {
+    let six = 6u8;
+    assert!(!is_valid_state(block::OAK_DOOR, six), "a door coded 6");
+    assert!(!is_valid_state(block::STONE_SLAB, 7), "no block reads code 7");
+    assert!(!is_valid_state(block::OAK_DOOR, with_facing(0, Facing::Up)));
+    assert!(!is_valid_state(block::STONE_STAIRS, with_state(with_facing(0, Facing::North), 2)));
+    assert!(is_valid_state(block::OAK_DOOR, 0), "the zero default");
+    assert!(is_valid_state(block::OAK_DOOR, block_shape::toggled_open(0)), "an old door, opened");
+    assert!(is_valid_state(block::STONE_STAIRS, with_state(with_facing(0, Facing::West), 1)));
+    assert!(is_valid_state(block::STONE_SLAB, with_facing(0, Facing::Up)));
+
+    let blocks = crate::plan_wash::blocks();
+    assert!(crate::plan_wash::is_sound(&one_cell(block::OAK_DOOR, with_facing(0, Facing::North)), blocks));
+    let mut bad = one_cell(block::OAK_DOOR, with_facing(0, Facing::North));
+    bad.cells[0].meta = six;
+    assert_eq!(kept(block::OAK_DOOR, six), six, "the bitmask alone lets it through");
+    assert!(!crate::plan_wash::is_sound(&bad, blocks), "a door coded 6 is not sound");
+}

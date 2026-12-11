@@ -349,7 +349,7 @@ mod tests {
         let mut cursor = 0usize;
 
         let verify = |world: &HashMap<(i32, i32, i32), BlockId>| {
-            build_guide::verify(&cells, origin, |x, y, z| {
+            build_guide::verify(&cells, origin, crate::plan::META_PLAN_VERSION, |x, y, z| {
                 (*world.get(&(x, y, z)).unwrap_or(&block::AIR), 0)
             })
         };

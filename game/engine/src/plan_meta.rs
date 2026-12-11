@@ -53,6 +53,24 @@ pub fn kept(id: BlockId, m: u8) -> u8 {
     }
 }
 
+/// Is kept byte `m` a state block `id` can stand in (`plan_wash::is_sound`, at every admission)? A facing code is
+/// one of the six faces (codes 6 and 7 name none: the world would read them as Down, so a door coded 6 would
+/// stamp with no top half and never turn). A stair, door, trapdoor or fence gate faces one of the four sides, or
+/// Down, its supported zero default (a block built before it had a facing, as the world still holds it: a door
+/// that was opened since keeps its open bit); never Up. A stair's half is 0 or 1. Everything else [`kept`] keeps
+/// is valid with any of the six faces.
+pub fn is_valid_state(id: BlockId, m: u8) -> bool {
+    if m & FACING_MASK > Facing::East as u8 {
+        return false;
+    }
+    let sided = meta::facing(m) != Facing::Up;
+    match block_shape::shape_of(id) {
+        BlockShape::Stairs => sided && meta::state(m) <= 1,
+        BlockShape::Door | BlockShape::Trapdoor | BlockShape::FenceGate => sided,
+        _ => true,
+    }
+}
+
 /// `f` turned a quarter turn clockwise seen from above, `n` times. Up and Down stay.
 pub fn turn(f: Facing, n: u8) -> Facing {
     let mut f = f;
@@ -115,6 +133,12 @@ pub fn guide_matches(id: BlockId, plan_m: u8, world_m: u8) -> bool {
         _ => 0xff,
     };
     kept(id, plan_m) & mask == kept(id, world_m) & mask
+}
+
+/// Does a Plan of `version` hold its cells' block state? Only from `plan::META_PLAN_VERSION`: an older Plan's
+/// cells all read 0, which says nothing about how a block was built.
+pub fn plan_has_state(version: u8) -> bool {
+    version >= crate::plan::META_PLAN_VERSION
 }
 
 /// The second cell of the two-cell block `id` whose first cell has kept state `m` at `cell`, and that cell's

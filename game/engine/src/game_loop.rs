@@ -2212,8 +2212,7 @@ impl super::GameState {
         if !self.tick_counter.is_multiple_of(10) {
             return;
         }
-        let origin = guide.origin;
-        let statuses = crate::build_guide::verify(&guide.cells, origin, |x, y, z| {
+        let statuses = guide.verify(|x, y, z| {
             (self.world.get_block(x, y, z), self.world.meta_at(x, y, z))
         });
         // Build-along complete — every cell is Correct. Auto-clear the finished
@@ -5482,6 +5481,7 @@ impl super::GameState {
             anchor,
             rotated,
             mode,
+            plan.version,
         ));
         if pidx == 0 {
             self.toast = Some((
@@ -6756,8 +6756,9 @@ impl super::GameState {
                     // command, so a miss here just no-ops).
                     if let Some(entry) = self.world.plan_registry.find_by_plan_name(&name) {
                         let cells = entry.plan.cells.clone();
+                        let version = entry.plan.version;
                         self.build_guide = Some(crate::build_guide::BuildGuide::new(
-                            name, origin, cells, mode,
+                            name, origin, cells, mode, version,
                         ));
                     }
                 }
@@ -13889,6 +13890,7 @@ impl super::GameState {
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 rotated.clone(),
                                 crate::build_steps::StepMode::Layers,
+                                plan.version,
                             ));
                             if pidx == 0 {
                                 self.toast = Some((

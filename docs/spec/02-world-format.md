@@ -2872,6 +2872,23 @@ against the slice before allocating.
         faces the cell's state. The ghost and the guided build draw each cell in its own shape
         (`plan_meta::ghost_boxes`), and the guide marks the right block standing the wrong way as wrong
         (`plan_meta::guide_matches`: the facing and the stair, trapdoor or door half a hand can choose).
+        **Fixes (2026-12-11, before release).** (1) The placement check (`plan::validate_placement_for`, which the local
+        ghost, `start_build` and the joined build's judge all run) judges each second cell the stamp will write
+        (`plan::companion_destinations`, turned with the Plan) with the Plan's own cells: its chunk loaded, its cell clear
+        (air; under the Work rule, its own block), nobody standing in it; the joined build's Plot rule
+        (`plan::footprint_columns`) asks its column too. Before, a bed's head or a door's top was never judged, so a build
+        could pass with a player in the head's cell, or pay for a pair it could only half build. (2) A guide carries its
+        Plan's version (`BuildGuide::plan_version`): a Plan before version 3 holds no state (its stairs read 0, Down,
+        which no hand places), so its cells match by block alone (`build_guide::verify_cell`); before, a legacy guided
+        build with a stair could never complete. (3) A stamp settles a cell, and a restore presettles it, only when it
+        stands as designed (`plan::stands_as_designed`: the block and, for a version-3 Plan, the state a hand chooses,
+        `guide_matches`); the right block standing the wrong way (a stair a hand turned elsewhere) is written again like
+        any block in the way, under every guard, paid as one, its power device made afresh, and a door's old top half
+        is turned with it (`stamp_companion`). A Works block or a container cell still settles by block alone (they are
+        never written over). (4) Soundness also asks that every state is one its block can stand in
+        (`plan_meta::is_valid_state`): no facing code past the six faces (6 and 7 read as Down, so a door coded 6
+        would stamp with no top and never turn), and a stair, door, trapdoor or gate never faces Up (Down, the zero
+        default of a block built before it had a facing, stays valid); a stair's half is 0 or 1.
       - **`None` and `Some`.** `None` means "this world's old plaques have not been migrated yet". A world restored awake always
         saves `Some`, empty or not; a world opened asleep (both worlds of a two-world `--no-lend` host) saves back what it
         loaded, `None` included, byte for byte when nothing was dropped; a joined client keeps nothing (`None`).

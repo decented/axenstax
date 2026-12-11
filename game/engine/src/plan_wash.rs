@@ -152,12 +152,15 @@ pub fn is_award(plan: &PlanData) -> bool {
 /// Decision 1 — sound: width, depth and height 1 to 32, at least one cell, every cell inside the sizes,
 /// every block id known to the registry and none of them Air, and no marker (a body, not a stand-in).
 /// Repeated positions are allowed (two shipped Plans have them and stamp in order). Every cell's block state is
-/// what a capture keeps (`plan_meta::kept`: no running state), and only a Plan of version 3 or later has any.
+/// what a capture keeps (`plan_meta::kept`: no running state) and a state its block can stand in
+/// (`plan_meta::is_valid_state`: no facing code past the six faces, a door or stair facing a side), and only a
+/// Plan of version 3 or later has any.
 pub fn is_sound(plan: &PlanData, registry: &BlockRegistry) -> bool {
     let axis = |n: u8| (1..=MAX_AXIS).contains(&n);
     let stated = plan.version >= crate::plan::META_PLAN_VERSION;
     plan.marker.is_none()
         && plan.cells.iter().all(|c| c.meta == if stated { crate::plan_meta::kept(c.block_id, c.meta) } else { 0 })
+        && plan.cells.iter().all(|c| crate::plan_meta::is_valid_state(c.block_id, c.meta))
         && axis(plan.width)
         && axis(plan.depth)
         && axis(plan.height)

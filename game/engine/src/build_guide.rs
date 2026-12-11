@@ -41,6 +41,10 @@ pub struct BuildGuide {
     pub steps: Vec<Vec<usize>>,
     /// Which step the player is on. `steps.len()` = every step done.
     pub current_step: usize,
+    /// The version of the Plan the guide was laid from (`PlanData::version`). A Plan before
+    /// `plan::META_PLAN_VERSION` holds no block state (every cell's meta reads 0), so its cells are matched by
+    /// block alone ([`verify_cell`]).
+    pub plan_version: u8,
 }
 
 impl BuildGuide {
@@ -51,9 +55,15 @@ impl BuildGuide {
         origin: [i32; 3],
         cells: Vec<CapturedCell>,
         mode: crate::build_steps::StepMode,
+        plan_version: u8,
     ) -> Self {
         let steps = crate::build_steps::plan_steps(&cells, mode);
-        BuildGuide { name, origin, cells, mode, steps, current_step: 0 }
+        BuildGuide { name, origin, cells, mode, steps, current_step: 0, plan_version }
+    }
+
+    /// Verify the guide's cells against the world via `get` ([`verify`] under the guide's Plan version).
+    pub fn verify(&self, get: impl Fn(i32, i32, i32) -> (BlockId, u8)) -> Vec<([i32; 3], CellStatus)> {
+        verify(&self.cells, self.origin, self.plan_version, get)
     }
 
     /// Switch step mode on an active guide (the mode picker). Recomputes the
@@ -75,8 +85,9 @@ impl BuildGuide {
         anchor: [i32; 3],
         cells: Vec<CapturedCell>,
         mode: crate::build_steps::StepMode,
+        plan_version: u8,
     ) -> Self {
-        Self::new(name, crate::plan::stamp_origin(anchor), cells, mode)
+        Self::new(name, crate::plan::stamp_origin(anchor), cells, mode, plan_version)
     }
 }
 
@@ -136,9 +147,12 @@ pub fn material_list(cells: &[CapturedCell]) -> Vec<(BlockId, u32)> {
 }
 
 /// Compare one cell's wanted block and state to what's actually in the world. The right block standing the
-/// wrong way (a stair facing elsewhere, a door's half upside down: `plan_meta::guide_matches`) is Wrong.
-pub fn verify_cell(plan_block: BlockId, plan_meta: u8, world_block: BlockId, world_meta: u8) -> CellStatus {
-    if world_block == plan_block && crate::plan_meta::guide_matches(plan_block, plan_meta, world_meta) {
+/// wrong way (a stair facing elsewhere, a door's half upside down: `plan_meta::guide_matches`) is Wrong. A Plan
+/// of `plan_version` before `plan::META_PLAN_VERSION` holds no state (its meta 0 would read as a stair facing
+/// Down, which no hand places), so its cells match by block alone.
+pub fn verify_cell(plan_version: u8, plan_block: BlockId, plan_meta: u8, world_block: BlockId, world_meta: u8) -> CellStatus {
+    let state_ok = !crate::plan_meta::plan_has_state(plan_version) || crate::plan_meta::guide_matches(plan_block, plan_meta, world_meta);
+    if world_block == plan_block && state_ok {
         CellStatus::Correct
     } else if world_block == block::AIR {
         CellStatus::Missing
@@ -148,10 +162,12 @@ pub fn verify_cell(plan_block: BlockId, plan_meta: u8, world_block: BlockId, wor
 }
 
 /// Verify every cell against the world via `get(x,y,z)`, the block and its meta byte there. Returns each
-/// cell's world position + status (cells are anchored at `origin`).
+/// cell's world position + status (cells are anchored at `origin`). `plan_version` is the Plan's
+/// (`verify_cell`).
 pub fn verify(
     cells: &[CapturedCell],
     origin: [i32; 3],
+    plan_version: u8,
     get: impl Fn(i32, i32, i32) -> (BlockId, u8),
 ) -> Vec<([i32; 3], CellStatus)> {
     cells
@@ -163,7 +179,7 @@ pub fn verify(
                 origin[2] + c.rz as i32,
             ];
             let (block, meta) = get(pos[0], pos[1], pos[2]);
-            let status = verify_cell(c.block_id, c.meta, block, meta);
+            let status = verify_cell(plan_version, c.block_id, c.meta, block, meta);
             (pos, status)
         })
         .collect()
@@ -257,9 +273,9 @@ mod tests {
 
     #[test]
     fn verify_cell_classifies_correct_missing_wrong() {
-        assert_eq!(verify_cell(block::STONE, 0, block::STONE, 0), CellStatus::Correct);
-        assert_eq!(verify_cell(block::STONE, 0, block::AIR, 0), CellStatus::Missing);
-        assert_eq!(verify_cell(block::STONE, 0, block::DIRT, 0), CellStatus::Wrong);
+        assert_eq!(verify_cell(crate::plan::META_PLAN_VERSION, block::STONE, 0, block::STONE, 0), CellStatus::Correct);
+        assert_eq!(verify_cell(crate::plan::META_PLAN_VERSION, block::STONE, 0, block::AIR, 0), CellStatus::Missing);
+        assert_eq!(verify_cell(crate::plan::META_PLAN_VERSION, block::STONE, 0, block::DIRT, 0), CellStatus::Wrong);
     }
 
     #[test]
@@ -273,7 +289,7 @@ mod tests {
                 (block::AIR, 0)
             }
         };
-        let v = verify(&cells, [10, 64, 5], get);
+        let v = verify(&cells, [10, 64, 5], crate::plan::META_PLAN_VERSION, get);
         assert_eq!(v[0], ([10, 64, 5], CellStatus::Correct));
         assert_eq!(v[1], ([11, 64, 5], CellStatus::Missing));
     }
@@ -327,12 +343,12 @@ mod tests {
         let origin = [4, 70, 9];
         let mut world = World::new();
         let mut guide =
-            BuildGuide::new("Hut".to_string(), origin, cells, StepMode::Layers);
+            BuildGuide::new("Hut".to_string(), origin, cells, StepMode::Layers, crate::plan::META_PLAN_VERSION);
         assert_eq!(guide.steps.len(), 2, "floor + one course above it");
 
         let mut walk = |world: &World, guide: &mut BuildGuide| {
             let statuses =
-                verify(&guide.cells, guide.origin, |x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
+                guide.verify(|x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
             guide.current_step = advance_step(&guide.steps, &statuses, guide.current_step);
             statuses
         };
