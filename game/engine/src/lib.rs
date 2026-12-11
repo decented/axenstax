@@ -520,6 +520,7 @@ mod village_bell_ui;
 mod villager;
 mod village_gen;
 mod satoshi;
+mod station_plan; // Spec B §5.8 — the ready-made Railway Station Plan: a working Gate Arch layout and a country station round it.
 mod profile_bundle;
 mod trials;
 mod trials_album_ui;

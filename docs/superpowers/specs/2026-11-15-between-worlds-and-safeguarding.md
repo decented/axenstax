@@ -1282,6 +1282,62 @@ disk. No protocol, `WorldSave` field or block was added.
   side's reuse shares the one rule and is not separately driven by the GPU harness. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
 
+### 5.8 The Railway Station Plan (ready-made, 2026-12-11)
+
+**Why.** Laying a working arch by hand means knowing every rule of `gates::layout_of` (§5.1). The game now
+ships one ready-made Plan, the **Railway Station**, so a player can put a working layout down without knowing
+them. The owner asked for it to look like a station ("Can't be just a box"): a small country station.
+
+**What it is** (`station_plan.rs`, `railway_station_plan()`): 8 cells across, 20 along, 8 high, built only
+from blocks the registry already has. A cobblestone deck under every column; the buffer and 16 run-up cells of
+Track, and no other track; full stone posts either side of the buffer up to the Gate Arch keystone, three
+above it, with the two cells between clear; the Signal Lamp on the deck beside the last run-up cell, under a
+stone slab hood, with a fence lamp post behind it; a cobblestone end wall behind the arch; a cornice of slabs
+and cobblestone wall caps with a lantern on each over the posts. Beside the run-up, a raised platform (a
+stone edge and oak boards) with a slab step at the far end, benches (spruce slabs), a spruce canopy on two
+spruce fence posts whose edge overhangs the track at three clear cells over the rails, and a waiting room
+(spruce log corners, a cobblestone course and oak plank walls, glass pane windows, an open doorway, benches and
+a ticket desk with a lantern inside, a pitched spruce roof with a chimney). Across the track, a lineside oak
+fence with three lanterns. The deck is level, so the run-up is level wherever the station stands.
+
+**Only stateless blocks.** A Plan cell holds a block id and no state (meta 0), and a Plan's turn does not
+turn a block's facing. So the station uses only blocks that look right that way: bottom slabs, connecting
+fences, walls and panes (their arms come from their neighbours), standing lanterns (each on a solid block),
+upright logs. It has no stairs (they would all face one way) and no door (a Plan cannot set a door's two
+halves): the waiting room has an open doorway.
+
+**Where players get it.** The Drafting Table's window has a third action of its own, **Ready-made Plans**
+(`drafting_ui::TableAction::ReadyMade`), listing the Railway Station with one line under it ("A station with
+a working Gate Arch and its run-up. You still need a friend at the other end of the line."). **Draw** gives
+the seat the Plan item for **1 Blueprint Paper** (nothing in Creative), through `drafting::draw_ready_made`:
+the seat must be able to take a Plan (alive, not a Spectator), there must be room, and the paper is taken
+only once the rest has passed; a refusal changes nothing. No sign-in and no folio are needed (it is not a
+Plan from outside this world, so "Bring Plans in" is not asked), and nothing is written to disk. A joined
+client never opens the table (as before). `/give station_plan` (or `railway_station`) gives it too.
+
+**Why this path.** Before this there was no player-facing list of shipped Plans: the bundled registry
+(`assets/registered_plans`) feeds village generation and its content hash is part of world generation, so
+a Plan added there would change villages. The engine's other shipped Plans (Satoshi's Starter Hut, the debug
+and small huts) are made in code and listed in `plan_store::builtin_plans`, which every client resolves
+without a stored body. The station joins that list: a joined client resolves its marker like the hut's, and
+its awarded form is a shipped Plan (`plan_wash::shipped_plans`), so the Architect Plaque of a finished
+station keeps it with its own name, as a village plaque keeps a bundled Plan. The Drafting Table is where
+Plans are already drawn, so the ready-made list sits there.
+
+**Placing and cost.** It is placed and built as every Plan is (Spec 05; the ghost, any of four turns, Auto or
+Guided). The ordinary rule holds: every column needs solid ground at the anchor's level and the volume must
+be empty, so the deck evens out the run-up on flat ground but does not bridge a drop. Building it costs its
+real blocks, the Gate Arch, the Signal Lamp and 17 Track among them; nothing is free that is not free today
+(a place's free materials apply as to any Plan). A line is still set at the arch by hand (§5.2), and the
+far end still needs its own arch.
+
+**Tests** (`station_plan/tests.rs`): the station built through the real Plan build (`start_build`,
+`tick_build`) is accepted by `gates::layout_of` in all four turns, with exactly 17 track cells and one lamp;
+every track cell has two clear cells over it; every lantern is held (`support::is_supported`); the Plan is
+sound, built in, resolved by marker, its awarded form keepable, and every block is one a Survival player can
+gather or craft; the draw costs one paper in Survival and none in Creative, and a refused draw (no paper, no
+room, a Spectator) changes nothing. No protocol or save format change.
+
 ## 6. Red-line check
 
 - **1, no directory**: there is no list of worlds, stations, Plans or libraries. A line exists only between two

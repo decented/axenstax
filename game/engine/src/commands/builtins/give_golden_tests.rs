@@ -23,6 +23,7 @@ enum Expect {
     Material(MaterialId),
     DebugPlan,
     HutPlan,
+    StationPlan,
 }
 
 // GENERATED from the match arms of give.rs at the commit before the name tables were introduced.
@@ -667,6 +668,8 @@ const GOLDEN: &[(&str, Expect)] = &[
     ("hut_plan", Expect::HutPlan),
     ("house_plan", Expect::HutPlan),
     ("small_house", Expect::HutPlan),
+    ("station_plan", Expect::StationPlan),
+    ("railway_station", Expect::StationPlan),
 ];
 
 fn want(e: &Expect) -> Item {
@@ -677,6 +680,7 @@ fn want(e: &Expect) -> Item {
         Expect::Material(m) => Item::Material(*m),
         Expect::DebugPlan => Item::Plan(crate::plan::PlanData::debug_3x3_stone()),
         Expect::HutPlan => Item::Plan(crate::plan::PlanData::small_hut()),
+        Expect::StationPlan => Item::Plan(crate::station_plan::railway_station_plan()),
     }
 }
 
@@ -783,7 +787,7 @@ fn canonical_spellings_are_suggested_and_aliases_are_not() {
         assert!(resolve_item(alias, 1).is_ok(), "alias '{alias}' must keep working");
     }
     for canon in ["oak_log", "cobblestone", "crafting_table", "torch", "spruce_stairs", "granite_wall",
-                  "dark_oak_door", "bow", "satori", "hut_plan", "debug_plan"] {
+                  "dark_oak_door", "bow", "satori", "hut_plan", "debug_plan", "station_plan"] {
         assert!(has(canon), "{canon}");
     }
     // `copper_cable` is a block alias of `cable`; the MATERIAL is reached as

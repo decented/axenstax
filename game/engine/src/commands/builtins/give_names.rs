@@ -737,6 +737,7 @@ fn build_catalogue() -> Vec<(String, Item)> {
     }
     offer(&["debug_plan"], Item::Plan(crate::plan::PlanData::debug_3x3_stone()));
     offer(&["hut_plan"], Item::Plan(crate::plan::PlanData::small_hut()));
+    offer(&["station_plan"], Item::Plan(crate::station_plan::railway_station_plan()));
     out.into_iter().collect()
 }
 

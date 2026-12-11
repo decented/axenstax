@@ -1,5 +1,6 @@
-//! Tier 3 S11 step H3b-2 (decision 9; rulings R-H3b1-1, R-H3b1-3) — the Drafting Table's window: its own two
-//! actions, "Open a Plan file" and "Draw from your folio", which never need a Builder, and, when a Builder
+//! Tier 3 S11 step H3b-2 (decision 9; rulings R-H3b1-1, R-H3b1-3) — the Drafting Table's window: its own
+//! actions, "Open a Plan file", "Draw from your folio" and (spec B §5.8) the ready-made Plans
+//! (`station_plan`), which never need a Builder, and, when a Builder
 //! villager has claimed the table, the Builder's "Commission a build" as well. Read-only: the caller
 //! (`plan_file_game`) acts on what was pressed.
 //!
@@ -16,6 +17,8 @@ pub const COMMISSION_A_BUILD: &str = "Commission a build";
 pub const DRAW: &str = "Draw";
 /// A signed-in persona with nothing in its folio yet.
 pub const FOLIO_EMPTY: &str = "Your folio is empty. Every Plan you hold is kept in it.";
+/// Spec B §5.8 — the heading over the Plans the game ships.
+pub const READY_MADE: &str = "Ready-made Plans";
 
 /// What one seat's open table window holds: the cell, the folio as loaded when it opened (signed out: empty),
 /// whether the seat is signed in, whose folio it is, the Builder that has claimed the table, and the last
@@ -38,17 +41,21 @@ pub struct TableWindow {
 pub enum TableAction {
     OpenFile,
     DrawFromFolio,
+    /// Spec B §5.8 — draw one of the Plans the game ships (`station_plan::ready_made`).
+    ReadyMade,
     Commission,
 }
 
 /// Ruling R-H3b1-3 — the table's actions: its own always ("Open a Plan file" where this build has file
-/// actions, "Draw from your folio"), and the Builder's commission as well when a Builder has claimed it.
+/// actions, "Draw from your folio", and since spec B §5.8 the ready-made Plans), and the Builder's commission
+/// as well when a Builder has claimed it.
 pub fn table_actions(builder: bool, file_actions: bool) -> Vec<TableAction> {
-    let mut out = Vec::with_capacity(3);
+    let mut out = Vec::with_capacity(4);
     if file_actions {
         out.push(TableAction::OpenFile);
     }
     out.push(TableAction::DrawFromFolio);
+    out.push(TableAction::ReadyMade);
     if builder {
         out.push(TableAction::Commission);
     }
@@ -64,6 +71,8 @@ pub enum TableOutcome {
     InProgress,
     /// "Draw" pressed for the folio entry at this index.
     Draw(usize),
+    /// "Draw" pressed for the ready-made Plan at this index (`station_plan::ready_made`).
+    DrawReadyMade(usize),
     OpenFile,
     Commission,
     Closed,
@@ -128,6 +137,20 @@ pub fn show_table_window(
                         }
                         ui.separator();
                     }
+                    TableAction::ReadyMade => {
+                        ui.label(egui::RichText::new(READY_MADE).strong());
+                        ui.label(crate::drafting::DRAW_COSTS);
+                        for (i, (plan, line)) in crate::station_plan::ready_made().iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                if ui.add(egui::Button::new(DRAW).sense(sense)).clicked() && pointer {
+                                    outcome = TableOutcome::DrawReadyMade(i);
+                                }
+                                ui.label(&plan.name);
+                            });
+                            ui.label(egui::RichText::new(*line).small());
+                        }
+                        ui.separator();
+                    }
                     TableAction::Commission => {
                         if ui.add(egui::Button::new(COMMISSION_A_BUILD).sense(sense)).clicked() && pointer {
                             outcome = TableOutcome::Commission;
@@ -155,10 +178,10 @@ mod tests {
     #[test]
     fn a_claimed_table_offers_its_own_actions_and_the_commission() {
         use TableAction::*;
-        assert_eq!(table_actions(false, true), vec![OpenFile, DrawFromFolio], "no Builder: the table's own two");
-        assert_eq!(table_actions(true, true), vec![OpenFile, DrawFromFolio, Commission], "claimed: both, and the commission");
-        assert_eq!(table_actions(true, false), vec![DrawFromFolio, Commission], "no file action without a picker");
-        assert_eq!(table_actions(false, false), vec![DrawFromFolio]);
+        assert_eq!(table_actions(false, true), vec![OpenFile, DrawFromFolio, ReadyMade], "no Builder: the table's own three");
+        assert_eq!(table_actions(true, true), vec![OpenFile, DrawFromFolio, ReadyMade, Commission], "claimed: all, and the commission");
+        assert_eq!(table_actions(true, false), vec![DrawFromFolio, ReadyMade, Commission], "no file action without a picker");
+        assert_eq!(table_actions(false, false), vec![DrawFromFolio, ReadyMade]);
     }
 
     #[test]
@@ -166,7 +189,8 @@ mod tests {
         use crate::copy_lint::{banned_in, BANNED_MONEY_WORDS};
         use crate::plan_file_action as a;
         for words in [
-            DRAFTING_TABLE, COMMISSION_A_BUILD, DRAW, FOLIO_EMPTY, a::NO_PLANS_IN, a::LEFT_THAT_WORLD, a::SOMEONE_ELSE_NOW,
+            DRAFTING_TABLE, COMMISSION_A_BUILD, DRAW, FOLIO_EMPTY, READY_MADE, crate::drafting::DRAWN_READY_MADE,
+            crate::station_plan::RAILWAY_STATION, crate::station_plan::RAILWAY_STATION_LINE, a::NO_PLANS_IN, a::LEFT_THAT_WORLD, a::SOMEONE_ELSE_NOW,
             a::NOT_CHECKED, crate::plan_ui::SAVE_TO_FILE, a::OPEN_A_PLAN_FILE, a::SAVED_TO_FILE, a::OPENED_FROM_FILE, a::NOT_AT_THE_TABLE,
         ] {
             assert!(banned_in(words, BANNED_MONEY_WORDS).is_empty(), "{words}");

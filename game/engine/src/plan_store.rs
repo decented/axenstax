@@ -17,12 +17,19 @@ fn cache_key(marker: [u8; 32]) -> String {
 }
 /// The Plans every client resolves without a stored body (Tier 3 S6a: with the bundled registry, the
 /// shipped Plans whose awarded forms a world may keep, `plan_wash::shipped_plans`).
-pub(crate) fn builtin_plans() -> [PlanData; 3] {
+pub(crate) fn builtin_plans() -> [PlanData; 4] {
     [
         crate::satoshi::starter_hut_plan(),
         PlanData::debug_3x3_stone(),
         PlanData::small_hut(),
+        // Spec B §5.8 — the ready-made Railway Station a Drafting Table draws.
+        crate::station_plan::railway_station_plan(),
     ]
+}
+/// Is `plan` one of [`builtin_plans`] (the same body)?
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))] // asked by the native Drafting Table only
+pub(crate) fn is_builtin(plan: &PlanData) -> bool {
+    builtin(crate::plan::marker(plan)).is_some()
 }
 fn builtin(marker: [u8; 32]) -> Option<PlanData> {
     builtin_plans().into_iter().find(|p| crate::plan::marker(p) == marker)

@@ -278,7 +278,7 @@ fn it_changes_with_each_size_and_with_the_order_of_two_repeated_cells() {
 #[test]
 fn every_bundled_and_builtin_plan_is_sound_and_its_awarded_form_is_keepable() {
     let shipped = shipped_plans();
-    assert_eq!(shipped.len(), 21, "18 bundled and 3 built in");
+    assert_eq!(shipped.len(), 22, "18 bundled and 4 built in");
     for p in &shipped {
         assert!(is_sound(p, blocks()), "{} is sound", p.name);
         let a = award_shipped(p);
