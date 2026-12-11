@@ -38,7 +38,7 @@ fn game_harness_terrain_v4_shots() {
             let mut hg = boot(&format!("harness-terrain-v{v}-{seed}"), seed, generator);
             hg.state.set_play_mode(crate::play_mode::PlayMode::Creative);
             settle(&mut hg);
-            set_time(&mut hg, 6000);
+            set_time(&mut hg, 12000);
             settle(&mut hg);
             let p = hg.state.players[0].player.pos;
             let eye = [p.x, p.y + 14.0, p.z];
