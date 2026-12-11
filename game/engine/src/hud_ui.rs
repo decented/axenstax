@@ -965,6 +965,42 @@ fn hud_stack(vp: ViewportPts, scale: f32) -> HudStack {
     HudStack { hearts_y, hunger_y, bubbles_y, name_y }
 }
 
+/// The gap between the toast and the held item's name row under it.
+const TOAST_GAP: f32 = 8.0;
+
+/// How far above the screen's bottom edge the toast's bottom sits, in points, on a screen of
+/// `screen_w` x `screen_h` points: over the held item's name row (`HudStack::name_y`), never on it.
+/// Device check 2026-12-11: the toast sat 134 points up, across the name row, so a Plan's refusal read
+/// "Foundation isn't! Railway Station : fill underneath" with the held Plan's name drawn through it.
+pub(crate) fn toast_lift(screen_w: f32, screen_h: f32) -> f32 {
+    let vp = ViewportPts { x: 0.0, y: 0.0, width: screen_w, height: screen_h };
+    screen_h - hud_stack(vp, hud_scale(screen_w)).name_y + TOAST_GAP
+}
+
+/// The toast (one message, bottom centre, over the HUD's name row: [`toast_lift`]). Wraps: the host and
+/// join toasts carry a full sentence (an address, or why hosting failed), which a fixed single line clipped.
+pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
+    let screen = ctx.content_rect();
+    let wrap_w = (screen.width() - 64.0).clamp(240.0, 560.0);
+    egui::Area::new(egui::Id::new("toast"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -toast_lift(screen.width(), screen.height())))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(20, 37, 40, 240))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 135, 85)))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(msg).size(16.0).color(egui::Color32::from_rgb(246, 233, 206)))
+                            .wrap(),
+                    );
+                });
+        });
+}
+
 /// W2 — breath bubble size (a touch smaller than hearts/hunger).
 const BUBBLE_ICON: f32 = 16.0;
 const BUBBLE_FULL: egui::Color32 = egui::Color32::from_rgb(110, 190, 255);
@@ -3555,6 +3591,30 @@ mod phone_placement_tests {
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the build-choice panel");
         assert!(rect.top() >= 0.0, "the build-choice panel {rect:?} starts above the screen");
+    }
+
+    /// Device check 2026-12-11: a Plan's refusal toast was drawn across the held item's name, so it read
+    /// "Foundation isn't! Railway Station : fill underneath". The toast now sits over the name row.
+    #[test]
+    fn the_toast_never_covers_the_held_items_name() {
+        let inventory = Inventory::new();
+        let registry = BlockRegistry::new();
+        for (screen, ppp) in [(egui::vec2(1920.0, 1028.0), 1.0), (egui::vec2(1280.0, 720.0), 1.0), (SCREEN, PPP), (egui::vec2(640.0, 360.0), 2.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let viewport = ViewportRect::full((screen.x * ppp) as u32, (screen.y * ppp) as u32);
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
+                ctx.run(input, |ctx| {
+                    draw_block_name(ctx, &viewport, 0, &inventory, 0, &registry);
+                    draw_toast_box(ctx, crate::plan::placement_check_message(crate::plan::PlacementCheck::NotFlat));
+                });
+            }
+            let name = ctx.memory(|m| m.area_rect(egui::Id::new(("block_name", 0usize)))).expect("the name was drawn");
+            let toast = ctx.memory(|m| m.area_rect(egui::Id::new("toast"))).expect("the toast was drawn");
+            assert!(!toast.intersects(name), "{screen:?}: the toast {toast:?} covers the name {name:?}");
+            assert!(toast.top() >= 0.0, "{screen:?}: the toast {toast:?} is off the top");
+        }
     }
 
     #[test]
