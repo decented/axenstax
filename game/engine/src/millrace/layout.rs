@@ -186,14 +186,18 @@ impl Site<'_> {
                 continue;
             }
             if (3..=11).contains(&n) {
-                // Exposed near edge, pale end grain on the far side. From
-                // the bank the cut shows across the entire width of the deck.
+                // The near boards hide a straight cut from the grassy brow.
+                // Leave a ragged edge to the west and the broken post in
+                // the water. The centre line still takes just two boards.
                 let boards = match n {
                     6 => SPRUCE_PLANKS,
                     9 => BIRCH_PLANKS,
                     _ => OAK_PLANKS,
                 };
                 for x in 0..=1 {
+                    if x == 0 && (4..=6).contains(&n) {
+                        continue;
+                    }
                     self.put((x, 0, n), boards);
                 }
             }
