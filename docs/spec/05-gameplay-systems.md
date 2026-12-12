@@ -6164,6 +6164,7 @@ Modules `use_record.rs`, `path_wear.rs`. Block `WORN_PATH` 376. T2 §3; Spec 02 
 - `u = 0.6 x (1 - exp(-(days + 2 x nights)/10))`, only where the region holds at least 16 placed blocks (`MIN_PLACED`), faded linearly to 0 between 14 and 28 lived days since the region was last used.
 - A **footfall** is a body on the ground, on a Grass block, entering a cell it was not in at its last grounded sample (standing or hopping on the spot makes none). Sampled every tick. At `FOOTFALLS` = 24 the cell becomes a Worn Path. Partial counts are runtime only, bounded at 16,384 cells. Off in creative.
 - A Worn Path is not "placed" (no author), breaks like dirt and drops dirt, never turns back to grass, and is kept out of the creative inventory. Bloom treats a road as honour, not damage.
+- The [Millrace return walk](../testing/millrace-paths.md) exercises this on both banks with the bridge and old pier still broken. A visitor can see the dirt strip in the saved terrain after a restart. The strip carries no name, date, direction of travel or count. Sand, stone and timber interrupt it. A lone patch of dirt need not have come from walking.
 
 ### 16.6 Blight
 

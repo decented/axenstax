@@ -8,12 +8,17 @@ use std::time::{Duration, Instant};
 
 mod canopy;
 mod coast;
+mod paths;
 mod sky;
 
 fn boot() -> HeadlessGame {
     let (meta, pref) = new_world();
     let folder = "millrace-review";
     save::save_world_meta(folder, &meta).unwrap();
+    from_menu(folder, pref)
+}
+
+fn from_menu(folder: &str, pref: SpawnPref) -> HeadlessGame {
     let mut hg = HeadlessGame {
         state: pollster::block_on(crate::GameState::new_headless(1280, 720)),
     };
@@ -64,6 +69,39 @@ fn snap(hg: &mut HeadlessGame, out: &Path, name: &str, view: Option<(Cell, Cell)
     }
     assert!(path.metadata().is_ok_and(|m| m.len() > 1024), "missing view {name}");
     eprintln!("Millrace view {}", path.display());
+}
+
+/// Keep the same overcast and rain overlay for the matched pairs.
+fn in_weather(hg: &mut HeadlessGame, out: &Path, name: &str, camera: (Cell, Cell), wet: bool) -> image::RgbImage {
+    use crate::weather::Weather;
+    let s = &mut hg.state;
+    let tick = s.tick_counter;
+    s.write_weather(if wet {
+        Weather::from_ticks_left(tick, 1200, 0)
+    } else {
+        Weather::CLEAR
+    });
+    s.present_ambience(2.1);
+    snap(hg, out, name, Some(camera));
+    let path = out.join(format!("{name}.png"));
+    let s = &mut hg.state;
+    if wet {
+        assert_eq!(s.rain.sky_clarity(), 0.0);
+        let view = s.rain.view(0).expect("a wet view");
+        let effect = s.rain_effect();
+        let vp = crate::screen::ViewportRect {
+            x: 0,
+            y: 0,
+            width: s.renderer.width,
+            height: s.renderer.height,
+        };
+        s.renderer.render_view_to_png(path.to_str().unwrap(), 0, |ctx, _| {
+            crate::hud_ui::draw_rain_overlay(ctx, &vp, tick, view, effect);
+        });
+    } else {
+        assert_eq!(s.rain.sky_clarity(), 1.0);
+    }
+    image::open(path).unwrap().to_rgb8()
 }
 
 fn edit(hg: &mut HeadlessGame, at: Cell, id: BlockId) {
