@@ -9737,6 +9737,7 @@ impl super::GameState {
                 p.open_book.as_ref().map(|win| win.page),
                 p.pending_capture.is_some(),
                 p.pending_inspect.is_some(),
+                p.plan_study.as_ref().is_some_and(|s| s.open()),
             )
         });
         crate::text_prompt::screen_id((
@@ -10004,10 +10005,9 @@ impl super::GameState {
             return true;
         }
         if p.pending_inspect.is_some() {
-            p.pending_inspect = None;
-            // S11b G1 (S11-05) — the closing ends the draft, so a Use reopening the slot in this same frame
-            // starts a fresh one.
-            p.name_draft = None;
+            if !p.plan_study.as_mut().is_some_and(|s| s.back()) {
+                p.close_inspect();
+            }
             return true;
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -13418,7 +13418,10 @@ impl super::GameState {
 
             // The first-spawn card reads its own pad below, including B.
             // No inventory, hotbar or camera action behind the card.
-            if pidx == 0 && self.controls_card_open {
+            // Inspect and Study read only the seat's own pad below.
+            // B, X, Y and D-pad must not also open the bag, change
+            // camera, show debug or drop the Plan under the window.
+            if (pidx == 0 && self.controls_card_open) || self.players[pidx].pending_inspect.is_some() {
                 *intent = PlayerIntent::default();
             }
 
@@ -16987,6 +16990,7 @@ impl super::GameState {
                                 self.players[pidx].pending_inspect = Some(hot);
                                 // S11b G1 (S11-05) — an opening starts with no draft.
                                 self.players[pidx].name_draft = None;
+                                self.players[pidx].plan_study = None;
                                 if pidx == 0 { self.release_cursor(); }
                                 self.players[pidx].place_cooldown = 8;
                                 continue;
@@ -20989,7 +20993,7 @@ impl super::GameState {
             self.sync_drafting_window(pidx);
             // Tier 3 S11b (S11-05) — an unsent "Name your copy" draft lasts one opening of the inspect window.
             if self.players[pidx].pending_inspect.is_none() {
-                self.players[pidx].name_draft = None;
+                self.players[pidx].close_inspect();
             }
             // Audit 2026-09-27 / review W4 S4 — the sats-only economy dialogs
             // open only while sats are on for this server AND player (never
@@ -23570,7 +23574,10 @@ impl super::GameState {
                     let (maker, claim) = self.inspect_maker(pidx, &plan);
                     // S11b (S11-05) — the field's draft is this persona's, for this slot, this opening only. G3b (F1):
                     // under this sign-in (`persona_bound::Stamp`).
-                    let whom = crate::persona_bound::Stamp::now(pidx);
+                    let whom = crate::persona_bound::Stamp::at(pidx).0;
+                    let pad = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len())
+                        .and_then(|index| self.gamepad.gamepads().get(index))
+                        .filter(|gp| gp.connected);
                     let seat = &mut self.players[pidx];
                     let draft = crate::plan_ui::NameDraft::for_window(&mut seat.name_draft, whom, inspect_slot);
                     let outcome = crate::plan_ui::show_inspect_dialog(
@@ -23583,6 +23590,8 @@ impl super::GameState {
                         &self.registry,
                         &maker,
                         draft,
+                        &mut seat.plan_study,
+                        pad,
                     );
                     match outcome {
                         crate::plan_ui::InspectDialogOutcome::InProgress => {}
@@ -23592,7 +23601,9 @@ impl super::GameState {
                             }
                         }
                         crate::plan_ui::InspectDialogOutcome::Rename(name) => {
-                            self.name_held_copy(pidx, inspect_slot, &name);
+                            if self.name_held_copy(pidx, inspect_slot, &name) {
+                                self.players[pidx].plan_study = None;
+                            }
                         }
                         crate::plan_ui::InspectDialogOutcome::SaveToFile => {
                             // Tier 3 S11 H3b-2 (decision 10) — through the picker (`plan_file_game`).
@@ -23605,7 +23616,7 @@ impl super::GameState {
                             self.press_save_with_name(pidx, inspect_slot);
                         }
                         crate::plan_ui::InspectDialogOutcome::Closed => {
-                            self.players[pidx].pending_inspect = None;
+                            self.players[pidx].close_inspect();
                             if pidx == 0 { self.capture_cursor(); }
                         }
                         crate::plan_ui::InspectDialogOutcome::PlaceClicked => {
@@ -23636,7 +23647,7 @@ impl super::GameState {
                                 anchor: seed_anchor,
                                 toast_state: crate::plan::GhostToastState::default(),
                             });
-                            self.players[pidx].pending_inspect = None;
+                            self.players[pidx].close_inspect();
                             if pidx == 0 { self.capture_cursor(); }
                             // The touch preview already labels Turn, Build and Cancel.
                             if !crate::touch_input::is_touch_device() {
@@ -23654,7 +23665,8 @@ impl super::GameState {
                     }
                 } else {
                     // Slot was emptied (dropped item / inventory churn).
-                    self.players[pidx].pending_inspect = None;
+                    self.players[pidx].close_inspect();
+                    if pidx == 0 { self.capture_cursor(); }
                 }
             } else if self.players[pidx].pending_capture.is_some() {
                 // Spec 24 Phase 5 — Capture dialog. Tier 3 S6a (decision 11): no first-time licence

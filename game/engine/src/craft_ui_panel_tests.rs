@@ -301,6 +301,50 @@ fn wood_is_read_only_in_survival_and_the_recipe_stock_label_fits_on_touch_screen
 }
 
 #[test]
+fn plan_study_touch_switches_partners_and_layers_and_back_only_closes_one_page() {
+    use crate::item::{Item, ItemStack};
+    use crate::plan::PlanData;
+    use crate::plan_ui::{InspectDialogOutcome, InspectMaker, NameDraft};
+
+    let reg = BlockRegistry::new();
+    let left = crate::plan_wash::washed(&PlanData::debug_3x3_stone());
+    let mut raised = left.clone();
+    raised.height = 2;
+    raised.cells[0].ry = 1;
+    let mut bag = Inventory::new();
+    for (slot, plan) in [(2, left.clone()), (10, raised), (35, left.clone())] {
+        bag.set_slot(slot, Some(ItemStack { item: Item::Plan(plan), count: 1 }));
+    }
+    for (size, ppp) in SCREENS {
+        let mut draft = None;
+        let mut study = None;
+        let mut screen = Screen::new(size, ppp, |ctx, vp| {
+            let draft = NameDraft::for_window(&mut draft, crate::persona_bound::Stamp::of(0, None, 0), 2);
+            crate::plan_ui::show_inspect_dialog(ctx, vp, 0, &left, &bag, false, &reg,
+                &InspectMaker::default(), draft, &mut study, None)
+        });
+        let idle = |result: &InspectDialogOutcome| *result == InspectDialogOutcome::InProgress;
+        for (action, label) in [
+            ("Study", "Slot 11"), ("Next", "Slot 36"), ("Previous", "Slot 11"),
+            ("Turn both", "Slot 3"), ("Layers", "Up"), ("Up", "Empty"),
+        ] {
+            let at = screen.reveal(action, idle);
+            assert!(idle(&screen.tap(at)), "{action} at {size:?}");
+            // Let a newly opened egui area finish its sizing pass.
+            screen.frame(vec![]);
+            screen.shown(label);
+            screen.shown("Back");
+            assert!(screen.text("Place in world").is_none());
+        }
+        screen.reveal("0 kept · 0 changed · 1 added · 0 removed", idle);
+        assert!(idle(&screen.tap(screen.shown("Back"))));
+        screen.frame(vec![]);
+        screen.shown("Place in world");
+        assert_eq!(screen.tap(screen.shown("Close")), InspectDialogOutcome::Closed);
+    }
+}
+
+#[test]
 fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_plan() {
     use crate::item::{Item, ItemStack};
     use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};

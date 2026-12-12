@@ -232,6 +232,8 @@ pub struct PlayerSlot {
     /// Tier 3 S11b (S11-05) — the inspect window's unsent "Name your copy" text, for this opening only
     /// (dropped each frame the window is shut). Transient — not persisted.
     pub name_draft: Option<crate::plan_ui::NameDraft>,
+    /// A pair of held drawings for this Inspect opening, never saved.
+    pub(crate) plan_study: Option<Box<crate::plan_ui::Study>>,
     /// Spec 24 Phase 12 — world-space position of an Architect's
     /// Plaque currently being read. Set when the player right-clicks
     /// the plaque block; dialog reads from `world.architect_plaques`
@@ -540,6 +542,12 @@ impl PlayerSlot {
         false
     }
 
+    pub(crate) fn close_inspect(&mut self) {
+        self.pending_inspect = None;
+        self.name_draft = None;
+        self.plan_study = None;
+    }
+
     /// The plaque window closes: the open cell, the pointer's press record and the offer last drawn all go
     /// together, so a reopened window never buys under the last window's offer (review 2 of S6a). The one
     /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
@@ -591,7 +599,7 @@ impl PlayerSlot {
         self.open_bazaar = None;
         self.close_plaque();
         self.pending_bell = None;
-        self.pending_inspect = None;
+        self.close_inspect();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.open_drafting = None;
@@ -684,6 +692,7 @@ impl PlayerSlot {
             pending_capture: None,
             last_chosen_license: None,
             pending_inspect: None,
+            plan_study: None,
             name_draft: None,
             pending_plaque: None,
             #[cfg(not(target_arch = "wasm32"))]
