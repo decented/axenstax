@@ -1342,7 +1342,21 @@ fn millrace_can_be_selected_with_a_finger_without_replacing_a_typed_seed() {
             } else {
                 rig.centre("4321");
             }
-            rig.reach_bottom(choice, "Create & Play");
+            // These rows are half way down the form. A fling to the end
+            // can skip them altogether on a short phone. Pause before lift.
+            for _ in 0..15 {
+                if rig.visible(choice) {
+                    break;
+                }
+                let from = egui::pos2(size.x * 0.5, size.y * 0.7);
+                let to = from - egui::vec2(0.0, 52.0);
+                let mut drag = touch_events::drag(from, to, 10);
+                let lift = drag.pop().unwrap();
+                drag.extend(std::iter::repeat_n(Vec::new(), 10));
+                drag.push(lift);
+                rig.play(drag);
+                rig.centre("Create & Play");
+            }
             rig.tap(choice);
             rig.tap("Create & Play");
             assert!(confirmed);
