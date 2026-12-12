@@ -13,6 +13,8 @@ use crate::egui_integration::EguiIntegration;
 mod postcard_capture;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod view_shot;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal;
 pub use postcard_capture::PostcardPoll;
 
 /// Per-chunk GPU buffers.
@@ -655,6 +657,8 @@ pub struct Renderer {
     pixel_budget: Option<u32>,
     /// What kind of adapter this is (first-run default detection).
     adapter_device_type: wgpu::DeviceType,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) rehearsal_adapter: wgpu::AdapterInfo,
     /// Offscreen world target (color view, depth view) + the blit bind group,
     /// present only when `render_scale < 1.0`.
     offscreen_color_view: Option<wgpu::TextureView>,
@@ -1718,6 +1722,8 @@ impl Renderer {
             requested_render_scale: 1.0,
             pixel_budget: None,
             adapter_device_type,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            rehearsal_adapter: adapter.get_info(),
             offscreen_color_view: None,
             offscreen_depth_view: None,
             offscreen_bind_group: None,
@@ -3249,6 +3255,32 @@ impl Renderer {
             ..Default::default()
         });
 
+        let encoder = self.encode_world(&view, screens);
+        // --- egui pass (full screen, all UI: hotbar, hearts, menus, crafting, debug) ---
+        let screen_descriptor = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.width, self.height],
+            pixels_per_point: self.egui.ctx.pixels_per_point(),
+        };
+        self.egui.end_frame(
+            &self.device,
+            &self.queue,
+            encoder,
+            &view,
+            screen_descriptor,
+            window,
+        );
+        output.present();
+
+        Ok(())
+    }
+
+    /// All world passes, including the optional scale blit. The caller keeps
+    /// this encoder through the HUD pass and submits the frame together.
+    fn encode_world(
+        &mut self,
+        view: &wgpu::TextureView,
+        screens: &[crate::screen::Screen],
+    ) -> wgpu::CommandEncoder {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -3279,7 +3311,7 @@ impl Renderer {
                     self.offscreen_depth_view.as_ref().unwrap(),
                 )
             } else {
-                (&view, &self.depth_texture_view)
+                (view, &self.depth_texture_view)
             };
             let s = if scaled { self.render_scale } else { 1.0 };
 
@@ -3408,7 +3440,7 @@ impl Renderer {
                     label: Some("blit_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             depth_slice: None,
-                        view: &view,
+                        view,
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -3424,23 +3456,7 @@ impl Renderer {
             }
         }
         self.last_draw_stats = frame_stats;
-
-        // --- egui pass (full screen, all UI: hotbar, hearts, menus, crafting, debug) ---
-        let screen_descriptor = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.width, self.height],
-            pixels_per_point: self.egui.ctx.pixels_per_point(),
-        };
-        self.egui.end_frame(
-            &self.device,
-            &self.queue,
-            encoder,
-            &view,
-            screen_descriptor,
-            window,
-        );
-        output.present();
-
-        Ok(())
+        encoder
     }
 
     /// The texture-array layer ceiling this device granted. The adopt guard
@@ -4233,6 +4249,8 @@ impl Renderer {
             requested_render_scale: 1.0,
             pixel_budget: None,
             adapter_device_type,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            rehearsal_adapter: adapter.get_info(),
             offscreen_color_view: None,
             offscreen_depth_view: None,
             offscreen_bind_group: None,

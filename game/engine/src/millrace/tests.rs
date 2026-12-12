@@ -13,6 +13,7 @@ use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
 use glam::Vec3;
 
 mod grove;
+mod itinerary;
 mod quarry_walk;
 mod sightlines;
 mod slipway;
