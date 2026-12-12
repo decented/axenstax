@@ -5,14 +5,13 @@
 use std::collections::BTreeMap;
 
 use super::plan_keep_save::{fresh, saved};
-use super::plan_tables::{capture, checked_row, npub_of, persona, root};
+use super::plan_tables::{capture, checked_row, npub_of, pad_marks, persona, root};
 use crate::authorship::AuthorKey;
 use crate::block;
 use crate::persona_store::Owner;
 use crate::plan::PlanData;
 use crate::plan_claim::{self, ClaimRefusal};
-use crate::plan_mark::MarkKey;
-use crate::plan_tables::{self, Drew, MakerRow, MarkRow, MAX_TABLE_BYTES};
+use crate::plan_tables::{self, Drew, MakerRow, MAX_TABLE_BYTES};
 use crate::plan_wash::design_hash;
 use crate::save::{WorldMeta, WorldsRootGuard};
 use crate::world::World;
@@ -168,14 +167,7 @@ fn a_claim_past_the_table_cap_is_refused_with_a_message() {
     let p = capture(&mut w, 0, block::STONE, &dir, Owner::Persona(pk));
     let (mark, hash) = (p.mark.unwrap(), design_hash(&p));
     let t = &mut w.plan_tables;
-    let mut i = 0u32;
-    while t.encoded_bytes() < MAX_TABLE_BYTES - 16 {
-        let mut k = [0u8; 32];
-        k[..4].copy_from_slice(&i.to_le_bytes());
-        k[31] = 0xEE;
-        t.marks.insert(MarkKey(k), MarkRow { design_hash: k, sig: [1; 64], ancestors: Vec::new() });
-        i += 1;
-    }
+    pad_marks(t, MAX_TABLE_BYTES - 16, 0xEE);
     let before = t.makers.clone();
     let refused = plan_claim::claim_as_local_seat(&mut w, &dir, Owner::Persona(pk), mark, hash);
     assert_eq!(refused, Err(ClaimRefusal::Full));

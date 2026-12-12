@@ -120,21 +120,25 @@ fn fits_claim_counts_what_a_claim_adds() {
     after.makers.get_mut(&[1; 32]).unwrap().holds.insert(MarkKey([1; 32]), npub(1));
     let added = after.encoded_bytes() - base;
     assert!(added > 32, "a key and a holder");
-    // Pad the marks table to exactly the room left minus one byte short of the claim.
-    let mut i = 0u32;
-    while MAX_TABLE_BYTES_FOR_TEST.saturating_sub(t.encoded_bytes()) > 200 {
-        let mut k = [0u8; 32];
-        k[..4].copy_from_slice(&i.to_le_bytes());
-        t.marks.insert(MarkKey(k), crate::plan_tables::MarkRow { design_hash: k, sig: [0; 64], ancestors: Vec::new() });
-        i += 1;
-    }
+    // Count fixed-width marks from the measured base. Keep the same keys on either
+    // side of the point where the claim stops fitting, without rescanning each prefix.
+    let row = |k| crate::plan_tables::MarkRow { design_hash: k, sig: [0; 64], ancestors: Vec::new() };
+    let per = bincode::serialized_size(&(MarkKey([0; 32]), row([0; 32]))).unwrap();
+    let pad_to = |t: &mut PlanTables, target: u64| {
+        let count = (target - base).div_ceil(per);
+        let start = u32::try_from(t.marks.len()).unwrap();
+        for i in start..u32::try_from(count).unwrap() {
+            let mut k = [0u8; 32];
+            k[..4].copy_from_slice(&i.to_le_bytes());
+            t.marks.insert(MarkKey(k), row(k));
+        }
+        let size = t.encoded_bytes();
+        assert_eq!(size, base + count * per);
+        assert!(size >= target && size - per < target);
+    };
+    pad_to(&mut t, MAX_TABLE_BYTES_FOR_TEST - 200);
     assert!(t.fits_claim(&[1; 32], MarkKey([1; 32]), &npub(1)));
-    while MAX_TABLE_BYTES_FOR_TEST.saturating_sub(t.encoded_bytes()) >= added {
-        let mut k = [0u8; 32];
-        k[..4].copy_from_slice(&i.to_le_bytes());
-        t.marks.insert(MarkKey(k), crate::plan_tables::MarkRow { design_hash: k, sig: [0; 64], ancestors: Vec::new() });
-        i += 1;
-    }
+    pad_to(&mut t, MAX_TABLE_BYTES_FOR_TEST - added + 1);
     assert!(!t.fits_claim(&[1; 32], MarkKey([1; 32]), &npub(1)));
 }
 
