@@ -2123,6 +2123,19 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   split-screen, Switch to Creative) in a scroll area on the right that takes the screen's whole
   height, so a thumb can drag it from anywhere. A portrait phone keeps one column: the leave
   buttons pinned and the rest scrolling under them.
+- **Touch and Back while a window is open (0.5.5).** A dispenser or
+  dropper, repair bench, village bell, bounty board, tip jar, market hub,
+  auction, bazaar or builder commission takes its seat out of world input.
+  The touch controls stay hidden. Android Back and Escape dismiss one
+  window and leave play running. For a joined dispenser or dropper the
+  usual container tick closes the mirror and tells the host. A builder
+  picking a site keeps the commission draft and uses the world controls.
+  Back in the commission window discards that draft. A pack awaiting a
+  close acknowledgement stays hidden. Handover still accounts for it
+  and for a commission during site selection. Tests include
+  `touch_back_dismisses_one_station_or_board_and_keeps_the_other_seat_free`,
+  `game_harness_touch_back_releases_a_shared_dispenser_and_dropper` and
+  `game_harness_a_joiner_cannot_open_an_economy_block`.
 - **The inventory grid fits without scrolling.** `craft_ui::viewport_points` intersects
   the seat’s view with egui’s usable area. `craft_ui_compact::plan_for_input` fits
   28 to 48 point slots with the crafting area above or beside the bag. Touch

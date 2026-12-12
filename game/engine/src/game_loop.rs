@@ -9810,28 +9810,7 @@ impl super::GameState {
             return true;
         }
         self.players.first().is_some_and(|p| {
-            p.crafting_ui.open
-                || p.dialogue_villager.is_some()
-                || p.dialogue_satoshi.is_some()
-                || p.pending_build_choice.is_some()
-                || p.pending_capture.is_some()
-                || p.pending_inspect.is_some()
-                || p.drafting_open()
-                || p.pending_plaque.is_some()
-                || p.open_furnace.is_some()
-                || p.open_vendor.is_some()
-                || p.open_chest.is_some()
-                || p.open_pack.is_some()
-                || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
-                || p.open_sign.is_some()
-                || p.open_book.is_some()
-                || p.open_site_board.is_some()
-                || p.open_work_stone.is_some()
-                || p.open_work_plaque.is_some()
-                || p.open_joined_work.is_some()
-                || p.open_arch.is_some()
-                || p.open_hearth.is_some()
-                || p.explorer_state.is_some()
+            p.own_panel_open() || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
         })
     }
 
@@ -9962,6 +9941,9 @@ impl super::GameState {
         }
         if p.open_chest.is_some() {
             p.open_chest = None;
+            return true;
+        }
+        if p.close_station_or_board() {
             return true;
         }
         if p.open_sign.is_some() {
@@ -21626,9 +21608,8 @@ impl super::GameState {
                         }
                     }
                 }
-            } else if self.players[pidx].open_commission_villager.is_some() {
+            } else if let Some(villager) = self.players[pidx].commission_dialog_target() {
                 // Spec 26 Phase 5 — Commission dialog.
-                let villager = self.players[pidx].open_commission_villager.unwrap();
                 let still_alive = self.ecs.contains(villager);
                 if !still_alive {
                     self.players[pidx].open_commission_villager = None;
