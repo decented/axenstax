@@ -385,6 +385,8 @@ fn non_mob_use(item: &Item, target: &UseTarget) -> bool {
         Item::Plan(_) => true,
         // Armour is equipped from the inventory screen, not by right-click.
         Item::Armour(_) => false,
+        // Tier 3 books — Use opens the book, whatever is in front.
+        Item::Book(_) => true,
         Item::Tool(tool) => match tool.tool_type {
             ToolType::Bow => target.arrows,
             ToolType::Slingshot => target.rubber_balls,

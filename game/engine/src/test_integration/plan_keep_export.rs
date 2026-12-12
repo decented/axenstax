@@ -282,7 +282,7 @@ fn re_exporting_a_raw_archive_rewrites_every_kept_body_and_removes_what_is_not_k
     let mut typed = washed(&design("Typed", 3));
     typed.name = "A title someone typed".into();
     let mut unsound = design("Unsound", 3);
-    unsound.cells.push(plan::CapturedCell { rx: 9, ry: 0, rz: 0, block_id: block::STONE });
+    unsound.cells.push(plan::CapturedCell { rx: 9, ry: 0, rz: 0, block_id: block::STONE, meta: 0 });
     let unsound = washed(&unsound);
     let stream_award = washed(&design("Stream Sentinel", 3));
     let mut after_stream = blob(&stream_award);

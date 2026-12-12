@@ -785,6 +785,14 @@ pub fn workstation_close_passes(
         && bindings.action_for(Context::Gameplay, binding) == Some(Action::Inventory)
 }
 
+/// Escape, and the Android Back key folded onto it, reaches the game even when egui consumed it because a
+/// button holds the keyboard focus: only a focused text field keeps it (the field's own Escape). Without this a
+/// phone's Back did nothing on the pause menu after the pause button was tapped (owner, 2026-12-11: the tapped
+/// button kept the focus, so every Back was dropped as consumed). `GameState::key_route` asks this.
+pub fn escape_passes(key: winit::keyboard::KeyCode, pressed: bool, text_edit_focused: bool) -> bool {
+    pressed && key == winit::keyboard::KeyCode::Escape && !text_edit_focused
+}
+
 /// Which toggled panels are open now (the ones a Gameplay toggle action opens and closes).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OpenPanels {
@@ -845,10 +853,39 @@ pub fn chat_prefix(bindings: &Bindings, binding: Binding) -> Option<&'static str
     }
 }
 
+/// The chat line a press opens chat with during play, if it opens chat at all: bound to Chat or
+/// Command ([`chat_prefix`]), in play (`playing`), in a world with commands on (`commands`), and with
+/// no window of player 0's open (`window_open`, `GameState::p0_ui_modal_open`). A window takes the
+/// keyboard: with the Book and Quill open and no page focused, T opened chat over it (device check
+/// 2026-12-11), and so did it over a sign, the Plan window and every other window but the inventory.
+pub fn chat_opens(bindings: &Bindings, binding: Binding, playing: bool, commands: bool, window_open: bool) -> Option<&'static str> {
+    if !playing || !commands || window_open {
+        return None;
+    }
+    chat_prefix(bindings, binding)
+}
+
 /// One log line for what a stored overrides map had that was ignored.
 pub fn log_ignored(ignored: &[String]) {
     if !ignored.is_empty() {
         log::warn!("Controls: ignored {} stored binding(s): {}", ignored.len(), ignored.join("; "));
+    }
+}
+
+#[cfg(test)]
+mod escape_tests {
+    use super::*;
+    use winit::keyboard::KeyCode;
+
+    #[test]
+    fn back_reaches_the_game_past_a_focused_button_but_not_past_a_text_field() {
+        assert!(escape_passes(KeyCode::Escape, true, false), "a focused button does not keep Back");
+        assert!(!escape_passes(KeyCode::Escape, true, true), "a text field keeps its Escape");
+        assert!(!escape_passes(KeyCode::Escape, false, false), "a release is not a press");
+        assert!(!escape_passes(KeyCode::KeyE, true, false), "only Escape");
+        // The routing it feeds: a consumed key that passes is Play; chat still keeps everything.
+        assert_eq!(route_key(false, !escape_passes(KeyCode::Escape, true, false)), KeyRoute::Play);
+        assert_eq!(route_key(true, false), KeyRoute::ReleaseOnly);
     }
 }
 
@@ -1223,6 +1260,21 @@ mod tests {
         assert_eq!(chat_prefix(&b, Binding::Key(KeyCode::KeyU)), Some(""));
         assert_eq!(chat_prefix(&b, Binding::Key(KeyCode::KeyT)), None, "T no longer opens chat");
         assert_eq!(chat_prefix(&b, Binding::Mouse(MouseButton::Forward)), Some("/"));
+    }
+
+    /// Device check 2026-12-11: T over an open book opened chat. No window of player 0's lets the chat
+    /// keys through; in play with none open they open chat as bound.
+    #[test]
+    fn the_chat_keys_open_nothing_while_a_window_is_open() {
+        let b = Bindings::defaults();
+        for key in [KeyCode::KeyT, KeyCode::Slash] {
+            let binding = Binding::Key(key);
+            assert_eq!(chat_opens(&b, binding, true, true, true), None, "{key:?} over an open window");
+            assert_eq!(chat_opens(&b, binding, false, true, false), None, "{key:?} out of play");
+            assert_eq!(chat_opens(&b, binding, true, false, false), None, "{key:?} with commands off");
+        }
+        assert_eq!(chat_opens(&b, Binding::Key(KeyCode::KeyT), true, true, false), Some(""));
+        assert_eq!(chat_opens(&b, Binding::Key(KeyCode::Slash), true, true, false), Some("/"));
     }
 
     #[test]

@@ -201,6 +201,7 @@ fn game_harness_d4_machines_construction_does_not_fake_a_power_transition() {
         ry: 0,
         rz: 0,
         block_id: block::ELECTRIC_LAMP_LIT,
+        meta: 0,
     }];
     game.state.world.construction_anchors.insert(
         anchor,

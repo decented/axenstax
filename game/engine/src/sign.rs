@@ -21,6 +21,12 @@ pub const SIGN_MAX_CHARS: usize = 120;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SignData {
     pub text: String,
+    /// Tier 3 books — who wrote the text (`writing::Writer`), for the reading rule. Not part of the
+    /// sign's own encoding (that stays the text alone, so every older save reads): the world save
+    /// keeps it in `WorldSave::sign_writers`, and a joiner is told only player-or-game. `None`: no
+    /// writer on record, read as another player's.
+    #[serde(skip)]
+    pub writer: Option<crate::writing::Writer>,
 }
 
 impl SignData {

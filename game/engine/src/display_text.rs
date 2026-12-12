@@ -45,6 +45,17 @@ pub fn sanitise_line(text: &str) -> String {
     sanitise(text, LINE_MAX_CHARS, LINE_MAX_BYTES)
 }
 
+/// A Plan's name as this screen shows it (Tier 3 books): a Plan's name can be typed by a player, so a
+/// screen whose typed chat is off (`writing::plan_names_hidden`) sees the generic
+/// [`crate::writing::PLAN_LABEL`] in its place, on every display (the bag, a frame, a plaque, a toast).
+pub fn plan_name(name: &str) -> String {
+    if crate::writing::plan_names_hidden() {
+        crate::writing::PLAN_LABEL.to_string()
+    } else {
+        sanitise_line(name)
+    }
+}
+
 /// An author or commissioner npub as shown on a screen: sanitised FIRST
 /// (hidden characters out, byte limit held), then shortened to `max` characters.
 /// Never shorten before sanitising: a cut could keep hidden characters and

@@ -11,7 +11,7 @@ pub(crate) fn body(n: u8, name: &str) -> PlanData {
         n,
         1,
         1,
-        (0..n).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: crate::block::STONE }).collect(),
+        (0..n).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 0 }).collect(),
     );
     p.authored_in = "survival".into();
     p
@@ -81,9 +81,10 @@ fn admission_refuses_a_plan_version_newer_than_it_knows() {
         p.version = v;
         admit(Incoming { plan: p, mark: None, ancestors: Vec::new() })
     };
-    assert!(at(MARKED_PLAN_VERSION).is_ok(), "the newest version it knows");
+    assert!(at(crate::plan::NEWEST_PLAN_VERSION).is_ok(), "the newest version it knows");
+    assert!(at(MARKED_PLAN_VERSION).is_ok());
     assert!(at(1).is_ok(), "an old Plan");
-    assert_eq!(at(MARKED_PLAN_VERSION + 1), Err(FileRefusal::Malformed));
+    assert_eq!(at(crate::plan::NEWEST_PLAN_VERSION + 1), Err(FileRefusal::Malformed));
     assert_eq!(at(200), Err(FileRefusal::Malformed));
     assert_eq!(FileRefusal::Malformed.words(), "That isn't a Plan file this game can open.");
 }
@@ -163,7 +164,7 @@ fn admission_and_export_strip_never_item_cells() {
         let mut p = body(2, "");
         p.height = 2;
         for (n, id) in ids.iter().enumerate() {
-            p.cells.push(CapturedCell { rx: n as u8, ry: 1, rz: 0, block_id: *id });
+            p.cells.push(CapturedCell { rx: n as u8, ry: 1, rz: 0, block_id: *id, meta: 0 });
         }
         p
     };

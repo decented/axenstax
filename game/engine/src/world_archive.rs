@@ -135,6 +135,10 @@ pub fn unpack_world_for_import(
     crate::gates::scrub(&mut save.gates);
     // Tier 3 S9-2 — and no incoming person in the Works (field 69): washed as a fork washes it.
     crate::works::save::wash(&mut save.works, crate::works::save::Boundary::Import);
+    // An external file cannot vouch for a sign, even one marked as the game's.
+    // Trials reinstates its own signs from the local layout on each visit.
+    save.sign_writers.clear();
+    crate::world_export::book_writers::wash_writers(&mut save);
     Ok((meta, save, images))
 }
 
@@ -188,6 +192,18 @@ pub fn profile_repack_failure(world_name: &str, err: &str) -> Result<(), String>
 pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
     let mut scratch = World::new();
     let (meta, save, images) = unpack_world(compressed, &mut scratch)?;
+    pack_world_for_export(&meta, save, &scratch, &images)
+}
+
+/// [`strip_secret_from_archive`] for the web build's share (a backup download, a profile bundle), which
+/// also carries none of the browser's writing (Tier 3 books, review finding 3): the web has no persona, so
+/// its signs and books name no writer that a reader could judge
+/// (`world_export::book_writers::strip_unrecorded_writing`). The game's own signs stay.
+#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+pub fn strip_for_web_share(compressed: &[u8]) -> Result<Vec<u8>, String> {
+    let mut scratch = World::new();
+    let (meta, mut save, images) = unpack_world(compressed, &mut scratch)?;
+    crate::world_export::book_writers::strip_unrecorded_writing(&mut save);
     pack_world_for_export(&meta, save, &scratch, &images)
 }
 
@@ -642,6 +658,7 @@ pub(crate) mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         }
     }
 
@@ -699,6 +716,64 @@ pub(crate) mod tests {
         // An incoming file that still carries it is dropped on import.
         let (_, imported, _) = unpack_world_for_import(&owner, &mut World::new()).expect("import");
         assert!(imported.block_authors.is_none(), "an import never adopts a file's author table");
+    }
+
+    #[test]
+    fn local_signs_keep_their_writers_but_file_imports_trust_no_writer() {
+        use crate::save::{SavedSign, SavedSignWriter, SavedSlot};
+        use crate::writing::{Reader, Writer};
+
+        let mut save = minimal_world_save(1);
+        let me = [7; 32];
+        let mut book = crate::book::BookData::blank();
+        book.write_page(0, "Directions", Some(&me)).unwrap();
+        save.inventory = vec![SavedSlot::Book { data: book }];
+        for (x, writer) in [(1, Writer::Game), (2, Writer::Persona(me))] {
+            let mut data = crate::sign::SignData::new();
+            data.set_text("Sign text");
+            save.signs.push(SavedSign { x, y: 80, z: 0, data });
+            save.sign_writers.push(SavedSignWriter { x, y: 80, z: 0, writer });
+        }
+        let bytes = pack_world(&WorldMeta::new("signs"), &save, &World::new(), &[]).unwrap();
+        let (_, local, _) = unpack_world_to_play(&bytes, &mut World::new()).unwrap();
+        assert_eq!(local.sign_writers, save.sign_writers);
+        assert_eq!(local.inventory, save.inventory);
+
+        let mut world = World::new();
+        let (_, imported, _) = unpack_world_for_import(&bytes, &mut world).unwrap();
+        assert!(imported.sign_writers.is_empty());
+        let SavedSlot::Book { data } = &imported.inventory[0] else { panic!("a book") };
+        assert_eq!(data.writer, None);
+        assert_eq!(data.page(0), "Directions");
+        crate::save::apply_world_save_state(&mut world, &imported);
+        for x in [1, 2] {
+            let sign = world.sign_at((x, 80, 0)).unwrap();
+            assert_eq!(sign.text, "Sign text");
+            assert!(!Reader::blocked(Some(me)).shows(sign.writer.as_ref()));
+            assert!(!Reader::approved(Some(me), vec![me]).shows(sign.writer.as_ref()));
+        }
+    }
+
+    #[test]
+    fn only_the_local_trials_layout_restores_the_game_mark_on_an_imported_sign() {
+        let layout = crate::trials_island_build::layout_for(&crate::trials::TrialBests::default());
+        let sign = layout.signs.first().expect("island sign");
+        let [x, y, z] = sign.pos;
+        let mut save = minimal_world_save(1);
+        let mut data = crate::sign::SignData::new();
+        data.set_text("From the file");
+        save.signs.push(crate::save::SavedSign { x, y, z, data });
+        save.sign_writers.push(crate::save::SavedSignWriter { x, y, z, writer: crate::writing::Writer::Game });
+        let bytes = pack_world(&WorldMeta::new("island"), &save, &World::new(), &[]).unwrap();
+        let mut world = World::new();
+        let (_, imported, _) = unpack_world_for_import(&bytes, &mut world).unwrap();
+        crate::save::apply_world_save_state(&mut world, &imported);
+        assert_eq!(world.sign_at((x, y, z)).unwrap().writer, None);
+        let side = crate::chunk::CHUNK_SIZE as i32;
+        crate::trials_island_build::apply_column(&mut world, &layout, x.div_euclid(side), z.div_euclid(side));
+        let restored = world.sign_at((x, y, z)).unwrap();
+        assert_eq!(restored.text, sign.text);
+        assert_eq!(restored.writer, Some(crate::writing::Writer::Game));
     }
 
     /// Tier 3 S9-1 fix round (Codex major) — a Work Plaque or a Ribbon is never an item: an export writes none

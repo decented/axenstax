@@ -490,7 +490,7 @@ mod tests {
     }
 
     fn cell(x: u8, y: u8, z: u8, b: BlockId) -> CapturedCell {
-        CapturedCell { rx: x, ry: y, rz: z, block_id: b }
+        CapturedCell { rx: x, ry: y, rz: z, block_id: b, meta: 0 }
     }
 
     #[test]

@@ -274,7 +274,7 @@ pub(crate) fn fixture() -> Fixture {
     save.raid_kills = vec![((0, 0), 0, 3)];
     save.signs = vec![SavedSign {
         x: 60, y: 80, z: 50,
-        data: crate::sign::SignData { text: "Keep out, said the goose".into() },
+        data: crate::sign::SignData { text: "Keep out, said the goose".into(), writer: None },
     }];
     let mut authors = crate::authorship::Authorship::new();
     authors.set((0, 0, 0), 1, Some(&crate::authorship::AuthorKey::Npub(npub.clone())));
@@ -643,7 +643,7 @@ fn no_production_plan_has_an_author() {
     clean("small_hut", &PlanData::small_hut());
     clean(
         "from_imported",
-        &PlanData::from_imported("Imported".into(), 1, 1, 1, vec![plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE }]),
+        &PlanData::from_imported("Imported".into(), 1, 1, 1, vec![plan::CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }]),
     );
     clean("the Satoshi starter hut", &crate::satoshi::starter_hut_plan());
     // The bundled registry (village generation's plans, with their synthetic self-links).

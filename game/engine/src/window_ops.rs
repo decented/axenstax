@@ -681,7 +681,7 @@ impl<const UNITS: u32, const TICKS_PER_UNIT: u32> Bucket<UNITS, TICKS_PER_UNIT> 
 /// (`ServerPlayer::container_sent`).
 #[derive(Clone, Debug, Default)]
 pub struct ContainerViews {
-    /// v119 — bound to this opening only. A close makes these unusable.
+    /// v120 — bound to this opening only. A close makes these unusable.
     #[cfg(not(target_arch = "wasm32"))]
     pub plan_stops: [Option<crate::plan_stop::Pending>; 2],
     /// The kind of the real container `ServerPlayer::open_container` names.

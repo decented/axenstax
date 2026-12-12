@@ -505,6 +505,12 @@ pub struct WorldSave {
     /// APPEND LAST.
     #[serde(default)]
     pub works: Option<crate::works::state::SavedWorksBlob>,
+    /// Tier 3 books: who wrote each sign (`SavedSignWriter`), for the reading rule (`writing::Reader`).
+    /// A sign with no row has no writer on record (it predates this field) and reads as another
+    /// player's. Kept on the machine that owns the world; a joiner is told only whether a sign is a
+    /// player's or the game's (`PushedEntity::Sign`). Sorted by position. APPEND LAST.
+    #[serde(default)]
+    pub sign_writers: Vec<SavedSignWriter>,
 }
 
 impl WorldSave {
@@ -554,7 +560,10 @@ impl WorldSave {
             gates: _,
             // The rows in the order they were chosen (one table, no hash map), or a sleeping world's as loaded.
             works: _,
+            // Sorted below.
+            sign_writers,
         } = self;
+        sign_writers.sort_by_key(|w| (w.x, w.y, w.z));
         if let Some(ru) = region_use {
             ru.regions.sort_by_key(|(key, _)| *key);
         }
@@ -886,6 +895,25 @@ pub struct SavedSign {
     pub data: crate::sign::SignData,
 }
 
+/// Tier 3 books — the writer of one sign (`WorldSave::sign_writers`).
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SavedSignWriter {
+    pub x: i32,
+    pub y: i32,
+    pub z: i32,
+    pub writer: crate::writing::Writer,
+}
+
+/// The writer rows of a world's signs, sorted by position.
+pub fn capture_sign_writers(world: &crate::world::World) -> Vec<SavedSignWriter> {
+    let mut rows: Vec<SavedSignWriter> = world
+        .iter_signs()
+        .filter_map(|((x, y, z), s)| s.writer.map(|writer| SavedSignWriter { x, y, z, writer }))
+        .collect();
+    rows.sort_by_key(|w| (w.x, w.y, w.z));
+    rows
+}
+
 /// Solo Buildout Wave 2c — one serialised Item Frame. Position + framed item.
 #[derive(Serialize, Deserialize, Clone)]
 pub struct SavedItemFrame {
@@ -1006,6 +1034,9 @@ pub enum SavedSlot {
         material: crate::armour::ArmourMaterial,
         durability: u16,
     },
+    /// Tier 3 books — a Book and Quill or a Written Book. Never stacks. Appended after Armour
+    /// (save layout revision 19).
+    Book { data: crate::book::BookData },
 }
 
 // ---------------------------------------------------------------------------
@@ -1115,6 +1146,7 @@ impl LegacyWorldSave {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
             // Legacy saves predate Spec 34 — no tip jars.
             tip_jars: Vec::new(),
             auctions: Vec::new(),
@@ -2027,6 +2059,7 @@ fn saved_slot_of(stack: Option<&ItemStack>) -> SavedSlot {
                 material: a.material,
                 durability: a.durability,
             },
+            Item::Book(b) => SavedSlot::Book { data: b.clone() },
         },
         None => SavedSlot::Empty,
     }
@@ -2574,6 +2607,7 @@ pub fn try_build_world_save(
         plan_marks: crate::plan_tables::capture_marks(world),
         gates: crate::gates::capture(world),
         works: crate::works::save::capture(world),
+        sign_writers: capture_sign_writers(world),
         block_authors: world.authors.to_saved(),
         region_use: world.use_record.to_saved(),
         plan_builds: world.plan_builds.to_saved(),
@@ -3007,6 +3041,7 @@ fn deserialize_world_save_tolerant_reporting(
         plan_marks: tail.field(&mut cur, "plan_marks"),
         gates: tail.field(&mut cur, "gates"),
         works: tail.works(&mut cur),
+        sign_writers: tail.field(&mut cur, "sign_writers"),
     };
     // The clock's `/weather clear` hold lives in the appended field; fold it
     // into the clock every reader looks at (one place on read, `save` builds
@@ -3045,6 +3080,7 @@ fn absent_tail_encoded_len(s: &WorldSave, read: u32) -> Option<usize> {
             67 => size(bincode::serialized_size(&s.plan_marks))?,
             68 => size(bincode::serialized_size(&s.gates))?,
             69 => size(bincode::serialized_size(&s.works))?,
+            70 => size(bincode::serialized_size(&s.sign_writers))?,
             _ => return None,
         };
         Some(total + n)
@@ -3552,6 +3588,12 @@ fn restore_world_save_state(world: &mut World, save: &WorldSave) {
     for s in &save.signs {
         world.insert_sign((s.x, s.y, s.z), s.data.clone());
     }
+    // Tier 3 books — each sign's writer, where one is on record.
+    for w in &save.sign_writers {
+        if let Some(sign) = world.sign_at_mut((w.x, w.y, w.z)) {
+            sign.writer = Some(w.writer);
+        }
+    }
     // Wave 2c — restore Item Frame block-entities.
     for f in &save.item_frames {
         world.insert_item_frame((f.x, f.y, f.z), f.data.clone());
@@ -3762,6 +3804,7 @@ fn stack_from_saved(slot: &SavedSlot) -> Option<ItemStack> {
             piece.durability = *durability;
             Some(ItemStack { item: Item::Armour(piece), count: 1 })
         }
+        SavedSlot::Book { data } => Some(ItemStack { item: Item::Book(data.clone().clamped()), count: 1 }),
     }
 }
 
@@ -5597,13 +5640,21 @@ pub fn format_size(bytes: u64) -> String {
 /// Shared test helper: build the smallest valid [`WorldSave`] that bincode will
 /// accept.  Exposed `pub(crate)` so both `world_archive` and `native_world_io`
 /// can use it without duplicating the field list.
+/// Test fixtures: drop field 70 (Tier 3 books' `sign_writers`, empty: an 8-byte zero length) from the end of a
+/// body this build wrote, so the fixture is what a build before field 70 wrote.
+#[cfg(test)]
+pub(crate) fn strip_sign_writers(body: &mut Vec<u8>) {
+    assert!(body.ends_with(&[0; 8]), "field 70 is the last field of the body, and empty");
+    body.truncate(body.len() - 8);
+}
+
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 65
 /// (`plan_keep`) wrote (fields 65 to 68 cut), the same 64 fields, so it can be labelled with an older footer.
 #[cfg(test)]
 pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works)).expect("fields 65 to 69 encode");
-    assert!(body.ends_with(&fields), "fields 65 to 69 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers)).expect("fields 65 to 70 encode");
+    assert!(body.ends_with(&fields), "fields 65 to 70 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
@@ -5612,8 +5663,8 @@ pub(crate) fn body_before_plan_keep(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates, &save.works)).expect("fields 66 to 69 encode");
-    assert!(body.ends_with(&fields), "fields 66 to 69 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.plan_makers, &save.plan_marks, &save.gates, &save.works, &save.sign_writers)).expect("fields 66 to 70 encode");
+    assert!(body.ends_with(&fields), "fields 66 to 70 are the last fields of the body");
     body[..body.len() - fields.len()].to_vec()
 }
 
@@ -5622,8 +5673,8 @@ pub(crate) fn body_before_plan_tables(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let field = bincode::serialize(&save.works).expect("field 69 encodes");
-    assert!(body.ends_with(&field), "field 69 is the last field of the body");
+    let field = bincode::serialize(&(&save.works, &save.sign_writers)).expect("fields 69 and 70 encode");
+    assert!(body.ends_with(&field), "fields 69 and 70 are the last fields of the body");
     body[..body.len() - field.len()].to_vec()
 }
 
@@ -5632,8 +5683,8 @@ pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
 #[cfg(test)]
 pub(crate) fn body_before_gates(body: &[u8]) -> Vec<u8> {
     let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
-    let fields = bincode::serialize(&(&save.gates, &save.works)).expect("fields 68 and 69 encode");
-    assert!(body.ends_with(&fields), "fields 68 and 69 are the last fields of the body");
+    let fields = bincode::serialize(&(&save.gates, &save.works, &save.sign_writers)).expect("fields 68 to 70 encode");
+    assert!(body.ends_with(&fields), "fields 68 to 70 are the last fields of the body");
     let field = fields;
     body[..body.len() - field.len()].to_vec()
 }
@@ -5710,6 +5761,7 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
     }
 }
 
@@ -5968,6 +6020,7 @@ mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -6495,6 +6548,7 @@ mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         };
         let mut bytes = bincode::serialize(&save).unwrap();
         bytes.extend_from_slice(&[0xFFu8; 16]); // pretend: a future field's bytes
@@ -6778,7 +6832,8 @@ mod tests {
             None::<crate::works::state::SavedWorksBlob>,
         ))
         .unwrap() as usize;
-        bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes));
+        // + 8: Tier 3 books' `sign_writers` (field 70, an empty Vec's length).
+        bytes.truncate(bytes.len() - (8 * 15 + 2 + satoshi_bytes + option_tail_bytes + 8));
         assert!(
             deserialize_world_save_tolerant(&bytes).is_err(),
             "mid-field EOF on a `?` tail field must propagate, not be swallowed"
@@ -7244,7 +7299,7 @@ mod tests {
             x: 4,
             y: 65,
             z: -2,
-            data: crate::sign::SignData { text: "Welcome home".to_string() },
+            data: crate::sign::SignData { text: "Welcome home".to_string(), writer: None },
         }];
         let bytes = bincode::serialize(&save).unwrap();
         let back = read_world_save(&bytes).expect("decode");
@@ -7462,6 +7517,7 @@ mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         };
         assert_eq!(save.face_overlays.len(), 1, "one wallpaper face");
         assert_eq!(save.face_blueprints.len(), 1, "one blueprint face");
@@ -7580,6 +7636,7 @@ mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         };
 
         // Encode, then decode through the REAL production path.
@@ -7777,6 +7834,7 @@ mod tests {
             plan_marks: None,
             gates: None,
             works: None,
+            sign_writers: Vec::new(),
         };
         let bytes = bincode::serialize(&save).unwrap();
         let back: WorldSave = bincode::deserialize(&bytes).unwrap();
@@ -8419,6 +8477,7 @@ mod tests {
         // Cut `rig_clips` mid-length-prefix (the sixteen `Option`s after it are one
         // byte each, so 17 lands one byte into its prefix).
         let mut bytes = bincode::serialize(&minimal_world_save_for_tests(9)).unwrap();
+        crate::save::strip_sign_writers(&mut bytes); // field 70 (Tier 3 books): an older writer had none
         bytes.truncate(bytes.len() - 18);
         fs::write(dir.join("world.dat"), &bytes).unwrap();
 
@@ -8537,14 +8596,14 @@ mod tests {
     fn older_version_footer_is_stripped_before_the_tail_decode() {
         // Accepted c280f41f wrote 52 fields, layout revision 0, footer 52.
         // Its last field was rig_clips; the later optional positional fields are
-        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers, plan_marks, gates and works. No new nested mob carrier enters this fixture.
-        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 69, "re-find the known 52-field fixture if another field appends");
+        // local_personal, quest_world, worldgen_version, authority_clock, block_authors, region_use, plan_builds, plot_succession, site_boards, weather_clear_until, player_offhands, places, plan_keep, plan_makers, plan_marks, gates, works and sign_writers. No new nested mob carrier enters this fixture.
+        assert_eq!(crate::save_format::WORLD_SAVE_FIELD_COUNT, 70, "re-find the known 52-field fixture if another field appends");
         let mut save = minimal_world_save_for_tests(9);
         save.rig_clips = vec![crate::anim_set::AnimClip::Bounce];
         assert!(save.saved_mobs.is_empty());
         assert!(save.local_personal.is_none());
-        let appended_none = bincode::serialize(&((&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession), (&save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works))).unwrap();
-        assert_eq!(appended_none, [0; 17], "the seventeen appended optional fields each encode None as one byte");
+        let appended_none = bincode::serialize(&((&save.local_personal, &save.quest_world, &save.worldgen_version, &save.authority_clock, &save.block_authors, &save.region_use, &save.plan_builds, &save.plot_succession), (&save.site_boards, &save.weather_clear_until, &save.player_offhands, &save.places, &save.plan_keep, &save.plan_makers, &save.plan_marks, &save.gates, &save.works), &save.sign_writers)).unwrap();
+        assert_eq!(appended_none, [0; 25], "the seventeen appended optional fields each encode None as one byte, and the empty sign writers as an 8-byte length");
         let mut bytes = bincode::serialize(&save).unwrap();
         assert!(bytes.ends_with(&appended_none));
         bytes.truncate(bytes.len() - appended_none.len());
@@ -8655,6 +8714,7 @@ mod tests {
             crate::places::state::PlaceKey::new(0, 0),
             (9, 64, 10),
         )]));
+        save.sign_writers = vec![SavedSignWriter { x: 9, y: 64, z: 11, writer: crate::writing::Writer::Game }];
         save
     }
 
@@ -8665,8 +8725,9 @@ mod tests {
         let save = save_with_populated_tail(seed);
         let mut expected = save_with_populated_tail(seed);
         let mut body = bincode::serialize(&save).unwrap();
-        for index in (n + 1..=69).rev() {
+        for index in (n + 1..=70).rev() {
             let len = match index {
+                70 => { expected.sign_writers = Vec::new(); bincode::serialize(&save.sign_writers).unwrap().len() }
                 69 => { expected.works = None; bincode::serialize(&save.works).unwrap().len() }
                 68 => { expected.gates = None; bincode::serialize(&save.gates).unwrap().len() }
                 67 => { expected.plan_marks = None; bincode::serialize(&save.plan_marks).unwrap().len() }
@@ -8724,7 +8785,7 @@ mod tests {
     /// none carries the new block id, so the older footers lose nothing.
     #[test]
     fn footer_72_71_and_70_saves_from_before_cobbled_deepslate_still_load() {
-        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 87, "the build under test writes footer 87");
+        assert_eq!(crate::save_format::SAVE_FORMAT_VERSION, 89, "the build under test writes footer 89");
         // Footer 73 twice: main 0.2.42's (63 fields + revision 10) and Tier 3 S1's dev save
         // (64 fields + revision 9); both decode through the table's two counts.
         for (version, fields) in [(73u32, 63u32), (73, 64), (72, 63), (71, 63), (70, 62)] {
@@ -8785,7 +8846,7 @@ mod tests {
             .map(|(i, data)| SavedPowerDevice { x: i as i32, y: 64 + i as i32, z: -(i as i32), data })
             .collect();
         // Rows in every field the devices sit in front of.
-        save.signs = vec![SavedSign { x: 3, y: 64, z: 3, data: crate::sign::SignData { text: "after the devices".into() } }];
+        save.signs = vec![SavedSign { x: 3, y: 64, z: 3, data: crate::sign::SignData { text: "after the devices".into(), writer: None } }];
         save.item_frames = vec![SavedItemFrame { x: 4, y: 64, z: 4, data: Default::default() }];
         save.locked_slots = vec![3, 9, 17];
         save.composters = vec![SavedComposter { x: 5, y: 64, z: 5, data: Default::default() }];
@@ -8798,7 +8859,9 @@ mod tests {
         save.plan_marks = None;
         save.gates = None;
         save.works = None;
+        save.sign_writers = Vec::new();
         let mut old = bincode::serialize(&save).unwrap();
+        crate::save::strip_sign_writers(&mut old); // field 70 (Tier 3 books): an older writer had none
         assert_eq!(old.pop(), Some(0), "the absent Works (field 69) are one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 68 is one None byte");
         assert_eq!(old.pop(), Some(0), "an absent field 67 is one None byte");
@@ -9028,7 +9091,7 @@ mod tests {
             x: 0,
             y: 0,
             z: 0,
-            data: crate::sign::SignData { text: String::from_utf8(MARK.to_vec()).unwrap() },
+            data: crate::sign::SignData { text: String::from_utf8(MARK.to_vec()).unwrap(), writer: None },
         });
         let mut bytes = bincode::serialize(&save).unwrap();
         let at = bytes.windows(MARK.len()).position(|w| w == MARK).unwrap();
@@ -9065,5 +9128,77 @@ mod tests {
         assert_eq!(decode_bounded::<String>(&mut cur).unwrap(), "hi");
         assert_eq!(cur.position(), 14, "nothing after the field is read");
         assert_eq!(decode_bounded::<[u8; 5]>(&mut cur).unwrap(), [0xAB; 5]);
+    }
+}
+
+/// Tier 3 books — a book in a bag and a sign's writer survive the world save (save format 89).
+#[cfg(test)]
+mod book_save_tests {
+    use super::*;
+    use crate::book::BookData;
+    use crate::writing::Writer;
+
+    fn written() -> BookData {
+        let mut b = BookData::blank();
+        b.write_page(0, "The quarry is north.", Some(&[9; 32])).unwrap();
+        b.write_page(1, "Bring a pickaxe.", Some(&[9; 32])).unwrap();
+        b.sign("Directions", Some(&[9; 32])).unwrap();
+        b
+    }
+
+    #[test]
+    fn a_written_book_round_trips_through_its_saved_slot() {
+        for book in [BookData::blank(), written()] {
+            let stack = ItemStack { item: Item::Book(book.clone()), count: 1 };
+            let saved = saved_slot_of(Some(&stack));
+            let bytes = bincode::serialize(&saved).unwrap();
+            let back: SavedSlot = bincode::deserialize(&bytes).unwrap();
+            assert_eq!(stack_from_saved(&back), Some(stack));
+        }
+    }
+
+    #[test]
+    fn a_saved_book_past_the_caps_is_clamped_when_read() {
+        let big = BookData { pages: vec!["x".repeat(1000); 50], writer: Some([1; 32]), title: None };
+        let got = stack_from_saved(&SavedSlot::Book { data: big }).unwrap();
+        let Item::Book(b) = got.item else { panic!("a book") };
+        assert_eq!(b.pages.len(), crate::book::BOOK_MAX_PAGES);
+        assert!(b.pages.iter().all(|p| p.chars().count() == crate::book::PAGE_MAX_CHARS));
+    }
+
+    #[test]
+    fn a_world_save_keeps_its_books_and_sign_writers() {
+        let mut save = minimal_world_save_for_tests(3);
+        save.inventory = vec![SavedSlot::Book { data: written() }];
+        save.signs = vec![SavedSign { x: 1, y: 64, z: 2, data: crate::sign::SignData { text: "Hi".into(), writer: None } }];
+        save.sign_writers = vec![SavedSignWriter { x: 1, y: 64, z: 2, writer: Writer::Persona([4; 32]) }];
+        let bytes = crate::save_format::encode_world_save(&save).unwrap();
+        let back = read_world_save(&bytes).expect("reads");
+        assert_eq!(back.inventory, save.inventory);
+        assert_eq!(back.sign_writers, save.sign_writers);
+        // Restored onto a world, the writer lands on the sign; a captured world writes it back.
+        let mut world = crate::world::World::new();
+        for s in &back.signs {
+            world.insert_sign((s.x, s.y, s.z), s.data.clone());
+        }
+        for w in &back.sign_writers {
+            if let Some(sign) = world.sign_at_mut((w.x, w.y, w.z)) {
+                sign.writer = Some(w.writer);
+            }
+        }
+        assert_eq!(world.sign_at((1, 64, 2)).unwrap().writer, Some(Writer::Persona([4; 32])));
+        assert_eq!(capture_sign_writers(&world), save.sign_writers);
+    }
+
+    #[test]
+    fn a_sign_keeps_its_old_encoding() {
+        // The writer is not part of a sign's own bytes, so a sign saved before writers were kept reads.
+        let mut s = crate::sign::SignData::new();
+        s.set_text("old");
+        s.writer = Some(Writer::Game);
+        let bytes = bincode::serialize(&s).unwrap();
+        assert_eq!(bytes, bincode::serialize(&"old".to_string()).unwrap());
+        let back: crate::sign::SignData = bincode::deserialize(&bytes).unwrap();
+        assert_eq!((back.text.as_str(), back.writer), ("old", None));
     }
 }

@@ -55,8 +55,8 @@ fn old_plan() -> PlanData {
         depth: 1,
         height: 1,
         cells: vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: 1 },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: 4 },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: 1, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: 4, meta: 0 },
         ],
         authored_in: "survival".into(),
         develop_state: DevelopState::Latent { exposure_ticks: 7 },
@@ -290,4 +290,152 @@ fn a_version_2_plan_with_no_mark_encodes_and_decodes() {
     p.set_mark(MarkKey([0x11; 32]));
     assert_eq!(p.version, MARKED_PLAN_VERSION, "set_mark leaves a version-2 Plan's version alone");
     assert_eq!(crate::plan_wash::design_hash(&p), hash, "so its design hash is unchanged");
+}
+
+// ── Block state (`CapturedCell::meta`, version 3) ────────────────────
+
+/// The design hash exactly as it was written before block state: the domain, the four sizes, then five bytes a
+/// cell. Built here by hand, not by `plan_wash::design_hash`.
+fn design_hash_before_state(p: &PlanData) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"AxeNStax/plan-design/v1");
+    h.update([p.version, p.width, p.depth, p.height]);
+    for c in &p.cells {
+        h.update([c.rx, c.ry, c.rz]);
+        h.update(c.block_id.to_le_bytes());
+    }
+    h.finalize().into()
+}
+
+/// A Plan with a stair facing east and a door: version 3.
+fn stated_plan() -> PlanData {
+    let mut p = old_plan();
+    p.cells[0] = CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE_STAIRS, meta: crate::meta::with_facing(0, crate::meta::Facing::East) };
+    p.cells[1] = CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_DOOR, meta: crate::meta::with_facing(0, crate::meta::Facing::North) };
+    p.lift_for_state();
+    p
+}
+
+/// Old Plans (version 1, and version 2 marked or not) still decode, re-encode byte for byte, carry no state and
+/// hash exactly as before block state: the design hash, the marker and the content hash are unchanged, and
+/// `lift_for_state` leaves a Plan with no state at its version.
+#[test]
+fn an_old_plan_has_no_state_and_hashes_as_before() {
+    let v1: PlanData = bincode::deserialize(&old_plan_bytes()).unwrap();
+    assert!(v1.cells.iter().all(|c| c.meta == 0));
+    assert_eq!(bincode::serialize(&v1).unwrap(), old_plan_bytes());
+    assert_eq!(crate::plan_wash::design_hash(&v1), design_hash_before_state(&v1));
+    let mut lifted = v1.clone();
+    lifted.lift_for_state();
+    assert_eq!(lifted, v1, "no state, no lift");
+
+    let mut v2 = old_plan();
+    v2.set_mark(MarkKey([3; 32]));
+    let mut v2_bytes = old_plan_bytes();
+    v2_bytes[0] = MARKED_PLAN_VERSION;
+    v2_bytes.push(1);
+    v2_bytes.extend_from_slice(&[3; 32]);
+    assert_eq!(bincode::serialize(&v2).unwrap(), v2_bytes, "a marked version-2 Plan encodes as before");
+    let back: PlanData = bincode::deserialize(&v2_bytes).unwrap();
+    assert_eq!(back, v2);
+    assert_eq!(crate::plan_wash::design_hash(&back), design_hash_before_state(&back));
+    // The marker and the content hash are SHA-256 of these unchanged bytes.
+    use sha2::{Digest, Sha256};
+    let marker: [u8; 32] = Sha256::digest(&v2_bytes).into();
+    assert_eq!(crate::plan::marker(&back), marker);
+}
+
+/// A Plan with state is version 3: its bytes are the version-2 bytes (version byte 3, the mark's tag) and then
+/// one state byte a cell, length first; it decodes back with its state, and its design hash reads the state.
+#[test]
+fn a_plan_with_state_carries_one_byte_a_cell_after_the_mark() {
+    let p = stated_plan();
+    assert_eq!(p.version, crate::plan::META_PLAN_VERSION);
+    let bytes = bincode::serialize(&p).unwrap();
+    let mut flat = p.clone();
+    for c in &mut flat.cells {
+        c.meta = 0;
+    }
+    flat.version = MARKED_PLAN_VERSION;
+    let mut expected = bincode::serialize(&flat).unwrap();
+    expected[0] = crate::plan::META_PLAN_VERSION;
+    expected.extend_from_slice(&2u64.to_le_bytes());
+    expected.extend(p.cells.iter().map(|c| c.meta));
+    assert_eq!(bytes, expected);
+    assert_eq!(bincode::deserialize::<PlanData>(&bytes).unwrap(), p);
+    // Marked, the mark comes first and the state after it.
+    let mut marked = p.clone();
+    marked.set_mark(MarkKey([9; 32]));
+    assert_eq!(marked.version, crate::plan::META_PLAN_VERSION, "a mark does not lower the version");
+    let back: PlanData = bincode::deserialize(&bincode::serialize(&marked).unwrap()).unwrap();
+    assert_eq!(back, marked);
+    // The state is in the design: the same cells turned another way are another design.
+    let mut other = p.clone();
+    other.cells[0].meta = crate::meta::with_facing(0, crate::meta::Facing::West);
+    assert_ne!(crate::plan_wash::design_hash(&other), crate::plan_wash::design_hash(&p));
+    assert_ne!(crate::plan::marker(&other), crate::plan::marker(&p));
+}
+
+/// The decoder refuses a state list of the wrong length or a missing one, a strict decoder refuses trailing
+/// bytes, and an older build's reader (which stops after the mark) is left with bytes over, so a strict reader
+/// there refuses a version-3 body instead of misreading it.
+#[test]
+fn the_state_list_is_checked() {
+    use bincode::Options;
+    let strict = || bincode::DefaultOptions::new().with_fixint_encoding().reject_trailing_bytes();
+    let p = stated_plan();
+    let bytes = bincode::serialize(&p).unwrap();
+    assert_eq!(strict().deserialize::<PlanData>(&bytes).unwrap(), p);
+    let mut short = bytes.clone();
+    short.pop();
+    assert!(bincode::deserialize::<PlanData>(&short).is_err(), "a byte missing");
+    let mut wrong = bytes[..bytes.len() - 10].to_vec();
+    wrong.extend_from_slice(&1u64.to_le_bytes());
+    wrong.push(p.cells[0].meta);
+    assert!(bincode::deserialize::<PlanData>(&wrong).is_err(), "one byte for two cells");
+    let mut extra = bytes.clone();
+    extra.push(0);
+    assert!(strict().deserialize::<PlanData>(&extra).is_err());
+    // A version-2 reader stops after the mark: the state list is left over.
+    let mut as_v2 = bytes.clone();
+    as_v2[0] = MARKED_PLAN_VERSION;
+    assert!(strict().deserialize::<PlanData>(&as_v2).is_err(), "a version-2 read of a version-3 body has bytes over");
+}
+
+/// State is never dropped in silence: encoding a cell's state in a Plan of an older version is an error, and
+/// the by-name form refuses it too. The by-name form writes `meta` only when not 0, and reads old JSON cells.
+#[test]
+fn a_state_needs_version_3_and_the_by_name_form_writes_it_only_when_set() {
+    let mut p = stated_plan();
+    p.version = MARKED_PLAN_VERSION;
+    assert!(bincode::serialize(&p).is_err());
+    let json = r#"{"rx":0,"ry":0,"rz":0,"block_id":1}"#;
+    let cell: CapturedCell = serde_json::from_str(json).unwrap();
+    assert_eq!(cell.meta, 0);
+    assert_eq!(serde_json::to_string(&cell).unwrap(), json, "an old cell writes as it always did");
+    let stated = stated_plan();
+    let text = serde_json::to_string(&stated).unwrap();
+    assert!(text.contains("\"meta\":"));
+    assert_eq!(serde_json::from_str::<PlanData>(&text).unwrap(), stated);
+    let low = text.replacen("\"version\":3", "\"version\":2", 1);
+    assert!(serde_json::from_str::<PlanData>(&low).is_err(), "a version-2 Plan carries no state");
+}
+
+/// Soundness covers the new bytes: a state a capture would not keep (running state) is unsound, and so is any
+/// state on a Plan of an older version.
+#[test]
+fn soundness_covers_the_state() {
+    let blocks = crate::plan_wash::blocks();
+    let p = stated_plan();
+    assert!(crate::plan_wash::is_sound(&p, blocks));
+    let mut running = p.clone();
+    running.cells[0].meta |= crate::meta::with_aux(0, 0b111);
+    assert!(!crate::plan_wash::is_sound(&running, blocks), "a stair's stray aux bits");
+    let mut stone = p.clone();
+    stone.cells[1] = CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 4 };
+    assert!(!crate::plan_wash::is_sound(&stone, blocks), "a stone has no state");
+    let mut old = p.clone();
+    old.version = MARKED_PLAN_VERSION;
+    assert!(!crate::plan_wash::is_sound(&old, blocks));
 }

@@ -315,7 +315,7 @@ fn a_guide_opened_by_the_confirmation_uses_the_stamps_destinations_and_gathers_o
     let anchor = prepare_site(&mut h, edge - 2);
     for rot in 0..4u8 {
         let cells = plan::rotate_cells(&design.cells, rot, design.width, design.depth);
-        let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers);
+        let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers, crate::plan::META_PLAN_VERSION);
         for c in &cells {
             let at = plan::stamp_destination(anchor, c);
             assert_eq!([guide.origin[0] + i32::from(c.rx), guide.origin[1] + i32::from(c.ry), guide.origin[2] + i32::from(c.rz)], [at.0, at.1, at.2], "rot {rot}");
@@ -327,8 +327,8 @@ fn a_guide_opened_by_the_confirmation_uses_the_stamps_destinations_and_gathers_o
         let at = plan::stamp_destination(anchor, c);
         h.server.world.set_block(at.0, at.1, at.2, block::STONE);
     }
-    let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers);
-    let statuses = build_guide::verify(&guide.cells, guide.origin, |x, y, z| h.server.world.get_block(x, y, z));
+    let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers, crate::plan::META_PLAN_VERSION);
+    let statuses = guide.verify(|x, y, z| (h.server.world.get_block(x, y, z), h.server.world.meta_at(x, y, z)));
     assert!(statuses.iter().all(|(_, s)| *s == CellStatus::Correct), "every cell is Correct at the stamp's height: {statuses:?}");
     for c in &cells {
         let at = plan::stamp_destination(anchor, c);
@@ -336,13 +336,13 @@ fn a_guide_opened_by_the_confirmation_uses_the_stamps_destinations_and_gathers_o
     }
 
     // Gathering: six destinations are free, three are paid (nothing held).
-    let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers);
+    let guide = BuildGuide::for_stamp("Stones".into(), [anchor.0, anchor.1, anchor.2], cells.clone(), StepMode::Layers, crate::plan::META_PLAN_VERSION);
     assert_eq!(build_guide::gather_list(&guide, &h.server.world, |_| 0), vec![(block::STONE, 3)], "the paid three, not the nine");
     assert_eq!(build_guide::gather_list(&guide, &h.server.world, |_| 2), vec![(block::STONE, 1)], "two held: one short");
     assert!(build_guide::gather_list(&guide, &h.server.world, |_| 3).is_empty(), "three held: nothing to gather");
     // Wholly free destinations: nothing is paid, but a hand that holds none places nothing free, so ONE is asked for.
     let inside = prepare_site(&mut h, 60);
-    let free_guide = BuildGuide::for_stamp("Stones".into(), [inside.0, inside.1, inside.2], cells, StepMode::Layers);
+    let free_guide = BuildGuide::for_stamp("Stones".into(), [inside.0, inside.1, inside.2], cells, StepMode::Layers, crate::plan::META_PLAN_VERSION);
     assert_eq!(build_guide::gather_list(&free_guide, &h.server.world, |_| 0), vec![(block::STONE, 1)], "one of the kind, to hold");
     assert!(build_guide::gather_list(&free_guide, &h.server.world, |_| 1).is_empty(), "holding one is enough");
 }
@@ -353,7 +353,7 @@ fn sixteen_stones(h: &mut TestHost) -> (PlanData, Cell) {
     plan.width = 4;
     plan.depth = 4;
     plan.height = 1;
-    plan.cells = (0..4u8).flat_map(|x| (0..4u8).map(move |z| CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE })).collect();
+    plan.cells = (0..4u8).flat_map(|x| (0..4u8).map(move |z| CapturedCell { rx: x, ry: 0, rz: z, block_id: block::STONE, meta: 0 })).collect();
     for dx in 0..4 {
         for dz in 0..4 {
             h.server.world.set_block(60 + dx, Y - 1, 60 + dz, block::DIRT);

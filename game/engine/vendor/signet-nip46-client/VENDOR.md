@@ -38,6 +38,35 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > for an older file or a pasted `bunker://`, which cannot carry `perms`. `restore` refuses
 > a file recorded for a different scope. Generic NIP-46; upstream with the others.
 
+> **Fourth divergence (2026-12-11) — its own NIP-46 link (`src/link.rs`).** rust-nostr
+> 0.44's `NostrConnect` published each request with `RelayPool::send_event`, which waits
+> for an `OK` from every relay (10 s each, joined) before reading the reply; a sign-in is
+> three requests (`connect`, `get_public_key`, `sign_event`), so one relay that was down or
+> answered HTTP 503 put the signing request ~20 s late, and a join that waits 30 s timed out
+> (an AxeNStax device check). The link uses no relay pool: for each request every relay of
+> the session is its own lane, run alongside the others, and the first valid reply from any
+> lane is taken. A lane opens its own WebSocket, sends the reply subscription (`REQ`, one
+> fixed id per link), and sends the request on that same socket only after that socket's
+> `EOSE`; readiness and replies are read from the lane's own socket, never from a buffer
+> shared with other relays. Nothing is queued across sockets: a socket that drops takes its
+> sends with it, and the lane starts again on a new socket (subscription, `EOSE`, then a fresh
+> copy, same request id). No lane waits for any `OK` or for another lane. Request ids are 128
+> random bits (rust-nostr's are 32), and a reply must come from the remote signer, validly
+> signed, for exactly that id, so a captured earlier reply under the same app key cannot
+> answer a later request. `connect` is sent once per link and retried alone. It sends the same
+> methods, params and connect secret `NostrConnect` did. Third review: each socket's unsent
+> buffer is capped (256 KiB) and its frames and messages (512 KiB); a lane yields to the
+> others every 32 frames, as a flooding relay otherwise held the request's one task; a
+> request that cannot be built fails at once. The `nostr-connect` dependency is
+> gone; `nostr` enables `nip44` and `nip46` itself; `tokio-tungstenite` (the engine's version
+> and TLS roots) carries the link's sockets. Tests: `link::tests`, `link::relay_tests`
+> (loopback fake relays: a first socket dropped on its first message, a socket dropped right
+> after its `EOSE`, a relay that floods events, a hung relay, a refused first `connect`, a
+> replayed earlier reply), and in the engine `signet::nip46_link_tests`. Upstream with the others.
+> Run them in this directory with `cargo test`. This crate's `Cargo.lock` is a copy of the
+> engine's: `nostr-relay-pool` 0.44.1 is yanked on crates.io, and only a lockfile that
+> already names it lets the crate build on its own (the engine ignores this file).
+
 ## Why vendored (not a path / git dependency)
 
 The engine's WASM bundle is rebuilt by `trunk build --release` on **every push to

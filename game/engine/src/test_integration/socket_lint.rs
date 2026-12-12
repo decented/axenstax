@@ -33,6 +33,7 @@ const MOVERS: &[(&str, &str)] = &[
     ("piston.rs", "retract"),
     ("plan.rs", "tick_build_reporting"),
     ("plan.rs", "complete_build"),
+    ("plan.rs", "stamp_companion"),
     ("falling_blocks.rs", "can_fall"),
 ];
 
@@ -41,6 +42,8 @@ const MOVERS: &[(&str, &str)] = &[
 const MOVER_CALLS: &[(&str, &str, &str)] = &[
     ("falling_blocks.rs", "can_fall", "socket_refuses(world, (x, y, z))"),
     ("falling_blocks.rs", "can_fall", "socket_refuses(world, (x, y - 1, z))"),
+    // A Plan's second half (door top, bed head) is judged at its own destination cell, not the first half's.
+    ("plan.rs", "stamp_companion", "socket_refuses(world, to)"),
 ];
 
 /// The files whose block writers the lint reads.

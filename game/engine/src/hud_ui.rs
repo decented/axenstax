@@ -139,25 +139,42 @@ pub fn plan_hint_text(aiming_at_wall: bool) -> &'static str {
 /// time a kid experimented; this stays up while the plan is in hand.)
 pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - 210.0,
-        vp.y + vp.height - 96.0,
-    );
+    let (anchor, wrap_w) = hotbar_hint_place(vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
-        .fixed_pos(origin)
+        .fixed_pos(anchor)
+        .pivot(egui::Align2::CENTER_BOTTOM)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style())
                 .fill(egui::Color32::from_rgba_premultiplied(12, 12, 16, 210))
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(plan_hint_text(aiming_at_wall))
-                            .size(14.0)
-                            .color(egui::Color32::from_rgb(255, 220, 140)),
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(plan_hint_text(aiming_at_wall))
+                                .size(14.0)
+                                .color(egui::Color32::from_rgb(255, 220, 140)),
+                        )
+                        .wrap(),
                     );
                 });
         });
+}
+
+/// The gap between a hint box over the hotbar and the hotbar's top edge.
+const HOTBAR_HINT_GAP: f32 = 6.0;
+
+/// Where a hint box over the hotbar goes (the held-Plan hint, the ghost placer's keys), in points: the
+/// bottom-centre anchor for an `Align2::CENTER_BOTTOM` pivot and the width its text wraps at. Pinned by its
+/// bottom edge just over the hotbar, so a hint that wraps grows upward, never down over the hotbar.
+/// Device check 2026-12-11: the wall warning wrapped to two lines from a fixed top and its second line
+/// covered the hotbar's top edge.
+fn hotbar_hint_place(vp: ViewportPts) -> (egui::Pos2, f32) {
+    let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
+    let anchor = egui::pos2(vp.x + vp.width / 2.0, hotbar_top - HOTBAR_HINT_GAP);
+    let wrap_w = (vp.width - 32.0).clamp(160.0, 520.0);
+    (anchor, wrap_w)
 }
 
 /// The ghost placer's one line, its keys as bound.
@@ -195,28 +212,33 @@ pub fn draw_ghost_controls(
     quote_line: Option<&str>,
 ) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - 180.0,
-        vp.y + vp.height - if quote_line.is_some() { 120.0 } else { 96.0 },
-    );
+    let (anchor, wrap_w) = hotbar_hint_place(vp);
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
-        .fixed_pos(origin)
+        .fixed_pos(anchor)
+        .pivot(egui::Align2::CENTER_BOTTOM)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style())
                 .fill(egui::Color32::from_rgba_premultiplied(12, 12, 16, 210))
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(ghost_controls_text(keys))
-                            .size(14.0)
-                            .color(egui::Color32::LIGHT_GRAY),
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(ghost_controls_text(keys))
+                                .size(14.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .wrap(),
                     );
                     if let Some(line) = quote_line {
-                        ui.label(
-                            egui::RichText::new(line)
-                                .size(14.0)
-                                .color(egui::Color32::from_rgb(230, 220, 150)),
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(line)
+                                    .size(14.0)
+                                    .color(egui::Color32::from_rgb(230, 220, 150)),
+                            )
+                            .wrap(),
                         );
                     }
                 });
@@ -409,7 +431,7 @@ pub fn draw_build_choice(
             ui.vertical_centered(|ui| {
                 ui.add_space(14.0);
                 ui.label(
-                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::sanitise_line(plan_name)))
+                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::plan_name(plan_name)))
                         .size(18.0)
                         .strong()
                         .color(egui::Color32::from_rgb(230, 220, 150)),
@@ -719,10 +741,10 @@ pub fn draw_build_guide_panel(
     registry: &crate::block::BlockRegistry,
     inventory: Option<&crate::inventory::Inventory>,
 ) {
-    let name = crate::display_text::sanitise_line(&guide.name);
+    let name = crate::display_text::plan_name(&guide.name);
     let cells = guide.cells.as_slice();
     let origin = guide.origin;
-    let statuses = crate::build_guide::verify(cells, origin, |x, y, z| world.get_block(x, y, z));
+    let statuses = guide.verify(|x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
     let (correct, missing, wrong) = crate::build_guide::summarize(&statuses);
     let total = cells.len() as u32;
     let remaining =
@@ -963,6 +985,42 @@ fn hud_stack(vp: ViewportPts, scale: f32) -> HudStack {
     let bubbles_y = hunger_y - BUBBLE_ICON * scale - gap;
     let name_y = bubbles_y - 18.0 * scale - gap;
     HudStack { hearts_y, hunger_y, bubbles_y, name_y }
+}
+
+/// The gap between the toast and the held item's name row under it.
+const TOAST_GAP: f32 = 8.0;
+
+/// How far above the screen's bottom edge the toast's bottom sits, in points, on a screen of
+/// `screen_w` x `screen_h` points: over the held item's name row (`HudStack::name_y`), never on it.
+/// Device check 2026-12-11: the toast sat 134 points up, across the name row, so a Plan's refusal read
+/// "Foundation isn't! Railway Station : fill underneath" with the held Plan's name drawn through it.
+pub(crate) fn toast_lift(screen_w: f32, screen_h: f32) -> f32 {
+    let vp = ViewportPts { x: 0.0, y: 0.0, width: screen_w, height: screen_h };
+    screen_h - hud_stack(vp, hud_scale(screen_w)).name_y + TOAST_GAP
+}
+
+/// The toast (one message, bottom centre, over the HUD's name row: [`toast_lift`]). Wraps: the host and
+/// join toasts carry a full sentence (an address, or why hosting failed), which a fixed single line clipped.
+pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
+    let screen = ctx.content_rect();
+    let wrap_w = (screen.width() - 64.0).clamp(240.0, 560.0);
+    egui::Area::new(egui::Id::new("toast"))
+        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -toast_lift(screen.width(), screen.height())))
+        .interactable(false)
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(egui::Color32::from_rgba_unmultiplied(20, 37, 40, 240))
+                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 135, 85)))
+                .corner_radius(egui::CornerRadius::same(8))
+                .inner_margin(egui::Margin::symmetric(14, 8))
+                .show(ui, |ui| {
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(msg).size(16.0).color(egui::Color32::from_rgb(246, 233, 206)))
+                            .wrap(),
+                    );
+                });
+        });
 }
 
 /// W2 — breath bubble size (a touch smaller than hearts/hunger).
@@ -3467,6 +3525,23 @@ mod tests {
 mod plan_hint_tests {
     use super::*;
 
+    /// Device check 2026-12-11: the wall warning wrapped from a fixed top and covered the hotbar. The hint box
+    /// is pinned by its bottom edge over the hotbar (so a wrap grows upward), below the held item's name row,
+    /// centred, and wraps inside its viewport, on a phone, a desktop and a split-screen half.
+    #[test]
+    fn hotbar_hint_sits_over_the_hotbar_and_grows_upward() {
+        for (w, h) in [(800.0_f32, 360.0_f32), (1920.0, 1080.0), (960.0, 540.0), (400.0, 300.0)] {
+            let vp = ViewportPts { x: 10.0, y: 20.0, width: w, height: h };
+            let (anchor, wrap_w) = hotbar_hint_place(ViewportPts { ..vp });
+            let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
+            let stack = hud_stack(ViewportPts { ..vp }, hud_scale(vp.width));
+            assert!(anchor.y < hotbar_top, "{w}x{h}: the hint's bottom is over the hotbar");
+            assert!(anchor.y > stack.name_y, "{w}x{h}: and under the held item's name row");
+            assert!((anchor.x - (vp.x + vp.width / 2.0)).abs() < 0.01, "{w}x{h}: centred");
+            assert!(wrap_w <= vp.width - 32.0 || wrap_w == 160.0, "{w}x{h}: it wraps inside the viewport");
+        }
+    }
+
     #[test]
     fn plan_hint_warns_about_the_wall_overload() {
         assert!(plan_hint_text(true).contains("WALL"), "wall aim warns about hanging");
@@ -3543,6 +3618,30 @@ mod phone_placement_tests {
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the build-choice panel");
         assert!(rect.top() >= 0.0, "the build-choice panel {rect:?} starts above the screen");
+    }
+
+    /// Device check 2026-12-11: a Plan's refusal toast was drawn across the held item's name, so it read
+    /// "Foundation isn't! Railway Station : fill underneath". The toast now sits over the name row.
+    #[test]
+    fn the_toast_never_covers_the_held_items_name() {
+        let inventory = Inventory::new();
+        let registry = BlockRegistry::new();
+        for (screen, ppp) in [(egui::vec2(1920.0, 1028.0), 1.0), (egui::vec2(1280.0, 720.0), 1.0), (SCREEN, PPP), (egui::vec2(640.0, 360.0), 2.0)] {
+            let ctx = egui::Context::default();
+            ctx.set_pixels_per_point(ppp);
+            let viewport = ViewportRect::full((screen.x * ppp) as u32, (screen.y * ppp) as u32);
+            for _ in 0..4 {
+                let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
+                ctx.run(input, |ctx| {
+                    draw_block_name(ctx, &viewport, 0, &inventory, 0, &registry);
+                    draw_toast_box(ctx, crate::plan::placement_check_message(crate::plan::PlacementCheck::NotFlat));
+                });
+            }
+            let name = ctx.memory(|m| m.area_rect(egui::Id::new(("block_name", 0usize)))).expect("the name was drawn");
+            let toast = ctx.memory(|m| m.area_rect(egui::Id::new("toast"))).expect("the toast was drawn");
+            assert!(!toast.intersects(name), "{screen:?}: the toast {toast:?} covers the name {name:?}");
+            assert!(toast.top() >= 0.0, "{screen:?}: the toast {toast:?} is off the top");
+        }
     }
 
     #[test]

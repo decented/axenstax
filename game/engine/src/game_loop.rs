@@ -2212,9 +2212,8 @@ impl super::GameState {
         if !self.tick_counter.is_multiple_of(10) {
             return;
         }
-        let origin = guide.origin;
-        let statuses = crate::build_guide::verify(&guide.cells, origin, |x, y, z| {
-            self.world.get_block(x, y, z)
+        let statuses = guide.verify(|x, y, z| {
+            (self.world.get_block(x, y, z), self.world.meta_at(x, y, z))
         });
         // Build-along complete — every cell is Correct. Auto-clear the finished
         // wireframe and celebrate, so the player isn't left with a lingering
@@ -2256,7 +2255,9 @@ impl super::GameState {
             Vec::new()
         };
         let current_y = crate::build_guide::current_layer(&statuses);
-        let markers: Vec<((i32, i32, i32), [f32; 4])> = statuses
+        // Each cell in its own shape (a stair's step, a door's panel and top half), so the guide shows which
+        // way each block faces (`plan_meta::ghost_boxes`).
+        let markers: Vec<(([f32; 3], [f32; 3]), [f32; 4])> = statuses
             .iter()
             .enumerate()
             .filter_map(|(i, (pos, s))| {
@@ -2284,7 +2285,11 @@ impl super::GameState {
                         }
                     }
                 };
-                Some(((pos[0], pos[1], pos[2]), color))
+                Some((i, (pos[0], pos[1], pos[2]), color))
+            })
+            .flat_map(|(i, pos, color)| {
+                let (id, m) = guide.cells.get(i).map_or((crate::block::STONE, 0), |c| (c.block_id, c.meta));
+                crate::plan_meta::ghost_boxes(id, m, pos).into_iter().map(move |b| (b, color))
             })
             .collect();
         if stepped && let Some(g) = self.build_guide.as_mut() {
@@ -3711,32 +3716,7 @@ impl super::GameState {
     fn draw_toast(&mut self) {
         if let Some((ref msg, expiry)) = self.toast {
             if Instant::now() < expiry {
-                let screen_w = self.renderer.width as f32;
-                // Wraps: the host/join toasts carry a full sentence (an address, or
-                // why hosting failed), which a fixed 240 px single line clipped.
-                let wrap_w = (screen_w - 64.0).clamp(240.0, 560.0);
-    
-                egui::Area::new(egui::Id::new("toast"))
-                    .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -134.0))
-                    .interactable(false)
-                    .show(&self.renderer.egui.ctx, |ui| {
-                        egui::Frame::new()
-                            .fill(egui::Color32::from_rgba_unmultiplied(20, 37, 40, 240))
-                            .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(180, 135, 85)))
-                            .corner_radius(egui::CornerRadius::same(8))
-                            .inner_margin(egui::Margin::symmetric(14, 8))
-                            .show(ui, |ui| {
-                                ui.set_max_width(wrap_w);
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(msg.as_str())
-                                            .size(16.0)
-                                            .color(egui::Color32::from_rgb(246, 233, 206)),
-                                    )
-                                    .wrap(),
-                                );
-                            });
-                    });
+                crate::hud_ui::draw_toast_box(&self.renderer.egui.ctx, msg);
             } else {
                 self.toast = None;
             }
@@ -5387,7 +5367,7 @@ impl super::GameState {
     /// C3c-3r — a joiner's refusal: the toast, and nothing else. Callers
     /// have checked [`Self::joined`] before changing the inventory or the
     /// world.
-    fn refuse_joined(&mut self, msg: &str) {
+    pub(crate) fn refuse_joined(&mut self, msg: &str) {
         self.toast = Some((msg.to_string(), Instant::now() + Duration::from_secs(3)));
     }
 
@@ -5456,9 +5436,9 @@ impl super::GameState {
             self.toast = Some((
                 match res {
                     Ok(_) if crewed => {
-                        format!("Building «{}» with the place's crew…", crate::display_text::sanitise_line(&plan.name))
+                        format!("Building «{}» with the place's crew…", crate::display_text::plan_name(&plan.name))
                     }
-                    Ok(_) => format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)),
+                    Ok(_) => format!("Building «{}»…", crate::display_text::plan_name(&plan.name)),
                     Err(e) => e.keep_words().unwrap_or("Couldn't build that here.").to_string(),
                 },
                 Instant::now() + std::time::Duration::from_secs(3),
@@ -5485,12 +5465,13 @@ impl super::GameState {
             anchor,
             rotated,
             mode,
+            plan.version,
         ));
         if pidx == 0 {
             self.toast = Some((
                 format!(
                     "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                    crate::display_text::sanitise_line(&plan.name),
+                    crate::display_text::plan_name(&plan.name),
                     mode.label()
                 ),
                 Instant::now() + std::time::Duration::from_secs(4),
@@ -6759,8 +6740,9 @@ impl super::GameState {
                     // command, so a miss here just no-ops).
                     if let Some(entry) = self.world.plan_registry.find_by_plan_name(&name) {
                         let cells = entry.plan.cells.clone();
+                        let version = entry.plan.version;
                         self.build_guide = Some(crate::build_guide::BuildGuide::new(
-                            name, origin, cells, mode,
+                            name, origin, cells, mode, version,
                         ));
                     }
                 }
@@ -9678,7 +9660,8 @@ impl super::GameState {
                 self.p0_workstation_open(),
                 self.renderer.egui.ctx.text_edit_focused(),
             );
-        crate::keybindings::route_key(self.chat.open, egui_consumed && !workstation_close)
+        let escape = crate::keybindings::escape_passes(key, pressed, self.renderer.egui.ctx.text_edit_focused());
+        crate::keybindings::route_key(self.chat.open, egui_consumed && !workstation_close && !escape)
     }
 
     /// The panels a Gameplay toggle action opens and closes, as open now for player 0
@@ -9733,6 +9716,7 @@ impl super::GameState {
                 || p.open_pack.is_some()
                 || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
                 || p.open_sign.is_some()
+                || p.open_book.is_some()
                 || p.open_site_board.is_some()
                 || p.open_work_stone.is_some()
                 || p.open_work_plaque.is_some()
@@ -9875,6 +9859,10 @@ impl super::GameState {
         }
         if p.open_sign.is_some() {
             p.open_sign = None;
+            return true;
+        }
+        if p.open_book.is_some() {
+            p.open_book = None;
             return true;
         }
         if p.open_site_board.is_some() {
@@ -12244,12 +12232,14 @@ impl super::GameState {
         } else {
             None
         };
+        let joined_seat = self.joined();
         if let GameMode::Paused { ref mut confirm_quit, ref mut confirm_creative } = self.mode {
             // Show display name in pause menu if available
             #[cfg(not(target_arch = "wasm32"))]
             let display_name = crate::save::load_world_meta(&self.world_name).display_name;
             #[cfg(target_arch = "wasm32")]
             let display_name = self.world_name.clone();
+            let display_name = crate::menu::pause_world_line(&display_name, joined_seat);
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
             inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
             self.renderer.egui.ctx.begin_pass(raw_input);
@@ -12623,35 +12613,62 @@ impl super::GameState {
                     .as_ref()
                     .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
-            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref());
-            // World handover (M-A): world settings wait while play is held.
+            // T2-10: while this machine hosts a game, the pause menu shows its room code. Tier 3 S10a (G4b-1): both
+            // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks for is only ever
+            // stricter, and reaches the host's own seat at once. The panel is drawn inside the pause menu, as the
+            // last thing in its scrolling part, so it never covers a pause button (device check 2026-12-11).
             #[cfg(not(target_arch = "wasm32"))]
-            let clicked = self.handover_gate_pause_click(clicked);
-            if clicked != -1 || !self.handover_holds_play() {
-                self.difficulty = difficulty;
-            }
-            // T2-10: while this machine hosts a game, show its room code. Tier 3 S10a (G4b-1): both
-            // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks
-            // for is only ever stricter, and reaches the host's own seat at once.
-            #[cfg(not(target_arch = "wasm32"))]
-            {
+            let clicked = {
+                // The prompts' flags are copied out of `self.mode` and put back after the draw: the Plan rows
+                // below need all of `self`.
+                let (mut confirm_quit, mut confirm_creative) = (*confirm_quit, *confirm_creative);
                 let view = self.hosted_server.as_ref().map(|hs| hs.hosting_view());
                 let mut asked = None;
                 // Tier 3 S11 H4 (decisions 11, 12) — the two Plan rows, from the game's state and back.
                 let mut plans = self.hosting_plan_rows();
-                if let (Some(room), Some(hs), Some(v)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
+                enum Panel {
+                    Lan(crate::lan_host::HostAccess, crate::fray_play::RoomView, (usize, usize)),
+                    Online,
+                }
+                let panel = if let (Some(room), Some(hs), Some(_)) = (self.lan_host.as_ref(), self.hosted_server.as_ref(), view.as_ref())
                     && let Some(rv) = room.view(hs)
                 {
-                    asked = crate::lan_ui::draw_host_panel(&self.renderer.egui.ctx, &room.access, &rv, hs.occupancy(), &mut self.standing_deeds, &mut plans, Some(v));
+                    Some(Panel::Lan(room.access.clone(), rv, hs.occupancy()))
                 } else if self.lan_host.is_none() && self.online_host.is_some() {
                     // Tier 3 S2 (T §7.2): an online host has no room code to show, but the same page.
-                    asked = crate::lan_ui::draw_online_host_panel(&self.renderer.egui.ctx, &mut self.standing_deeds, &mut plans, view.as_ref());
+                    Some(Panel::Online)
+                } else {
+                    None
+                };
+                let standing_deeds = &mut self.standing_deeds;
+                let mut draw_panel = |ui: &mut egui::Ui| {
+                    asked = match panel.as_ref() {
+                        Some(Panel::Lan(access, rv, occupancy)) => {
+                            crate::lan_ui::draw_host_panel(ui, access, rv, *occupancy, standing_deeds, &mut plans, view.as_ref())
+                        }
+                        Some(Panel::Online) => crate::lan_ui::draw_online_host_panel(ui, standing_deeds, &mut plans, view.as_ref()),
+                        None => None,
+                    };
+                };
+                let hosting: Option<&mut dyn FnMut(&mut egui::Ui)> = if panel.is_some() { Some(&mut draw_panel) } else { None };
+                let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, &mut confirm_quit, &mut confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), hosting);
+                if let GameMode::Paused { confirm_quit: q, confirm_creative: c } = &mut self.mode {
+                    (*q, *c) = (confirm_quit, confirm_creative);
                 }
                 self.apply_hosting_plan_rows(plans);
                 if let (Some(level), Some(hs)) = (asked, self.hosted_server.as_mut()) {
                     hs.tighten_chat_level(level);
                     hs.resolve_host_seat_chat_now();
                 }
+                clicked
+            };
+            #[cfg(target_arch = "wasm32")]
+            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), None);
+            // World handover (M-A): world settings wait while play is held.
+            #[cfg(not(target_arch = "wasm32"))]
+            let clicked = self.handover_gate_pause_click(clicked);
+            if clicked != -1 || !self.handover_holds_play() {
+                self.difficulty = difficulty;
             }
 
             match clicked {
@@ -13421,6 +13438,7 @@ impl super::GameState {
                     || self.players[pidx].open_vendor.is_some()
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
+                    || self.players[pidx].open_book.is_some()
                     || self.players[pidx].open_site_board.is_some()
                     || self.players[pidx].open_work_stone.is_some()
                     || self.players[pidx].open_work_plaque.is_some()
@@ -13693,9 +13711,12 @@ impl super::GameState {
                         plan.width,
                         plan.depth,
                     );
-                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it.
-                    let cell_positions: Vec<(i32, i32, i32)> =
-                        rotated.iter().map(|c| crate::plan::stamp_destination(new_anchor, c)).collect();
+                    // [D] (S3, review of C3b, 2026-11-18) — each cell is drawn where the stamp will write it,
+                    // in its own shape turned with the Plan (a stair's step, a door's panel and top half).
+                    let ghost_boxes: Vec<([f32; 3], [f32; 3])> = rotated
+                        .iter()
+                        .flat_map(|c| crate::plan_meta::ghost_boxes(c.block_id, c.meta, crate::plan::stamp_destination(new_anchor, c)))
+                        .collect();
                     let player_positions: Vec<(i32, i32, i32)> = self
                         .players
                         .iter()
@@ -13725,7 +13746,7 @@ impl super::GameState {
                     );
                     let (check, sufficient, tint) = (frame.check, frame.sufficient, frame.tint);
                     self.players[pidx].ghost_quote = (!self.is_creative).then_some(frame.quote);
-                    self.renderer.set_ghost_wireframe(pidx, &cell_positions, tint.rgb());
+                    self.renderer.set_ghost_boxes(pidx, &ghost_boxes, tint.rgb());
 
                     // Task 17 — surface WHY the ghost is blocked. The tint
                     // alone said nothing; this fires the message table
@@ -13791,12 +13812,13 @@ impl super::GameState {
                                 [new_anchor.0, new_anchor.1, new_anchor.2],
                                 rotated.clone(),
                                 crate::build_steps::StepMode::Layers,
+                                plan.version,
                             ));
                             if pidx == 0 {
                                 self.toast = Some((
                                     format!(
                                         "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        crate::display_text::sanitise_line(&plan.name)
+                                        crate::display_text::plan_name(&plan.name)
                                     ),
                                     Instant::now() + Duration::from_secs(4),
                                 ));
@@ -16749,6 +16771,14 @@ impl super::GameState {
                         }
                     }
 
+                // Tier 3 books — Use with a book in hand opens it (to write in, or to read),
+                // whatever the camera hits, as the whistle below does.
+                if self.players[pidx].held_for_use(hand).is_some_and(|s| matches!(s.item, crate::item::Item::Book(_))) {
+                    self.open_book_window(pidx, hand);
+                    self.players[pidx].place_cooldown = 8;
+                    continue;
+                }
+
                 // Pets wave Task 7 — Recall Whistle. Fires on right-click with
                 // the whistle held REGARDLESS of what the camera hits (sky, out
                 // of reach, a block — doesn't matter), which is why it sits
@@ -16817,6 +16847,33 @@ impl super::GameState {
                 // pond. After every mob arm above: a ready cow still milks.
                 if self.try_bucket_fill(pidx, hand) {
                     continue;
+                }
+
+                // Rail polish — an empty hand's Use on a parked cart the aim ray misses (it meets only the
+                // track's thin slab, so a cart round the player's feet, or its body, was never hit): the same
+                // ride the track-cell click below gives (`cart::cart_to_use`).
+                if self.players[pidx].held_for_use(hand).is_none()
+                    && !self.play_mode.is_spectator()
+                    && !self.players[pidx].seated()
+                    && let Some(cell) = self.cart_off_target(pidx)
+                {
+                    let look = self.players[pidx].camera.forward();
+                    if self.joined() {
+                        if let Some(cart) = self.remote_mobs.parked_cart_at(cell) {
+                            self.players[pidx].place_cooldown = 8;
+                            self.send_interaction(pidx, None, cart, crate::protocol::InteractKind::Mount, intent.sneak, crate::hands::Hand::Main);
+                            continue;
+                        }
+                    } else if let Some(cart) = crate::cart::dispatch_cart(&mut self.ecs, &mut self.world, cell, look) {
+                        if crate::riding::may_mount(&self.ecs, cart).is_ok() {
+                            self.players[pidx].riding = Some(cart);
+                            self.players[pidx].let_go_grapple();
+                            crate::riding::mount(&mut self.ecs, cart, &mut self.players[pidx].ride);
+                            self.fire_challenge(crate::scenario::ChallengeEvent::RideEntity);
+                        }
+                        self.players[pidx].place_cooldown = 8;
+                        continue;
+                    }
                 }
 
                 if let Some(pos) = self.players[pidx].target_block {
@@ -17429,13 +17486,15 @@ impl super::GameState {
                         self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::OAK_SIGN {
-                        // Wave 2c — right-click a placed Sign to re-edit its text.
+                        // Wave 2c — right-click a placed Sign to re-edit its text. Tier 3 books: only a
+                        // seat that may write (`writing::write_refusal`, the typed-chat gate; never a
+                        // joined seat) opens the editor; any other is told why in one line.
                         let pos_key = (pos[0], pos[1], pos[2]);
                         if self.world.sign_at(pos_key).is_none() {
                             self.world.insert_sign(pos_key, crate::sign::SignData::new());
                         }
-                        self.players[pidx].open_sign = Some(pos_key);
-                        if pidx == 0 { self.release_cursor(); }
+                        self.open_sign_editor(pidx, pos_key);
+                        self.players[pidx].place_cooldown = 8;
                         continue;
                     } else if target_blk == block::ITEM_FRAME {
                         // Wave 2c — right-click an Item Frame: mount the held item
@@ -17542,8 +17601,11 @@ impl super::GameState {
                         let look = self.players[pidx].camera.forward();
                         let empty_hand = self.players[pidx].held_for_use(hand)
                             .is_none();
+                        // A cart another seat (or a joiner) sits in is not sent from under them
+                        // (`dispatch_cart_as`); this seat's own cart is.
+                        let own = self.players[pidx].riding;
                         if let Some(cart_entity) =
-                            crate::cart::dispatch_cart(&mut self.ecs, &mut self.world, cell, look)
+                            crate::cart::dispatch_cart_as(&mut self.ecs, &mut self.world, cell, look, own)
                         {
                             if empty_hand && crate::riding::may_mount(&self.ecs, cart_entity).is_ok() {
                                 // Mount: pin the player to this cart's seat. The
@@ -19220,14 +19282,13 @@ impl super::GameState {
                                     // Wave 2c — a freshly placed Sign gets an empty
                                     // text entity and opens its editor straight away
                                     // (Minecraft-style), so the player can type now.
+                                    // Tier 3 books: through the writing gate (a seat that may not
+                                    // write places a blank sign and is told why).
                                     if block_to_place == block::OAK_SIGN {
                                         let spos = (place_x, place_y, place_z);
                                         self.world
                                             .insert_sign(spos, crate::sign::SignData::new());
-                                        self.players[pidx].open_sign = Some(spos);
-                                        if pidx == 0 {
-                                            self.release_cursor();
-                                        }
+                                        self.open_sign_editor(pidx, spos);
                                     }
                                     // Wave 2c — a freshly placed Item Frame starts
                                     // empty; right-click later to mount an item.
@@ -20698,6 +20759,10 @@ impl super::GameState {
                 self.capture_cursor();
             }
 
+            // Tier 3 books — a screen whose typed chat is off sees no player-typed Plan name.
+            crate::writing::set_plan_names_hidden(
+                crate::writing::reader_cached(self.players.len(), self.tick_counter).is_blocked(),
+            );
             let is_dead = self.players[pidx].is_dead();
             let crafting_open = self.players[pidx].crafting_ui.open;
             let dialogue_target = self.players[pidx].dialogue_villager;
@@ -21630,6 +21695,7 @@ impl super::GameState {
                             crate::item::Item::Tool(_) => "tool".to_string(),
                             crate::item::Item::Plan(_) => "plan".to_string(),
                             crate::item::Item::Armour(_) => "armour".to_string(),
+                            crate::item::Item::Book(_) => "book".to_string(),
                         });
                     let held_stack_owned: Option<crate::item::ItemStack> =
                         self.players[pidx].inventory.hotbar_slot(hotbar).cloned();
@@ -22374,27 +22440,12 @@ impl super::GameState {
                     if pidx == 0 { self.capture_cursor(); }
                 }
             } else if let Some(sign_pos) = self.players[pidx].open_sign {
-                // Wave 2c — Sign editor. Pure-render mutates a cloned SignData;
-                // commit it back through the world accessor on each frame.
-                let sign_data = self.world.sign_at(sign_pos).cloned();
-                if let Some(mut data) = sign_data {
-                    let result = crate::sign_ui::show_sign_dialog(
-                        &self.renderer.egui.ctx,
-                        &mut data,
-                        sign_pos,
-                    );
-                    if let Some(s) = self.world.sign_at_mut(sign_pos) {
-                        *s = data;
-                    }
-                    if result.close_requested {
-                        self.players[pidx].open_sign = None;
-                        if pidx == 0 { self.capture_cursor(); }
-                    }
-                } else {
-                    // Sign was destroyed / replaced — close the editor.
-                    self.players[pidx].open_sign = None;
-                    if pidx == 0 { self.capture_cursor(); }
-                }
+                // Wave 2c — Sign editor (Tier 3 books: over a private draft, published on Done;
+                // `book_game::draw_sign_editor`).
+                self.draw_sign_editor(pidx, sign_pos);
+            } else if self.players[pidx].open_book.is_some() {
+                // Tier 3 books — the book window (write, sign, or read).
+                self.draw_book_window(pidx);
             } else if let Some(board_pos) = self.players[pidx].open_site_board {
                 // Living world Tier 2 S7 — the Site Board window. It draws this
                 // client's copy of the list (a joiner's is the authority's, shown
@@ -23638,10 +23689,13 @@ impl super::GameState {
                     let tblk = self.world.get_block(tb[0], tb[1], tb[2]);
                     if slot.open_sign.is_none() && tblk == block::OAK_SIGN {
                         if let Some(s) = self.world.sign_at((tb[0], tb[1], tb[2])) {
+                            // Tier 3 books — the reading rule: a screen whose chat is off sees no
+                            // words another player wrote (`writing::Reader`).
+                            let reader = crate::writing::reader_cached(self.players.len(), self.tick_counter);
                             crate::hud_ui::draw_sign_text(
                                 &self.renderer.egui.ctx,
                                 &screen.viewport,
-                                &s.text,
+                                crate::writing::sign_text_for(&reader, s),
                             );
                         }
                     } else if tblk == block::ITEM_FRAME {
@@ -25784,8 +25838,14 @@ impl super::GameState {
                 }
             });
         // Take the pending so commit can consume it.
-        #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
         let mut pending = self.players[pidx].pending_capture.take().unwrap();
+        // Tier 3 books — a typed Plan name is player writing others can read: past the writing gate,
+        // else the name the capture gave it.
+        {
+            let data = &mut pending.candidate.data;
+            let default = format!("Plan: {}×{}", data.width, data.depth);
+            data.name = crate::writing::typed_name(&data.name, &default, self.writing_refusal());
+        }
         let consume_paper = !self.joined();
         // Tier 3 S6b-2 fix F1 — a joined seat's capture is marked here, as a local seat's is
         // (`plan_tables::prepare_capture`), only when the Plan will fit; its row is recorded once it is in the bag.
@@ -25841,7 +25901,7 @@ impl super::GameState {
         }
         if result.plan_inserted {
             self.toast = Some((
-                format!("Captured «{}» — saved", crate::display_text::sanitise_line(&result.committed_plan.name)),
+                format!("Captured «{}» — saved", crate::display_text::plan_name(&result.committed_plan.name)),
                 Instant::now() + Duration::from_secs(3),
             ));
             // UX polish sweep Task 1 — capture-commit burst
@@ -27618,6 +27678,77 @@ impl super::GameState {
                 }
                 crate::riding::Follow::Gone => self.dismount(i, mount),
             }
+        }
+        self.watch_cart_rides();
+    }
+
+    /// Rail polish — the parked cart seat `pidx`'s Use takes when its crosshair is not on a parked cart's track
+    /// cell (that click is the track arm's): `cart::cart_to_use` over the carts nobody rides, this client's own
+    /// or, joined, the mirrored ones. `None` when the crosshair's block is such a cell.
+    fn cart_off_target(&self, pidx: usize) -> Option<crate::rail::Cell> {
+        let seat = &self.players[pidx];
+        let parked: Vec<crate::rail::Cell> = if self.joined() {
+            self.remote_mobs.free_cart_cells()
+        } else {
+            self.ecs
+                .query::<(&crate::cart::CartData, Option<&crate::entity::Ridden>)>()
+                .iter()
+                .filter(|(_, (c, r))| c.speed <= 0.0 && r.is_none())
+                .map(|(_, (c, _))| c.cell)
+                .collect()
+        };
+        if parked.is_empty() || seat.target_block.is_some_and(|b| parked.contains(&(b[0], b[1], b[2]))) {
+            return None;
+        }
+        let (eye, look, reach) = (seat.player.eye_pos(), seat.camera.forward(), self.effective_reach(pidx));
+        let block_hit = cast_ray(eye, look, reach, &self.world, &self.registry).map(|h| h.distance);
+        crate::cart::cart_to_use(eye, look, reach, seat.player.pos, block_hit, parked)
+    }
+
+    /// Rail polish (spec B §5.6) — each seat's own watch on the cart it rides (`gate_checklist::RideWatch`): a
+    /// ride into a working arch from part-way along its run-up is told "Start from the lamp to ride the line.",
+    /// and a cart that has stopped with its rider held in (the Gate's arrival cart) is told how to get out. A
+    /// local seat's cart is read from this client's own world; a joiner's from the authority's latest word on
+    /// its mirrored cart and the working arches it was told of (packet 83), so no packet carries the note.
+    fn watch_cart_rides(&mut self) {
+        let mut layouts: Option<Vec<crate::gates::Layout>> = None;
+        for i in 0..self.players.len() {
+            // (ride key, where the cart is, whether it holds its rider: a local cart's own mark; `None` for a
+            // joiner's, judged below from where it stands)
+            let local = self.players[i].riding.and_then(|m| {
+                self.ecs.get::<&crate::cart::CartData>(m).ok()?;
+                let holds = self.ecs.get::<&crate::cart::HoldsRider>(m).is_ok();
+                self.ecs.get::<&crate::entity::Position>(m).ok().map(|p| (m.to_bits().get(), p.0, Some(holds)))
+            });
+            let mirrored = if i == 0 {
+                self.players[0]
+                    .mirror_mount
+                    .and_then(|id| self.remote_mobs.cart_reported_at(id).map(|p| (u64::from(id) | 1 << 63, p, None)))
+            } else {
+                None
+            };
+            let Some((ride, pos, holds)) = local.or(mirrored) else {
+                self.players[i].ride_watch.clear();
+                continue;
+            };
+            let layouts = layouts.get_or_insert_with(|| match self.remote_client.as_ref() {
+                Some(client) => client
+                    .remote_gates()
+                    .lit()
+                    .filter_map(|(k, _)| crate::gates::layout_of(&self.world, k))
+                    .collect(),
+                None => crate::gates::working_layouts(&self.world),
+            });
+            // A joiner cannot see the hold: a cart standing on a working arch's run-up (never its buffer) with
+            // the rider still in it is the Gate's arrival cart (any other cart's park ends the ride at once).
+            let cell = (pos.x.floor() as i32, pos.y.floor() as i32, pos.z.floor() as i32);
+            let holds = holds.unwrap_or_else(|| layouts.iter().any(|g| g.run_up_index(cell).is_some()));
+            let text = match self.players[i].ride_watch.step(ride, pos, holds, layouts) {
+                Some(crate::gate_checklist::RideNote::StartFromTheLamp) => crate::gate_checklist::START_FROM_THE_LAMP,
+                Some(crate::gate_checklist::RideNote::StoppedSeated) => crate::gate_checklist::HOP_OFF,
+                None => continue,
+            };
+            self.toast = Some((text.to_string(), Instant::now() + Duration::from_secs(4)));
         }
     }
 

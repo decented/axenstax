@@ -27,7 +27,11 @@ pub const DEFAULT_CAP: usize = 128;
 
 /// Default TTL in seconds. Long enough to scan a QR + approve on phone; short
 /// enough that a captured nonce expires before a replay attempt is plausible.
-pub const DEFAULT_TTL_SECS: u64 = 30;
+/// 60 since 2026-12-11 (was 30): a phone joining through a web signer had the
+/// request reach the signer about 20 s late (a relay that never answered cost
+/// 10 s a round trip, fixed in the NIP-46 link) and the person approving had
+/// only seconds left; the signer's own per-request wait is 60 s too.
+pub const DEFAULT_TTL_SECS: u64 = 60;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub struct ChallengeTable {

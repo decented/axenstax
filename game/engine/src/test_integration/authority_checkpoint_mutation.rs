@@ -124,6 +124,7 @@ save_fields! {
             next_ordinal: 1,
         }),
         works: |s| s.works = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (4, 64, 4))])),
+        sign_writers: |s| s.sign_writers.push(crate::save::SavedSignWriter { x: 4, y: 64, z: 4, writer: crate::writing::Writer::Persona([7; 32]) }),
     ],
 }
 
@@ -169,7 +170,7 @@ fn world_dat_rows_to_the_record_limit() {
     eprintln!("world_dat real row, a full wooden chest: {per_row} B, {rows} rows");
     let text = "x".repeat(crate::sign::SIGN_MAX_CHARS);
     let (per_row, rows) = rows_to_the_limit(&base, |s| {
-        s.signs.push(crate::save::SavedSign { x: 1, y: 2, z: 3, data: crate::sign::SignData { text: text.clone() } });
+        s.signs.push(crate::save::SavedSign { x: 1, y: 2, z: 3, data: crate::sign::SignData { text: text.clone(), writer: None } });
     });
     eprintln!("world_dat real row, a full sign: {per_row} B, {rows} rows");
 }
@@ -438,6 +439,7 @@ fn a_record_from_an_older_build_is_no_mismatch() {
     save.gates = None;
     save.works = None;
     let mut body = bincode::serialize(&save).unwrap();
+    crate::save::strip_sign_writers(&mut body); // field 70 (Tier 3 books): an older writer had none
     body.pop(); // The Works' `None`: a format 59 writer had none,
     body.pop(); // nor the lines',
     body.pop(); // nor the mark table's,
@@ -545,6 +547,7 @@ fn a_partly_decoded_world_dat_is_refused_and_nothing_is_written() {
     // (authorship, use record, Plan build counts, succession, site boards, weather hold, off-hand column, Places) are one
     // `None` byte each, so nine bytes reaches into the clock before them.
     let mut body = bincode::serialize(&save).unwrap();
+    crate::save::strip_sign_writers(&mut body); // field 70 (Tier 3 books): an older writer had none
     body.truncate(body.len() - 9);
     assert!(read_world_save_reporting(&body).expect("reads").1, "the fixture is a partly decoded record");
     std::fs::write(&file, &body).unwrap();

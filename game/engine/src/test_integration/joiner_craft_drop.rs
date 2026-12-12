@@ -604,6 +604,30 @@ fn a_joiner_with_a_full_shadow_still_picks_up_a_ground_item() {
     assert_eq!(rig.tally(0).grant_overflow, 5, "the shadow had no room: tallied");
 }
 
+/// Tier 3 books — a book's pages never cross the wire, so a joiner never picks one up: a written
+/// book on the ground stays there (as a Plan does), and nothing is granted.
+#[test]
+fn a_joiner_never_picks_up_a_book() {
+    let mut rig = Rig::dedicated("pickup-book", 1);
+    let at = rig.hs.server.players[rig.joiners[0].slot].player.pos;
+    let mut book = crate::book::BookData::blank();
+    book.write_page(0, "for the host only", Some(&[8; 32])).unwrap();
+    book.sign("Note", Some(&[8; 32])).unwrap();
+    let item = Item::Book(book);
+    crate::entity::spawn_item(
+        match rig.host.as_mut() {
+            Some(h) => &mut h.ecs,
+            None => &mut rig.hs.server.ecs,
+        },
+        at,
+        ItemStack { item: item.clone(), count: 1 },
+        0,
+    );
+    rig.ticks(crate::entity::ITEM_PICKUP_DELAY_TICKS + 3);
+    assert_eq!(rig.items().len(), 1, "the book stays on the ground");
+    assert_eq!(rig.granted(0, &item), 0, "nothing is granted");
+}
+
 // ─── The drop bucket in client time (C2b verify M4) ────────────────────────
 
 /// After a stall, an honest backlog of drops interleaved with inputs drains

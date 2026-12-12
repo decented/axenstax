@@ -240,7 +240,11 @@ fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     // Near-white lightning colours remain white throughout the sky.
     let white = smoothstep(0.8, 0.98, min(horizon.r, min(horizon.g, horizon.b)));
     let zenith = horizon * mix(vec3<f32>(0.35, 0.55, 0.86), vec3<f32>(1.0), white);
-    let colour = mix(horizon, zenith, smoothstep(0.0, 0.85, altitude));
+    var colour = mix(horizon, zenith, smoothstep(0.0, 0.85, altitude));
+    // Under water the sky is past every fog distance: the whole water fog colour.
+    if camera_underwater() {
+        colour = underwater_fog_colour();
+    }
     return vec4<f32>(apply_user_brightness(colour), 1.0);
 }
 
@@ -413,25 +417,7 @@ fn fs_plant(in: VertexOutput) -> @location(0) vec4<f32> {
     }
     lit = bloom_grade(lit, in.world_pos.xz);
 
-    let underwater = camera.camera_pos.w > 0.5;
-    let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    var fog_start: f32;
-    var fog_end: f32;
-    var fog_color: vec3<f32>;
-    if underwater {
-        fog_start = 16.0;
-        fog_end = 48.0;
-        fog_color = vec3<f32>(0.1, 0.3, 0.6) * brightness;
-    } else {
-        fog_start = camera.fog.x;
-        fog_end = camera.fog.y;
-        fog_color = sky_horizon();
-    }
-    let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-    var final_color = mix(lit, fog_color, fog_factor);
-    if underwater {
-        final_color = final_color * vec3<f32>(0.4, 0.6, 0.9);
-    }
+    let final_color = world_fog(lit, in.world_pos);
     return vec4<f32>(apply_user_brightness(final_color), 1.0);
 }
 
@@ -464,6 +450,49 @@ const DEEPSLATE_SHADE: vec3<f32> = vec3<f32>(0.42, 0.42, 0.47);
 const BLIGHT_GREY: f32 = 0.85;
 // Rec. 709 luminance weights (as bloom_grade_level uses).
 const LUMA: vec3<f32> = vec3<f32>(0.2126, 0.7152, 0.0722);
+
+// ── The water look (Spec 03 §4.7b). One place: the CPU twin and its tests are
+// `water_look.rs`, which checks these lines word for word. ──
+// The surface colour in linear light: Minecraft's default water tint (#3F76E4).
+const WATER_COLOUR: vec3<f32> = vec3<f32>(0.0497, 0.1812, 0.7758);
+// The water texture's mean linear luminance: a texel's luminance over this is the
+// ripple that modulates WATER_COLOUR, so any water texture keeps its pattern.
+const WATER_TEX_LUMA: f32 = 0.139;
+// How much of the colour behind the surface it hides (the seabed shows through).
+const WATER_ALPHA: f32 = 0.72;
+// Camera under water: the fog colour by day (linear), how far it starts and is
+// whole, its night floor (a share of the day colour), and the tint near the eye.
+const UNDERWATER_FOG_COLOUR: vec3<f32> = vec3<f32>(0.02, 0.1, 0.35);
+const UNDERWATER_FOG_START: f32 = 2.0;
+const UNDERWATER_FOG_END: f32 = 40.0;
+const UNDERWATER_NIGHT: f32 = 0.2;
+const UNDERWATER_TINT: vec3<f32> = vec3<f32>(0.45, 0.7, 1.0);
+
+fn camera_underwater() -> bool {
+    return camera.camera_pos.w > 0.5;
+}
+
+fn underwater_fog_colour() -> vec3<f32> {
+    return UNDERWATER_FOG_COLOUR * max(camera.sun_dir.w, UNDERWATER_NIGHT);
+}
+
+// A colour seen from under water `dist` blocks away: tinted near the eye, fading
+// into the blue fog with distance.
+fn underwater_fog(c: vec3<f32>, dist: f32) -> vec3<f32> {
+    let f = clamp((dist - UNDERWATER_FOG_START) / (UNDERWATER_FOG_END - UNDERWATER_FOG_START), 0.0, 1.0);
+    return mix(c * UNDERWATER_TINT, underwater_fog_colour(), f);
+}
+
+// Distance fog for a world surface: the sky-coloured terrain fog, or under water
+// the blue water fog.
+fn world_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
+    let dist = distance(world_pos, camera.camera_pos.xyz);
+    if camera_underwater() {
+        return underwater_fog(lit, dist);
+    }
+    let f = clamp((dist - camera.fog.x) / (camera.fog.y - camera.fog.x), 0.0, 1.0);
+    return mix(lit, sky_horizon(), f);
+}
 
 fn fast_leaf_fill(uv: vec2<f32>, layer: i32) -> vec3<f32> {
     let avg = textureSampleLevel(block_textures, block_sampler, uv, layer, 4.0).rgb;
@@ -502,32 +531,9 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     // uses light <= 1.0, so this mix is inert for everything else.
     let lit = bloom_grade(mix(lit_normal, tex_color.rgb, step(1.5, in.light) * 0.85), in.world_pos.xz);
 
-    // Underwater detection (packed in camera_pos.w)
-    let underwater = camera.camera_pos.w > 0.5;
-
-    // Distance fog — colour blends with sky brightness
-    let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    var fog_start: f32;
-    var fog_end: f32;
-    var fog_color: vec3<f32>;
-    if underwater {
-        fog_start = 16.0;
-        fog_end = 48.0;
-        fog_color = vec3<f32>(0.1, 0.3, 0.6) * brightness;
-    } else {
-        fog_start = camera.fog.x;
-        fog_end = camera.fog.y;
-        // Fog matches sky colour (transitions with day/night)
-        fog_color = sky_horizon();
-    }
-    let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-
-    var final_color = mix(lit, fog_color, fog_factor);
-
-    // Underwater color tint
-    if underwater {
-        final_color = final_color * vec3<f32>(0.4, 0.6, 0.9);
-    }
+    // Distance fog: the sky-coloured terrain fog, or the blue water fog when the
+    // camera is under water (camera_pos.w).
+    let final_color = world_fog(lit, in.world_pos);
 
     return vec4<f32>(apply_user_brightness(final_color), 1.0);
 }
@@ -622,32 +628,9 @@ fn fs_avatar(in: VertexOutput) -> @location(0) vec4<f32> {
     let shade = max(sky_term(in.normal, in.sky_light), block_term(in.normal, block_level));
     let lit = tex_color.rgb * shade;
 
-    // Underwater detection (packed in camera_pos.w)
-    let underwater = camera.camera_pos.w > 0.5;
-
-    // Distance fog — colour blends with sky brightness
-    let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    var fog_start: f32;
-    var fog_end: f32;
-    var fog_color: vec3<f32>;
-    if underwater {
-        fog_start = 16.0;
-        fog_end = 48.0;
-        fog_color = vec3<f32>(0.1, 0.3, 0.6) * brightness;
-    } else {
-        fog_start = camera.fog.x;
-        fog_end = camera.fog.y;
-        // Fog matches sky colour (transitions with day/night)
-        fog_color = sky_horizon();
-    }
-    let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-
-    var final_color = mix(lit, fog_color, fog_factor);
-
-    // Underwater color tint
-    if underwater {
-        final_color = final_color * vec3<f32>(0.4, 0.6, 0.9);
-    }
+    // Distance fog: the sky-coloured terrain fog, or the blue water fog when the
+    // camera is under water (camera_pos.w).
+    let final_color = world_fog(lit, in.world_pos);
 
     return vec4<f32>(apply_user_brightness(final_color), 1.0);
 }
@@ -731,27 +714,23 @@ fn fs_painting_alpha(in: VertexOutput) -> @location(0) vec4<f32> {
 @fragment
 fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
     let tex_color = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer));
+    // The water look (§4.7b): WATER_COLOUR, rippled by the texture's own pattern,
+    // lit by the one light rule (§4.7) like every other surface, sky channel
+    // included, so open water by day is a clear blue, not the 0.08 floor.
+    let ripple = dot(tex_color.rgb, LUMA) / WATER_TEX_LUMA;
+    let lit = bloom_grade(WATER_COLOUR * ripple * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
 
-    let brightness = camera.sun_dir.w;
-    let water_tint = vec3<f32>(0.3, 0.5, 0.9);
-    // Spec 30 / Spec 03 §4.7 — water darkens in caves. Its sky half is the
-    // floor, dimmed with the day as before ((0.3 + 0.7 * sun.w) * LIGHT_FLOOR);
-    // it still reads no sky channel (a known gap, Spec 03 §4.7). Its block half
-    // is the shared block term, with no time input, so a torch lights water the
-    // same at noon and midnight.
-    let sky_floor = (0.3 + 0.7 * brightness) * LIGHT_FLOOR;
-    let shade = max(vec3<f32>(sky_floor), block_term(in.normal, carried_block(in.world_pos, in.light)));
-    let lit = bloom_grade(tex_color.rgb * water_tint * shade, in.world_pos.xz);
-
-    // Fog
     let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    let fog_start = camera.fog.z;
-    let fog_end = camera.fog.w;
-    let fog_color = bloom_grade_camera(vec3<f32>(0.3, 0.5, 0.7) * brightness);
-    let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-
-    let final_color = mix(lit, fog_color, fog_factor);
-    return vec4<f32>(apply_user_brightness(final_color), 0.65);
+    var final_color: vec3<f32>;
+    if camera_underwater() {
+        // The surface seen from below fades into the same blue as everything else.
+        final_color = underwater_fog(lit, dist);
+    } else {
+        // Its own nearer distance pair (fog.zw), into the horizon like the land.
+        let fog_factor = clamp((dist - camera.fog.z) / (camera.fog.w - camera.fog.z), 0.0, 1.0);
+        final_color = mix(lit, sky_horizon(), fog_factor);
+    }
+    return vec4<f32>(apply_user_brightness(final_color), WATER_ALPHA);
 }
 
 // Only fully opaque texels write depth. Holes and partly translucent glass
@@ -777,14 +756,7 @@ fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     // Solid transparent surfaces receive the same two channels as terrain and
     // the same light rule (Spec 03 §4.7).
     let lit = bloom_grade(tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
-
-    let dist = distance(in.world_pos, camera.camera_pos.xyz);
-    let fog_start = camera.fog.x;
-    let fog_end = camera.fog.y;
-    let fog_color = sky_horizon();
-    let fog_factor = clamp((dist - fog_start) / (fog_end - fog_start), 0.0, 1.0);
-
-    let final_color = mix(lit, fog_color, fog_factor);
+    let final_color = world_fog(lit, in.world_pos);
     return vec4<f32>(apply_user_brightness(final_color), tex_color.a);
 }
 

@@ -1,8 +1,9 @@
 # Terrain overhaul — generator v3 ("dramatic terrain")
 
 Status: §1–§6 and §8 SHIPPED as generator v3 (2026-10-24), **frozen** with v2's caves and decoration
-(Spec 02 §5.2, §5.3.8). §7 (dry caves) and §9–§10 (trees, structures, spawn) are NOT built and will land as
-the next generator (v4), never as a change to v3. A partial §7 attempt is on branch `overnight/terrain-caves`
+(Spec 02 §5.2, §5.3.8). §7 (dry caves) and §9–§10 (trees, structures, spawn) landed as the next generator
+(v4: caves 2026-10-24, the sea-floor seal 2026-12-11, trees and structures 2026-12-11, Spec 02 §5.3.9 to §5.3.10;
+spawn was built for v3 and v4 alike), never as a change to v3. v4 is not yet stamped on new worlds. A partial §7 attempt is on branch `overnight/terrain-caves`
 (WIP, untested; it edits v3 in place and must be re-targeted at v4). Owner ask (2026-10-23): terrain should feel
 closer to modern Minecraft — cliffs, mountains, savannas, deep oceans, rivers, caves; "at the moment AxeNStax
 just seems to be a lot of trees".

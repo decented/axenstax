@@ -317,6 +317,11 @@ pub struct PlayerSlot {
     /// no sign editor showing. Set on right-click / on placement; cleared on
     /// Close / Esc / break. Mirrors `open_chest`.
     pub open_sign: Option<(i32, i32, i32)>,
+    /// Tier 3 books — the open sign editor's private draft (`sign_ui::SignDraft`): published onto
+    /// the sign only by Done. Transient.
+    pub sign_draft: Option<crate::sign_ui::SignDraft>,
+    /// Tier 3 books — the open book window (`book_ui`). Transient, never saved.
+    pub open_book: Option<crate::book_ui::BookWindow>,
     /// Living world Tier 2 S7 — world-space position of a Site Board the
     /// player has open. None = no board window showing. Set on right-click;
     /// cleared on Done / Esc / the block going.
@@ -449,6 +454,9 @@ pub struct PlayerSlot {
     /// seat and is not predicted; `None` on foot and always for a
     /// non-joined slot.
     pub mirror_mount: Option<u32>,
+    /// Rail polish — this seat's own watch on the cart it rides (`gate_checklist::RideWatch`): a ride into a
+    /// working arch from part-way along its run-up, and a stop with the rider held in. Transient.
+    pub ride_watch: crate::gate_checklist::RideWatch,
     /// #7 — WorldEdit region selection corners + clipboard. Transient (not
     /// persisted); single-player power-user editing.
     pub worldedit: crate::worldedit::WorldEditSession,
@@ -497,6 +505,7 @@ impl PlayerSlot {
             || self.open_pack.is_some()
             || self.open_chest.is_some()
             || self.open_sign.is_some()
+            || self.open_book.is_some()
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
             || self.open_work_plaque.is_some()
@@ -559,6 +568,8 @@ impl PlayerSlot {
         self.open_pack = None;
         self.open_chest = None;
         self.open_sign = None;
+        self.sign_draft = None;
+        self.open_book = None;
         self.open_site_board = None;
         self.open_work_stone = None;
         self.open_work_plaque = None;
@@ -686,6 +697,8 @@ impl PlayerSlot {
             open_pack: None,
             was_in_water: false,
             open_sign: None,
+            sign_draft: None,
+            open_book: None,
             open_site_board: None,
             open_work_stone: None,
             open_work_plaque: None,
@@ -716,6 +729,7 @@ impl PlayerSlot {
             riding: None,
             ride: crate::riding::RideState::default(),
             mirror_mount: None,
+            ride_watch: crate::gate_checklist::RideWatch::default(),
             worldedit: crate::worldedit::WorldEditSession::default(),
             last_grave: None,
             death_kept_at_hearth: None,
@@ -745,6 +759,7 @@ impl PlayerSlot {
             || self.open_chest.is_some()
             || self.open_pack.is_some()
             || self.open_sign.is_some()
+            || self.open_book.is_some()
             || self.open_site_board.is_some()
             || self.open_work_stone.is_some()
             || self.open_work_plaque.is_some()

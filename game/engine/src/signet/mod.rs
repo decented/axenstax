@@ -22,10 +22,13 @@ pub mod event;
 pub mod verify;
 // Native sign-in (Bucket 3, login half) — the engine-side wrapper over the
 // vendored `signet-nip46-client` + offline-first identity + the client-side
-// join auth-event builder. Native-only: it pulls `nostr`/`nostr-connect`, which
+// join auth-event builder. Native-only: it pulls `nostr`/`nostr-relay-pool`, which
 // never touch the wasm32 bundle. The WASM sign-in path lives in `auth.js`.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod native_signer;
+// The NIP-46 link over loopback relays, one of them down (device check 2026-12-11).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod nip46_link_tests;
 // WebSocket join origin (v66): the dialled-host normaliser both ends use, plus
 // the dedicated server's public-host check. Cross-platform — the browser's WS
 // client declares its dialled host too; the server half is native-only inside.

@@ -339,14 +339,14 @@ impl Layout {
 }
 
 /// Is the cell a full solid block (a cube, not a slab, stair or other shaped block)?
-fn full_solid(world: &World, (x, y, z): Cell) -> bool {
+pub(crate) fn full_solid(world: &World, (x, y, z): Cell) -> bool {
     let id = world.get_block(x, y, z);
     crate::plan_wash::blocks().is_solid(id) && !crate::block_shape::is_shaped(id)
 }
 
 /// The track cells a cart at `c` could roll to (the flat four and their ramps), as `rail::next_track_step`
 /// reads them.
-fn track_links(world: &World, c: Cell) -> impl Iterator<Item = Cell> + '_ {
+pub(crate) fn track_links(world: &World, c: Cell) -> impl Iterator<Item = Cell> + '_ {
     crate::rail::linked_neighbours(c)
         .into_iter()
         .filter(move |n| world.get_block(n.0, n.1, n.2) == crate::rail::TRACK)
@@ -463,12 +463,27 @@ fn reusable_arrival_cart(ecs: &hecs::World, layout: &Layout, arrival: Cell) -> O
     best.map(|(_, e)| e)
 }
 
+/// Rail polish (spec B §5.4) — where an arrival's cart brakes: the run-up cell furthest out, the lamp's own cell
+/// first, that `ok` accepts (a body can stand there and no other cart stands there), counting in towards
+/// [`ARRIVAL_RUN_UP_CELL`]; that cell itself when no cell further out will do. Never past the lamp, so an
+/// arrival never rolls on into the rest of the world's track.
+pub fn arrival_stop_cell(layout: &Layout, ok: impl Fn(Cell) -> bool) -> Cell {
+    let (b, (dx, dz)) = (layout.buffer, layout.out);
+    let at = |k: i32| (b.0 + dx * k, b.1, b.2 + dz * k);
+    ((ARRIVAL_RUN_UP_CELL + 1)..=layout.cells).rev().map(at).find(|&c| ok(c)).unwrap_or(at(ARRIVAL_RUN_UP_CELL))
+}
+
 /// S12c (spec B §5.3, §5.4) — the one arrival cart, for both ends: a cart on the run-up of the arch at
 /// `keystone` ([`arrival_cart_cells`]), rolling away from the arch at [`crate::cart::CART_SPEED`], in `ecs`
 /// (the far authority's, or the rider's own world's). `None`, and nothing spawned or moved, when the arch is
 /// not laid out, `can_stand` says a body could not stand on the cell, or a cart that may not be taken stands
-/// on it (the caller then stands the rider on the buffer, else its ordinary place). The caller seats its rider
-/// in it.
+/// on it (the caller then stands the rider on the buffer, else on ground near the arch). The caller seats its
+/// rider in it.
+///
+/// Rail polish (spec B §5.4) — the cart brakes on the run-up cell [`arrival_stop_cell`] picks (the lamp's own
+/// cell when a body can stand there), and its rider stays seated there until they hop off
+/// ([`crate::cart::StopAt`], [`crate::cart::HoldsRider`]): an arrival comes out of the arch seated and ends
+/// up seated where the ride back starts, never stood up at the far end with no idea how it got there.
 ///
 /// S12e — an empty cart an earlier crossing left there ([`reusable_arrival_cart`]) is taken and sent out
 /// again before a fresh one is made, so arrivals do not pile carts up at the run-up's end.
@@ -476,17 +491,20 @@ pub fn spawn_arrival_cart(
     world: &World,
     ecs: &mut hecs::World,
     keystone: Cell,
-    can_stand: impl FnOnce(glam::Vec3) -> bool,
+    can_stand: impl Fn(glam::Vec3) -> bool,
 ) -> Option<hecs::Entity> {
     let layout = layout_of(world, keystone)?;
     let (cell, came_from) = arrival_cart_cells(&layout)?;
-    if !can_stand(glam::Vec3::new(cell.0 as f32 + 0.5, cell.1 as f32, cell.2 as f32 + 0.5)) {
+    let body_at = |c: Cell| glam::Vec3::new(c.0 as f32 + 0.5, c.1 as f32, c.2 as f32 + 0.5);
+    if !can_stand(body_at(cell)) {
         return None;
     }
     let reuse = reusable_arrival_cart(ecs, &layout, cell);
-    if ecs.query::<&crate::cart::CartData>().iter().any(|(e, c)| c.cell == cell && Some(e) != reuse) {
+    let other_cart_on = |c: Cell| ecs.query::<&crate::cart::CartData>().iter().any(|(e, d)| d.cell == c && Some(e) != reuse);
+    if other_cart_on(cell) {
         return None;
     }
+    let stop = arrival_stop_cell(&layout, |c| !other_cart_on(c) && can_stand(body_at(c)));
     let sent = crate::cart::CartData { cell, came_from: Some(came_from), speed: crate::cart::CART_SPEED, ..Default::default() };
     let cart = match reuse {
         Some(e) => {
@@ -501,8 +519,63 @@ pub fn spawn_arrival_cart(
         }
         None => crate::cart::spawn_cart_from(ecs, sent),
     };
-    let _ = ecs.insert_one(cart, ArrivalCart);
+    let _ = ecs.insert(cart, (ArrivalCart, crate::cart::StopAt(Some(stop)), crate::cart::HoldsRider));
     Some(cart)
+}
+
+/// Rail polish (spec B §5.4) — how far round the arch [`arrival_ground`] looks: run-up cells out from the
+/// buffer, cells either side across the track, and cells down a column.
+const GROUND_ALONG: i32 = 8;
+const GROUND_ACROSS: i32 = 2;
+const GROUND_DOWN: i32 = 24;
+
+/// Rail polish (spec B §5.4) — where an arrival stands when neither the cart cell nor the buffer will hold a
+/// body (no deck under the arch, say): the highest spot `can_stand` accepts from one cell over the track down
+/// [`GROUND_DOWN`] cells, in the buffer's column, the run-up's and the columns either side, out to
+/// [`GROUND_ALONG`] cells along the run-up (at each height, the buffer's column first, then along the run-up,
+/// then the sides). On ground beside or under a floating run-up rather than in the air over it, so an arrival
+/// is never dropped from a height. `None`: nothing near the arch (the caller keeps its own safe place, the join
+/// spawn or the world's spawn point).
+///
+/// Each cell is tried at its foot heights: the cell's floor (a whole block's top under it) and, before it, the
+/// top of every collision box `tops` reports inside the cell (world y; a bottom slab's at half a cell, a
+/// stair's step), so a platform of partial blocks beside the run-up is found too.
+pub fn arrival_ground(
+    layout: &Layout,
+    tops: impl Fn(i32, i32, i32) -> Vec<f32>,
+    can_stand: impl Fn(glam::Vec3) -> bool,
+) -> Option<glam::Vec3> {
+    let (b, (dx, dz)) = (layout.buffer, layout.out);
+    let across = (dz, dx);
+    let along = GROUND_ALONG.min(layout.cells);
+    let columns: Vec<(i32, i32)> = std::iter::once(0)
+        .chain((1..=GROUND_ACROSS).flat_map(|s| [s, -s]))
+        .flat_map(|side| (0..=along).map(move |k| (b.0 + dx * k + across.0 * side, b.2 + dz * k + across.1 * side)))
+        .collect();
+    ((b.1 - GROUND_DOWN)..=(b.1 + 1)).rev().find_map(|y| {
+        let floor = y as f32;
+        // The partial tops inside the cell, highest first, then the floor.
+        let mut heights: Vec<(f32, (i32, i32))> = columns
+            .iter()
+            .flat_map(|&(x, z)| tops(x, y, z).into_iter().filter(move |&t| t > floor && t < floor + 1.0).map(move |t| (t, (x, z))))
+            .collect();
+        heights.sort_by(|a, b| b.0.total_cmp(&a.0));
+        heights.extend(columns.iter().map(|&c| (floor, c)));
+        heights
+            .into_iter()
+            .map(|(h, (x, z))| glam::Vec3::new(x as f32 + 0.5, h, z as f32 + 0.5))
+            .find(|&at| can_stand(at))
+    })
+}
+
+/// [`arrival_ground`] in `world`: the collision tops its blocks have, and a body standing exactly there
+/// (`spawn_safety::can_stand_exactly`).
+pub fn arrival_ground_in(world: &World, registry: &crate::block::BlockRegistry, layout: &Layout) -> Option<glam::Vec3> {
+    arrival_ground(
+        layout,
+        |x, y, z| world.collision_boxes_at(x, y, z, registry).iter().map(|b| b.max[1]).collect(),
+        |at| crate::spawn_safety::can_stand_exactly(world, registry, at),
+    )
 }
 
 /// D11's layout check for the arch at `keystone` ([`layout_of`]).

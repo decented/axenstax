@@ -109,7 +109,7 @@ fn the_builders_set_is_what_a_persist_writes() {
 
 fn grow_signs(h: &mut TestHost, rows: usize) {
     for i in 0..rows {
-        let data = crate::sign::SignData { text: "x".repeat(crate::sign::SIGN_MAX_CHARS) };
+        let data = crate::sign::SignData { text: "x".repeat(crate::sign::SIGN_MAX_CHARS), writer: None };
         h.server.world.insert_sign((i as i32, 300, 5), data);
     }
 }

@@ -101,7 +101,7 @@ pub struct HearthViewBody {
     pub guests: BoundedList<(GuestToken, Name), MAX_GUESTS>,
     pub you_are_member: bool,
     pub may_welcome: bool,
-    /// v119. What the last recount saw and what the tide still holds back.
+    /// v120. What the last recount saw and what the tide still holds back.
     pub stocked: bool,
     pub waiting_for_time: bool,
 }

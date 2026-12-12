@@ -239,7 +239,7 @@ impl crate::GameState {
         }
         match answered {
             BuildAnswered::Accepted { .. } | BuildAnswered::Covered => {
-                self.joined_build_line(format!("Building «{}»…", crate::display_text::sanitise_line(&name)));
+                self.joined_build_line(format!("Building «{}»…", crate::display_text::plan_name(&name)));
                 if self.players.first().is_some_and(|p| p.pending_build_choice.is_some()) {
                     self.players[0].pending_build_choice = None;
                     self.capture_cursor();

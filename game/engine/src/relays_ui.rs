@@ -242,12 +242,19 @@ pub fn draw(ui: &mut egui::Ui, state: &mut RelaysUiState, gfx: &mut GraphicsSett
 
     ui.add_space(4.0);
     ui.horizontal(|ui| {
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut state.input)
-                .hint_text("wss://relay.example.com")
-                .desired_width(220.0),
+        // The touch text field: on a phone a tap raises the OS keyboard (egui's own field raises
+        // none on Android), and the answer lands in `state.input` when the prompt closes.
+        let before = state.input.clone();
+        let field = crate::menu::menu_text_field_tall(
+            ui,
+            &mut state.input,
+            "Relay address",
+            "wss://relay.example.com",
+            220.0,
+            14.0,
+            0.0,
         );
-        if field.changed() {
+        if state.input != before {
             state.error = None;
         }
         let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

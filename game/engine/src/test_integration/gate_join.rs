@@ -438,8 +438,9 @@ fn an_arrival_stands_inside_the_arch_and_keeps_bed_death_and_inventory() {
     assert_eq!(sp.spawn_pos, bed);
 }
 
-/// D7 [R2-7] — when no body can stand on the buffer (no ground under it), a seated Gate join arrives where a
-/// plain join would (a fresh rider: its join spawn). The head cell blocked is no longer an arrival case: the
+/// D7 [R2-7] — when no body can stand on the buffer (no ground under it), nor in the arrival cart's cell, a
+/// seated Gate join stands on ground near the arch (rail polish, `gates::arrival_ground`: here the next run-up
+/// cell, whose deck is still there), never in the air over the missing deck. The head cell blocked is no longer an arrival case: the
 /// two cells over the buffer are part of the arch's layout (R-J1a-1, J3a's `gates::layout_of`), so a filled
 /// one takes the line out of work and the Gate join is refused like any other. On a lending host whose arch
 /// column the host has streamed out (evicted, read through), the arrival is still under the arch: "not
@@ -472,9 +473,10 @@ fn a_blocked_arrival_falls_back() {
     let (_c, out) = join(&mut hs, &mut host, secret, 70 + secret[0], true);
     let seated = out.seated();
     let sp = &hs.server.players[seated.slot()];
-    assert_eq!(sp.player.pos, sp.spawn_pos, "{what}: at its join spawn");
-    assert_eq!(seated.spawn(), sp.spawn_pos, "{what}: and the client starts there");
-    assert!(seated.spawn().distance(under_arch(BUFFER)) > 2.0, "{what}: not under the arch");
+    assert!(sp.riding.is_none(), "{what}: no cart");
+    assert_eq!(sp.player.pos, under_arch(run_up(1)), "{what}: on the deck next to the arch, not over the gap");
+    assert_eq!(seated.spawn(), sp.player.pos, "{what}: and the client starts there");
+    assert!(crate::spawn_safety::can_stand_exactly(&host.world, &hs.server.registry, sp.player.pos), "{what}: on ground");
 
     // A lending host, the arch's column streamed out: read through, the arrival stands.
     drop((hs, host));
@@ -611,8 +613,8 @@ fn ride_the_run_up(hs: &mut HostedServer, slot: usize) {
     let id = crate::cart::spawn_cart(&mut hs.server.ecs, start);
     let server = &mut hs.server;
     server.players[slot].riding = Some(id);
-    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
     assert_eq!(crate::cart::dispatch_cart(&mut server.ecs, &mut server.world, start, Vec3::Z), Some(id));
+    crate::riding::mount(&mut server.ecs, id, &mut server.players[slot].ride);
     for _ in 0..400 {
         hs.tick();
         if hs.server.ecs.get::<&crate::cart::CartData>(id).unwrap().speed <= 0.0 {
@@ -965,6 +967,110 @@ fn an_arrival_rides_out_of_the_arch_in_a_cart() {
     assert!(k < run_up(3).2, "rolled away from the arch: {:?}", cart.cell);
     let id = host.ecs.get::<&crate::entity::ProtocolId>(e).expect("broadcast with a wire id").0;
     assert_eq!(own_riding(&c), Some(Some(id)), "its client is told it rides that cart");
+
+    // Rail polish (spec B §5.4) — it brakes on the lamp's cell, where the ride back starts, and the rider stays
+    // seated there (an ordinary park would end the ride) until it hops off.
+    for _ in 0..400 {
+        host.lend_tick(&mut hs);
+    }
+    let (e3, cart) = ridden_cart(&hs, &host, i).expect("still seated, stopped by the lamp");
+    assert_eq!((e3, cart.cell, cart.speed), (e, run_up(16), 0.0), "stopped on the lamp's cell, never past it");
+    assert_eq!(own_riding(&c), Some(Some(id)), "its client is still told it rides");
+    hs.server.players[i].seat_input.jump = true;
+    host.lend_tick(&mut hs);
+    hs.server.players[i].seat_input.jump = false;
+    assert!(hs.server.players[i].riding.is_none(), "a jump gets the rider out");
+    let body = hs.server.players[i].player.pos;
+    assert!(crate::spawn_safety::can_stand_exactly(&host.world, &hs.server.registry, body), "on its feet by the lamp: {body}");
+    assert!(host.ecs.get::<&crate::cart::HoldsRider>(e).is_err(), "the hold ends with the ride");
+    host.lend_tick(&mut hs);
+    assert_eq!(own_riding(&c), Some(None), "its client is told it is off");
+}
+
+/// Rail polish (spec B §5.4) — when a body cannot stand on the lamp's cell (no deck there), the arrival cart
+/// brakes on the furthest run-up cell where one can, so the rider never gets out over a drop.
+#[test]
+fn an_arrival_brakes_where_the_rider_can_get_out() {
+    let _g = WorldsRootGuard::new("gate-join-cart-brake");
+    let (mut hs, mut host) = start_lent("gate-cart-brake");
+    let book = vec![contact(RIDER, Tier::Kin)];
+    push(&mut hs, &book, known());
+    let keystone = build_arch(&mut host.world, BUFFER);
+    set_line(&mut host.world, keystone, RIDER, &book);
+    for k in 12..=16 {
+        let (x, y, z) = run_up(k);
+        host.world.set_block(x, y - 1, z, crate::block::AIR);
+    }
+    let (_c, out) = join(&mut hs, &mut host, RIDER, 93, true);
+    let i = out.seated().slot();
+    for _ in 0..400 {
+        host.lend_tick(&mut hs);
+    }
+    let (_, cart) = ridden_cart(&hs, &host, i).expect("seated");
+    assert_eq!((cart.cell, cart.speed), (run_up(11), 0.0), "stopped on the last run-up cell with a deck under it");
+}
+
+/// Rail polish (spec B §5.4) — `gates::arrival_ground` over an arch built in the air with no deck at all: on
+/// ground under the run-up, never in the air over it; nothing when there is no ground within reach below.
+#[test]
+fn an_arrival_with_no_deck_lands_on_the_ground_below() {
+    let mut world = World::new();
+    let keystone = build_arch(&mut world, BUFFER);
+    let (x, y, z) = BUFFER;
+    for dz in -18..=2 {
+        for dx in -2..=2 {
+            world.set_block(x + dx, y - 1, z + dz, crate::block::AIR);
+        }
+    }
+    let layout = gates::layout_of(&world, keystone).expect("still laid out: the deck is no part of the layout");
+    fn stands(w: &World) -> impl Fn(Vec3) -> bool + '_ {
+        move |at: Vec3| crate::spawn_safety::can_stand_exactly(w, crate::plan_wash::blocks(), at)
+    }
+    assert_eq!(gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout), None, "no ground within reach: the caller keeps its own safe place");
+    for dz in -10..=2 {
+        for dx in -3..=3 {
+            world.set_block(x + dx, y - 11, z + dz, crate::block::STONE);
+        }
+    }
+    let at = gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout).expect("ground below");
+    assert_eq!(at, Vec3::new(x as f32 + 0.5, (y - 10) as f32, z as f32 + 0.5), "on the ground under the arch");
+    assert!(gates::spawn_arrival_cart(&world, &mut hecs::World::new(), keystone, stands(&world)).is_none(), "and no cart over the drop");
+}
+
+/// Rail polish (spec B §5.4) — a platform of bottom slabs beside a run-up with no deck is ground too: the search
+/// tries each cell's collision tops (half a cell up on a bottom slab), not only whole-cell heights.
+#[test]
+fn an_arrival_finds_a_slab_platform_beside_a_floating_run_up() {
+    let mut world = World::new();
+    let keystone = build_arch(&mut world, BUFFER);
+    let (x, y, z) = BUFFER;
+    for dz in -18..=2 {
+        for dx in -2..=2 {
+            world.set_block(x + dx, y - 1, z + dz, crate::block::AIR);
+        }
+    }
+    for dz in -8..=-2 {
+        for dx in [-2, 2] {
+            world.set_block(x + dx, y - 1, z + dz, crate::block::STONE_SLAB);
+        }
+    }
+    let layout = gates::layout_of(&world, keystone).expect("laid out");
+    let at = gates::arrival_ground_in(&world, crate::plan_wash::blocks(), &layout).expect("the slab platform holds a body");
+    assert_eq!(at.y, y as f32 - 0.5, "on the slabs' tops, half a cell below the run-up's level: {at:?}");
+    assert!([x - 2, x + 2].contains(&(at.x.floor() as i32)), "beside the run-up: {at:?}");
+    assert!(crate::spawn_safety::can_stand_exactly(&world, crate::plan_wash::blocks(), at));
+}
+
+/// Rail polish — the arrival cart brakes on the lamp's cell, else the furthest run-up cell the caller accepts,
+/// else where it starts.
+#[test]
+fn the_arrival_stop_is_the_furthest_good_cell() {
+    let mut world = World::new();
+    let keystone = build_arch(&mut world, BUFFER);
+    let layout = gates::layout_of(&world, keystone).unwrap();
+    assert_eq!(gates::arrival_stop_cell(&layout, |_| true), run_up(16), "the lamp's cell");
+    assert_eq!(gates::arrival_stop_cell(&layout, |c| c.2 > run_up(9).2), run_up(8));
+    assert_eq!(gates::arrival_stop_cell(&layout, |_| false), run_up(gates::ARRIVAL_RUN_UP_CELL), "where it starts");
 }
 
 /// S12c — the arrival falls back to the buffer when the cart cannot go out (a cart already stands on the

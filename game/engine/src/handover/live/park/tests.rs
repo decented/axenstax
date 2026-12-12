@@ -119,15 +119,16 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // the 116 fence and both messages. Protocol 117 (guardian copy GC-2, the name mark): the same Python reproduced all
     // three 116 values exactly (653bc4ef.., 70d3eb78.., c06ff944..) and gives the 117 fence and both messages. Protocol 118
     // (Tier 3 S12d, joiners ride out): the same Python reproduced all three 117 values exactly (e4a8ed26.., b6abfd0a..,
-    // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 (Hearth cues and Stop) uses the same
-    // independent byte layouts, checked first against all three 118 values (6adddc6b.., 79ee9892.., b46dcbc7..).
+    // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 used the same byte layouts.
+    // For protocol 120 we checked the independent calculation against all three protocol 119 values
+    // (5d5a6880.., 81512062.., 5d2ba670..) before hashing the new version for the fence and both messages.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "5d5a68806653e769eaf2c87bab6f0b07d37fc21dbfabd95121434c93ace4a649"
+        "e0894144e8cab341813920bd19fc9fca813dfababa4f77d8d769e27cc1db88ae"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -135,7 +136,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "81512062ea2350f04f382e7d19580a82e1ef693da819bb76918d287fead74f29"
+        "4ccb416a20b1ff23ed95644a819c43c3b392e0ac4fa4bd63aedccbbc3f56a1cb"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -152,7 +153,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "5d2ba6701eaa9b8a1dc01a2b9df02add47530860b6c4a14aba9a17ae719a00dd"
+        "0410d03c38c4a254dd41567db2e57b83820488a16c6752d93ad1f5cab27c3b4f"
     );
 }
 

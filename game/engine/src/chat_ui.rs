@@ -30,10 +30,9 @@ const AREA_ID: &str = "engine_chat_overlay";
 /// outside the game (`/room join`), every player sees this on the chat panel, and a small mark of it
 /// when the panel is closed. It has no dismiss.
 pub const ROOM_NOTICE: &str = "Chat here is shared with a room outside the game.";
-/// Guardian copy (GC-1, world-chat spec §3.4): while a grown-up of this computer has this seat's
-/// chat copied to them, the child sees this on the chat panel always (small when it is closed). It
-/// has no dismiss. Worded for the child it is about.
-pub const COPY_INDICATOR: &str = "A grown-up can read your chat.";
+/// The child sees this while copying is on, even when the chat panel is closed.
+/// Published sign and book text goes through the same queue as chat.
+pub const COPY_INDICATOR: &str = "A grown-up can read your chat, signs and books.";
 /// Guardian copy GC-2 (v117): the small mark beside a player's name in delivered chat lines (and
 /// the Players window line) whose chat is copied to a grown-up. Its hover text is [`COPY_MARK`].
 pub const COPY_MARK_BADGE: &str = "grown-up";

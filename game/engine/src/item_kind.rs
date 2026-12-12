@@ -30,6 +30,8 @@ pub enum ItemKind {
     Armour(ArmourSlot, ArmourMaterial),
     /// Any captured-building plan (its contents are per-instance).
     Plan,
+    /// Tier 3 books — a Book and Quill or a Written Book (its pages are per-instance).
+    Book,
 }
 
 /// The typed (serialised) form, derived via serde's remote mirror so the
@@ -42,6 +44,7 @@ enum ItemKindTyped {
     Material(MaterialId),
     Armour(ArmourSlot, ArmourMaterial),
     Plan,
+    Book,
 }
 
 impl ItemKind {
@@ -53,6 +56,7 @@ impl ItemKind {
             Item::Material(m) => ItemKind::Material(*m),
             Item::Plan(_) => ItemKind::Plan,
             Item::Armour(a) => ItemKind::Armour(a.slot, a.material),
+            Item::Book(_) => ItemKind::Book,
         }
     }
 
@@ -73,6 +77,7 @@ impl ItemKind {
             ItemKind::Material(m) => words(&format!("{m:?}")),
             ItemKind::Armour(s, m) => format!("{} {}", words(&format!("{m:?}")), words(&format!("{s:?}"))),
             ItemKind::Plan => "plan".to_string(),
+            ItemKind::Book => "book and quill".to_string(),
         }
     }
 }

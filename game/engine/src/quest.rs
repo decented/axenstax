@@ -216,6 +216,7 @@ fn stack_name(stack: &ItemStack) -> String {
         crate::item::Item::Tool(tool) => format!("{:?}", tool.tool_type),
         crate::item::Item::Plan(p) => p.name.clone(),
         crate::item::Item::Armour(a) => format!("{:?} {:?}", a.material, a.slot),
+        crate::item::Item::Book(_) => "Book".to_string(),
     }
 }
 

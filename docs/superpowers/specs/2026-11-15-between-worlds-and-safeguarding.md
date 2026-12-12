@@ -360,7 +360,7 @@ built paths. No kind 0, 3, 10002, 1, 1059 or 30078 is ever published by the game
   While it is on and the seat's chat is on, the child's own client batches the child's own said and heard lines
   (`guardian_copy::Copier`, 20 lines or on leaving the world) and publishes each batch from a worker thread as a
   NIP-17 gift wrap sealed by the install's runtime key to the guardian, with a NIP-40 expiration 30 days out, to the
-  record's relays only. The child sees "A grown-up can read your chat." on the chat panel while it is on. Sites:
+  record's relays only. The child sees "A grown-up can read your chat, signs and books." on the chat panel while it is on. Sites:
   `guardian_copy.rs` (`private_msg_rumor`, `gift_wrap`, `publish_event`).
 - **OWNER CALL (open): Server Card relays (row 7).** The operator's opt-in `--announce` (red line 1) rests an
   addressable 30422 on `--card-relays`, else `PUBLIC_DEFAULT_RELAYS`. Keep it, or require the operator's own
@@ -943,7 +943,9 @@ Walking through the arch does nothing. Mobs, items and empty carts do nothing.
 ### 5.4 Arriving
 The destination authority seats the arriving joiner in a fresh cart on the track 2 cells inside its matching arch,
 rolling away from it at cart speed, with 15 seconds of the built spawn protection. If that track is blocked the
-joiner is placed standing at the arch.
+joiner is placed standing at the arch. (As built, rail polish: the cart brakes on the lamp's cell and holds its rider
+seated there until they jump out; with no deck under the arch the rider stands on ground near it. See "As built (rail
+polish)" below.)
 
 ### 5.5 What is on the wire
 - Offer payload (kind 20900, sealed, runtime key to runtime key): one appended optional field `arriving_from`.
@@ -1222,7 +1224,7 @@ disk. No protocol, `WorldSave` field or block was added.
   snapshot used to leave its cart in the host's world). When the arch is not laid out, a cart already stands on that cell, or a body could not stand
   there, nothing is spawned and the rider stands on the buffer as before (else the ordinary restore or join spawn). A dead
   life is restored dead, as before; spawn protection is unchanged. The arrival cart rolls to the far end of the run-up and
-  parks there like any cart.
+  parks there like any cart (since rail polish, below: it brakes on the lamp's cell and its rider stays seated).
 - *The way home on disk (§5.3, "A host leaving their own world").* When a ride out's saving leave lands, the rider's machine
   writes `{ far host persona hex -> home world folder, its created_at and seed }` to `home_lines.json` in the folder of the
   persona that crossed (`profile/personas/<npub hex>/`, `home_lines::path_for`, chosen from the crossing, never from
@@ -1281,6 +1283,148 @@ disk. No protocol, `WorldSave` field or block was added.
   memory). Pin by test only: the far side's reuse is proved end to end by `test_integration::gate_join`; the home
   side's reuse shares the one rule and is not separately driven by the GPU harness. The Go back and restart paths are proved by the headless game
   harness (GPU), the far side's cart by `test_integration::gate_join`.
+
+**As built (rail polish, 2026-12-11): what the three-device run found.** No protocol, `WorldSave` field, save layout
+or block was added; every new mark below is an ECS component or client state, never saved or sent.
+- *What the arrival bug was.* The S12c arrival cart was sent out from two cells out rolling away from the arch at
+  cart speed, with nothing to stop it, so it rolled the whole run-up and parked at the run-up's last track cell (the
+  lamp end, where the track usually ends). A parked cart ends any ride (`riding::follow` → `Follow::Arrived`), so the
+  rider was stood up there, and on a slow client (or a phone) the first thing they saw was themselves standing by the
+  lamp with no idea how they got there. Nothing drew the rider standing while seated; it was the park ending the ride.
+  Where the run-up's far end had no deck, the dismount's `riding::settle` dropped the rider up to 8 cells to whatever was
+  below, or let them fall from higher: that was "the arrival falls to the ground".
+- *The arrival now (§5.4).* The cart still starts two cells out and rolls away from the arch, and it **brakes on the
+  lamp's own cell**, never past it (`cart::StopAt`, a one-shot brake, spent when used, so the same cart sent off later
+  rolls as any cart does), and its **rider stays seated** when it stops (`cart::HoldsRider`: `riding::follow` does not
+  end that ride at the park; `riding::unmount` takes the mark off, so it lasts exactly the arrival's ride). The rider
+  gets out with Jump, as from any cart; their own client tells them "Jump to get out of the cart." once the cart has
+  stood still for half a second (`gate_checklist::HOP_OFF`). The stop is the furthest run-up cell, counting in from
+  the lamp's, where a body could stand and no other cart stands (`gates::arrival_stop_cell`), else the arrival's own
+  cell; so the rider never gets out over a drop. *Why the lamp's cell and not a few cells out* (the other design
+  weighed): the lamp's cell is where the ride back starts, so the arrival cart is already where the rider needs it to
+  go home (hop off, Use the cart, ride in); a cart stopped a few cells out would leave them a cart they cannot get to
+  the lamp. The roll out also reads as "you came out of that arch". The scripted rider (`docs/testing/scripted-rider.md`)
+  boards from there and gets off with Jump at both ends.
+- *No deck under the far arch (§5.4).* When neither the arrival cell nor the buffer will hold a body, the arrival
+  stands on ground near the arch (`gates::arrival_ground`): the highest spot from one cell over the track down 24
+  cells where a body can stand exactly (`spawn_safety::can_stand_exactly`), in the buffer's column, the run-up's (8
+  cells out) and two columns either side, so on the deck beside a gap or on the ground under a floating run-up,
+  never in the air. Each cell is tried at the top of every collision box in it (a bottom slab's half cell, a stair's
+  step) before its floor (`gates::arrival_ground_in`), so a platform of slabs beside the run-up is ground too. Only when nothing there holds a body does the old place stand (the restore or join spawn on the
+  far side, the spawn point at home); both of those were already safe ground. Both ends use the one rule
+  (`HostedServer::gate_arrival`, `GameState::arrive_home_by_line`).
+- *A ride started part-way (§5.3).* A ridden cart that enters a working arch's buffer with fewer than 16 run-up cells
+  behind it still rolls in and parks (nothing crosses), and its rider is now told "Start from the lamp to ride the
+  line." Each seat's own client watches its cart (`gate_checklist::RideWatch`, counting hops as `cart::tick_carts`
+  does): a local seat from its own world's working arches, a joined seat from the authority's latest position of its
+  mirrored cart (`remote_mobs::cart_reported_at`) and the working arches packet 83 told it of. No packet was needed.
+  A ride first seen within two cells of a lamp (`gate_checklist::LAMP_SLACK`) is taken to have started at the lamp,
+  because a joiner hears of its seat a tick or two after the cart sets off; so a ride started one or two cells short of
+  the lamp is not told (it still does not cross). The "Jump to get out" note is told only for a cart that holds its
+  rider: a local seat reads `cart::HoldsRider`; a joiner, which cannot see the mark, takes a cart standing still on a
+  working arch's run-up (never its buffer) with the rider still in it to be the arrival cart.
+- *Use on a cart you stand in.* The aim ray meets only a track cell's thin floor slab, so a player standing in a parked
+  cart's cell, or looking at the cart's body over the slab, clicked past it and nothing happened. Use with an empty hand
+  now takes such a cart (`cart::cart_to_use`): one whose cell the body overlaps while the look is at least about 30
+  degrees down, or whose cell box the look meets within reach and before the block the crosshair is on. It is the same
+  ride the track-cell click gives (locally `cart::dispatch_cart` and a seat; joined, `InteractKind::Mount`, which the
+  server already accepted from inside the cell).
+- *A cart someone sits in.* An arrival cart parked at the lamp still holds its rider until a hop off; another local
+  seat's (or the host's) Use on the track used to dispatch it from under them, because the dispatch set its speed and
+  direction and loaded the depot's freight before the seat check saw it was taken. `cart::dispatch_cart` now leaves a
+  ridden cart (`Ridden`) exactly as it is, motion and cargo untouched; only its own rider may send it
+  (`cart::dispatch_cart_as` with the seat's `riding`). A joiner's Mount already refused a taken cart before the
+  dispatch (`run_joiner_mount`).
+- *A Jump held over from the last ride.* The wire carries held Jump, and a cart's hop-off read it as held, so a joiner
+  who got out of the arrival cart with Jump and clicked it again before its client was seen letting go of Space was
+  seated and hopped off on the same tick; the cart, already dispatched, rolled back to the arch empty (the scripted
+  rider found this on its second ride). A cart's hop-off now needs a Jump pressed after sitting down
+  (`RideState.jump_up`, fresh at every mount, so for local seats and joiners alike).
+- *The arch window's checklist (§5.1).* When the arch is not laid out (so it carries no line), its window lists what
+  the layout needs, each part ticked or crossed: "A Gate Arch on top", "Two empty spaces under the arch", "Track under
+  those, ending there", "Solid blocks up both sides", "16 straight, flat track pieces leading out", "A Signal Lamp
+  beside the last track piece", then "A contact chosen for the line". `gate_checklist::layout_checks` judges each part
+  by `gates::layout_of`'s own rules, even when an earlier part is missing (the run-up's direction is the buffer's one
+  track link, else the side with the longest straight track); all six ticked is exactly `layout_of` saying yes (the
+  unit tests hold the two together).
+- *Known limits.* An arrival cart is held only while the world stays open: after a save and reopen it is an ordinary
+  cart, and a rider is never seated by a reopen anyway (keeping the hold would add a field to `SavedCart`'s positional
+  bincode layout, a save format change, for a state that lasts seconds). If the arrival cart cannot reach the lamp's cell (a cart stands
+  there, or there is no ground under it) it stops short, and the ride back must still start from the lamp. A second
+  arrival while the first rider still sits in the held cart stops one cell short of them. The ride watch's note for a
+  joiner reads the authority's positions, so a ride the far host's world does not count (a cart that hops in a way the
+  watch did not see) could miss the note; it never changes what the ride does.
+
+### 5.8 The Railway Station Plan (ready-made, 2026-12-11)
+
+**Why.** Laying a working arch by hand means knowing every rule of `gates::layout_of` (§5.1). The game now
+ships one ready-made Plan, the **Railway Station**, so a player can put a working layout down without knowing
+them. The owner asked for it to look like a station ("Can't be just a box"): a small country station.
+
+**What it is** (`station_plan.rs`, `railway_station_plan()`): 8 cells across, 20 along, 10 high, built only
+from blocks the registry already has. A cobblestone deck under every column, with a gravel ballast bed under
+the line from behind the arch to past the lamp; the buffer and 16 run-up cells of Track, and no other track;
+the Signal Lamp on the deck beside the last run-up cell, under a stone slab hood, with a fence lamp post behind
+it. **The arch is the station's front door** (second look, 2026-12-11, after the first renders showed it as a
+grey lump behind an end wall): two stone piers two cells deep either side of the buffer (full blocks from the
+buffer up to the keystone, as `layout_of` needs) rise two cells above the keystone into towers, with the Gate
+Arch keystone set in their face, stone behind it, a slab between the tower tops, a stone-stair hood over the
+opening on the run-up side, and a lantern on a wall cap on each tower; nothing stands behind the opening, so
+the keystone and the two clear cells under it are seen from the approach and from the platform. A lower stone
+buttress on the platform side steps down with stairs, and a lamp on a wall stands each side of the arch at eye
+height. **The line is open to view:** no fence beside it, only two lamp posts and the signal's. Beside the
+run-up, a raised platform (a stone edge and oak boards) with stone steps climbing onto it at the far end and
+benches (spruce stairs, their backs to the east, facing the track). A waiting room (spruce log corners, a
+cobblestone course and oak plank walls, glass pane windows, a spruce door onto the platform, stair benches
+against the back wall and a ticket desk with a lantern inside, a plank ceiling) sits under **one pitched roof**
+of spruce stairs that runs on over the platform as its canopy: it climbs from an eave over the track (three
+clear cells over the rails) and from the room's back wall to a ridge capped with spruce slabs, overhangs the
+room at each end, and rests on a spruce beam over the room's front wall and spruce fence posts where the room
+ends, with a cobblestone chimney through the back slope. The deck is level, so the run-up is level wherever
+the station stands.
+
+**Block state (2026-12-11).** Plans now carry each cell's block state (Spec 02 §8, "Block state in a
+Plan"), so the station is a version-3 Plan with real stairs and a door, and they turn with it: in each of the
+four turns every bench keeps its back to the wall, the roof climbs to its ridge and the steps climb onto the
+platform, and the door faces out of the doorway (`station_plan` tests). The door is its bottom half only
+(`station_plan::DOOR`, facing east, closed, left hinge): the build writes the top half with it, as a hand
+does, so it costs one door. Fences, walls, panes, standing lanterns and upright logs need no state.
+
+**Where players get it.** The Drafting Table's window has a third action of its own, **Ready-made Plans**
+(`drafting_ui::TableAction::ReadyMade`), listing the Railway Station with one line under it ("A station with
+a working Gate Arch and its run-up. You still need a friend at the other end of the line."). **Draw** gives
+the seat the Plan item for **1 Blueprint Paper** (nothing in Creative), through `drafting::draw_ready_made`:
+the seat must be able to take a Plan (alive, not a Spectator), there must be room, and the paper is taken
+only once the rest has passed; a refusal changes nothing. No sign-in and no folio are needed (it is not a
+Plan from outside this world, so "Bring Plans in" is not asked), and nothing is written to disk. A joined
+client never opens the table (as before). `/give station_plan` (or `railway_station`) gives it too.
+
+**Why this path.** Before this there was no player-facing list of shipped Plans: the bundled registry
+(`assets/registered_plans`) feeds village generation and its content hash is part of world generation, so
+a Plan added there would change villages. The engine's other shipped Plans (Satoshi's Starter Hut, the debug
+and small huts) are made in code and listed in `plan_store::builtin_plans`, which every client resolves
+without a stored body. The station joins that list: a joined client resolves its marker like the hut's, and
+its awarded form is a shipped Plan (`plan_wash::shipped_plans`), so the Architect Plaque of a finished
+station keeps it with its own name, as a village plaque keeps a bundled Plan. The Drafting Table is where
+Plans are already drawn, so the ready-made list sits there.
+
+**Placing and cost.** It is placed and built as every Plan is (Spec 05; the ghost, any of four turns, Auto or
+Guided). The ordinary rule holds: every column needs solid ground at the anchor's level and the volume must
+be empty, so the deck evens out the run-up on flat ground but does not bridge a drop. Building it costs its
+real blocks (528 cells: 160 cobblestone, 19 gravel, 50 stone, 8 stone stairs, 3 stone slabs, 5 cobblestone
+walls, 103 oak planks, 6 oak fence posts, 34 spruce planks, 72 spruce stairs, 11 spruce slabs, 12 spruce logs,
+6 spruce fence posts, 1 spruce door, 10 glass panes, 9 lanterns, 17 Track, 1 Gate Arch, 1 Signal Lamp); nothing is free that is not free today
+(a place's free materials apply as to any Plan). A line is still set at the arch by hand (§5.2), and the
+far end still needs its own arch.
+
+**Tests** (`station_plan/tests.rs`): the station built through the real Plan build (`start_build`,
+`tick_build`) is accepted by `gates::layout_of` in all four turns, with exactly 17 track cells and one lamp;
+every track cell has two clear cells over it; every lantern is held (`support::is_supported`); the Plan is
+sound, built in, resolved by marker, its awarded form keepable, and every block is one a Survival player can
+gather or craft; the draw costs one paper in Survival and none in Creative, and a refused draw (no paper, no
+room, a Spectator) changes nothing. The station itself needs no protocol or save change. An ignored GPU test, `station_plan_shot`, renders five views of the built
+station to PNG (`STATION_SHOT_DIR`, names led by `STATION_SHOT_PREFIX`). The block-state version (protocol 119,
+save 89 with the books (88 alone), Spec 02 §8) adds a test that every stair and the door face the turned way in all four turns.
 
 ## 6. Red-line check
 
@@ -1610,6 +1754,17 @@ answer.
 
 **A shared screen.** Anything every seat can see or hear takes the tightest seat's permissions.
 
+**Signs and books (Tier 3 books, as built 2026-12-11).** A sign and a book are words other players read, so
+the typed-chat limit covers them: a seat may write one only where `chat_rules::send_refusal_now` lets it type
+chat ("Writing is off on this computer."), a shared screen with an unidentified seat writes nothing, a joined
+seat never writes ("Signs and books are written on the host's own screen."), and a screen at `Blocked` sees
+no words another player wrote ("Writing from other players is hidden."). At `Approved` a reader sees only a
+writer its typed chat would hear; a writer that cannot be judged is hidden. The rules are rechecked while a sign or
+book is open, a draft reaches the world only when published, and Plan names show as "Plan" on a `Blocked` screen.
+Guardian copy covers writing when it is published (a sign's close, a book's Done or Sign). No export, import or
+live handover carries a writer key, and the web build's shares carry none of its unrecorded writing (review of
+2026-12-11). `writing.rs`; the world-chat foundation §3.7; Spec 08 §9.7.1.
+
 ### 7.6 Guests on someone else's machine (B16)
 ("Guest" here is a visitor on a shared machine. It is not the "guest" of a Place, T §7, who is a person not yet of
 that place.) Two keys, each held by the right person. The host admin controls the machine; the guest's own admin
@@ -1646,6 +1801,22 @@ Collected on one hosting panel page and as documented flags: require sign-in (bu
 (built), chat level (built), `standing_deeds`, `plans_from_outside`, `refused-marks.txt`,
 letters and visa rules (when built). An operator can only tighten safeguards. The operator doc states what is not
 enforced.
+
+**Layout (2026-12-11, phone fix; revised the same day after a device check).** Everything under the panel's title folds
+under one heading, "Hosting settings" (`lan_ui::HOST_PANEL_FOLD`), which starts shut on a compact screen (Android, or
+under 620 points tall) and open otherwise. The panel is **part of the pause menu**, not drawn over it: `menu::draw_pause_menu`
+takes it as `hosting` and draws it last in the menu's scrolling part, under Switch to Creative (the right-hand column
+on a short, wide phone, which grows to 460 points to hold it; under the pinned buttons on a portrait phone; the whole
+body on a desktop window). So it never covers a pause button and the menu's own scroll reaches all of it; it has no
+scroll of its own. What went wrong before: first, on a Pixel 8 held landscape the open page filled the screen, covered
+the pinned Resume and Quit, and could not be closed or scrolled; then, with the page held to a share of the screen
+(0.38 compact, 0.55 tall) at the bottom of the screen, it still sat over the menu: on a desktop it covered the lower
+edge of "Your look", and on a OnePlus held landscape the shut fold covered the right end of Quit Without Saving and
+the left edges of Settings and Your look, and the open one covered Save and Quit. The first tap on Save and Quit there
+was reported ignored, on a phone and on a desktop. On the phone the open panel lay over the button, so a tap there
+reached the panel; with the panel in the menu nothing lies over it. The headless test of a tap or click two and four
+frames after the menu opens clicks it at once, before and after this change, so the desktop report is not reproduced. Tests: `menu_phone_panels_tests::the_hosting_panel_covers_no_pause_button_open_or_shut`,
+`the_first_tap_on_save_and_quit_while_hosting_saves`.
 
 ### 7.8 What the game tells a grown-up
 A plain "For grown-ups" page in the player guide and in Settings: what leaves this device (nothing to AxeNStax;
@@ -1742,7 +1913,7 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
-- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. Since v119 the starter
+- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. Since v120 the starter
   can stop an unfinished Auto job at a chest (Spec 04 §4.2k). A normal completion spills unused blocks
   at the anchor and any unpicked spill is gone when the world closes. At most two builds a key at once. A lock that needs a block still
   arriving, or that meets a whole-window install still waiting, is refused until the ack ("You don't have the blocks

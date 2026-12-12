@@ -603,7 +603,7 @@ land, always; Life is set at the first wrap that has at least one scanned column
 `eco_mark` 0 and is never Stripped. Only the Food rung can reach Plentiful in S1, because no Works block exists to give the
 others capacity (§5.6). Asks 1 to 7 are in the build (`land::ASK_IN_BUILD`); 8 to 10 joined them in S3 (step C2) and 11 in S5 (the Bloomery); 12 waits for its block.
 
-**Time at full capacity (v119).** After each active rung step, find the first rung below Plentiful.
+**Time at full capacity (v120).** After each active rung step, find the first rung below Plentiful.
 If the place is alive, there are no asks, capacity for this rung equals its ceiling and supply is still below
 need, set `waiting_for_time`. Otherwise clear it. This is the live need including land, pace and tide. The
 Hearth names the fields or machinery already doing enough, with no count or estimated time. Its answer can
@@ -855,7 +855,7 @@ clock, so `/time` and sleeping change nothing, and a restart carries on from the
 output but removes no capacity until the 24,000 ticks lapse; when power returns, the next output stamps the record
 again and the next recount (at most 1,200 ticks later) sees it.
 
-**Full stores (v119).** Once that output window expires, the authority can still count a machine at a recount
+**Full stores (v120).** Once that output window expires, the authority can still count a machine at a recount
 if it has a real prior stamp, stands loaded and powered, and has enough of its product that it cannot commit
 another batch. Check its actual destination and tier, using the same direct or hopper path as production.
 A Stone Mill needs its natural bed and full stacks of cobblestone in every slot. A Bloomery needs its feed
@@ -2839,7 +2839,7 @@ HearthViewBody {
   members: Vec<Text<32>>, more_members: bool,  // at most 64 names, alphabetical, then "and others"
   guests: Vec<(token: GuestToken, name: Text<32>)>,  // at most 16
   you_are_member: bool, may_welcome: bool,
-  stocked: bool, waiting_for_time: bool,       // v119, §11.4
+  stocked: bool, waiting_for_time: bool,       // v120, §11.4
 }
 GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
 ```
@@ -2974,7 +2974,7 @@ ticked or removed on a Site Board still reaches a joiner as the board's block vi
 of the handover moved with the version (they hash `PROTOCOL_VERSION`). Spec 04 v105.
 
 ### 11.4 What the player sees
-- Packet 82 (v119) appends `stocked` and `waiting_for_time` to `HearthViewBody`, built from the same authority
+- Packet 82 (v120) appends `stocked` and `waiting_for_time` to `HearthViewBody`, built from the same authority
   facts for local and joined seats. Both are off when standing is inactive. Both flags start clear on load or
   revival. The first active step recomputes the wait from the current need and capacity. Stock is checked
   at a recount. Neither flag is saved or sent with packet 80.

@@ -30,7 +30,7 @@ fn design(name: &str, n: u8) -> PlanData {
 fn design_of(name: &str, n: u8, block_id: block::BlockId) -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = name.into();
-    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id }).collect();
+    p.cells = (0..n).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id, meta: 0 }).collect();
     (p.width, p.depth, p.height) = (n, 1, 1);
     p.derivation_chain = vec![crate::plan::DerivationLink {
         author_npub: String::new(),

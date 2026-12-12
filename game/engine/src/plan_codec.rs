@@ -12,17 +12,24 @@
 //!   Option<BuilderCredit>`, whose tag byte is 0 or 1. The tag now also says whether a mark follows: 0 none,
 //!   1 a credit, 2 a mark, 3 a credit then a mark. A row with no mark is byte for byte the old row.
 //!
+//! - **Block state** (`CapturedCell::meta`): a cell's binary form is its four old fields, byte for byte. A Plan
+//!   of version `META_PLAN_VERSION` (3) or later encodes, after `mark`, `cell_meta: Vec<u8>`, one byte per cell
+//!   in cell order (its length must equal the cells'), and the decoder reads it only from that version. A Plan
+//!   is lifted to version 3 only when a cell has a state (`PlanData::lift_for_state`), so every Plan without
+//!   one encodes, marks and hashes as before. Encoding a cell's state in a Plan of an older version is an
+//!   error, never a silent drop.
+//!
 //! A human-readable format (the bundled `.plan.json` files) goes through a by-name form with the old
-//! `#[serde(default)]`s; `mark` is written there only when present.
+//! `#[serde(default)]`s; `mark` is written there only when present, and a cell's `meta` only when not 0.
 
 use crate::builder::BuilderCredit;
 use crate::plan::{
     default_authored_in, default_develop_state, default_plan_kind, ArchitectPlaqueData, CapturedCell,
-    DerivationLink, DevelopState, PlanData, PlanKind, PlanLicense, MARKED_PLAN_VERSION,
+    DerivationLink, DevelopState, PlanData, PlanKind, PlanLicense, MARKED_PLAN_VERSION, META_PLAN_VERSION,
 };
 use crate::plan_mark::MarkKey;
 use serde::de::{Error as _, SeqAccess, Visitor};
-use serde::ser::{SerializeStruct, SerializeTuple};
+use serde::ser::{Error as _, SerializeStruct, SerializeTuple};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 const PLAN_FIELDS: &[&str] = &[
@@ -40,6 +47,7 @@ const PLAN_FIELDS: &[&str] = &[
     "develop_state",
     "kind",
     "mark",
+    "cell_meta",
 ];
 
 /// The fields every version encodes (all but `mark`).
@@ -49,9 +57,13 @@ impl Serialize for PlanData {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let marked = self.version >= MARKED_PLAN_VERSION;
         debug_assert!(marked || self.mark.is_none(), "a version-1 Plan carries no mark (use PlanData::set_mark)");
+        if self.version < META_PLAN_VERSION && self.has_state() {
+            return Err(S::Error::custom("a Plan before version 3 carries no block state (use PlanData::lift_for_state)"));
+        }
         let human = s.is_human_readable();
         let with_mark = if human { self.mark.is_some() } else { marked };
-        let mut st = s.serialize_struct("PlanData", PLAN_V1_FIELDS + usize::from(with_mark))?;
+        let with_state = !human && self.version >= META_PLAN_VERSION;
+        let mut st = s.serialize_struct("PlanData", PLAN_V1_FIELDS + usize::from(with_mark) + usize::from(with_state))?;
         st.serialize_field("version", &self.version)?;
         st.serialize_field("name", &self.name)?;
         st.serialize_field("author_npub", &self.author_npub)?;
@@ -70,7 +82,68 @@ impl Serialize for PlanData {
         } else {
             st.skip_field("mark")?;
         }
+        if with_state {
+            let states: Vec<u8> = self.cells.iter().map(|c| c.meta).collect();
+            st.serialize_field("cell_meta", &states)?;
+        } else {
+            st.skip_field("cell_meta")?;
+        }
         st.end()
+    }
+}
+
+/// A cell's fields by name (human-readable formats only): `meta` only when not 0.
+#[derive(Deserialize)]
+struct CellByName {
+    rx: u8,
+    ry: u8,
+    rz: u8,
+    block_id: crate::block::BlockId,
+    #[serde(default)]
+    meta: u8,
+}
+
+impl Serialize for CapturedCell {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let named_state = s.is_human_readable() && self.meta != 0;
+        let mut st = s.serialize_struct("CapturedCell", 4 + usize::from(named_state))?;
+        st.serialize_field("rx", &self.rx)?;
+        st.serialize_field("ry", &self.ry)?;
+        st.serialize_field("rz", &self.rz)?;
+        st.serialize_field("block_id", &self.block_id)?;
+        // The binary form never carries the state here: a Plan carries it after its other fields.
+        if named_state {
+            st.serialize_field("meta", &self.meta)?;
+        } else {
+            st.skip_field("meta")?;
+        }
+        st.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for CapturedCell {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        if d.is_human_readable() {
+            let c = CellByName::deserialize(d)?;
+            return Ok(CapturedCell { rx: c.rx, ry: c.ry, rz: c.rz, block_id: c.block_id, meta: c.meta });
+        }
+        struct V;
+        impl<'de> Visitor<'de> for V {
+            type Value = CapturedCell;
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a Plan cell")
+            }
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<CapturedCell, A::Error> {
+                Ok(CapturedCell {
+                    rx: required(&mut seq, 0)?,
+                    ry: required(&mut seq, 1)?,
+                    rz: required(&mut seq, 2)?,
+                    block_id: required(&mut seq, 3)?,
+                    meta: 0,
+                })
+            }
+        }
+        d.deserialize_struct("CapturedCell", &["rx", "ry", "rz", "block_id"], V)
     }
 }
 
@@ -103,6 +176,9 @@ impl<'de> Deserialize<'de> for PlanData {
             let p = PlanByName::deserialize(d)?;
             if p.mark.is_some() && p.version < MARKED_PLAN_VERSION {
                 return Err(D::Error::custom("a version-1 Plan carries no mark"));
+            }
+            if p.version < META_PLAN_VERSION && p.cells.iter().any(|c| c.meta != 0) {
+                return Err(D::Error::custom("a Plan before version 3 carries no block state"));
             }
             return Ok(PlanData {
                 version: p.version,
@@ -155,6 +231,17 @@ impl<'de> Visitor<'de> for PlanVisitor {
         let kind = seq.next_element()?.unwrap_or_else(default_plan_kind);
         // The version-aware tail: only a Plan of the marked version has the field at all.
         let mark = if version >= MARKED_PLAN_VERSION { required(&mut seq, 13)? } else { None };
+        let mut cells: Vec<CapturedCell> = cells;
+        // Block state: one byte per cell, only from version 3, and exactly as many as there are cells.
+        if version >= META_PLAN_VERSION {
+            let states: Vec<u8> = required(&mut seq, 14)?;
+            if states.len() != cells.len() {
+                return Err(A::Error::invalid_length(states.len(), &"one block state per cell"));
+            }
+            for (c, m) in cells.iter_mut().zip(states) {
+                c.meta = m;
+            }
+        }
         Ok(PlanData {
             version,
             name,

@@ -83,7 +83,7 @@ fn assert_every_case_is_refused(cases: &[Case], file: &Path, good: &[u8], restor
 }
 
 fn sign(i: usize, chars: usize) -> SavedSign {
-    SavedSign { x: i as i32, y: 300, z: 5, data: crate::sign::SignData { text: "x".repeat(chars) } }
+    SavedSign { x: i as i32, y: 300, z: 5, data: crate::sign::SignData { text: "x".repeat(chars), writer: None } }
 }
 
 /// A sign row past its text: its place and the text's length.

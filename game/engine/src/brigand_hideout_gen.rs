@@ -40,6 +40,9 @@ pub const MIN_DISTANCE_FROM_VILLAGE_BLOCKS: i32 = 128;
 /// Palisade radius — distance from anchor to the wall ring.
 pub const PALISADE_RADIUS: i32 = 6;
 
+/// v4 (design §10): the radius of a hideout's flatness test.
+pub const HIDEOUT_FLAT_RADIUS: i32 = 12;
+
 /// Palisade height in blocks above the surface.
 pub const PALISADE_HEIGHT: i32 = 3;
 
@@ -219,6 +222,12 @@ pub fn hideout_site(
     if anchor_surface < crate::biome::SEA_LEVEL + 2 {
         return None;
     }
+    // v4 (design §10): the village flatness test, on a smaller circle.
+    if crate::village_gen::levels(biome_gen)
+        && !crate::village_gen::flat_site(biome_gen, ax, az, HIDEOUT_FLAT_RADIUS)
+    {
+        return None;
+    }
     Some([ax, anchor_surface, az])
 }
 
@@ -270,7 +279,12 @@ pub fn layout_for_hideout_cell(
         let dz = (radius * libm::sinf(angle)).round() as i32;
         let hx = ax + dx;
         let hz = az + dz;
-        let h_surface = biome_gen.terrain_height(hx, hz);
+        // v4: the 2D height at the hut's centre, the floor of its pad.
+        let h_surface = if crate::village_gen::levels(biome_gen) {
+            biome_gen.terrain_height(hx + 1, hz + 1)
+        } else {
+            biome_gen.terrain_height(hx, hz)
+        };
         huts.push(HutSpec { origin: [hx, h_surface, hz] });
     }
 
@@ -325,6 +339,7 @@ pub fn place_hideouts_for_column(
                 &layout,
                 col_min_x, col_min_z, col_max_x, col_max_z,
                 world_seed,
+                crate::village_gen::levels(biome_gen).then_some(biome_gen),
             );
         }
     }
@@ -342,11 +357,26 @@ fn apply_layout_to_column(
     col_max_x: i32,
     col_max_z: i32,
     world_seed: u32,
+    pad: Option<&BiomeGenerator>,
 ) {
     let bounds = ColumnBounds {
         min_x: col_min_x, min_z: col_min_z, max_x: col_max_x, max_z: col_max_z,
     };
     let [ax, ay, az] = layout.anchor_world;
+
+    // v4 (design §10): level the huts' floors and the hearth-and-chest strip
+    // before anything is built; the palisade's posts stand on their own ground.
+    if let Some(bg) = pad {
+        let inside = |x: i32, z: i32| bounds.contains(x, z);
+        crate::village_gen::level_pad(world, bg, inside, ax - 1, az - 1, 5, 3, ay, 4);
+        for hut in &layout.huts {
+            let [hx, hy, hz] = hut.origin;
+            crate::village_gen::level_pad(world, bg, inside, hx, hz, 3, 3, hy, 4);
+        }
+    }
+    // The y a palisade post (or the banner) stands on: its own cell's ground in
+    // v4, the anchor's height before.
+    let ground_y = |x: i32, z: i32| pad.map_or(ay, |bg| bg.surface_y(x, z));
 
     // Palisade — log ring at radius PALISADE_RADIUS, height PALISADE_HEIGHT.
     // Leave a 2-wide gap on the south side (+z direction) for the gate.
@@ -361,8 +391,9 @@ fn apply_layout_to_column(
             if dz == r && (dx == 0 || dx == 1) {
                 continue;
             }
+            let py = ground_y(ax + dx, az + dz);
             for dy in 1..=PALISADE_HEIGHT {
-                try_set(world, &bounds, ax + dx, ay + dy, az + dz, block::OAK_LOG);
+                try_set(world, &bounds, ax + dx, py + dy, az + dz, block::OAK_LOG);
             }
         }
     }
@@ -391,14 +422,15 @@ fn apply_layout_to_column(
 
     // 4 corner torches on top of the palisade.
     for (dx, dz) in [(-r, -r), (r, -r), (-r, r), (r, r)] {
-        try_set(world, &bounds, ax + dx, ay + PALISADE_HEIGHT + 1, az + dz, block::TORCH);
+        let py = ground_y(ax + dx, az + dz);
+        try_set(world, &bounds, ax + dx, py + PALISADE_HEIGHT + 1, az + dz, block::TORCH);
     }
 
     // Brigand Hideout Banner — at the south gate, one block out from
     // the palisade ring.
     let banner_x = ax;
-    let banner_y = ay + 1;
     let banner_z = az + r + 1;
+    let banner_y = ground_y(banner_x, banner_z) + 1;
     try_set(world, &bounds, banner_x, banner_y, banner_z, block::BRIGAND_HIDEOUT_BANNER);
 
     // Huts — small 3×3 oak-plank floor + one log wall + a hay-bale "bed".

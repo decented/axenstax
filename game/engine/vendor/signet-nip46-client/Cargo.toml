@@ -3,7 +3,7 @@ name = "signet-nip46-client"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.75"
-description = "Thin NIP-46 bunker signer for Rust — pair / sign / restore over nostr-connect. Generic; ships sensible defaults for the Signet/Heartwood bunker flow."
+description = "Thin NIP-46 bunker signer for Rust — pair / sign / restore over NIP-46. Generic; ships sensible defaults for the Signet/Heartwood bunker flow."
 license = "MIT"
 repository = "https://github.com/forgesworn/signet-nip46-client"
 homepage = "https://github.com/forgesworn/signet-nip46-client"
@@ -15,17 +15,21 @@ categories = ["cryptography", "authentication", "api-bindings"]
 [dependencies]
 # rust-nostr family, pinned in lockstep (see the AxeNStax S0 spike). NIP-46 bunker
 # client + the NostrSigner trait this crate re-exposes.
-nostr = "=0.44.8"
-nostr-connect = "=0.44.1"
-# Relay transport for our own client-initiated (`nostrconnect://`) handshake —
-# rust-nostr 0.44's NostrConnect only accepts a literal "ack" there, while current
-# NIP-46 has the signer return the URI `secret` (see VENDOR.md). Same lockstep pin.
+nostr = { version = "=0.44.8", features = ["nip44", "nip46"] }
+# Relay transport for our own client-initiated (`nostrconnect://`) handshake. The
+# request link (`src/link.rs`) uses no pool, and rust-nostr's `nostr-connect` client is no
+# longer used: it waited for an OK from every relay before reading a reply (see VENDOR.md).
 nostr-relay-pool = "=0.44.1"
-tokio = { version = "1", default-features = false, features = ["sync", "time", "rt"] }
+# The link's own per-request sockets (`src/link.rs`): one socket per relay per request, so a
+# request is sent on exactly the socket whose subscription is active. Same version and TLS
+# roots as the engine's own WebSocket transport.
+tokio-tungstenite = { version = "0.26.2", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio = { version = "1", default-features = false, features = ["sync", "time", "rt", "net"] }
 # Constant-time compare of the connect secret echo.
 subtle = "2"
 serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 serde_json = "1"

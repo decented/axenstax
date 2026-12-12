@@ -878,7 +878,7 @@ pub fn capture_box_as_plan(
                     max_x = max_x.max(rx);
                     max_y = max_y.max(ry);
                     max_z = max_z.max(rz);
-                    cells.push(CapturedCell { rx, ry, rz, block_id: b });
+                    cells.push(CapturedCell { rx, ry, rz, block_id: b, meta: 0 });
                 }
             }
         }

@@ -75,6 +75,7 @@ fn a_save_from_before_the_field_loads_with_everything_anonymous() {
     save.plot_succession = None;
     save.site_boards = None;
     let mut body = bincode::serialize(&save).unwrap();
+    crate::save::strip_sign_writers(&mut body); // field 70 (Tier 3 books): an older writer had none
     assert_eq!(body.pop(), Some(0), "the absent Works (field 69) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent lines (field 68) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent mark table (field 67) is one None byte");
@@ -321,7 +322,7 @@ fn an_npc_commission_credits_its_commissioner() {
     let plan = {
         let mut p = PlanData::debug_3x3_stone();
         // Three cells in a row: the plaque takes the middle one, the ends stay stone.
-        p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+        p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
         p.width = 3;
         p.depth = 1;
         p
@@ -487,7 +488,7 @@ fn outside_a_commons_a_joiner_may_break_anyones_block() {
 
 fn plan_of_stone_row() -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
-    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    p.cells = (0..3).map(|rx| CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     p.width = 3;
     p.depth = 1;
     p

@@ -564,7 +564,7 @@ pub async fn export_world_wasm(pubkey: String, name: String) -> Result<String, S
         let blob = load_world_wasm(&pubkey, &name)
             .await?
             .ok_or_else(|| format!("world not found: {name}"))?;
-        let shared = crate::world_archive::strip_secret_from_archive(&blob)?;
+        let shared = crate::world_archive::strip_for_web_share(&blob)?;
         let u8 = Uint8Array::new_with_length(shared.len() as u32);
         u8.copy_from(&shared);
         js_profile_download(format!("{name}.axeworld"), u8)
@@ -624,7 +624,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
         match load_world_wasm(&pubkey, &e.name).await {
             // A bundle is a file that can be shared: strip the PoP secret
             // (Spec 06 §2.2); the native import gives the world a fresh one.
-            Ok(Some(blob)) => match crate::world_archive::strip_secret_from_archive(&blob) {
+            Ok(Some(blob)) => match crate::world_archive::strip_for_web_share(&blob) {
                 Ok(bytes) => entries.push(Entry {
                     kind: EntryKind::World,
                     name: e.name.clone(),

@@ -28,7 +28,7 @@ fn one_cell() -> PlanData {
         width: 1,
         depth: 1,
         height: 1,
-        cells: vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE }],
+        cells: vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }],
         authored_in: "survival".into(),
         develop_state: DevelopState::Developed,
         kind: PlanKind::Building,
@@ -250,8 +250,8 @@ fn the_design_hash_of_a_fixed_plan_is_this_digest() {
     let mut p = one_cell();
     p.width = 2;
     p.cells = vec![
-        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: 1 },
-        CapturedCell { rx: 1, ry: 0, rz: 0, block_id: 300 },
+        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: 1, meta: 0 },
+        CapturedCell { rx: 1, ry: 0, rz: 0, block_id: 300, meta: 0 },
     ];
     assert_eq!(hex::encode(design_hash(&p)), "d6a483ed022d2fcd18f1e4555e4c44c266da7fc0f10532ab7f0e3c63884d3732");
 }
@@ -267,8 +267,8 @@ fn it_changes_with_each_size_and_with_the_order_of_two_repeated_cells() {
     }
     let mut a = base.clone();
     a.cells = vec![
-        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE },
-        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OAK_PLANKS },
+        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::STONE, meta: 0 },
+        CapturedCell { rx: 0, ry: 0, rz: 0, block_id: block::OAK_PLANKS, meta: 0 },
     ];
     let mut b = a.clone();
     b.cells.reverse();
@@ -278,7 +278,7 @@ fn it_changes_with_each_size_and_with_the_order_of_two_repeated_cells() {
 #[test]
 fn every_bundled_and_builtin_plan_is_sound_and_its_awarded_form_is_keepable() {
     let shipped = shipped_plans();
-    assert_eq!(shipped.len(), 21, "18 bundled and 3 built in");
+    assert_eq!(shipped.len(), 22, "18 bundled and 4 built in");
     for p in &shipped {
         assert!(is_sound(p, blocks()), "{} is sound", p.name);
         let a = award_shipped(p);

@@ -87,7 +87,7 @@ impl Row {
         p.width = self.len() as u8;
         p.depth = 1;
         p.height = 1;
-        p.cells = (0..self.len() as u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+        p.cells = (0..self.len() as u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK, meta: 0 }).collect();
         p
     }
 }
@@ -700,7 +700,7 @@ fn a_successor_and_a_keep_restore_presettle_a_handed_over_plan() {
     let cells: Vec<Cell> = (0..3).map(|dx| (anchor.0 + dx, anchor.1 + 1, anchor.2)).collect();
     let mut design = PlanData::debug_3x3_stone();
     (design.width, design.depth, design.height) = (3, 1, 1);
-    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    design.cells = (0..3u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK, meta: 0 }).collect();
     {
         let w = &mut a.server.world;
         w.set_block(anchor.0, anchor.1, anchor.2, block::DIRT);
@@ -740,7 +740,7 @@ fn one_plank_plan() -> PlanData {
     let mut p = PlanData::debug_3x3_stone();
     p.name = "one plank".to_string();
     (p.width, p.depth, p.height) = (1, 1, 1);
-    p.cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: PLANK }];
+    p.cells = vec![CapturedCell { rx: 0, ry: 0, rz: 0, block_id: PLANK, meta: 0 }];
     p
 }
 
@@ -1074,7 +1074,7 @@ fn a_slipped_crews_beat_skips_formerly_free_cells_with_no_unit() {
     let cells: Vec<Cell> = (0..len).map(|dx| (anchor.0 + dx, Y, Z)).collect();
     let mut design = Row::OnePaid.plan();
     design.width = len as u8;
-    design.cells = (0..len as u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK }).collect();
+    design.cells = (0..len as u8).map(|x| CapturedCell { rx: x, ry: 0, rz: 0, block_id: PLANK, meta: 0 }).collect();
     start_crewed(&mut h, design, anchor, &[]);
     assert_eq!(locked(&h.server.world, anchor), 0, "every cell was free at the start");
     rungs(&mut h, false);

@@ -16,8 +16,9 @@
 //! and trees, vegetation and structures v2's decoration (`World::generate_column`).
 //! Do not change v3 output. The dry caves of design §7 now exist for
 //! `biome::Generator::V4` only (`caves`, built by [`Terrain::new_v4`]; v3 builds
-//! no cave noise); v4 is v3 plus those caves and is not yet stamped on new
-//! worlds. The v3 trees and spawn of §9–§10 will land in v4 too, before it ships.
+//! no cave noise); v4 is v3 plus those caves, and is what new worlds get
+//! (frozen at `biome::V4_REVISION` 3). v4 also has the jittered-grid trees of §9 (`trees`) and the flat,
+//! levelled village and hideout sites of §10 (Spec 02 §5.3.10).
 
 pub mod caves;
 pub mod climate;
@@ -27,6 +28,7 @@ pub mod labels;
 pub mod lattice;
 pub mod spline;
 pub mod surface;
+pub mod trees;
 
 #[cfg(test)]
 mod cave_metrics;
@@ -35,7 +37,13 @@ mod metrics;
 #[cfg(test)]
 mod v4_tests;
 #[cfg(test)]
+mod v4_decor_tests;
+#[cfg(test)]
+mod v4_maps;
+#[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod seal_tests;
 
 use crate::biome::Biome;
 use caves::Caves;
@@ -50,6 +58,9 @@ pub struct Terrain {
     /// The dry caves of §7: `Some` only for a v4 world (v3 is frozen with
     /// v2's caves and never builds any cave noise).
     caves: Option<Caves>,
+    /// The grove-and-clearing field of the v4 trees (§9): `Some` only for a
+    /// v4 world (v3 is frozen with v2's tree dice).
+    clump: Option<trees::Clump>,
     detail: OpenSimplex,
 }
 
@@ -60,13 +71,19 @@ impl Terrain {
             lattice: Lattice::new(seed),
             density: Density::new(seed),
             caves: None,
+            clump: None,
             detail: OpenSimplex::new(seed.wrapping_add(31_201)),
         }
     }
 
-    /// The v4 terrain: v3's, plus the dry caves of §7.
+    /// The v4 terrain: v3's, plus the dry caves of §7 and the tree field of §9.
     pub fn new_v4(seed: u32) -> Self {
-        Self { caves: Some(Caves::new(seed)), ..Self::new(seed) }
+        Self { caves: Some(Caves::new(seed)), clump: Some(trees::Clump::new(seed)), ..Self::new(seed) }
+    }
+
+    /// The v4 trees' clump field; `None` for v3.
+    pub fn clump(&self) -> Option<&trees::Clump> {
+        self.clump.as_ref()
     }
 
     /// The dry-cave noise; `None` for v3.
@@ -121,6 +138,33 @@ impl Terrain {
             }
         }
         lo - 1
+    }
+
+    /// Whether the v4 terrain fill leaves water at `(x, y, z)`: a cell the density
+    /// leaves empty at or below sea level. (The v4 caves never hold water; v3's
+    /// flooded caves are not counted, and v3 never asks: see [`Self::touches_water`].)
+    /// Pure, and cheap under the noisy band (every cell below it is solid).
+    pub fn water_at(&self, x: i32, y: i32, z: i32) -> bool {
+        if !(1..=crate::biome::SEA_LEVEL).contains(&y) {
+            return false;
+        }
+        let s = self.sample(x, z);
+        y >= density::noisy_band(s.h, s.j).0 && !self.density.solid_at(s.h, s.j, x, y, z)
+    }
+
+    /// The sea-floor seal (Spec 02 §5.3.9): whether `(x, y, z)` holds water or has
+    /// water on one of its six faces in the v4 fill. A carver that runs after the
+    /// fill (a ravine, a mineshaft) leaves such a cell as the fill made it, so it
+    /// never opens a dry pocket under the sea or a river bed. Pure, so it is the
+    /// same in any column order.
+    pub fn touches_water(&self, x: i32, y: i32, z: i32) -> bool {
+        if y > crate::biome::SEA_LEVEL + 1 {
+            return false;
+        }
+        self.water_at(x, y, z)
+            || [(1, 0, 0), (-1, 0, 0), (0, 1, 0), (0, -1, 0), (0, 0, 1), (0, 0, -1)]
+                .iter()
+                .any(|&(dx, dy, dz)| self.water_at(x + dx, y + dy, z + dz))
     }
 
     /// A small 2D detail noise in [-1, 1] at `wavelength`, offset by `salt`

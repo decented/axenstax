@@ -42,14 +42,14 @@ fn quote(hs: &mut HostedServer, u: &mut Up, seq: u32, anchor: [i32; 3], rot: u8,
 
 /// A 1 x 1 x 8 stone column: at two cells a tick it is still building after `press`'s ticks.
 fn tall() -> (Vec<u8>, [u8; 32]) {
-    body_of((1, 1, 8), (0..8).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE }).collect())
+    body_of((1, 1, 8), (0..8).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE, meta: 0 }).collect())
 }
 
 /// A stone column four high with one plank beside its top: the plank is the last of five cells, so at two a beat
 /// the build is still under way after `press`'s ticks (a two-cell Plan can finish inside them).
 fn spill_body() -> (Vec<u8>, [u8; 32]) {
-    let mut cells: Vec<_> = (0..4).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE }).collect();
-    cells.push(crate::plan::CapturedCell { rx: 1, ry: 3, rz: 0, block_id: crate::block::OAK_PLANKS });
+    let mut cells: Vec<_> = (0..4).map(|ry| crate::plan::CapturedCell { rx: 0, ry, rz: 0, block_id: crate::block::STONE, meta: 0 }).collect();
+    cells.push(crate::plan::CapturedCell { rx: 1, ry: 3, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 });
     body_of((2, 1, 4), cells)
 }
 
@@ -662,7 +662,7 @@ fn a_strict_seat_cannot_auto_build() {
 
 /// A 3 x 1 x 8 stone wall: 24 cells, so a few beats of either pace are still under way after `press`'s ticks.
 fn wall() -> (Vec<u8>, [u8; 32]) {
-    body_of((3, 1, 8), (0..3).flat_map(|rx| (0..8).map(move |ry| crate::plan::CapturedCell { rx, ry, rz: 0, block_id: crate::block::STONE })).collect())
+    body_of((3, 1, 8), (0..3).flat_map(|rx| (0..8).map(move |ry| crate::plan::CapturedCell { rx, ry, rz: 0, block_id: crate::block::STONE, meta: 0 })).collect())
 }
 
 /// A Village-stage Place (Food, Wood, Stone and Iron plentiful), alive, over the anchor's chunk column, founded by

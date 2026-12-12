@@ -618,7 +618,15 @@ impl crate::GameState {
             (Some(_), Err(Refused::Dark(why) | Refused::Red(why))) => Some(why),
         };
         let line_to = line.map(|l| letter_name(&l.destination).filter(|_| !counted.holds(&l.destination)).unwrap_or_else(|| pet_name(&book, &l.destination)));
-        ArchView { lamp_line, line_to, contacts, letters: letter_rows, write_to, letters_off: !crate::letters::may_write_now() }
+        // Rail polish — an arch that is not laid out lists what it needs (and whether a contact is chosen).
+        let checks = if crate::gates::layout_of(&self.world, keystone).is_none() {
+            let mut checks = crate::gate_checklist::layout_checks(&self.world, keystone);
+            checks.push(crate::gate_checklist::Check { need: crate::gate_checklist::Need::Contact, ok: line.is_some() });
+            checks
+        } else {
+            Vec::new()
+        };
+        ArchView { lamp_line, line_to, contacts, letters: letter_rows, write_to, letters_off: !crate::letters::may_write_now(), checks }
     }
 
     /// Tier 3 S13 — this world's letters file.
@@ -861,8 +869,9 @@ impl crate::GameState {
 
     /// S12c (spec B §5.3) — once a world reopened by the way home is loaded (`begin_load`'s common tail), put
     /// seat 0 in a fresh cart on the run-up of the arch whose line names the far host, two cells out from the
-    /// buffer and rolling away from the arch (as the far side's arrival, `gates::arrival_cart_cells`); else on
-    /// the buffer when a body can stand there; else at its spawn point. Nothing when this load is not one.
+    /// buffer and rolling away from the arch to brake by the lamp, the rider held seated (as the far side's
+    /// arrival, `gates::spawn_arrival_cart`); else on the buffer when a body can stand there; else on ground near
+    /// the arch (`gates::arrival_ground`); else at its spawn point. Nothing when this load is not one.
     pub(crate) fn arrive_home_by_line(&mut self, way_home: WayHomeLoad) {
         let WayHomeLoad { home, far, kept } = way_home;
         if self.joined() || self.joined_push_only || self.world_name != home {
@@ -894,8 +903,13 @@ impl crate::GameState {
             crate::riding::mount(&mut self.ecs, cart, &mut seat.ride);
             let _ = crate::riding::follow(&self.ecs, cart, &mut seat.player);
         } else if !crate::spawn_safety::can_stand_exactly(&self.world, &self.registry, buffer) {
-            let spawn = self.players[0].spawn_pos;
-            self.place_player0_and_pregen(spawn);
+            // Rail polish (spec B §5.4) — no deck under the arch: on ground near it, never dropped from a height;
+            // only when nothing near the arch holds a body, the spawn point.
+            let (world, registry) = (&self.world, &self.registry);
+            let near = crate::gates::layout_of(world, keystone)
+                .and_then(|layout| crate::gates::arrival_ground_in(world, registry, &layout));
+            let at = near.unwrap_or(self.players[0].spawn_pos);
+            self.place_player0_and_pregen(at);
         }
     }
 }

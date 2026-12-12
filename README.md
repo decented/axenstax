@@ -19,9 +19,10 @@ Download the latest release from **[Releases](https://github.com/decented/axenst
 |---|---|---|
 | Linux (Debian, Ubuntu, Mint; 64-bit) | `axenstax-engine_<version>_amd64.deb` | Open it in your software installer, or run `sudo apt install ./axenstax-engine_<version>_amd64.deb`. Then open **AxeNStax** from the menu. |
 | Windows 10 and 11 (64-bit) | `Axe-n-Stax-<version>-Windows-x64-Setup.exe` | Run it. It installs for your account without administrator rights, adds **Axe'n'Stax** to the Start menu and can add a desktop shortcut. To update, run the newer installer; your worlds are kept. Uninstall from Settings → Apps. |
+| Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
 | Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
-On Debian, Ubuntu or Linux Mint you can add the Axe'n'Stax apt repository instead, so new versions arrive with your normal software updates. Run this once; it also upgrades a copy installed from a downloaded `.deb`:
+**For 0.5.4 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. If you want to subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
@@ -67,15 +68,23 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## What's being built
+## What changes in 0.5.4
 
-The third tier of the Living World is in build. As a place comes alive, the
-limits of survival lift there for the people in it: hunger first, then
-hauling, then fear. It is a journey a group walks together, not a setting
-someone turns on. It is not released yet and has not been played.
+**Use 0.5.4 on every player and host.** Protocol 120 cannot join previous
+versions. Back up worlds before the first save in format 89. Keep the backup
+if you want to go back to an older build.
 
-What is in the first build, what is designed for later, and everything
-already built: [docs/roadmap.md](docs/roadmap.md).
+A working mill can keep helping the town when the chest is full. Leave the
+wood for the next visitor, give them a Plan and see what they make of it.
+If an Auto build needs to change, its starter can stop it at an ordinary
+chest with room for the unused paid blocks. Finished work stays in place.
+
+New worlds use terrain v4. Existing worlds keep their original generator.
+Plans remember block orientation, and the Railway Station Plan, books
+and signs give a place more ways to tell its story.
+
+See the [playtest sheet](docs/test-sheets/2026-12-12-protocol-120.md),
+[railway missions](docs/missions/latest.md) and [roadmap](docs/roadmap.md).
 
 ## Building it yourself
 

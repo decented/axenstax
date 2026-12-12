@@ -169,8 +169,8 @@ fn the_trigger_fires_at_each_working_arch() {
     let ride = |w: &mut World, ecs: &mut hecs::World, buffer: Cell| -> Vec<GateEntry> {
         let start = (buffer.0, buffer.1, buffer.2 - 16);
         let id = cart::spawn_cart(ecs, start);
-        ecs.insert_one(id, crate::entity::Ridden).unwrap();
         assert_eq!(cart::dispatch_cart(ecs, w, start, glam::Vec3::Z), Some(id));
+        ecs.insert_one(id, crate::entity::Ridden).unwrap();
         let mut out = Vec::new();
         for _ in 0..400 {
             out.extend(cart::tick_carts(ecs, w));

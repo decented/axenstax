@@ -81,7 +81,8 @@ fn scrub_saved(slot: &mut SavedSlot) -> u32 {
         | SavedSlot::Tool { .. }
         | SavedSlot::Material { .. }
         | SavedSlot::Plan { .. }
-        | SavedSlot::Armour { .. } => 0,
+        | SavedSlot::Armour { .. }
+        | SavedSlot::Book { .. } => 0,
     }
 }
 
@@ -145,6 +146,8 @@ pub(crate) fn scrub_save(save: &mut WorldSave) -> u32 {
         places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _,
         // Field 69 holds Work rows, no item stack.
         works: _,
+        // Field 70 holds sign writers, no item stack.
+        sign_writers: _,
     } = save;
 
     let mut n = inventory.iter_mut().map(scrub_saved).sum::<u32>();

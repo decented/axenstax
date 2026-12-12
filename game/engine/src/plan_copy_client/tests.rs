@@ -33,8 +33,8 @@ fn plan(links: usize) -> PlanData {
         depth: 1,
         height: 1,
         cells: vec![
-            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE },
-            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS },
+            CapturedCell { rx: 0, ry: 0, rz: 0, block_id: crate::block::STONE, meta: 0 },
+            CapturedCell { rx: 1, ry: 0, rz: 0, block_id: crate::block::OAK_PLANKS, meta: 0 },
         ],
         authored_in: "survival".into(),
         develop_state: DevelopState::Developed,

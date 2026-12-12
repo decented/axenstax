@@ -2514,7 +2514,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                 .show(ctx, |ui| {
                     egui::Frame::new()
                         .fill(egui::Color32::from_rgb(24, 27, 34))
-                        .stroke(egui::Stroke::new(1.0, egui::Color32::from_rgb(60, 110, 70)))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(60, 110, 70)))
                         .corner_radius(egui::CornerRadius::same(14))
                         .inner_margin(egui::Margin::same(30))
                         .show(ui, |ui| {
@@ -2609,7 +2609,9 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     let w = (crate::ui_safe_area::rect(ctx).width() - 40.0).min(420.0);
                     ui.set_max_width(w);
                     ui.label(crate::friends_ui::add_friend_lead());
-                    ui.add(egui::TextEdit::singleline(&mut input).desired_width(w));
+                    // The touch text field: on a phone a tap raises the OS keyboard (with Paste);
+                    // egui's own field raises none on Android.
+                    menu_text_field_tall(ui, &mut input, "Friend's address", "Paste an npub or invite link", w, 14.0, 36.0);
                     if let Some(e) = error.as_ref() {
                         ui.colored_label(egui::Color32::from_rgb(230, 150, 150), e);
                     }
@@ -3077,7 +3079,7 @@ pub(crate) fn menu_text_field_tall(
 
 /// Whether dialogs draw as the height-capped, scrolling phone card: always on Android, else
 /// when the window is under 620 points tall. A test can force it on a window of any size.
-fn dialog_is_compact(ctx: &egui::Context) -> bool {
+pub(crate) fn dialog_is_compact(ctx: &egui::Context) -> bool {
     #[cfg(test)]
     if let Some(forced) = ctx.data(|d| d.get_temp::<bool>(egui::Id::new("test-force-compact-dialog"))) {
         return forced;
@@ -3925,6 +3927,17 @@ const PAUSE_COLORS: &[egui::Color32] = &[
     egui::Color32::from_rgb(180, 80, 80),    // Quit no save — red
 ];
 
+/// The pause menu's line under "Paused". A joined seat is told it is in the host's world, which the host
+/// saves: the joiner is not sent the world's name, and its local folder name ("remote_game") means nothing
+/// to a player (device check 2026-12-11).
+pub fn pause_world_line(world_name: &str, joined: bool) -> String {
+    if joined {
+        "Joined world: the host saves it".to_string()
+    } else {
+        format!("World: {world_name}")
+    }
+}
+
 /// Draw the pause menu overlay. Returns the button index clicked, or -1.
 /// `confirm_quit` tracks whether the "are you sure?" prompt is showing.
 /// `is_trial` collapses the menu to just Resume / Try Again / Leave — a Trial
@@ -3933,7 +3946,11 @@ const PAUSE_COLORS: &[egui::Color32] = &[
 /// the crash-recovery autosave "Quit Without Saving" would keep (after a failed
 /// save, or in a session opened from it — `world_exit::SessionSaves`); the
 /// button and its warning then say so rather than promise a discard.
-pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>) -> i32 {
+/// `hosting` draws the hosting panel (`lan_ui::draw_host_panel` or `draw_online_host_panel`) while this
+/// machine hosts: it is the last thing in the menu's scrolling part, under every button and never over
+/// one (Spec B §7.7).
+#[allow(clippy::too_many_arguments)]
+pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>, mut hosting: Option<&mut dyn FnMut(&mut egui::Ui)>) -> i32 {
     let mut clicked = -1i32;
     // On a phone (the card rule of the dialogs) the leave buttons stay pinned at the top and
     // the other controls scroll under them, so nothing that leaves the menu is off screen.
@@ -3967,7 +3984,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 );
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(format!("World: {world_name}"))
+                    egui::RichText::new(world_name)
                         .size(14.0)
                         .color(SUBTITLE_COLOR),
                 );
@@ -3987,32 +4004,21 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 ui.add_space(10.0);
                 ui.label(egui::RichText::new("Difficulty").size(13.0).color(egui::Color32::from_rgb(140, 140, 155)));
                 ui.add_space(6.0);
-                // The row's own width, centred, on a compact screen: a bare `horizontal` in a
-                // centred column starts at the screen's left edge and ran off it on a phone.
+                // The row's own width, centred under the label: a bare `horizontal` in a centred
+                // column starts at the column's left edge, so on a desktop window the four buttons
+                // sat at the far left (device check 2026-12-11) and on a phone ran off the screen.
                 let difficulty_row = |ui: &mut egui::Ui, add: &mut dyn FnMut(&mut egui::Ui)| {
-                    if compact {
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(PAUSE_DIFFICULTY_ROW_WIDTH, 30.0),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| add(ui),
-                        );
-                    } else {
-                        ui.horizontal(|ui| add(ui));
-                    }
+                    let width = difficulty_row_width(ui);
+                    ui.allocate_ui_with_layout(egui::vec2(width, 30.0), egui::Layout::left_to_right(egui::Align::Center), |ui| add(ui));
                 };
                 difficulty_row(ui, &mut |ui| {
-                    for &(label, color) in &[
-                        ("Peaceful", egui::Color32::from_rgb(120, 200, 120)),
-                        ("Easy", egui::Color32::from_rgb(180, 200, 100)),
-                        ("Normal", egui::Color32::from_rgb(200, 180, 80)),
-                        ("Hard", egui::Color32::from_rgb(220, 100, 80)),
-                    ] {
+                    for &(label, color) in &DIFFICULTY_LEVELS {
                         let level = label.to_lowercase();
                         let is_current = *difficulty == level;
                         let btn = egui::Button::new(
-                            egui::RichText::new(label).size(12.0).color(if is_current { color } else { egui::Color32::from_rgb(90, 90, 90) }),
+                            egui::RichText::new(label).size(DIFFICULTY_TEXT_SIZE).color(if is_current { color } else { egui::Color32::from_rgb(90, 90, 90) }),
                         )
-                        .min_size(egui::vec2(60.0, 30.0))
+                        .min_size(DIFFICULTY_BUTTON_MIN)
                         .fill(if is_current { egui::Color32::from_rgb(35, 38, 50) } else { egui::Color32::from_rgb(22, 25, 32) })
                         .corner_radius(egui::CornerRadius::same(4));
                         if ui.add(btn).clicked() && !is_current {
@@ -4300,6 +4306,15 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     }
                     }
                 }
+
+                // The hosting panel, last in the scrolling part: below the buttons, never over them.
+                if rest && !confirming
+                    && let Some(draw) = hosting.as_mut()
+                {
+                    ui.add_space(12.0);
+                    draw(ui);
+                    ui.add_space(8.0);
+                }
                 };
 
                 // A wide, short phone (a landscape one) has room beside the buttons that leave
@@ -4359,13 +4374,17 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
 /// rest scrolling under them). `free` is what is left of the screen under the title; the
 /// columns are centred in it and take all its height.
 fn pause_columns(free: egui::Rect, screen_height: f32) -> Option<(egui::Rect, egui::Rect)> {
-    let total = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + PAUSE_REST_COLUMN_WIDTH;
-    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || free.width() < total {
+    let least = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + PAUSE_REST_COLUMN_WIDTH;
+    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || free.width() < least {
         return None;
     }
+    // The scrolling column takes what the screen has spare, up to the hosting panel's width, so the panel
+    // (the last thing in it) is not squeezed.
+    let rest_w = (free.width() - PAUSE_LEAVE_COLUMN_WIDTH - PAUSE_COLUMN_GAP - 16.0).clamp(PAUSE_REST_COLUMN_WIDTH, PAUSE_REST_COLUMN_WIDEST);
+    let total = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + rest_w;
     let height = (free.height() - 8.0).max(60.0);
     let left = egui::Rect::from_min_size(egui::pos2(free.center().x - total / 2.0, free.top()), egui::vec2(PAUSE_LEAVE_COLUMN_WIDTH, height));
-    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(PAUSE_COLUMN_GAP, 0.0), egui::vec2(PAUSE_REST_COLUMN_WIDTH, height));
+    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(PAUSE_COLUMN_GAP, 0.0), egui::vec2(rest_w, height));
     Some((left, right))
 }
 
@@ -4375,6 +4394,8 @@ const PAUSE_TWO_COLUMNS_BELOW: f32 = 540.0;
 const PAUSE_LEAVE_COLUMN_WIDTH: f32 = 280.0;
 /// The scrolling column: the difficulty row, a scroll bar and their margins.
 const PAUSE_REST_COLUMN_WIDTH: f32 = PAUSE_DIFFICULTY_ROW_WIDTH + 24.0;
+/// The widest the scrolling column grows on a wider screen: a hosting panel (420) and a scroll bar.
+const PAUSE_REST_COLUMN_WIDEST: f32 = 460.0;
 const PAUSE_COLUMN_GAP: f32 = 20.0;
 
 /// Which of the pause menu's two parts to draw (see `draw_pause_menu`).
@@ -4391,6 +4412,35 @@ enum PausePart {
 
 /// The width of the difficulty row on a compact screen: four buttons and their gaps.
 const PAUSE_DIFFICULTY_ROW_WIDTH: f32 = 290.0;
+
+/// The pause menu's difficulty buttons, in order, with the colour each shows when chosen.
+const DIFFICULTY_LEVELS: [(&str, egui::Color32); 4] = [
+    ("Peaceful", egui::Color32::from_rgb(120, 200, 120)),
+    ("Easy", egui::Color32::from_rgb(180, 200, 100)),
+    ("Normal", egui::Color32::from_rgb(200, 180, 80)),
+    ("Hard", egui::Color32::from_rgb(220, 100, 80)),
+];
+/// The smallest a difficulty button is (points).
+const DIFFICULTY_BUTTON_MIN: egui::Vec2 = egui::vec2(60.0, 30.0);
+/// The difficulty labels' text size (points).
+const DIFFICULTY_TEXT_SIZE: f32 = 12.0;
+
+/// How wide the four difficulty buttons and their gaps come out in `ui`'s style, so the row can be
+/// laid out at its own width and centred.
+fn difficulty_row_width(ui: &egui::Ui) -> f32 {
+    let pad = ui.spacing().button_padding.x * 2.0;
+    let gap = ui.spacing().item_spacing.x;
+    let buttons: f32 = DIFFICULTY_LEVELS
+        .iter()
+        .map(|(label, _)| {
+            let text = ui.ctx().fonts_mut(|f| {
+                f.layout_no_wrap(label.to_string(), egui::FontId::proportional(DIFFICULTY_TEXT_SIZE), egui::Color32::WHITE).size().x
+            });
+            (text + pad).max(DIFFICULTY_BUTTON_MIN.x)
+        })
+        .sum();
+    buttons + gap * (DIFFICULTY_LEVELS.len() - 1) as f32
+}
 
 // ---------------------------------------------------------------------------
 // "Your look" panel — BYO 64×64 skin (Phase 2 cosmetics)
@@ -5605,10 +5655,11 @@ pub fn draw_settings_panel(
                 let mut port = gfx.online_port.to_string();
                 ui.horizontal(|ui| {
                     ui.label("Port");
-                    if ui
-                        .add(egui::TextEdit::singleline(&mut port).desired_width(70.0))
-                        .changed()
-                        && let Ok(p) = port.parse::<u16>()
+                    // The touch text field, so a phone raises its keyboard here too.
+                    let before = port.clone();
+                    menu_text_field(ui, &mut port, "Port", "0", 70.0, 14.0);
+                    if port != before
+                        && let Ok(p) = port.trim().parse::<u16>()
                     {
                         gfx.online_port = p;
                         gfx.save();
@@ -5702,6 +5753,15 @@ mod tests {
         app_feature_copy, plan_lobby_settings, version_line, AppFeature, LobbySettingsPlan,
         SettingsPanelAction,
     };
+
+    /// Device check 2026-12-11: a joined phone's pause menu read "World: remote_game", its local folder.
+    #[test]
+    fn pause_world_line_names_a_world_and_never_a_joined_folder() {
+        assert_eq!(super::pause_world_line("Three Way", false), "World: Three Way");
+        let joined = super::pause_world_line("remote_game", true);
+        assert!(!joined.contains("remote_game"), "{joined}");
+        assert_eq!(joined, "Joined world: the host saves it");
+    }
 
     #[test]
     fn the_version_line_carries_the_crate_version() {

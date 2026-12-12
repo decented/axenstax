@@ -244,7 +244,7 @@ fn spawn_commissioned(ecs: &mut hecs::World, plan: PlanData, anchor: [i32; 3], w
 fn an_npc_commission_completing_counts_its_plan_and_a_refunded_one_counts_nothing() {
     let (mut plan, _) = derived_plan();
     // Three cells in a row keeps the commission short; the hash is of what it builds.
-    plan.cells = (0..3).map(|rx| crate::plan::CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE }).collect();
+    plan.cells = (0..3).map(|rx| crate::plan::CapturedCell { rx, ry: 0, rz: 0, block_id: block::STONE, meta: 0 }).collect();
     plan.width = 3;
     plan.depth = 1;
     plan.height = 1;
@@ -332,6 +332,7 @@ fn a_footer_64_save_loads_with_an_empty_table() {
     save.plot_succession = None;
     save.site_boards = None;
     let mut body = bincode::serialize(&save).unwrap();
+    crate::save::strip_sign_writers(&mut body); // field 70 (Tier 3 books): an older writer had none
     assert_eq!(body.pop(), Some(0), "the absent Works (field 69) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent lines (field 68) are one None byte");
     assert_eq!(body.pop(), Some(0), "the absent mark table (field 67) is one None byte");

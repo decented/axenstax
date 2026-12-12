@@ -112,6 +112,7 @@ mod texture_packs_web;
 mod texture_registry;
 mod world;
 mod world_light;
+mod water_look;
 mod worldgen_v3;
 mod campfire_ui;
 mod power_ui;
@@ -362,6 +363,7 @@ mod site_board_client; // Living world Tier 2 S7 — the client half: where a wi
 mod crew_mood; // Living world Tier 2 S7 — villagers' moods from a place's bloom (spec §7).
 mod plan_builds; // Living world Tier 2 S4 — how often each Plan has been built here (spec §4).
 mod plan_maker_game; // Tier 3 S11 H2 — the plaque and inspect windows' maker lines, "Show this is mine" and "Name your copy" for a local seat.
+mod book_game; // Tier 3 books — the client side of writing: the book window, the sign editor gate, the guardian copy of a write.
 mod plaque_game; // Tier 3 S6a — the plaque window's driver: the copy taken through it, its A and B presses (decision 10).
 mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decision 6).
 #[cfg(not(target_arch = "wasm32"))]
@@ -375,6 +377,7 @@ mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
+mod gate_checklist; // Rail polish — the arch window's checklist (by layout_of's rules) and the part-way ride note (client-side, no wire).
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
@@ -386,6 +389,7 @@ mod plan_tables; // Tier 3 S11 — WorldSave fields 66 and 67: who first drew ea
 mod plan_keep_save; // Tier 3 S6a — WorldSave field 65: the keep's saved types, capture, restore and the migration of older plaques (decisions 2 and 6).
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque, kept in world state (decisions 2 to 4).
 mod plan_codec; // Tier 3 S11 — the version-aware encoding of a Plan and a plaque row, with their mark keys (T1, T2).
+mod plan_meta; // A Plan cell's block state: what a capture keeps of the meta byte, how a turn rotates it, a door's or bed's second cell.
 mod plan_claim; // Tier 3 S11 H2 — the maker lines, "Show this is mine" and naming your copy (decisions 2, 7, 10).
 #[cfg(not(target_arch = "wasm32"))]
 mod folio; // Tier 3 S11 H3b-1 — a persona's folio: every Plan it has held, on its own device (decision 8). Native only.
@@ -423,6 +427,9 @@ mod vendor_ui;
 mod chest;
 mod chest_ui;
 mod sign;
+mod book;
+mod book_ui;
+mod writing;
 mod sign_ui;
 mod item_frame;
 mod challenge_board_ui;
@@ -524,6 +531,7 @@ mod village_bell_ui;
 mod villager;
 mod village_gen;
 mod satoshi;
+mod station_plan; // Spec B §5.8 — the ready-made Railway Station Plan: a working Gate Arch layout and a country station round it.
 mod profile_bundle;
 mod trials;
 mod trials_album_ui;
@@ -3477,14 +3485,16 @@ impl ApplicationHandler for App {
                 // Gated by `is_commands_enabled` — set per-world via the menu's
                 // Create dialog. Worlds created with Commands: OFF can't open
                 // chat at all (no /give, no /time, no /tp).
+                // No window of player 0's lets them through (a book, a sign, the inventory, ...):
+                // `keybindings::chat_opens`.
                 if matches!(key_state, ElementState::Pressed)
                     && !repeat
-                    && matches!(state.mode, GameMode::Playing)
-                    && state.is_commands_enabled
-                    && !state.players.first().map(|p| p.crafting_ui.open).unwrap_or(false)
-                    && let Some(prefix) = crate::keybindings::chat_prefix(
+                    && let Some(prefix) = crate::keybindings::chat_opens(
                         state.input.bindings(),
                         crate::keybindings::Binding::Key(key),
+                        matches!(state.mode, GameMode::Playing),
+                        state.is_commands_enabled,
+                        state.p0_ui_modal_open(),
                     )
                 {
                     // Tier 3 S8g (Codex S8g-1 recheck N3) — chat takes the keyboard seat's

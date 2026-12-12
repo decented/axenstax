@@ -1479,6 +1479,24 @@ fn push_gap_close_cards(out: &mut Vec<RecipeCard>) {
         RecipeCategory::Stations,
     ));
 
+    // Tier 3 books — a Book (3 Papyrus Sheets over 1 Leather), then a Book and Quill (a Book, a
+    // Feather and an Ink Sac in one row; Black Dye or a Nostrich Feather do too). Grids and bills from
+    // the matcher's own data lines.
+    out.push(card(
+        "Book",
+        ItemStack::new_material(crate::item::MaterialId::Book, 1),
+        bill_of_grid(&crate::crafting::BOOK_PATTERN),
+        crate::crafting::BOOK_PATTERN,
+        RecipeCategory::Materials,
+    ));
+    out.push(card(
+        "Book and Quill",
+        ItemStack { item: Item::Book(crate::book::BookData::blank()), count: 1 },
+        bill_of_grid(&crate::crafting::BOOK_AND_QUILL_PATTERN),
+        crate::crafting::BOOK_AND_QUILL_PATTERN,
+        RecipeCategory::Decoration,
+    ));
+
     // Tier 3 S8b P1 — the Blimp Envelope: 6 wool, 1 iron ingot and 2 leads, shaped → 1. Grid and bill from the
     // matcher's own data line (`crafting::BLIMP_ENVELOPE_PATTERN`).
     out.push(card(
@@ -1905,7 +1923,8 @@ mod tests {
         // 364 as of Tier 3 S8g-1: + the Grappling Hook.
         // 366 as of the Tier 3 S9 merge: + the Cornerstone (the Foundation Stone of a Great Work) and the Keystone.
         // 367 as of Tier 3 S8b: + the Blimp Envelope.
-        assert_eq!(all_cards().len(), 367, "catalogue size changed to {}", all_cards().len());
+        // 369 as of Tier 3 books: + the Book and the Book and Quill.
+        assert_eq!(all_cards().len(), 369, "catalogue size changed to {}", all_cards().len());
     }
 
     /// UX polish sweep Task 3 — the non-obvious craftables (a kid can't

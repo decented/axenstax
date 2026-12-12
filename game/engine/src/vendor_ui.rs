@@ -513,7 +513,7 @@ fn draw_plan_buyer_view(
 
     // Name + author credit. The chain's [0] entry is the root author;
     // empty `author_npub` is the v1 default before Signet wiring lands.
-    ui.label(egui::RichText::new(format!("Name: {}", crate::display_text::sanitise_line(&plan.name))).strong());
+    ui.label(egui::RichText::new(format!("Name: {}", crate::display_text::plan_name(&plan.name))).strong());
     let author_label = plan
         .derivation_chain
         .first()
@@ -600,6 +600,7 @@ fn format_slot(stack: Option<&crate::item::ItemStack>, registry: &BlockRegistry)
                 Item::Tool(_) => "tool".to_string(),
                 Item::Plan(_) => "plan".to_string(),
                 Item::Armour(_) => "armour".to_string(),
+                Item::Book(_) => "book".to_string(),
             };
             if s.count > 1 { format!("{label} ×{}", s.count) } else { label }
         }

@@ -339,9 +339,13 @@ fn a_stage_build_refuses_an_unloaded_chunk_an_anchor_collision_and_a_body_inside
     w.set_block(c.0, c.1, c.2, block::GLASS);
     assert_eq!(plan::validate_placement_for(&w, &reg, &footing, ANCHOR, 0, &[], PlacementRule::Work), PlacementCheck::VolumeOccupied);
     w.set_block(c.0, c.1, c.2, block::AIR);
-    // An unloaded chunk of the stage volume.
+    // An unloaded column under the stage volume. (A single absent section of a loaded column is open air,
+    // not unloaded: the engine unloads whole columns, and stores no all-air section; `plan::section_loaded`,
+    // device check 2026-12-11.)
     let mut inv = bag(545, 2);
-    w.remove_chunk(0, (BASE + 6).div_euclid(16), 0);
+    for cy in 0..=crate::world::MAX_CHUNK_Y {
+        w.remove_chunk(0, cy, 0);
+    }
     assert_eq!(start_as(&mut w, &actor(1, None), &mut inv, None), Err(StartRefusal::Start(BuildStartError::Placement(PlacementCheck::ChunksMissing))));
     assert_eq!(held(&inv, block::COBBLESTONE), 545, "nothing taken");
     // An anchor already there (another build at the same cell).

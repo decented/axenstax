@@ -1,16 +1,18 @@
 # Bugs and gaps
 
-**12 December 2026 · Changes in development against v0.5.1 (`74080d47`)**
+**12 December 2026 · Review of v0.5.1 (`74080d47`) and changes in 0.5.4**
 
-The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The working tree uses protocol **119** and save format **87**. Use matching clients and hosts.
+The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The merged release uses protocol **120** and save format **89**. Use matching clients and hosts. The two earlier builds that used protocol 119 had different packet layouts. Both are refused at join.
 
-## Verification on 12 December
+## Verification before integration on 12 December
+
+The results in this section refer to `97417e9a`, the reviewed development build with protocol 119 and save format 87. Integration also brought in the 0.5.3 tester changes at `be5097b7`, including Plan orientation, books, new terrain and phone fixes.
 
 **All 14 default checks passed** in `./check.sh` on Linux. Rust reported **11,193 passed, 0 failed and 495 ignored**. Three of the ignored GPU tests passed separately. The site tests, 15 Node checks, Clippy with warnings denied, native build, licence audit, browser build and checks for native-only code in the browser all passed. The optional smoke run is described below.
 
 **Size warning.** The release HTML, JavaScript and WebAssembly measured **5.65 MiB** with Brotli compression, 661 KiB above the 5 MiB target. The debug bundle measured 6.36 MiB. These figures exclude the site's separate static assets.
 
-**Local release builds.** Linux, Windows x64 and the browser taster built from the reviewed working tree based on `74080d47`. The packages are unsigned and unpublished. The [playtest sheet](../test-sheets/2026-12-12-protocol-119.md) covers the remaining hands-on checks.
+**Local release builds.** Linux, Windows x64 and the browser taster built from the reviewed working tree based on `74080d47`. The packages are unsigned and unpublished. The [playtest sheet](../test-sheets/2026-12-12-protocol-120.md) covers the remaining hands-on checks.
 
 - **Linux.** The executable extracted from the Debian package matched the release binary. It rendered the lobby at desktop, television, tablet and phone sizes on Intel Iris Xe. All four were renders on the same Linux machine.
 - **Windows.** The installer and portable archive passed integrity checks and contained identical 64-bit game executables. Installation and play on Windows remain untested.
@@ -56,7 +58,7 @@ The following checks were also run during development.
 | D3 | The [guest guide](../player-guide/guests-and-people-of-a-place.md) distinguishes each offline or split-screen seat from a remote visitor without a verified sign-in. The browser taster is local. | The standing and guest-list rules in `places::tests_hearth` and `places::standing` distinguish local seats, verified joins and keyless visits. The guides now match these rules. |
 | D4 | Only the starter can [stop an ordinary Auto build](../player-guide/plan-copies.md#stopping-an-auto-build). An ordinary chest must fit all unused paid materials. Completed cells stay. A full chest leaves the entire job running. | `plan_stop`, `plan_review_c3c`, `hosted_server/plan_build_tests.rs` and `chest_ui::stop` cover the last beat, restarts, free placements, stale requests, disconnects and selecting the site. Check on physical controllers and in a live joined game. |
 
-The [gameplay rules](../spec/05-gameplay-systems.md#1613-places-and-the-turn-tier-3-s1-to-s5-s8a-and-open-plans-s6a-s6b-1-s6b-2) and [protocol 119](../spec/04-networking.md) record these changes. The clock only advances with play. A Stop can return supplies while the build is under way. **Normal completion still drops any unused blocks at the site.** Collect them before closing the world. That limit follows the existing completion rule, O-B21.
+The [gameplay rules](../spec/05-gameplay-systems.md#1613-places-and-the-turn-tier-3-s1-to-s5-s8a-and-open-plans-s6a-s6b-1-s6b-2) and [protocol 120](../spec/04-networking.md) record these changes. The clock only advances with play. A Stop can return supplies while the build is under way. **Normal completion still drops any unused blocks at the site.** Collect them before closing the world. That limit follows the existing completion rule, O-B21.
 
 ## Other work needed for the roadmap
 

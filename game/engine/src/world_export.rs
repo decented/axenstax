@@ -24,6 +24,7 @@
 //! whether it names anyone.
 
 mod plan_authors;
+pub(crate) mod book_writers;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod tests;
 
@@ -56,6 +57,8 @@ pub fn scrub_for_export(meta: &WorldMeta, save: &mut WorldSave) -> Result<WorldM
     scrub_save(save);
     // Tier 3 S9-1 fix round — an export writes no Work Plaque or Ribbon stack (`works::scrub`).
     crate::works::scrub::scrub_save(save);
+    // Tier 3 books — and names no writer of a book or a sign (`book_writers`).
+    book_writers::wash_writers(save);
     Ok(shared)
 }
 
@@ -141,6 +144,8 @@ fn scrub_save(save: &mut WorldSave) {
         gates,
         // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
         works,
+        // Tier 3 books field 70: washed with the books by `book_writers::wash_writers` (the caller's next step).
+        sign_writers: _,
     } = save;
 
     for plot in plots {

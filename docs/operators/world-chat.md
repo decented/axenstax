@@ -189,10 +189,14 @@ flood each other.
 ## Guardian copy
 
 On the native app a [household admin](household-controls.md) can sign a
-request to copy a player's chat. The player's app encrypts what that player
-said and heard for the admin's key and sends it over the family's own relays.
-The player's chat panel says “A grown-up can read your chat.” Other players
-see a grown-up mark on that player's lines.
+request to copy a player's chat. Copies cover the world chat the player
+sends and hears, changed non-empty signs they save, and the full text of
+books they update or sign, including signed titles. Unsaved drafts stay
+private. The player's app encrypts copies for the admin's key and sends them
+over the family's own relays.
+
+The player's chat panel says “A grown-up can read your chat, signs and books.”
+Other players see a grown-up mark on that player's chat lines.
 
 Copy is best effort. Leaving a world queues the remaining lines. On quit, the
 app gives outstanding sends up to two seconds of the remaining shutdown time.

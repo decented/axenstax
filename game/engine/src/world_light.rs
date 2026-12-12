@@ -337,7 +337,10 @@ mod tests {
         // Every fragment function that lights a world surface goes through the rule.
         assert!(src.matches("world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)").count() >= 4);
         // ...and so does the water's block term and the avatar's block level.
-        assert!(src.contains("block_term(in.normal, carried_block(in.world_pos, in.light))"), "water takes carried light");
+        assert!(
+            src.contains("WATER_COLOUR * ripple * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light)"),
+            "water takes the light rule, sky channel and carried light included (Spec 03 §4.7b)"
+        );
         assert!(src.contains("let block_level = carried_block(in.world_pos, f32("), "an avatar takes carried light");
         // No fragment function may feed the voxel channel straight to the rule again.
         assert!(!src.contains("world_light(in.normal, in.light, in.sky_light)"), "a surface skips carried light");

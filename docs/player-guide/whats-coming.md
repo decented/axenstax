@@ -3,13 +3,19 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. Things change fast. This page reflects the state as of
-**2026-10-04** (re-checked against the code in the gap audit; entries from before that date were left as written), plus the Living World section below, added 2026-11-09; the authoritative, up-to-the-minute list is `docs/foundations/README.md`.
+The game is in **alpha**. These notes cover version **0.5.4**, 12 December 2026. Older entries below describe the features as they arrived.
 
-## Recently shipped (no longer "coming")
+## Try in 0.5.4
 
-A big run of features landed across May–June 2026. These are **now live** — coverage in
-the relevant Player Guide pages:
+Back up your worlds before upgrading. Use 0.5.4 on all computers and phones that play together.
+
+- Start a new world to see the groves and dry caves. An old world keeps the landscape it grew up with.
+- Leave a powered [mill](sawmill-and-stone-mill.md) ready to work with a chest full of its output. The [Hearth](the-hearth.md) explains why it can keep helping while it rests.
+- Try the Railway Station Plan. Check which way the stairs face. If you want to change an unfinished ordinary build, [stop it at a chest](plan-copies.md#stopping-an-auto-build) with enough room for the unused materials.
+- Make a [Book and Quill](books-and-signs.md) and leave a note for the next builder. Writing follows your chat permissions.
+- In the browser, [restore a backup](cloud-and-stash.md) and look for the extra world card. The original stays where it was.
+
+## Earlier additions
 
 - **Electricity — the wired power tier** (Axe'n'Stax's take on redstone) — cables, levers,
   buttons, pressure plates, **logic gates** (AND/OR/NOT/XOR), generators, light-beam +

@@ -129,14 +129,18 @@ A handful of other registered commands aren't detailed here — see `/help` for 
 
 - **`/online`** (also `/online copy`) — **native app only.** Shows this world's invite link (or copies it) so a friend in another house can join it. See **[Play with a friend online](play-with-a-friend-online.md)**.
 - **`/room`** — **native app only.** Attaches this world's chat to an outside KithMoot room so it also reaches, say, a parent's phone. `/room join <link>`, `/room leave`, `/room invite`. While a room is attached, everyone in the world sees "Chat here is shared with a room outside the game." on the chat panel (and a small mark when it is closed).
-
-**When chat copies are on (native app only).** A grown-up who looks after this computer can turn on a copy of a player's chat to themselves (on the admin page). While it is on, that player sees "A grown-up can read your chat." on the chat panel, and everyone else sees a small **grown-up** mark before that player's chat lines (point at it: "A grown-up can read this player's chat.") and the same line under their name in the Players window. The game tries to send a copy of what the player said and heard. The mark cannot tell you which lines reached the grown-up. When it is turned off, the mark goes.
 - **`/trial`** — powers the **Challenge Board** (the **J** key, see **[Controls](controls.md)**).
 - **`/waypoint`** — manage map waypoints, see **[Maps & Coordinates](maps-and-coords.md)**.
 - **`/buildguide`** — the build-along guide. `/buildguide <plan> [block|layer|whole]` projects a saved blueprint as a ghost to build along with, `/buildguide mode <block|layer|whole>` switches how an active guide steps you through it, and `/buildguide off` clears it. See **[Build Schematics](build-schematics.md)**.
 - Also registered: `/keepinventory`, `/we` (also `/worldedit`), `/import` (also `/importschem`), `/exhibit`, `/place`, `/spawncart`, `/market`, `/scenario` (also `/experience`), `/ws` (also `/workshop`).
 
 When new gameplay systems ship, new commands often appear. **`/help` is always the source of truth** — run it after every update to see what's new.
+
+## When chat copies are on (native app only)
+
+A grown-up who looks after this computer can turn on copies for a player. The player's chat panel then says “A grown-up can read your chat, signs and books.” The game tries to send the grown-up what the player says and hears in world chat, plus the words they save on [signs and in books](books-and-signs.md).
+
+Other players see a small **grown-up** mark before that player's chat lines. Point at it to see “A grown-up can read this player's chat.” The same line appears under their name in the Players window. The mark tells you copying is on. It cannot tell you which words reached the grown-up.
 
 ## Cheats marker
 

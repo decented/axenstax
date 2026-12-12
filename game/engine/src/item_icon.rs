@@ -232,6 +232,15 @@ pub(crate) fn paint_item_icon(
         },
         Item::Plan(_) => paint_plan_icon(painter, rect, item.color(registry)),
         Item::Armour(a) => paint_armour_icon(painter, rect, a.slot, a.material),
+        // Tier 3 books — the plain Book's picture, tinted by the book's colour (signed is darker).
+        Item::Book(_) => match icons.block_texture(crate::entity_model::material_texture(crate::item::MaterialId::Book)) {
+            Some(tex_id) => {
+                painter.image(tex_id, rect, UNIT_UV, to_color(item.color(registry)));
+            }
+            None => {
+                painter.rect_filled(rect, 2.0, to_color(item.color(registry)));
+            }
+        },
     }
 }
 

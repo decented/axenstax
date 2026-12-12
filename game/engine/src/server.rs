@@ -3001,7 +3001,8 @@ impl GameServer {
             let (grants, _overflow) = crate::entity::tick_item_pickups_for(
                 &mut self.ecs,
                 &mut eligible_players,
-                |item| !matches!(item, crate::item::Item::Plan(_)),
+                // Tier 3 books: a book stays on the floor for a joiner too (its pages never cross the wire).
+                |item| !matches!(item, crate::item::Item::Plan(_) | crate::item::Item::Book(_)),
                 |idx| whole.contains(&idx),
             );
             self.pending_item_grants.extend(grants);
@@ -4518,6 +4519,7 @@ impl GameServer {
             plan_marks: crate::plan_tables::capture_marks(&self.world),
             gates: crate::gates::capture(&self.world),
             works: crate::works::save::capture(&self.world),
+            sign_writers: crate::save::capture_sign_writers(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

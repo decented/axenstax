@@ -48,18 +48,51 @@ You need, for one arch:
    pointing back at you.
 
 If anything is out of place the lamp stays dark and the arch says "The line needs 16
-straight track up to the arch, ending under it." The Signal Lamp gives no light; it
-only shows the line's colour.
+straight track up to the arch, ending under it." **Use the arch** to see what's missing:
+its window shows a checklist, a tick for each part that's right and a cross for each
+part that isn't (the arch on top, two empty spaces under it, the track that ends under
+it, the solid posts, the 16 straight track pieces, the lamp, and a friend chosen for the
+line). The Signal Lamp gives no light; it only shows the line's colour.
 
 **One working arch per world.** Any other arch stays dark and says "One line runs from
 here. A Station lets a place hold more." The first arch you ever gave a line is the one
 that works, wherever it stands.
 
+## The easy way: the Railway Station Plan
+
+You don't have to lay it out yourself. At a **Drafting Table**, under **Ready-made
+Plans**, press **Draw** next to **Railway Station** (1 Blueprint Paper; free in
+Creative). You get a Plan of a whole little country station: the Gate Arch and its
+posts, the 16-cell run-up and the Signal Lamp all in the right places, plus a
+stone archway you can see through, the line on a gravel bed, a platform with steps
+and benches, a waiting room with a door under a pitched roof that runs on over the
+platform, and lamps. Turn it any way you like: the stairs and the door turn with it.
+
+1. Hold the Plan and **Place** it on **flat ground** (every column needs solid ground
+   under it, and the space must be empty). You can turn it before you place it.
+2. Build it with **Auto** or **Guided**, like any Plan. It costs the real blocks,
+   including **1 Gate Arch**, **1 Signal Lamp** and **17 Track**, and a lot of
+   cobblestone, stone, oak and spruce. The ghost shows the full list. For the whole
+   station: 160 cobblestone, 19 gravel, 50 stone, 8 stone stairs, 3 stone slabs,
+   5 cobblestone walls, 103 oak planks, 6 oak fence posts, 34 spruce planks,
+   72 spruce stairs, 11 spruce slabs, 12 spruce logs, 6 spruce fence posts,
+   1 spruce door, 10 glass panes, 9 lanterns, 17 Track, 1 Gate Arch and
+   1 Signal Lamp.
+3. When it's finished, **use the arch and set a line** to your friend (step 5 above).
+   The Plan builds the railway, but you still need a friend with their own arch at the
+   other end.
+
+This is a station building, not the **Station** Great Work below: it gives you the one
+working arch every world may have.
+
 ## Riding out
 
 - Get in your cart at the lamp's end of the run-up and ride all the way into the arch.
-  Walking through does nothing, and neither does an empty cart, or a ride that starts
-  fewer than 16 cells from the arch.
+  Walking through does nothing, and neither does an empty cart. A ride that starts
+  part-way along rolls in and stops under the arch, and the game says "Start from the
+  lamp to ride the line."
+- To get in a cart, use it with an empty hand: look at the cart, or stand in it and look
+  down at it.
 - The lamp is **green** when you can ride out now and **red** when you can't. Ride in
   while it's red and the game tells you why. Green doesn't promise your friend is there.
 - You can't ride out while other players are in your world ("You're hosting. Others
@@ -67,7 +100,10 @@ that works, wherever it stands.
   would be left behind.").
 - Your world is saved, the Travelling screen shows "Riding the line to …", and you
   **arrive in a cart rolling out of your friend's arch**. It rolls along their run-up and
-  stops at the far end, by their lamp.
+  stops at the far end, by their lamp, with you still sitting in it: that's where the
+  ride back starts. Press **Jump** to get out.
+- If there's no floor under your friend's arch or run-up, you arrive standing on the
+  nearest ground by the arch instead, never in the air.
 - **Nothing from your bag comes with you.** In their world you have what you had there
   last time, or a new player's start. Your own things wait at home.
 
@@ -80,9 +116,10 @@ is saved." **Go back** reopens your world; **Close** leaves it in your world lis
 ## The way home
 
 - Get in a cart at the lamp's end of your friend's run-up (the cart you arrived in
-  stops there) and ride into the arch that points back at you. Its lamp is green for you.
+  stops there: jump out, then use it) and ride into the arch that points back at you.
+  Its lamp is green for you.
 - Your own world opens again on your computer and you roll out of your own arch in a
-  cart. Your world opens **not hosted**: press **Host online** if you want friends back in.
+  cart, which stops by your lamp. Your world opens **not hosted**: press **Host online** if you want friends back in.
 - **You can stop for the day while you're away.** Your game keeps the way home on your
   computer once you have arrived. Close the game, join your friend again another day,
   and ride through their arch as before: your own world opens.

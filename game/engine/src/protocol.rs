@@ -1179,6 +1179,11 @@ pub mod item_kind {
     /// reads a relayed kind 4 or 5 as an empty hand for possession
     /// (`joiner_inventory::Hand::from_wire`), as armour and a Plan always were.
     pub const ARMOUR: u8 = 5;
+    /// v119 (Tier 3 books) — reserved for [`super::WireStack`]: a book, id 0 a Book and Quill, id 1
+    /// a Written Book. Its pages and writer never cross the wire: it decodes to a body-less stand-in
+    /// (`book::BookData::stand_in`) a joiner can neither read nor take out of a shared container,
+    /// and it digests content-free (`window::digest_parts`), so the two copies of a window agree.
+    pub const BOOK: u8 = 6;
 }
 
 /// A reference to an item held by a player, encoded on the wire as a
@@ -1589,7 +1594,7 @@ pub enum ItemAction {
     /// standing at `cell` (= 20). Judged as `PlaceCart` is: reach, play mode, plot and Place, the hull
     /// clear (`blimp::can_place`), and an owed take; an Envelope is never believed.
     PlaceBlimp { cell: [i32; 3], hotbar_slot: u8, held_kind: u8, held_id: u16, held_full: WireItem },
-    /// v119 — stop one Auto build (21). Only an open chest's single-use
+    /// v120 — stop one Auto build (21). Only an open chest's single-use
     /// ticket travels back. The server owns both the lock and the chest.
     PlanStop { ticket: [u8; 16] },
 }
@@ -1829,7 +1834,7 @@ pub struct ContainerOpenedPacket {
     /// in `events_applied`, so the server knows exactly which view each of
     /// the client's container ops was predicted on. 0 for a refusal.
     pub window_event: u32,
-    /// v119 — only for this starter on a Mirror seat at an ordinary chest.
+    /// v120 — only for this starter on a Mirror seat at an ordinary chest.
     pub plan_stops: crate::plan_stop::Offers,
 }
 
@@ -2505,8 +2510,10 @@ pub struct PushedBlockEntity {
 /// What a joiner sees of a block entity (v69). APPEND-ONLY enum.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum PushedEntity {
-    /// A sign's text (read on look; at most `sign::SIGN_MAX_CHARS`).
-    Sign { text: String },
+    /// A sign's text (read on look; at most `sign::SIGN_MAX_CHARS`). v119: `player` is whether the
+    /// words are a player's (or have no writer on record) rather than the game's, for the joiner's
+    /// reading rule (`writing::Reader`); who wrote them is never sent.
+    Sign { text: String, player: bool },
     /// An item frame's shown item, as the held-item `(kind, id)` pair plus
     /// [`WireItem`] fidelity (a framed plan shows as an empty frame), and
     /// its rotation.
@@ -3516,9 +3523,19 @@ pub struct ServerAnnouncePacket {
 ///   (the rider's lamp) and `dest_tag` (the line's tag), both judged at the ride, so the client dispatches
 ///   from the ride and not from its last packet 83. A v117 peer is refused at join.
 ///
-/// v119: HearthViewBody appends the stock and time cues, ContainerOpened appends two optional Auto stop
-///   offers and ItemAction appends PlanStop (21). A v118 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 119;
+/// v119 (one bump for two lanes, Plans carry block state and Tier 3 books):
+///   - Plans: a `PlanData` of version 3 (`plan::META_PLAN_VERSION`) appends
+///     `cell_meta: Vec<u8>` after its `mark`, one state byte per cell (`plan_codec`, `plan_meta`), in every
+///     packet that carries a Plan (an item in a window or a grant, packet 81's body, packet 86's upload). A
+///     v118 peer would misread one, so it is refused at join. Plans with no state encode as before.
+///   - Books: `item_kind::BOOK` (= 6, a Book and Quill or a Written Book as a body-less
+///     stand-in: its pages never cross the wire), `MaterialId::Book` (wire 170), and
+///     `PushedEntity::Sign.player` (appended bool: the sign's words are a player's, not the game's, for
+///     the joiner's reading rule; the writer's key is never sent). A v118 peer is refused at join.
+///
+/// v120: HearthViewBody appends the stock and time cues, ContainerOpened appends two optional Auto stop
+///   offers and ItemAction appends PlanStop (21). A v119 or earlier peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 120;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3752,8 +3769,10 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        // v119 — Hearth and building changes.
-        assert_eq!(super::PROTOCOL_VERSION, 119);
+        // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and
+        // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
+        // v120 — Hearth and building changes.
+        assert_eq!(super::PROTOCOL_VERSION, 120);
     }
 
     #[test]
@@ -4602,8 +4621,10 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        // v119 — Hearth and building changes.
-        assert_eq!(PROTOCOL_VERSION, 119);
+        // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and
+        // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
+        // v120 — Hearth and building changes.
+        assert_eq!(PROTOCOL_VERSION, 120);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5632,7 +5653,7 @@ mod tests {
             assert_eq!(ptype, PacketType::ContainerOpened);
             assert_eq!(safe_deserialize::<ContainerOpenedPacket>(payload).unwrap(), pkt);
             assert_eq!(&payload[12..16], &index.to_le_bytes(), "ContainerKind variant {index}");
-            // v119 — two option tags, one anchor and one ticket follow the window event.
+            // v120 — two option tags, one anchor and one ticket follow the window event.
             let n = payload.len();
             assert_eq!(&payload[n - 34..n - 30], &0x0102_0304u32.to_le_bytes(), "window_event (v78)");
             assert_eq!(&payload[n - 17..n - 1], &[77; 16]);
