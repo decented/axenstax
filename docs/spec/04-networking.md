@@ -3927,10 +3927,23 @@ custody (see the CLAUDE.md known-debt entry for what stays open).
   `pack_tests::carrier::mirror_reverse_overflow_*`.
 
 Steed3's appended marker-safe save carrier and keeper are §8.4 of Spec 02.
-Dedicated startup and local resume share saved-pet restoration. World and
-per-npub sidecar writes retain inherited separate per-file crash atomicity;
-this adds no cross-file journal or new Plan-body transfer. No operated service,
-central collection, directory or age/identity input is introduced.
+A native save publishes the kept pack and verified players’ effective windows
+as one generation (Spec 02 §8.2.1), including a departure before the client
+applied the committed answer. An interrupted save selects the previous pair
+or finishes publishing the new pair. While the host is running, the next
+verified admission of that player takes their pending window. A reused seat
+inherits nothing. Guests have no such record.
+
+`hosted_server::pack_tests::custody` exercises a Mirror visitor’s deposit,
+a second viewer’s stale take, a lost withdrawal reply and verified return
+after restart. Take all leaves private Plans and books in the pack. A local
+host can already hold a Plan there. Only its marker and development state
+are saved in that slot or sent in views. Dedicated startup keeps the marker.
+A client needs its own stored body to recover a private drawing and its mark.
+The test covers matching bags and normal inventory capacity. The marker-blind
+press digest, reverse overflow above and uncollected spills remain outside
+that guarantee. The two-machine owner playtest is still needed. No operated
+service, central collection, directory or age/identity input is introduced.
 
 ### 4.2i Joiner persistence and local Plan bodies (Sidecar, protocol v87)
 

@@ -11760,13 +11760,14 @@ pub(crate) mod tests {
     /// Install a joiner's initial personal state as a real client does
     /// (Spec 04: Sync1 applies before Personal2 installs, then `Applied`),
     /// run `tick` once and check the server's personal delivery is
-    /// initialised, so the joiner's requests are no longer held.
+    /// initialised, so the joiner's requests are no longer held. Return the
+    /// actual installed slot for tests that continue with this client.
     pub(crate) fn install_initial_personal(
         hs: &mut HostedServer,
         client: &dyn crate::transport::ClientTransport,
         initial: &InitialPackets,
         tick: impl FnOnce(&mut HostedServer),
-    ) {
+    ) -> crate::player_slot::PlayerSlot {
         let InitialPackets { accept, sync, personal } = initial;
         let slot = accept.player_index as usize;
         assert!(sync.window_event < personal.window_event, "Sync1 precedes Personal2");
@@ -11799,6 +11800,7 @@ pub(crate) mod tests {
         let sp = &hs.server.players[slot];
         assert!(sp.personal_delivery.initialised, "the server took the joiner's Applied");
         assert!(sp.personal_delivery.quiescent(sp.personal.as_ref().expect("a personal holder"), sp.respawns));
+        actor
     }
 
     /// The game loop's `apply_personal_inbox` for a test `RemoteClient`
