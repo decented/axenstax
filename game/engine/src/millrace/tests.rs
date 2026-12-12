@@ -1,4 +1,4 @@
-//! Play the small site on real terrain. Only the last railway exercise supplies a late-game Place.
+//! Play the small site on real terrain. The railway and town exercises supply late-game Places.
 //! Nothing in the start, the repairs or the operating mill turns a rung for the player.
 
 use super::*;
@@ -11,6 +11,8 @@ use crate::test_harness::{TestConfig, TestHost};
 use crate::test_integration::places::{FOUNDER, place_hearth};
 use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
 use glam::Vec3;
+
+mod town;
 
 fn new_world() -> (WorldMeta, SpawnPref) {
     let mut meta = WorldMeta::new(NAME);
