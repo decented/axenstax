@@ -28,6 +28,7 @@ and input rules.
 | M13 · High | The same fire asked for a right click over the last three slots. It counted 20 fuel units per second although the machine spends five. Other target panels also used screen pixels as interface points. | Use the space beside the map for the next touch action. Keep an empty slot available for collection. A plank lasts about 48 seconds and a portion takes about 40. Check desktop scaling and the visitor view separately. |
 | M14 · Medium | Following a Plan put a material list over the touch controls. A drag beside a short line of text did nothing on a 765 × 344 point screen. Rail Rider left the rider holding a spare cart at the boarding step. | Show progress above play and scroll the full width of Steps to the final material. Name the empty slot before boarding. |
 | M15 · High | The dispenser, repair bench and some trade windows could leave world controls active. Back could pause behind a workstation. | Share the per-seat dialog check and dismiss one panel at a time. Test the visible dispenser and dropper mirrors on both sides of a connection and keep the site preview interactive. |
+| M16 · Medium | On a OnePlus 8T in First Light, rain overprinted the cooking percentage and collection prompt. The held planks hid the campfire under the crosshair. | Keep the rain tint and drops. Leave the touch message clear and move the held name left of the target on short screens. |
 
 World play on the devices uses an isolated offline package with its own data.
 Its native library and Java bytecode come from the APK under test. The package

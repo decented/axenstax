@@ -2225,6 +2225,11 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   distinguishes whole steps completed from progress within one action.
   The four-second "Step done!" message names the next task in words so it
   stays legible when a device cannot draw a tick.
+  On touch the fallback rain streaks and tint show the weather without a
+  word over the objective or cooking progress. On short landscape screens
+  the held name moves left of the crosshair when its row would cover the
+  target. Long names shorten before the resting stick. The name keeps its
+  central position when the screen has room, including on a 4:3 tablet.
   Aiming at a fire, machine or Gate Arch with a reading temporarily replaces
   the compact task in this space. Looking away restores the task. An open
   card, active Plan or urgent message keeps priority. A fire shows what to
