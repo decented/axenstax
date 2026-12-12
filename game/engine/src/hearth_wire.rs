@@ -104,6 +104,8 @@ pub struct HearthViewBody {
     /// v120. What the last recount saw and what the tide still holds back.
     pub stocked: bool,
     pub waiting_for_time: bool,
+    /// v121. A neighbouring Aqueduct helps here. No source place or contributor is sent.
+    pub irrigated: bool,
 }
 
 impl HearthViewBody {
@@ -400,7 +402,21 @@ mod tests {
             may_welcome: false,
             stocked: false,
             waiting_for_time: false,
+            irrigated: false,
         }
+    }
+
+    #[test]
+    fn irrigation_appends_one_flag_and_no_source_details() {
+        let mut view = body();
+        let dry = bincode::serialize(&view).unwrap();
+        view.irrigated = true;
+        let wet = bincode::serialize(&view).unwrap();
+        let (last, prefix) = wet.split_last().unwrap();
+        assert_eq!(*last, 1);
+        assert_eq!(dry.split_last(), Some((&0, prefix)));
+        assert_eq!(bincode::deserialize::<HearthViewBody>(&wet).unwrap(), view);
+        assert!(bincode::deserialize::<HearthViewBody>(prefix).is_err());
     }
 
     #[test]

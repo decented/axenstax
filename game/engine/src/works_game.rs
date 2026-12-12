@@ -315,7 +315,7 @@ impl GameState {
         let Some(view) = self.work_stone_view(pidx) else { return };
         let guide = self.players[pidx].open_work_stone.as_ref().and_then(|window| {
             let (x, y, z) = window.holder.stone;
-            self.station_guide(pidx, crate::works_wire::WorkTarget::Stone([x, y, z]))
+            self.work_guide(pidx, crate::works_wire::WorkTarget::Stone([x, y, z]))
         });
         match crate::works_ui::draw_stone_ui(&self.renderer.egui.ctx, viewport, pidx, &view, guide.as_ref()) {
             StoneOutcome::InProgress => {}

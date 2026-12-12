@@ -41,6 +41,7 @@ pub(crate) mod gate_join; // Tier 3 S12a J2 — a Gate join at the far host: who
 mod letters; // Tier 3 S13 — letters at the Gate: a holder may be named by a line and ride in; torn up, refused at once.
 mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
 mod station; // Tier 3 S12b — the Station Work and its gift: more working arches in its place.
+mod aqueduct;
 mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).
 pub(crate) mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.

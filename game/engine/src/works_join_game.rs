@@ -104,7 +104,7 @@ pub fn draw_joined_work_ui(
     player_index: usize,
     target: WorkTarget,
     lines: &[String],
-    guide: Option<&crate::works_ui::station::Guide>,
+    guide: Option<&crate::works_ui::guide::Guide>,
 ) -> bool {
     crate::works_ui::work_window(ctx, viewport, player_index, title(target), ("joined_work_window", "joined_work_body"), |ui| {
         for (i, l) in lines.iter().enumerate() {
@@ -245,7 +245,7 @@ impl GameState {
             self.close_joined_work(pidx);
             return;
         }
-        let guide = self.station_guide(pidx, target);
+        let guide = self.work_guide(pidx, target);
         if let WorkTarget::Plaque(plaque) = target
             && let Some(rc) = self.remote_client.as_ref()
             && let (Some(body), Some((opening, offer))) = (rc.work_body().and_then(plaque_body), rc.work_opening_offer())

@@ -140,7 +140,7 @@ pub(super) fn ground(ecs: &hecs::World, b: BlockId) -> u32 {
 }
 
 /// Start the stage build at the quote the window would show, as `who`, with `owner` the world's saved owner.
-fn start_as(w: &mut World, who: &Actor, inv: &mut Inventory, owner: Option<[u8; 32]>) -> Result<Cell, StartRefusal> {
+pub(super) fn start_as(w: &mut World, who: &Actor, inv: &mut Inventory, owner: Option<[u8; 32]>) -> Result<Cell, StartRefusal> {
     let q = build::stage_quote(w, STONE).expect("a Build step");
     build::start_stage_build(w, &BlockRegistry::new(), who, inv, &StageStart { stone: STONE, mode: "survival", quoted: &q, positions: &[], owner: owner.map(npub) })
 }
@@ -162,7 +162,7 @@ pub(super) fn machine_step(w: &mut World, ecs: &mut hecs::World, tick: u64) {
 }
 
 /// Machine steps until the anchor at `anchor` is gone (at most `limit`).
-fn run_build(w: &mut World, ecs: &mut hecs::World, anchor: Cell, limit: u64) {
+pub(super) fn run_build(w: &mut World, ecs: &mut hecs::World, anchor: Cell, limit: u64) {
     for tick in 0..limit {
         if !w.construction_anchors.contains_key(&anchor) {
             return;

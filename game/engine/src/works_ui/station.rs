@@ -4,11 +4,6 @@
 use crate::gate_lamp::{self, Look};
 use crate::gates::{self, Cell};
 use crate::places::state::PlaceKey;
-use crate::works::{
-    def::{self, STATION},
-    plaque, raise, state,
-};
-use crate::works_wire::{self, WorkBody, WorkTarget};
 use crate::{GameState, block, world::World};
 
 pub(crate) struct Guide {
@@ -51,60 +46,8 @@ impl Guide {
     }
 }
 
-/// Work backwards from the two read points. The plaque may be in a different chunk.
-fn stone_for(world: &World, target: WorkTarget) -> Option<Cell> {
-    let s = match target {
-        WorkTarget::Stone([x, y, z]) => (x, y, z),
-        WorkTarget::Plaque([x, y, z]) if world.get_block(x, y, z) == block::WORK_PLAQUE => {
-            let (dx, dy, dz) = plaque::plaque_cell_of(STATION, (0, 0, 0))?;
-            (x.checked_sub(dx)?, y.checked_sub(dy)?, z.checked_sub(dz)?)
-        }
-        _ => return None,
-    };
-    (world.get_block(s.0, s.1, s.2) == block::WORK_STONE).then_some(s)
-}
-
-fn local_station(world: &World, stone: Cell) -> Option<(PlaceKey, bool, u8)> {
-    let work = world.works.get(world.works.at_stone(stone)?)?;
-    let town = world.places.places.get(&work.place)?;
-    if work.id != STATION || work.under_way() || town.removed() || town.incarnation != work.incarnation {
-        return None;
-    }
-    Some((work.place, town.alive(), work.size))
-}
-
 impl GameState {
-    pub(crate) fn station_guide(&self, seat: usize, target: WorkTarget) -> Option<Guide> {
-        let stone = stone_for(&self.world, target)?;
-        let (place, lively, size) = if let Some(client) = &self.remote_client {
-            // A waiting, refused or superseded window cannot tell us about another Work.
-            if seat != 0
-                || client.work_target() != Some(target)
-                || !matches!(
-                    (target, client.work_body()?),
-                    (WorkTarget::Stone(_), WorkBody::Stone { .. })
-                        | (WorkTarget::Plaque(_), WorkBody::Plaque { finished_day: Some(_), .. })
-                )
-            {
-                return None;
-            }
-            let (place, incarnation, view) = client
-                .remote_places()
-                .live_at_column(PlaceKey::column_of(stone.0), PlaceKey::column_of(stone.2))?;
-            let work = view.works[usize::from(STATION - 1)]?;
-            if incarnation != view.incarnation || work.stone != [stone.0, stone.1, stone.2] {
-                return None;
-            }
-            let size = match work.state {
-                works_wire::STATE_RAISED_FULL => state::SIZE_FULL,
-                works_wire::STATE_RAISED_LESSER => raise::SIZE_LESSER,
-                _ => return None,
-            };
-            (place, view.alive, size)
-        } else {
-            local_station(&self.world, stone)?
-        };
-        let gift = raise::gift_of(def::work(STATION)?, size).filter(|g| g.kind == def::GiftKind::Junction)?;
+    pub(super) fn boarding_guide(&self, seat: usize, place: PlaceKey, lively: bool, extra: u8) -> Option<Guide> {
         let player = self.players.get(seat)?;
         let signal = if cfg!(target_arch = "wasm32") || self.players.len() > 1 || self.play_mode.is_spectator() {
             None
@@ -119,7 +62,7 @@ impl GameState {
             )
         };
         Some(Guide {
-            extra: gift.extra_arches,
+            extra,
             lively,
             signal,
             touch: crate::touch_input::is_touch_device(),

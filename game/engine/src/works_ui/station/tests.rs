@@ -14,42 +14,6 @@ fn painted(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Rect> {
 }
 
 #[test]
-fn a_station_needs_the_right_work_both_blocks_and_the_same_town() {
-    let mut w = World::new();
-    let incarnation = w.places.found_hearth(TOWN, None, (1, 80, 1), 0).unwrap();
-    let stone = (0, 80, 15);
-    let marker = plaque::plaque_cell_of(STATION, stone).unwrap();
-    let plaque = WorkTarget::Plaque(marker.into());
-    w.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
-    assert_eq!(stone_for(&w, plaque), None);
-    w.set_block(marker.0, marker.1, marker.2, block::WORK_PLAQUE);
-    assert_eq!(stone_for(&w, plaque), Some(stone));
-    assert_eq!(stone_for(&w, WorkTarget::Stone(stone.into())), Some(stone));
-    assert_eq!(stone_for(&w, WorkTarget::Ribbon(marker.into())), None);
-    let at = w
-        .works
-        .pick(state::SavedWork::chosen(STATION, TOWN, incarnation, stone, 0, 0))
-        .unwrap();
-    assert_eq!(local_station(&w, stone), None);
-    assert!(w.works.grow(at, |row| {
-        row.finished_day = Some(6);
-        row.size = raise::SIZE_LESSER;
-        row.raisings = vec![(6, row.size)];
-    }));
-    assert_eq!(local_station(&w, stone), Some((TOWN, false, raise::SIZE_LESSER)));
-    assert_eq!(gates::station_allowance(&w, TOWN), 0);
-    let town = w.places.places.get_mut(&TOWN).unwrap();
-    town.life_known = true;
-    town.life = 800;
-    assert_eq!(local_station(&w, stone), Some((TOWN, true, raise::SIZE_LESSER)));
-    assert_eq!(gates::station_allowance(&w, TOWN), 2);
-    w.places.places.get_mut(&TOWN).unwrap().incarnation += 1;
-    assert_eq!(local_station(&w, stone), None);
-    w.set_block(stone.0, stone.1, stone.2, block::AIR);
-    assert_eq!(stone_for(&w, plaque), None);
-}
-
-#[test]
 fn only_an_unambiguous_green_end_in_this_town_has_directions() {
     use std::f32::consts::{FRAC_PI_2, PI};
     let mut w = World::new();
@@ -118,12 +82,12 @@ fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
             garlands: 0,
             may_garland: true,
         };
-        let guide = Guide {
+        let guide = crate::works_ui::guide::Guide::Boarding(Guide {
             extra: 4,
             lively: true,
             signal: Some("Green Signal Lamp · 26 blocks behind on your left".into()),
             touch,
-        };
+        });
         let frame = |events| {
             let mut outcome = PlaqueOutcome::InProgress;
             let raw = egui::RawInput {
