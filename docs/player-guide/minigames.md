@@ -37,18 +37,24 @@ first Satori, your time is recorded and you can keep playing.
 
 ## The Challenge Board (Trials)
 
-Press **J** in-game to open the **Challenge Board**. This is the **Trials list**,
-not the **[Site Board](site-board.md)** block you can craft and place. It lists **Trials** — dozens
-of small, authored objectives that nudge you to go try a specific game feature
-you might not have found on your own ("plant and harvest a crop", "tame a wolf",
-"wire up a light with a lever", "sell something at a Vendor Block", "build
-something in the Workshop", "ride a cart down powered rail", and so on). There
-are over **30 Trials** spanning nearly every system in the game — farming,
-taming, combat, electricity, the vendor economy, the Workshop, rail riding, and
-more. Unlike Hash Dash and Satori Rush, Trials aren't races against a clock or
-each other — they're bite-sized "try this" prompts you can pick up and complete
-at your own pace on your own world. One of them, **[The Grey Quarry](grey-quarry.md)**,
-is about bringing a stripped place back to life.
+Open **Trials** from the home screen and choose a picture. **First Light**
+walks you through your first camp. A frosted picture gives you a hint about
+how to unlock another Trial.
+
+On a phone or tablet, swipe up to read the steps and Satoshi's advice.
+**Play** and **How it works** stay in reach. Choose **How it works** for
+the task list and any recipe hints. **Cancel** brings you back to the card.
+On a keyboard, use the arrows to pick a picture, press **Enter** to open
+it and press **Enter** again to play.
+
+You can also choose **Walk the island** and step into a doorway to read its
+card. Choose **Play** to start or step back out to keep exploring.
+
+Most Trials let you take your time. Try farming, taming a wolf, wiring a
+lamp or bringing a stripped place back to life in **[The Grey Quarry](grey-quarry.md)**.
+Look in the clock corner for timed races. In a world, **J** opens the
+**Challenge Board**. The **[Site Board](site-board.md)** is a separate block
+you can craft and place.
 
 ---
 

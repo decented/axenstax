@@ -3412,6 +3412,30 @@ Completion is stored by display name, so a merged-away trial's tick, and the
 tick of a survivor whose premise text changed, is lost by decision (no alias
 table).
 
+#### Opening a Trial
+
+Selecting a picture opens its briefing. A separate Play press launches that
+card's scenario. The gallery gives Play keyboard focus on opening. Enter
+opens a selected card and a second press plays it. Back returns to the
+shelves. Frosted hints carry no launch action and rows containing only
+hints are skipped by keyboard navigation.
+
+On touch and in short or narrow panels the picture shares the top row with
+the title. The premise, steps or alternative routes, race details and
+Satoshi's advice scroll above a fixed action row. Wide panels put the first
+steps beside the picture. Narrow panels give them the full width below it.
+The available area excludes platform insets, the lobby margins and the
+header. Larger desktop panels retain the full-width picture. The island
+doorway reuses the briefing with Play alone and leaves keyboard focus free
+for movement (§8b.5).
+
+In the lobby, **How it works** opens the task groups and any recipe hints
+in a separate scrolling panel. Cancel and Play remain visible. Escape or a
+tap on the backdrop dismisses this panel without activating the card behind
+it. Race ghost actions stay with the race details. Headless tests in
+`trials_gallery_ui/layout_tests.rs` exercise touch, keyboard, safe areas,
+locked hints and the island doorway using disposable progress.
+
 ### 8b.2 Objectives
 
 `Action { event, count }`, `Sequence { steps }` (ordered), `Checklist { items }`

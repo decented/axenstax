@@ -1,0 +1,332 @@
+//! The real gallery and modal, with disposable progress and winit-style
+//! finger events. No game instance, on-disk profile, textures or GPU.
+use super::*;
+use crate::{egui_integration::touch_events, trials_gallery::fixture_bests, ui_safe_area};
+use egui::{Event, Key, Pos2, Rect, Shape, Vec2, pos2, vec2};
+
+#[derive(Clone, Copy)]
+struct Screen {
+    pixels: Vec2,
+    scale: f32,
+    insets: [f32; 4],
+}
+
+const PHONE: Screen = Screen {
+    pixels: vec2(2400.0, 1080.0),
+    scale: 3.0,
+    insets: [103.0, 0.0, 0.0, 72.0],
+};
+const TABLET: Screen = Screen {
+    pixels: vec2(1536.0, 1152.0),
+    scale: 2.0,
+    insets: [0.0, 0.0, 0.0, 48.0],
+};
+const SHORT: Screen = Screen {
+    pixels: vec2(1200.0, 720.0),
+    scale: 2.0,
+    insets: [0.0, 24.0, 40.0, 56.0],
+};
+const PORTRAIT: Screen = Screen {
+    pixels: vec2(960.0, 2080.0),
+    scale: 3.0,
+    insets: [0.0, 85.0, 0.0, 75.0],
+};
+
+impl Screen {
+    fn input(self, events: Vec<Event>) -> egui::RawInput {
+        let [l, t, r, b] = self.insets;
+        let safe = Rect::from_min_max(pos2(l, t), self.pixels.to_pos2() - vec2(r, b));
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.pixels / self.scale)),
+            safe_area_insets: Some(ui_safe_area::egui_insets(self.pixels, safe, self.scale)),
+            events,
+            ..Default::default()
+        }
+    }
+}
+
+fn key(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    }
+}
+
+struct Rig {
+    screen: Screen,
+    ctx: egui::Context,
+    gallery: GalleryState,
+    info: Option<String>,
+    out: egui::FullOutput,
+    actions: Vec<MenuAction>,
+}
+
+fn visible(out: &egui::FullOutput, text: &str) -> Option<Rect> {
+    fn find(shape: &Shape, clip: Rect, text: &str) -> Option<Rect> {
+        match shape {
+            Shape::Text(t) if t.galley.text() == text => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                clip.expand(1.0).contains_rect(rect).then_some(rect)
+            }
+            Shape::Vec(shapes) => shapes.iter().rev().find_map(|s| find(s, clip, text)),
+            _ => None,
+        }
+    }
+    // On the modal the topmost Play is the one the player sees.
+    out.shapes
+        .iter()
+        .rev()
+        .find_map(|s| find(&s.shape, s.clip_rect, text))
+}
+
+impl Rig {
+    fn new(screen: Screen, touch: bool) -> Self {
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, touch);
+        ctx.set_pixels_per_point(screen.scale);
+        let mut gallery = GalleryState::default();
+        gallery.open_with(fixture_bests("started"), Vec::new());
+        Self {
+            screen,
+            ctx,
+            gallery,
+            info: None,
+            out: Default::default(),
+            actions: Vec::new(),
+        }
+    }
+
+    fn frame(&mut self, events: Vec<Event>) {
+        self.ctx.begin_pass(self.screen.input(events));
+        let output = draw(&self.ctx, &mut self.gallery, &[], self.info.is_some());
+        if let Some(key) = output.how_it_works {
+            self.info = Some(key);
+        }
+        for action in [
+            output.action,
+            crate::menu::draw_trial_info_modal(&self.ctx, &mut self.info),
+        ] {
+            if !matches!(action, MenuAction::None) {
+                self.actions.push(action);
+            }
+        }
+        self.out = self.ctx.end_pass();
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..8 {
+            self.frame(vec![]);
+        }
+    }
+
+    fn finger(&mut self, frames: Vec<Vec<Event>>) {
+        for events in frames {
+            self.frame(events);
+        }
+        self.settle();
+    }
+
+    fn tap(&mut self, label: &str) {
+        let point = self.rect(label).center();
+        self.finger(touch_events::tap(point));
+    }
+
+    fn press(&mut self, k: Key) {
+        self.frame(vec![key(k, true)]);
+        self.frame(vec![key(k, false)]);
+        self.settle();
+    }
+
+    fn rect(&self, label: &str) -> Rect {
+        let safe = ui_safe_area::rect(&self.ctx);
+        let rect = visible(&self.out, label)
+            .unwrap_or_else(|| panic!("missing or clipped {label:?} in {safe:?}"));
+        assert!(
+            safe.expand(1.0).contains_rect(rect),
+            "{label:?} at {rect:?} outside {safe:?}"
+        );
+        rect
+    }
+
+    fn show(&mut self, token: &str) {
+        self.gallery.focus_hero(token);
+        assert!(self.gallery.hero.is_some(), "{token}");
+        self.settle();
+    }
+
+    fn assert_played(&self, token: &str) {
+        let expected = crate::scenario::named_builtin_def(token).unwrap();
+        assert!(
+            matches!(&self.actions[..], [MenuAction::PlayScenario { def }] if def.display_name == expected.display_name)
+        );
+    }
+}
+
+#[test]
+fn first_light_opens_with_its_objective_and_both_actions_inside_the_safe_area() {
+    for screen in [
+        PHONE,
+        TABLET,
+        SHORT,
+        PORTRAIT,
+        Screen {
+            insets: [0.0, 0.0, 103.0, 72.0],
+            ..PHONE
+        },
+    ] {
+        let mut rig = Rig::new(screen, true);
+        rig.show("onboarding");
+        for label in [
+            "‹  Back",
+            "Walk the island",
+            "Album",
+            "First Light",
+            "Dig up 4 blocks",
+        ] {
+            rig.rect(label);
+        }
+        let play = rig.rect("Play");
+        let help = rig.rect("How it works");
+        assert!(play.right() < help.left());
+        let id = rig
+            .ctx
+            .memory(|m| m.focused())
+            .expect("Play has keyboard focus");
+        let button = rig.ctx.read_response(id).unwrap().interact_rect;
+        assert!(button.contains(play.center()) && button.height() >= ui_safe_area::HIT);
+        assert!(ui_safe_area::rect(&rig.ctx).contains_rect(button));
+        // Releasing a swipe over Play must never start a trial.
+        let end = play.center();
+        rig.finger(touch_events::drag(end - vec2(0.0, 105.0), end, 9));
+        assert!(rig.actions.is_empty());
+        rig.tap("Play");
+        rig.assert_played("onboarding");
+    }
+}
+
+#[test]
+fn shelf_tap_opens_only_the_card_and_the_brief_scrolls_without_moving_play() {
+    let mut rig = Rig::new(TABLET, true);
+    rig.settle();
+    rig.tap("First Light");
+    assert!(rig.actions.is_empty());
+    rig.rect("Cook a meal on the campfire");
+    rig.tap("‹  Back");
+    assert!(rig.gallery.hero.is_none() && rig.gallery.is_open());
+    rig.show("cook-three");
+    let play = rig.rect("Play").center();
+    let help = rig.rect("How it works").center();
+    rig.rect("Pick a way:");
+    let start = pos2(rig.ctx.content_rect().center().x, play.y - 60.0);
+    for _ in 0..4 {
+        if visible(&rig.out, "Satoshi").is_some() {
+            break;
+        }
+        rig.finger(touch_events::drag(start, start - vec2(0.0, 155.0), 12));
+    }
+    rig.rect("Satoshi");
+    assert!(play.distance(rig.rect("Play").center()) < 1.0);
+    assert!(help.distance(rig.rect("How it works").center()) < 1.0);
+    assert!(rig.actions.is_empty());
+}
+
+#[test]
+fn how_it_works_keeps_cancel_and_play_visible_and_owns_escape() {
+    for screen in [SHORT, PORTRAIT, TABLET] {
+        let mut rig = Rig::new(screen, true);
+        rig.show("cook-three");
+        rig.tap("How it works");
+        assert_eq!(rig.info.as_deref(), Some("ch:cook-three"));
+        let cancel = rig.rect("Cancel");
+        let play = rig.rect("Play");
+        assert!(cancel.right() < play.left() && (cancel.center().y - play.center().y).abs() < 4.0);
+        rig.press(Key::Escape);
+        assert!(rig.info.is_none() && rig.gallery.hero.is_some());
+        rig.tap("How it works");
+        rig.tap("Cancel");
+        assert!(rig.info.is_none() && rig.actions.is_empty());
+        rig.tap("How it works");
+        let start = pos2(
+            rig.ctx.content_rect().center().x,
+            rig.rect("Cancel").top() - 34.0,
+        );
+        rig.finger(touch_events::drag(start, start - vec2(0.0, 104.0), 10));
+        rig.rect("Cancel");
+        assert!(rig.actions.is_empty() && rig.info.is_some());
+        rig.tap("Play");
+        rig.assert_played("cook-three");
+        assert!(rig.info.is_none());
+    }
+}
+
+#[test]
+fn frosted_hint_alone_cannot_open_a_card_or_play() {
+    let mut rig = Rig::new(TABLET, true);
+    let rows = rig.gallery.built.as_mut().unwrap();
+    rows.retain(|row| !row.hints.is_empty());
+    rows.truncate(1);
+    let row = &mut rows[0];
+    row.cards.clear();
+    let token = row.hints[0].token;
+    rig.gallery.focus_hero(token);
+    rig.settle();
+    let hint = rig
+        .ctx
+        .read_response(egui::Id::new(("trial_hint", token)))
+        .expect("frosted hint");
+    rig.finger(touch_events::tap(hint.interact_rect.center()));
+    rig.press(Key::Enter);
+    assert!(rig.gallery.hero.is_none() && rig.actions.is_empty());
+    assert!(visible(&rig.out, "Play").is_none() && visible(&rig.out, "How it works").is_none());
+}
+
+#[test]
+fn desktop_keeps_full_art_and_enter_opens_before_it_plays() {
+    let mut rig = Rig::new(
+        Screen {
+            pixels: vec2(1920.0, 1080.0),
+            scale: 1.0,
+            insets: [0.0; 4],
+        },
+        false,
+    );
+    rig.settle();
+    rig.press(Key::ArrowRight);
+    rig.press(Key::Enter);
+    assert!(rig.actions.is_empty());
+    assert!(rig.rect("Quarry Run").top() > ui_safe_area::rect(&rig.ctx).top() + 320.0);
+    rig.press(Key::Enter);
+    rig.assert_played("mine");
+}
+
+#[test]
+fn island_doorway_has_only_play_without_stealing_focus() {
+    let card = crate::trials_gallery::card_for("onboarding", &TrialBests::default()).unwrap();
+    for screen in [PHONE, TABLET, PORTRAIT] {
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, true);
+        ctx.set_pixels_per_point(screen.scale);
+        let frame = |events| {
+            ctx.begin_pass(screen.input(events));
+            let played = crate::trials_island_ui::draw_card(&ctx, &card, None);
+            (played, ctx.end_pass())
+        };
+        for _ in 0..8 {
+            assert!(!frame(vec![]).0);
+        }
+        let (played, out) = frame(vec![]);
+        assert!(!played && ctx.memory(|m| m.focused()).is_none());
+        assert!(visible(&out, "How it works").is_none() && visible(&out, "First Light").is_some());
+        let play = visible(&out, "Play").unwrap();
+        assert!(ui_safe_area::rect(&ctx).contains_rect(play));
+        let mut starts = 0;
+        for events in touch_events::tap(play.center()) {
+            starts += usize::from(frame(events).0);
+        }
+        assert_eq!(starts, 1);
+        assert!(frame(vec![key(Key::Enter, true)]).0);
+    }
+}

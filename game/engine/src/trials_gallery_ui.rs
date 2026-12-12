@@ -539,226 +539,8 @@ pub(crate) struct HeroResult {
     pub(crate) how_it_works: bool,
 }
 
-/// The hero view for one card: the gallery's, and the Trials island's
-/// doorway card (`trials_island_ui`). `fresh` gives Play keyboard focus.
-/// `lobby` adds the lobby-only links ("How it works", the ghost files).
-pub(crate) fn draw_hero(
-    ui: &mut egui::Ui,
-    card: &Card,
-    icons: &[egui::TextureId],
-    fresh: bool,
-    postcard: Option<egui::TextureId>,
-    lobby: bool,
-) -> HeroResult {
-    let mut out = HeroResult::default();
-    let shelf = rgb(card.row.color_rgb());
-    egui::ScrollArea::vertical().id_salt("trials_gallery_hero").auto_shrink([false, false]).show(ui, |ui| {
-        let w = ui.available_width().min(640.0);
-        let pad = ((ui.available_width() - w) / 2.0).max(0.0);
-        ui.horizontal_top(|ui| {
-            ui.add_space(pad);
-            ui.vertical(|ui| {
-                ui.set_width(w);
-                // The art at full width (a postcard at its own 16:9).
-                let h = if postcard.is_some() { w * 9.0 / 16.0 } else { (w * 0.5).clamp(160.0, 320.0) };
-                let (art_rect, _) = ui.allocate_exact_size(egui::vec2(w, h), egui::Sense::hover());
-                let p = ui.painter();
-                let cr = egui::CornerRadius::same(16);
-                paint_art(p, art_rect, [16.0; 4], &card.art, shelf, card.row.glyph(), icons, postcard);
-                p.rect_stroke(art_rect, cr, egui::Stroke::new(3.0_f32, shelf), egui::StrokeKind::Inside);
-                if card.done || postcard.is_some() {
-                    paint_done_mark(p, egui::pos2(art_rect.max.x - 24.0, art_rect.min.y + 24.0));
-                }
-
-                ui.add_space(12.0);
-                ui.label(egui::RichText::new(&card.title).size(28.0).strong().color(brand::COPPER));
-                ui.label(
-                    egui::RichText::new(format!("{} {}", card.row.glyph(), card.row.title()))
-                        .size(15.0)
-                        .color(shelf),
-                );
-                if !card.premise.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(&card.premise).size(16.0).color(TEXT));
-                }
-
-                // Satoshi's line, in a speech bubble.
-                if !card.satoshi.is_empty() {
-                    ui.add_space(14.0);
-                    ui.horizontal_top(|ui| {
-                        let (face, _) = ui.allocate_exact_size(egui::vec2(38.0, 38.0), egui::Sense::hover());
-                        ui.painter().circle_filled(face.center(), 19.0, brand::LANTERN);
-                        ui.painter().text(
-                            face.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "S",
-                            egui::FontId::proportional(20.0),
-                            brand::DEEP_FRONTIER,
-                        );
-                        ui.add_space(10.0);
-                        let fill = egui::Color32::from_rgb(36, 50, 56);
-                        let bubble = egui::Frame::new()
-                            .fill(fill)
-                            .stroke(egui::Stroke::new(1.0_f32, brand::BORDER))
-                            .corner_radius(egui::CornerRadius::same(14))
-                            .inner_margin(egui::Margin::same(14))
-                            .show(ui, |ui| {
-                                ui.set_width((w - 38.0 - 10.0 - 30.0).max(120.0));
-                                ui.vertical(|ui| {
-                                    ui.label(egui::RichText::new("Satoshi").size(15.0).strong().color(brand::LANTERN));
-                                    ui.add(egui::Label::new(egui::RichText::new(&card.satoshi).size(15.0).color(TEXT)).wrap());
-                                });
-                            });
-                        // The bubble's tail, pointing back at Satoshi.
-                        let b = bubble.response.rect;
-                        let y = b.min.y + 19.0;
-                        ui.painter().add(egui::Shape::convex_polygon(
-                            vec![
-                                egui::pos2(b.min.x + 1.0, y - 8.0),
-                                egui::pos2(b.min.x + 1.0, y + 8.0),
-                                egui::pos2(b.min.x - 10.0, y),
-                            ],
-                            fill,
-                            egui::Stroke::NONE,
-                        ));
-                    });
-                }
-
-                // The ways (an `AnyOf` trial), each with its own steps; a way
-                // already done wears a tick. Never a count.
-                if !card.routes.is_empty() {
-                    ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Pick a way:").size(16.0).strong().color(TEXT));
-                    for route in &card.routes {
-                        ui.add_space(8.0);
-                        ui.horizontal(|ui| {
-                            let (pip, resp) = ui.allocate_exact_size(egui::vec2(24.0, 20.0), egui::Sense::hover());
-                            paint_pip(ui.painter(), pip.center(), route.done);
-                            if route.done {
-                                resp.on_hover_text("You have done it this way.");
-                            }
-                            ui.label(
-                                egui::RichText::new(&route.name)
-                                    .size(16.0)
-                                    .strong()
-                                    .color(if route.done { DONE_GREEN } else { shelf }),
-                            );
-                        });
-                        for (i, line) in route.steps.iter().take(8).enumerate() {
-                            ui.horizontal_top(|ui| {
-                                ui.add_space(24.0);
-                                let mark = if route.ordered { format!("{}", i + 1) } else { "\u{2022}".to_string() };
-                                ui.add_sized(
-                                    [20.0, 18.0],
-                                    egui::Label::new(egui::RichText::new(mark).size(15.0).color(MUTED)),
-                                );
-                                ui.add(egui::Label::new(egui::RichText::new(line).size(15.0).color(TEXT)).wrap());
-                            });
-                        }
-                    }
-                } else if !card.steps.is_empty() {
-                    // The steps.
-                    ui.add_space(14.0);
-                    for (i, line) in card.steps.iter().take(8).enumerate() {
-                        ui.horizontal_top(|ui| {
-                            let mark = if card.ordered { format!("{}", i + 1) } else { card.row.glyph().to_string() };
-                            ui.add_sized(
-                                [24.0, 20.0],
-                                egui::Label::new(egui::RichText::new(mark).size(15.0).strong().color(shelf)),
-                            );
-                            ui.add(egui::Label::new(egui::RichText::new(line).size(15.0).color(TEXT)).wrap());
-                        });
-                        ui.add_space(2.0);
-                    }
-                }
-
-                // A race's personal best, and an imported rival.
-                if card.race_id.is_some() {
-                    ui.add_space(8.0);
-                    if let Some(t) = card.best_ticks {
-                        ui.label(
-                            egui::RichText::new(format!("Your best: {}", crate::trials::format_time(t)))
-                                .size(15.0)
-                                .color(DONE_GREEN),
-                        );
-                    }
-                    if let Some((label, t)) = &card.rival {
-                        ui.label(
-                            egui::RichText::new(format!("Rival: {label} \u{2014} {}", crate::trials::format_time(*t)))
-                                .size(15.0)
-                                .color(RIVAL_ORANGE),
-                        );
-                    }
-                }
-
-                // Play, big.
-                ui.add_space(18.0);
-                let (play_rect, play) = ui.allocate_exact_size(
-                    egui::vec2(w.min(280.0), 58.0),
-                    egui::Sense::click(),
-                );
-                let green = if play.hovered() || play.has_focus() {
-                    egui::Color32::from_rgb(58, 128, 58)
-                } else {
-                    egui::Color32::from_rgb(45, 107, 45)
-                };
-                ui.painter().rect_filled(play_rect, egui::CornerRadius::same(10), green);
-                ui.painter().text(
-                    play_rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    "Play",
-                    egui::FontId::proportional(24.0),
-                    egui::Color32::WHITE,
-                );
-                if fresh {
-                    play.request_focus();
-                }
-                if play.has_focus() {
-                    ui.painter().rect_stroke(
-                        play_rect.expand(2.0),
-                        10.0,
-                        egui::Stroke::new(2.0_f32, brand::LANTERN),
-                        egui::StrokeKind::Outside,
-                    );
-                }
-                if play.clicked() {
-                    out.action = Some(MenuAction::PlayScenario { def: Box::new(card.def.clone()) });
-                }
-
-                ui.add_space(8.0);
-                if lobby { ui.horizontal(|ui| {
-                    if ui
-                        .add(egui::Button::new(egui::RichText::new("How it works").size(15.0).underline().color(MUTED)).frame(false))
-                        .clicked()
-                    {
-                        out.how_it_works = true;
-                    }
-                    if let Some(id) = card.race_id {
-                        ui.add_space(12.0);
-                        if card.best_ticks.is_some()
-                            && ui
-                                .add(egui::Button::new(egui::RichText::new("Export ghost").size(15.0).color(MUTED)).frame(false))
-                                .on_hover_text("Save your best run as a file a friend can race against.")
-                                .clicked()
-                        {
-                            out.action = Some(MenuAction::ExportGhost { trial_id: id.to_string() });
-                        }
-                        ui.add_space(8.0);
-                        if ui
-                            .add(egui::Button::new(egui::RichText::new("Import ghost").size(15.0).color(MUTED)).frame(false))
-                            .on_hover_text("Open a friend's ghost file: it becomes the rival you race here.")
-                            .clicked()
-                        {
-                            out.action = Some(MenuAction::ImportGhost);
-                        }
-                    }
-                }); }
-                ui.add_space(20.0);
-            });
-        });
-    });
-    out
-}
+mod hero;
+pub(crate) use hero::draw_hero;
 
 /// Draw the gallery full-screen for one frame. `modal_open` is true while the
 /// "How it works" modal is up: the gallery then ignores the keyboard so Escape
@@ -820,7 +602,7 @@ pub fn draw(
                 st.focus = (r, c);
                 st.scroll_to_focus = true;
             }
-            if enter {
+            if enter && row_lens.get(r).is_some_and(|&count| c < count) {
                 st.hero = Some(st.focus);
                 st.hero_fresh = true;
             }
@@ -842,19 +624,9 @@ pub fn draw(
     egui::CentralPanel::default()
         .frame(egui::Frame::new().fill(brand::DEEP_FRONTIER))
         .show(ctx, |ui| crate::ui_safe_area::inside(ui, |ui| {
-            ui.horizontal(|ui| {
-                if ui
-                    .add(
-                        egui::Button::new(egui::RichText::new("\u{2039}  Back").size(15.0).color(TEXT))
-                            .min_size(egui::vec2(0.0, crate::ui_safe_area::HIT))
-                            .corner_radius(egui::CornerRadius::same(6)),
-                    )
-                    .clicked()
-                {
-                    back = true;
-                }
-                ui.add_space(8.0);
-                ui.label(egui::RichText::new("Trials").size(26.0).strong().color(brand::COPPER));
+            // Short portrait rows must leave the gallery exits reachable.
+            let stacked = ui.available_width() < 420.0;
+            let mut links = |ui: &mut egui::Ui| {
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if ui
                         .add(
@@ -880,7 +652,27 @@ pub fn draw(
                         island = true;
                     }
                 });
+            };
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::Button::new(egui::RichText::new("\u{2039}  Back").size(15.0).color(TEXT))
+                            .min_size(egui::vec2(0.0, crate::ui_safe_area::HIT))
+                            .corner_radius(egui::CornerRadius::same(6)),
+                    )
+                    .clicked()
+                {
+                    back = true;
+                }
+                ui.add_space(8.0);
+                ui.label(egui::RichText::new("Trials").size(26.0).strong().color(brand::COPPER));
+                if !stacked {
+                    links(ui);
+                }
             });
+            if stacked {
+                ui.horizontal(links);
+            }
             let Some(rows) = st.built.as_ref() else { return };
             match hero_pos.and_then(|(r, c)| rows.get(r).and_then(|row| row.cards.get(c))) {
                 Some(card) => {
@@ -893,6 +685,9 @@ pub fn draw(
             }
         }));
 
+    if modal_open {
+        return out;
+    }
     if album {
         st.open_album();
         return out;
@@ -998,6 +793,9 @@ pub fn draw_trials_tile(ui: &mut egui::Ui, size: egui::Vec2, scale: f32) -> bool
 }
 
 #[cfg(test)]
+mod layout_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1006,6 +804,7 @@ mod tests {
         // The gallery never shows how many there are, nor frames play as money.
         for src in [
             include_str!("trials_gallery_ui.rs"),
+            include_str!("trials_gallery_ui/hero.rs"),
             include_str!("trials_gallery.rs"),
             include_str!("trials_album_ui.rs"),
             include_str!("postcard.rs"),
