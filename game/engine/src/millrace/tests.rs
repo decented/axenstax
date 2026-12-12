@@ -326,8 +326,8 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     for at in marks {
         assert_eq!(read(&joined, at), read(host, at), "joined site {at:?}");
     }
-    let eave = cell((13, 4, 10));
-    assert_eq!(joined.meta_at(eave), host.meta_at(eave));
+    let (x, y, z) = cell((13, 4, 10));
+    assert_eq!(joined.meta_at(x, y, z), host.meta_at(x, y, z));
     let sign = joined.sign_at(cell(BOTHY_SIGN)).unwrap();
     assert_eq!(sign.writer, Some(crate::writing::Writer::Game));
     assert!(sign.text.contains(NAME));
