@@ -3648,6 +3648,26 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   (no scenario runs on the island); on the web the cursor stays free after a
   card closes until the player clicks back into the game.
 
+### 8b.6 Results on short screens
+
+The Race and scenario result cards (`hud_ui_results.rs`) fit the seat's viewport intersected
+with the platform safe area, in egui points. Fixed card heights used to leave the last actions
+below the edge of a phone once a postcard or the recovery flower appeared.
+
+- Reserve the actions first. **Back to Trials** and **Try again** have plain text labels and
+  48-point targets. They stack if the content width falls below 266 points. A Race retries
+  the same Race, a Challenge retries its scenario, and returning follows the existing island
+  or lobby route. Other experiences offer only **Back to Menu**.
+- Hold the same 16:9 picture area while the postcard develops and when the picture arrives.
+  A capture failure leaves the result usable without a picture. Short wide screens put the
+  picture beside the result. Portrait screens put it above. On a seat with less than 144
+  points of body height the picture scrolls with the details.
+- Wrap and scroll the result separately from the actions. Keep the Race time, best and
+  rival verdict, a timed result, the completed route, or the Place flower, recovery
+  sentence and Satoshi's line as applicable. A new attempt starts at the top.
+- `hud_ui::results::tests` drives touches and scrolls against the painted controls with
+  safe-area insets, including 765 × 344, 866 × 387, 320 × 480 and both tablet orientations.
+
 ---
 
 ## 9. Mob System
