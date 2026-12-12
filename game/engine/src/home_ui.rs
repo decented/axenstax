@@ -227,9 +227,23 @@ fn hero(
     };
 
     #[cfg(target_arch = "wasm32")]
-    let loading = !state.local_loaded;
+    let loading = state.local_fetch.is_some();
     #[cfg(not(target_arch = "wasm32"))]
     let loading = false;
+
+    #[cfg(target_arch = "wasm32")]
+    if !state.local_loaded && !loading {
+        crate::world_picture::paint_scene(&p, pic, [16.0, 16.0, 0.0, 0.0], crate::world_picture::Scene::Meadow, "survival", icons);
+        text(&p, text_rect.left_top(), "Couldn't load your worlds", m.tile_title(), brand::STONE, text_rect.width() - play_w - pad);
+        let retry = ui.put(play_rect, button(m, "Try again", Kind::Primary));
+        if keys.seed_focus {
+            retry.request_focus();
+        }
+        if retry.clicked() {
+            *action = MenuAction::RefreshWorlds;
+        }
+        return;
+    }
 
     let Some(entry) = state.worlds.first() else {
         crate::world_picture::paint_scene(&p, pic, [16.0, 16.0, 0.0, 0.0], crate::world_picture::Scene::Meadow, "survival", icons);

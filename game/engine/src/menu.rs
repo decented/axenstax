@@ -385,6 +385,13 @@ pub struct MenuState {
     /// WASM: whether the local world list has been loaded.
     #[cfg(target_arch = "wasm32")]
     pub local_loaded: bool,
+    /// Includes the Workshop and Trial arenas, which have no ordinary card.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) local_cards: std::collections::HashMap<String, String>,
+    #[cfg(target_arch = "wasm32")]
+    card_target: Option<(String, String)>,
+    #[cfg(target_arch = "wasm32")]
+    local_change: Option<CardChange>,
     /// WASM: async cloud world-list fetch (Stash manifest). Merged into `worlds`
     /// after the local list loads, so cloud-only worlds (saved on another
     /// machine) appear here too.
@@ -644,6 +651,12 @@ impl MenuState {
             #[cfg(target_arch = "wasm32")]
             local_loaded: false,
             #[cfg(target_arch = "wasm32")]
+            local_cards: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            card_target: None,
+            #[cfg(target_arch = "wasm32")]
+            local_change: None,
+            #[cfg(target_arch = "wasm32")]
             cloud_fetch: None,
             #[cfg(target_arch = "wasm32")]
             cloud_loaded: false,
@@ -865,9 +878,33 @@ impl MenuState {
         });
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn start_card_change(&mut self, folder: String, edit: Option<(String, String)>) {
+        let target = self.card_target.take().filter(|(key, stamp)| {
+            self.local_loaded && self.local_change.is_none() && key == &folder && self.local_cards.get(key) == Some(stamp)
+        });
+        let Some((_, stamp)) = target else {
+            self.notice = Some("Your worlds changed. Check the card and try again.".to_owned());
+            return;
+        };
+        self.local_change = Some(change_card(folder, stamp, edit));
+        self.local_loaded = false;
+        self.selected = None;
+    }
+
     /// WASM: poll for async world-list result. Call each frame.
     #[cfg(target_arch = "wasm32")]
     pub fn poll_local_worlds(&mut self) {
+        // A confirmed edit or deletion owns its reply until completion. A
+        // failed refresh is a separate result from a failed mutation.
+        if let Some(change) = &self.local_change {
+            let Some(result) = change.borrow_mut().take() else { return };
+            self.local_change = None;
+            if let Err(why) = result {
+                self.notice = Some(why);
+            }
+            self.local_fetch = Some(kick_off_local_fetch());
+        }
         self.poll_import();
         // Cloud poll runs EVERY frame, not just while the local list is
         // loading: it consumes the JS "Sync Stash" terminal status (resets the
@@ -884,6 +921,7 @@ impl MenuState {
         if let Some(result) = result {
             match result {
                 Ok(entries) => {
+                    self.local_cards = entries.iter().map(|e| (e.name.clone(), e.stamp.clone())).collect();
                     // Sync Rust-side meta cache so `load_world_meta` returns the
                     // latest version during save rename/edit flows.
                     crate::save::WASM_META_CACHE.with(|c| {
@@ -993,7 +1031,7 @@ impl MenuState {
                 }
                 Err(e) => {
                     log::warn!("Could not update local worlds: {e}");
-                    self.notice = Some(e);
+                    self.notice.get_or_insert(e);
                     self.local_fetch = None;
                     // A failed fetch cannot authorise a Trial to start over
                     // an apparently empty world list.
@@ -1177,8 +1215,10 @@ fn kick_off_cloud_fetch() -> Option<std::rc::Rc<std::cell::RefCell<Option<Result
 /// same slug unconditionally — same for the auto-name ("New World N")
 /// colliding after an earlier world was deleted. Pure, so it's testable
 /// without a wasm target.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn dedupe_folder_name(base: &str, existing: &[String]) -> String {
+    let safe = crate::wasm_save::ordinary_world_key(base);
+    let base = safe.as_str();
     if !existing.iter().any(|f| f == base) {
         return base.to_string();
     }
@@ -1195,45 +1235,29 @@ fn dedupe_folder_name(base: &str, existing: &[String]) -> String {
     unreachable!("pigeonhole: exhausted existing.len()+1 candidates against existing.len() collisions")
 }
 
-/// Edit only the two fields shown in the dialogue. The browser patches
-/// the latest committed record within a single read/write transaction.
 #[cfg(target_arch = "wasm32")]
-fn kick_off_local_meta_edit(
-    folder: String,
-    meta: save::WorldMeta,
-) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>> {
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let pubkey = crate::save::wasm_storage_key();
-    let slot_clone = slot.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = async {
-            crate::wasm_save::edit_world_wasm(&pubkey, &folder, meta.display_name, meta.description).await?;
-            crate::wasm_save::list_worlds_wasm(&pubkey).await
-        }.await;
-        *slot_clone.borrow_mut() = Some(result);
-    });
-    slot
-}
+type CardChange = std::rc::Rc<std::cell::RefCell<Option<Result<(), String>>>>;
 
-/// Kick off an IndexedDB world delete, then re-list, writing the fresh
-/// list into the returned slot (polled via `poll_local_worlds`). Chaining
-/// the two awaits guarantees the delete commits before the list reads, so
-/// the deleted world can't briefly reappear (2026-05-30 "unable to delete
-/// worlds" — the WASM delete was previously a silent no-op).
+/// Only the exact label and revision that opened the dialogue may change.
 #[cfg(target_arch = "wasm32")]
-fn kick_off_local_delete(folder_name: String) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>> {
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+fn change_card(folder: String, stamp: String, edit: Option<(String, String)>) -> CardChange {
+    let slot = CardChange::default();
     let pubkey = crate::save::wasm_storage_key();
-    let slot_clone = slot.clone();
+    let reply = slot.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = match crate::wasm_save::delete_world_wasm(&pubkey, &folder_name).await {
-            Ok(()) => {
-                crate::save::WASM_META_CACHE.with(|c| c.borrow_mut().remove(&folder_name));
-                crate::wasm_save::list_worlds_wasm(&pubkey).await
+        let result = match edit {
+            Some((title, description)) => {
+                crate::wasm_save::edit_world_wasm(&pubkey, &folder, title, description, stamp).await
             }
-            Err(e) => Err(e),
+            None => {
+                let result = crate::wasm_save::delete_world_wasm(&pubkey, &folder, stamp).await;
+                if result.is_ok() {
+                    crate::save::WASM_META_CACHE.with(|c| c.borrow_mut().remove(&folder));
+                }
+                result
+            }
         };
-        *slot_clone.borrow_mut() = Some(result);
+        *reply.borrow_mut() = Some(result);
     });
     slot
 }
@@ -1306,6 +1330,15 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
     {
         state.notice = Some(why);
         return MenuAction::None;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if matches!(card_action, CardAction::Edit | CardAction::Delete) {
+        let name = &state.worlds[idx].folder_name;
+        let Some(stamp) = state.local_cards.get(name).filter(|_| state.local_loaded) else {
+            state.notice = Some("Refresh your local worlds before changing this card.".into());
+            return MenuAction::None;
+        };
+        state.card_target = Some((name.clone(), stamp.clone()));
     }
     match card_action {
         CardAction::Select => {
@@ -2044,6 +2077,13 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // WASM-only: `loading_world_name` is set by the async IndexedDB/cloud load
     // path, which doesn't exist on native (native load is synchronous).
     #[cfg(target_arch = "wasm32")]
+    if state.local_change.is_some() {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.centered_and_justified(|ui| ui.heading("Updating your world…"));
+        });
+        return MenuAction::None;
+    }
+    #[cfg(target_arch = "wasm32")]
     if let Some(name) = state.loading_world_name.clone() {
         draw_loading_overlay(ctx, &name);
         return MenuAction::None;
@@ -2234,10 +2274,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         }
                         #[cfg(target_arch = "wasm32")]
                         {
-                            // Re-list after commit. Until then the cached title
-                            // still matches the last confirmed record.
-                            state.local_fetch = Some(kick_off_local_meta_edit(folder, meta));
-                            state.local_loaded = false;
+                            state.start_card_change(folder, Some((meta.display_name, meta.description)));
                         }
                     }
                     state.dialog = MenuDialog::None;
@@ -2267,14 +2304,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         }
                         #[cfg(target_arch = "wasm32")]
                         {
-                            // Sequence delete → re-list in a single async
-                            // chain so the refreshed world list can't race
-                            // ahead of the IndexedDB delete commit (a plain
-                            // RefreshWorlds kicks an independent list that
-                            // might read the world back before it's gone).
-                            state.local_fetch = Some(kick_off_local_delete(folder));
-                            state.local_loaded = false;
-                            state.selected = None;
+                            state.start_card_change(folder, None);
                         }
                     }
                     state.dialog = MenuDialog::None;

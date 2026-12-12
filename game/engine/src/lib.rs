@@ -2161,6 +2161,10 @@ pub(crate) struct GameState {
     pub(crate) session_saves: crate::world_exit::SessionSaves,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_save: crate::web_save::WebSave<crate::web_save::AfterLeave>,
+    /// Local revision from the same read as this visit's world. Older
+    /// archives use their bytes until the first successful save.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_revision: wasm_bindgen::JsValue,
     /// One-shot menu action fired on the lobby's next frame — an in-world
     /// arena launch (J board / `/scenario`) leaves the world and then runs the
     /// Trials menu's own `PlayScenario` path through this. Stamped with when
@@ -2811,6 +2815,8 @@ impl GameState {
             session_saves: crate::world_exit::SessionSaves::default(),
             #[cfg(target_arch = "wasm32")]
             web_save: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            web_revision: wasm_bindgen::JsValue::NULL,
             pending_menu_action: None,
             region_broadcast_queue: Default::default(),
             pending_skin_adopt: None,

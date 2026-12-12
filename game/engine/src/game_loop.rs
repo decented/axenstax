@@ -4069,6 +4069,7 @@ impl super::GameState {
         #[cfg(target_arch = "wasm32")]
         {
             self.web_save = Default::default();
+            self.web_revision = wasm_bindgen::JsValue::NULL;
             self.pending_exhibit_images.clear();
         }
         #[cfg(not(target_arch = "wasm32"))]
@@ -10886,8 +10887,17 @@ impl super::GameState {
                 // mobs + water sources persist and the new world looks
                 // identical to the old one.
                 self.reset_for_world_change();
+                // Reuse builds a fresh arena in memory. Keep the previous
+                // revision as the base for the first successful replacement.
+                let result = match result {
+                    Ok(Some(stored)) if stored.replace_arena => {
+                        self.web_revision = stored.revision;
+                        Ok(None)
+                    }
+                    other => other,
+                };
                 match result {
-                    Ok(Some(crate::wasm_save::StoredWorld { blob: compressed, card })) => {
+                    Ok(Some(crate::wasm_save::StoredWorld { blob: compressed, card, revision, .. })) => {
                         // Strict: a damaged chunk refuses the world rather than
                         // regenerating it and repacking the record without it on
                         // the next save (Spec 02 §8.4).
@@ -10906,6 +10916,7 @@ impl super::GameState {
                                 if let Some(card) = card {
                                     card.apply(&mut meta);
                                 }
+                                self.web_revision = revision;
                                 self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                                 self.is_commands_enabled = meta.commands_enabled;
                                 self.difficulty = meta.difficulty.clone();
@@ -11413,7 +11424,9 @@ impl super::GameState {
                         wasm_bindgen_futures::spawn_local(async move {
                             let result = if let Some(hash) = cloud_hash {
                                 crate::wasm_save::cloud_restore_wasm(&hash).await
-                                    .map(|blob| Some(crate::wasm_save::StoredWorld { blob, card: None }))
+                                    .map(|blob| Some(crate::wasm_save::StoredWorld {
+                                        blob, card: None, revision: wasm_bindgen::JsValue::NULL, replace_arena: false,
+                                    }))
                             } else {
                                 crate::wasm_save::load_world_wasm(&pubkey, &name_for_task).await
                                     .and_then(|world| crate::wasm_save::expect_world(world, listed))
@@ -11766,7 +11779,7 @@ impl super::GameState {
                     let (plan, refusal) = (
                         crate::scenario::plan_arena_launch(
                             mode,
-                            menu_state.worlds.iter().any(|e| e.folder_name == folder),
+                            menu_state.local_cards.contains_key(&folder),
                         ),
                         crate::save::world_open_refusal(&folder),
                     );
@@ -11782,8 +11795,8 @@ impl super::GameState {
                     let refused = refusal.is_some();
                     if is_fresh && !refused {
                         // Fresh world seeded by arena_seed. For Reuse over a stale
-                        // world, wipe first so the terrain regenerates clean (the
-                        // wasm wipe rides the async load below). Arm the runner to
+                        // world, wipe first on native. The browser checks the
+                        // previous arena without deleting it. Arm the runner to
                         // install on the first play tick.
                         #[cfg(not(target_arch = "wasm32"))]
                         if wipe
@@ -11847,11 +11860,13 @@ impl super::GameState {
                         let name_for_task = folder.clone();
                         wasm_bindgen_futures::spawn_local(async move {
                             let result = async {
-                                if wipe {
-                                    crate::wasm_save::delete_world_wasm(&pubkey, &name_for_task).await?;
-                                }
                                 let world = crate::wasm_save::load_world_wasm(&pubkey, &name_for_task).await?;
-                                crate::wasm_save::expect_world(world, !is_fresh)
+                                let mut world = crate::wasm_save::expect_world(world, wipe || !is_fresh)?;
+                                if wipe && let Some(old) = &mut world {
+                                    crate::wasm_save::check_arena_replacement(&old.blob, &dname)?;
+                                    old.replace_arena = true;
+                                }
+                                Ok(world)
                             }.await;
                             *slot_clone.borrow_mut() = Some(result);
                         });

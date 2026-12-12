@@ -5459,29 +5459,6 @@ pub fn delete_world(folder_name: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn delete_world(folder_name: &str) -> Result<(), String> {
-    // Best-effort fire-and-forget delete against the IndexedDB store.
-    // Until 2026-05-30 this was a silent no-op, so the menu's "Delete
-    // world" button did nothing on the PWA (the alpha's only target) —
-    // worlds were undeletable. The menu's own delete path
-    // (`kick_off_local_delete`) sequences delete→re-list so the list
-    // refresh can't race the delete; this entry point covers any other
-    // caller. Drop the cached meta so a same-named world created later
-    // doesn't inherit the deleted world's metadata.
-    WASM_META_CACHE.with(|c| {
-        c.borrow_mut().remove(folder_name);
-    });
-    let pubkey = wasm_storage_key();
-    let folder_owned = folder_name.to_string();
-    wasm_bindgen_futures::spawn_local(async move {
-        match crate::wasm_save::delete_world_wasm(&pubkey, &folder_owned).await {
-            Ok(_) => log::info!("WASM delete OK: '{folder_owned}'"),
-            Err(e) => log::error!("WASM delete failed for '{folder_owned}': {e}"),
-        }
-    });
-    Ok(())
-}
 
 // ---------------------------------------------------------------------------
 // Helpers

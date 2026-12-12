@@ -34,6 +34,7 @@ extern "C" {
         name: String,
         blob: Uint8Array,
         meta_json: String,
+        base: JsValue,
     ) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(js_name = axenstax_create_world, catch)]
@@ -48,7 +49,7 @@ extern "C" {
     async fn js_load_world(pubkey: String, name: String, with_card: bool) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(js_name = axenstax_edit_world, catch)]
-    async fn js_edit_world(pubkey: String, name: String, title: String, description: String) -> Result<JsValue, JsValue>;
+    async fn js_edit_world(pubkey: String, name: String, title: String, description: String, stamp: String) -> Result<JsValue, JsValue>;
 
     /// Exhibits (Creator Gallery) — fetch one authored exhibit image same-origin
     /// (`/exhibits/<ref>`), served by the dedicated server from the world's
@@ -66,7 +67,7 @@ extern "C" {
     async fn js_list_worlds(pubkey: String) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(js_name = axenstax_delete_world, catch)]
-    async fn js_delete_world(pubkey: String, name: String) -> Result<JsValue, JsValue>;
+    async fn js_delete_world(pubkey: String, name: String, stamp: String) -> Result<JsValue, JsValue>;
 
     // No raw-blob download exists (`world_store.js` removed its unused
     // `axenstax_export_world`, Tier 3 S6a review 2): the raw blob carries the
@@ -192,6 +193,9 @@ fn store_err(e: JsValue) -> String {
     match reason.as_deref() {
         Some("quota") => "Browser storage is full. Free some space and try again".to_string(),
         Some("World no longer exists.") => "This world is no longer here. Refresh your world list".to_owned(),
+        Some("World changed.") => "Another tab changed this world. Check its new card before trying again.".to_owned(),
+        Some("Save this world first.") => "Open and save this older world before changing its card.".to_owned(),
+        Some("copies full") => "This world changed in another tab. Make room for a recovered copy before retrying".to_owned(),
         Some("Close other tabs of the game and try again.") => "Close other tabs of the game and try again".to_string(),
         _ => "The browser could not access storage. Try again".to_string(),
     }
@@ -222,21 +226,48 @@ pub(crate) fn bridge_present(name: &str) -> bool {
 // ---------------------------------------------------------------------------
 
 #[cfg(target_arch = "wasm32")]
+fn current_store() -> Result<(), String> {
+    let version = js_sys::Reflect::get(js_sys::global().as_ref(), &"axenstax_store_version".into())
+        .ok().and_then(|v| v.as_f64());
+    if version == Some(2.0) {
+        Ok(())
+    } else {
+        Err("The game and its storage are different versions. Refresh the page before opening a world.".to_owned())
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 pub async fn save_world_wasm(
     pubkey: &str,
     name: &str,
     blob: Vec<u8>,
     meta_json: String,
-) -> Result<(), String> {
+    base: JsValue,
+) -> Result<Receipt, String> {
+    // Refuse a cached bridge from before conditional writes. It would
+    // ignore the revision and overwrite a different tab's visit.
+    current_store()?;
     if !bridge_present("axenstax_save_world") {
         return Err("Browser storage is unavailable. Keep this tab open and try again".into());
     }
     let u8 = Uint8Array::new_with_length(blob.len() as u32);
     u8.copy_from(&blob);
-    js_save_world(pubkey.to_string(), name.to_string(), u8, meta_json)
+    let result = js_save_world(pubkey.to_string(), name.to_string(), u8, meta_json, base)
         .await
         .map_err(store_err)?;
-    Ok(())
+    let receipt = js_sys::JSON::stringify(&result).ok().and_then(|s| s.as_string())
+        .and_then(|s| serde_json::from_str::<Receipt>(&s).ok())
+        .filter(|r| !r.name.is_empty() && !r.revision.is_empty())
+        .ok_or("The browser could not confirm this save")?;
+    Ok(receipt)
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(serde::Deserialize)]
+pub(crate) struct Receipt {
+    pub name: String,
+    pub card: WorldCard,
+    pub revision: String,
 }
 
 /// Only these lobby fields can be newer than the matching packed world.
@@ -244,17 +275,23 @@ pub async fn save_world_wasm(
 #[cfg(any(test, target_arch = "wasm32"))]
 #[derive(Debug, Clone, serde::Deserialize)]
 pub(crate) struct WorldCard {
-    display_name: String,
-    description: String,
-    cloud_save: bool,
+    display_name: Option<String>,
+    description: Option<String>,
+    cloud_save: Option<bool>,
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
 impl WorldCard {
     pub(crate) fn apply(self, meta: &mut crate::save::WorldMeta) {
-        meta.display_name = self.display_name;
-        meta.description = self.description;
-        meta.cloud_save = self.cloud_save;
+        if let Some(title) = self.display_name {
+            meta.display_name = title;
+        }
+        if let Some(description) = self.description {
+            meta.description = description;
+        }
+        if let Some(enabled) = self.cloud_save {
+            meta.cloud_save = enabled;
+        }
     }
 }
 
@@ -263,13 +300,19 @@ impl WorldCard {
 pub(crate) struct StoredWorld {
     pub blob: Vec<u8>,
     pub card: Option<WorldCard>,
+    pub revision: JsValue,
+    pub replace_arena: bool,
 }
 
 #[cfg(target_arch = "wasm32")]
 impl StoredWorld {
     fn share(&self) -> Result<Vec<u8>, String> {
-        let label = self.card.as_ref().map(|c| (c.display_name.as_str(), c.description.as_str()));
-        crate::world_archive::strip_for_web_share(&self.blob, label)
+        let card = self.card.as_ref();
+        crate::world_archive::strip_for_web_share(
+            &self.blob,
+            card.and_then(|c| c.display_name.as_deref()),
+            card.and_then(|c| c.description.as_deref()),
+        )
     }
 }
 
@@ -287,8 +330,21 @@ pub(crate) fn expect_world<T>(world: Option<T>, listed: bool) -> Result<Option<T
     }
 }
 
+/// A pre-existing import may once have been given a reserved Trial slug.
+/// Do not replace unrelated, damaged or newer world data on a Reuse launch.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn check_arena_replacement(blob: &[u8], title: &str) -> Result<(), String> {
+    let mut world = crate::world::World::new();
+    let (meta, _, _) = crate::world_archive::unpack_world_to_play(blob, &mut world)?;
+    if meta.display_name != title || meta.is_workshop {
+        return Err("Another world already uses this Trial's name. The saved world has been kept.".into());
+    }
+    Ok(())
+}
+
 #[cfg(target_arch = "wasm32")]
-pub async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<StoredWorld>, String> {
+pub(crate) async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<StoredWorld>, String> {
+    current_store()?;
     const READ_ERROR: &str = "Could not read this world. Refresh the page and try again.";
     if !bridge_present("axenstax_load_world") {
         return Err(READ_ERROR.to_owned());
@@ -304,15 +360,20 @@ pub async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<StoredWo
     let card = js_sys::Reflect::get(&jsval, &"card".into()).map_err(|_| READ_ERROR)?;
     let json = js_sys::JSON::stringify(&card).map_err(|_| READ_ERROR)?.as_string().ok_or(READ_ERROR)?;
     let card = serde_json::from_str(&json).map_err(|_| READ_ERROR)?;
-    Ok(Some(StoredWorld { blob: bytes.to_vec(), card: Some(card) }))
+    let revision = js_sys::Reflect::get(&jsval, &"revision".into()).map_err(|_| READ_ERROR)?;
+    if !revision.is_instance_of::<Uint8Array>() && revision.as_string().is_none_or(|v| v.is_empty()) {
+        return Err(READ_ERROR.to_owned());
+    }
+    Ok(Some(StoredWorld { blob: bytes.to_vec(), card: Some(card), revision, replace_arena: false }))
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(crate) async fn edit_world_wasm(pubkey: &str, name: &str, title: String, description: String) -> Result<(), String> {
+pub(crate) async fn edit_world_wasm(pubkey: &str, name: &str, title: String, description: String, stamp: String) -> Result<(), String> {
+    current_store()?;
     if !bridge_present("axenstax_edit_world") {
         return Err("Could not edit this world. Refresh the page and try again.".to_owned());
     }
-    js_edit_world(pubkey.to_owned(), name.to_owned(), title, description)
+    js_edit_world(pubkey.to_owned(), name.to_owned(), title, description, stamp)
         .await
         .map_err(store_err)?;
     Ok(())
@@ -320,6 +381,7 @@ pub(crate) async fn edit_world_wasm(pubkey: &str, name: &str, title: String, des
 
 #[cfg(target_arch = "wasm32")]
 pub async fn list_worlds_wasm(pubkey: &str) -> Result<Vec<LocalWorldEntry>, String> {
+    current_store()?;
     // A missing bridge or failed listing must never look like an empty store
     // to Restore or Save everything.
     const LIST_ERROR: &str = "Could not read your saved worlds. Try again.";
@@ -340,11 +402,12 @@ pub async fn list_worlds_wasm(pubkey: &str) -> Result<Vec<LocalWorldEntry>, Stri
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn delete_world_wasm(pubkey: &str, name: &str) -> Result<(), String> {
+pub async fn delete_world_wasm(pubkey: &str, name: &str, stamp: String) -> Result<(), String> {
+    current_store()?;
     if !bridge_present("axenstax_delete_world") {
         return Err("Could not delete this world. Refresh the page and try again.".to_owned());
     }
-    js_delete_world(pubkey.to_string(), name.to_string())
+    js_delete_world(pubkey.to_string(), name.to_string(), stamp)
         .await
         .map_err(store_err)?;
     Ok(())
@@ -713,10 +776,10 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
                     }
                 },
             },
-            _ => {
-                skipped += 1;
-                log::warn!("Profile export: couldn't read world '{}'", e.name);
-            }
+            // Losing the storage bridge or a record between listing and
+            // loading must never produce an apparently complete download.
+            Ok(None) => return Err("The world list changed. Refresh it before exporting again.".to_owned()),
+            Err(why) => return Err(why),
         }
     }
     let worlds = entries.len();
@@ -754,6 +817,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
 /// no-op, not an error to surface.
 #[cfg(target_arch = "wasm32")]
 pub async fn import_world_wasm(pubkey: String) -> Result<String, String> {
+    current_store()?;
     // An old cached page must never fall back to an ordinary (replacing) save.
     if !["axenstax_pick_world_file", "axenstax_list_worlds", "axenstax_create_world"]
         .iter().all(|name| bridge_present(name))
@@ -784,6 +848,7 @@ pub async fn import_world_wasm(pubkey: String) -> Result<String, String> {
         .map_err(|_| "That's not an Axe'n'Stax world.".to_string())?;
     drop(bytes);
     let original = meta.display_name.clone();
+    let name = ordinary_world_key(&name);
     let existing = list_worlds_wasm(&pubkey).await
         .map(|rows| rows.into_iter().map(|row| row.name).collect());
     create_import(&name, existing, async |candidate| {
@@ -800,6 +865,18 @@ pub async fn import_world_wasm(pubkey: String) -> Result<String, String> {
             .map_err(store_err)?;
         added.as_bool().ok_or_else(|| "The browser did not confirm the import.".to_string())
     }).await
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn ordinary_world_key(requested: &str) -> String {
+    let key = crate::save::off_arena_folder(requested.to_owned());
+    if key.trim().is_empty() || matches!(key.as_str(), "." | "..") {
+        "world".to_owned()
+    } else if crate::save::is_reserved_folder(&key) {
+        format!("world_{key}")
+    } else {
+        key
+    }
 }
 
 #[cfg(any(test, target_arch = "wasm32"))]
@@ -835,6 +912,7 @@ async fn create_import(
 #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 pub struct LocalWorldEntry {
     pub name: String,
+    pub stamp: String,
     pub size: u64,
     pub last_saved: i64,
     pub game_mode: String,
@@ -857,6 +935,30 @@ fn default_difficulty() -> String {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, btree_map::Entry};
+
+    #[test]
+    fn reuse_refuses_corrupt_or_unrelated_worlds_and_does_not_replace_a_workshop() {
+        let mut meta = crate::save::WorldMeta::new("A Crossing");
+        let save = crate::save::minimal_world_save_for_tests(42);
+        let world = crate::world::World::new();
+        let original = crate::world_archive::pack_world(&meta, &save, &world, &[]).unwrap();
+        assert!(check_arena_replacement(&original, "A Crossing").is_ok());
+        assert!(check_arena_replacement(&original, "A Canal").is_err());
+        assert!(check_arena_replacement(&original[..6], "A Crossing").is_err());
+        meta.mark_workshop();
+        let workshop = crate::world_archive::pack_world(&meta, &save, &world, &[]).unwrap();
+        assert!(check_arena_replacement(&workshop, &meta.display_name).is_err());
+    }
+
+    #[test]
+    fn browser_import_keys_cannot_be_mistaken_for_an_arena_or_workshop() {
+        for key in ["exp-path", "EXP-Path", "the_workshop", "THE_WORKSHOP", "con.txt", "aux", "lpt9", ""] {
+            let storage = ordinary_world_key(key);
+            assert!(!storage.is_empty() && !crate::save::is_reserved_folder(&storage), "{key}");
+            assert_eq!(imported_title("A path", &storage, &storage), "A path");
+        }
+        assert_eq!(ordinary_world_key("Millrace (imported 2)"), "Millrace (imported 2)");
+    }
 
     #[test]
     fn starting_fresh_and_opening_a_saved_card_cannot_silently_trade_places() {
