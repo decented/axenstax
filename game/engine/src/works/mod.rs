@@ -36,6 +36,8 @@ pub mod table;
 #[cfg(test)]
 pub(crate) mod testing;
 #[cfg(test)]
+mod aqueduct;
+#[cfg(test)]
 mod lighthouse_gen;
 #[cfg(test)]
 mod station_gen;
