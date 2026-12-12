@@ -2195,8 +2195,21 @@ The browser exposes these methods on `window`.
 - `axenstax_save_world(pubkey, name, bytes, meta_json) → Promise<void>`
 - `axenstax_create_world(pubkey, name, bytes, meta_json) → Promise<boolean>`
 - `axenstax_load_world(pubkey, name) → Promise<Uint8Array | null>`
+- `axenstax_load_world(pubkey, name, true) → Promise<{blob, card} | null>`
+- `axenstax_edit_world(pubkey, name, title, description) → Promise<void>`
 - `axenstax_list_worlds(pubkey) → Promise<LocalWorldEntry[]>`
 - `axenstax_delete_world(pubkey, name) → Promise<void>`
+
+**Opening, editing and deleting.** A missing bridge, invalid response or
+aborted read is a refusal. A fresh world requires an explicit absent result
+and a creation request. If a previously listed card vanished, or another tab
+claimed the requested name, stay in the lobby and offer a refresh. Edit reads
+the latest record and patches its title and description inside one read/write
+transaction. This keeps changes saved by another tab between listing and
+editing. The play and export paths read the current label and the archived
+world together. Only the two label fields travel through export. Normal
+scrubbing still applies. A deletion changes the cache after commit. A refused
+Trial reset must never start that Trial in the next world the player opens.
 
 **Import safety.** Import validates and repacks the picked archive with a
 fresh proof-of-play secret. A failed or malformed listing stops the import.

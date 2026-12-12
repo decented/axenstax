@@ -45,7 +45,10 @@ extern "C" {
     ) -> Result<JsValue, JsValue>;
 
     #[wasm_bindgen(js_name = axenstax_load_world, catch)]
-    async fn js_load_world(pubkey: String, name: String) -> Result<JsValue, JsValue>;
+    async fn js_load_world(pubkey: String, name: String, with_card: bool) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_name = axenstax_edit_world, catch)]
+    async fn js_edit_world(pubkey: String, name: String, title: String, description: String) -> Result<JsValue, JsValue>;
 
     /// Exhibits (Creator Gallery) — fetch one authored exhibit image same-origin
     /// (`/exhibits/<ref>`), served by the dedicated server from the world's
@@ -188,6 +191,7 @@ fn store_err(e: JsValue) -> String {
     log::warn!("Browser world store: {e:?}");
     match reason.as_deref() {
         Some("quota") => "Browser storage is full. Free some space and try again".to_string(),
+        Some("World no longer exists.") => "This world is no longer here. Refresh your world list".to_owned(),
         Some("Close other tabs of the game and try again.") => "Close other tabs of the game and try again".to_string(),
         _ => "The browser could not access storage. Try again".to_string(),
     }
@@ -235,19 +239,83 @@ pub async fn save_world_wasm(
     Ok(())
 }
 
+/// Only these lobby fields can be newer than the matching packed world.
+/// Never restore game rules, a seed or a player's inventory from the card.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Debug, Clone, serde::Deserialize)]
+pub(crate) struct WorldCard {
+    display_name: String,
+    description: String,
+    cloud_save: bool,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl WorldCard {
+    pub(crate) fn apply(self, meta: &mut crate::save::WorldMeta) {
+        meta.display_name = self.display_name;
+        meta.description = self.description;
+        meta.cloud_save = self.cloud_save;
+    }
+}
+
 #[cfg(target_arch = "wasm32")]
-pub async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<Vec<u8>>, String> {
+#[derive(Debug, Clone)]
+pub(crate) struct StoredWorld {
+    pub blob: Vec<u8>,
+    pub card: Option<WorldCard>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl StoredWorld {
+    fn share(&self) -> Result<Vec<u8>, String> {
+        let label = self.card.as_ref().map(|c| (c.display_name.as_str(), c.description.as_str()));
+        crate::world_archive::strip_for_web_share(&self.blob, label)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) type LocalLoad = std::rc::Rc<std::cell::RefCell<Option<Result<Option<StoredWorld>, String>>>>;
+
+/// An absent record is fresh terrain only when the player asked to create
+/// it. A newly occupied name also belongs to somebody else's visit.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn expect_world<T>(world: Option<T>, listed: bool) -> Result<Option<T>, String> {
+    if world.is_some() != listed {
+        Err("Your saved worlds changed in another tab. Refresh the world list and try again.".to_owned())
+    } else {
+        Ok(world)
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<StoredWorld>, String> {
+    const READ_ERROR: &str = "Could not read this world. Refresh the page and try again.";
     if !bridge_present("axenstax_load_world") {
-        return Ok(None);
+        return Err(READ_ERROR.to_owned());
     }
-    let jsval = js_load_world(pubkey.to_string(), name.to_string())
+    let jsval = js_load_world(pubkey.to_string(), name.to_string(), true)
         .await
-        .map_err(jsval_err)?;
-    if jsval.is_null() || jsval.is_undefined() {
+        .map_err(store_err)?;
+    if jsval.is_null() {
         return Ok(None);
     }
-    let u8 = Uint8Array::new(&jsval);
-    Ok(Some(u8.to_vec()))
+    let blob = js_sys::Reflect::get(&jsval, &"blob".into()).map_err(|_| READ_ERROR)?;
+    let bytes = blob.dyn_into::<Uint8Array>().map_err(|_| READ_ERROR)?;
+    let card = js_sys::Reflect::get(&jsval, &"card".into()).map_err(|_| READ_ERROR)?;
+    let json = js_sys::JSON::stringify(&card).map_err(|_| READ_ERROR)?.as_string().ok_or(READ_ERROR)?;
+    let card = serde_json::from_str(&json).map_err(|_| READ_ERROR)?;
+    Ok(Some(StoredWorld { blob: bytes.to_vec(), card: Some(card) }))
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(crate) async fn edit_world_wasm(pubkey: &str, name: &str, title: String, description: String) -> Result<(), String> {
+    if !bridge_present("axenstax_edit_world") {
+        return Err("Could not edit this world. Refresh the page and try again.".to_owned());
+    }
+    js_edit_world(pubkey.to_owned(), name.to_owned(), title, description)
+        .await
+        .map_err(store_err)?;
+    Ok(())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -274,11 +342,11 @@ pub async fn list_worlds_wasm(pubkey: &str) -> Result<Vec<LocalWorldEntry>, Stri
 #[cfg(target_arch = "wasm32")]
 pub async fn delete_world_wasm(pubkey: &str, name: &str) -> Result<(), String> {
     if !bridge_present("axenstax_delete_world") {
-        return Ok(());
+        return Err("Could not delete this world. Refresh the page and try again.".to_owned());
     }
     js_delete_world(pubkey.to_string(), name.to_string())
         .await
-        .map_err(jsval_err)?;
+        .map_err(store_err)?;
     Ok(())
 }
 
@@ -564,7 +632,7 @@ pub async fn export_world_wasm(pubkey: String, name: String) -> Result<String, S
         let blob = load_world_wasm(&pubkey, &name)
             .await?
             .ok_or_else(|| format!("world not found: {name}"))?;
-        let shared = crate::world_archive::strip_for_web_share(&blob)?;
+        let shared = blob.share()?;
         let u8 = Uint8Array::new_with_length(shared.len() as u32);
         u8.copy_from(&shared);
         js_profile_download(format!("{name}.axeworld"), u8)
@@ -624,7 +692,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
         match load_world_wasm(&pubkey, &e.name).await {
             // A bundle is a file that can be shared: strip the PoP secret
             // (Spec 06 §2.2); the native import gives the world a fresh one.
-            Ok(Some(blob)) => match crate::world_archive::strip_for_web_share(&blob) {
+            Ok(Some(blob)) => match blob.share() {
                 Ok(bytes) => entries.push(Entry {
                     kind: EntryKind::World,
                     name: e.name.clone(),
@@ -789,6 +857,30 @@ fn default_difficulty() -> String {
 mod tests {
     use super::*;
     use std::collections::{BTreeMap, btree_map::Entry};
+
+    #[test]
+    fn starting_fresh_and_opening_a_saved_card_cannot_silently_trade_places() {
+        assert_eq!(expect_world(None::<u8>, false).unwrap(), None);
+        assert_eq!(expect_world(Some(5), true).unwrap(), Some(5));
+        assert!(expect_world(None::<u8>, true).is_err());
+        assert!(expect_world(Some(5), false).is_err());
+    }
+
+    #[test]
+    fn a_rename_updates_the_label_without_replacing_world_rules_or_progress() {
+        let mut meta = crate::save::WorldMeta::new("Original");
+        meta.commands_enabled = false;
+        meta.version = 17;
+        meta.seed = 1566;
+        let card: WorldCard = serde_json::from_str(
+            r#"{"display_name":"New name","description":"Two bridges","cloud_save":false,"commands_enabled":true,"version":0,"seed":42}"#
+        ).unwrap();
+        card.apply(&mut meta);
+        assert_eq!(meta.display_name, "New name");
+        assert_eq!(meta.description, "Two bridges");
+        assert!(!meta.commands_enabled && !meta.cloud_save);
+        assert_eq!((meta.version, meta.seed), (17, 1566));
+    }
 
     #[test]
     fn an_import_never_writes_after_a_failed_listing_or_retries_an_abort() {

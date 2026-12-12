@@ -404,10 +404,10 @@ pub struct MenuState {
     /// list resolves, and on native (no cloud).
     #[cfg(target_arch = "wasm32")]
     pub cloud_world_names: std::collections::HashSet<String>,
-    /// WASM: async world load from IndexedDB. `Ok(Some(bytes))` = found + packed,
+    /// WASM: async world load. A present record pairs its label with its bytes,
     /// `Ok(None)` = no record (new world — fresh terrain), `Err` = IDB failure.
     #[cfg(target_arch = "wasm32")]
-    pub local_load: Option<std::rc::Rc<std::cell::RefCell<Option<Result<Option<Vec<u8>>, String>>>>>,
+    pub local_load: Option<crate::wasm_save::LocalLoad>,
     /// WASM: name of the world being loaded.
     #[cfg(target_arch = "wasm32")]
     pub loading_world_name: Option<String>,
@@ -992,7 +992,13 @@ impl MenuState {
                     log::info!("Loaded {} local worlds", self.worlds.len());
                 }
                 Err(e) => {
-                    log::warn!("Failed to list local worlds: {e}");
+                    log::warn!("Could not update local worlds: {e}");
+                    self.notice = Some(e);
+                    self.local_fetch = None;
+                    // A failed fetch cannot authorise a Trial to start over
+                    // an apparently empty world list.
+                    self.local_loaded = false;
+                    return;
                 }
             }
             self.local_loaded = true;
@@ -1189,54 +1195,21 @@ fn dedupe_folder_name(base: &str, existing: &[String]) -> String {
     unreachable!("pigeonhole: exhausted existing.len()+1 candidates against existing.len() collisions")
 }
 
-/// Kick off an IndexedDB metadata-only edit (the world "Edit" — rename /
-/// re-describe — dialog), then re-list, writing the fresh list into the
-/// returned slot (polled via `poll_local_worlds`). P6 audit: the previous
-/// `save::save_world_meta` call only updated the in-memory `WASM_META_CACHE`
-/// — on wasm the durable record lives in IndexedDB, and the very next
-/// `RefreshWorlds` re-listed straight from there, silently reverting the
-/// edit before the player's next look at the lobby.
-///
-/// Re-saves the EXISTING blob unchanged, with the new `meta_json` — safe
-/// without decompressing/repacking the world archive, because
-/// `world_store.js`'s `list()` only ever reads `game_mode`/`display_name`/
-/// `description`/`difficulty`/`cloud_save` back off the record's `meta`
-/// field (the lobby card fields); loading the world to actually play it
-/// (`axenstax_load_world`) returns the blob alone and never touches this
-/// field, so it stays purely a "what the lobby card shows" cache — exactly
-/// what `meta` already is going into this call (a clone of the display-only
-/// `WorldEntry.meta`, per the same BRIDGE noted where it's built above).
-///
-/// A world that was never actually saved to IndexedDB yet (edited in the
-/// gap between Create and the first autosave) has no blob to re-save
-/// against — that's not an error, there's simply nothing to update yet; the
-/// in-memory cache (already updated by the caller) covers it until the
-/// first real save writes the record.
+/// Edit only the two fields shown in the dialogue. The browser patches
+/// the latest committed record within a single read/write transaction.
 #[cfg(target_arch = "wasm32")]
 fn kick_off_local_meta_edit(
-    folder_name: String,
+    folder: String,
     meta: save::WorldMeta,
-) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>>
-{
+) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>> {
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let pubkey = crate::save::wasm_storage_key();
     let slot_clone = slot.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = async {
-            let existing = crate::wasm_save::load_world_wasm(&pubkey, &folder_name).await?;
-            if let Some(blob) = existing {
-                let meta_json = serde_json::to_string(&meta)
-                    .map_err(|e| format!("meta serialise: {e}"))?;
-                crate::wasm_save::save_world_wasm(&pubkey, &folder_name, blob, meta_json).await?;
-            } else {
-                log::info!(
-                    "world edit: '{folder_name}' has no IndexedDB record yet — nothing to \
-                     re-save; the in-memory cache covers it until the first real save"
-                );
-            }
+            crate::wasm_save::edit_world_wasm(&pubkey, &folder, meta.display_name, meta.description).await?;
             crate::wasm_save::list_worlds_wasm(&pubkey).await
-        }
-        .await;
+        }.await;
         *slot_clone.borrow_mut() = Some(result);
     });
     slot
@@ -1249,17 +1222,15 @@ fn kick_off_local_meta_edit(
 /// worlds" — the WASM delete was previously a silent no-op).
 #[cfg(target_arch = "wasm32")]
 fn kick_off_local_delete(folder_name: String) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>> {
-    // Drop the cached meta up front so a same-named world made later can't
-    // inherit the deleted world's metadata.
-    crate::save::WASM_META_CACHE.with(|c| {
-        c.borrow_mut().remove(&folder_name);
-    });
     let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
     let pubkey = crate::save::wasm_storage_key();
     let slot_clone = slot.clone();
     wasm_bindgen_futures::spawn_local(async move {
         let result = match crate::wasm_save::delete_world_wasm(&pubkey, &folder_name).await {
-            Ok(()) => crate::wasm_save::list_worlds_wasm(&pubkey).await,
+            Ok(()) => {
+                crate::save::WASM_META_CACHE.with(|c| c.borrow_mut().remove(&folder_name));
+                crate::wasm_save::list_worlds_wasm(&pubkey).await
+            }
             Err(e) => Err(e),
         };
         *slot_clone.borrow_mut() = Some(result);
@@ -1409,13 +1380,11 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
 /// the next load would roll yet another secret (review N4). Keep the one on
 /// disk. Native only: the web load path reads the secret from the world blob,
 /// never from this meta.
+#[cfg(not(target_arch = "wasm32"))]
 fn keep_disk_pop_secret(folder: &str, meta: &mut crate::save::WorldMeta) {
-    #[cfg(not(target_arch = "wasm32"))]
     if meta.pop_secret.is_none() {
         meta.pop_secret = save::load_world_meta(folder).pop_secret;
     }
-    #[cfg(target_arch = "wasm32")]
-    let _ = (folder, meta);
 }
 
 /// WASM-only: a simple "loading" veil shown over the lobby while a world's
@@ -2255,22 +2224,18 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         let mut meta = entry.meta.clone();
                         meta.display_name = new_name;
                         meta.description = new_desc;
-                        keep_disk_pop_secret(&folder, &mut meta);
-                        if let Err(e) = save::save_world_meta(&folder, &meta) {
-                            log::error!("Failed to save meta: {e}");
-                        }
                         #[cfg(not(target_arch = "wasm32"))]
                         {
-                            action = MenuAction::RefreshWorlds;
+                            keep_disk_pop_secret(&folder, &mut meta);
+                            match save::save_world_meta(&folder, &meta) {
+                                Ok(()) => action = MenuAction::RefreshWorlds,
+                                Err(e) => state.notice = Some(format!("Could not edit this world. {e}")),
+                            }
                         }
                         #[cfg(target_arch = "wasm32")]
                         {
-                            // P6 audit — see kick_off_local_meta_edit: a plain
-                            // RefreshWorlds would re-list straight from
-                            // IndexedDB before this edit ever reached the
-                            // record, silently reverting it. Chain the
-                            // record update → re-list instead, same pattern
-                            // as the delete flow above.
+                            // Re-list after commit. Until then the cached title
+                            // still matches the last confirmed record.
                             state.local_fetch = Some(kick_off_local_meta_edit(folder, meta));
                             state.local_loaded = false;
                         }
@@ -2295,10 +2260,10 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         let folder = entry.folder_name.clone();
                         #[cfg(not(target_arch = "wasm32"))]
                         {
-                            if let Err(e) = save::delete_world(&folder) {
-                                log::error!("Delete failed: {e}");
+                            match save::delete_world(&folder) {
+                                Ok(()) => action = MenuAction::RefreshWorlds,
+                                Err(e) => state.notice = Some(format!("Could not delete this world. {e}")),
                             }
-                            action = MenuAction::RefreshWorlds;
                         }
                         #[cfg(target_arch = "wasm32")]
                         {

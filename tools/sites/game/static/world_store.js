@@ -7,7 +7,8 @@
 // Exposes these async functions on `window`:
 //   axenstax_save_world(pubkey, name, u8array, meta_json)  → Promise<void>
 //   axenstax_create_world(pubkey, name, u8array, meta_json) → Promise<boolean> (false on collision)
-//   axenstax_load_world(pubkey, name)                      → Promise<Uint8Array | null>
+//   axenstax_load_world(pubkey, name, withCard = false)    → Promise<bytes | {blob, card} | null>
+//   axenstax_edit_world(pubkey, name, title, description)  → Promise<void>
 //   axenstax_list_worlds(pubkey)                           → Promise<Array<meta>>
 //   axenstax_delete_world(pubkey, name)                    → Promise<void>
 //   axenstax_profile_download(name, u8array)               → Promise<void>  (triggers a <name> .axeprofile download)
@@ -106,23 +107,68 @@
         return write(pubkey, name, u8array, meta_json, true);
     }
 
-    async function load(pubkey, name) {
+    function cardFor(record) {
+        const meta = record.meta || {};
+        return {
+            display_name: meta.display_name || record.name,
+            description: meta.description || '',
+            cloud_save: !!meta.cloud_save,
+        };
+    }
+
+    async function load(pubkey, name, withCard = false) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
+        if (!name) throw new Error('bad name');
         const db = await openDb();
         try {
             return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readonly');
                 const req = tx.objectStore(STORE).get(key(pubkey, name));
-                req.onsuccess = () => {
+                tx.onabort = () => reject(tx.error || new Error('Could not open the saved world.'));
+                tx.oncomplete = () => {
                     const rec = req.result;
                     if (!rec) { resolve(null); return; }
-                    // blob may be ArrayBuffer or Uint8Array depending on how it was stored
+                    if (!(rec.blob instanceof Uint8Array || rec.blob instanceof ArrayBuffer)) {
+                        reject(new Error('Missing world data.'));
+                        return;
+                    }
                     const blob = rec.blob instanceof Uint8Array
                         ? rec.blob
                         : new Uint8Array(rec.blob);
-                    resolve(blob);
+                    resolve(withCard ? { blob, card: cardFor(rec) } : blob);
                 };
                 req.onerror = () => reject(req.error || new Error('get failed'));
+            });
+        } finally {
+            db.close();
+        }
+    }
+
+    // The lobby can be older than the last save in another tab. Read the
+    // current record and replace only the two editable fields while this
+    // transaction owns the store. A cancelled transaction changes nothing.
+    async function edit(pubkey, name, title, description) {
+        if (!validPubkey(pubkey)) throw new Error('bad pubkey');
+        if (!name || typeof title !== 'string' || typeof description !== 'string') {
+            throw new Error('bad edit');
+        }
+        const db = await openDb();
+        try {
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error || new Error('The browser stopped the edit.'));
+                const req = store.get(key(pubkey, name));
+                req.onsuccess = () => {
+                    const record = req.result;
+                    if (!record) {
+                        reject(new Error('World no longer exists.'));
+                        return;
+                    }
+                    record.meta = { ...record.meta, display_name: title, description };
+                    store.put(record);
+                };
             });
         } finally {
             db.close();
@@ -150,10 +196,8 @@
                         size: r.size,
                         last_saved: r.last_saved,
                         game_mode: (r.meta && r.meta.game_mode) || 'survival',
-                        display_name: (r.meta && r.meta.display_name) || r.name,
-                        description: (r.meta && r.meta.description) || '',
+                        ...cardFor(r),
                         difficulty: (r.meta && r.meta.difficulty) || 'normal',
-                        cloud_save: !!(r.meta && r.meta.cloud_save),
                     });
                     cursor.continue();
                 };
@@ -166,12 +210,13 @@
 
     async function del(pubkey, name) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
+        if (!name) throw new Error('bad name');
         const db = await openDb();
         try {
             await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readwrite');
-                tx.oncomplete = resolve;
-                tx.onerror = () => reject(tx.error || new Error('tx failed'));
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error || new Error('The browser stopped the deletion.'));
                 tx.objectStore(STORE).delete(key(pubkey, name));
             });
         } finally {
@@ -339,6 +384,7 @@
     window.axenstax_save_world = save;
     window.axenstax_create_world = create;
     window.axenstax_load_world = load;
+    window.axenstax_edit_world = edit;
     window.axenstax_load_exhibit_art = loadExhibitArt;
     window.axenstax_list_worlds = list;
     window.axenstax_delete_world = del;

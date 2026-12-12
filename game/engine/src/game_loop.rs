@@ -10887,7 +10887,7 @@ impl super::GameState {
                 // identical to the old one.
                 self.reset_for_world_change();
                 match result {
-                    Ok(Some(compressed)) => {
+                    Ok(Some(crate::wasm_save::StoredWorld { blob: compressed, card })) => {
                         // Strict: a damaged chunk refuses the world rather than
                         // regenerating it and repacking the record without it on
                         // the next save (Spec 02 §8.4).
@@ -10901,17 +10901,10 @@ impl super::GameState {
                             Ok((mut meta, save_data, images)) => {
                                 self.pending_exhibit_images = images;
                                 log::info!("Loaded local world '{}' ({} bytes)", world_name, compressed.len());
-                                // The per-world Stash opt-in lives on the persisted
-                                // record meta (the lobby/pause toggles patch that,
-                                // not the world blob), so it can be newer than the
-                                // blob's embedded copy. If we already know this
-                                // world's toggle — the cache was seeded from the IDB
-                                // record at list time — keep it; don't let the stale
-                                // blob value clobber a toggle set since the last save.
-                                if let Some(cs) = crate::save::WASM_META_CACHE
-                                    .with(|c| c.borrow().get(&world_name).map(|m| m.cloud_save))
-                                {
-                                    meta.cloud_save = cs;
+                                // The lobby can rename a world without unpacking it.
+                                // The label and bytes came from the same read.
+                                if let Some(card) = card {
+                                    card.apply(&mut meta);
                                 }
                                 self.set_play_mode(crate::play_mode::PlayMode::from_meta_str(&meta.game_mode));
                                 self.is_commands_enabled = meta.commands_enabled;
@@ -11103,6 +11096,12 @@ impl super::GameState {
                             )));
                         }
                     }
+                }
+                if matches!(self.mode, GameMode::Menu(_)) {
+                    // Never apply a failed arena launch or room wipe to the
+                    // next unrelated world the player opens.
+                    self.pending_scenario_launch = None;
+                    self.pending_workshop_reset = false;
                 }
                 if matches!(self.mode, GameMode::Playing | GameMode::Loading(_)) {
                     // Phase 1c — load the avatar-skin wardrobe (replaces the old
@@ -11403,18 +11402,21 @@ impl super::GameState {
                     #[cfg(target_arch = "wasm32")]
                     {
                         let pubkey = crate::save::wasm_storage_key();
-                        let slot: std::rc::Rc<std::cell::RefCell<Option<Result<Option<Vec<u8>>, String>>>> =
+                        let slot: crate::wasm_save::LocalLoad =
                             std::rc::Rc::new(std::cell::RefCell::new(None));
                         let slot_clone = slot.clone();
                         let name_for_task = folder_name.clone();
                         // Cloud-only world (saved on another device, no local copy)?
                         // Download + decrypt the blob; otherwise load from IndexedDB.
                         let cloud_hash = menu_state.cloud_blob_hashes.get(&folder_name).cloned();
+                        let listed = menu_state.worlds.iter().any(|e| e.folder_name == folder_name);
                         wasm_bindgen_futures::spawn_local(async move {
                             let result = if let Some(hash) = cloud_hash {
-                                crate::wasm_save::cloud_restore_wasm(&hash).await.map(Some)
+                                crate::wasm_save::cloud_restore_wasm(&hash).await
+                                    .map(|blob| Some(crate::wasm_save::StoredWorld { blob, card: None }))
                             } else {
                                 crate::wasm_save::load_world_wasm(&pubkey, &name_for_task).await
+                                    .and_then(|world| crate::wasm_save::expect_world(world, listed))
                             };
                             *slot_clone.borrow_mut() = Some(result);
                         });
@@ -11446,7 +11448,7 @@ impl super::GameState {
                     #[cfg(target_arch = "wasm32")]
                     {
                         let pubkey = crate::save::wasm_storage_key();
-                        let slot: std::rc::Rc<std::cell::RefCell<Option<Result<Option<Vec<u8>>, String>>>> =
+                        let slot: crate::wasm_save::LocalLoad =
                             std::rc::Rc::new(std::cell::RefCell::new(None));
                         let slot_clone = slot.clone();
                         let name_for_task = folder.clone();
@@ -11839,17 +11841,18 @@ impl super::GameState {
                     #[cfg(target_arch = "wasm32")]
                     {
                         let pubkey = crate::save::wasm_storage_key();
-                        let slot: std::rc::Rc<std::cell::RefCell<Option<Result<Option<Vec<u8>>, String>>>> =
+                        let slot: crate::wasm_save::LocalLoad =
                             std::rc::Rc::new(std::cell::RefCell::new(None));
                         let slot_clone = slot.clone();
                         let name_for_task = folder.clone();
                         wasm_bindgen_futures::spawn_local(async move {
-                            // Reuse-wipe: delete the stale IndexedDB record so the
-                            // load returns Ok(None) and the arena regenerates fresh.
-                            if wipe {
-                                let _ = crate::wasm_save::delete_world_wasm(&pubkey, &name_for_task).await;
-                            }
-                            let result = crate::wasm_save::load_world_wasm(&pubkey, &name_for_task).await;
+                            let result = async {
+                                if wipe {
+                                    crate::wasm_save::delete_world_wasm(&pubkey, &name_for_task).await?;
+                                }
+                                let world = crate::wasm_save::load_world_wasm(&pubkey, &name_for_task).await?;
+                                crate::wasm_save::expect_world(world, !is_fresh)
+                            }.await;
                             *slot_clone.borrow_mut() = Some(result);
                         });
                         menu_state.local_load = Some(slot);

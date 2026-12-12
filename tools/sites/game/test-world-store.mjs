@@ -20,6 +20,8 @@ function openStore() {
                     return {
                         add(record) { tx.method = 'add'; tx.record = record; },
                         put(record) { tx.method = 'put'; tx.record = record; },
+                        get(key) { tx.key = key; return tx.read = {}; },
+                        delete(key) { tx.method = 'delete'; tx.key = key; },
                         index() {
                             return { openCursor() { return tx.cursor = {}; } };
                         },
@@ -42,7 +44,7 @@ function openStore() {
             return req;
         },
     };
-    runInNewContext(js, { window, indexedDB, IDBKeyRange: { only: x => x } });
+    runInNewContext(js, { window, indexedDB, Uint8Array, ArrayBuffer, IDBKeyRange: { only: x => x } });
     return { window, transactions };
 }
 
@@ -96,4 +98,76 @@ test('a list aborted after the last cursor read is not an empty world list', asy
     tx.cursor.onsuccess();
     tx.abort('AbortError');
     await assert.rejects(listing, /AbortError/);
+});
+
+test('a rename preserves newer gameplay bytes and all world rules in one transaction', async () => {
+    const { window, transactions } = openStore();
+    let done = false;
+    const edit = window.axenstax_edit_world('local', 'valley', 'Millrace', 'By the river').then(() => { done = true; });
+    await setImmediate();
+    const [tx] = transactions;
+    assert.equal(tx.mode, 'readwrite');
+    assert.equal(tx.key, 'local:valley');
+    const newer = new Uint8Array([12, 37, 81]);
+    tx.read.result = {
+        key: tx.key, name: 'valley', blob: newer, size: 3, last_saved: 75,
+        meta: { display_name: 'Valley', version: 52, commands_enabled: false, seed: 200 },
+    };
+    tx.read.onsuccess();
+    await setImmediate();
+    assert.equal(tx.method, 'put');
+    assert.equal(tx.record.blob, newer);
+    assert.equal(tx.record.last_saved, 75);
+    assert.deepEqual({ ...tx.record.meta }, {
+        display_name: 'Millrace', description: 'By the river', version: 52, commands_enabled: false, seed: 200,
+    });
+    assert.equal(transactions.length, 1);
+    assert.equal(done, false);
+    tx.oncomplete();
+    await edit;
+    assert.equal(done, true);
+});
+
+test('an edit of a missing record never recreates it or claims success', async () => {
+    const { window, transactions } = openStore();
+    const edit = window.axenstax_edit_world('local', 'valley', 'Millrace', 'By the river');
+    await setImmediate();
+    const [tx] = transactions;
+    tx.read.onsuccess();
+    assert.equal(tx.method, undefined);
+    tx.oncomplete();
+    await assert.rejects(edit, /no longer exists/);
+});
+
+test('open returns the label and bytes of the same committed record', async () => {
+    const { window, transactions } = openStore();
+    for (const withCard of [true, false]) {
+        const opened = window.axenstax_load_world('local', 'valley', withCard);
+        await setImmediate();
+        const tx = transactions.at(-1);
+        tx.read.result = {
+            name: 'valley', blob: new Uint8Array([23]).buffer, meta: { display_name: 'Bankside', description: 'The path' },
+        };
+        tx.oncomplete();
+        const result = await opened;
+        assert.deepEqual([...(withCard ? result.blob : result)], [23]);
+        if (withCard) assert.deepEqual({ ...result.card }, {
+            display_name: 'Bankside', description: 'The path', cloud_save: false,
+        });
+    }
+});
+
+test('abort after the request refuses a read, edit or deletion', async () => {
+    const { window, transactions } = openStore();
+    for (const operation of ['load', 'edit', 'delete']) {
+        const pending = window['axenstax_' + operation + '_world']('local', 'valley', 'New', '');
+        await setImmediate();
+        const tx = transactions.at(-1);
+        if (tx.read) {
+            tx.read.result = { name: 'valley', blob: new Uint8Array([4]) };
+            tx.read.onsuccess?.();
+        }
+        tx.abort('AbortError');
+        await assert.rejects(pending, /AbortError/);
+    }
 });
