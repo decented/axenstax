@@ -14,8 +14,9 @@ use glam::Vec3;
 
 mod grove;
 mod quarry_walk;
-mod survey;
 mod sightlines;
+mod slipway;
+mod survey;
 mod town;
 
 fn new_world() -> (WorldMeta, SpawnPref) {
@@ -64,7 +65,9 @@ fn only_the_create_choice_requests_a_crossing_once() {
     assert_eq!(configure_new(&mut meta, SpawnPref::Default), SpawnPref::Default);
 }
 
-fn start() -> TestHost {
+/// Stop at the loader's pregen boundary. Geography checks need the
+/// actual tree cover, shore and slopes before the first edit.
+fn generated() -> TestHost {
     let (meta, _) = new_world();
     let mut host = TestHost::start_seeded(
         TestConfig {
@@ -84,6 +87,13 @@ fn start() -> TestHost {
     for (cx, cz) in columns {
         s.world.generate_column(cx, cz, &s.biome_gen);
     }
+    host
+}
+
+fn start() -> TestHost {
+    let mut host = generated();
+    let s = &mut host.server;
+    let columns = chunk_stream::spawn_pregen_columns(&s.world, &s.biome_gen);
     let seam = (MILL.0, MILL.1 - 1, MILL.2);
     let foundation = read(&s.world, seam);
     assert_eq!(foundation, block::STONE);
@@ -94,7 +104,7 @@ fn start() -> TestHost {
     );
     assert_eq!(read(&s.world, seam), foundation);
     assert!(works::stone_mill_stands_on_natural_stone(&s.world, cell(MILL)));
-    for at in [STORE, HOME, JETTY, RIM, WHEEL, MILL, STOPPER] {
+    for at in [STORE, HOME, JETTY, RIM, WHEEL, MILL, STOPPER, shore::HATCH] {
         let (x, y, z) = cell(at);
         assert!(!s.world.is_placed(x, y, z));
         assert!(!s.world.is_free_cell(x, y, z));
@@ -245,6 +255,8 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
     assert!(s.world.places.places.is_empty());
     assert_eq!(s.world.places.lived_ticks, 0);
     assert!(!places::free_here(&s.world, cell(MILL), block::COBBLESTONE));
+    // Carry the actual open flap through the same column push and both archives.
+    slipway::toggle(&mut s.world);
     check_push(&s.world, &s.registry);
 
     // An altered roof must stay altered on a return or a shared copy.
@@ -282,6 +294,7 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
         );
         assert!(empty.is_empty());
         assert_eq!(read(&after, STOPPER), block::WATER);
+        slipway::check_open(&after);
         assert_eq!(read(&after, roof), block::AIR);
         assert_eq!(read(&after, (12, 4, 9)), block::SLATE);
         for x in [12, 13] {
@@ -306,6 +319,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
         WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, BOTHY_SIGN, JETTY, RIM,
         (-9, -1, 6), (-8, -4, 8), (-9, 4, 6), (-11, 10, 8),
         (12, 4, 9), (13, 4, 10), (11, 1, 6), (10, 0, 4),
+        shore::HATCH, (-14, 2, -15), (-20, -4, -13),
     ];
     for at in marks {
         let (x, y, z) = cell(at);
@@ -332,6 +346,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     assert_eq!(sign.writer, Some(crate::writing::Writer::Game));
     assert!(sign.text.contains(NAME));
     assert!(joined.places.machines.is_empty(), "the owner runs the machine");
+    slipway::check_open(&joined);
 }
 
 fn roll(h: &mut TestHost, from: Cell, towards: Vec3, stop: Cell) {

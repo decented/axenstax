@@ -8,7 +8,7 @@ use crate::biome::{Biome, SEA_LEVEL};
 #[test]
 #[ignore = "review the v4 watershed and real starting terrain with --nocapture"]
 fn millrace_geography_survey() {
-    let h = start();
+    let h = generated();
     let s = &h.server;
     let mut coast = Vec::new();
     eprintln!(

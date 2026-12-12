@@ -143,3 +143,19 @@ fn the_approach_reveals_the_breach_the_west_door_and_both_freight_boxes() {
     visible(&h, (6, 2, 12), (12, 2, 13), 0.5);
     visible(&h, (6, 2, 12), WHEEL, 0.5);
 }
+
+#[test]
+fn the_high_yard_and_fallen_spar_are_both_visible_from_the_bothy_path_and_grove() {
+    let h = start();
+    for from in [(-9, 1, 0), (-13, 1, 4)] {
+        let mut camera = Camera::new(eye(&h, from), 4.0 / 3.0);
+        let towards = (feet((-16, 1, -15)) + 0.5 * Vec3::Y - camera.position).normalize();
+        camera.yaw = (-towards.x).atan2(-towards.z);
+        camera.pitch = towards.y.asin();
+        for at in [(-18, 6, -15), (-15, 4, -15), (-15, 3, -15), (-21, -1, -13)] {
+            let point = visible(&h, from, at, 0.5);
+            let clip = camera.view_projection_matrix() * point.extend(1.0);
+            assert!(clip.x.abs().max(clip.y.abs()) < clip.w, "{at:?} outside 4:3 view");
+        }
+    }
+}

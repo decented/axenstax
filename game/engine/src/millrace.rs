@@ -19,6 +19,7 @@ use crate::spawn_pref::SpawnPref;
 use crate::world::World;
 
 mod layout;
+mod shore;
 
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -119,6 +120,7 @@ pub(crate) fn install(world: &mut World, ecs: &mut hecs::World, bg: &BiomeGenera
     site.west_grove();
     site.millrace();
     site.quarry_walk();
+    site.torn_sail();
     site.fit_out();
     crate::cart::spawn_cart(ecs, cell(HOME));
     true

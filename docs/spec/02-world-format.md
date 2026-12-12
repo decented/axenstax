@@ -1588,6 +1588,8 @@ spawn (`V4_MAPS_OUT=<dir>`); the GPU harness `game_harness_terrain_v4_shots`
 
 **First load.** `GameState::begin_load` consumes the choice once, even on a refused load. Only a genuinely fresh local Survival start can install the crossing. After the usual nine spawn columns are generated and before they are lit, `millrace::install` checks the seed, generator, spawn, columns, natural support under the Stone Mill and absence of block entities in the edited area. A failed check leaves the generated landscape alone. On success, two grass terraces put the player’s feet at y = 70 on that same column through the usual surface search. The terrain generator, its frozen outputs and the protocol fingerprint are unchanged.
 
+**Foreshore.** Torn Sail uses the two existing spawn columns (11, −12) and (11, −13). Its edits are above sea level at y = 63 to 74. The pier meets an existing v4 beach. The sand below the hatch, the water at y = 62 and the sea floor are untouched. Only tests sample the more distant ocean. The top-mounted oak hatch uses the ordinary facing and state bits.
+
 **Later loads.** The site uses ordinary block edits, including the sections' persistence marks, block entities, the Works machine record and a saved cart. Nothing identifies the Crossing as a special case in the save or on the wire. The normal column load registers the pool and the spring. Export and import use the existing archive rules. A joined player receives the owner's edited chunks. Resuming, importing, forking or joining never installs the site or replaces a broken block, a moved cart or a taken item.
 
 ### 5.4 Parallelization

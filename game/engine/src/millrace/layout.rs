@@ -14,7 +14,8 @@ use crate::meta::{self, Facing};
 const CLEAR_TOP: i32 = 21;
 
 pub(super) fn contains((x, y, n): Cell) -> bool {
-    (-13..=14).contains(&x) && (-4..=CLEAR_TOP).contains(&y) && (-3..=21).contains(&n)
+    ((-13..=14).contains(&x) && (-4..=CLEAR_TOP).contains(&y) && (-3..=21).contains(&n))
+        || super::shore::contains((x, y, n))
 }
 
 /// The pool's outline from the south bank to the north. A shallow shelf surrounds it, including
@@ -30,7 +31,7 @@ fn shore_distance(x: i32, n: i32) -> i32 {
 }
 
 impl Site<'_> {
-    fn post(&mut self, x: i32, n: i32, bottom: i32, top: i32, id: BlockId) {
+    pub(super) fn post(&mut self, x: i32, n: i32, bottom: i32, top: i32, id: BlockId) {
         for y in bottom..=top {
             self.put((x, y, n), id);
         }

@@ -54,3 +54,42 @@ Turn slowly with the spyglass, walk under the roof and look back through
 glass. Check that stars stay fixed to the skyline and that no disc appears
 through solid stone or underwater. Compare both seats in split screen,
 one submerged, then load a world saved during rain.
+
+## Torn Sail
+
+Start a new Crossing. Leave the river bridge and old landing as you found
+them. Check on a short phone and at 4:3, with sound off.
+
+1. Come out through the passage by the fire. Look left and follow the
+   sleepers. From the steps, can someone tell what happened to the second
+   spar? Try the same view from the grass under the dark oak.
+2. Take the rod from the bothy and cross the shut hatch. Stand between
+   the posts under the remaining beam. Cast straight out to sea. Check
+   the line clears the broken timber and the rain stops under the beam.
+   Go back over the hatch and climb the steps to the fire.
+3. Return with an empty hand. Open the hatch under your feet with **Use**.
+   Check for a dry landing without damage. Close it from below. In rain,
+   check the lid shelters you and you can still walk out towards the trees.
+   Follow the beach with the sea on your left, then climb the limestone
+   steps to the grove. All the stock, both gaps and the mill should be as
+   you left them.
+4. Leave the hatch open, save and return. Check a guest sees it open too.
+   Can either walker close it from the pale boards for someone else?
+   Reopen an older save to confirm the new structure stays absent there.
+
+For the optional survey and standing views, run these separately from
+`game/engine` through the local build wrapper where installed. The survey
+reads the generated columns before any site edits. The second command
+needs a GPU and an unused private output path.
+
+```sh
+cargo test --lib millrace_geography_survey -- --ignored --nocapture
+AXENSTAX_VALLEY_SHOTS="$HOME/millrace-shore" cargo test --lib game_harness_millrace_shore_shots -- --ignored --nocapture --test-threads=1
+```
+
+Compare `shore-01-grove` and `shore-02-sleepers` for the first view of the
+two spars. The same plank frames `shore-03-shut` and `shore-04-open`.
+Use `shore-05-cast`, `shore-06-home` and `shore-07-spar` to check the
+western horizon, the way back under the oak and the lamp at night.
+The captures show the scenery. Test the controls, fishing and guest
+interaction on the walk.

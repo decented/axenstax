@@ -8,7 +8,7 @@ use crate::player_intent::PlayerIntent;
 
 /// Steer the same Survival body from the quarry floor to the fire. A test
 /// of standing positions alone misses a lip that needs a running jump.
-fn walk(h: &TestHost, p: &mut Player, towards: Cell, climb: bool) {
+pub(super) fn walk(h: &TestHost, p: &mut Player, towards: Cell, climb: bool) {
     let target = feet(towards);
     let mut camera = Camera::new(p.eye_pos(), 4.0 / 3.0);
     for _ in 0..160 {

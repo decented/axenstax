@@ -14,6 +14,14 @@ On the left bank, follow the grass path under the leaning birch or take the pale
 
 Leave the gap open and fish from the timber with the rod from the bothy. For a shorter walk home, stand on the lowest stone step beyond the reeds. Aim at the cut end under the oak and extend it towards the landing with three blocks. The water stays underneath. Lift the blocks to open the view again.
 
+## Torn Sail
+
+On a new Crossing, step through the doorway beside the fire and turn left down the pale steps. Look for a stripe of white across a red sail. The other spar lies in the sea with scraps of the same cloth caught on it.
+
+Follow the old sleepers to the pier. The wooden hatch between the pale boards takes you across to a sheltered spot to fish. Cast straight out between the posts.
+
+Walk back over the hatch for the short way to the fire. For the long way, stand in the middle of the hatch, look down and press **Use** with an empty hand. You’ll drop two blocks onto the beach. You can close the hatch from below, even in the rain. Walk out with the sea on your left and climb the pale steps under the oak.
+
 ## Run the mill
 
 Climb the right bank to the wheel under the steep slate roof. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.
