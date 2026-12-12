@@ -120,6 +120,7 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - A verified visitor's departure now waits for the next world save to publish their bag. A successful return before then uses the current bag. A handover waits until the host saves.
 - A phone or 4:3 tablet can reach the ninth slot without crouching, and the movement stick stays clear of the other hand. A short Jump press reaches the next simulation tick.
 - Trial steps and Plan rotation have touch controls. A player can search for a recipe, reach the last row in a chest and type a book page with the Android keyboard.
+- First Light shows each dig and the next task. On touch, aim at the campfire and use Place to add food even when hungry. The fire shows progress and asks for an empty hand when the meal is ready. Quarry Run keeps its postcard visible while returning to Trials or starting another run.
 - Commands off closes the touch route to commands. Back returns through the inventory one layer at a time. The [phone and tablet sheet](test-sheets/2026-12-12-mobile.md) follows the journey from a new world to a return visit.
 
 ### What changed in 0.5.4
@@ -262,7 +263,7 @@ The [December review register](reviews/README.md) pairs each finding with its ch
 
 The following work supports the milestones. Decisions about existing compatibility paths remain with the maintainer. The December code review and its regression cases are in `docs/reviews/2026-12-12-code-review.md`.
 
-- **Save and recovery first.** Test interruption and rollback on the supported filesystems. Close the remaining gap between a joiner leaving and the next full world save. A native world record above 64 MiB currently refuses to save. The guard prevents a new unreadable file but cannot shrink a large world.
+- **Save and recovery first.** Test interruption and rollback on the supported filesystems. The host now commits departing visitors' records with the world. Rehearse a return between real hosts after an interrupted transfer, including a failed save before departure. A native world record above 64 MiB currently refuses to save. The guard prevents a new unreadable file but cannot shrink a large world.
 - **Timing and structure.** Compare the HUD measurements with an independent trace of long frames and the complete hosted tick. Keep save outcomes and input timing under regression tests. Keep changes to the save format separate from renderer migrations.
 - **Planned dependency migrations** include bincode 1 → 3 with legacy-save and wire checks, and wgpu/naga 29 → 30 with visual checks on real native and WebGPU devices.
 - **Route single-player through the server.** A host already lends its world to its embedded server (D1), so a hosting game no longer runs two simulations. Single-player still runs its own by default: D3 (single-player lends too, behind `--solo-hosted`) is built, and flipping the default waits on a session with the tester. D4 slices 2 to 5 (clock and weather, mob simulation, the death sweep, machines) have moved into the server tick; chest auto-collection and the NPC Builder commission lifecycle are what remain client-only. The `--no-lend` escape hatch and its second world copy go one release after D1 ships.
