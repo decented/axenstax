@@ -950,39 +950,36 @@ impl crate::server::GameServer {
             }
             _ => ()
         }
-        let read = std::fs::File::open(&path);
-        let saved = if matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-            None
-        } else {
-            let mut current_v3 = false;
-            let result = read
-                .map_err(|e| e.to_string())
-                .and_then(|mut file| {
-                    let mut leading = [0];
-                    current_v3 = std::io::Read::read(&mut file, &mut leading).map_err(|e| e.to_string())? == 1 && matches!(leading[0], 3..=VERSION);
-                    std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
-                    crate::save::read_bounded(file, MAX_JOINER_SAVE_BYTES)
-                })
-                .and_then(|bytes| JoinerSave::decode(&bytes));
-            match result {
-                Ok(saved) if saved.personal.is_none() => Some(saved),
-                Ok(saved) if saved.personal.as_ref().is_some_and(|personal| matches!(personal.binding,
-                    crate::progression::GameplayBinding::WorldLocal { scope, player: crate::progression::WorldPlayer::Npub(key) }
-                        if Some(scope) == self.world.quest_scope && key == pk)) => Some(saved),
-                Ok(_) => {
-                    log::warn!("Bound personal record has no matching imported authority");
-                    self.failed_joiner_reads.insert(pk);
+        // Use the same bounded regular-file opener as a returned player.
+        // If the file itself cannot be read, its version is unknown. It
+        // may contain a bound record, so that failure needs the same guard.
+        let mut may_be_personal = true;
+        let read = crate::bounded::read_regular_file(&path, MAX_JOINER_SAVE_BYTES)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                may_be_personal = bytes.as_ref().and_then(|bytes| bytes.first())
+                    .is_some_and(|version| RECORD_VERSIONS.contains(version));
+                bytes.as_deref().map(JoinerSave::decode).transpose()
+            });
+        let saved = match read {
+            Ok(None) => None,
+            Ok(Some(saved)) if saved.personal.is_none() => Some(saved),
+            Ok(Some(saved)) if saved.personal.as_ref().is_some_and(|personal| matches!(personal.binding,
+                crate::progression::GameplayBinding::WorldLocal { scope, player: crate::progression::WorldPlayer::Npub(key) }
+                    if Some(scope) == self.world.quest_scope && key == pk)) => Some(saved),
+            Ok(Some(_)) => {
+                log::warn!("Bound personal record has no matching imported authority");
+                self.failed_joiner_reads.insert(pk);
+                self.players[i].personal_read_failed = true;
+                None
+            },
+            Err(error) => {
+                log::warn!("Joiner save {} was not loaded: {error}", path.display());
+                self.failed_joiner_reads.insert(pk);
+                if may_be_personal {
                     self.players[i].personal_read_failed = true;
-                    None
-                },
-                Err(e) => {
-                    log::warn!("Joiner save {} was not loaded: {e}", path.display());
-                    self.failed_joiner_reads.insert(pk);
-                    // An unreadable current record could hold a bound personal
-                    // authority. Missing proof must not turn it into a kit.
-                    if current_v3 { self.players[i].personal_read_failed = true; }
-                    None
                 }
+                None
             }
         };
         // OC (A1) — a joiner whose save didn't load this run can't prove

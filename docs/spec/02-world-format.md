@@ -2649,6 +2649,10 @@ If a departure itself violates the reservation or collides with an existing
 departure, the session cannot save or admit another verified player. Reopen
 the last complete save in that case.
 
+Ordinary first reads and pending reads both require a bounded regular
+file. If an existing file cannot be read at all, it might contain a
+bound record. The host preserves it and refuses that admission.
+
 Every attempted return or disk save of a pending player rechecks the
 previous record and its authority. A visitor may have left before
 their first sidecar existed. A present file must be a bounded regular
