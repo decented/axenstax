@@ -57,6 +57,17 @@ fn only_an_unambiguous_green_end_in_this_town_has_directions() {
 
 #[test]
 fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
+    check_plaque(false);
+}
+
+#[test]
+fn aqueduct_purpose_and_return_fit_on_phone_and_tablet() {
+    check_plaque(true);
+}
+
+fn check_plaque(water: bool) {
+    use crate::works::plaque;
+    use crate::works_ui::guide::Guide as VisitorGuide;
     use crate::works_plaque_ui::{self, PlaqueOutcome};
     // Pixels, scale, left cut-out and bottom navigation bar.
     for (width, height, scale, cut, bar, touch) in [
@@ -73,21 +84,25 @@ fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
         let usable = egui::Rect::from_min_max(egui::pos2(cut, 0.0), egui::pos2(size.x, size.y - bar));
         let bounds = egui::Rect::from_min_max(usable.min / scale, usable.max / scale);
         let body = plaque::WorkBody {
-            name: "The Station".into(),
+            name: if water { "The Aqueduct" } else { "The Station" }.into(),
             finished_day: Some(9),
-            size_line: "A full Station.".into(),
+            size_line: if water { "A full Aqueduct." } else { "A full Station." }.into(),
             lines: vec!["Laid the hall".into(); 64],
             thanks: Vec::new(),
             offer: None,
             garlands: 0,
             may_garland: true,
         };
-        let guide = crate::works_ui::guide::Guide::Boarding(Guide {
-            extra: 4,
-            lively: true,
-            signal: Some("Green Signal Lamp · 26 blocks behind on your left".into()),
-            touch,
-        });
+        let guide = if water {
+            VisitorGuide::Water { reach: 16, lively: true }
+        } else {
+            VisitorGuide::Boarding(Guide {
+                extra: 4,
+                lively: true,
+                signal: Some("Green Signal Lamp · 26 blocks behind on your left".into()),
+                touch,
+            })
+        };
         let frame = |events| {
             let mut outcome = PlaqueOutcome::InProgress;
             let raw = egui::RawInput {
@@ -124,7 +139,14 @@ fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
         };
         let done = label("Done");
         assert!(bounds.contains_rect(done));
-        if touch {
+        if touch && water {
+            assert!(label("Water for neighbours").bottom() < done.top());
+            if width >= 1536 || height > width {
+                assert!(label("first visit").bottom() < done.top());
+                assert!(label("16 chunks").bottom() < done.top());
+                assert!(label("Check the Hearth").bottom() < done.top());
+            }
+        } else if touch {
             assert!(label("Boarding").bottom() < done.top());
             if width >= 1536 || height > width {
                 assert!(label("tap Place").bottom() < done.top());

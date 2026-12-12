@@ -153,7 +153,7 @@ pub fn garden_line(g: &crate::works::garden::GardenView) -> String {
 }
 
 /// How a Raise is held (S9-7): the line under the count.
-pub const RAISE_HOW_LINE: &str = "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this window.";
+pub const RAISE_HOW_LINE: &str = "Within 12 blocks, hold Use on the Cornerstone together. Sneak and Use opens this window. On touch, Use is the Place button.";
 
 /// The Raise step's lines (S9-7): hands holding now and villager hands ready, against what the step needs (numbers
 /// about the Work, never about a person), how to hold, and a waiting raising's line.

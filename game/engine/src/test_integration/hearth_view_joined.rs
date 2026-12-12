@@ -331,6 +331,32 @@ fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_
 }
 
 #[test]
+fn aqueduct_help_reaches_an_unsigned_guest_and_leaves_the_open_hearth_when_the_giver_goes_quiet() {
+    let (_g, mut hs, mut guest, slot) = rig("hv-water", false);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let place = founded_by_the_host(&mut hs, cell);
+    let source = PlaceKey::new(place.cx + 16, place.cz - 16);
+    let world = &mut hs.server.world;
+    let stone = super::irrigation::neighbour(world, source, crate::works::state::SIZE_FULL);
+    assert!(crate::works::irrigation::reaches(world, place));
+    guest.rc.open_hearth(cell3(cell));
+    run(&mut hs, &mut [&mut guest], 3);
+    let wet = guest.rc.hearth_body().expect("the guest can read the Hearth");
+    assert!(wet.irrigated);
+    assert!(!wet.you_are_member && !wet.may_welcome);
+    // Keep the same window open. Nobody has visited or joined the giver.
+    hs.server.world.places.places.get_mut(&source).unwrap().life = 0;
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(!guest.rc.hearth_body().unwrap().irrigated);
+    hs.server.world.places.places.get_mut(&source).unwrap().life = 800;
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(guest.rc.hearth_body().unwrap().irrigated);
+    hs.server.world.set_block(stone.0, stone.1, stone.2, crate::block::AIR);
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(!guest.rc.hearth_body().unwrap().irrigated);
+}
+
+#[test]
 fn the_joiner_sees_the_same_full_store_and_wait_as_the_authority() {
     let (_g, mut hs, mut a, slot) = rig("hv-wait", true);
     let c = cell_beside(&hs, slot, 2, 0, 0);

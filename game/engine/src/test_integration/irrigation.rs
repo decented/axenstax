@@ -64,7 +64,7 @@ fn aqueduct(w: &mut World, k: PlaceKey, size: u8) -> Cell {
     stone
 }
 
-fn neighbour(w: &mut World, k: PlaceKey, size: u8) -> Cell {
+pub(super) fn neighbour(w: &mut World, k: PlaceKey, size: u8) -> Cell {
     found(w, k, hearth(k));
     aqueduct(w, k, size)
 }
