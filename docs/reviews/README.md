@@ -11,13 +11,16 @@ an upgrade and a second visit. The [rendering](../spec/03-rendering.md) and
 [gameplay](../spec/05-gameplay-systems.md) specs describe the shared layout
 and input rules.
 
-| ID | Evidence on 0.5.4 | Change and checks |
+| ID | Evidence on 0.5.4 or during the 0.5.5 device review | Change and checks |
 |---|---|---|
 | M1 · High | On a 1536 × 1152 Android 14 emulator at 2× density, Sneak covered the ninth slot. Tapping the slot centre at (1184, 1072) left slot two selected. | Size the hotbar and action group together. Test the painted slots at their centres and edges in both orientations. |
 | M2 · High | On a Pixel 8 and OnePlus 8T the stick covered the other hand. View and Zoom sat over the map. Empty hands showed an extra label. The phones handled the left cut-out differently. | Apply the window edges once to drawing and input, move the stick clear of the swap control, place the map beside the corner controls and show Zoom only when usable. |
 | M3 · High | Commands off still allowed a touch prompt in a local test world. The first shortcut skipped a permission check. No message was sent. | Check at entry, reply and dispatch. Exercise the pending reply and direct command paths with a live game state. Keep applicable room and guardian notices visible. |
 | M4 · Medium | Reading the code showed a short Jump could fall between two simulation ticks. A second finger could replace a held action. | Exercise the gesture and tick paths separately, including an interrupted double-tap, focus loss and handover. |
 | M5 · Medium | Items below a short window and actions bound only to keys made parts of crafting, building and Trials difficult to reach. | Drive the panels with touch press, drag and lift. Check the ninth column, searches, cancelled prompts, scrollable Plan costs, Steps and the route back through each layer. |
+| M6 · High | In an early 0.5.5 build the OnePlus opened First Light on a picture. It took four swipes to reach Play. The game then asked a touch player to press H. A long objective occupied the view by the map. | Put the objective first and keep Play and How it works below the scrolling text. Open Steps on entry and keep a short progress line when hidden. Test a swipe ending on Play, a second press of Enter, the timed clock and the actions after finishing. |
+| M7 · Medium | On the phone, Back from a recipe could dismiss the bag as well. Searching for “wood” missed logs and planks. Some arrows and clothing icons appeared as missing glyphs. | Close the guide first. Match the material and the recipe ingredients. Draw the affected marks with shapes or item art and inspect them on a device. |
+| M8 · Medium | The Pause background ended early on the wide phone. The difficulty selection and some loading tips were hard to read. | Shade the whole surface and keep the controls inside its clear area. Outline the selected difficulty. Exercise every loading tip at several densities. |
 
 World play on the devices uses an isolated offline package with its own data.
 Its native library and Java bytecode come from the APK under test. The package

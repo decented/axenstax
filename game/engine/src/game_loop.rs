@@ -23728,6 +23728,7 @@ impl super::GameState {
                 // player 2 keeps their HUD. hud_suppressed() is false unless the
                 // Director is active with hide-HUD on; always false on WASM. (The
                 // crosshair is a separate wgpu pass — gated via renderer.hide_crosshair.)
+                let mut show_trial_line = false;
                 if pidx != 0 || !self.hud_suppressed() {
                 // pt1124 (0.2.43) — the spyglass lens, under the rest of the HUD, in
                 // first person (third person shows the avatar raising it).
@@ -23772,7 +23773,7 @@ impl super::GameState {
                 // A phone shares its only message strip. The map and the
                 // corner controls stay put. Plan instructions and temporary
                 // notices take the strip ahead of the persistent Trial line.
-                let show_trial_line = !crate::touch_input::is_touch_device()
+                show_trial_line = !crate::touch_input::is_touch_device()
                     || (pidx == 0 && !critical && message_free && free_note.is_none()
                         && !slot.inventory.hotbar_slot(slot.hotbar_slot)
                             .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));

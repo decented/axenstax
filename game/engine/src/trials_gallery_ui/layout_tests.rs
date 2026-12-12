@@ -36,12 +36,20 @@ impl Screen {
     fn input(self, events: Vec<Event>) -> egui::RawInput {
         let [l, t, r, b] = self.insets;
         let safe = Rect::from_min_max(pos2(l, t), self.pixels.to_pos2() - vec2(r, b));
-        egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.pixels / self.scale)),
             safe_area_insets: Some(ui_safe_area::egui_insets(self.pixels, safe, self.scale)),
             events,
             ..Default::default()
-        }
+        };
+        // Match winit from the first frame. Changing the zoom instead would
+        // briefly lay out the full desktop card before switching to compact.
+        input
+            .viewports
+            .get_mut(&input.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(self.scale);
+        input
     }
 }
 
@@ -86,7 +94,6 @@ impl Rig {
     fn new(screen: Screen, touch: bool) -> Self {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, touch);
-        ctx.set_pixels_per_point(screen.scale);
         let mut gallery = GalleryState::default();
         gallery.open_with(fixture_bests("started"), Vec::new());
         Self {
@@ -194,7 +201,7 @@ fn first_light_opens_with_its_objective_and_both_actions_inside_the_safe_area() 
         let id = rig
             .ctx
             .memory(|m| m.focused())
-            .expect("Play has keyboard focus");
+            .unwrap_or_else(|| panic!("Play lost keyboard focus at {:?}", screen.pixels));
         let button = rig.ctx.read_response(id).unwrap().interact_rect;
         assert!(button.contains(play.center()) && button.height() >= ui_safe_area::HIT);
         assert!(ui_safe_area::rect(&rig.ctx).contains_rect(button));
@@ -308,7 +315,6 @@ fn island_doorway_has_only_play_without_stealing_focus() {
     for screen in [PHONE, TABLET, PORTRAIT] {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, true);
-        ctx.set_pixels_per_point(screen.scale);
         let frame = |events| {
             ctx.begin_pass(screen.input(events));
             let played = crate::trials_island_ui::draw_card(&ctx, &card, None);

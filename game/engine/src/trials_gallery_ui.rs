@@ -797,8 +797,6 @@ mod layout_tests;
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn no_counts_or_money_words_in_the_gallery_copy() {
         // The gallery never shows how many there are, nor frames play as money.
