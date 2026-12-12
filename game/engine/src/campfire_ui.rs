@@ -196,7 +196,7 @@ mod tests {
             progress_ticks: 0,
         };
         fire.slots[1] = CookSlot {
-            item: Some(MaterialId::RawPork),
+            item: Some(MaterialId::RawPorkchop),
             progress_ticks: COOK_TICKS_PER_ITEM / 2,
         };
         fire.fuel_ticks = 101;
