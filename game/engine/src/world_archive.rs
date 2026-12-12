@@ -1145,6 +1145,33 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_90_without_credits() {
+        use crate::save_format::{footer_bytes, split_save_footer};
+        use crate::works::{save as works, testing};
+
+        let mut save = minimal_world_save(77);
+        let work = testing::raised(crate::places::state::PlaceKey::new(0, 0), (8, 80, 8));
+        assert!(!work.keys().is_empty());
+        save.works = works::encode(&testing::field(vec![work.clone()]));
+        let mut old = bincode::serialize(&save).unwrap();
+        old.extend_from_slice(&footer_bytes(89));
+        let blob = archive_with_world_dat(&WorldMeta::new("Harbour"), &old);
+        let (_, local, _) = unpack_world_to_play(&blob, &mut World::new()).unwrap();
+        assert_eq!(local.works, save.works);
+        let shared = strip_for_web_share(&blob, None, None).unwrap();
+        let dat = archive_member(&shared, "world.dat");
+        assert_eq!(split_save_footer(&dat).1, Some(90));
+        let exported = crate::save::read_world_save(&dat).unwrap();
+        let (_, imported, _) = unpack_world_for_import(&blob, &mut World::new()).unwrap();
+        for copy in [exported, imported] {
+            let rows = works::decode(copy.works.as_ref().unwrap()).unwrap().works;
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].id, &rows[0].raisings), (work.id, &work.raisings));
+            assert!(rows[0].keys().is_empty());
+        }
+    }
+
     /// Web, cloud, `.axeworld` and `.axeprofile` imports all unpack through here:
     /// a world from a newer build is refused with the lobby message, and a
     /// footer-less archive from an older build still opens.
@@ -1157,6 +1184,10 @@ pub(crate) mod tests {
         ));
         let blob = archive_with_world_dat(&meta, &newer);
         let err = unpack_world(&blob, &mut World::new()).err().expect("refused");
+        assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("refused");
+        assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        let err = strip_for_web_share(&blob, None, None).expect_err("a backup cannot strip a future footer");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
         let err = unpack_world_for_import(&blob, &mut World::new()).err().expect("refused");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");

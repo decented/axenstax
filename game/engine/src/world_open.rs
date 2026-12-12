@@ -668,6 +668,78 @@ mod tests {
         assert_eq!(world.get_block(3, 64, 5), crate::block::BEDROCK);
     }
 
+    /// Revision 20 changes the accepted Work ids. Both footers use the same 70-field body.
+    #[test]
+    fn footer_89_recovers_a_work_and_its_sign_after_a_damaged_90_autosave() {
+        use crate::save_format::{footer_bytes, split_save_footer};
+        use crate::writing::Writer;
+
+        let _g = WorldsRootGuard::new("open_89_after_90");
+        let mut w = World::new();
+        let row = crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (3, 64, 5));
+        w.set_block(3, 64, 5, crate::block::WORK_STONE);
+        w.works.pick(row.clone()).unwrap();
+        w.set_block(4, 64, 5, crate::block::OAK_SIGN);
+        w.insert_sign((4, 64, 5), crate::sign::SignData { text: "Harbour".into(), writer: Some(Writer::Game) });
+        let seats = [slot()];
+        crate::save::save_world("w", &w, &seats, 77, &[], &[], None, None).unwrap();
+        let dir = world_dir("w");
+        let manual = dir.join("world.dat");
+        let original = fs::read(&manual).unwrap();
+        let mut old = split_save_footer(&original).0.to_vec();
+        old.extend_from_slice(&footer_bytes(89));
+        fs::write(&manual, &old).unwrap();
+        written_ago(&manual, 120);
+
+        // The first autosave upgrades its own copy only. Lose the last byte of
+        // field 70 but leave the footer intact, so the strict reader must refuse it.
+        crate::save::autosave_world("w", &w, &seats, 77, &[], &[], None, None).unwrap();
+        let auto = dir.join("autosave/world.dat");
+        let mut damaged = fs::read(&auto).unwrap();
+        let (body, version) = split_save_footer(&damaged);
+        assert_eq!(version, Some(90));
+        let last = body.len() - 1;
+        damaged.remove(last);
+        fs::write(&auto, &damaged).unwrap();
+        let mut back = World::new();
+        let OpenedWorld::Loaded { from: OpenedFrom::LastSaveAfterAutosaveFailed { kept_as, .. }, .. } =
+            open_world("w", &mut back, AutosavePolicy::Prefer).unwrap()
+        else {
+            panic!("the damaged autosave should fall back to the previous format");
+        };
+        assert_eq!(fs::read(dir.join(kept_as).join("world.dat")).unwrap(), damaged);
+        assert_eq!(fs::read(&manual).unwrap(), old);
+        assert_eq!(back.works.get(0), Some(&row));
+        assert_eq!(back.sign_at((4, 64, 5)).unwrap().writer, Some(Writer::Game));
+
+        crate::save::save_world("w", &back, &seats, 77, &[], &[], None, None).unwrap();
+        assert_eq!(split_save_footer(&fs::read(manual).unwrap()).1, Some(90));
+        let mut reopened = World::new();
+        crate::save::load_world("w", &mut reopened).unwrap();
+        assert_eq!(reopened.works.get(0), Some(&row));
+        assert_eq!(reopened.sign_at((4, 64, 5)).unwrap().writer, Some(Writer::Game));
+    }
+
+    #[test]
+    fn footer_89_cannot_bypass_a_future_footer_in_either_copy() {
+        use crate::save_format::{footer_bytes, split_save_footer, NEWER_WORLD_MESSAGE, SAVE_FORMAT_VERSION};
+
+        let _g = WorldsRootGuard::new("open_89_future");
+        let dir = saved_world("w");
+        fs::create_dir_all(dir.join("autosave")).unwrap();
+        let manual = dir.join("world.dat");
+        let auto = dir.join("autosave/world.dat");
+        let bytes = fs::read(&manual).unwrap();
+        let body = split_save_footer(&bytes).0;
+        for (known, future) in [(&manual, &auto), (&auto, &manual)] {
+            fs::write(known, [body, &footer_bytes(89)].concat()).unwrap();
+            fs::write(future, [body, &footer_bytes(SAVE_FORMAT_VERSION + 1)].concat()).unwrap();
+            // Even an apparently stale future save must block the open and stale-copy clear.
+            written_ago(future, 120);
+            assert_refused("w", NEWER_WORLD_MESSAGE);
+        }
+    }
+
     #[test]
     fn a_failed_autosave_falls_back_to_the_last_save_and_is_kept_aside() {
         let _g = WorldsRootGuard::new("open_autosave_fallback");

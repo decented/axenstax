@@ -137,11 +137,11 @@ fn as_footer_84(name: &str) {
     std::fs::write(world_dir(name).join("world.dat"), body).unwrap();
 }
 
-/// F9 — a world the last build wrote (68 fields, footer 84) opens with no Work and is written back at 86.
+/// F9 — a world from before field 69 (68 fields, footer 84) opens with no Work and writes the current footer.
 #[test]
 fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     let _g = WorldsRootGuard::new("works-save-footer-84");
-    assert_eq!(SAVE_FORMAT_VERSION, 89, "70 fields + layout revision 19");
+    assert_eq!(SAVE_FORMAT_VERSION, 90, "70 fields + layout revision 20");
     let mut h = fresh("w");
     h.server.world.set_block(3, Y, 3, block::COBBLESTONE);
     h.server.try_save().unwrap();
@@ -152,12 +152,12 @@ fn a_genuine_footer_84_world_opens_and_writes_back_86() {
     assert!(back.server.world.works.is_empty(), "no Work");
     assert_eq!(back.server.world.get_block(3, Y, 3), block::COBBLESTONE, "and the rest of the world");
     back.server.try_save().unwrap();
-    assert_eq!(split_save_footer(&world_dat("w")).1, Some(89), "written back at 89");
+    assert_eq!(split_save_footer(&world_dat("w")).1, Some(90), "written back at 90");
     assert_eq!(saved("w").works, None);
 }
 
-/// F9 — a footer-86 `world.dat` with the field opens in the fork's reader (the tolerant one) and in the
-/// handover's exact checkpoint reader.
+/// F9 — a current `world.dat` carrying field 69 (introduced in format 86) opens in the fork's
+/// tolerant reader and the handover's exact checkpoint reader.
 #[test]
 fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
     let mut s = save::minimal_world_save_for_tests(1);
@@ -165,12 +165,34 @@ fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
     s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
     wsave::neutralise(&mut s.works);
     let bytes = encode_world_save(&s).unwrap();
-    assert_eq!(split_save_footer(&bytes).1, Some(89));
+    assert_eq!(split_save_footer(&bytes).1, Some(90));
     let (fork_read, damaged) = save::read_world_save_reporting(&bytes).expect("the fork's reader opens it");
     assert!(!damaged);
     assert_eq!(fork_read.works, s.works);
     let exact = crate::handover::checkpoint::decode_world_for_tests(&bytes).expect("the exact reader opens it");
     assert_eq!(exact.works, s.works);
+}
+
+/// Equal field counts do not let an old signed member bypass the exact handover schema.
+#[test]
+fn footer_89_upgrades_losslessly_but_only_90_is_a_current_handover() {
+    let mut s = save::minimal_world_save_for_tests(1);
+    s.player_y = 0.0;
+    s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
+    wsave::neutralise(&mut s.works);
+    assert_eq!(field_rows(&s).len(), 1);
+    let body = bincode::serialize(&s).unwrap();
+    let mut old = body.clone();
+    old.extend_from_slice(&footer_bytes(89));
+    let refused = crate::handover::checkpoint::decode_world_for_tests(&old).err().expect("old checkpoint");
+    assert!(refused.contains("exact current save footer"), "{refused}");
+
+    let (local, damaged) = save::read_world_save_reporting(&old).expect("old local world");
+    assert!(!damaged);
+    let current = encode_world_save(&local).unwrap();
+    assert_eq!(split_save_footer(&current), (body.as_slice(), Some(90)));
+    let received = crate::handover::checkpoint::decode_world_for_tests(&current).expect("current checkpoint");
+    assert_eq!(field_rows(&received), field_rows(&s));
 }
 
 /// The footer-84 minor — the exact checkpoint reader admits only `SAVE_FORMAT_VERSION`: a footer-84 member is
@@ -680,7 +702,7 @@ fn a_fork_of_a_save_holding_only_field_69_is_re_encoded_and_washed() {
 }
 
 /// B2 — there is no byte-copy path: a footer-84 source with nothing to scrub is still decoded and written again
-/// (both files come out at footer 86), so no field can ride across unwashed.
+/// (both files come out at the current footer), so no field can ride across unwashed.
 #[test]
 fn a_fork_has_no_byte_copy_path() {
     let _g = WorldsRootGuard::new("works-save-fork-no-copy");
@@ -693,7 +715,7 @@ fn a_fork_has_no_byte_copy_path() {
     save::save_world_meta("w", &WorldMeta::new("w")).unwrap();
     let fork = save::fork_world("w", "W").unwrap();
     for bytes in forked_files(&fork) {
-        assert_eq!(split_save_footer(&bytes).1, Some(89), "re-encoded, never copied");
+        assert_eq!(split_save_footer(&bytes).1, Some(90), "re-encoded, never copied");
     }
 }
 
