@@ -5,6 +5,8 @@
 use web_time::Duration;
 
 mod panel;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal;
 
 const TEN_MINUTES_NS: u64 = 600_000_000_000;
 const STALL_NS: u64 = 100_000_000;
