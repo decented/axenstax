@@ -48,7 +48,34 @@ fn matches(ev: &Event, filter: &Value) -> bool {
         && filter.get("until").and_then(Value::as_u64).is_none_or(|u| ev.created_at.as_secs() <= u)
 }
 
-async fn serve(sock: tokio::net::TcpStream, state: Arc<Mutex<State>>) {
+/// One test-only address reachable exclusively over an in-memory byte pair.
+/// The succession rehearsal crosses worker restarts, so each fresh connection
+/// shares the same event history. No listener, port, DNS or external service.
+pub(crate) const OFFLINE: &str = "wss://handover.invalid/";
+
+pub(super) async fn connect_async_with_config(
+    url: &str,
+    config: Option<tokio_tungstenite::tungstenite::protocol::WebSocketConfig>,
+    no_delay: bool,
+) -> Result<(
+    impl futures_util::Stream<Item = Result<Message, tokio_tungstenite::tungstenite::Error>>
+        + futures_util::Sink<Message> + Unpin,
+    (),
+), tokio_tungstenite::tungstenite::Error> {
+    use futures_util::future::Either;
+    if url == OFFLINE {
+        static HISTORY: std::sync::OnceLock<Arc<Mutex<State>>> = std::sync::OnceLock::new();
+        let (client, peer) = tokio::io::duplex(64 * 1024);
+        tokio::spawn(serve(peer, HISTORY.get_or_init(Default::default).clone()));
+        let (ws, _) = tokio_tungstenite::client_async_with_config(url, client, config).await?;
+        Ok((Either::Left(ws), ()))
+    } else {
+        let (ws, _) = tokio_tungstenite::connect_async_with_config(url, config, no_delay).await?;
+        Ok((Either::Right(ws), ()))
+    }
+}
+
+async fn serve(sock: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin, state: Arc<Mutex<State>>) {
     let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { return };
     while let Some(Ok(msg)) = ws.next().await {
         let Message::Text(text) = msg else { continue };

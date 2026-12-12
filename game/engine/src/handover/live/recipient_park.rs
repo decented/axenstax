@@ -45,7 +45,7 @@ impl RecipientSession {
     pub(crate) fn consent_normal(
         &mut self,
         consent: RecipientConsent,
-        listen: std::net::UdpSocket,
+        listen: impl Into<Reservation>,
         now: u64,
     ) -> Result<Vec<u8>, Refusal> {
         let deadline = now

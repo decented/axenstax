@@ -509,6 +509,7 @@ fn handover_refuses_a_participant_whose_obligations_are_not_proven_zero() {
 mod session {
     use super::*;
     mod ordered_park;
+    mod succession;
     use crate::handover::{
         context::RootContext,
         durable::{MarkerKind, MarkerStore},

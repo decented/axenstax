@@ -12,10 +12,9 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-use tokio_tungstenite::{
-    connect_async_with_config,
-    tungstenite::{Message, protocol::WebSocketConfig},
-};
+#[cfg(not(test))]
+use tokio_tungstenite::connect_async_with_config;
+use tokio_tungstenite::tungstenite::{Message, protocol::WebSocketConfig};
 
 /// Share ONE instance across the entire operation, all relays, connect/send,
 /// Prepared+Commit lookups and up to four hops. Invalid frames consume bytes.
@@ -227,11 +226,11 @@ fn parse(text: &str, id: &str) -> Frame {
     }
 }
 async fn close<S>(
-    ws: &mut tokio_tungstenite::WebSocketStream<S>,
+    ws: &mut S,
     id: &str,
     deadline: tokio::time::Instant,
 ) where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    S: futures_util::Sink<Message> + Unpin,
 {
     let deadline = deadline.min(tokio::time::Instant::now() + Duration::from_millis(50));
     let _ = tokio::time::timeout_at(
@@ -239,7 +238,7 @@ async fn close<S>(
         ws.send(Message::Text(json!(["CLOSE", id]).to_string().into())),
     )
     .await;
-    let _ = tokio::time::timeout_at(deadline, ws.close(None)).await;
+    let _ = tokio::time::timeout_at(deadline, ws.send(Message::Close(None))).await;
 }
 
 pub async fn lookup(
@@ -507,7 +506,7 @@ async fn publish_only(
     let result = bounded(work, deadline, cancel).await.and_then(|v| v);
     let _ = tokio::time::timeout_at(
         deadline.min(tokio::time::Instant::now() + Duration::from_millis(50)),
-        ws.close(None),
+        ws.send(Message::Close(None)),
     )
     .await;
     result
@@ -595,6 +594,9 @@ async fn readback_inner(
         Err(Error::Invalid("missing exact stored readback"))
     }
 }
+
+#[cfg(test)]
+use super::relay_fixture::connect_async_with_config;
 
 #[cfg(test)]
 mod tests {

@@ -988,6 +988,11 @@ fn capture_and_offer(
     if let Err(r) = crate::handover::live::eligibility::local_progress(seat0, f.tick) {
         return fail(session, hs, r);
     }
+    // Both new worlds will carry this seat's private Plans by marker only.
+    // Verify custody once, while frozen, before either copy can be packed.
+    if let Err(r) = capture::hold_local0_plans(seat0) {
+        return fail(session, hs, r);
+    }
     let source_metadata = crate::handover::live::personal_adapter::read_regular(
         &crate::save::world_dir(f.world_name).join("world_meta.json"), 2 * 1024 * 1024,
     ).map_err(|_| crate::handover::Error::Io)
@@ -1034,6 +1039,29 @@ fn capture_and_offer(
         source_progress: &progress,
     };
     session.offer(hs, live, capture, now)
+}
+
+/// Drive the same frozen capture from a renderer-free lent host.
+#[cfg(test)]
+pub(crate) fn capture_lent_for_test(
+    session: &mut SourceSession,
+    hs: &mut crate::hosted_server::HostedServer,
+    live: Live,
+    now: u64,
+    host: &crate::sim_lend::OwnedSimParts,
+    local: &crate::player_slot::PlayerSlot,
+) -> Result<(), Refusal> {
+    let name = hs.server.world_name.clone();
+    let frozen = Frozen {
+        world_name: &name,
+        world: &host.world,
+        ecs: &host.ecs,
+        players: std::slice::from_ref(local),
+        seed: hs.server.seed,
+        tick: hs.server.tick_counter,
+        clock: hs.server.saved_clock(),
+    };
+    capture_and_offer(session, hs, live, now, frozen)
 }
 
 #[cfg(test)]

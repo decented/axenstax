@@ -6166,10 +6166,22 @@ seat's verified key, re-runs eligibility, then freezes. The frozen caller
 supplies the sanitised transfer metadata, the raw save (above) and the source's
 own seat0 sidecar (`live::capture::local0_sidecar`, the sidecar's own encoder,
 markers only for private Plans) and participant record (`local0_progress`,
-with pose, view, hotbar and lock mask). Capture writes nothing on the source
-machine: the Plan bodies the record's markers name (`local0_plan_items`) are
-remembered in the Plan store at retirement, a later boundary. The session adds
-the recipient's sidecar from its server copy and a DEFAULT participant record,
+with pose, view, hotbar and lock mask).
+
+The seed encoder is pure. Once the two current records settle, before packing
+or disclosing the invitation bearer, the source checks its private Plans in
+the bag, off-hand, cursor and crafting grid (`capture::hold_local0_plans`).
+For each complete, non-bundled body, `plan_store::keep_held` rechecks the
+local file under the store lock even when the cache is warm. It rewrites a
+missing or damaged body and protects it from a refused take's clean-up. A
+failure stops the handover, releases play and lets the host retry after
+fixing storage. Files and permanent `.held` marks already made stay on this
+device even on cancellation. Marker-only entries remain references. This
+check provides no missing body for a reference and cannot check another
+player's device. Private bodies and signing secrets stay out of the sidecar.
+
+The session adds the recipient's sidecar and current participant record
+from its server copy (the low-level empty fixture can use the default),
 signs the source's own agreement with its runtime key over a distinct domain
 (`source-agree/v1`: transfer, source challenge, world name, recipient npub),
 binds both agreements' hashes (the recipient's is the hash of its signed
@@ -7570,7 +7582,10 @@ contains no bearer or inherited Prepared/Activated authority. Exact ledger-owned
 retirement durability permits non-overwriting promotion; failed release remains
 inactive or retryable. The old original folder stays retired. A complete copied
 world directory carries its checked personal provenance independently of the
-origin installation's ledger; mutable bound v3 state wins after bootstrap.
+origin installation's ledger. Mutable bound state wins after bootstrap.
+Private inventory Plans also need that player's own `plan_store` backup
+(Spec 02 §8.2.1). The [succession rehearsal](../testing/host-succession.md)
+checks the retained and activated branches through separate restarts.
 Retired original capabilities refuse before contact shortcuts, and the actual
 local-owner identity cannot attach a simultaneous second remote body.
 

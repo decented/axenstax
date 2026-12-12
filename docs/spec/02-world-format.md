@@ -2604,7 +2604,12 @@ participants for consent as usual.
 A crash before the next commit reopens the previous world and bags together.
 Unsaved progress can still be lost. Keep the complete saved world directory
 for a backup, including its recovery files. Generic exports omit private
-sidecars. The change cannot repair a split created by an older build.
+sidecars. Personal records can hold only a marker for a private Plan. Each
+player should also back up their own `plan_store` folder privately, including
+its held marks. A retained world can prove its owner on another installation
+and still lack that drawing. The Plan body and public mark do not restore a
+signing secret. See [host succession](../testing/host-succession.md).
+The change cannot repair a split created by an older build.
 Regression coverage includes `hosted_server::departure_tests`,
 `joiner_save::departures::tests` and
 `disconnected_rows_survive_refusal_and_retry_in_every_world_writer`.

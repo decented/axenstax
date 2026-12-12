@@ -234,19 +234,23 @@ impl Application {
         session: &mut RecipientSession,
         now: u64,
     ) {
+        self.consent_with(remote, session, std::net::UdpSocket::bind("127.0.0.1:0").unwrap(), now);
+    }
+
+    pub(super) fn consent_with(
+        &mut self,
+        remote: &mut RemoteClient,
+        session: &mut RecipientSession,
+        listen: impl Into<crate::handover::live::recipient::Reservation>,
+        now: u64,
+    ) {
         let p = session.proposal();
         let consent = RecipientConsent {
             transfer: p.transfer,
             world_name: p.world_name.clone(),
             source_npub: p.source_npub.clone(),
         };
-        let wire = session
-            .consent_normal(
-                consent,
-                std::net::UdpSocket::bind("127.0.0.1:0").unwrap(),
-                now,
-            )
-            .unwrap();
+        let wire = session.consent_normal(consent, listen, now).unwrap();
         let (participant, runtime) = session.park_identity();
         remote
             .begin_handover_drain(
