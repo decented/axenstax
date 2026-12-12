@@ -65,3 +65,21 @@ still need a device check.
    back. Try both orientations and the left-handed layout. Check **Hide**,
    **Got it**, **Rig Studio** in Bouncer and **Paint** in Fresh Coat remain
    reachable. Dragging the text must leave the editor closed and camera still.
+
+
+## Containers and the Site Board
+
+At the Millrace bothy, aim at the chest and open it with **LT**. Move
+the outlined slot with the **D-pad**. Press **A** to transfer that stack
+to the other container. Scroll down into the bag and move a stack back.
+Check the selected slot scrolls into view before confirming. Press **B**
+to close. No item should drop when moving the selection.
+
+On a chest showing Stop Auto, left and right still choose the job.
+Up or down switches to the item grid. **Y** returns to the job picker.
+Try both paths and confirm once on a visible selection.
+
+Open a Site Board with **LT**. Scroll with the right stick or the
+**D-pad**, then close with **B**. In split-screen, try both panels while
+the other player plays. Only the panel's owner's controller should
+change it.

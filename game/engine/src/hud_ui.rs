@@ -31,11 +31,6 @@ const DRUMSTICK_HALF: egui::Color32 = egui::Color32::from_rgb(140, 100, 45);
 const DRUMSTICK_EMPTY: egui::Color32 = egui::Color32::from_rgba_premultiplied(45, 35, 25, 200);
 const GOLD_TEXT: egui::Color32 = egui::Color32::from_rgb(212, 160, 68);
 
-/// Minimum viewport width (px) the crafting panel can fit into without
-/// truncating. The crafting Area is laid out at 600 px wide; below this
-/// the inventory-toggle handler refuses to open it and toasts instead.
-pub const MIN_VIEWPORT_FOR_CRAFTING: u32 = 600;
-
 /// Inspect view (Phase 4) — a collapsible top-right panel listing present remote
 /// players with their full, **copyable** npub, so a specific person can be
 /// verified beyond the grindable collision suffix. Call only when `roster` is
@@ -93,30 +88,67 @@ pub fn draw_player_inspect(
         });
 }
 
-/// Wave 2c — read-on-look sign panel. When the player targets a Sign with
-/// text, its lines surface in a small parchment popup near the top-centre of
-/// the viewport (the in-world board text is baked-render polish for later).
-pub fn draw_sign_text(ctx: &egui::Context, viewport: &ViewportRect, text: &str) {
-    if text.trim().is_empty() {
+/// Paint read-on-look text inside the viewing seat's safe area. A
+/// painter has no hit target, so reading a board cannot take focus.
+pub(crate) fn draw_sign_text(
+    ctx: &egui::Context,
+    viewport: &ViewportRect,
+    seat: usize,
+    text: &str,
+    large: bool,
+) {
+    let safe = crate::craft_ui::viewport_points(ctx, viewport).shrink(8.0);
+    if text.trim().is_empty() || !safe.is_positive() {
         return;
     }
-    let ppp = ctx.pixels_per_point();
-    let vp = ViewportPts::from_physical(viewport, ppp);
-    egui::Area::new(egui::Id::new("sign_readout"))
-        .order(egui::Order::Foreground)
-        // Task 16 — pure-display HUD: must not hit-test, or the (invisible,
-        // confined) cursor resting over it makes `wants_pointer_input()` true
-        // and the egui focus gate freezes gameplay input.
-        .interactable(false)
-        .fixed_pos(egui::pos2(vp.x + vp.width * 0.5 - 110.0, vp.y + vp.height * 0.18))
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style()).show(ui, |ui| {
-                ui.set_max_width(220.0);
-                for line in text.split('\n') {
-                    ui.label(egui::RichText::new(line).color(GOLD_TEXT).size(15.0));
-                }
-            });
-        });
+
+    let pad = egui::vec2(10.0, 6.0);
+    let width = (safe.width().min(if large { 364.0 } else { 280.0 }) - 2.0 * pad.x).max(1.0);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new(("sign-readout", seat)),
+    )).with_clip_rect(safe);
+    let font = egui::FontId::proportional(if large { 20.0 } else { 15.0 });
+    let galley = painter.layout(text.to_owned(), font, GOLD_TEXT, width);
+    let size = galley.size() + 2.0 * pad;
+    let top = (safe.top() + 0.18 * safe.height()).min(safe.bottom() - size.y).max(safe.top());
+    let origin = egui::pos2(safe.center().x - size.x / 2.0, top);
+    let card = egui::Rect::from_min_size(origin, size);
+    painter.rect_filled(card, 5.0, egui::Color32::from_rgba_unmultiplied(36, 30, 24, 236));
+    painter.galley(card.min + pad, galley, GOLD_TEXT);
+}
+
+#[cfg(test)]
+#[test]
+fn sign_readout_stays_in_each_seat_and_does_not_capture_the_pointer() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(536.0, 302.0));
+    let content = egui::Rect::from_min_max(egui::pos2(32.0, 12.0), egui::pos2(526.0, 296.0));
+    let raw = egui::RawInput {
+        screen_rect: Some(screen),
+        safe_area_insets: Some(crate::ui_safe_area::egui_insets(screen.size(), content, 1.0)),
+        events: vec![egui::Event::PointerMoved(egui::pos2(148.0, 80.0))],
+        ..Default::default()
+    };
+    let first = ViewportRect::full(268, 302);
+    let second = ViewportRect { x: 268, ..first };
+    let out = ctx.run(raw, |ctx| {
+        draw_sign_text(ctx, &first, 0, "To the bothy. Follow the old road past the turning wheel.", false);
+        draw_sign_text(ctx, &second, 1, "To the quarry. Watch for the break in the rail before the pool.", true);
+    });
+    let labels: Vec<_> = out.shapes.iter().filter_map(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            Some((text.galley.job.text.as_str(), shape.clip_rect, text.galley.size().y))
+        } else {
+            None
+        }
+    }).collect();
+    let (_, left, left_height) = *labels.iter().find(|(s, _, _)| s.starts_with("To the bothy")).unwrap();
+    let (_, right, right_height) = *labels.iter().find(|(s, _, _)| s.starts_with("To the quarry")).unwrap();
+    assert!(content.contains_rect(left) && content.contains_rect(right));
+    assert!(left.right() < right.left());
+    assert!(right_height > left_height);
+    assert!(!ctx.wants_pointer_input());
 }
 
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the

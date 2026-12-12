@@ -122,7 +122,7 @@ fn game_harness_trials_island_doorway_launches_a_trial_and_comes_back_to_it() {
     shot(&mut hg, "island-doorway", |ctx| {
         if let Some(s) = &mine_sign {
             let vp = crate::screen::ViewportRect { x: 0, y: 0, width: 1280, height: 720 };
-            crate::hud_ui::draw_sign_text(ctx, &vp, &s.text);
+            crate::hud_ui::draw_sign_text(ctx, &vp, 0, &s.text, false);
         }
     });
     hg.state.set_play_mode(crate::play_mode::PlayMode::Survival);

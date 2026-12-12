@@ -145,8 +145,9 @@ pub fn draw_site_board_ui(
     closed: u16,
     works: &[(String, bool)],
     read_only: bool,
+    pad_scroll: Option<f32>,
 ) -> SiteBoardUiOutcome {
-    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, works, read_only).outcome
+    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, works, read_only, pad_scroll).outcome
 }
 
 /// [`draw_site_board_ui`], and where everything was laid out.
@@ -160,6 +161,7 @@ pub fn draw_site_board_ui_measured(
     closed: u16,
     works: &[(String, bool)],
     read_only: bool,
+    pad_scroll: Option<f32>,
 ) -> DrawnBoard {
     let mut drawn = DrawnBoard {
         outcome: SiteBoardUiOutcome::InProgress,
@@ -175,7 +177,15 @@ pub fn draw_site_board_ui_measured(
     };
     let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let content_w = (bounds.width() - WINDOW_MARGIN_W).max(1.0);
-    let scroll_h = (bounds.height() - chrome_height(ctx)).max(MIN_SCROLL_H);
+    let pad_hint = "Right stick or D-pad to scroll · B to close";
+    let hint_h = if pad_scroll.is_some() {
+        let font = egui::TextStyle::Body.resolve(&ctx.global_style());
+        ctx.fonts_mut(|f| f.layout(pad_hint.into(), font, egui::Color32::WHITE, content_w))
+            .size().y + ctx.global_style().spacing.item_spacing.y
+    } else {
+        0.0
+    };
+    let scroll_h = (bounds.height() - chrome_height(ctx) - hint_h).max(MIN_SCROLL_H);
     let mut window_open = true;
 
     egui::Window::new(TITLE)
@@ -192,13 +202,22 @@ pub fn draw_site_board_ui_measured(
             ui.set_min_width(300.0_f32.min(content_w));
             ui.set_max_width(content_w);
             // The rows, the jobs and the picker scroll within the seat's height; Done stays below.
+            if pad_scroll.is_some() {
+                ui.weak(pad_hint);
+            }
             let top = ui.cursor().min.y;
-            let scroll = egui::ScrollArea::vertical()
-                .id_salt(("site_board_body", player_index))
+            let salt = ("site_board_body", player_index);
+            let mut scroll_area = egui::ScrollArea::vertical()
+                .id_salt(salt)
                 .max_height(scroll_h)
                 .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
-                .auto_shrink([true, true])
-                .show(ui, |ui| draw_body(ui, player_index, board, (asks, closed), works, read_only, &mut drawn));
+                .auto_shrink([true, true]);
+            if let Some(delta) = pad_scroll.filter(|delta| *delta != 0.0) {
+                let id = ui.make_persistent_id(egui::Id::new(salt));
+                let offset = egui::scroll_area::State::load(ctx, id).unwrap_or_default().offset.y;
+                scroll_area = scroll_area.vertical_scroll_offset((offset + delta).max(0.0));
+            }
+            let scroll = scroll_area.show(ui, |ui| draw_body(ui, player_index, board, (asks, closed), works, read_only, &mut drawn));
             // The part of the body on screen: what the scroll area took of the window.
             let inner = scroll.inner_rect;
             drawn.body = Some(egui::Rect::from_x_y_ranges(inner.x_range(), top..=ui.min_rect().max.y));
@@ -317,7 +336,7 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let mut out = SiteBoardUiOutcome::InProgress;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, &[], false);
+            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, &[], false, None);
         });
         out
     }
@@ -338,6 +357,27 @@ pub(crate) mod tests {
             assert!(!job.label().is_empty());
             assert!(!job.label().contains("genesis:"));
         }
+    }
+
+    #[test]
+    fn site_board_controller_scroll_moves_the_body_without_editing_jobs() {
+        let screen = egui::vec2(320.0, 180.0);
+        let mut board = SiteBoard::default();
+        for job in Job::ALL.iter().take(MAX_TASKS) {
+            crate::site_board::apply(&mut board, Op::add(*job)).unwrap();
+        }
+        let mut rig = Rig::new(ViewportRect::full(320, 180), 1.0, false, board, [0; 3], 0, true);
+        for _ in 0..2 {
+            rig.pass_with_pad(screen, vec![], Some(0.0));
+        }
+        let first_before = rig.drawn().jobs[0].tick.center().y;
+        for _ in 0..6 {
+            assert_eq!(rig.pass_with_pad(screen, vec![], Some(96.0)), SiteBoardUiOutcome::InProgress);
+        }
+        let drawn = rig.drawn();
+        assert!(drawn.jobs[0].tick.center().y < first_before);
+        assert!(drawn.body.unwrap().contains(drawn.jobs.last().unwrap().tick.center()));
+        assert!(drawn.done.unwrap().bottom() <= screen.y);
     }
 
     #[test]
@@ -375,10 +415,14 @@ pub(crate) mod tests {
 
         fn pass(&mut self, events: Vec<egui::Event>) -> SiteBoardUiOutcome {
             let screen = egui::vec2((self.seat.x + self.seat.width) as f32 / self.ppp, (self.seat.y + self.seat.height) as f32 / self.ppp);
+            self.pass_with_pad(screen, events, None)
+        }
+
+        fn pass_with_pad(&mut self, screen: egui::Vec2, events: Vec<egui::Event>, pad_scroll: Option<f32>) -> SiteBoardUiOutcome {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
             let mut drawn = None;
             let _ = self.ctx.run(raw, |ctx| {
-                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, &self.works, self.read_only));
+                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, &self.works, self.read_only, pad_scroll));
             });
             let drawn = drawn.expect("drawn");
             let out = drawn.outcome;

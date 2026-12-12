@@ -13145,7 +13145,15 @@ impl super::GameState {
         // Tier 3 S6a — an open plaque window claims its own seat's pad's A (and only that pad's).
         if !self.controls_card_open && self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
-            let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)).collect();
+            let claimed: Vec<usize> = (0..4)
+                .filter(|&pad| {
+                    self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)
+                        || self.players.iter().enumerate().any(|(seat, p)| {
+                            p.open_site_board.is_some()
+                                && crate::local_join::owning_pad(seat, self.p1_gamepad, self.players.len()) == Some(pad)
+                        })
+                })
+                .collect();
             // D3 — network exposure, not authority presence: a solo-hosted
             // world grows its seats like single-player.
             let networked = self.networked();
@@ -13452,6 +13460,32 @@ impl super::GameState {
                 *intent = PlayerIntent::default();
             }
 
+            // The board reads its own pad for scrolling. Its Back press
+            // belongs to this seat, including on the frame it closes.
+            if self.players[pidx].open_site_board.is_some() {
+                let pad = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len());
+                let pad_back = pad.and_then(|i| self.gamepad.gamepads().get(i))
+                    .is_some_and(|p| p.connected && p.b_pressed);
+                let keyboard_back = pidx == 0 && self.p1_gamepad.is_none() && intent.toggle_inventory;
+                if let Some(pad) = pad {
+                    self.gamepad.consume_menu_actions(pad);
+                }
+                if pad_back || keyboard_back {
+                    self.players[pidx].open_site_board = None;
+                    if pidx == 0 {
+                        self.capture_cursor();
+                    }
+                }
+                *intent = PlayerIntent::default();
+            }
+
+            if self.players[pidx].open_chest.is_some() {
+                if let Some(pad) = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len()) {
+                    self.gamepad.consume_menu_actions(pad);
+                }
+                *intent = PlayerIntent::default();
+            }
+
             // Cinematic Director (Phase 1) — slot 0 only. Run the Director rig at
             // the TOP of the per-player loop, BEFORE the dead/riding `continue`s
             // and the body mouse-look, so (a) F6 toggles even while the avatar is
@@ -13721,11 +13755,8 @@ impl super::GameState {
                 }
             }
 
-            // Inventory toggle (E key or gamepad B). Refuse to open the
-            // crafting UI if this player's viewport is too narrow to fit
-            // the 600px-wide crafting panel — happens in quad split-screen
-            // on sub-1080p windows. Toast tells them to make the window
-            // bigger.
+            // Inventory toggle (E key or gamepad B). Check whether the
+            // bag fits this seat's visible area before opening it.
             if intent.toggle_inventory {
                 // Tier 3 S1 — the Hearth window has no controller navigation: this seat's
                 // back/inventory press (B) closes it, before the workstation no-op below.
@@ -13756,15 +13787,15 @@ impl super::GameState {
                     // frozen Strict window sends nothing and stays open.
                     self.close_crafting_from_ui(pidx);
                 } else {
-                    let viewport_w = self
+                    let viewport = self
                         .screens
                         .iter()
                         .find(|s| match s.content {
                             crate::screen::ScreenContent::LocalPlayer(i) => i == pidx,
                         })
-                        .map(|s| s.viewport.width)
-                        .unwrap_or(self.renderer.width);
-                    if viewport_w < crate::hud_ui::MIN_VIEWPORT_FOR_CRAFTING {
+                        .map(|s| s.viewport)
+                        .unwrap_or_else(|| crate::screen::ViewportRect::full(self.renderer.width, self.renderer.height));
+                    if !crate::craft_ui::inventory_fits(&self.renderer.egui.ctx, &viewport) {
                         self.toast = Some((
                             "Window too small for crafting — make the window bigger"
                                 .to_string(),
@@ -22753,7 +22784,15 @@ impl super::GameState {
                     let read_only = self.strict_window_connection();
                     // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
                     let works = crate::site_board_client::work_rows(&self.world, self.remote_client.as_ref().map(|rc| rc.remote_places()), board_pos);
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only) {
+                    let pad_scroll = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len())
+                        .and_then(|i| self.gamepad.gamepads().get(i))
+                        .filter(|p| p.connected)
+                        .map(|p| {
+                            let pages = i32::from(p.dpad_down) - i32::from(p.dpad_up);
+                            let stick = crate::gamepad::apply_deadzone(p.right_y);
+                            pages as f32 * 96.0 - stick * frame_time.controls * 320.0
+                        });
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only, pad_scroll) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;
@@ -23992,7 +24031,9 @@ impl super::GameState {
                             crate::hud_ui::draw_sign_text(
                                 &self.renderer.egui.ctx,
                                 &screen.viewport,
+                                pidx,
                                 crate::writing::sign_text_for(&reader, s),
+                                self.graphics.large_guide_text,
                             );
                         }
                     } else if tblk == block::ITEM_FRAME {
@@ -24007,7 +24048,9 @@ impl super::GameState {
                         crate::hud_ui::draw_sign_text(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
+                            pidx,
                             &label,
+                            self.graphics.large_guide_text,
                         );
                     }
                 }
