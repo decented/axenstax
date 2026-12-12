@@ -193,6 +193,9 @@ mod tests {
     #[path = "controller.rs"]
     mod controller;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "sound_captions.rs"]
+    mod sound_captions;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "quest_baseline.rs"]
     mod quest_baseline;
     #[path = "quest_replay.rs"]

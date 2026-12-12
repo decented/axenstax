@@ -34,6 +34,15 @@ fn reduce_motion_is_reachable_from_pause_by_touch_without_moving_any_other_dial(
             expected.reduce_motion = enabled;
             assert_eq!(rig.gfx, expected, "{size:?}");
         }
+        for enabled in [true, false] {
+            assert!(rig.on_screen("Sound captions"), "captions clipped at {size:?}");
+            rig.changed_seen = false;
+            let at = placed(&rig.output, "Sound captions").unwrap().0.center();
+            rig.play(touch_events::tap(at));
+            assert!(rig.changed_seen, "missing persistence action at {size:?}");
+            expected.sound_captions = enabled;
+            assert_eq!(rig.gfx, expected, "{size:?}");
+        }
         let back = placed(&rig.output, "Back").unwrap().0.center();
         let mut closed = false;
         for frame in touch_events::tap(back) {
@@ -95,6 +104,15 @@ fn reduce_motion_takes_keyboard_focus_from_pause_and_space_switches_it() {
         rig.frame(frame);
     }
     assert!(rig.gfx.reduce_motion && rig.changed_seen);
+    for frame in press(egui::Key::Tab) {
+        rig.frame(frame);
+    }
+    assert!(focused(&rig.ctx, &rig.output, "Sound captions"));
+    rig.changed_seen = false;
+    for frame in press(egui::Key::Space) {
+        rig.frame(frame);
+    }
+    assert!(rig.gfx.sound_captions && rig.changed_seen && rig.gfx.reduce_motion);
     assert!(rig.on_screen("Back"));
 }
 
@@ -123,12 +141,16 @@ fn trial_pause_reaches_only_the_comfort_controls_and_escape_returns_to_pause() {
             rig.state.admin_open = true;
             rig.frame(vec![]);
         }
-        for label in ["Back", "Reduce motion", "Left-handed controls"] {
+        for label in ["Back", "Reduce motion", "Left-handed controls", "Sound captions"] {
             assert!(rig.on_screen(label), "missing {label} at {size:?}");
         }
         let point = placed(&rig.output, "Reduce motion").unwrap().0.center();
         rig.play(touch_events::tap(point));
         assert!(rig.changed_seen && rig.gfx.reduce_motion);
+        let point = placed(&rig.output, "Sound captions").unwrap().0.center();
+        rig.changed_seen = false;
+        rig.play(touch_events::tap(point));
+        assert!(rig.changed_seen && rig.gfx.sound_captions && rig.gfx.reduce_motion);
         rig.scroll_to_end();
         assert!(rig.on_screen("More settings are on the home screen."));
         for label in ["Render distance", "Online", "Controls", "Grown-up panel (F3)"] {

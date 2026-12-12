@@ -5023,6 +5023,38 @@ For listening review, set `AXENSTAX_WHEEL_DIR` to a private output directory
 and run the ignored library test `write_wheel_preview`. It writes one turn at
 full master volume to `wheel.wav`.
 
+**Sound captions.** A device preference in Settings, also available in
+Trial Pause, defaults to off (Spec 03 §9.4a). Captions use the sources
+before master volume, mute and the Thunder slider. A silent device with
+captions on still runs the same bounded wheel probe. It starts no audio
+loop. With neither sound nor captions it skips the probe.
+
+- Each seat reads its own rain target before the shared mix and fade.
+  “Rain falls” changes to “Rain taps above” under audible cover. Submerged
+  eyes and eyes 24 blocks or more below the highest cover get no rain line.
+- “Wheel clacks” follows only the active wheel voice. A seat must itself be
+  within 28 blocks of the selected live face. A second wheel elsewhere
+  gets no independent cue. The caption gives no direction, coordinates,
+  stock or production state.
+- The two loop cues last at most 2.6 seconds from onset or change. They
+  combine into one short line when simultaneous and clear on silence or
+  loss of the source. A sustained sound does not keep repeating the words.
+- “Thunder rolls” takes priority for two seconds from the delayed rumble,
+  never from a weather roll or a flash. As with the speakers, all local
+  seats share the delay based on the first eye. A joined client still
+  presents its own strikes. No strike or caption event travels on the wire.
+- Timers use presentation time. Pause, focus loss, suspension, handover
+  and leaving play clear the captions. Returning to play can announce a
+  live loop again. No caption history enters the world or a profile.
+
+Check with sound muted on a short landscape phone and a 4:3 tablet. At
+Millrace Crossing, start the wheel, approach it, stall it and restart it.
+Compare the two sides of the bothy roof in rain. On split screen keep one
+seat by the mill and the other outside hearing range. In a storm check
+the delay after the flash. Open Steps or a menu while a line is visible.
+The ignored `game_harness_sound_captions_in_silence_and_after_focus_changes`
+also exercises the real tick queue, silent listener and HUD priorities.
+
 ### 11.7 Music
 
 **Not built.** The design target is in §11.9.
@@ -5144,7 +5176,7 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 - **First-spawn controls card** — shown once per device when the first world finishes loading (`GraphicsSettings::controls_card_seen`, persisted like `has_seen_license_onboarding`, so it survives a web reload). A player-0 modal (`GameState.controls_card_open`): frees the cursor, freezes movement, closes with "Got it", Enter or Esc, then re-captures the cursor.
 - **Pause menu "Controls" button** (normal and Trial pause menus) — reopens the same card any time.
-- **Pause → Settings** includes Reduce motion and, on touch, Left-handed controls. These are the only options in Trial Settings. Leaving the panel returns to Pause. The Trial still controls the difficulty, Save and Creative restrictions (Spec 03 §9.4a).
+- **Pause → Settings** includes Reduce motion, Sound captions and, on touch, Left-handed controls. These are the only options in Trial Settings. Leaving the panel returns to Pause. The Trial still controls the difficulty, Save and Creative restrictions (Spec 03 §9.4a).
 - **Free-play H help sheet** — built from the same tables (`controls::help_sheet_text`), replacing the hand-written cheat-sheet.
 
 **Platform.** A touch device uses the touch table (`touch_input::is_touch_device()`, from `navigator.maxTouchPoints` on the web and always true on Android). For other devices, the Controls card shows pad bindings if player one used a pad to enter the world and it is still connected. The default is keyboard and mouse. H continues to show the keyboard guide on desktop. On the pad card the Survival field guide starts expanded below the bindings. D-pad up and down scroll, A and B dismiss. The card takes its own seat's input and blocks joining, so a dismissal cannot seat another player or toggle inventory. A keyboard player alone may also dismiss the card with the unassigned first pad.

@@ -3284,6 +3284,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
 | `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
+| `sound_captions` | `bool`, default `false` | Local captions for rain, the water wheel and delayed thunder (§9.4a and Spec 05 §11.6) |
 | `mouse_sensitivity` | `f32` | mouse-look multiplier (personal pref) |
 | `frame_limit` | `VSync` / `Uncapped` / `Cap(n)` | `PresentMode` + frame pacer (Phase 6) |
 | `fog` | `bool` | fog uniform derived from render distance (Phase 6) |
@@ -3385,13 +3386,26 @@ the camera build (covers dynamically-added split-screen players). The hardcoded
 mouse-look `0.003` is replaced by `graphics.mouse_sensitivity`. Render scale
 (offscreen target) is Phase 5; software FPS cap + fog uniform are Phase 6.
 
-**Reduce motion.** The first controls in Settings include this switch in
-the lobby and in Pause. Touch devices also have Left-handed controls. Trial
-Pause appends Settings after Performance and offers only these comfort
-controls. Back or Escape returns to the same Pause. A change applies on the
-next draw. Presets, the governor and loading another world leave this
-per-device preference alone. The default for a new device or a file missing
-the key is off. It applies to all local viewports, including when joined.
+**Comfort controls.** Settings starts with Reduce motion and Sound captions.
+Touch devices also have Left-handed controls. Trial Pause appends Settings
+after Performance and offers only these controls. Back or Escape returns to
+the same Pause. A change applies on the next draw. Presets, the governor
+and loading another world leave these per-device preferences alone. Each
+defaults to off on a new device or a file missing the key. The settings
+apply to all local viewports, including when joined.
+
+**Sound captions** use a single stationary line of 15-point white text on
+a dark backing. The painter clips to the seat’s usable area and takes no
+input. On touch it clears the map, both lines of Trial text, the Steps
+button and weather cues on either handed layout. On desktop it leaves
+room for the middle of the screen and the corner map. On a split view
+too narrow for a caption beside the Trial clock, the clock wins. Existing
+Rain labels on low detail or with Reduce motion replace the outdoor rain
+caption. “Under cover” remains a separate visual cue. Notices, Steps,
+modals, held Plan instructions, mill and placement readings take priority.
+Hidden captions still expire. See Spec 05 §11.6 for the listening rules.
+
+**Reduce motion** affects the following animations.
 
 - `viewmodel::walk_bob` returns zero. Deliberate swings, shielding, eating
   and casting keep their animation. A cart already pins the rider’s eye and

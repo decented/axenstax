@@ -131,6 +131,7 @@ mod wind;
 mod dispenser;
 mod particles;
 mod rain;
+mod sound_captions;
 mod postcard;
 mod postcard_flow;
 mod fluids;
@@ -1431,6 +1432,7 @@ pub(crate) struct GameState {
     /// Local shelter cues and the shared speaker mix, independent of particle quality.
     pub(crate) rain: crate::rain::Rain,
     pub(crate) wheel_sound: crate::audio::wheel::WheelSound,
+    pub(crate) sound_captions: crate::sound_captions::Captions,
     /// Scratch instance vec reused every frame (no steady-state allocs).
     pub(crate) particle_instances: Vec<crate::mesh::ParticleInstance>,
     /// Frame clock for the particle sim's dt.
@@ -2548,6 +2550,7 @@ impl GameState {
             particles: crate::particles::ParticleSystem::new(),
             rain: Default::default(),
             wheel_sound: Default::default(),
+            sound_captions: Default::default(),
             particle_instances: Vec::new(),
             last_particle_frame: Instant::now(),
             particle_ambient_accum: 0.0,

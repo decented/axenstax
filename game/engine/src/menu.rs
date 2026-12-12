@@ -5192,21 +5192,30 @@ pub fn draw_settings_panel(
             }
 
             let mut settings_body = |ui: &mut egui::Ui| {
-            // Personal choices first. Keep both thumb targets on the first screen
-            // and share a row in landscape so the presets remain in reach.
+            // Leave the longer label more room in landscape. A narrow
+            // phone gets three full-width thumb targets instead.
             if touch_controls {
                 let width = ui.available_width();
                 let gap = ui.spacing().item_spacing.x;
-                let side = if width >= 440.0 { (width - gap) * 0.5 } else { width };
+                let (long, short) = if width >= 500.0 {
+                    let row = width - 2.0 * gap - 2.0;
+                    (row * 0.4, row * 0.3)
+                } else {
+                    (width, width)
+                };
                 ui.horizontal_wrapped(|ui| {
-                    let size = egui::vec2(side, 44.0);
                     let controls = egui::Checkbox::new(&mut gfx.left_handed_touch, "Left-handed controls");
-                    changed |= ui.add_sized(size, controls).changed();
+                    changed |= ui.add_sized(egui::vec2(long, 44.0), controls).changed();
                     let motion = egui::Checkbox::new(&mut gfx.reduce_motion, "Reduce motion");
-                    changed |= ui.add_sized(size, motion).changed();
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), motion).changed();
+                    let captions = egui::Checkbox::new(&mut gfx.sound_captions, "Sound captions");
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), captions).changed();
                 });
             } else {
-                changed |= ui.checkbox(&mut gfx.reduce_motion, "Reduce motion").changed();
+                ui.horizontal_wrapped(|ui| {
+                    changed |= ui.checkbox(&mut gfx.reduce_motion, "Reduce motion").changed();
+                    changed |= ui.checkbox(&mut gfx.sound_captions, "Sound captions").changed();
+                });
             }
             // A Trial has the same comfort controls but no route into the
             // rest of Settings (including the machine's admin page).

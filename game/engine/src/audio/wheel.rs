@@ -87,6 +87,12 @@ pub(crate) struct WheelSound {
 }
 
 impl WheelSound {
+    /// The selected voice, heard from one eye. Call after `advance` has
+    /// checked the live face this frame. No second search for captions.
+    pub(crate) fn heard_by(&self, eye: Vec3) -> bool {
+        self.source.is_some_and(|at| gain(eye.distance(centre(at))) > 0.0)
+    }
+
     /// One voice for the nearest pair of local eye and wheel. A second
     /// player at the same mill must never double its loudness or tempo.
     pub(crate) fn advance(

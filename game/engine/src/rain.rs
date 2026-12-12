@@ -86,10 +86,17 @@ impl Effect {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sound {
+    Wash,
+    Patter,
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct View {
     pub(crate) covered: bool,
     cue_left: f32,
+    audible: bool,
 }
 
 impl View {
@@ -109,6 +116,13 @@ pub(crate) struct Rain {
 impl Rain {
     pub(crate) fn view(&self, index: usize) -> Option<View> {
         self.views.get(index).copied()
+    }
+
+    /// Pre-mute target for just this eye. A cave can have the same
+    /// visual shelter as a porch but contribute nothing to the mix.
+    pub(crate) fn sound(&self, index: usize) -> Option<Sound> {
+        let view = self.view(index)?;
+        view.audible.then_some(if view.covered { Sound::Patter } else { Sound::Wash })
     }
 
     fn advance(
@@ -140,15 +154,17 @@ impl Rain {
                     (view.cue_left - dt).max(0.0)
                 };
                 view.covered = covered;
-                if let Some(y) = roof {
-                    // A porch has a soft patter. Far underground, leave
-                    // silence, even when another local player is outside.
-                    if !submerged {
-                        target[1] += share * ((24.0 - (y - eye.y)) / 16.0).clamp(0.0, 1.0);
-                    }
+                // A porch has a soft patter. Far underground, leave
+                // silence, even when another local player is outside.
+                let gain = if submerged {
+                    0.0
+                } else if let Some(y) = roof {
+                    ((24.0 - (y - eye.y)) / 16.0).clamp(0.0, 1.0)
                 } else {
-                    target[0] += share;
-                }
+                    1.0
+                };
+                view.audible = gain > 0.0;
+                target[usize::from(covered)] += share * gain;
             }
         } else {
             self.views.clear();
@@ -170,11 +186,16 @@ impl Rain {
 }
 
 impl crate::GameState {
+    pub(crate) fn rain_effect(&self) -> Effect {
+        Effect::for_view(self.effective_quality().particles, self.graphics.reduce_motion)
+    }
+
     /// Even when no further frame is due (focus loss, Android suspend),
     /// do not leave an infinite source running in the background.
     pub(crate) fn silence_ambience(&mut self) {
         self.rain.levels = [0.0; 2];
         self.wheel_sound = Default::default();
+        self.sound_captions.clear();
         self.audio.set_ambience([0.0; 3]);
     }
 
@@ -190,7 +211,9 @@ impl crate::GameState {
             raining,
             dt,
         );
-        if !self.audio.ambience_enabled()
+        let output = self.audio.ambience_enabled();
+        let captions = self.graphics.sound_captions;
+        if !(output || captions)
             || !matches!(self.mode, crate::GameMode::Playing)
             || !self.window.has_focus()
             || self.handover_holds_play()
@@ -203,7 +226,19 @@ impl crate::GameState {
                 self.players.iter().map(|p| p.player.eye_pos()),
                 dt,
             );
-            self.audio.set_ambience([levels[0], levels[1], wheel]);
+            if captions {
+                self.sound_captions.listen(
+                    self.players.iter().map(|p| p.player.eye_pos()),
+                    &self.rain,
+                    &self.wheel_sound,
+                    web_time::Instant::now(),
+                );
+            } else {
+                self.sound_captions.clear();
+            }
+            // A caption-only listener still stops the actual sources.
+            let mix = if output { [levels[0], levels[1], wheel] } else { [0.0; 3] };
+            self.audio.set_ambience(mix);
         }
         raining
     }
@@ -298,6 +333,37 @@ mod tests {
     }
 
     #[test]
+    fn sound_captions_follow_each_eyes_rain_target_not_the_shared_mix_or_fading_tail() {
+        let mut world = World::new();
+        let registry = BlockRegistry::new();
+        let eyes = [0, 1, 2, 3].map(|x| Vec3::new(x as f32 + 0.5, 65.0, 0.5));
+        world.set_block(1, 70, 0, block::GLASS);
+        world.set_block(2, 70, 0, block::STONE);
+        world.set_block(2, 89, 0, block::STONE);
+        world.set_block(3, 65, 0, block::WATER);
+        let mut rain = Rain::default();
+        let mut captions = crate::sound_captions::Captions::default();
+        let wheel = crate::audio::wheel::WheelSound::default();
+        let now = web_time::Instant::now();
+        let mut frame = |world: &World, raining| {
+            let levels = rain.advance(world, &registry, eyes.into_iter(), raining, 0.05);
+            captions.listen(eyes.into_iter(), &rain, &wheel, now);
+            (levels, [0, 1, 2, 3].map(|i| captions.line(i, now, Effect::Drops)))
+        };
+        let outside = Some("Rain falls");
+        let under = Some("Rain taps above");
+        let (mix, words) = frame(&world, true);
+        assert!(mix.iter().all(|gain| *gain > 0.0));
+        assert_eq!(words, [outside, under, None, None]);
+        world.set_block(1, 70, 0, block::AIR);
+        world.set_block(2, 89, 0, block::AIR);
+        assert_eq!(frame(&world, true).1, [outside, outside, under, None]);
+        let (tail, words) = frame(&world, false);
+        assert!(tail.iter().all(|gain| *gain > 0.0));
+        assert_eq!(words, [None; 4]);
+    }
+
+    #[test]
     fn shelter_fades_at_the_same_rate_on_a_phone_and_a_fast_desktop() {
         let world = World::new();
         let registry = BlockRegistry::new();
@@ -350,6 +416,7 @@ mod tests {
                         let view = View {
                             covered,
                             cue_left: if covered { 1.6 } else { 0.0 },
+                            audible: true,
                         };
                         let effect = Effect::for_view(level, reduce_motion);
                         crate::hud_ui::draw_rain_overlay(ui.ctx(), &viewport, 42, view, effect);
