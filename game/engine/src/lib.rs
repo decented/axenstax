@@ -4884,18 +4884,10 @@ fn run_screenshot(args: &[String]) {
     let proj = glam::camera::rh::proj::directx::perspective(70.0_f32.to_radians(), aspect, 0.1, 300.0);
     let view_proj = proj * view;
 
-    let sun = if args.iter().any(|a| a == "--time") {
-        let (direction, brightness) = crate::camera::compute_sun(world_time);
-        let (r, g, b) = crate::camera::sky_color(brightness);
-        renderer.sky_color = [r as f32, g as f32, b as f32];
-        [direction.x, direction.y, direction.z, brightness]
-    } else {
-        [0.3, 1.0, 0.5, 1.0]
-    };
     let mut camera_uniform = CameraUniform {
         view_proj: view_proj.to_cols_array_2d(),
         camera_pos: [eye.x, eye.y, eye.z, 0.0],
-        sun_dir: sun,
+        sun_dir: [0.3, 1.0, 0.5, 1.0],
         fog: crate::camera::default_fog(),
         params: [1.0, 0.0, 0.0, 0.0],
         cam_right: [1.0, 0.0, 0.0, 0.0],
@@ -4904,6 +4896,12 @@ fn run_screenshot(args: &[String]) {
         bloom_grid: crate::camera::BLOOM_GRID_NEUTRAL,
         carried: crate::camera::CARRIED_LIGHTS_OFF,
     };
+    if args.iter().any(|a| a == "--time") {
+        let sky = crate::camera::Sky::at(world_time);
+        let (r, g, b) = crate::camera::sky_color(sky.brightness);
+        renderer.sky_color = [r as f32, g as f32, b as f32];
+        sky.apply(&mut camera_uniform, sky.brightness, 1.0);
+    }
     // Test hook: `--bloom <level>` forces every bloom cell to that level
     // (0 = grey, 1 = vivid) so the colour grade can be looked at.
     if let Some(level) = args

@@ -4,7 +4,7 @@
 **Date**: 2026-03-03
 **Depends on**: ADR-002 (Tech Stack), Platform Overview (Visual Strategy)
 
-> **AS-BUILT (audit 2026-10-04).** The following sections are **design targets, not shipped**: §4.3 smooth lighting, §4.4 ambient occlusion, §6 the full procedural sky (as built, a camera-bound triangle grades the live horizon colour into a deeper overhead blue; no sun/moon discs, stars or clouds), and §9 post-processing and the HDR glow ("bloom" in the older text; no HDR `Rgba16Float` target). The `smooth_lighting` graphics setting was **removed** (Perf B1, 2026-10-24): nothing ever read it, and the mesher has no smooth-light or AO path to switch (light is per quad). An old settings file that still carries the key loads fine (unknown keys are ignored). Light is per-face block/sky light (`shader.wgsl`).
+> **AS-BUILT (audit 2026-10-04).** The following sections are **design targets, not shipped**: §4.3 smooth lighting, §4.4 ambient occlusion, and §9 post-processing and the HDR glow ("bloom" in the older text; no HDR `Rgba16Float` target). The `smooth_lighting` graphics setting was **removed** (Perf B1, 2026-10-24): nothing ever read it, and the mesher has no smooth-light or AO path to switch (light is per quad). An old settings file that still carries the key loads fine (unknown keys are ignored). Light is per-face block/sky light (`shader.wgsl`).
 
 ---
 
@@ -50,15 +50,15 @@ The renderer queries features at startup and selects the highest available tier.
 
 ### 1.3 Frame Structure
 
-Every frame executes the following render passes in order:
+This diagram shows the tiered design. The live and headless renderers draw the sky at the end of the opaque world pass, before any transparent colour (§6).
 
 ```mermaid
 flowchart TD
     A["Begin Frame"] --> B["Shadow Pass (Tier High only)"]
     B --> C["World Pass (opaque chunks)"]
-    C --> D["World Pass (transparent chunks, sorted back-to-front)"]
-    D --> E["Entity Pass"]
-    E --> F["Sky Pass (drawn behind world via reverse-Z)"]
+    C --> D["Sky at clear depth"]
+    D --> E["World Pass (transparent chunks, sorted back-to-front)"]
+    E --> F["Entity Pass"]
     F --> G["Particle Pass"]
     G --> H["Post-Processing Pass (Tier Mid+)"]
     H --> I["UI Pass (screen-space overlay)"]
@@ -72,7 +72,7 @@ Each pass is a separate `wgpu::RenderPass` or `wgpu::ComputePass` recorded into 
 | Target | Format | Size | Usage |
 |--------|--------|------|-------|
 | Surface texture | `Bgra8UnormSrgb` (preferred) | Window size | Final presentation |
-| Depth buffer | `Depth32Float` | Window size | Depth testing, reverse-Z |
+| Depth buffer | `Depth32Float` | Window size | Depth testing, cleared to 1 (§6) |
 | HDR colour buffer | `Rgba16Float` | Window size | World + entity rendering (Tier Mid+) |
 | Shadow map | `Depth32Float` | 2048x2048 (configurable) | Directional sun shadow (Tier High) |
 
@@ -1250,79 +1250,70 @@ The WebP pages are embedded in the executable. `inventory_art` premultiplies eac
 
 ## 6. Sky & Atmosphere
 
-**As built — in-world polish (2026-10-13):** the opaque world pass first draws
-one oversized sky triangle per viewport, with the same scaled viewport and
-scissor as terrain. It reads only the existing camera binding, writes colour,
-and never writes depth. The headless world pass uses the same pipeline after
-its clear and before terrain. The gradient follows world altitude, reconstructed
-from perspective view-projection rows, so looking around, third-person cameras
-and split-screen do not pin the horizon to the screen. Billboard axes are not
-used because some existing preview cameras leave them at their defaults.
-`Renderer::update_camera` copies the live linear sky horizon RGB into
-`CameraUniform.params.yzw` without changing the uniform layout. Land fog
-(opaque, plants, avatars, paintings and transparent solids) reads the same
-colour, including weather and lightning; water/underwater fog keeps its existing
-colour and range. Zero supplied RGB falls back to the existing day/night formula
-for standalone uniforms. Sky and land fog use the same user brightness control;
-near-white flash colours suppress the blue gradient. The sky/block vertex channels,
-night floor and opaque/entity/avatar lighting remain unchanged. Solid transparent
-surfaces now consume both existing light channels correctly (§2.2).
-This adds no sky textures, HDR targets, shadows, celestial bodies or clouds.
+### 6.1 Drawing the sky
 
+Live, postcard and headless views draw one oversized triangle per viewport
+at the end of the first world pass. Use the same viewport and scissor as
+terrain. Terrain uses `Less` against clear depth 1. After opaque terrain,
+framed cutouts and the opaque texels of transparent solids, the sky draws
+at clip Z = W = 1 with `Equal`, no depth write and no discard. This allows
+early rejection behind solid blocks. Holes and partial glass still have a
+background for the later colour passes. Water and particles draw afterwards.
 
-### 6.1 Procedural Sky
+The perspective view-projection rows give scaled right and up and unit
+forward. Reconstruct rays at the triangle vertices and normalise after
+interpolation. This works for zoom, split screens and free look even on
+paths that supply default billboard axes. There is no extra texture,
+binding, buffer, render pass or draw. The sky uses the same WGSL on web
+and native.
 
-The sky is rendered as a full-screen quad behind all world geometry (using reverse-Z depth, the sky quad is placed at z = 0.0 in clip space). No skybox texture is used; the sky is fully procedural.
+`Renderer::update_camera` supplies the horizon in `CameraUniform.params.yzw`.
+Zero RGB falls back to the existing brightness curve. The sky and land fog
+use the same graded `sky_horizon()` and user brightness. The deeper blue
+gradient fades to the exact fog colour at and below the horizon, where
+all celestial detail disappears. A submerged eye returns the whole
+underwater fog colour (§4.7b) before any celestial shading. Lightning keeps
+its existing brightness and white wash, suppresses the new detail and
+leaves a near-white sky white.
 
-The sky shader computes colour based on the fragment's direction vector:
+### 6.2 Sun, moon and stars
 
-```wgsl
-fn sky_colour(direction: vec3<f32>, sun_dir: vec3<f32>, time_of_day: f32) -> vec3<f32> {
-    let elevation = asin(direction.y);  // -PI/2 to PI/2
+`camera::Sky` uses the effective world time, including day and night locks.
+The old X component was proportional to the negative elevation, so the
+light retraced its morning path in the afternoon. For a turn of 24,000
+ticks with phase `t` in radians, use X = sin(t), Y = sin(t − π/2) /
+√(1 + 0.58²), Z = 0.58 Y. The sun rises east (+X) at 6,000, crosses the
+south at noon and sets west at 18,000. The moon is opposite. The visible
+body lights the world. While both discs are lost in haze (absolute Y below
+0.035), turn the light bearing through south to avoid an abrupt change on
+walls. Keep the actual glow on the solar bearing throughout. The original
+brightness curve and its 0.05 night floor, torch lighting and gameplay
+checks are unchanged.
 
-    // Base sky gradient (zenith to horizon)
-    let zenith_colour = mix(NIGHT_ZENITH, DAY_ZENITH, sun_intensity(time_of_day));
-    let horizon_colour = mix(NIGHT_HORIZON, DAY_HORIZON, sun_intensity(time_of_day));
-    let base = mix(horizon_colour, zenith_colour, smoothstep(0.0, 1.0, elevation / (PI / 2.0)));
+Billboard XYZ remain intact. `cam_right.w` carries the solar X component
+and `cam_up.w` the clarity, positive by day and negative by night. Its
+magnitude is zero for plain preview skies or full cover. The vertex shader
+recovers the signed height from the light's Y component. The two-degree
+solar radius, soft gold halo and directional twilight glow share the same
+ray. The faceted moon has a pale lit edge and a darker face, so the two
+remain distinct without colour. Stars use a fixed hash on the sky's
+stereographic projection with a pixel footprint for antialiasing. No
+screen position, clock or camera translation enters the star pattern.
 
-    // Sunrise/sunset tint near horizon
-    let sunset_factor = sunset_glow(direction, sun_dir, time_of_day);
-    let sky = mix(base, SUNSET_COLOUR, sunset_factor);
+### 6.3 Cloud and cover
 
-    return sky;
-}
-```
+Small stepped banks stand clear of one another in a low band of fair
+daylight. These and the stars are still, including with Reduce motion.
+The sun and moon continue to follow the clock. The first frame uses the
+world's actual rain window. Changes in cover fade the detail over two
+seconds of presentation time, independently of shelter, audio and particle
+settings. Full cover leaves the graded gradient under the existing weather
+tint. The banks cast no shadows and have no effect on weather or wind.
 
-Colour constants:
-
-```text
-DAY_ZENITH   = (0.15, 0.50, 0.95)   Deep blue
-DAY_HORIZON  = (0.60, 0.80, 1.00)   Pale blue
-NIGHT_ZENITH = (0.01, 0.01, 0.05)   Near black
-NIGHT_HORIZON= (0.05, 0.05, 0.15)   Dark blue
-SUNSET_COLOUR= (1.00, 0.45, 0.15)   Orange
-```
-
-### 6.2 Sun and Moon
-
-The sun and moon are rendered as bright discs in the sky pass:
-
-- **Sun**: a circular gradient with a bright white core fading to yellow. Angular radius: 2 degrees. Intensity is clamped to avoid oversaturation (or drives the HDR glow on Tier Mid+).
-- **Moon**: a circular disc with a subtle texture (a 64x64 texture loaded from the resource pack). Rendered only at night.
-
-Sun position is derived from in-game time: `sun_elevation = sin(time_of_day * 2 * PI)`, `sun_azimuth = cos(time_of_day * 2 * PI)`. The moon is opposite the sun.
-
-### 6.3 Cloud Layer
-
-Clouds are rendered as a single horizontal plane at y = 192 (configurable):
-
-- A 2D noise texture (256x256, seamlessly tiling) is sampled at the fragment's xz world position, offset by `time * wind_speed`.
-- Cloud density is thresholded: density > 0.5 = cloud, else transparent.
-- Cloud colour is white, shaded by the sun's vertical angle (darker on the underside at low sun angles).
-- Cloud opacity: 0.7 (semi-transparent).
-- Clouds are rendered in the transparent pass, after opaque world geometry.
-
-Cloud detail is intentionally simple. Volumetric clouds are a future enhancement.
+`camera::sky` checks the full cycle, brightness and projection.
+`rain::tests::sky_clarity` checks the transition with silent output.
+The optional [Millrace sky views](../testing/millrace-walk.md#sky-from-the-quarry)
+check the discs and stars against overcast controls.
 
 ### 6.4 Weather Effects
 
@@ -2966,7 +2957,7 @@ Aspect ratio also matters: a 16:9 window split left-right produces two 8:9 viewp
 
 One depth texture is allocated for the full framebuffer (window_width x window_height). The two viewport renders share it. A dedicated **fullscreen clear pass** runs before any viewport renders:
 
-1. **Fullscreen clear pass** (no scissor rect): `LoadOp::Clear` on both colour (sky blue) and depth (0.0, reverse-Z far value). This clears the entire framebuffer once.
+1. **Fullscreen clear pass** (no scissor rect): `LoadOp::Clear` on both colour (sky blue) and depth (1.0, far plane). This clears the entire framebuffer once.
 2. **All viewport render passes** (Player 0, Player 1, ...): depth attachment `load: Load` — reads existing values without clearing.
 
 Because viewports are geometrically disjoint pixel regions (left half vs right half), Player 1's depth reads will only encounter depth written by Player 1's own draws (or the clear value from the fullscreen pass). Player 0's depth values land in the left half of the texture; Player 1's in the right half. There is no interference.
@@ -3188,7 +3179,7 @@ fn render_frame(
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &renderer.depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), // reverse-Z: clear to 0
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             ..Default::default()
@@ -3202,10 +3193,9 @@ fn render_frame(
             pass.set_index_buffer(renderer.shared_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             pass.draw_indexed(0..chunk.index_count, 0, 0..1);
         }
+        // 9. Finish this pass with the sky at clear depth 1 (§6).
+        draw_sky(&mut pass, &renderer);
     }
-
-    // 9. Sky pass (writes only where depth is 0.0, i.e., no geometry)
-    render_sky_pass(&mut encoder, colour_target, &renderer.depth_view, &renderer);
 
     // 10. World pass (transparent, back-to-front)
     render_transparent_pass(&mut encoder, colour_target, &renderer.depth_view, &transparent_chunks, &renderer);
@@ -3253,7 +3243,7 @@ flowchart TB
     subgraph GPU["GPU Passes"]
         SHADOW["Shadow Pass\n(Tier High)\n2048x2048 Depth"]
         WORLD_O["World Pass: Opaque\nfront-to-back\nHDR / Surface"]
-        SKY_P["Sky Pass\nprocedural sky\nreverse-Z behind world"]
+        SKY_P["Sky draw\nprocedural sky\nclear depth 1"]
         WORLD_T["World Pass: Transparent\nback-to-front\nalpha blend"]
         ENTITY["Entity Pass\ninstanced draw"]
         PARTICLE["Particle Pass\nbillboarded quads"]
@@ -3272,7 +3262,9 @@ flowchart TB
 
 ## Appendix D: Reverse-Z Depth Buffer
 
-The renderer uses a reverse-Z depth buffer for improved floating-point precision at distance:
+This appendix describes an alternative projection. The engine uses a finite
+far plane, clears depth to 1 and draws the sky with `Equal` (§6). Switching
+to reverse-Z would require changing the sky depth and clear together.
 
 - **Depth clear value**: 0.0 (far plane), not 1.0.
 - **Depth compare function**: `wgpu::CompareFunction::Greater` (closer fragments have larger Z).

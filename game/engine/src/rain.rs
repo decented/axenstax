@@ -111,9 +111,15 @@ impl View {
 pub(crate) struct Rain {
     views: Vec<View>,
     levels: [f32; 2],
+    overcast: Option<f32>,
 }
 
 impl Rain {
+    /// Shared weather, independent of roof, particle budget, sound and focus.
+    pub(crate) fn sky_clarity(&self) -> f32 {
+        1.0 - self.overcast.unwrap_or_default()
+    }
+
     pub(crate) fn view(&self, index: usize) -> Option<View> {
         self.views.get(index).copied()
     }
@@ -133,6 +139,12 @@ impl Rain {
         raining: bool,
         dt: f32,
     ) -> [f32; 2] {
+        // Ease the sky over two seconds. Do this before any audio early
+        // return, including a muted player walking out after the rain.
+        // On entry show the actual sky immediately, including a saved storm.
+        let cover = self.overcast.get_or_insert(if raining { 1.0 } else { 0.0 });
+        let change = if raining { dt } else { -dt };
+        *cover = (*cover + 0.5 * change).clamp(0.0, 1.0);
         let mut target = [0.0; 2];
         let seats = eyes.len();
         if raining && seats != 0 {
@@ -247,6 +259,24 @@ impl crate::GameState {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sky_clarity_follows_the_weather_even_without_audio() {
+        let world = World::new();
+        let registry = BlockRegistry::new();
+        let mut rain = Rain::default();
+        let mut step = |wet| {
+            rain.advance(&world, &registry, std::iter::empty(), wet, 0.25);
+            rain.sky_clarity()
+        };
+        assert_eq!(step(true), 0.0, "start in a saved storm");
+        for i in 1..=8 {
+            assert_eq!(step(false), i as f32 / 8.0);
+        }
+        for i in 1..=8 {
+            assert_eq!(step(true), 1.0 - i as f32 / 8.0);
+        }
+    }
 
     #[test]
     fn a_glass_porch_and_a_moving_trapdoor_use_the_actual_column() {

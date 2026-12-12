@@ -1,0 +1,124 @@
+//! The sky and the key light share one arc. Only the brightness is gameplay
+//! data. Keep its clock and curve exact, including the night floor.
+
+use super::CameraUniform;
+use glam::{Vec2, Vec3};
+
+// Southward lean (Z per unit of Y), also in vs_sky. Noon stays close to
+// the old top-face exposure. The horizon is due east at dawn, west at dusk.
+const LEAN: f32 = 0.58;
+
+#[derive(Clone, Copy)]
+pub(crate) struct Sky {
+    pub(crate) brightness: f32,
+    pub(crate) light: Vec3,
+    sun: Vec3,
+}
+
+impl Sky {
+    pub(crate) fn at(world_time: u32) -> Self {
+        let t = (world_time as f32 / 24000.0) * std::f32::consts::TAU;
+        let elevation = (t - std::f32::consts::FRAC_PI_2).sin();
+        let brightness = if elevation > 0.0 { 0.15 + 0.85 * elevation } else { 0.15 + 0.15 * elevation.max(-1.0) };
+
+        // Using cos(t) for X as well as -cos(t) for elevation used to
+        // retrace the morning light in the afternoon. Use quadrature.
+        let up = elevation / (1.0 + LEAN * LEAN).sqrt();
+        let sun = Vec3::new(t.sin(), up, up * LEAN);
+        let mut light = if up >= 0.0 { sun } else { -sun };
+        // When both discs are hidden in the haze, turn the light along the
+        // horizon via south. A hard hand-off would flash east and west walls.
+        if light.y < 0.035 {
+            let k = light.y / 0.035;
+            let blend = k * k * (3.0 - 2.0 * k);
+            let bearing = Vec2::Y.lerp(Vec2::new(light.x, light.z), blend).normalize();
+            let horizontal = bearing * (1.0 - light.y * light.y).sqrt();
+            light.x = horizontal.x;
+            light.z = horizontal.y;
+        }
+        Self { brightness: brightness.clamp(0.05, 1.0), light, sun }
+    }
+
+    /// Two unused billboard components suffice. Light Y always gives the
+    /// absolute height. Keep the sun's own X even in the brief hand-off so
+    /// the twilight glow stays put. Zero clarity leaves just graded sky.
+    pub(crate) fn apply(self, camera: &mut CameraUniform, brightness: f32, clarity: f32) {
+        camera.sun_dir = self.light.extend(brightness).to_array();
+        camera.cam_right[3] = self.sun.x;
+        camera.cam_up[3] = if self.sun.y < 0.0 { -clarity } else { clarity };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::camera::{Camera, CameraMode, compute_sun};
+
+    #[test]
+    fn dawn_is_east_and_dusk_west_for_both_halves_of_the_cycle() {
+        let mut previous = Sky::at(23999);
+        let mut uniform = CameraUniform::from_camera(&Camera::new(Vec3::ZERO, 1.0));
+        for time in 0..24_000 {
+            let sky = Sky::at(time);
+            // Preserve every gameplay threshold bit for bit.
+            let t = (time as f32 / 24000.0) * std::f32::consts::TAU;
+            let height = (t - std::f32::consts::FRAC_PI_2).sin();
+            let old = if height > 0.0 { 0.15 + 0.85 * height } else { 0.15 + 0.15 * height.max(-1.0) };
+            assert_eq!(compute_sun(time).1.to_bits(), old.clamp(0.05, 1.0).to_bits());
+            assert!(sky.light.is_normalized() && sky.sun.is_normalized());
+            assert!(sky.light.y >= 0.0);
+            assert!(previous.light.distance(sky.light) < 0.025, "wall flash at {time}");
+            assert!(previous.sun.distance(sky.sun) < 0.0003, "sky jump at {time}");
+            // Reconstruct the signed orbit exactly as the vertex shader does.
+            sky.apply(&mut uniform, sky.brightness, 0.75);
+            let y = uniform.sun_dir[1].copysign(uniform.cam_up[3]);
+            let disc = Vec3::new(uniform.cam_right[3], y, y * LEAN);
+            assert_eq!(disc, sky.sun);
+            if y.abs() >= 0.035 {
+                assert_eq!(sky.light, if y < 0.0 { -disc } else { disc });
+            }
+            previous = sky;
+        }
+        assert!(Sky::at(6000).sun.distance(Vec3::X) < 1e-6);
+        assert!(Sky::at(18000).sun.distance(Vec3::NEG_X) < 1e-6);
+        for time in [12000, 0] {
+            let light = Sky::at(time).light;
+            assert!(light.z > 0.49 && (0.86..0.87).contains(&light.y));
+        }
+        let shader = include_str!("../shader.wgsl");
+        assert!(shader.contains(&format!("const SKY_LEAN: f32 = {LEAN};")));
+    }
+
+    #[test]
+    fn sky_rays_track_the_render_eye_for_split_orbit_and_zoom() {
+        for (aspect, zoom, mode) in [
+            (16.0 / 9.0, false, CameraMode::FirstPerson),
+            (8.0 / 9.0, true, CameraMode::OverShoulder),
+            (4.0 / 3.0, false, CameraMode::OrbitBehind),
+        ] {
+            let mut camera = Camera::new(Vec3::new(200.5, 70.0, -200.5), aspect);
+            camera.yaw = 1.3;
+            camera.pitch = 0.4;
+            camera.mode = mode;
+            camera.set_zoom(zoom);
+            camera.apply_free_look(0.2, -0.1);
+            let vp = camera.view_projection_matrix();
+            let right = vp.row(0).truncate();
+            let up = vp.row(1).truncate();
+            let forward = vp.row(3).truncate();
+            let ray = |p: Vec2| forward + right * p.x / right.length_squared() + up * p.y / up.length_squared();
+            for at in [Vec2::ZERO, Vec2::new(-0.83, 0.6), Vec2::new(0.97, -0.85)] {
+                // The triangle corners have equal w, so the GPU interpolation is affine.
+                let r = ray(Vec2::NEG_ONE);
+                let d = r
+                    + (ray(Vec2::new(3.0, -1.0)) - r) * (at.x + 1.0) * 0.25
+                    + (ray(Vec2::new(-1.0, 3.0)) - r) * (at.y + 1.0) * 0.25;
+                let clip = vp * d.normalize().extend(0.0);
+                assert!((clip.truncate().truncate() / clip.w).distance(at) < 0.0001);
+                if at == Vec2::ZERO {
+                    assert!(d.distance(camera.orbit_forward()) < 0.0001);
+                }
+            }
+        }
+    }
+}

@@ -16,6 +16,17 @@ The world is **infinite** on X and Z — you can walk forever in any
 horizontal direction. The playable column is 6 chunks tall, so Y is
 clamped between bedrock at the bottom and the sky cap (Y ≈ 96).
 
+## Finding your way by the sky
+
+In clear weather, watch which way the sun is travelling. It rises in
+the east, crosses the southern sky and sets in the west. The pale,
+cut-edged moon follows the same route at night. If the world holds
+day or night still, the sun or moon stays high in the south.
+
+At [Millrace Crossing](millrace-crossing.md), stand on the quarry
+path and look across the water towards the old trees. You’re facing
+west. The last light falls that way.
+
 ## F3 debug overlay
 
 Press **F3** to toggle the debug overlay. It shows:

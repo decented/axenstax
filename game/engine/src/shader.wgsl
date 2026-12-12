@@ -6,7 +6,7 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
-    sun_dir: vec4<f32>,       // xyz = sun direction, w = sky brightness 0-1
+    sun_dir: vec4<f32>,       // xyz = sun or moon light, w = brightness including lightning
     // Spec 39 — distance fog derived from the live render distance (fixes the
     // pop-in bug). xy = terrain fog (start, end); zw = water fog (start, end).
     // Fog "off" pushes all four very far so nothing fades.
@@ -14,7 +14,7 @@ struct CameraUniform {
     // x = user brightness control; yzw = live sky horizon RGB.
     params: vec4<f32>,
     // Particle billboarding (2026-07-05): the camera's world-space right/up
-    // (xyz; w unused). Per-player, so split-screen billboards face each eye.
+    // (xyz). The spare w components carry solar X and signed sky clarity.
     cam_right: vec4<f32>,
     cam_up: vec4<f32>,
     // Living-world bloom (spec 2026-11-08 §2). bloom_origin: xy = world x/z of
@@ -212,39 +212,159 @@ fn world_light(n: vec3<f32>, block_level: f32, sky_level: f32) -> vec3<f32> {
 
 struct SkyOutput {
     @builtin(position) clip: vec4<f32>,
-    @location(0) ndc: vec2<f32>,
+    @location(0) ray: vec3<f32>,
+    @location(1) @interpolate(flat) horizon: vec3<f32>,
+    @location(2) @interpolate(flat) zenith: vec3<f32>,
+    @location(3) @interpolate(flat) sun: vec3<f32>,
+    // Twilight, visible disc, stars, fair-weather cloud.
+    @location(4) @interpolate(flat) weights: vec4<f32>,
 };
+
+const SKY_LEAN: f32 = 0.58; // camera/sky.rs
 
 @vertex
 fn vs_sky(@builtin(vertex_index) vertex: u32) -> SkyOutput {
     var out: SkyOutput;
     let p = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u)) * 2.0 - 1.0;
     out.clip = vec4<f32>(p, 1.0, 1.0);
-    out.ndc = p;
-    return out;
-}
 
-@fragment
-fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
-    // Perspective VP rows encode scaled right/up and unit forward. Recover
-    // the world ray without trusting billboard axes or adding a matrix upload.
+    // Perspective VP rows give scaled right/up and unit forward. The ray
+    // is affine up to normalisation. Do the divisions only at the corners.
     let m = camera.view_proj;
     let right = vec3<f32>(m[0][0], m[1][0], m[2][0]);
     let up = vec3<f32>(m[0][1], m[1][1], m[2][1]);
     let forward = vec3<f32>(m[0][3], m[1][3], m[2][3]);
-    let ray = forward + in.ndc.x * right / max(dot(right, right), 0.0001)
-                      + in.ndc.y * up / max(dot(up, up), 0.0001);
-    let altitude = ray.y / max(length(ray), 0.0001);
-    let horizon = sky_horizon();
-    // Keep the horizon continuous with land fog, with a deeper blue overhead.
-    // Near-white lightning colours remain white throughout the sky.
-    let white = smoothstep(0.8, 0.98, min(horizon.r, min(horizon.g, horizon.b)));
-    let zenith = horizon * mix(vec3<f32>(0.35, 0.55, 0.86), vec3<f32>(1.0), white);
-    var colour = mix(horizon, zenith, smoothstep(0.0, 0.85, altitude));
-    // Under water the sky is past every fog distance: the whole water fog colour.
+    out.ray = forward + p.x * right / max(dot(right, right), 0.0001)
+                      + p.y * up / max(dot(up, up), 0.0001);
+
+    // The identical graded colour goes into land fog. Preserve white flashes.
+    let h = sky_horizon();
+    out.horizon = h;
+    let white = smoothstep(0.8, 0.98, min(h.r, min(h.g, h.b)));
+    out.zenith = h * mix(vec3<f32>(0.35, 0.55, 0.86), vec3<f32>(1.0), white);
+
+    // The signed solar height survives the light's hand-off at the horizon.
+    let y = select(camera.sun_dir.y, -camera.sun_dir.y, camera.cam_up.w < 0.0);
+    out.sun = vec3<f32>(camera.cam_right.w, y, y * SKY_LEAN);
+    out.weights = vec4<f32>(1.0 - smoothstep(0.015, 0.42, abs(y)),
+                            smoothstep(0.035, 0.105, abs(y)),
+                            smoothstep(0.04, 0.35, -y),
+                            smoothstep(-0.04, 0.17, y));
+    return out;
+}
+
+// Stereographic coordinates cover the upper hemisphere without a join or a
+// pole. One jittered point at most per cell. No texture, time or eye position.
+fn starlight(ray: vec3<f32>, pixel: f32) -> f32 {
+    let scale = (1.0 + ray.y) / 30.0;
+    let uv = ray.xz / scale;
+    let cell = vec2<u32>(floor(uv) + 32.0);
+    var h = cell.x + cell.y * 64u;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    h = h ^ (h >> 16u);
+    if ((h & 3u) != 0u) { return 0.0; }
+    let offset = vec2<f32>(f32((h >> 8u) & 255u), f32((h >> 16u) & 255u));
+    let p = (fract(uv) - 0.18 - offset * (0.64 / 255.0)) * scale;
+    let size = f32(h >> 24u) / 255.0;
+    let radius = max(0.0007 + 0.0014 * size * size, pixel * 0.56);
+    let alpha = 1.0 - smoothstep(radius - pixel * 0.56, radius + pixel * 0.56, length(p));
+    return alpha * (0.075 + 0.52 * size * size * size);
+}
+
+fn sky_box(p: vec2<f32>, half_size: vec2<f32>) -> f32 {
+    let q = abs(p) - half_size;
+    return max(q.x, q.y);
+}
+
+// Distant banks like courses of stone. Vary the height and proportions on
+// the four bearings. Leave the gaps open, including at every face boundary.
+fn sky_bank(ray: vec3<f32>, pixel: f32) -> f32 {
+    let across = abs(ray.x) > abs(ray.z);
+    let face = select(ray.xz, ray.zx, across);
+    let u = face.x / face.y;
+    let high = face.y > 0.0;
+    let base = select(0.18, 0.28, high) + select(0.0, 0.06, across);
+    let p = vec2<f32>(u + select(0.14, 0.33, across), ray.y - base);
+    let ledge = sky_box(p, vec2<f32>(0.46, 0.013));
+    let shelf = sky_box(p - vec2<f32>(-0.046, 0.030), vec2<f32>(0.30, 0.020));
+    let crown = sky_box(p - vec2<f32>(0.085, 0.068), vec2<f32>(0.135, select(0.027, 0.046, high)));
+    let strand = sky_box(p - vec2<f32>(0.790, -0.034), vec2<f32>(0.184, 0.009));
+    let edge = min(min(ledge, shelf), min(crown, strand));
+    return (1.0 - smoothstep(-pixel, pixel, edge)) * mix(0.23, 0.50, smoothstep(0.0, 0.038, p.y));
+}
+
+// A pale cut edge, blue earthshine and two small stepped seas on the
+// illuminated side. The moon never reaches the pole, so north stays up.
+fn moon_colour(sky: vec3<f32>, ray: vec3<f32>, moon: vec3<f32>, pixel: f32) -> vec3<f32> {
+    let right = normalize(cross(moon, vec3<f32>(0.0, 1.0, 0.0)));
+    let up = cross(right, moon);
+    let p = vec2<f32>(dot(ray, right), dot(ray, up)) / 0.043;
+    let q = abs(p);
+    let edge = max(max(q.x, q.y), (q.x + q.y) * 0.7071);
+    let aa = pixel / 0.043;
+    let face = 1.0 - smoothstep(0.96 - aa, 0.96 + aa, edge);
+    let dark = length((p - vec2<f32>(0.63, 0.16)) * vec2<f32>(1.30, 0.93));
+    let lit = smoothstep(0.91 - aa, 0.96 + aa, dark);
+    let sea = min(sky_box(p + vec2<f32>(0.46, 0.35), vec2<f32>(0.17, 0.10)),
+                  sky_box(p + vec2<f32>(0.59, 0.19), vec2<f32>(0.09, 0.09)));
+    let stone = vec3<f32>(0.73, 0.85, 0.96) * mix(0.62, 1.0, smoothstep(-aa, aa, sea));
+    return mix(sky, mix(vec3<f32>(0.064, 0.097, 0.18), stone, lit), face);
+}
+
+@fragment
+fn fs_sky(in: SkyOutput) -> @location(0) vec4<f32> {
     if camera_underwater() {
-        colour = underwater_fog_colour();
+        return vec4<f32>(apply_user_brightness(underwater_fog_colour()), 1.0);
     }
+    let ray = in.ray / max(length(in.ray), 0.0001);
+    let base = mix(in.horizon, in.zenith, smoothstep(0.0, 0.85, ray.y));
+    let clarity = abs(camera.cam_up.w);
+    if (clarity == 0.0) {
+        return vec4<f32>(apply_user_brightness(base), 1.0);
+    }
+    // Angular footprint before any per-pixel branch, including split and zoom.
+    let pixel = max(length(dpdy(ray)), 0.00001);
+    var colour = base;
+    if (ray.y > 0.0) {
+        let facing = max(dot(ray, in.sun), 0.0);
+        let warmth = facing * facing * in.weights.x;
+        colour = mix(base, vec3<f32>(0.93, 0.32, 0.095), 0.46 * warmth * facing * facing);
+        if (in.weights.z > 0.0 && ray.y > 0.12) {
+            let stars = starlight(ray, pixel) * in.weights.z * smoothstep(0.12, 0.32, ray.y);
+            colour += vec3<f32>(0.84, 0.91, 1.0) * stars;
+        }
+        let day = camera.cam_up.w > 0.0;
+        let body = select(-in.sun, in.sun, day);
+        let delta = ray - body;
+        let d2 = dot(delta, delta);
+        if (d2 < 0.0484 && in.weights.y > 0.0) {
+            let rim = max(1.0 - d2 / 0.0484, 0.0);
+            let glow = max(1.0 - d2 / 0.0081, 0.0);
+            if (day) {
+                let gold = mix(vec3<f32>(1.0, 0.94, 0.67), vec3<f32>(1.0, 0.65, 0.22), in.weights.x);
+                var sun = mix(colour, gold, rim * rim * 0.18 + glow * glow * 0.36);
+                // Chord of two degrees. A butter-coloured edge around a white heart.
+                let disc = 1.0 - smoothstep(0.0349 - pixel, 0.0349 + pixel, sqrt(d2));
+                let core = mix(vec3<f32>(1.0, 1.0, 0.945), gold, smoothstep(0.00036, 0.0014, d2));
+                sun = mix(sun, core, disc);
+                colour = mix(colour, sun, in.weights.y);
+            } else {
+                var night = colour + vec3<f32>(0.035, 0.055, 0.105) * (rim * rim + glow * glow);
+                if (d2 < 0.0036) {
+                    night = moon_colour(night, ray, body, pixel);
+                }
+                colour = mix(colour, night, in.weights.y);
+            }
+        }
+        if (in.weights.w > 0.0 && ray.y > 0.12 && ray.y < 0.47) {
+            let bank = sky_bank(ray, pixel) * in.weights.w;
+            let cloud = mix(vec3<f32>(0.94, 0.96, 1.0), vec3<f32>(1.0, 0.59, 0.33), warmth);
+            colour = mix(colour, cloud, bank * mix(0.20, 1.0, in.sun.y));
+        }
+    }
+    // Nothing to tint a fogged horizon, or any part of a submerged viewport.
+    colour = mix(base, colour, clarity * smoothstep(0.0, 0.09, ray.y));
     return vec4<f32>(apply_user_brightness(colour), 1.0);
 }
 

@@ -19842,7 +19842,8 @@ impl super::GameState {
         // Uses eff_world_time so time-locked blank-canvas worlds render the
         // correct sky (pinned noon for "day", pinned midnight for "night").
         let eff_world_time_render = self.world.effective_world_time(self.world_time);
-        let (sun_dir, mut sky_brightness) = crate::camera::compute_sun(eff_world_time_render);
+        let sky = crate::camera::Sky::at(eff_world_time_render);
+        let mut sky_brightness = sky.brightness;
         let natural_sky = sky_brightness; // Lightning never blinks a Lighthouse out.
         // Lightning flash (2026-07-05): a decaying white blink layered on the
         // sky brightness — the P1 light split means it also relights terrain.
@@ -20112,6 +20113,7 @@ impl super::GameState {
             }
         }
 
+        let clarity = if flash_white > 0.0 { 0.0 } else { self.rain.sky_clarity() };
         for screen in &screens {
             let pidx = match &screen.content {
                 crate::screen::ScreenContent::LocalPlayer(idx) => *idx,
@@ -20144,7 +20146,7 @@ impl super::GameState {
                 eye.z.floor() as i32,
             );
             camera_uniform.camera_pos[3] = if underwater { 1.0 } else { 0.0 };
-            camera_uniform.sun_dir = [sun_dir.x, sun_dir.y, sun_dir.z, sky_brightness];
+            sky.apply(&mut camera_uniform, sky_brightness, clarity);
             // Spec 39 — fog derived from the live render distance (fixes pop-in
             // when the render-distance dial moves); off pushes fog far away.
             camera_uniform.fog = if self.graphics.fog {

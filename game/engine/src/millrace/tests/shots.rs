@@ -6,6 +6,8 @@ use crate::test_game_harness::HeadlessGame;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod sky;
+
 fn boot() -> HeadlessGame {
     let (meta, pref) = new_world();
     let folder = "millrace-review";

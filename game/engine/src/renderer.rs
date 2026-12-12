@@ -602,7 +602,7 @@ pub struct Renderer {
     /// `resize` when reconfiguring; changed live via `set_present_mode`.
     pub present_mode: wgpu::PresentMode,
     pub render_pipeline: wgpu::RenderPipeline,
-    /// One camera-bound atmospheric triangle before terrain, per viewport.
+    /// One atmospheric triangle per viewport after the opaque depth writes.
     sky_pipeline: wgpu::RenderPipeline,
     pub depth_texture_view: wgpu::TextureView,
     pub camera_bind_group_layout: wgpu::BindGroupLayout,
@@ -4311,10 +4311,8 @@ impl Renderer {
                 ..Default::default()
             });
 
-            render_pass.set_pipeline(&self.sky_pipeline);
-            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
-            render_pass.draw(0..3, 0..1);
             render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
             render_pass.set_bind_group(1, &self.texture_bind_group, &[]);
 
             for gpu_mesh in self.chunk_meshes.values() {
@@ -4332,6 +4330,10 @@ impl Renderer {
                 render_pass.set_index_buffer(gpu_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
             }
+            // Only clear depth remains sky. Glass, water and other blends follow.
+            render_pass.set_pipeline(&self.sky_pipeline);
+            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
+            render_pass.draw(0..3, 0..1);
         }
 
         // --- Micro-models (owner-inbox #18) — draw baked shells so headless
@@ -4812,10 +4814,8 @@ fn render_world_viewport(
 
         pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
         pass.set_scissor_rect(viewport.x, viewport.y, viewport.width, viewport.height);
-        pass.set_pipeline(sky_pipeline);
-        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
-        pass.draw(0..3, 0..1);
         pass.set_pipeline(render_pipeline);
+        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
         pass.set_bind_group(1, texture_bind_group, &[]);
 
         // Nearest section first (Perf B2): the depth test then rejects the
@@ -4864,6 +4864,10 @@ fn render_world_viewport(
             pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
             stats.draw_calls += 1;
         }
+        // Only clear depth remains sky. Glass, water and other blends follow.
+        pass.set_pipeline(sky_pipeline);
+        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     // --- Pass 1.2: Instanced plants (cross billboards, alpha cutout) ---
@@ -5898,7 +5902,8 @@ fn build_blit_resources(
     (pipeline, sampler, bgl)
 }
 
-/// Sky uses only the existing camera binding and never writes terrain depth.
+/// Terrain uses Less against clear depth 1. The sky triangle has z = w = 1
+/// so early depth can skip all covered pixels. It never writes depth.
 fn create_sky_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -5933,7 +5938,7 @@ fn create_sky_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
             depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
+            depth_compare: Some(wgpu::CompareFunction::Equal),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -6882,6 +6887,7 @@ mod shader_tests {
             .map(|(_, f)| f)
             .expect("the shared body shade_block");
         assert!(!may_discard(&module, &entry(&chunk[0]).body), "{} (terrain) must never discard", chunk[0]);
+        assert!(!may_discard(&module, &entry("fs_sky").body), "keep early depth for the sky");
         assert!(!may_discard(&module, &shared.body), "shade_block must never discard");
         assert!(may_discard(&module, &entry("fs_main_cutout").body), "fs_main_cutout cuts out item sprites");
         for name in ["fs_main", "fs_main_cutout"] {
