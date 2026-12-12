@@ -13,6 +13,9 @@ use crate::protocol;
 use crate::test_integration::places_joined::{edit, settle, wire};
 use crate::test_integration::push_joiner::Joiner;
 
+#[cfg(target_os = "linux")]
+mod pressure;
+
 const FOLDER: &str = "millrace-return";
 const DESIGNER: AuthorKey = AuthorKey::Local(1);
 const TOWN: PlaceKey = PlaceKey::new(12, -18);
