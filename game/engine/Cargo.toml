@@ -24,14 +24,13 @@ path = "src/lib.rs"
 
 [dependencies]
 # Cross-platform (native + WASM)
-wgpu = { version = "29", default-features = false, features = ["wgsl", "webgpu"] }
+wgpu = { version = "29", default-features = false, features = ["wgsl", "webgpu", "parking_lot"] }
 winit = "0.30"
 glam = "0.33"
 bytemuck = { version = "1", features = ["derive"] }
 log = "0.4"
 lz4_flex = "0.14"
 ahash = "0.8"
-image = "0.25"
 noise = "0.9"
 # Worldgen purity (Phase B0): structure layouts (villages, hideouts, ravines)
 # use libm's pure-Rust sinf/cosf so a joiner on another OS or on WASM rounds
@@ -45,7 +44,6 @@ serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 web-time = "1"
 egui = "0.34"
-egui-wgpu = { version = "0.34", features = ["winit"] }
 egui-winit = { version = "0.34", default-features = false, features = ["links"] }
 # Signet auth (Spec 1 Phase 1) — BIP-340 Schnorr verification of signed
 # kind-21236 join events. `sha2` moved to workspace-wide (was WASM-only) because
@@ -78,6 +76,9 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 
 # Native-only dependencies
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Native keeps the full image features and egui-wgpu's default platform backends.
+image = "0.25"
+egui-wgpu = { version = "0.34", features = ["winit"] }
 # Native checkpoint import uses atomic no-replace directory rename.
 libc = "0.2"
 # Native re-declares egui-winit WITH the clipboard backend (arboard) + platform
@@ -211,6 +212,16 @@ android_logger = "0.14"
 
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The taster requests BROWSER_WEBGPU only. egui-wgpu's defaults would also
+# enable wgpu/webgl, including its shader translator and GL backend.
+egui-wgpu = { version = "0.34", default-features = false, features = ["winit", "fragile-send-sync-non-atomic-wasm"] }
+# Keep every image 0.25.10 default decoder for imported worlds and skins.
+# "avif" enables the encoder alone (decoding requires "avif-native"). The
+# browser writes only PNG and uses no Rayon thread pool.
+image = { version = "0.25", default-features = false, features = [
+    "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm",
+    "qoi", "tga", "tiff", "webp",
+] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 console_error_panic_hook = "0.1"

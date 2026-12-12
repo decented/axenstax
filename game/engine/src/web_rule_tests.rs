@@ -74,3 +74,37 @@ fn the_web_client_cannot_join_an_arbitrary_url() {
         }
     }
 }
+
+/// Target-specific defaults are easy to re-enable via a shared dependency.
+/// Guard the direct feature choices here. Measure the actual release in bundle-size.mjs.
+#[test]
+fn browser_dependencies_keep_webgpu_and_the_existing_image_readers() {
+    fn features(dep: &toml::Value) -> std::collections::BTreeSet<&str> {
+        assert_eq!(dep["default-features"].as_bool(), Some(false));
+        dep["features"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).collect()
+    }
+
+    let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+    let common = &manifest["dependencies"];
+    let web = &manifest["target"][r#"cfg(target_arch = "wasm32")"#]["dependencies"];
+    for name in ["egui-wgpu", "image"] {
+        assert!(common.get(name).is_none(), "{name} must keep its native defaults off the web");
+    }
+    let gpu = features(&common["wgpu"]);
+    assert!(gpu.contains("webgpu") && gpu.contains("wgsl"));
+    let ui = features(&web["egui-wgpu"]);
+    assert!(ui.contains("winit") && ui.contains("fragile-send-sync-non-atomic-wasm"));
+    for set in [gpu, ui] {
+        assert!(!set.contains("webgl") && !set.contains("default"));
+    }
+
+    let image = features(&web["image"]);
+    for reader in [
+        "bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "tga", "tiff", "webp",
+    ] {
+        assert!(image.contains(reader), "lost the {reader} decoder");
+    }
+    for unused in ["default", "default-formats", "avif", "rayon"] {
+        assert!(!image.contains(unused), "browser enabled image/{unused}");
+    }
+}

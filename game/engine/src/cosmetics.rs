@@ -78,7 +78,7 @@ pub fn encode_skin_png(rgba: &[u8]) -> Result<Vec<u8>, String> {
     let img = image::RgbaImage::from_raw(64, 64, rgba.to_vec())
         .ok_or_else(|| "Couldn't build the skin image.".to_string())?;
     let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))
         .map_err(|e| format!("Couldn't save the skin: {e}"))?;
     Ok(png)
 }
