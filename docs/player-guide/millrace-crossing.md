@@ -22,6 +22,16 @@ Follow the old sleepers to the pier. The wooden hatch between the pale boards ta
 
 Walk back over the hatch for the short way to the fire. For the long way, stand in the middle of the hatch, look down and press **Use** with an empty hand. You’ll drop two blocks onto the beach. You can close the hatch from below, even in the rain. Walk out with the sea on your left and climb the pale steps under the oak.
 
+## The sailmaker’s beds
+
+On the way to the pier, look down to your right beside the sleepers. Between two strips of slate, one hemp plant has [blight](blight.md). It can turn its neighbour grey too. Pull out every grey stem. They give nothing back. Across the water, poppies between hemp plants stop blight passing along the row.
+
+Pick two blue cornflowers outside the bothy for seeds. Harvest four full-grown hemp plants and a poppy. Hold seeds and press **Use** on top of the empty tilled soil. Try a cornflower beside hemp where the grey stems stood. Replant the other gaps with the rest of the seeds. In daylight beside water, a new crop can ripen in about 15 seconds.
+
+At the bothy table, make [Canvas](dyes-fibre-and-magnesium.md) from four Hemp Fibre in a square. Turn the poppy into Red Dye. Stack dye above canvas above a stick. Stand under the gap in the lower red stripe on the pier and place your sail against the underside of the white one.
+
+Two of the ten boards make sticks, leaving you one board short of a full bridge repair. You could gather more wood, use blue dye for a visible patch or leave the tear and make rope instead.
+
 ## Run the mill
 
 Climb the right bank to the wheel under the steep slate roof. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.

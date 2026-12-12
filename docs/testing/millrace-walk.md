@@ -93,3 +93,39 @@ Use `shore-05-cast`, `shore-06-home` and `shore-07-spar` to check the
 western horizon, the way back under the oak and the lamp at night.
 The captures show the scenery. Test the controls, fishing and guest
 interaction on the walk.
+
+## The sailmaker's beds
+
+Use fresh Survival Crossings with commands off. Try the short phone and
+4:3 views with sound off. Follow the sleepers from the fire to the pier.
+
+1. Go straight down. Can you spot the sign and the grey plant between the
+   strips of slate? Pull it early. The adjacent hemp should stay healthy.
+2. On a second Crossing leave the beds alone for a minute nearby. Look for
+   two grey stems, four healthy hemp and two poppies. With the stone rim
+   and water intact the infection has nowhere else to go. Walking on to
+   the pier or ignoring the beds should cost nothing.
+3. Pick two cornflowers by the bothy. Pull the grey stems, harvest the
+   four ripe hemp plants and one poppy. Sow a cornflower beside hemp in
+   the sick pair's place. Mix the remaining seeds into the other gaps.
+   Save and return while the plants are small. Give them about 15 seconds
+   of daylight near the water. Check the flowers and tall hemp return.
+   A patch this small need not change the visible mood of the whole bank.
+4. Follow the [sail recipe](../player-guide/millrace-crossing.md#the-sailmakers-beds).
+   Check the table uses four fibres and the patch fits from the pier
+   without scaffolding. Save, return and check a guest sees your repair
+   and plants. An older Crossing should gain neither the beds nor the sign.
+
+The shore capture above includes `shore-02a-sail-beds`. From `game/engine`,
+run the following through the local build wrapper where installed.
+
+```sh
+cargo test --lib millrace::tests::sail_beds -- --test-threads=1
+```
+
+The CPU fixture compares both actions from tick 897. The first natural
+spread on this loaded bank occurs at tick 900, about 45 seconds at 20 Hz.
+It compares Bloom’s ecology term for the whole region. It checks walking
+and reach separately and moves the player between those positions. It
+calls the chest transfer and crafting rules directly. Check aiming, reading
+the sign, inventory controls and joined play by hand.

@@ -121,6 +121,7 @@ pub(crate) fn install(world: &mut World, ecs: &mut hecs::World, bg: &BiomeGenera
     site.millrace();
     site.quarry_walk();
     site.torn_sail();
+    site.sail_beds();
     site.fit_out();
     crate::cart::spawn_cart(ecs, cell(HOME));
     true

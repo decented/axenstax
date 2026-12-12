@@ -9,12 +9,15 @@ use crate::block::{
 use crate::meta::{self, Facing};
 
 pub(super) const HATCH: Cell = (-13, -3, -14);
+pub(super) const BLIGHT: Cell = (-12, -3, -8);
+pub(super) const BEDS_SIGN: Cell = (-12, -3, -6);
 
 /// The foreshore lies two blocks below the pool. Leave sea level (−5)
 /// and everything beneath it alone, including the sand under the hatch.
 pub(super) fn contains((x, y, n): Cell) -> bool {
     match n {
         -15..=-13 => (-22..=-9).contains(&x) && (-4..=7).contains(&y),
+        -9..=-4 if (-15..=-11).contains(&x) => (-4..=-3).contains(&y),
         -12..=-1 => (-10..=-9).contains(&x) && (-3..=-1).contains(&y),
         4..=5 => (-15..=-14).contains(&x) && (-2..=-1).contains(&y),
         _ => false,
@@ -22,6 +25,39 @@ pub(super) fn contains((x, y, n): Cell) -> bool {
 }
 
 impl Site<'_> {
+    /// Grey hemp and its one exposed neighbour lie between stone
+    /// crosspieces, the path and water. The other beds can still
+    /// supply enough fibre and dye for a red sail on a late visit.
+    pub(super) fn sail_beds(&mut self) {
+        use crate::block::{
+            AIR, BLIGHTED_CROP, FIELD_POPPY, HEMP_STAGE_0, HEMP_STAGE_1, HEMP_STAGE_2, HEMP_STAGE_3, SLATE,
+            TILLED_SOIL, WATER,
+        };
+        for n in -9..=-4 {
+            for x in -15..=-11 {
+                // Step down one block off the path onto the pale rim.
+                // A pair of dark crosspieces brackets the affected bed.
+                let at = (x, -3, n);
+                let (base, above) = match at {
+                    BLIGHT => (TILLED_SOIL, BLIGHTED_CROP),
+                    (-12 | -14, _, -7) => (TILLED_SOIL, HEMP_STAGE_2),
+                    (-12, _, -5) => (TILLED_SOIL, HEMP_STAGE_0),
+                    (-14, _, -5) => (TILLED_SOIL, HEMP_STAGE_3),
+                    (-14, _, -6 | -8) => (TILLED_SOIL, FIELD_POPPY),
+                    (-14, _, -9) => (TILLED_SOIL, HEMP_STAGE_1),
+                    (-13, _, -8..=-5) => (WATER, AIR),
+                    (-12, _, -9 | -6) | (-13, _, -9 | -4) => (SLATE, AIR),
+                    _ => (LIMESTONE, AIR),
+                };
+                self.put((x, -4, n), base);
+                self.put(at, above);
+            }
+        }
+        self.0.set_meta(cell(BLIGHT), crate::blight::CropKind::Hemp.index());
+        self.sign(BEDS_SIGN, "Sailmaker's beds\nPull grey hemp. Sow a mix.\nHemp for canvas. Poppy for red.");
+        self.0.set_meta(cell(BEDS_SIGN), meta::with_facing(0, Facing::East));
+    }
+
     pub(super) fn torn_sail(&mut self) {
         // Two steps down from the bothy door. Leave the sand between
         // the old sleepers and pick up the same limestone at the grove.
