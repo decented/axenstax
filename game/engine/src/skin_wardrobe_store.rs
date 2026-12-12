@@ -85,7 +85,7 @@ fn rgba_to_png(rgba: &[u8]) -> Result<Vec<u8>, String> {
     let img = image::RgbaImage::from_raw(64, 64, rgba.to_vec())
         .ok_or_else(|| "skin must be 64×64 RGBA (16384 bytes)".to_string())?;
     let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+    img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png))
         .map_err(|e| format!("encode skin png: {e}"))?;
     Ok(png)
 }
@@ -304,6 +304,19 @@ mod tests {
 
     fn solid(v: u8) -> Vec<u8> {
         vec![v; 64 * 64 * 4]
+    }
+
+    #[test]
+    fn direct_png_skins_preserve_wardrobe_and_export_bytes() {
+        let pixels = image::RgbaImage::from_fn(64, 64, |x, y| {
+            image::Rgba([(x * 4) as u8, (y * 4) as u8, 31, [0, 127, 255][(x % 3) as usize]])
+        });
+        let mut previous = Vec::new();
+        pixels.write_to(&mut std::io::Cursor::new(&mut previous), image::ImageFormat::Png).unwrap();
+        let saved = rgba_to_png(&pixels).unwrap();
+        assert_eq!(saved, previous);
+        assert_eq!(crate::cosmetics::encode_skin_png(&pixels).unwrap(), previous);
+        assert_eq!(decode_skin_64(&saved).unwrap(), pixels.into_raw());
     }
 
     #[test]

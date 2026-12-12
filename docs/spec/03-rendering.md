@@ -128,6 +128,12 @@ Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`
 
 ### 1.6 WASM-Specific Considerations
 
+- **Web bundle.** The browser requests WebGPU and uses WGSL. Keep the unused WebGL
+  backend out of the taster through target-specific `egui-wgpu` features. Keep all
+  image readers available in 0.5.4, including JPEG and WebP. The browser omits the
+  unused AV1 encoder and Rayon. Skin export, wardrobe storage and postcards select
+  the PNG encoder directly on all platforms. Native dependency defaults stay intact.
+  `tools/smoke/bundle-size.mjs` measures the built bundle against the 5 MiB Brotli target.
 - **No threads in base WebGPU.** Chunk meshing runs on the main thread or via Web Workers posting `ArrayBuffer` back to the main thread. The mesh upload path is identical (`queue.write_buffer`) but the data arrives from a worker via `postMessage` with transferable buffers.
 - **Memory pressure.** WASM heaps are typically limited to 2--4 GB. The renderer tracks total GPU buffer allocations and enforces a configurable ceiling (default 512 MB for WASM, 2 GB for native).
 - **requestAnimationFrame.** On web the render loop is driven by `requestAnimationFrame` (capped at display refresh), not a spin loop.
