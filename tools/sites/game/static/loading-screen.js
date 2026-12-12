@@ -50,7 +50,7 @@
           kEl.className = 'k ' + (isNew ? 'new' : 'tip');
           kEl.textContent = isNew ? '✨ NEW — NEEDS TESTING' : '💡 TIP';
           tEl.textContent = c.title || '';
-          bEl.textContent = c.body || '';
+          bEl.textContent = (navigator.maxTouchPoints > 0 && c.touch) || c.body || '';
         }
 
         function advance() {

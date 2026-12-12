@@ -36,6 +36,17 @@ pub struct LoadingCard {
     pub kind: CardKind,
     pub title: String,
     pub body: String,
+    /// The browser's download card uses the same override on a touchscreen.
+    pub touch: Option<String>,
+}
+
+impl LoadingCard {
+    fn for_device(mut self, touch: bool) -> Self {
+        if touch && let Some(text) = self.touch.take() {
+            self.body = text;
+        }
+        self
+    }
 }
 
 /// Parse the bundled card JSON.
@@ -118,7 +129,12 @@ pub struct LoadingState {
 
 impl LoadingState {
     pub fn new(world_name: String) -> Self {
-        let cards = parse_cards(CARDS_JSON).unwrap_or_default();
+        Self::for_device(world_name, crate::touch_input::is_touch_device())
+    }
+
+    fn for_device(world_name: String, touch: bool) -> Self {
+        let cards: Vec<_> = parse_cards(CARDS_JSON).unwrap_or_default()
+            .into_iter().map(|card| card.for_device(touch)).collect();
         // Seed the first shuffle off the world name so different worlds open on
         // different tips, but a given world is stable within a session.
         let seed = world_name
@@ -313,6 +329,23 @@ mod tests {
     }
 
     #[test]
+    fn touch_loading_tips_describe_the_controls_on_screen() {
+        let keys = LoadingState::for_device("Island".into(), false);
+        let touch = LoadingState::for_device("Island".into(), true);
+        assert_eq!(keys.order, touch.order);
+        let see = keys.cards.iter().position(|c| c.title == "See yourself").unwrap();
+        assert!(keys.cards[see].body.contains("F5"));
+        assert!(touch.cards[see].body.contains("Tap View"));
+        for card in touch.cards {
+            let tip = card.body;
+            assert!(!tip.trim().is_empty());
+            for key in ["Press ", "F5", "click", "Ctrl", "Shift", "Esc ", "Space", "scroll wheel", "number keys"] {
+                assert!(!tip.contains(key), "Touch tip {} mentions {key}", card.title);
+            }
+        }
+    }
+
+    #[test]
     fn diamond_age_lore_tips_present() {
         // Moonshot Phase A (theme capture) — the Diamond-Age lore cards seed
         // the founding-myth setting diegetically. Titles are the stable key;
@@ -337,7 +370,7 @@ mod tests {
             .iter()
             .map(|c| crate::copy_lint::Item {
                 at: format!("loading card '{}'", c.title),
-                text: format!("{} {}", c.title, c.body),
+                text: format!("{} {} {}", c.title, c.body, c.touch.as_deref().unwrap_or_default()),
             })
             .collect();
         assert!(items.len() > 10, "the card scan must cover the real deck");
@@ -353,7 +386,7 @@ mod tests {
         // no card claims it.
         let cards = parse_cards(CARDS_JSON).expect("bundled cards parse");
         for c in &cards {
-            let text = format!("{} {}", c.title, c.body).to_lowercase();
+            let text = format!("{} {} {}", c.title, c.body, c.touch.as_deref().unwrap_or_default()).to_lowercase();
             for banned in [
                 "tell us", "let us know", "report", "feedback", "your notes",
                 "/bug", "/idea", "needs testing", "gamepad", "controller",

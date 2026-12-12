@@ -96,6 +96,50 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
 }
 
 #[test]
+fn final_sync_failure_then_mining_and_retry_cannot_duplicate_a_paid_plank() {
+    for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
+        let _guard = save::WorldsRootGuard::new("undo-final-sync");
+        let root = save::world_dir("w");
+        let mut w = previous("w");
+        w.set_block(1, 81, 1, block::OAK_PLANKS);
+        w.set_placed(1, 81, 1, true);
+        assert!(!w.knows_disk_chunk((0, 5, 0)));
+        {
+            // Sync the undo decision and live files, then fail the commit sync.
+            let fault = fsync::tests::fail_directory_on_match(&root, 3);
+            let error = write_as("w", &w, target).unwrap_err();
+            assert!(error.contains("directory sync failure"), "{target:?}: {error}");
+            assert_eq!(fault.failures(), 1);
+            assert!(!pending(&root).unwrap());
+            assert!(root.join(PREP).is_dir());
+            assert!(target.dir(&root).join("chunks/0_5_0.chunk").is_file());
+            let undo = root.join(PREP).join("manifest");
+            let before = fs::read(&undo).unwrap();
+            assert!(write_as("w", &w, target).is_err());
+            assert!(!pending(&root).unwrap());
+            assert_eq!(fs::read(undo).unwrap(), before);
+        }
+
+        // Keep playing without reloading. Move that section's only block into
+        // a chest, then unload the column before retrying the failed save.
+        let mut chest = crate::chest::ChestData::new();
+        chest.slots[0] = Some(crate::item::ItemStack::new_block(w.get_block(1, 81, 1), 1));
+        w.set_block(1, 81, 1, block::AIR);
+        w.set_block(33, 65, 1, block::CHEST);
+        w.insert_chest((33, 65, 1), chest);
+        assert!(w.evict_column(0, 0));
+        write_as("w", &w, target).unwrap();
+        let back = loaded("w", target);
+        assert_eq!(back.get_block(1, 81, 1), block::AIR, "{target:?}");
+        assert_eq!(back.get_block(1, 65, 1), block::STONE);
+        assert_eq!(back.get_block(33, 65, 1), block::CHEST);
+        let chest = back.chest_at((33, 65, 1)).unwrap();
+        assert_eq!(chest.slots[0], Some(crate::item::ItemStack::new_block(block::OAK_PLANKS, 1)));
+        assert!(!root.join(PREP).exists());
+    }
+}
+
+#[test]
 fn recovered_mined_section_keeps_one_plank_in_the_bag_even_after_interrupted_supersession() {
     use crate::item::ItemStack;
 

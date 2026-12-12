@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "smoke": "node smoke.mjs",
+    "loading": "node loading-screen.mjs",
     "size": "node bundle-size.mjs"
   },
   "dependencies": {

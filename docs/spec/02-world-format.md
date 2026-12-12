@@ -2483,7 +2483,11 @@ work (`joiner_stage.rs`). No format changed.
    about to commit), written last, then the directory and the world folder fsynced. A stage
    with a marker is whole. A host's autosave also tags its stage with
    `joiners.new/autosave`, so identical world bytes cannot make a manual open
-   publish an autosave's sidecars.
+   publish an autosave's sidecars. The first primary save, the only save
+   staged outside the undo journal, writes `joiners.new/primary` before the
+   digest. If it stops before committing `world.dat`, an earlier autosave
+   with identical world bytes cannot publish changes made only to visitors'
+   bags. Older untagged stages still use the digest alone.
 2. Commit the generation as in §8.4. The first save commits at the rename
    of `world.dat`. A later save must also finish its undo transaction.
 3. Publish: rename each staged record into `joiners/` (behind the late-save fence), fsync
@@ -3640,7 +3644,15 @@ against the slice before allocating.
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
     3. Rename the undo directory back to the preparation name and sync the world folder.
-       Only then may cleanup remove the backups. The presence of `.save-undo/` always
+       The running session records the newly written sections as soon as the
+       rename succeeds. A failed final sync still reports a save error. Previously
+       a player who mined out a new section before retrying could keep the goods
+       and get the block back on reload. If `.save-preparing/` remains, sync
+       the world folder before selecting or publishing player records, setting
+       aside orphaned autosave files or reusing that directory. A sync of
+       `autosave/` alone cannot confirm the decision in its parent. Until this
+       succeeds, leave the records and backups in place and report the error.
+       The presence of `.save-undo/` always
        selects rollback, including after a second interruption. An ordinary open, lobby
        listing, metadata edit or later save completes recovery before using the world.
        Check all required entries and backup files before applying a recovered manifest.
