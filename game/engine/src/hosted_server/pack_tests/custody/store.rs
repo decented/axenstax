@@ -117,3 +117,70 @@ fn d2c2_native_cargo_rechecks_the_body_and_exports_only_its_marker() {
         assert!(!plan_store::is_held(id));
     });
 }
+
+#[test]
+fn d2c2_joined_pack_preflight_checks_actual_holdings_before_reserving_a_move() {
+    let _root = save::WorldsRootGuard::new("d2c2-visitor-store");
+    let visitor = Drawing::new(84, "Visitor's barn");
+    let id = marker(&visitor.0);
+    let stranger = Drawing::new(85, "Other design");
+    let bundled = PlanData::debug_3x3_stone();
+    let bundled_id = marker(&bundled);
+    let held = [
+        stranger.stack(false),
+        ItemStack {
+            item: Item::Plan(bundled),
+            count: 1,
+        },
+        visitor.stack(true),
+        visitor.stack(true),
+    ];
+    let check = |operation| crate::pack_client::retain_pack_holdings(held.iter(), &operation);
+    let path = plan_store::root_for_test().join(hex::encode(id));
+
+    plan_store::remember_checked(&visitor.0, 0).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    // The cache alone would accept this. A storage fault stops the press
+    // and the real Plan stays here. After repair Close only remembers it.
+    assert!(check(PackOperation::Open).is_err());
+    assert_eq!(held[2], visitor.stack(true));
+    assert!(!plan_store::is_held(id));
+    std::fs::remove_dir(&path).unwrap();
+    check(PackOperation::Close { incarnation: 1 }).unwrap();
+    assert!(!plan_store::is_held(id));
+
+    // A pending take in another game wrote this body. It has no grant.
+    std::fs::remove_file(&path).unwrap();
+    let (pin, stored) = plan_store::pin_sent(&visitor.0).unwrap();
+    assert_eq!(stored, plan_store::Stored::Wrote);
+    assert!(!plan_store::is_held(id));
+    check(PackOperation::Open).unwrap();
+    assert!(plan_store::unpin(&pin, true));
+    assert!(plan_store::is_held(id));
+    visitor.check(&plan_store::resolve(id).unwrap());
+
+    #[cfg(not(windows))]
+    {
+        // Both the file and flag now exist. One check syncs the directory
+        // twice. A duplicate read for the second copy would hit this fault.
+        let fault = crate::fsync::tests::fail_directory_on_match(&plan_store::root_for_test(), 3);
+        check(PackOperation::Open).unwrap();
+        assert_eq!(fault.failures(), 0);
+    }
+
+    for missing in [false, true] {
+        if missing {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            std::fs::write(&path, b"broken").unwrap();
+        }
+        assert!(plan_store::resolve(id).is_none());
+        check(PackOperation::Open).unwrap();
+        visitor.check(&plan_store::resolve(id).unwrap());
+    }
+    for absent in [marker(&stranger.0), bundled_id] {
+        assert!(!plan_store::file_present(absent));
+        assert!(!plan_store::is_held(absent));
+    }
+}
