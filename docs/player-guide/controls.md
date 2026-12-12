@@ -160,7 +160,9 @@ Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for 
 
 On desktop, press a direction on the D-pad to highlight **Play** or **Create a world** on Home. Press **A** (cross) to choose. For a new world, press it again on **Create & Play** to use an automatic name. Give the first player the pad that opened the world. Another player can join local play with **A** on the next pad.
 
-On the Controls card, scroll with the D-pad and close with **A** or **B** (circle). Press **Start** to pause. The gold outline shows your selection. Press **B** to go back one screen or resume from Pause.
+To start **Millrace Crossing** from a fresh Create screen, press **Down** twice to reach **Normal**, then **Left** to wrap to **Millrace Crossing**. Press **A** to select it. Press **Up** twice to return to **Create & Play**, then **A** to start.
+
+On the Controls card, scroll with the D-pad and close with **A** or **B** (circle). Press **Start** to pause. The gold outline shows your selection. Press **B** to go back one screen or resume from Pause. If you held a trigger while a menu was open, release it before using it again.
 
 | Input | Action |
 |---|---|

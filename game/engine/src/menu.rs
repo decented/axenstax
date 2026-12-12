@@ -3,6 +3,8 @@
 //! Main menu: world cards with metadata, selection, action bar, dialogs
 //! for create/edit/delete/fork. Pause menu: simplified (no delete).
 
+pub(crate) mod create_pad;
+
 use crate::brand;
 use crate::save::{self, WorldEntry, WorldMeta};
 
@@ -3291,7 +3293,8 @@ pub(crate) fn scrolling_panel(
                         let close = egui::Button::new(egui::RichText::new(dismiss).size(16.0).color(TEXT_COLOR))
                             .min_size(egui::vec2(width, crate::ui_safe_area::HIT))
                             .fill(if confirm.is_some() { brand::SURFACE_HOVER } else { brand::FOREST });
-                        if ui.add(close).clicked() {
+                        let dismiss = ui.add(close);
+                        if dismiss.clicked() {
                             action = PanelAction::Dismiss;
                         }
                         if let Some(label) = confirm {
@@ -3299,6 +3302,7 @@ pub(crate) fn scrolling_panel(
                                 .min_size(egui::vec2(ui.available_width().min(180.0), crate::ui_safe_area::HIT))
                                 .fill(brand::FOREST);
                             let confirm = ui.add(create);
+                            create_pad::header(ctx, confirm.id, dismiss.id);
                             if ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_open_create"))) == Some(ctx.cumulative_pass_nr()) {
                                 confirm.request_focus();
                             }
@@ -3426,6 +3430,7 @@ fn create_choices<T: Copy + PartialEq>(
     current: T,
     choices: &[(T, &str)],
     min_width: f32,
+    mut pad_row: Option<&mut create_pad::Choices>,
 ) -> Option<T> {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(label).size(15.0).strong().color(TEXT_COLOR));
@@ -3446,7 +3451,11 @@ fn create_choices<T: Copy + PartialEq>(
                         egui::Stroke::new(1.0_f32, brand::BORDER)
                     })
                     .corner_radius(egui::CornerRadius::same(6));
-                if ui.add_sized(egui::vec2(side, crate::ui_safe_area::HIT), button).clicked() {
+                let choice = ui.add_sized(egui::vec2(side, crate::ui_safe_area::HIT), button);
+                if let Some(row) = pad_row.as_deref_mut() {
+                    row.add(choice.id, selected);
+                }
+                if choice.clicked() {
                     picked = Some(value);
                 }
             }
@@ -3508,9 +3517,11 @@ fn draw_create_dialog(
             }
         });
 
+        let mut mode_buttons = create_pad::Choices::default();
+        let mut world_buttons = create_pad::Choices::default();
         if let Some(value) = create_choices(ui, "Game mode", *creative, &[
             (false, "Survival"), (true, "Creative"),
-        ], 110.0) {
+        ], 110.0, Some(&mut mode_buttons)) {
             *creative = value;
             if value && world_type == crate::millrace::OPTION {
                 *world_type = "normal".into();
@@ -3525,12 +3536,13 @@ fn draw_create_dialog(
             (crate::millrace::OPTION, crate::millrace::NAME),
         ];
         let choices = if *creative { &worlds[..worlds.len() - 1] } else { &worlds[..] };
-        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), choices, 154.0) {
+        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), choices, 154.0, Some(&mut world_buttons)) {
             if value == "flat" {
                 *mobs_enabled = false;
             }
             *world_type = value.to_owned();
         }
+        create_pad::record(ctx, mode_buttons, world_buttons);
         if world_type == crate::millrace::OPTION {
             ui.label(egui::RichText::new(
                 "A broken bridge and a still wheel. Run the cart to the quarry or the fishing landing.",
@@ -3546,7 +3558,7 @@ fn draw_create_dialog(
                 ("none", "None"), ("grass", "Grass"), ("sand", "Sand"), ("stone", "Stone"),
                 ("dirt", "Dirt"), ("snow", "Snow"), ("water", "Water"),
             ];
-            if let Some(value) = create_choices(ui, "Ground", ground.as_str(), &materials, 80.0) {
+            if let Some(value) = create_choices(ui, "Ground", ground.as_str(), &materials, 80.0, None) {
                 *ground = value.to_owned();
             }
             if ground == "water" {
@@ -3555,17 +3567,17 @@ fn draw_create_dialog(
             }
             if let Some(value) = create_choices(ui, "Time", time_lock.as_str(), &[
                 ("cycle", "Cycle"), ("day", "Day"), ("night", "Night"),
-            ], 78.0) {
+            ], 78.0, None) {
                 *time_lock = value.to_owned();
             }
-            if let Some(value) = create_choices(ui, "Mobs", *mobs_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+            if let Some(value) = create_choices(ui, "Mobs", *mobs_enabled, &[(true, "On"), (false, "Off")], 80.0, None) {
                 *mobs_enabled = value;
             }
         }
 
         if create_has_a_turn(*creative, world_type) {
             let choices = PACE_CHOICES.map(|(value, name, _)| (value, name));
-            if let Some(value) = create_choices(ui, "Pace", *pace, &choices, 82.0) {
+            if let Some(value) = create_choices(ui, "Pace", *pace, &choices, 82.0, None) {
                 *pace = value;
             }
             if let Some((_, _, line)) = PACE_CHOICES.iter().find(|c| c.0 == *pace) {
@@ -3575,7 +3587,7 @@ fn draw_create_dialog(
         } else {
             ui.label(egui::RichText::new("This kind of world has no turn.").size(15.0).color(DIM_TEXT));
         }
-        if let Some(value) = create_choices(ui, "Commands", *commands_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+        if let Some(value) = create_choices(ui, "Commands", *commands_enabled, &[(true, "On"), (false, "Off")], 80.0, None) {
             *commands_enabled = value;
         }
     });

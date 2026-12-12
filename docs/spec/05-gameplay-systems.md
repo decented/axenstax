@@ -5291,6 +5291,12 @@ used once even if several ticks run together. Holding A remains continuous.
 Menu presses and the A that joins a seat cannot jump, rise or arm a later
 flight toggle. Pause, loss of focus and disconnection cancel pending edges.
 Disconnect clears the old sticks, triggers and toggles before reuse.
+A trigger held through a menu, a seat's own modal panel or joining stays
+inactive until that trigger reaches 0.5 or less. Each trigger rearms
+independently, for both the frame and tick paths. A Start or Back that
+resumes play consumes this poll's button edges on all seats, including a
+spare pad's join press. If a pad disconnects during play, simultaneous
+controller presses cannot dismiss the resulting pause.
 
 **Menu navigation.** Inject paired key presses and releases before
 `Context::begin_pass`. The first direction on Home or Your worlds uses the
@@ -5298,6 +5304,14 @@ page's primary action instead of tabbing to an unrelated header control.
 Opening Create with A focuses **Create & Play** for the auto-name route.
 This request lasts only for the next egui pass. A pointer click owns its
 pass and cannot also activate a focused lobby button via the pad.
+From the pinned actions, D-pad down visits the selected game mode, then
+the selected world type. Up reverses this and returns to **Create & Play**.
+Left and right wrap through each group in reading order, even when the
+choices span several lines. Scroll the focused choice into view. Only use
+the preceding Create pass's visible set of buttons, including the Survival
+restriction on Millrace Crossing. Optional text fields and lower settings
+retain normal egui focus handling. A direction and A in one menu poll
+move focus without activating a button.
 Keyboard entry keeps its normal field focus. Start opens Pause on **Resume**.
 Where a confirmation needs a focus seed, prefer **Go Back**. Other surfaces
 can seed with Tab. Use directional arrows from there. A confirms with Enter.
@@ -5335,6 +5349,15 @@ Player assignment follows two simple rules:
 
 1. **Whoever pressed Play on the main menu is Player 1** (keyboard+mouse, or controller if they clicked Play with A).
 2. **Any unowned controller that presses A joins as the next player** (up to 4 total). No popup, no prompt, no configuration dialog. The controller that pressed A is the one bound to the new character — the per-tick intent collector uses the same formula (`local_join::expected_controller_index`).
+
+On desktop, the first connected pad drives the lobby. When it confirms
+Play, move its device ID and input state together into logical slot zero
+and capture the cursor for the merged first seat. This also enables RT
+and LT on a return visit without an opening Controls card. When another
+pad joins that local session, assign its device and state to the next
+unowned slot even if earlier devices disconnected. Never move an occupied
+slot to admit a newcomer. The existing modal, claimed-button and online
+gates still apply. Keyboard-first and browser slot ordering is unchanged.
 
 An earlier design showed an A/B popup when a controller connected, asking the player to choose their role. This was over-engineered and confusing (especially for kids). The implicit join-by-pressing-A approach is simpler and matches console game conventions.
 

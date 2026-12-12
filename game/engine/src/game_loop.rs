@@ -505,9 +505,12 @@ fn inject_gamepad_nav(
             if pressed { push(key); }
         }
     }
-    if a_pressed { push(egui::Key::Enter); }
+    // Movement and confirmation require separate presses. Never activate
+    // the old or new focus by accident while navigating a confirmation.
+    let confirm = a_pressed && !any_dir && !b_pressed;
+    if confirm { push(egui::Key::Enter); }
     if b_pressed { push(egui::Key::Escape); }
-    a_pressed
+    confirm
 }
 
 /// Map a live `PlayerSlot` to the wire `PlayerState` the cinematic replay records
@@ -10728,19 +10731,24 @@ impl super::GameState {
         if !self.window.has_focus() {
             self.gamepad.release_unfocused();
         }
-        self.guard_pad_jumps();
+        self.guard_pad_actions();
 
         // ── Part H: Pause from any player (frame-side) ───────────────────────
         // Gamepad disconnect → pause for all
-        if self.gamepad.any_disconnected_this_frame()
-            && matches!(self.mode, GameMode::Playing) {
-                self.pause_game();
-                log::info!("Controller disconnected — pausing");
-            }
+        let unplugged_in_play = self.gamepad.any_disconnected_this_frame()
+            && matches!(self.mode, GameMode::Playing);
+        if unplugged_in_play {
+            self.pause_game();
+            log::info!("Controller disconnected — pausing");
+        }
         // Check ALL gamepads for Start press (any player can pause)
         let next_steps_page = {
-            let mut any_pause = self.gamepad.gamepads().iter().any(|gp| gp.connected && gp.start_pressed);
-            any_pause |= self.pad_back_to_play();
+            // A simultaneous Start or B on another pad cannot undo an unplug pause.
+            let mut any_pause = false;
+            if !unplugged_in_play {
+                any_pause = self.gamepad.gamepads().iter().any(|gp| gp.connected && gp.start_pressed);
+                any_pause |= self.pad_back_to_play();
+            }
             let touch_steps = crate::touch_input::TOUCH_PLATFORM && self.touch.take_objective_pressed();
             // Touch Pause/Chat buttons (web + Android overlay). Consumed here at
             // frame rate, *before* the tick loop's `end_frame` clears the edges.
@@ -10819,6 +10827,7 @@ impl super::GameState {
                         self.play_timing.route.back();
                     }
                     GameMode::Paused { .. } => {
+                        self.gamepad.end_menu_frame();
                         self.mode = GameMode::Playing;
                         self.reset_tick_timing();
                         if !self.p0_ui_modal_open() {
@@ -12437,6 +12446,13 @@ impl super::GameState {
                 // If gamepad A was pressed this frame, that controller is P1.
                 // Otherwise keyboard+mouse is P1.
                 if gamepad_activated {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.gamepad.assign_pressed_pad(0, &[]);
+                        // P1 merges into the keyboard seat. Its trigger actions need the
+                        // same world focus even on return visits without a Controls card.
+                        self.capture_cursor();
+                    }
                     self.p1_gamepad = Some(0); // first gamepad = P1
                     log::info!("Player 1: controller");
                 } else {
@@ -12480,7 +12496,11 @@ impl super::GameState {
             let size_notice = self.session_saves.size_notice.map(|notice| notice.pause_message(&self.players));
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
             let panel = self.skin_panel.open || self.settings_panel.open || self.play_timing.route.open;
-            pad::pause_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad, panel);
+            if unplugged_in_play {
+                crate::menu::focus_pad_pause(&self.renderer.egui.ctx);
+            } else {
+                pad::pause_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad, panel);
+            }
             self.renderer.egui.ctx.begin_pass(raw_input);
 
             // "Your look" panel takes over the pause overlay while it's open —
@@ -13125,13 +13145,19 @@ impl super::GameState {
         if !self.controls_card_open && self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
             let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)).collect();
+            // D3 — network exposure, not authority presence: a solo-hosted
+            // world grows its seats like single-player.
+            let networked = self.networked();
+            #[cfg(not(target_arch = "wasm32"))]
+            if self.p1_gamepad == Some(0) && self.players.len() < 4
+                && crate::world_exit::split_screen_seat_allowed(networked)
+            {
+                self.gamepad.assign_pressed_pad(self.players.len(), &claimed);
+            }
             let gamepads = self.gamepad.gamepads();
             let press = |idx: usize| -> Option<(bool, bool)> {
                 gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed && !claimed.contains(&idx)))
             };
-            // D3 — network exposure, not authority presence: a solo-hosted
-            // world grows its seats like single-player.
-            let networked = self.networked();
             let decision = crate::local_join::try_join_next_player(
                 self.players.len(),
                 self.p1_gamepad,
@@ -13152,7 +13178,7 @@ impl super::GameState {
             };
             if let Some(decision) = decision {
                 // Joining the couch must not also jump or arm Creative flight.
-                self.gamepad.consume_menu_jump(decision.gp_idx);
+                self.gamepad.consume_menu_actions(decision.gp_idx);
                 // Placeholder aspect; the screen-recompute loop below sets
                 // the real aspect off the new layout.
                 let mut new_slot = crate::player_slot::PlayerSlot::new(

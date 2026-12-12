@@ -1,37 +1,52 @@
 # Desktop controller check
 
-Use a disposable local profile, no sign-in and a supported controller. Connect
-a second pad for the couch check. Start with the first pad connected. Leave
-the keyboard and mouse alone until the last step.
+Use a disposable local profile without sign-in. Begin with two supported
+controllers. Leave the keyboard and mouse alone until the last step.
+Repeat the Create steps in a short window where world choices wrap.
 
-1. From an empty Home, use one D-pad direction and **A** to open Create.
-   Check **Create & Play** has the gold outline. Use **B** to back out and
-   check the list is still empty. Repeat and choose the automatic name.
-2. Scroll the first-spawn Controls card with the D-pad. Close with **A**.
-   Check there is one player, both triggers work, and closing the card
-   neither jumps nor opens inventory. Open inventory with **B**, move the
-   slot cursor, take and replace a stack and close. The right stick should
-   leave the view still while the panel is open.
-3. **Start** should highlight **Resume**. Check **A** resumes without a
+1. Unplug the first controller at Home. On the remaining pad, press a
+   direction and **A** to open Create. Check **Create & Play** has the gold
+   outline. Back out with **B** and check the list is still empty.
+2. Open Create again. Press **Down** for Survival, **Down** for Normal,
+   then **Left** to wrap to **Millrace Crossing**. The gold outline and
+   whole label should be visible. Press **A** to select it. Check the fixed
+   seed message. Press **Up** twice, then a separate **A** to start with
+   an automatic name. Check the view opens above the cart and broken span.
+3. Scroll Controls with the D-pad. Hold both triggers, close with **A**
+   and look down at the first grassy step on the left. Check there is one
+   player, no jump, no inventory and no digging. Release both triggers.
+   Hold RT to dig a single block. Open inventory with **B**, move the
+   slot cursor, take and replace the stack and close. The right stick should
+   leave the view still in inventory. Place the block with LT beside the hole.
+4. **Start** should highlight **Resume**. Check **A** resumes without a
    jump. Reopen Controls and try **B** to close it. In Settings, **B**
    should go back to Pause. Back out of the quit confirmation and check
    that leaving Pause with **B** does not open inventory.
-4. Use **A** on the second pad to join. Check each stick moves only its
-   own player or view. Turn one player while the other's inventory is open.
-   Try a short jump between frames, then check Creative flight with two
-   deliberate taps. Unplug a pad while turning. On reconnect and resume,
-   check for a drifting view or stuck trigger. Repeat after switching windows.
-5. Save and quit. Check that one D-pad direction on Home highlights
-   **Play**. For comparison, use mouse and keyboard to open Create and
-   type a world name with the pad connected. Cancel the draft.
+5. From **Resume**, go down twice. Verify **Save and Quit** is highlighted,
+   then press **A**. Check one D-pad direction on Home highlights **Play**.
+   Reopen the world with **A**. Look for the changed step and empty hand.
+   Try RT and LT immediately, before opening a panel or using the mouse.
+6. Connect a second pad. If available, use a different device to get a
+   fresh hardware index. Press **A** on it while the first player backs
+   out of Pause. Check it takes a fresh press in play to join. Each stick
+   should move only its own player or view, even with the other bag open.
+   Unplug a pad while turning. Check the game stays paused if the other
+   player presses Start at the same instant. Reconnect and resume. Check
+   for a drifting view or stuck trigger. Repeat after switching windows.
+7. In a separate Creative world check short jumps and flight with two
+   deliberate taps. Finally open Create by mouse, type a name with the pad
+   connected and cancel.
 
-The library tests matching `controller_` include ordinary input and egui
-checks. The ignored `game_harness_controller_` cases need the block atlas
-on a real GPU. One drives Home through world entry and Pause. Another checks
-Steps ownership and paging. The third supplies 30, 60 and 120 frame timestamps per second over half-second
-walks, checking ten real simulation ticks and each seat's pitch, yaw and
-travel. These are deterministic input checks. They do not measure how many
-frames the device can render or the latency of a physical stick.
+The ordinary library filter `controller_` includes virtual input and egui
+focus checks. The ignored `game_harness_controller_` cases need a GPU
+adapter holding the block atlas. Run them serially. The specific filter
+`game_harness_controller_millrace_dig_place_save_quit_resume_and_join`
+uses a temporary world. It replaces the mined block in its original cell,
+checks the saved player-placed bit, and reopens through Home in the same
+session. Other cases cover the panels, Steps and stick movement over ten
+ticks at 30, 60 and 120 simulated frames per second. Physical mapping,
+latency, reconnect behaviour of a particular driver and real frame rates
+still need a device check.
 
 ## Large guide text
 

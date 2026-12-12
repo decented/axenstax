@@ -19,7 +19,7 @@ fn poll(pads: &mut GamepadSystem, btn: Option<Button>) {
         pads.button_for_test(0, btn, false);
     }
     pads.update();
-    pads.consume_menu_jumps();
+    pads.consume_all_menu_actions();
 }
 
 fn lobby(
@@ -258,4 +258,69 @@ fn exercise_controls_card(large: bool) {
     assert!(frame(None).3, "the first section must be reachable again");
     assert!(frame(Some(Button::East)).0);
     assert!(frame(Some(Button::South)).0);
+}
+
+#[test]
+fn controller_create_millrace_with_visible_focus_even_across_wrapped_choices() {
+    use Button::{DPadDown, DPadLeft, DPadRight, DPadUp, South};
+    for (w, h) in [(1280.0, 720.0), (768.0, 576.0), (600.0, 340.0), (384.0, 552.0)] {
+        let _root = crate::save::WorldsRootGuard::new("controller-create-millrace");
+        let ctx = egui::Context::default();
+        let mut pads = GamepadSystem::offline_for_test();
+        let mut menu = MenuState::new();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let mut frame = |buttons: &[Button]| {
+            for &key in buttons {
+                pads.button_for_test(0, key, true);
+                pads.button_for_test(0, key, false);
+            }
+            poll(&mut pads, None);
+            let mut input = raw(vec![]);
+            input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h)));
+            let activate = lobby_nav(&ctx, &mut input, &pads, &menu);
+            let entering = activate && matches!(menu.dialog, MenuDialog::None);
+            ctx.begin_pass(input);
+            let action = menu::draw_main_menu(&ctx, &mut menu);
+            if entering && matches!(menu.dialog, MenuDialog::Create { .. }) {
+                menu::focus_pad_create(&ctx);
+            }
+            (action, ctx.end_pass())
+        };
+        for buttons in [&[][..], &[], &[], &[DPadDown], &[], &[South], &[], &[], &[]] {
+            assert!(matches!(frame(buttons).0, MenuAction::None));
+        }
+        for (buttons, label) in [
+            (&[][..], "Create & Play"),
+            (&[DPadDown], "Survival"),
+            (&[DPadDown], "Normal"),
+            (&[DPadRight], "Blank Canvas"),
+            (&[DPadLeft], "Normal"),
+            (&[DPadLeft], crate::millrace::NAME),
+            (&[South], crate::millrace::NAME),
+            (&[DPadUp], "Survival"),
+            (&[DPadDown], crate::millrace::NAME),
+            (&[DPadUp], "Survival"),
+            // The choice and the movement into the header cannot also
+            // create the world even if the two edges arrived together.
+            (&[DPadUp, South], "Create & Play"),
+        ] {
+            assert!(matches!(frame(buttons).0, MenuAction::None), "{w} {label}");
+            let _ = frame(&[]);
+            let (_, output) = frame(&[]);
+            let focus = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id))
+                .unwrap_or_else(|| panic!("lost focus at {w}×{h} on {label}"));
+            assert!(focus.interact_rect.height() >= focus.rect.height() - 1.0, "{w}×{h} clipped {label}: {focus:?}");
+            assert!(output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label
+                    && focus.interact_rect.contains(t.pos) && s.clip_rect.contains(t.pos))
+            }), "{w}×{h} expected {label}: {focus:?}");
+            assert!(crate::save::list_world_entries().is_empty());
+        }
+        let (MenuAction::LoadWorld(folder, crate::spawn_pref::SpawnPref::Millrace), _) = frame(&[South]) else {
+            panic!("separate A must start Millrace at {w}×{h}");
+        };
+        let meta = crate::save::load_world_meta(&folder);
+        assert_eq!(meta.game_mode, "survival");
+        assert_eq!(meta.display_name, "New World 1");
+    }
 }

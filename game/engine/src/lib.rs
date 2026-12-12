@@ -2942,7 +2942,7 @@ impl GameState {
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
         self.silence_ambience();
-        self.gamepad.consume_menu_jumps();
+        self.gamepad.consume_all_menu_actions();
         self.play_timing.route.interrupt();
         self.play_timing.route.open = false;
         self.release_cursor();

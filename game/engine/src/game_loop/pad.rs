@@ -19,6 +19,17 @@ pub(super) fn lobby_nav(
     if input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. })) {
         return false;
     }
+    if matches!(menu.dialog, MenuDialog::Create { .. })
+        && let Some(pad) = gamepad.gamepads().iter().find(|p| p.connected)
+        && (pad.dpad_up || pad.dpad_down || pad.dpad_left || pad.dpad_right)
+        && !pad.b_pressed
+        && !egui::Popup::is_any_open(ctx)
+        && !input.events.iter().any(|e| matches!(e, egui::Event::Key { .. } | egui::Event::Text(_)))
+        && crate::menu::create_pad::navigate(ctx, gamepad.first_dpad())
+    {
+        // Do not confirm a choice with A in the same poll that moved to it.
+        return false;
+    }
     let seed = matches!(menu.page, LobbyPage::Home | LobbyPage::Worlds)
         && matches!(menu.dialog, MenuDialog::None)
         && !menu.trials_gallery.is_open()
@@ -78,12 +89,12 @@ impl GameState {
 
     /// Called after the controller poll, even on a frame with no fixed tick.
     /// A tap in one player's inventory must not cancel another player's jump.
-    pub(super) fn guard_pad_jumps(&mut self) {
+    pub(super) fn guard_pad_actions(&mut self) {
         if !self.gamepad.any_connected() {
             return;
         }
         if !matches!(self.mode, GameMode::Playing) || self.handover_holds_play() {
-            self.gamepad.consume_menu_jumps();
+            self.gamepad.consume_all_menu_actions();
             return;
         }
         for seat in 0..self.players.len() {
@@ -96,7 +107,7 @@ impl GameState {
                 || self.players[seat].is_dead()
                 || (seat == 0 && self.touch_suspended())
             {
-                self.gamepad.consume_menu_jump(pad);
+                self.gamepad.consume_menu_actions(pad);
             }
         }
     }

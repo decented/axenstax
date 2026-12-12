@@ -9,6 +9,9 @@ use gilrs::{Axis, Button};
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
+#[path = "controller_journey.rs"]
+mod journey;
+
 fn press(game: &mut HeadlessGame, seat: usize, button: Button) {
     for pressed in [true, false] {
         game.state.gamepad.button_for_test(seat, button, pressed);
