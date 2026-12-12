@@ -51,7 +51,10 @@ fn from_the_working_mill_the_east_bank_leads_home_without_another_jump() {
     let mut p = Player::new(feet(foot));
     walk(&h, &mut p, (11, 2, 12), true);
     for at in [
-        (13, 2, 12),
+        // Step down in front of the loading bay. At x13 the upright
+        // fills the end of the high platform.
+        (12, 2, 12),
+        (12, 1, 10),
         (13, 1, 9),
         (13, 1, 6),
         (10, 1, 3),
