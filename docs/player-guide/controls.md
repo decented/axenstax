@@ -150,17 +150,18 @@ Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for 
 
 **Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer and the Workshop editing keys. Use a keyboard for those.
 
-## Touch (mobile / tablet web)
+## Touch (phones and tablets)
 
-A fixed on-screen layout, not gesture-based:
+- Drag the stick to walk and push it to the edge to sprint. Drag on the open view to look around.
+- Hold **Break** to mine. Tap **Place** to build, use an item or open something. When you preview a Plan, **Turn** rotates it and **Build** confirms the site.
+- Tap **Jump** to jump or hold it to swim up. In Creative, double-tap to start or stop flying. Hold **Jump** to rise or **Sneak** to descend.
+- Tap a hotbar slot to choose what to hold. Tap the off-hand box to swap hands. **Inventory** opens crafting and your bag.
+- **Pause** opens the menu and **View** changes the camera. Hold **Zoom** with a spyglass. **Chat** is available in worlds with commands on.
 
-- **Bottom-left** — a floating joystick for movement.
-- **Bottom-right** — a 2×2 action cluster: **Break** / **Place** on the top row, **Sneak** / **Jump** on the bottom row. These are discrete tap buttons, not tap-to-break or long-press gestures.
-- **Bottom-centre** — the hotbar + an **Inventory** button.
-- **Top-left** — **Pause** and **Chat** buttons.
-- **Top-right** — **View** (cycles perspective, same as F5) and **Zoom** buttons.
+In a Trial, tap **Steps** to read the objective. Drag the text to scroll or tap **Hide** to put it away. Two local Trials have an extra button in Steps.
 
-**Not on touch yet:** drop item, block-ghost rotate, Inventory Explorer, the Workshop editing keys, shift-click, Map, Challenge Board (J) and Satoshi (N).
+- In **Bouncer**, choose a block on the hotbar. Open **Steps → Rig Studio** and tap **Head** or another part to build it with that block. Choose **Bounce**, then **Spawn**. To add a different block first, tap **Close**, select it and open Rig Studio again. Your parts stay in place until you change skeleton.
+- In **Fresh Coat**, aim the Bellows at the mannequin and hold **Pump** until it locks. Tap an empty slot to put down the Bellows. Open **Steps → Paint**. See [Cosmetics](cosmetics.md) for painting and wearing your creation.
 
 ## Tips
 

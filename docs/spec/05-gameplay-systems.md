@@ -3473,9 +3473,24 @@ typed `ItemKind`, and a bare `"CraftItem"` (every older def) still parses as
 touch introduction and tip from `scenario/touch.rs` for a bundled Trial on
 touch. First Light previously repeated desktop shortcuts in Steps. Its touch
 tip now describes Break, Inventory, Place and collecting the cooked meal
-with an empty hand. Races use the stick and look drag. Fresh Coat and Bouncer
-flag the keyboard needed to open the paint panel or Rig Studio. The objective
-list, routes, scoring and desktop lines stay the same.
+with an empty hand. Races use the stick and look drag. The objective list,
+routes, scoring and desktop lines stay the same.
+
+**Touch editors in Steps.** During a live Bouncer Trial, Steps offers
+**Rig Studio**. Fresh Coat offers **Paint** once the existing Workshop
+checks allow painting, with the avatar locked and the Bellows put down.
+The shortcut stays outside the scrolling instructions. A tap activates it
+on release and hides Steps. A drag across it does nothing. Closing the
+editor lets the player return to Steps and open it again.
+
+The shortcut requires the matching bundled definition in a fresh local
+Trial arena, including a retry there. A matching title alone, an in-world
+overlay, a race, an externally hosted or joined session, a paused or
+completed run and any open modal do not qualify. The game checks again
+before opening the editor. Bouncer uses the ordinary held-block and
+**Spawn** actions in Rig Studio (spec 03). The task asks for **Bounce**.
+Completion still listens for one successful `SpawnRig` event, with the
+same rules for every input method.
 
 Challenge display names resolve by exact match through a shared index. It
 caches text and task lists only. Progress still comes from the current run.

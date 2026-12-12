@@ -1120,6 +1120,16 @@ The **Rig Studio** (`rig_studio_ui`, **Y** key) is the authoring UX: pick a skel
 (**Walk / Idle / Bounce**), assign your held block to each named part, Spawn → a standing animated
 rig in front of the player.
 
+The touch layout (`rig_studio_ui/touch.rs`) uses the usable viewport inside
+the display cut-out and system bars. **Close** and **Spawn** stay above a
+scrolling list of motions, named parts and skeletons. In the local Bouncer
+Trial, **Steps → Rig Studio** opens it (spec 05 §8b). Tapping a part assigns
+the selected placeable block. With an empty hand the parts are disabled.
+Spawn needs at least one assignment. Close and Android Back keep the draft
+for a change of held block. Selecting another skeleton clears the parts.
+The same editor state, clip picker and spawn action serve keyboard and
+touch. A shortcut opened from Steps closes if that local Trial ends.
+
 Each part renders one of two ways:
 
 - **Shell (preferred).** If the part's assigned block has a **registered micro-model** (§ #18

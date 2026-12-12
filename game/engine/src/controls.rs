@@ -231,7 +231,7 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         title: "Menus",
         in_help_sheet: true,
         rows: &[
-            row("Steps / Hide", "Read the Trial objective or put it away.", "touch_input.rs ButtonKind::Objective"),
+            row("Steps / Hide", "Read or hide the Trial objective. Open Rig Studio in Bouncer or Paint in Fresh Coat.", "touch_input.rs ButtonKind::Objective"),
             row("Pause button (top left)", "Pause menu", "touch_input.rs ButtonKind::Pause"),
             row("Chat button (top left)", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
         ],
