@@ -2038,6 +2038,28 @@ fn serialize_inventory(inventory: &Inventory) -> Vec<SavedSlot> {
     (0..36).map(|i| saved_slot_of(inventory.slot(i))).collect()
 }
 
+/// A seat with only a bag in the save must be able to put its crafting
+/// items away. Use the real Close rule on detached state, including cells
+/// outside a 2×2 view. A partial return must never reach the save or
+/// change the live window. A fresh preview bag cannot write the Plan store.
+fn inventory_after_close(
+    slot: &crate::player_slot::PlayerSlot,
+    seat: usize,
+) -> Result<Vec<SavedSlot>, String> {
+    let ui = &slot.crafting_ui;
+    if ui.cursor_item.is_none() && !ui.grid_holds_items() {
+        return Ok(serialize_inventory(&slot.inventory));
+    }
+    let mut bag = Inventory::new();
+    for (i, stack) in slot.inventory.slots_iter().enumerate() {
+        bag.set_slot(i, stack.cloned());
+    }
+    if !crate::window::return_grid_and_cursor(&mut bag, &mut ui.grid.clone(), &mut ui.cursor_item.clone()) {
+        return Err(format!("Player {} needs room for crafting items. Make space and save again.", seat + 1));
+    }
+    Ok(serialize_inventory(&bag))
+}
+
 /// One item stack (or none) as its saved form. The one conversion behind the
 /// 36 inventory slots and the off-hand.
 fn saved_slot_of(stack: Option<&ItemStack>) -> SavedSlot {
@@ -2455,7 +2477,7 @@ pub fn save_world(
 /// copy, which then neutralises it), so no writer can carry a field another drops, and all of them write the
 /// same layout revision and footer (S8a diff review, 4: the autosave and the web writer each had a copy).
 /// Refused (`Err`) for a quest scope that does not match, a world with no seat, or a local record that
-/// cannot be captured.
+/// cannot be captured, including a bag too full to put away loose items.
 pub fn try_build_world_save(
     world: &World,
     players: &[crate::player_slot::PlayerSlot],
@@ -2470,9 +2492,17 @@ pub fn try_build_world_save(
     if players.is_empty() {
         return Err("no players to save".to_string());
     }
-    // Build per-player save data
-    let player_saves: Vec<PlayerSaveData> = players.iter().map(|slot| {
-        PlayerSaveData {
+    // Only seat zero can have a bound record. Its window already holds
+    // the grid and cursor, so keep its bag exactly as it is.
+    let local_personal = crate::joiner_save::capture_local(&players[0])?;
+    let mut player_saves = Vec::with_capacity(players.len());
+    for (seat, slot) in players.iter().enumerate() {
+        let inventory = if seat == 0 && local_personal.is_some() {
+            serialize_inventory(&slot.inventory)
+        } else {
+            inventory_after_close(slot, seat)?
+        };
+        player_saves.push(PlayerSaveData {
             x: slot.player.pos.x,
             y: slot.player.pos.y,
             z: slot.player.pos.z,
@@ -2480,7 +2510,7 @@ pub fn try_build_world_save(
             pitch: slot.camera.pitch,
             health: slot.combat.health,
             hotbar_slot: slot.hotbar_slot,
-            inventory: serialize_inventory(&slot.inventory),
+            inventory,
             spawn_pos: Some([slot.spawn_pos.x, slot.spawn_pos.y, slot.spawn_pos.z]),
             hunger: slot.combat.hunger,
             reputation: slot.reputation.per_village.iter()
@@ -2493,8 +2523,8 @@ pub fn try_build_world_save(
             armour_slots: serialize_armour_slots(&slot.armour_slots),
             kill_counter: slot.kill_counter.iter().map(|(&k, &v)| (k, v)).collect(),
             bounties_claimed: slot.bounties_claimed.iter().map(|(&k, &v)| (k, v)).collect(),
-        }
-    }).collect();
+        });
+    }
 
     // Backward compat: write old single-player fields from player 0
     let p0 = &player_saves[0];
@@ -2595,7 +2625,7 @@ pub fn try_build_world_save(
         rigs: world.rigs.clone(),
         // #19 — index-aligned clip side table (see `WorldSave.rig_clips`).
         rig_clips: world.rigs.iter().map(|r| r.clip).collect(),
-        local_personal: crate::joiner_save::capture_local(&players[0])?,
+        local_personal,
         quest_world: quest_world.cloned(),
         worldgen_version: Some(world.generator.version()),
         authority_clock: authority_clock.cloned(),
@@ -2725,8 +2755,7 @@ fn save_world_at(
     let dir = world_dir(name);
     // Before anything — including the stale-chunk deletes below — is touched.
     refuse_world_write(&dir)?;
-    let save = build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)
-        .ok_or_else(|| "save_world: no players to save".to_string())?;
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
     // The save guard (Spec 02 §8.4), before anything on disk changes: the publish of a
     // committed first save below and the stale-chunk deletes after it.
     let encoded = crate::save_format::encode_world_save(&save)?;
@@ -5764,6 +5793,10 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
             sign_writers: Vec::new(),
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "save_crafting_tests.rs"]
+mod crafting_tests;
 
 #[cfg(test)]
 mod tests {
