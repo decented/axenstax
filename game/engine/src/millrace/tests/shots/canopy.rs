@@ -2,7 +2,6 @@
 //! preset changes a cell's provenance, in this disposable fixture alone.
 use super::*;
 use crate::graphics_settings::GraphicsPreset;
-use crate::weather::Weather;
 
 const DAY: u64 = crate::sim_clock::DAY_TICKS as u64;
 const AUTUMN: u64 = DAY * 7 / 2;
@@ -15,32 +14,7 @@ fn picture(hg: &mut HeadlessGame, out: &Path, name: &str, season_tick: u64, time
     let tick = (s.tick_counter / year + 1) * year + season_tick;
     s.tick_counter = tick;
     s.write_clock(time, 0);
-    s.write_weather(if wet {
-        Weather::from_ticks_left(tick, 1200, 0)
-    } else {
-        Weather::CLEAR
-    });
-    s.present_ambience(2.1);
-    snap(hg, out, name, Some(((1, 1, 6), (-11, 6, 7))));
-    let path = out.join(format!("{name}.png"));
-    let s = &mut hg.state;
-    if wet {
-        assert_eq!(s.rain.sky_clarity(), 0.0);
-        let view = s.rain.view(0).expect("a wet view");
-        let effect = s.rain_effect();
-        let vp = crate::screen::ViewportRect {
-            x: 0,
-            y: 0,
-            width: s.renderer.width,
-            height: s.renderer.height,
-        };
-        s.renderer.render_view_to_png(path.to_str().unwrap(), 0, |ctx, _| {
-            crate::hud_ui::draw_rain_overlay(ctx, &vp, tick, view, effect);
-        });
-    } else {
-        assert_eq!(s.rain.sky_clarity(), 1.0);
-    }
-    image::open(path).unwrap().to_rgb8()
+    in_weather(hg, out, name, ((1, 1, 6), (-11, 6, 7)), wet)
 }
 
 /// Count warming texels inside the face towards the player. In High a

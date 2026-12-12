@@ -4,7 +4,6 @@
 use super::*;
 use crate::block::BlockRegistry;
 use crate::hands::Hand;
-use crate::path_wear::{self, Foot};
 use crate::places::state::{FULL, Rung};
 use crate::sim_clock::MACHINE_BEAT;
 use crate::test_harness::{TestConfig, TestHost};
@@ -14,6 +13,7 @@ use glam::Vec3;
 
 mod grove;
 mod itinerary;
+mod paths;
 mod quarry_walk;
 mod sightlines;
 mod slipway;
@@ -194,17 +194,6 @@ fn shelter_and_both_banks_are_reachable_without_a_bridge_or_an_item() {
         Vec3::new(0.0, -1.75, 1.0).normalize(),
         |x, y, z| h.world().is_water(x, y, z)
     ));
-    for _ in 0..path_wear::FOOTFALLS {
-        for n in [5, 6] {
-            let foot = Foot {
-                key: 0,
-                pos: feet((-12, 1, n)),
-                on_ground: true,
-            };
-            path_wear::tick_wear(&mut h.server.world, &[foot], false);
-        }
-    }
-    assert_eq!(read(h.world(), (-12, 0, 6)), block::WORN_PATH);
 }
 
 fn run_mill(world: &mut World, registry: &BlockRegistry, from: u64, ticks: u64) {
