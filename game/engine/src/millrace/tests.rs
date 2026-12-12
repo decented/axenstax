@@ -15,6 +15,7 @@ mod grove;
 mod itinerary;
 mod paths;
 mod quarry_walk;
+mod sail_beds;
 mod sightlines;
 mod slipway;
 mod survey;
@@ -285,6 +286,7 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
         assert!(empty.is_empty());
         assert_eq!(read(&after, STOPPER), block::WATER);
         slipway::check_open(&after);
+        sail_beds::check_stem(&after, shore::BLIGHT);
         assert_eq!(read(&after, roof), block::AIR);
         assert_eq!(read(&after, (12, 4, 9)), block::SLATE);
         for x in [12, 13] {
@@ -310,6 +312,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
         (-9, -1, 6), (-8, -4, 8), (-9, 4, 6), (-11, 10, 8),
         (12, 4, 9), (13, 4, 10), (11, 1, 6), (10, 0, 4),
         shore::HATCH, (-14, 2, -15), (-20, -4, -13),
+        shore::BLIGHT, shore::BEDS_SIGN, (-14, -3, -6), (-13, -4, -7),
     ];
     for at in marks {
         let (x, y, z) = cell(at);
@@ -337,6 +340,10 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     assert!(sign.text.contains(NAME));
     assert!(joined.places.machines.is_empty(), "the owner runs the machine");
     slipway::check_open(&joined);
+    sail_beds::check_stem(&joined, shore::BLIGHT);
+    let beds = joined.sign_at(cell(shore::BEDS_SIGN)).unwrap();
+    assert_eq!(beds.writer, Some(crate::writing::Writer::Game));
+    assert!(beds.text.contains("canvas"));
 }
 
 fn roll(h: &mut TestHost, from: Cell, towards: Vec3, stop: Cell) {

@@ -19,6 +19,7 @@ fn game_harness_millrace_shore_shots() {
     hg.state.write_clock(12_000, 0);
     snap(&mut hg, out, "shore-01-grove", Some(((-13, 1, 4), (-16, 1, -15))));
     snap(&mut hg, out, "shore-02-sleepers", Some(((-9, -2, -5), (-16, 1, -15))));
+    snap(&mut hg, out, "shore-02a-sail-beds", Some(((-10, -2, -4), (-13, -3, -7))));
     let hatch = Some(((-11, -2, -14), shore::HATCH));
     snap(&mut hg, out, "shore-03-shut", hatch);
     slipway::toggle(&mut hg.state.world);
