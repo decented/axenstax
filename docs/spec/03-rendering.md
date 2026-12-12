@@ -2227,8 +2227,10 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   stays legible when a device cannot draw a tick.
   On touch the fallback rain streaks and tint show the weather without a
   word over the objective or cooking progress. On short landscape screens
-  the held name moves left of the crosshair when its row would cover the
-  target. Long names shorten before the resting stick. The name keeps its
+  the held name moves towards the stick when its row would cover the
+  target. Standard puts it left of the actual aim point and Left-handed
+  puts it right, including with a cut-out on one edge. Long names shorten
+  before the resting stick. The name keeps its
   central position when the screen has room, including on a 4:3 tablet.
   Aiming at a fire, machine or Gate Arch with a reading temporarily replaces
   the compact task in this space. Looking away restores the task. An open

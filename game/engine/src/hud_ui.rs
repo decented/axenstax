@@ -1660,8 +1660,8 @@ fn draw_block_name(
 }
 
 /// A short landscape phone can put the held name across the very block
-/// being aimed at. Keep the breath row and slide the name to the left of
-/// the reticle there. Insets can shift the centre of the usable HUD.
+/// being aimed at. Keep the breath row and slide the name towards the
+/// stick. The reticle stays at the aim point even with unequal insets.
 fn held_name_layout(
     ctx: &egui::Context,
     vp: ViewportPts,
@@ -1675,15 +1675,23 @@ fn held_name_layout(
     let mut job = egui::text::LayoutJob::simple_singleline(
         name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
     );
-    let right = aim.x - 28.0;
+    let mirror = side && crate::touch_input::TouchLayout::for_hud(ctx) == crate::touch_input::TouchLayout::LeftHanded;
+    let edge = if mirror { aim.x + 28.0 } else { aim.x - 28.0 };
     if side {
         let stick = crate::touch_input::joystick_home(vp.width, vp.height);
-        let left = vp.x + stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
-        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 10.0).max(10.0));
+        let margin = stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
+        let space = if mirror { vp.x + vp.width - edge } else { edge - vp.x };
+        job.wrap = egui::text::TextWrapping::truncate_at_width((space - margin - 10.0).max(10.0));
     }
     let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
     let size = galley.size() + egui::vec2(10.0, 4.0);
-    let x = if side { right - size.x } else { vp.x + (vp.width - size.x) * 0.5 };
+    let x = if !side {
+        vp.x + (vp.width - size.x) * 0.5
+    } else if mirror {
+        edge
+    } else {
+        edge - size.x
+    };
     (egui::Rect::from_min_size(egui::pos2(x, stack.name_y), size), galley)
 }
 
@@ -3461,16 +3469,25 @@ mod plan_hint_tests {
             ] {
                 let vp = ViewportPts { x: 12.0, y: 0.0, width, height };
                 let stack = hud_stack(vp, hud_scale(width));
-                for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
-                    let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
-                    assert!(rect.bottom() <= stack.bubbles_y);
-                    assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
-                    if side {
+                let mut input = crate::touch_input::TouchInput::new();
+                for left_handed in [false, true, false] {
+                    input.set_left_handed(left_handed);
+                    input.begin_hud(&ctx);
+                    for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
+                        let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
+                        assert!(rect.bottom() <= stack.bubbles_y);
+                        assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
                         let stick = crate::touch_input::joystick_home(width, height);
-                        assert!(rect.left() > vp.x + stick.x + crate::touch_input::joy_radius(height));
-                        assert!(rect.right() <= aim.x - 27.0);
-                    } else {
-                        assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                        let reach = stick.x + crate::touch_input::joy_radius(height);
+                        if !side {
+                            assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                        } else if left_handed {
+                            assert!(rect.right() < vp.x + width - reach);
+                            assert!(rect.left() >= aim.x + 27.0);
+                        } else {
+                            assert!(rect.left() > vp.x + reach);
+                            assert!(rect.right() <= aim.x - 27.0);
+                        }
                     }
                 }
             }
