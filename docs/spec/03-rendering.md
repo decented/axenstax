@@ -2185,6 +2185,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
   scrollable objective. A drag on that card leaves the camera still.
+- **Plan drawings** in Inspect and on the Site Board use a bounded mesh
+  of shaded cubes with the Plan's relative cell positions. Turn view uses
+  the four quarter turns of the placement code. Layers shows one horizontal
+  course from above, including its empty cells. Controls act only on the
+  viewing seat's drawing. The price, placement orientation, block state,
+  licence and lineage stay untouched. Up to 1,024 cells can be drawn.
+  Inspect retains the text footprint for larger Plans or invalid geometry.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it

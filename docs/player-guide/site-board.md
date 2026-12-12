@@ -30,6 +30,17 @@ Any planks work, from any wood. In Creative mode the board is in the creative in
 
 If the board is empty (no jobs and nothing the place is short of) it says "Nothing on the board yet." If it is full it says "The board is full. Take a job off to add another."
 
+## Two ways across
+
+Leave **Build a bridge** unticked. Open **Compare crossings** beneath the jobs. Everyone who can read the board can try both ideas.
+
+- A **Footbridge** needs just two strips of planks. There's room for reeds along the sides.
+- The **Sheltered landing** gives you somewhere dry to fish. You can still walk between the four posts. Turn the view to see how the roof rests on them.
+
+Choose **Shorter** or **Longer** to try a span from three to twelve blocks. Use **Layers** to see one course at a time from above. **Up** and **Down** move between them. Choose **Whole** to see the finished shape.
+
+The list counts the blocks in the picture. What you spend depends on where you build. Only the job is shared. Looking at an idea leaves your bag, the site and all the ticks as they were. You can follow the drawing by hand, change it or leave the bank as it is.
+
 ## The twelve jobs
 
 You choose from a fixed list. There is no typing, so it is not a chat.

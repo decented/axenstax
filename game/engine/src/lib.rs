@@ -516,6 +516,7 @@ mod plan_stop; // Auto jobs and the unused materials a starter can return to an 
 mod plan_mint; // C3c-3a — a joiner's Plans on the server's copy of its inventory, by marker.
 mod plan_registry;
 mod plan_ui;
+mod plan_drawing;
 mod latent_print;
 mod blueprint_attach;
 mod tether;

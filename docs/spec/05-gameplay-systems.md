@@ -5966,6 +5966,22 @@ Modules `site_board.rs`, `site_board_client.rs`, `site_board_ui.rs`, `crew_mood.
 - Anyone may add, tick or remove a task (a seat in the stricter inventory mode reads the board and cannot edit it, Tier 3 S5). Above the jobs the board shows its Place's current asks as unticked rows and closed asks as ticked rows; they are not jobs and no click changes them (§16.13). Ticking a task done adds a short people surge to the board's region (two guests, `SURGE_GUESTS`) at most once per board per world day.
 - Crew moods are presentation (revised 2026-11-17: they stay so; the Tier 3 turn, §16.13, does not read them or the `BloomField`): villagers near a camera show confetti where a Feast surge runs, a green poof where the place is Alive (0.7 or more) and a grey puff where it is Grey and still.
 
+#### Comparing crossings
+
+When a board has at least one unticked **Build a bridge** job, a single
+**Compare crossings** section follows the job controls, including on a
+full or read-only board. It holds two built-in drawings. A footbridge is
+two strips of Oak Planks. A sheltered landing adds two strips of
+Cobblestone, four Oak Log posts three blocks high and a four by three
+oak roof over the first three rows. Length is adjustable from 3 to 12.
+The list counts the pictured cells without guessing site costs.
+
+Readers can compare, turn and inspect layers independently. No drawing
+becomes an item, sends an op, copies another player's Plan, assigns a job,
+spends anything or claims land. No text can be posted. The existing job
+is the only shared or saved state. The comparison disappears when the
+last outstanding bridge job is ticked or removed.
+
 ### 16.10 Joiners' people terms
 
 Module `region_people.rs`. `RegionPeople` packet, protocol 100. T2 §10. A joined client has no authorship or use record, so the authority tells it per region the builder count (`b`) and a byte for `u`. Counts only, no identities, at most every 10 s per joiner.
