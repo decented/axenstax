@@ -116,15 +116,6 @@ pub fn draw_sign_text(ctx: &egui::Context, viewport: &ViewportRect, text: &str) 
         });
 }
 
-/// #6 — corner minimap (north-up). Draws the last baked map texture in the
-/// top-right of this player's viewport with a heading arrow at the centre.
-/// `texture` is `None` until the first bake (or when the minimap is disabled /
-/// in the Workshop), in which case nothing draws. Waypoint markers land in a
-/// later increment. Feel (size, rotate-vs-north-up) = playtest.
-/// P8 — rain overlay. A faint overcast tint + animated diagonal streaks drawn
-/// in screen space (the engine has no 3D particle system yet) plus a small
-/// "Rain" indicator. `tick` drives the fall animation. Drawn over the world but
-/// under the HUD widgets (Background layer).
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the
 /// wall-vs-floor overload is unit-tested: right-click on a WALL face hangs
 /// the plan as a picture (and consumes it!), on the ground it opens the
@@ -288,11 +279,22 @@ pub fn draw_ghost_controls(
         });
 }
 
+/// Tint the world and, when particles are off, animate rain in screen space.
 pub fn draw_rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
     legacy_streaks: bool,
+) {
+    rain_overlay(ctx, viewport, tick, legacy_streaks, crate::touch_input::is_touch_device());
+}
+
+fn rain_overlay(
+    ctx: &egui::Context,
+    viewport: &ViewportRect,
+    tick: u64,
+    legacy_streaks: bool,
+    touch: bool,
 ) {
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
@@ -325,6 +327,11 @@ pub fn draw_rain_overlay(
         let y = vp.y + (((tick % (1 << 20)) as f32 * speed + seed) % span) - 12.0;
         painter.line_segment([egui::pos2(x, y), egui::pos2(x - 2.5, y + 13.0)], stroke);
     }
+    // The touch objective and the campfire reading share this spot. The
+    // moving drops already show that it is raining.
+    if touch {
+        return;
+    }
     // Indicator (plain text — the egui font may lack weather glyphs).
     painter.text(
         egui::pos2(vp.x + vp.width * 0.5, vp.y + 8.0),
@@ -335,6 +342,7 @@ pub fn draw_rain_overlay(
     );
 }
 
+/// Draw the last baked map in the top-right corner of this player's viewport.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_minimap(
     ctx: &egui::Context,
@@ -1601,22 +1609,46 @@ fn draw_block_name(
     }
 
     let vp = ViewportPts::usable(ctx, viewport);
-    let scale = hud_scale(vp.width);
-    let galley = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(
-        name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
-    ));
-    let size = galley.size() + egui::vec2(10.0, 4.0);
-    let name_x = vp.x + (vp.width - size.x) / 2.0;
-    let name_y = hud_stack(vp, scale).name_y;
+    let view = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let aim = egui::pos2(view.x + view.width * 0.5, view.y + view.height * 0.5);
+    let (bounds, galley) = held_name_layout(ctx, vp, aim, name, crate::touch_input::is_touch_device());
 
     egui::Area::new(egui::Id::new(("block_name", player_index)))
-        .fixed_pos(egui::pos2(name_x, name_y))
+        .fixed_pos(bounds.min)
         .interactable(false)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(bounds.size(), egui::Sense::hover());
             ui.painter().rect_filled(rect, 3.0, SLOT_BG);
             ui.painter().galley(rect.min + egui::vec2(5.0, 2.0), galley, crate::brand::STONE);
         });
+}
+
+/// A short landscape phone can put the held name across the very block
+/// being aimed at. Keep the breath row and slide the name to the left of
+/// the reticle there. Insets can shift the centre of the usable HUD.
+fn held_name_layout(
+    ctx: &egui::Context,
+    vp: ViewportPts,
+    aim: egui::Pos2,
+    name: String,
+    touch: bool,
+) -> (egui::Rect, std::sync::Arc<egui::Galley>) {
+    let scale = hud_scale(vp.width);
+    let stack = hud_stack(vp, scale);
+    let side = touch && stack.name_y < aim.y + 28.0 && stack.bubbles_y > aim.y - 28.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
+    );
+    let right = aim.x - 28.0;
+    if side {
+        let stick = crate::touch_input::joystick_home(vp.width, vp.height);
+        let left = vp.x + stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 10.0).max(10.0));
+    }
+    let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+    let size = galley.size() + egui::vec2(10.0, 4.0);
+    let x = if side { right - size.x } else { vp.x + (vp.width - size.x) * 0.5 };
+    (egui::Rect::from_min_size(egui::pos2(x, stack.name_y), size), galley)
 }
 
 /// Workshop edit controls hint — shown centred above the block-name row while at
@@ -3354,6 +3386,60 @@ mod tests {
 #[cfg(test)]
 mod plan_hint_tests {
     use super::*;
+
+    #[test]
+    fn rain_keeps_the_touch_reading_clear_with_or_without_particles() {
+        for touch in [true, false] {
+            for streaks in [true, false] {
+                let ctx = egui::Context::default();
+                let viewport = ViewportRect::full(2297, 1080);
+                let out = ctx.run_ui(Default::default(), |ui| {
+                    rain_overlay(ui.ctx(), &viewport, 512, streaks, touch);
+                });
+                let mut tint = false;
+                let mut label = false;
+                let mut drops = 0;
+                for shape in &out.shapes {
+                    match &shape.shape {
+                        egui::Shape::Rect(r) if r.fill.a() == 26 => tint = true,
+                        egui::Shape::LineSegment { .. } => drops += 1,
+                        egui::Shape::Text(t) if t.galley.text() == "Rain" => label = true,
+                        _ => {}
+                    }
+                }
+                assert!(tint);
+                assert_eq!(label, streaks && !touch);
+                assert_eq!(drops, if streaks { 70 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn held_name_clears_the_target_on_short_phones_and_stays_centred_on_a_tablet() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |_| {
+            for (width, height, aim, side) in [
+                (765.0, 344.0, egui::pos2(382.5, 180.0), true),
+                (640.0, 304.0, egui::pos2(336.0, 160.0), true),
+                (768.0, 576.0, egui::pos2(384.0, 288.0), false),
+            ] {
+                let vp = ViewportPts { x: 12.0, y: 0.0, width, height };
+                let stack = hud_stack(vp, hud_scale(width));
+                for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
+                    let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
+                    assert!(rect.bottom() <= stack.bubbles_y);
+                    assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
+                    if side {
+                        let stick = crate::touch_input::joystick_home(width, height);
+                        assert!(rect.left() > vp.x + stick.x + crate::touch_input::joy_radius(height));
+                        assert!(rect.right() <= aim.x - 27.0);
+                    } else {
+                        assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                    }
+                }
+            }
+        });
+    }
 
     /// Device check 2026-12-11: the wall warning wrapped from a fixed top and covered the hotbar. The hint box
     /// is pinned by its bottom edge above the name and vitals (so a wrap grows upward),
