@@ -218,6 +218,13 @@ pub(crate) fn objective_rect(w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2((w - width) * 0.5, gutter), egui::vec2(width, height))
 }
 
+/// Start captions beside the Steps button and the still rain badge.
+/// Mirror the measured line with the other HUD elements afterwards.
+pub(crate) fn caption_inset(w: f32, h: f32) -> f32 {
+    let l = ControlLayout::new(w, h);
+    l.inset + l.corner.max(42.0) + 8.0
+}
+
 /// A transient line between the corner controls. In portrait there is no
 /// useful gap, so start beneath the minimap. The width includes padding.
 pub(crate) fn message_space(w: f32, h: f32) -> (egui::Pos2, f32) {

@@ -383,6 +383,9 @@ pub struct GraphicsSettings {
     /// Steady the hands, surroundings and decorative UI for every local
     /// viewport. Independent of the particle budget and quality preset.
     pub reduce_motion: bool,
+    /// Brief local captions for the rain, water wheel and thunder.
+    /// Independent of output hardware, volume and mute.
+    pub sound_captions: bool,
     /// Mouse-look sensitivity multiplier. Personal pref.
     pub mouse_sensitivity: f32,
     /// Frame-rate limiter (vsync / uncapped / capped).
@@ -673,6 +676,7 @@ impl GraphicsSettings {
             render_scale,
             fov_y: DEFAULT_FOV,
             reduce_motion: false,
+            sound_captions: false,
             mouse_sensitivity: DEFAULT_SENSITIVITY,
             frame_limit,
             fog,
@@ -992,6 +996,24 @@ mod tests {
         assert_eq!(s.mouse_sensitivity, 0.002);
         assert_eq!(s.frame_limit, FrameLimit::VSync);
         assert!(s.fog);
+    }
+
+    #[test]
+    fn sound_captions_are_personal_and_independent_of_volume() {
+        let mut g = load_json(r#"{"audio_muted":true,"thunder_volume":0.0,"reduce_motion":true}"#);
+        assert!(!g.sound_captions);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).sound_captions);
+            g.sound_captions = true;
+            g.apply_preset(preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.sound_captions && g.audio_muted && g.reduce_motion);
+            assert_eq!(g.thunder_volume, 0.0);
+            assert_eq!(g.preset(), preset);
+            g.sound_captions = false;
+            assert_eq!(g.preset(), preset);
+            assert_eq!(load_json(&serde_json::to_string(&g).unwrap()), g);
+        }
     }
 
     #[test]

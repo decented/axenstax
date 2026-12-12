@@ -7599,6 +7599,9 @@ impl super::GameState {
         let thunder_slider = crate::audio::effective_gain(self.graphics.thunder_volume, false);
         for distance_gain in self.thunder_queue.tick() {
             self.audio.play_thunder(distance_gain * thunder_slider);
+            if self.graphics.sound_captions {
+                self.sound_captions.thunder(Instant::now());
+            }
         }
         // Stash Column (Prague) — install a pending arena scenario now the fresh
         // world is fully loaded + players spawned (same first-play-tick hook as
@@ -23942,7 +23945,7 @@ impl super::GameState {
                         &screen.viewport,
                         self.tick_counter,
                         rain,
-                        crate::rain::Effect::for_view(self.effective_quality().particles, self.graphics.reduce_motion),
+                        self.rain_effect(),
                     );
                 }
                 } // end hud_suppressed guard (Cinematic Director hide-HUD)
@@ -24531,6 +24534,8 @@ impl super::GameState {
                             )
                         {
                             crate::hud_ui::aim::draw(&self.renderer.egui.ctx, &screen.viewport, pidx, note.to_owned());
+                        } else if self.graphics.sound_captions && !critical {
+                            self.draw_sound_caption(&screen.viewport, pidx);
                         }
                     }
                 } else if show_world_hint && self.players[pidx].ghost_state.is_some() {

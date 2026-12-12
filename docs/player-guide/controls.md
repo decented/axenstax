@@ -29,6 +29,14 @@ Your hands and held items stay steady as you walk. Grass stops swaying. Snowflak
 
 You still see the journey from a moving cart. Looking around, zooming, aiming and using a tool work as usual. Lightning and damage flashes remain visible.
 
+## Sound captions
+
+Open **Settings** from home or Pause and tick **Sound captions**. This device remembers the choice. It works with the sound muted and with **Reduce motion** on.
+
+Try it at Millrace Crossing. Let water reach the wheel, then approach it along the river. **Wheel clacks** tells you the paddles are turning. Check the mill itself to see whether it’s producing anything. In rain, step under the eaves and look for **Rain taps above**. During a storm, **Thunder rolls** follows the flash.
+
+These short captions cover the water wheel, rain and thunder. They appear as the sound starts or changes and make room for important notices. If a **Rain** label is already visible outdoors, it does the same job.
+
 ## Movement
 
 | Input | Action |
