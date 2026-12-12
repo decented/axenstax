@@ -148,14 +148,15 @@ impl Rain {
 impl crate::GameState {
     /// Even when no further frame is due (focus loss, Android suspend),
     /// do not leave an infinite source running in the background.
-    pub(crate) fn silence_rain(&mut self) {
+    pub(crate) fn silence_ambience(&mut self) {
         self.rain.levels = [0.0; 2];
-        self.audio.set_rain([0.0; 2]);
+        self.wheel_sound = Default::default();
+        self.audio.set_ambience([0.0; 3]);
     }
 
-    /// One evaluation per local eye. The weather can belong to a remote
-    /// host, but the local player hears the roof at their own position.
-    pub(crate) fn present_rain(&mut self, dt: f32) -> bool {
+    /// Weather and wheel state can come from a host. Each local eye
+    /// contributes to the shared sound, even with particles disabled.
+    pub(crate) fn present_ambience(&mut self, dt: f32) -> bool {
         let raining = crate::weather::world_has_weather(self.world.is_workshop)
             && self.tick_counter < self.weather_rain_until;
         let levels = self.rain.advance(
@@ -165,10 +166,20 @@ impl crate::GameState {
             raining,
             dt,
         );
-        if levels == [0.0; 2] || !self.window.has_focus() || self.handover_holds_play() {
-            self.silence_rain();
+        if !self.audio.ambience_enabled()
+            || !matches!(self.mode, crate::GameMode::Playing)
+            || !self.window.has_focus()
+            || self.handover_holds_play()
+        {
+            self.silence_ambience();
         } else {
-            self.audio.set_rain(levels);
+            let wheel = self.wheel_sound.advance(
+                &self.world,
+                &self.loaded_columns,
+                self.players.iter().map(|p| p.player.eye_pos()),
+                dt,
+            );
+            self.audio.set_ambience([levels[0], levels[1], wheel]);
         }
         raining
     }
