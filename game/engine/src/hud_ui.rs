@@ -2414,13 +2414,13 @@ pub fn draw_objective_panel(
     how_to: &str,
     progress: &str,
     keys: &Bindings,
-) {
+    tool: Option<&str>,
+) -> bool {
     let vp = ViewportPts::usable(ctx, viewport);
     if crate::touch_input::is_touch_device() {
         let panel = crate::touch_input::objective_rect(vp.width, vp.height)
             .translate(egui::vec2(vp.x, vp.y));
-        draw_touch_steps(ctx, panel, title, how_to, progress);
-        return;
+        return draw_touch_steps(ctx, panel, title, how_to, progress, tool);
     }
     let w = 460.0_f32;
     let origin = egui::pos2(
@@ -2463,11 +2463,21 @@ pub fn draw_objective_panel(
                     );
                 });
         });
+    false
 }
 
 /// Steps sit between the thumb controls. The dedicated Hide button and
-/// Android Back dismiss them, and a scroll here never becomes a look drag.
-fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &str, progress: &str) {
+/// Android Back dismiss them. Keep the optional editor shortcut outside
+/// the scroll area so dragging the instructions cannot activate it.
+pub(crate) fn draw_touch_steps(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    title: &str,
+    steps: &str,
+    progress: &str,
+    tool: Option<&str>,
+) -> bool {
+    let mut pressed = false;
     egui::Area::new(egui::Id::new("objective_panel"))
         .fixed_pos(rect.min)
         .default_size(rect.size())
@@ -2479,10 +2489,30 @@ fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             ui.painter().rect_filled(rect, 8.0, crate::brand::SURFACE);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
+            let mut reading = rect.shrink(9.0);
+            if let Some(label) = tool {
+                let button = if reading.width() >= 290.0 || reading.height() < 112.0 {
+                    let centre = egui::pos2(reading.right() - 56.0, reading.center().y);
+                    let button = egui::Rect::from_center_size(centre, egui::vec2(112.0, 44.0));
+                    reading.max.x = button.left() - 8.0;
+                    button
+                } else {
+                    let button = egui::Rect::from_min_max(reading.left_bottom() - egui::vec2(0.0, 44.0), reading.max);
+                    reading.max.y = button.top() - 8.0;
+                    button
+                };
+                let text = egui::RichText::new(label).size(15.0).strong().color(crate::brand::DEEP_FRONTIER);
+                pressed = ui.push_id(label, |ui| {
+                    ui.put(button, egui::Button::new(text).fill(crate::brand::LANTERN)).clicked()
+                }).inner;
+            }
+            ui.scope_builder(egui::UiBuilder::new().max_rect(reading), |ui| {
+                ui.set_clip_rect(reading);
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
                     .id_salt(("objective_text", title))
+                    .min_scrolled_height(1.0)
+                    .auto_shrink([false, false])
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
                         ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
@@ -2493,6 +2523,7 @@ fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &
                     });
             });
         });
+    pressed
 }
 
 /// Trials — Satoshi's spoken intro card, shown for a few seconds at the top of
@@ -3480,7 +3511,7 @@ mod phone_placement_tests {
     #[test]
     fn the_objective_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults());
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), None);
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the objective panel");
         assert!(rect.top() >= 0.0 && rect.bottom() <= SCREEN.y, "the objective panel {rect:?} is off the screen");
@@ -3527,7 +3558,7 @@ mod phone_placement_tests {
         // points 600..1200.
         let right_half = ViewportRect { x: 1800, y: 0, width: 1800, height: 1080 };
         let rect = placed_on(egui::vec2(1200.0, 360.0), right_half, egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults());
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), None);
         });
         assert_centred_across(rect, egui::Rangef::new(600.0, 1200.0), 460.0, "the objective panel");
     }

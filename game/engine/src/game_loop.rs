@@ -15,6 +15,8 @@ use super::{
 use crate::player_intent::PlayerIntent;
 use crate::sim_lend::SimSystem;
 
+mod steps_tools;
+
 /// Exhibits — texture-id base. The Nth authored exhibit's image uploads under
 /// `EXHIBIT_TEX_BASE + N`.
 const EXHIBIT_TEX_BASE: u64 = 1_000_000;
@@ -8489,12 +8491,7 @@ impl super::GameState {
 
         // #19 — Y toggles the Rig Studio (outside chat text entry).
         if self.input.rig_studio_toggle && !self.chat.open && !self.director_active() {
-            self.rig_studio_open = !self.rig_studio_open;
-            if self.rig_studio_open {
-                self.release_cursor();
-            } else {
-                self.capture_cursor();
-            }
+            self.toggle_rig_studio(false);
         }
 
         // Cinematic replay (Phase 2c) — F4 toggles single-player .axereplay
@@ -9929,6 +9926,7 @@ impl super::GameState {
         }
         if self.rig_studio_open {
             self.rig_studio_open = false;
+            self.rig_studio.from_steps = false;
             return true;
         }
         if self.trial_outcome.is_some() {
@@ -20803,6 +20801,7 @@ impl super::GameState {
         // Collect per-screen HUD actions to process (avoids borrow conflict
         // between immutable slot reads for drawing and mutable slot writes for clicks).
         let mut craft_clicks: Vec<(usize, crate::craft_ui::ClickTarget)> = Vec::new();
+        let mut steps_press = None;
         // Recipe-book actions from the mouse/touch path (2026-06-12), applied
         // after the draw loop where the inventory is mutably available.
         let mut book_actions: Vec<(usize, crate::recipe_book_ui::RecipeBookAction)> = Vec::new();
@@ -24238,14 +24237,18 @@ impl super::GameState {
                             String::new(),
                         )
                     };
-                    crate::hud_ui::draw_objective_panel(
+                    let tool = if touch { self.steps_tool() } else { None };
+                    if crate::hud_ui::draw_objective_panel(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         &title,
                         &how_to,
                         &progress,
                         self.input.bindings(),
-                    );
+                        tool.map(steps_tools::Tool::label),
+                    ) {
+                        steps_press = tool;
+                    }
                 }
                 // Satoshi's spoken intro card — non-blocking, self-dismissing a few
                 // seconds after a trial starts (player 0 only). Cleared early when
@@ -24651,12 +24654,15 @@ impl super::GameState {
 
         // #19 — Rig Studio authoring panel. Pick a skeleton, assign the held block
         // to parts, spawn an animated rig in front of the player.
+        if self.rig_studio_open && self.rig_studio.from_steps && !self.studio_trial_active() {
+            self.toggle_rig_studio(false);
+        }
         if self.rig_studio_open {
             let held = {
                 let slot = self.players[0].hotbar_slot;
                 self.players[0].inventory.hotbar_placeable_id(slot)
             };
-            let held_name = held.map(|b| self.registry.get(b).name.to_string());
+            let held_name = held.map(|b| crate::item::Item::Block(b).name(&self.registry));
             let result = crate::rig_studio_ui::show_rig_studio(
                 &self.renderer.egui.ctx,
                 &self.rig_studio,
@@ -24674,26 +24680,22 @@ impl super::GameState {
                 && let Some(b) = held {
                     self.rig_studio.assign(part, b);
                 }
-            if result.spawn {
-                if let Some(rig) = self.rig_studio.to_rig() {
-                    let cam = &self.players[0].camera;
-                    let fwd = cam.forward();
-                    let base = self.players[0].player.pos;
-                    let pos = [base.x + fwd.x * 2.0, base.y, base.z + fwd.z * 2.0];
-                    let yaw = cam.yaw + std::f32::consts::PI; // face the player
-                    let clip = self.rig_studio.clip;
-                    self.world.rigs.push(crate::world::RigDisplay { pos, yaw, rig, clip });
-                    self.toast = Some((
-                        "Rig spawned — it walks in place in front of you.".to_string(),
-                        Instant::now() + Duration::from_secs(3),
-                    ));
-                    self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
-                }
-                self.rig_studio_open = false;
-                self.capture_cursor();
-            } else if result.close_requested {
-                self.rig_studio_open = false;
-                self.capture_cursor();
+            if result.spawn && let Some(rig) = self.rig_studio.to_rig() {
+                let cam = &self.players[0].camera;
+                let fwd = cam.forward();
+                let base = self.players[0].player.pos;
+                let pos = [base.x + fwd.x * 2.0, base.y, base.z + fwd.z * 2.0];
+                let yaw = cam.yaw + std::f32::consts::PI; // face the player
+                let clip = self.rig_studio.clip;
+                self.world.rigs.push(crate::world::RigDisplay { pos, yaw, rig, clip });
+                self.toast = Some((
+                    format!("Your rig is playing {} in front of you.", clip.name()),
+                    Instant::now() + Duration::from_secs(3),
+                ));
+                self.fire_challenge(crate::scenario::ChallengeEvent::SpawnRig);
+            }
+            if result.spawn || result.close_requested {
+                self.toggle_rig_studio(false);
             }
         }
 
@@ -25067,6 +25069,12 @@ impl super::GameState {
         } else {
             self.window
                 .set_title(&format!("Axe'n'Stax | [{}]", block_name));
+        }
+
+        // Open after drawing the panels. The tap on Steps belongs only to
+        // that button and cannot also activate a newly opened control.
+        if let Some(tool) = steps_press {
+            self.open_steps_tool(tool);
         }
 
         // ── Touch controls overlay (web + Android). `controls_visible()` shows

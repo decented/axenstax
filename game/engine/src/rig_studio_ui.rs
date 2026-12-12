@@ -15,6 +15,8 @@ use crate::anim_set::AnimClip;
 use crate::block::{BlockId, BlockRegistry, AIR};
 use crate::skeleton::SkeletonKind;
 
+mod touch;
+
 /// The Rig Studio's authoring state (lives on `GameState`). `assigned[i]` is the
 /// block bound to skeleton part `i` (`AIR` = unassigned), re-sized whenever the
 /// skeleton changes.
@@ -25,6 +27,8 @@ pub struct RigStudioState {
     /// Which inherited clip the spawned rig plays. Walk is the default (and what
     /// every rig placed before the picker existed plays).
     pub clip: AnimClip,
+    /// A Steps shortcut is valid only during the local Bouncer Trial.
+    pub(crate) from_steps: bool,
 }
 
 impl Default for RigStudioState {
@@ -35,6 +39,7 @@ impl Default for RigStudioState {
             assigned: vec![AIR; skeleton.parts().len()],
             name: "My Creature".to_string(),
             clip: AnimClip::Walk,
+            from_steps: false,
         }
     }
 }
@@ -95,6 +100,9 @@ pub fn show_rig_studio(
     held_name: Option<&str>,
     keys: &crate::keybindings::Bindings,
 ) -> RigStudioResult {
+    if state.from_steps || crate::touch_input::is_touch_device() {
+        return touch::show(ctx, state, registry, held_name);
+    }
     let mut result = RigStudioResult::default();
     let mut window_open = true;
 

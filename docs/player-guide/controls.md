@@ -165,11 +165,14 @@ To move with your right thumb and use actions with your left, open **Pause → S
 
 Drag the stick to walk and push it to the edge to sprint. Drag the open view to look around. You can do both at once. The hotbar still runs from slot 1 on the left to slot 9 on the right. Tap the separate off-hand box to swap items.
 
-Hold **Break** to mine. Tap **Place** to build, use an item or open something. When you preview a Plan, **Turn** rotates it, **Build** confirms the site and **Cancel** puts it away. In a Trial, tap **Steps** to read the objective and **Hide** to put it away.
+Hold **Break** to mine. Tap **Place** to build, use an item or open something. When you preview a Plan, **Turn** rotates it, **Build** confirms the site and **Cancel** puts it away.
 
 Some buttons depend on the world and what you carry. For example, hold **Zoom** with a spyglass in either hand. Look for **Explore** inside your inventory.
 
-You still need a keyboard or mouse for actions such as dropping an item, the Workshop editing keys, shift-click, Map, Challenge Board (J) and Satoshi (N).
+In a Trial, tap **Steps** to read the objective. Drag the text to scroll or tap **Hide** to put it away. Two local Trials have an extra button in Steps.
+
+- In **Bouncer**, choose a block on the hotbar. Open **Steps → Rig Studio** and tap **Head** or another part to build it with that block. Choose **Bounce**, then **Spawn**. To add a different block first, tap **Close**, select it and open Rig Studio again. Your parts stay in place until you change skeleton.
+- In **Fresh Coat**, aim the Bellows at the mannequin and hold **Pump** until it locks. Tap an empty slot to put down the Bellows. Open **Steps → Paint**. See [Cosmetics](cosmetics.md) for painting and wearing your creation.
 
 ## Tips
 
