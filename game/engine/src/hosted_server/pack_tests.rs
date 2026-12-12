@@ -6,6 +6,8 @@ pub(in crate::hosted_server) struct Joiner { pub(in crate::hosted_server) i: usi
 mod races;
 pub(in crate::hosted_server) mod carrier;
 mod keeping;
+#[cfg(not(target_arch = "wasm32"))]
+mod custody;
 pub(in crate::hosted_server) struct Rig { _root: crate::save::WorldsRootGuard, pub(in crate::hosted_server) hs: HostedServer, pub(in crate::hosted_server) joiner: Joiner, pub(in crate::hosted_server) entity: hecs::Entity, pub(in crate::hosted_server) target: ContainerTarget }
 impl Rig {
     pub(in crate::hosted_server) fn new(tag: &str, mode: InventoryMode) -> Self {

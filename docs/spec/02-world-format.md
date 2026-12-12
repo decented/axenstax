@@ -3713,10 +3713,19 @@ Cargo uses the existing sidecar's exact SavedSlot/Plan-marker encoding, extracte
 without changing its enum/field order or golden bytes. Ordinary counts, metadata
 and slot positions must round-trip exactly; malformed/clamped values refuse the
 capture. A local Plan body is checked into the private Plan store before any
-marker-only world write; store failure fails manual save, autosave or dedicated
-capture without discarding the held body. Local reads resolve the same marker
-and recorded development when the body exists; missing or inconsistent bodies
-remain honest same-marker stubs. Dedicated reads retain markers only. These
+marker-only world write. Native capture uses the same `plan_store::keep_held`
+lock as accepted Plan copies. For each actual body it checks the bounded file
+against the marker, repairs missing or damaged bytes from the held Plan and
+records the existing permanent `.held` flag. A refused copy elsewhere can no
+longer sweep that file. This costs a checked read and directory syncs where
+supported. The flag can outlive the world, including a later failed world
+commit. Failure to retain the Plan refuses capture before the world write and
+leaves the held body available for retry. A marker alone never creates a body
+or a flag. The web taster keeps its existing IndexedDB path.
+
+Local reads resolve the same marker and recorded development when the body
+exists. Missing or inconsistent bodies remain stubs with that marker.
+Dedicated reads retain markers only. These
 records authorise no network Plan-body transfer. All startup/resume paths share
 saved-pet restoration, including the dedicated server. Joiners captured by a world save follow §8.2.1.
 The same commit includes players who disconnected since the previous save.
