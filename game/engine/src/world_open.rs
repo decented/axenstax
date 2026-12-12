@@ -1368,6 +1368,25 @@ mod tests {
         assert_eq!(opened_block("w"), (OpenedFrom::LastSave, crate::block::BEDROCK));
     }
 
+    #[test]
+    fn a_new_dedicated_save_stays_ahead_of_an_autosave_with_a_future_timestamp() {
+        let _g = WorldsRootGuard::new("dedicated-save-order");
+        let dir = saved_world("w");
+        let mut world = World::new();
+        world.set_block(3, 64, 5, crate::block::STONE);
+        crate::save::autosave_world("w", &world, std::slice::from_ref(&slot()), 77, &[], &[], None, None).unwrap();
+        let auto = dir.join("autosave/world.dat");
+        fs::File::options().write(true).open(&auto).unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        assert!(autosave_is_newer(&dir));
+        let mut server = crate::server::GameServer::new(0, "w".into(), 77);
+        server.world.set_block(3, 64, 5, crate::block::BEDROCK);
+        server.try_save().unwrap();
+        assert!(!autosave_is_newer(&dir), "the actual later write decides which generation opens");
+        assert_eq!(opened_block("w"), (OpenedFrom::LastSave, crate::block::BEDROCK));
+    }
+
     /// A `world.dat` newer than the autosave that fails to load: the older
     /// autosave is the newest copy that opens. The damaged `world.dat` is COPIED
     /// aside (left in place, so the lobby still lists the world), the autosave is

@@ -116,6 +116,12 @@ fn crash_at(route: Route, at: Cut, policy: AutosavePolicy, before: u8, after: u8
     hold(&mut s, before);
     if route == Route::HostAutosave {
         save_by(Route::HostSave, &s).expect("the last save");
+        // Model a filesystem that reports the last manual save at the
+        // same time or later than the autosave we are about to write.
+        let data = world_dir(NAME).join("world.dat");
+        fs::File::options().write(true).open(data).unwrap()
+            .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(30))
+            .unwrap();
     } else {
         save_by(route, &s).expect("the last save");
     }
