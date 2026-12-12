@@ -45,6 +45,7 @@ mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the 
 pub(crate) mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
 mod plan_keep_export; // Tier 3 S6a — the keep at the export funnel: the author preflight, the rewrite, export and import.
+mod plan_study; // Two paid copies in one bag, after the plaques are gone.
 mod plan_copy; // Tier 3 S6a step F3a — taking a copy by the rule: `plan_copy::quote` and `take_local` (decisions 7 to 9).
 mod plan_copy_price; // Tier 3 S6a — what a copy costs at a plaque: `places::copy_is_free` (decision 8).
 mod plot_succession; // Living world Tier 2 S5 — joiners' Plots, last seen and succession: claims, protection, pass-on, save.

@@ -1,10 +1,11 @@
-//! Compare the stamped building with its suggested parent before spending
-//! the paper. Only the view controls live in egui. The drawings never do.
+//! A capture can compare against a matched Master before spending paper.
+//! Study shares the view controls and drawing, never the parent test.
 
 use super::{View, draw_cells, drawable};
 use crate::{
     block::BlockId,
     brand,
+    gamepad::GamepadState,
     plan::{PlanData, PlanKind},
 };
 use egui::{Align2, Color32, FontId, Rect, StrokeKind, vec2};
@@ -74,12 +75,7 @@ pub(crate) fn compare(
         .filter(|(seen, _)| *seen + 1 == pass);
     let mut open = last.is_some();
     let mut view = last.map(|(_, view)| view).unwrap_or_default();
-    let size = [
-        old.width.max(new.width),
-        old.depth.max(new.depth),
-        old.height.max(new.height),
-    ];
-    let height = size[2];
+    let height = old.height.max(new.height);
     view.layer = view.layer.filter(|&y| y < height);
     let controls = ui.horizontal_wrapped(|ui| {
         let toggle = ui.button(if open {
@@ -98,32 +94,8 @@ pub(crate) fn compare(
                 );
             }
         }
-        if !open {
-            return;
-        }
-        if ui.button("Turn both").clicked() {
-            view.turns = (view.turns + 1) % 4;
-        }
-        if ui
-            .button(if view.layer.is_some() {
-                "Whole"
-            } else {
-                "Layers"
-            })
-            .clicked()
-        {
-            view.layer = if view.layer.is_some() { None } else { Some(0) };
-        }
-        if let Some(y) = &mut view.layer {
-            if ui.add_enabled(*y > 0, egui::Button::new("Down")).clicked() {
-                *y -= 1;
-            }
-            if ui
-                .add_enabled(*y + 1 < height, egui::Button::new("Up"))
-                .clicked()
-            {
-                *y += 1;
-            }
+        if open {
+            view_controls(ui, &mut view, height, None);
         }
     });
     if !open {
@@ -132,6 +104,61 @@ pub(crate) fn compare(
     }
     ui.data_mut(|d| d.insert_temp(id, (pass, view)));
 
+    draw_pair(
+        ui,
+        [old, new],
+        ["Master", "New"],
+        view,
+        controls.response.rect.height(),
+        colour,
+    );
+}
+
+/// In-game controllers use their own seat's edges. The keyboard seat
+/// can also move focus between the buttons with Tab and use Enter.
+pub(crate) fn view_controls(
+    ui: &mut egui::Ui,
+    view: &mut View,
+    height: u8,
+    pad: Option<&GamepadState>,
+) {
+    if ui.button("Turn both").clicked() || pad.is_some_and(|p| p.x_pressed) {
+        view.turns = (view.turns + 1) % 4;
+    }
+    if ui
+        .button(if view.layer.is_some() {
+            "Whole"
+        } else {
+            "Layers"
+        })
+        .clicked()
+        || pad.is_some_and(|p| p.y_pressed)
+    {
+        view.layer = if view.layer.is_some() { None } else { Some(0) };
+    }
+    if let Some(y) = &mut view.layer {
+        let lower = ui.add_enabled(*y > 0, egui::Button::new("Down"));
+        let higher = ui.add_enabled(*y + 1 < height, egui::Button::new("Up"));
+        if lower.clicked() || pad.is_some_and(|p| p.dpad_down) {
+            *y = y.saturating_sub(1);
+        } else if higher.clicked() || pad.is_some_and(|p| p.dpad_up) {
+            *y = (*y + 1).min(height - 1);
+        }
+    }
+}
+
+/// Both callers have bounded, non-empty Building Plans. Titles come
+/// from the caller so Study never implies a Master or a relationship.
+pub(crate) fn draw_pair(
+    ui: &mut egui::Ui,
+    [old, new]: [&PlanData; 2],
+    titles: [&str; 2],
+    view: View,
+    controls_height: f32,
+    colour: impl Fn(BlockId) -> [f32; 3],
+) {
+    let height = old.height.max(new.height);
+    let size = [old.width.max(new.width), old.depth.max(new.depth), height];
     let Some(diff) = difference(old, new, view.layer) else {
         ui.label("These drawings have overlapping blocks.");
         return;
@@ -139,7 +166,7 @@ pub(crate) fn compare(
     let width = ui.available_width();
     // Leave room for the counts on short phones. The enclosing scroll
     // area owns the clip even when the content grows taller than the pane.
-    let room = (ui.clip_rect().height() - controls.response.rect.height() - 38.0).max(94.0);
+    let room = (ui.clip_rect().height() - controls_height - 38.0).max(94.0);
     let (area, _) = ui.allocate_exact_size(
         vec2(width, (width * 0.38).clamp(112.0, 176.0).min(room)),
         egui::Sense::hover(),
@@ -147,8 +174,8 @@ pub(crate) fn compare(
     if width > 64.0 && ui.is_rect_visible(area) {
         let middle = area.center().x;
         for (plan, title, left, right) in [
-            (old, "Master", area.left(), middle - 3.0),
-            (new, "New", middle + 3.0, area.right()),
+            (old, titles[0], area.left(), middle - 3.0),
+            (new, titles[1], middle + 3.0, area.right()),
         ] {
             let panel = Rect::from_x_y_ranges(left..=right, area.y_range());
             let painter = ui.painter_at(panel);

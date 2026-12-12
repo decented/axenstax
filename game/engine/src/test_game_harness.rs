@@ -245,6 +245,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window.rs"]
     mod plaque_window;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plan_study.rs"]
+    mod plan_study;
     // Tier 3 S11 H2 — the maker lines on the plaque and inspect windows, "Show this is mine", "Name your copy".
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]

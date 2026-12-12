@@ -7,14 +7,14 @@ use crate::plan::{CapturedCell, PlanData};
 use egui::{Color32, Mesh, Pos2, Rect, vec2};
 
 mod comparison;
-pub(crate) use comparison::compare;
+pub(crate) use comparison::{compare, draw_pair, view_controls};
 
 // At most 12 vertices per cell. Larger designs keep the existing text
 // footprint. Never pass a cell outside its advertised box to rotate_cells.
-const MAX_CELLS: usize = 1024;
+pub(crate) const MAX_CELLS: usize = 1024;
 
 #[derive(Clone, Copy, Default)]
-struct View {
+pub(crate) struct View {
     turns: u8,
     layer: Option<u8>,
 }

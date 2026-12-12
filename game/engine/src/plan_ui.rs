@@ -19,6 +19,9 @@
 use crate::block::{BlockId, BlockRegistry};
 use crate::plan::PendingCapture;
 
+mod study;
+pub(crate) use study::Study;
+
 // ─── Pure helpers ─────────────────────────────────────────────────────
 
 /// Aggregate a plan's captured cells into a `(block_id, count)` list
@@ -281,7 +284,29 @@ pub fn show_inspect_dialog(
     registry: &BlockRegistry,
     maker: &InspectMaker,
     draft: &mut NameDraft,
+    study: &mut Option<Box<Study>>,
+    pad: Option<&crate::gamepad::GamepadState>,
 ) -> InspectDialogOutcome {
+    let (whom, slot) = draft.for_whom;
+    if let Some(pair) = study {
+        if !pair.matches(player_index, whom, slot, inventory) {
+            // Neither the drawing nor a press on the old offer can
+            // transfer to the new occupant of either slot.
+            return InspectDialogOutcome::Closed;
+        }
+    } else {
+        *study = Study::offer(player_index, whom, slot, inventory, registry);
+    }
+    if pad.is_some_and(|g| g.b_pressed) {
+        return if study.as_mut().is_some_and(|pair| pair.back()) {
+            InspectDialogOutcome::InProgress
+        } else {
+            InspectDialogOutcome::Closed
+        };
+    }
+    if let Some(pair) = study && pair.open() {
+        return pair.show(ctx, viewport, inventory, registry, pad);
+    }
     // Points, not pixels (a phone draws at 2 to 3 pixels a point). The panel is centred on the seat's view and
     // never taller than it: what does not fit (the footprint and the contents list) scrolls, so Close and
     // Place in world stay inside the frame and on screen (device check 2026-12-11: the Railway Station's list
@@ -309,6 +334,7 @@ pub fn show_inspect_dialog(
         .show(ctx, |ui| {
             ui.set_min_width(panel_w);
             ui.set_max_width(panel_w);
+            ui.set_clip_rect(ui.clip_rect().intersect(view));
             let top = ui.max_rect().top();
             // The frame is painted under the contents once their height is known.
             let fill = ui.painter().add(egui::Shape::Noop);
@@ -359,6 +385,9 @@ pub fn show_inspect_dialog(
                         .italics()
                         .color(egui::Color32::from_rgb(140, 140, 180)),
                 );
+                if let Some(pair) = study {
+                    pair.button(ui, pad);
+                }
                 // Tier 3 S11 H2 (decision 2) — the mark as two words, who drew it here, who holds this mark.
                 for line in &maker.lines {
                     ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
@@ -516,7 +545,13 @@ pub fn show_inspect_dialog(
             );
         });
 
-    outcome
+    // A controller opening Study in the same frame as a pointer
+    // release cannot also place, rename, claim or export a Plan.
+    if study.as_ref().is_some_and(|s| s.open()) {
+        InspectDialogOutcome::InProgress
+    } else {
+        outcome
+    }
 }
 
 /// The Plan window's widest (points); a narrower view takes it less [`INSPECT_MARGIN`] each side.
@@ -1115,7 +1150,7 @@ mod tests {
             for _ in 0..10 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
                 output = ctx.run(input, |ctx| {
-                    let _ = show_inspect_dialog(ctx, &viewport, 0, &plan, &inventory, false, &registry, &maker, &mut draft);
+                    let _ = show_inspect_dialog(ctx, &viewport, 0, &plan, &inventory, false, &registry, &maker, &mut draft, &mut None, None);
                 });
             }
             let panel = ctx.memory(|m| m.area_rect(egui::Id::new(("plan_inspect", 0usize)))).expect("drawn");
