@@ -617,6 +617,8 @@ pub struct Renderer {
     block_texture: wgpu::Texture,
     /// Atlas resolution (square side) of `block_texture`, for per-layer uploads.
     block_tex_size: u32,
+    /// Decide which leaf layers are stock once per atlas, including pack swaps.
+    pub(crate) canopy: crate::canopy::Stock,
     /// Spec 39 A6 — whether `block_texture` carries a mip chain and
     /// `block_sampler` filters with it. Driven by the Graphics "Mipmaps" dial
     /// via [`Renderer::set_mipmaps`]; false (today's look) until turned on.
@@ -1622,6 +1624,7 @@ impl Renderer {
             texture_bind_group,
             block_sampler,
             texture_bind_group_layout,
+            canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,
@@ -3571,6 +3574,7 @@ impl Renderer {
         self.block_texture = block_texture;
         self.block_tex_size = tex_size;
         self.animated_textures = Self::load_active_animations(tex_size);
+        self.canopy = crate::canopy::Stock::from_atlas(&base_textures, &self.animated_textures);
         self.animated_last_frame = vec![u32::MAX; self.animated_textures.len()];
         true
     }
@@ -4137,6 +4141,7 @@ impl Renderer {
             texture_bind_group,
             block_sampler,
             texture_bind_group_layout,
+            canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,

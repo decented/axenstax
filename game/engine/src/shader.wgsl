@@ -24,9 +24,9 @@ struct CameraUniform {
     bloom_origin: vec4<f32>,
     bloom_grid: array<vec4<f32>, 64>,
     // Carried light (off-hand plan slice 4, Spec 03 §4.7a). carried[0].x = how many
-    // lights (0..8); carried[1..=8] = (world x, y, z, level 0..15), nearest the
-    // camera first. All zero on a pass with no carried light, always the viewmodel
-    // pass (its world_pos is view space; the first-person hand is lit on the CPU).
+    // lights (0..8), yzw are oak, birch and dark oak phases. carried[1..=8] =
+    // (world x, y, z, level 0..15), nearest the camera first. All zero on the
+    // viewmodel pass (its world_pos is view space and the hand is lit on the CPU).
     carried: array<vec4<f32>, 9>,
 };
 
@@ -631,6 +631,25 @@ fn sample_block(in: VertexOutput) -> vec4<f32> {
     return textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK));
 }
 
+// The green channel carries the strongest speckle in the stock leaf art.
+// Move some of it towards gold on the birch, ochre on oak and copper on
+// dark oak. Keep shade green, winter cool and spring just a little fresher.
+// Static face sky light, independent of the eye, rain, time of day and lamps.
+fn canopy_colour(in: VertexOutput, colour: vec3<f32>) -> vec3<f32> {
+    let leaf_id = (in.tex_layer >> 26u) & 3u;
+    if (leaf_id == 0u) { return colour; }
+    let season = camera.carried[0][leaf_id];
+    if (season <= 0.0) { return colour; }
+    var autumn = vec3<f32>(1.1, -0.21, 0.065);
+    if (leaf_id == 2u) { autumn = vec3<f32>(1.04, -0.07, 0.015); }
+    if (leaf_id == 3u) { autumn = vec3<f32>(1.22, -0.35, 0.085); }
+    let winter = vec3<f32>(0.18, -0.16, 0.13);
+    let spring = vec3<f32>(0.09, 0.1, 0.02);
+    let weights = max(vec3<f32>(0.0), vec3<f32>(1.0) - abs(vec3<f32>(1.0, 2.0, 3.0) - vec3<f32>(season)));
+    let shift = weights.x * autumn + weights.y * winter + weights.z * spring;
+    return colour + shift * (colour.g * smoothstep(0.5, 1.0, in.sky_light));
+}
+
 // The one body of fs_main and fs_main_cutout, everything after the texture
 // sample: the fast-leaf fill, the light rule, the emissive mix, fog and the
 // underwater tint. One copy, so the two entry points can't drift apart.
@@ -643,6 +662,7 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     if ((in.tex_layer & DARK_FLAG) != 0u) {
         tex_color = vec4<f32>(tex_color.rgb * DEEPSLATE_SHADE, tex_color.a);
     }
+    tex_color = vec4<f32>(canopy_colour(in, tex_color.rgb), tex_color.a);
 
     let brightness = camera.sun_dir.w;
     // Spec 30 / Spec 03 §4.7 — the one light rule. `light` is the block
@@ -863,7 +883,7 @@ fn fs_water(in: VertexOutput) -> @location(0) vec4<f32> {
 // retain the previous terrain depth, so water behind them stays visible.
 @fragment
 fn fs_solid_depth(in: VertexOutput) -> @location(0) vec4<f32> {
-    let alpha = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer)).a;
+    let alpha = sample_block(in).a;
     if (alpha < 0.9999) { discard; }
     return vec4<f32>(0.0);
 }
@@ -876,12 +896,13 @@ fn fs_solid_depth(in: VertexOutput) -> @location(0) vec4<f32> {
 // no extra plumbing.
 @fragment
 fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_color = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer));
+    let tex_color = sample_block(in);
     if (tex_color.a < 0.04) { discard; }
 
     // Solid transparent surfaces receive the same two channels as terrain and
     // the same light rule (Spec 03 §4.7).
-    let lit = bloom_grade(tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
+    let leaves = canopy_colour(in, tex_color.rgb);
+    let lit = bloom_grade(leaves * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
     let final_color = world_fog(lit, in.world_pos);
     return vec4<f32>(apply_user_brightness(final_color), tex_color.a);
 }

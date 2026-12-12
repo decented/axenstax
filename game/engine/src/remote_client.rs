@@ -582,6 +582,8 @@ pub struct RemoteClient {
     tick: u64,
     /// Latest state update from the server (consumed by game loop each frame).
     pub latest_state: Option<protocol::StateUpdatePacket>,
+    /// World season last seen on this connection. Render-only, independent of local input numbering.
+    pub(crate) canopy_clock: crate::canopy::VisitorClock,
     /// Tier 3 S8g-2 — what [`Self::latest_state`]'s own body said (`rope_wire::intake`, run
     /// before the update is kept, so the update itself no longer carries it); latest-wins with it.
     pub latest_own_body: crate::rope_wire::OwnBodyIntake,
@@ -1079,6 +1081,7 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            canopy_clock: Default::default(),
             latest_own_body: Default::default(),
             pending_peer_ropes: Default::default(),
             rope_log: Default::default(),
@@ -1193,6 +1196,7 @@ impl RemoteClient {
             state: ConnectionState::Connecting,
             tick: 1,
             latest_state: None,
+            canopy_clock: Default::default(),
             latest_own_body: Default::default(),
             pending_peer_ropes: Default::default(),
             rope_log: Default::default(),

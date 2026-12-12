@@ -217,6 +217,42 @@ For each block that has a visible model (air and invisible blocks are skipped), 
 > queues every loaded section (opaque and transparent meshes both) on the
 > dirty-mesh queue, so the rebuild spreads over the next frames.
 
+#### 2.2a Seasonal crowns
+
+In normal worlds the sunlit parts of natural birch, oak and dark oak crowns
+change colour over eight days of world age. The first 24,000 simulation ticks
+keep the original summer palette. Birch turns gold first (day 3), oak follows
+in ochre (3½), then dark oak in copper (4). A cooler winter green (5½) gives
+way to fresh spring growth (7) and the original summer (8). Each transition
+eases in and out. This changes only colour. There is no gameplay signal here,
+no change to growth, weather, harvests or block state.
+
+- `canopy` takes the saved simulation tick modulo 192,000 before converting to
+  floating point. All local eyes use the same three phases. A visitor uses the
+  existing server state tick, starting in summer until the first snapshot.
+  Later snapshots can advance the visual clock by up to 60 ticks apiece and
+  cannot rewind it. Sun position, camera motion and time away from the game
+  do not drive seasons. No new packets, save fields or simulation work.
+- Both greedy paths separate the three kinds of crown from placed leaves
+  in the merge key. Terrain layer bits 26–27 carry the species, zero for an
+  unchanged face. Only faces with sky light above 7 qualify. A smooth ramp
+  reaches full strength at 15, so deep shade and torch-lit interiors stay
+  green. Light coming through an opening can still colour a natural crown.
+  A hedge keeps its placed bit across a reload. Old sections without that
+  history count as natural. A visitor receiving a changed leaf without its
+  placement bit keeps the original colour until a full section arrives.
+  This uses a temporary 512-byte mask only on affected sections.
+- Workshop worlds and designs, other world types, conifers, tropical trees,
+  crops, grass and items retain their colours. Atlas upload compares each
+  leaf layer to the stock tile at the pack resolution. A custom or animated
+  tile opts that species out, including on pack reload.
+- Three spare components in the carried-light header (§4.7a) hold the phases.
+  The shader shifts the stock speckle in linear RGB after fast-leaf hole fill
+  and before normal lighting, bloom grading and fog. The transparent colour
+  and depth passes both mask the layer index. Alpha and depth are unchanged.
+  No additional passes, texture reads, vertex or uniform bytes, or seasonal
+  remeshing. See the [grove comparisons](../testing/canopy.md).
+
 ### 2.3 Greedy Meshing
 
 After determining which faces to emit, greedy meshing reduces quad count:
@@ -754,7 +790,8 @@ colour       = texture · light · contact → emissive mix → bloom grade → 
 plan slice 4, 2026-11-13; Spec 05 §4.7).** A light a player holds in either hand lights the
 world round them without touching the voxel light arrays. The camera uniform gains
 `carried: [vec4; 9]` (`CameraUniform::carried`, 144 bytes; the uniform is 1360): element 0 holds
-the count in `x`, elements 1 to 8 hold up to **eight** lights as `(world x, y, z, level 0..15)`,
+the count in `x` and the three seasonal phases in `yzw` (§2.2a).
+Elements 1 to 8 hold up to **eight** lights as `(world x, y, z, level 0..15)`,
 the nearest to the camera first (`carried_light::nearest`). Every uniform built by hand has
 `CARRIED_LIGHTS_OFF` (count 0), and so does the viewmodel pass, whose `world_pos` is view
 space: a first-person hand is lit on the CPU instead, its block channel raised to
