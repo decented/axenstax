@@ -100,6 +100,8 @@ Two are not always enough. How much Air a place needs depends on its pace and on
 
 A place only gives while it is **alive**. A place that has gone grey and still, stripped bare or walled in, goes **quiet**: it cannot turn anything, and what it already gave is held back until it comes alive again. The Hearth says "This place has gone quiet." only after the place has been alive and then fell.
 
+Look under **This place is short of** at the Hearth. If it asks for **Somewhere green**, try a patch of crops or leave some of the bank for trees. **Open ground** means making room for other people. A [Commons Stone](commons.md) opens a patch where anyone can build. For **Fill the shelf**, stock at least half the slots on a Commons Shelf with useful supplies. Life returns gradually while someone is here. On a touchscreen, aim at the Hearth and tap **Place** to check again.
+
 A place that was stripped from the start has to grow some green first. See **[The Grey Quarry](grey-quarry.md)** for how a bare place comes back.
 
 The Hearth is the one that knows. The colour on your screen, which is **[bloom](bloom.md)**, is your own game's impression, so a place can look green at its edge while its Hearth says it is quiet. A quiet place gives nothing, whatever colour you see.

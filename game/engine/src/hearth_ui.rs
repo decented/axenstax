@@ -12,7 +12,7 @@
 //! Pure render: it changes nothing. The body is `places::standing::view_body`'s, built by the
 //! authority and sent for a joiner (packet 82) and built in place for a local seat, so the
 //! window cannot tell which it was given. Opening runs through the existing `Action::Use`, and
-//! the one gesture hint reads `Bindings::hint(Action::Use)`: no key or button is named here.
+//! the gesture hint uses the current Use binding or the touch Place button.
 
 use crate::hearth_wire::{GuestToken, HearthViewBody, MAX_GUESTS, STATE_PLENTIFUL, STATE_TURNING};
 use crate::keybindings::{Action, Bindings};
@@ -206,6 +206,26 @@ pub const fn ask_words(id: u8) -> Option<&'static str> {
 }
 
 pub const QUIET_LINE: &str = "This place has gone quiet.";
+
+/// One way to respond to the current ask. The Hearth knows the type of
+/// need, but cannot identify a particular broken machine or private chest.
+fn ask_help(id: u8) -> Option<&'static str> {
+    Some(match id {
+        1 => "Try a patch of crops or let saplings grow in open soil. Life returns gradually while someone is here.",
+        2 => "A Commons Stone opens a patch where anyone can build. Choose the ground together.",
+        3 => "Stock at least half the slots of a Commons Shelf with things a visitor can use.",
+        4 => "Break tall grass for wheat seeds, corn seeds, carrots and potatoes. Plant at least 16 of each kind you grow.",
+        5 => "Place a furnace, oven or campfire within eight blocks of a chest containing food.",
+        6 => "Bring pairs of cows, sheep, pigs or chickens inside the place.",
+        7 => "Take a stack of at least four of the same food to a Feast Table.",
+        8 => "A powered Sawmill needs a grown tree within six blocks and room for the whole tree below.",
+        9 => "Try another kind of tree. Grow four of that kind within six blocks of the Sawmill. Saplings count too.",
+        10 => "A Stone Mill needs power, natural stone or deepslate beneath it and a chest above.",
+        11 => "Power a Bloomery near a Stone Mill. Put fuel in a chest above and leave room for ingots below.",
+        12 => "Power the Gas Works and keep fuel in a chest directly above.",
+        _ => return None,
+    })
+}
 pub const RAID_CALLED_OFF: &str = "The raiders turned back.";
 pub const DEATH_KEPT: &str = "You kept everything you carried.";
 pub const SHORT_OF_HEADING: &str = "This place is short of";
@@ -299,13 +319,23 @@ fn chrome_height(ctx: &egui::Context, content_w: f32, hint_text: &str) -> f32 {
 /// seat's viewport in points: what is left after the window's own frame, title, hint and button
 /// (measured by [`chrome_height`] at that width).
 fn content_limits(ctx: &egui::Context, bounds: &egui::Rect, hint_text: &str) -> (f32, f32) {
-    let content_w = (bounds.width() - WINDOW_MARGIN_W).max(1.0);
+    // Keep the full scroll width within a comfortable reading measure on
+    // larger displays. Measure the footer at the same width as the body.
+    let content_w = (bounds.width() - WINDOW_MARGIN_W).clamp(1.0, 480.0);
     (content_w, (bounds.height() - chrome_height(ctx, content_w, hint_text)).max(MIN_SCROLL_H))
 }
 
-/// The one hint that names the gesture: it reads the Use binding, whatever it is bound to.
+/// A touchscreen has a Place button. A keyboard or mouse can rebind Use.
 pub fn use_hint(bindings: &Bindings) -> String {
-    format!("Open this again with {} on the Hearth.", bindings.hint(Action::Use))
+    use_hint_for(bindings, crate::touch_input::is_touch_device())
+}
+
+fn use_hint_for(bindings: &Bindings, touch: bool) -> String {
+    if touch {
+        "Aim at the Hearth and tap Place to reopen it.".into()
+    } else {
+        format!("Open this again with {} on the Hearth.", bindings.hint(Action::Use))
+    }
 }
 
 /// The line a refused Hearth break shows a joined client (T §3.1): the client picks it from what
@@ -373,10 +403,11 @@ fn draw_hearth_ui_measured(
             egui::ScrollArea::vertical()
                 .max_height(scroll_h)
                 .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
-                .auto_shrink([true, true])
+                .auto_shrink([false, true])
                 .show(ui, |ui| {
             if body.quiet_line {
                 ui.label(egui::RichText::new(QUIET_LINE).italics());
+                ui.label("The benefits of plenty pause until life returns.");
                 ui.add_space(4.0);
             }
             egui::Grid::new(("hearth_materials", player_index)).num_columns(2).spacing([16.0, 2.0]).show(ui, |ui| {
@@ -404,13 +435,9 @@ fn draw_hearth_ui_measured(
                 ui.label(egui::RichText::new(SHORT_OF_HEADING).strong());
                 for (id, ask) in asks {
                     ui.label(ask);
-                    let hint = match id {
-                        4 => "Break tall grass for wheat seeds, corn seeds, carrots and potatoes. Plant at least 16 of each kind you grow.",
-                        5 => "Place a furnace, oven or campfire within eight blocks of a chest containing food.",
-                        6 => "Bring pairs of cows, sheep, pigs or chickens inside the place.",
-                        _ => "",
-                    };
-                    if !hint.is_empty() { ui.small(hint); }
+                    if let Some(hint) = ask_help(id) {
+                        ui.small(hint);
+                    }
                 }
             }
 
@@ -488,6 +515,92 @@ mod tests {
             may_welcome: false,
             stocked: false,
             waiting_for_time: false,
+        }
+    }
+
+    #[test]
+    fn every_recognised_need_has_a_practical_example() {
+        for id in 0..=u8::MAX {
+            assert_eq!(ask_help(id).is_some(), ask_words(id).is_some(), "{id}");
+        }
+        assert!(ask_help(1).unwrap().contains("saplings"));
+        assert!(ask_help(2).unwrap().contains("anyone can build"));
+        assert!(ask_help(3).unwrap().contains("half the slots"));
+        assert!(ask_help(9).unwrap().contains("Saplings count"));
+        let bindings = Bindings::defaults();
+        assert!(use_hint_for(&bindings, true).contains("tap Place"));
+        assert!(use_hint_for(&bindings, false).contains(&bindings.hint(Action::Use)));
+    }
+
+    #[test]
+    fn a_touch_player_can_reach_the_last_recovery_idea_then_leave() {
+        use crate::egui_integration::{configure_style_for, touch_events};
+        let mut b = body(3);
+        b.alive = false;
+        b.asks = [1, 2, 3];
+        let bindings = Bindings::defaults();
+        for (width, height, scale) in [
+            (2297, 1029, 3.0),
+            (2268, 1017, 2.625),
+            (1536, 1104, 2.0),
+            (960, 1950, 3.0),
+        ] {
+            let seat = crate::screen::ViewportRect::full(width, height);
+            let (_, bounds) = window_placement(&seat, scale);
+            let ctx = egui::Context::default();
+            configure_style_for(&ctx, true);
+            ctx.set_pixels_per_point(scale);
+            let frame = |events| {
+                let raw = egui::RawInput { screen_rect: Some(bounds), events, ..Default::default() };
+                let mut outcome = HearthUiOutcome::InProgress;
+                let mut done = None;
+                let out = ctx.run_ui(raw, |ui| {
+                    (outcome, done, _) = draw_hearth_ui_measured(
+                        ui.ctx(), &seat, 0, &b, &bindings, &WelcomeView::default(),
+                    );
+                });
+                let mut clip = None;
+                let mut read = false;
+                for s in &out.shapes {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        if t.galley.text() == QUIET_LINE {
+                            clip = Some(s.clip_rect);
+                        }
+                        if t.galley.text() == ask_help(3).unwrap() {
+                            let line = t.galley.rect.translate(t.pos.to_vec2());
+                            read |= !t.galley.elided && s.clip_rect.expand(1.0).contains_rect(line);
+                        }
+                    }
+                }
+                (outcome, done, clip, read)
+            };
+            for events in touch_events::tap(egui::pos2(1.0, 1.0)) {
+                let _ = frame(events);
+            }
+            for _ in 0..6 {
+                let _ = frame(vec![]);
+            }
+            let (_, done, clip, mut read) = frame(vec![]);
+            let done = done.unwrap();
+            let clip = clip.expect("the quiet notice is in view");
+            assert!(bounds.contains_rect(done), "{bounds:?}, Done {done:?}");
+            let dy = egui::vec2(0.0, clip.height() * 0.23);
+            for _ in 0..12 {
+                if read {
+                    break;
+                }
+                for events in touch_events::drag(clip.center() + dy, clip.center() - dy, 14) {
+                    let (action, _, _, shown) = frame(events);
+                    assert_eq!(action, HearthUiOutcome::InProgress);
+                    read |= shown;
+                }
+            }
+            assert!(read, "the shelf suggestion is unreachable on {bounds:?}");
+            assert_eq!(frame(vec![]).1, Some(done));
+            let closed = touch_events::tap(done.center()).into_iter().any(|events| {
+                frame(events).0 == HearthUiOutcome::Closed
+            });
+            assert!(closed, "{bounds:?}");
         }
     }
 
