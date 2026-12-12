@@ -3955,6 +3955,10 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   Neither preview press reaches the simulation as a block action. The inventory action
   cannot also fire. In a Trial use Steps or Hide for the objective. Back
   dismisses it after higher-priority panels. The clock continues to run.
+- **Backing out of a recipe.** Back or Escape unwinds one ingredient at a
+  time, then closes the guide before the inventory. The Close button still
+  addresses the whole inventory. A frozen crafting window goes to Pause.
+  A refusal to return the grid keeps the player's items and controls in reach.
 
 #### Day-Night Cycle + Mob Spawning (Step 13)
 

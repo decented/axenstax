@@ -2126,6 +2126,11 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   Touch targets and paint share the same rectangles and safe origin. Health,
   hunger, breath and armour use their actual icon heights even under a 44 point
   minimum button style. An empty hand leaves the view clear.
+- **Pause and crafting.** The pause panel shades the full usable play area
+  on every frame so that the world name stays legible against bright sky.
+  The chosen difficulty has a separate outline. Equipment slots show the
+  shapes of the pieces they hold. Draw the result arrow from lines in both
+  grid layouts and the recipe guide so it works without an arrow font.
 - **Getting started.** Controls keeps Got it beside the title and shares its
   scroll area with the field guide. Narrow rows stack the action below its
   control. World creation and editing keep the main action and Cancel visible

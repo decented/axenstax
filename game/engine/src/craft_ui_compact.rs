@@ -292,7 +292,7 @@ pub(super) fn draw_compact(
                 } else if response.secondary_clicked() {
                     out.click = ClickTarget::OffhandSlot(true);
                 }
-                response.on_hover_text("Off-hand (F swaps it with your hand)");
+                response.on_hover_text(offhand_hint(ui.ctx()));
             }
             let grid_x = craft_rect.left() + col + if has_offhand { col } else { 0.0 } + 10.0;
             let grid_h = grid_size as f32 * slot + (grid_size as f32 - 1.0) * gap;
@@ -315,11 +315,7 @@ pub(super) fn draw_compact(
             }
             let arrow_x = grid_origin.x + grid_size as f32 * slot + (grid_size as f32 - 1.0) * gap + 8.0;
             let arrow_rect = egui::Rect::from_center_size(egui::pos2(arrow_x + ARROW_W / 2.0, craft_rect.center().y), egui::vec2(ARROW_W, slot));
-            at(ui, arrow_rect, |ui| {
-                ui.with_layout(egui::Layout::centered_and_justified(egui::Direction::TopDown), |ui| {
-                    ui.label(egui::RichText::new("\u{2192}").size(20.0).color(LABEL_COLOR));
-                });
-            });
+            paint_result_arrow(ui.painter(), arrow_rect);
             let result_rect = egui::Rect::from_min_size(egui::pos2(arrow_x + ARROW_W + 8.0, craft_rect.center().y - slot / 2.0), egui::Vec2::splat(slot));
             let has_result = ui_state.result.is_some();
             let pad_focused = pad_focus == Some(PadSlot::Result);

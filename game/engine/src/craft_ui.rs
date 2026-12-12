@@ -1094,7 +1094,7 @@ pub fn draw_crafting_ui(
                             } else if response.secondary_clicked() {
                                 click_target = ClickTarget::OffhandSlot(true);
                             }
-                            response.on_hover_text("Off-hand (F swaps it with your hand)");
+                            response.on_hover_text(offhand_hint(ctx));
                         });
                     }
 
@@ -1128,11 +1128,8 @@ pub fn draw_crafting_ui(
                     ui.add_space(12.0);
                     ui.vertical_centered(|ui| {
                         ui.add_space(grid_size as f32 * (slot_size + gap) / 2.0 - 10.0);
-                        ui.label(
-                            egui::RichText::new("→")
-                                .size(24.0)
-                                .color(LABEL_COLOR),
-                        );
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::hover());
+                        paint_result_arrow(ui.painter(), rect);
                     });
                     ui.add_space(12.0);
 
@@ -1466,21 +1463,7 @@ fn draw_armour_slot(
             ui.painter().rect_filled(fill_rect, 1.0, egui::Color32::from_rgb(50, 200, 50));
         }
     } else {
-        // Empty-slot glyph — single letter dimmed to ~40% so a player
-        // glances at the column and sees "H/C/L/B = head/chest/legs/boots".
-        let glyph = match slot_kind {
-            ArmSlot::Helmet => "H",
-            ArmSlot::Chestplate => "C",
-            ArmSlot::Leggings => "L",
-            ArmSlot::Boots => "B",
-        };
-        ui.painter().text(
-            icon_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            glyph,
-            egui::FontId::proportional(18.0),
-            egui::Color32::from_rgb(90, 90, 100),
-        );
+        paint_equipment_outline(ui.painter(), rect, slot_kind);
     }
 
     response.on_hover_text(label_text)
@@ -1612,7 +1595,8 @@ fn draw_placement_guide(
                         // Arrow + output. The output is a "← Back" affordance
                         // when we drilled in from a parent recipe.
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new("→").size(20.0).color(LABEL_COLOR));
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+                        paint_result_arrow(ui.painter(), rect);
                         ui.add_space(6.0);
                         let (out_rect, _) = ui.allocate_exact_size(egui::vec2(cell, cell), egui::Sense::hover());
                         paint_item_icon(ui.painter(), out_rect, &card.output, registry, icons);
@@ -1708,8 +1692,59 @@ fn paint_mini_cell(
     }
 }
 
-/// A faint shield outline on an empty off-hand slot (the slot's hint, as
-/// Minecraft shows one on its off-hand slot).
+fn offhand_hint(ctx: &egui::Context) -> &'static str {
+    if panel::touch(ctx) {
+        "Other hand. Tap the two arrows beside the hotbar to swap."
+    } else {
+        "Off-hand (F swaps it with your hand)"
+    }
+}
+
+/// The phone font has no right arrow. Draw the same connector between
+/// ingredients and result in the inventory, at a table and on a guide.
+fn paint_result_arrow(painter: &egui::Painter, rect: egui::Rect) {
+    let c = rect.center();
+    let half = rect.width().min(rect.height()) * 0.43;
+    let tip = c + egui::vec2(half, 0.0);
+    let stroke = egui::Stroke::new(2.0, crate::brand::STONE);
+    painter.line_segment([c - egui::vec2(half, 0.0), tip], stroke);
+    for side in [-1.0, 1.0] {
+        painter.line_segment([tip, tip + egui::vec2(-half * 0.72, side * half * 0.72)], stroke);
+    }
+}
+
+/// An empty slot shows the shape of the piece it takes. Keep the slot
+/// centre clear enough to distinguish the outline from an equipped item.
+fn paint_equipment_outline(painter: &egui::Painter, rect: egui::Rect, kind: ArmSlot) {
+    let points: &[(i8, i8)] = match kind {
+        ArmSlot::Helmet => &[
+            (-12, 9), (-12, -4), (-7, -10), (7, -10), (12, -4), (12, 9),
+            (7, 9), (7, 0), (-7, 0), (-7, 9),
+        ],
+        ArmSlot::Chestplate => &[
+            (-14, -7), (-6, -12), (-3, -7), (3, -7), (6, -12), (14, -7),
+            (14, 0), (9, 0), (9, 12), (-9, 12), (-9, 0), (-14, 0),
+        ],
+        ArmSlot::Leggings => &[
+            (-10, -12), (10, -12), (10, 12), (3, 12), (2, 0), (-2, 0), (-3, 12), (-10, 12),
+        ],
+        ArmSlot::Boots => &[
+            (-13, 9), (-13, 4), (-8, 1), (-8, -10), (-2, -10), (-2, 9),
+        ],
+    };
+    let draw = |mirror: f32| {
+        let outline = points.iter().map(|&(x, y)| {
+            rect.center() + egui::vec2(x as f32 * mirror, y as f32) * (rect.width() / 48.0)
+        }).collect();
+        painter.add(egui::Shape::closed_line(outline, egui::Stroke::new(1.5, crate::brand::MUTED_TEXT)));
+    };
+    draw(1.0);
+    if matches!(kind, ArmSlot::Boots) {
+        draw(-1.0);
+    }
+}
+
+/// A shield marks the other hand while the slot is empty.
 fn paint_shield_silhouette(painter: &egui::Painter, rect: egui::Rect) {
     let c = rect.center();
     let u = rect.width() / 48.0;
@@ -1726,7 +1761,7 @@ fn paint_shield_silhouette(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(egui::Shape::convex_polygon(
         outline,
         egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+        egui::Stroke::new(1.5, crate::brand::MUTED_TEXT),
     ));
 }
 

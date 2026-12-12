@@ -413,6 +413,26 @@ fn leave_labels() -> [String; 4] {
 }
 
 #[test]
+fn pause_keeps_the_sky_behind_a_full_backdrop_and_marks_the_selected_difficulty() {
+    for size in [ONEPLUS_LANDSCAPE, PIXEL_LANDSCAPE, egui::vec2(768.0, 552.0), DESKTOP] {
+        let mut rig = PauseRig::new(size, false);
+        for _ in 0..4 {
+            rig.frame(Vec::new());
+            assert!(rig.output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r) if r.fill == PAUSE_SHADE
+                    && r.rect.intersect(s.clip_rect).contains_rect(screen_of(size).shrink(1.0)))
+            }), "the background shrank at {size:?}");
+        }
+        rig.reveal("Normal");
+        let normal = placed(&rig.output, "Normal").unwrap().0;
+        assert!(rig.output.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains_rect(normal)
+                && r.stroke == egui::Stroke::new(2.0, brand::LANTERN))
+        }), "no selection outline at {size:?}");
+    }
+}
+
+#[test]
 fn every_leave_button_of_the_pause_menu_is_on_screen_with_no_scrolling_on_every_phone_size() {
     for size in PHONES {
         let rig = PauseRig::new(size, false);

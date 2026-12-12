@@ -24909,7 +24909,7 @@ impl super::GameState {
             && crate::hud_ui::draw_touch_close_chip(&self.renderer.egui.ctx)
         {
             // As with Back, a frozen window leaves Pause reachable.
-            self.esc_crafting();
+            self.close_inventory_or_pause();
         }
 
         // ── World handover window (consent / status / paused banner) ─────────
