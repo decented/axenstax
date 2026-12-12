@@ -49,6 +49,7 @@ pub enum MenuDialog {
         /// The turn's pace (Tier 3, T §2.1): 1 Sprint, 2 Steady (the default), 3 Saga.
         /// Offered, and written to the new world, only where the world has a turn (§2.3).
         pace_pick: u8,
+        failed: bool,
     },
     Edit { world_idx: usize, name: String, description: String },
     /// Delete this world? A two-button confirm (Cancel focused, Delete by click or tap only);
@@ -297,6 +298,7 @@ pub enum LobbyEscape {
 /// not also step back on the same press.
 pub fn lobby_escape(menu: &mut MenuState) -> LobbyEscape {
     if !matches!(menu.dialog, MenuDialog::None) {
+        menu.card_target = None;
         menu.dialog = MenuDialog::None;
         menu.escape_spent = true;
         return LobbyEscape::ClosedDialog;
@@ -343,6 +345,7 @@ pub(crate) fn new_create_dialog() -> MenuDialog {
         time_lock: "cycle".to_string(),
         mobs_enabled: true,
         pace_pick: DEFAULT_CREATE_PACE,
+        failed: false,
     }
 }
 
@@ -390,6 +393,8 @@ pub struct MenuState {
     pub(crate) local_cards: std::collections::HashMap<String, String>,
     #[cfg(target_arch = "wasm32")]
     card_target: Option<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    card_target: Option<save::lobby::Target>,
     #[cfg(target_arch = "wasm32")]
     local_change: Option<CardChange>,
     /// WASM: async cloud world-list fetch (Stash manifest). Merged into `worlds`
@@ -652,7 +657,6 @@ impl MenuState {
             local_loaded: false,
             #[cfg(target_arch = "wasm32")]
             local_cards: Default::default(),
-            #[cfg(target_arch = "wasm32")]
             card_target: None,
             #[cfg(target_arch = "wasm32")]
             local_change: None,
@@ -758,9 +762,30 @@ impl MenuState {
         self.selected = selected.and_then(|f| self.worlds.iter().position(|e| e.folder_name == f));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn confirm_card_change(
+        &mut self,
+        idx: usize,
+        change: impl FnOnce(&save::lobby::Target, Option<&WorldEntry>) -> Result<(), String>,
+    ) -> MenuAction {
+        let result = self.card_target.take().ok_or_else(|| save::lobby::CHANGED.to_owned())
+            .and_then(|target| change(&target, self.worlds.get(idx)));
+        match result {
+            Ok(()) => MenuAction::RefreshWorlds,
+            Err(why) => {
+                if why == save::lobby::CHANGED {
+                    self.refresh();
+                }
+                self.notice = Some(format!("Could not change this world. {why}"));
+                MenuAction::None
+            }
+        }
+    }
+
     pub fn refresh(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.card_target = None;
             crate::handover_game::promote_activated_imports();
             self.worlds = save::list_world_entries();
             self.awaiting_imports = crate::handover_game::awaiting_import_statuses();
@@ -1313,6 +1338,15 @@ fn kick_off_world_backup(pubkey: String, folder: String) -> std::rc::Rc<std::cel
 /// toggle, kick a backup) and return any resulting `MenuAction` (Play/Host/Load),
 /// or `MenuAction::None`. Centralised so the responsive grid stays readable.
 pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action: CardAction) -> MenuAction {
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(card_action, CardAction::Edit | CardAction::Delete) {
+        state.card_target = state.worlds.get(idx).and_then(save::lobby::Target::capture);
+        if state.card_target.is_none() {
+            state.refresh();
+            state.notice = Some(save::lobby::CHANGED.into());
+            return MenuAction::None;
+        }
+    }
     // A world saved by a newer version is never opened or hosted (Spec 02 §8.4):
     // stay in the lobby and say why, before anything reads or writes it.
     // CP15 (CP14 review MEDIUM-1): nor forked (a refused world is never
@@ -1328,6 +1362,10 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
             | CardAction::Edit
     ) && let Some(why) = save::world_open_refusal(&state.worlds[idx].folder_name)
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(card_action, CardAction::Edit) {
+            state.card_target = None;
+        }
         state.notice = Some(why);
         return MenuAction::None;
     }
@@ -1405,19 +1443,6 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
         CardAction::None => {}
     }
     MenuAction::None
-}
-
-/// A lobby entry's meta can be older than the world on disk: a legacy world
-/// listed, then played (a fresh PoP secret generated and saved), then edited or
-/// Stash-toggled from the stale entry would write `pop_secret: None` back and
-/// the next load would roll yet another secret (review N4). Keep the one on
-/// disk. Native only: the web load path reads the secret from the world blob,
-/// never from this meta.
-#[cfg(not(target_arch = "wasm32"))]
-fn keep_disk_pop_secret(folder: &str, meta: &mut crate::save::WorldMeta) {
-    if meta.pop_secret.is_none() {
-        meta.pop_secret = save::load_world_meta(folder).pop_secret;
-    }
 }
 
 /// WASM-only: a simple "loading" veil shown over the lobby while a world's
@@ -2156,7 +2181,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // Draw any active dialog on top
     match state.dialog.clone() {
         MenuDialog::Create { name, seed, creative, commands_enabled,
-                             world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick } => {
+                             world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick, failed } => {
             let mut creative_flag = creative;
             let mut commands_flag = commands_enabled;
             let mut world_type_flag = world_type;
@@ -2169,38 +2194,34 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                 ctx, &name, &seed,
                 &mut creative_flag, &mut commands_flag,
                 &mut world_type_flag, &mut ground_flag, &mut water_depth_flag,
-                &mut time_lock_flag, &mut mobs_flag, &mut pace_flag,
+                &mut time_lock_flag, &mut mobs_flag, &mut pace_flag, failed,
             );
+            let draft = |name, seed, failed| MenuDialog::Create {
+                name, seed, failed,
+                creative: creative_flag, commands_enabled: commands_flag,
+                world_type: world_type_flag.clone(), ground: ground_flag.clone(),
+                water_depth: water_depth_flag, time_lock: time_lock_flag.clone(),
+                mobs_enabled: mobs_flag, pace_pick: pace_flag,
+            };
             match result {
                 DialogResult::Update(new_name, new_seed) => {
-                    state.dialog = MenuDialog::Create {
-                        name: new_name, seed: new_seed,
-                        creative: creative_flag, commands_enabled: commands_flag,
-                        world_type: world_type_flag, ground: ground_flag,
-                        water_depth: water_depth_flag, time_lock: time_lock_flag,
-                        mobs_enabled: mobs_flag, pace_pick: pace_flag,
-                    };
+                    state.dialog = draft(new_name, new_seed, failed);
                 }
                 DialogResult::Confirm(name_val, seed_val) => {
+                    // Retain the submitted choices, including a typed seed
+                    // hidden by Millrace, until the new metadata lands.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let retry = draft(name_val.clone(), seed_val.clone(), true);
                     // Create the world (auto-name if empty for controller-only users)
                     let display_name = if name_val.trim().is_empty() {
                         format!("New World {}", state.worlds.len() + 1)
                     } else {
                         name_val
                     };
-                    let folder = save::sanitize_folder_name(&display_name);
-                    // P6 audit — on wasm, `sanitize_folder_name` has no
-                    // filesystem to dedupe against (native walks disk; the
-                    // wasm arm just returns the raw slug), so "Create" with
-                    // an existing name — or the auto-name colliding after a
-                    // delete — silently landed in the OLD world instead of
-                    // making a new one. Dedupe against the already-loaded
-                    // world list instead (the wasm equivalent of the disk
-                    // scan `sanitize_folder_name` does on native, which
-                    // doesn't need this — it already returns a unique slug).
+                    // The web store reserves its own key on the first write.
                     #[cfg(target_arch = "wasm32")]
                     let folder = dedupe_folder_name(
-                        &folder,
+                        &save::sanitize_folder_name(&display_name),
                         &state.worlds.iter().map(|w| w.folder_name.clone()).collect::<Vec<_>>(),
                     );
                     // WorldMeta::new() seeds a fresh random world. If the player
@@ -2240,6 +2261,16 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                         || meta.world_type == "testlab")
                         && (meta.game_mode == "survival" || meta.game_mode == "creative");
                     let pref = crate::millrace::configure_new(&mut meta, state.spawn_pref);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let folder = match save::lobby::create(&meta) {
+                        Ok(folder) => folder,
+                        Err(why) => {
+                            log::error!("Could not create world: {why}");
+                            state.dialog = retry;
+                            return MenuAction::None;
+                        }
+                    };
+                    #[cfg(target_arch = "wasm32")]
                     if let Err(e) = save::save_world_meta(&folder, &meta) {
                         log::error!("Failed to save world meta: {e}");
                     }
@@ -2259,33 +2290,27 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     state.dialog = MenuDialog::Edit { world_idx, name: new_name, description: new_desc };
                 }
                 DialogResult::Confirm(new_name, new_desc) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        action = state.confirm_card_change(world_idx, |target, current| target.edit(current, new_name, new_desc));
+                    }
+                    #[cfg(target_arch = "wasm32")]
                     if let Some(entry) = state.worlds.get(world_idx) {
-                        let folder = entry.folder_name.clone();
-                        let mut meta = entry.meta.clone();
-                        meta.display_name = new_name;
-                        meta.description = new_desc;
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            keep_disk_pop_secret(&folder, &mut meta);
-                            match save::save_world_meta(&folder, &meta) {
-                                Ok(()) => action = MenuAction::RefreshWorlds,
-                                Err(e) => state.notice = Some(format!("Could not edit this world. {e}")),
-                            }
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            state.start_card_change(folder, Some((meta.display_name, meta.description)));
-                        }
+                        state.start_card_change(entry.folder_name.clone(), Some((new_name, new_desc)));
                     }
                     state.dialog = MenuDialog::None;
                 }
                 DialogResult::Cancel => {
+                    state.card_target = None;
                     state.dialog = MenuDialog::None;
                 }
             }
             return action;
         }
         MenuDialog::Delete { world_idx } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let world_name = state.card_target.as_ref().map(|target| target.title.clone()).unwrap_or_default();
+            #[cfg(target_arch = "wasm32")]
             let world_name = state.worlds.get(world_idx)
                 .map(|e| e.meta.display_name.clone())
                 .unwrap_or_default();
@@ -2293,23 +2318,18 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             match result {
                 DeleteChoice::Pending => {}
                 DeleteChoice::Delete => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        action = state.confirm_card_change(world_idx, save::lobby::Target::delete);
+                    }
+                    #[cfg(target_arch = "wasm32")]
                     if let Some(entry) = state.worlds.get(world_idx) {
-                        let folder = entry.folder_name.clone();
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            match save::delete_world(&folder) {
-                                Ok(()) => action = MenuAction::RefreshWorlds,
-                                Err(e) => state.notice = Some(format!("Could not delete this world. {e}")),
-                            }
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            state.start_card_change(folder, None);
-                        }
+                        state.start_card_change(entry.folder_name.clone(), None);
                     }
                     state.dialog = MenuDialog::None;
                 }
                 DeleteChoice::Cancel => {
+                    state.card_target = None;
                     state.dialog = MenuDialog::None;
                 }
             }
@@ -3421,12 +3441,18 @@ fn draw_create_dialog(
     time_lock: &mut String,
     mobs_enabled: &mut bool,
     pace: &mut u8,
+    failed: bool,
 ) -> DialogResult {
     let mut name_buf = name.to_string();
     let mut seed_buf = seed.to_string();
     draw_dialog_overlay(ctx);
-    let action = scrolling_panel(ctx, "Create New World", "Cancel", Some("Create & Play"), |ui| {
-        ui.label(egui::RichText::new("Begin a new world in the Age of Diamonds.").size(15.0).color(DIM_TEXT));
+    let heading = if failed { "Create failed" } else { "Create New World" };
+    let action = scrolling_panel(ctx, heading, "Cancel", Some("Create & Play"), |ui| {
+        if failed {
+            ui.label(egui::RichText::new("Check free space and folder permissions, then try again. Your choices are still here.").size(15.0).color(DELETE_RED));
+        } else {
+            ui.label(egui::RichText::new("Begin a new world in the Age of Diamonds.").size(15.0).color(DIM_TEXT));
+        }
         let autofocus = name_buf.is_empty() && seed_buf.is_empty()
             && !(crate::touch_input::is_touch_device() && crate::touch_input::OS_KEYBOARD_PROMPT)
             && ui.memory(|m| m.focused().is_none());
@@ -6183,13 +6209,38 @@ mod tests {
     #[test]
     fn stale_lobby_meta_keeps_the_disk_pop_secret() {
         let _root = crate::save::WorldsRootGuard::new("n4-secret");
-        let meta = crate::save::WorldMeta::new("n4");
+        use crate::save;
+        let mut meta = save::WorldMeta::new("n4");
         let disk = meta.pop_secret.expect("new world has a secret");
-        crate::save::save_world_meta("n4", &meta).expect("write meta");
-        let mut stale = meta.clone();
-        stale.pop_secret = None; // the pre-play lobby entry of a legacy world
-        super::keep_disk_pop_secret("n4", &mut stale);
-        assert_eq!(stale.pop_secret, Some(disk));
+        meta.pace = 3;
+        meta.seed = 123;
+        meta.version = 7;
+        meta.total_work = 99;
+        meta.commands_enabled = false;
+        let dir = save::world_dir("n4");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("world.dat"), b"precious").unwrap();
+        let mut original = serde_json::to_value(&meta).unwrap();
+        original["extra"] = serde_json::json!({"future": 11});
+        let path = dir.join("world_meta.json");
+        std::fs::write(&path, original.to_string()).unwrap();
+
+        let mut state = super::MenuState::new();
+        let stale = &mut state.worlds[0].meta;
+        stale.pop_secret = None; // the pre-play lobby entry of a legacy world (review N4)
+        stale.pace = 1;
+        stale.seed = 42;
+        stale.version = 1;
+        stale.total_work = 0;
+        stale.commands_enabled = true;
+        super::handle_card_action(&mut state, 0, super::CardAction::Edit);
+        let result = state.confirm_card_change(0, |target, current| target.edit(current, "Bankside".into(), "My bridge".into()));
+        assert!(matches!(result, super::MenuAction::RefreshWorlds));
+        assert_eq!(save::peek_world_meta("n4").unwrap().pop_secret, Some(disk));
+        original["display_name"] = "Bankside".into();
+        original["description"] = "My bridge".into();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(written, original, "only the two label fields changed");
     }
 
     /// Happy-path: build a world on disk, export it to bytes, then call the

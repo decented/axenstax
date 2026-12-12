@@ -4390,6 +4390,7 @@ fn sample_menu_state() -> crate::menu::MenuState {
             folder_name: crate::save::sanitize_folder_name(name),
             meta,
             last_played: std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago),
+            lobby_stamp: None,
             size_bytes: size,
             cloud_only: false,
         }

@@ -4341,12 +4341,18 @@ impl WorldMeta {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "save_lobby.rs"]
+pub(crate) mod lobby;
+
 /// A world entry as displayed in the menu (metadata + derived data).
 pub struct WorldEntry {
     pub folder_name: String,
     pub meta: WorldMeta,
     #[cfg(not(target_arch = "wasm32"))]
     pub last_played: SystemTime,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) lobby_stamp: Option<lobby::Stamp>,
     pub size_bytes: u64,
     /// True only for synthetic entries that live solely in the player's Stash
     /// (no local copy). The per-world Stash toggle is hidden for these (they're
@@ -4726,7 +4732,9 @@ pub fn list_world_entries() -> Vec<WorldEntry> {
             // A world whose info is damaged (see `try_load_world_meta`) still gets a
             // card, clearly labelled, so the player knows it exists; `load_world`
             // refuses to open it.
-            let meta = if let Err(why) = crate::save_transaction::recover(&entry.path()) {
+            let recovery = crate::save_transaction::recover(&entry.path());
+            let lobby_stamp = lobby::Stamp::read(&entry.path());
+            let meta = if let Err(why) = recovery {
                 let mut m = WorldMeta::from_folder(&folder_name, &dat_path);
                 m.display_name = format!("{folder_name} (recovery required)");
                 m.description = why;
@@ -4774,6 +4782,7 @@ pub fn list_world_entries() -> Vec<WorldEntry> {
                 folder_name,
                 meta,
                 last_played,
+                lobby_stamp,
                 size_bytes,
                 cloud_only: false,
             });
