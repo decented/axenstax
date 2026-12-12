@@ -107,6 +107,24 @@ pub(crate) fn joystick_home(w: f32, h: f32) -> egui::Pos2 {
     }
 }
 
+/// Leave Pause and the stick (including the knob at full travel) clear of
+/// the Trials island briefing. On a narrow phone it fits between them.
+pub(crate) fn doorway_area(screen: egui::Rect) -> egui::Rect {
+    let mut area = crate::ui_safe_area::safe_rect(screen);
+    let (w, h) = (screen.width(), screen.height());
+    let home = joystick_home(w, h) + screen.min.to_vec2();
+    let reach = 1.5 * joy_radius(h) + 6.0;
+    if area.right() - (home.x + reach) >= 256.0 {
+        area.min.x = area.min.x.max(home.x + reach);
+    } else {
+        let layout = ControlLayout::new(w, h);
+        let below_pause = screen.top() + layout.inset + layout.corner + 8.0;
+        area.min.y = below_pause.clamp(area.top(), area.bottom());
+        area.max.y = (home.y - reach).clamp(area.top(), area.bottom());
+    }
+    area
+}
+
 /// A button rectangle, in whatever coordinate space the caller passes —
 /// physical px for hit-testing, egui points for drawing. Self-consistent
 /// because [`layout_buttons`] is the single source for both.
@@ -355,6 +373,7 @@ pub struct TouchInput {
     /// [`Self::set_suspended`].
     suspended: bool,
     pause_only: bool,
+    doorway_card: bool,
 
     /// Tripped on the first touch event. Latches the overlay on for the rest of
     /// the session.
@@ -417,6 +436,7 @@ impl TouchInput {
             pixels_per_point: 1.0,
             suspended: false,
             pause_only: false,
+            doorway_card: false,
             any_touch_seen: false,
             mouse_seen: false,
         }
@@ -478,6 +498,15 @@ impl TouchInput {
         }
     }
 
+    /// Stop on entering a Trials doorway, dropping held actions and pending
+    /// look. A fresh stick drag steps away and continues when the card closes.
+    pub(crate) fn set_doorway_card(&mut self, open: bool) {
+        if open && !self.doorway_card {
+            self.release_all();
+        }
+        self.doorway_card = open;
+    }
+
     /// A finger already holding Break must never confirm a newly opened Plan.
     /// Cancel and Turn likewise belong to the preview that showed them.
     pub(crate) fn set_positioning_plan(&mut self, active: bool) {
@@ -534,7 +563,7 @@ impl TouchInput {
 
     /// Painting and hit-testing use the same availability rules.
     fn button_visible(&self, kind: ButtonKind) -> bool {
-        if self.pause_only {
+        if self.pause_only || self.doorway_card {
             return kind == ButtonKind::Pause;
         }
         match kind {
@@ -564,6 +593,16 @@ impl TouchInput {
         }
 
         if self.pause_only {
+            return TouchZone::Reading;
+        }
+        // In a doorway only the visible stick and Pause belong to the game.
+        // A drag on the card never gets a gameplay id, even if it later
+        // crosses the stick or another finger walks out of the doorway.
+        if self.doorway_card {
+            let home = joystick_home(w / ppp, h / ppp);
+            if home.distance(egui::pos2(x / ppp, y / ppp)) <= joy_radius(h / ppp) {
+                return TouchZone::Joystick;
+            }
             return TouchZone::Reading;
         }
         // 2. Hotbar band (bottom-centre) — exact slot rects shared with the
@@ -1049,15 +1088,20 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             // finger and is clamped to the outer ring. A faint dark disc behind
             // the ring keeps it legible over bright terrain/sky.
             if touch.joystick_id.is_some() {
-                // Active floating stick under the finger.
-                let origin = to_pt(touch.joystick_origin);
+                // Keep the stick in its reserved space beside the card.
+                let finger = to_pt(touch.joystick_origin);
+                let origin = if touch.doorway_card {
+                    joystick_home(sw, sh) + screen.min.to_vec2()
+                } else {
+                    finger
+                };
                 p.circle_filled(origin, jr, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 70));
                 p.circle_stroke(
                     origin,
                     jr,
                     egui::Stroke::new(3.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
                 );
-                let mut off = to_pt(touch.joystick_current) - origin;
+                let mut off = to_pt(touch.joystick_current) - finger;
                 if off.length() > jr {
                     off = off.normalized() * jr;
                 }
@@ -1503,6 +1547,50 @@ mod tests {
         t.set_pause_only(false);
         assert!(!t.take_tick_intent().jump_held);
         assert_eq!(t.to_intent().look_dx, 0.0);
+    }
+
+    #[test]
+    fn island_doorway_keeps_pause_and_the_stick_but_drops_world_gestures() {
+        for (w, h) in [(766.0, 336.0), (580.0, 320.0), (768.0, 552.0), (320.0, 640.0)] {
+            let mut t = phone_touch(w, h, 1.0);
+            let home = joystick_home(w, h);
+            let (px, py) = centre_of(&rect_for(ButtonKind::Place, w, h));
+            t.on_touch_start(1, px, py);
+            t.on_touch_start(2, home.x, home.y);
+            t.on_touch_move(2, home.x, home.y - 70.0);
+            assert!(t.place_held && t.to_intent().move_forward > 0.5);
+            t.set_doorway_card(true);
+            assert!(!t.place_held && !t.to_intent().place_block);
+            assert_eq!(t.take_tick_intent().move_forward, 0.0);
+            let area = doorway_area(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h)));
+            let stick = egui::Rect::from_center_size(home, egui::Vec2::splat(3.0 * joy_radius(h)));
+            assert!(!area.intersects(stick));
+            for (kind, rect) in layout_buttons(w, h, 1.0) {
+                assert_eq!(t.button_visible(kind), kind == ButtonKind::Pause);
+                let (x, y) = centre_of(&rect);
+                if kind == ButtonKind::Pause {
+                    assert!(!area.contains(egui::pos2(x, y)));
+                    t.on_touch_start(3, x, y);
+                    assert!(t.take_pause_pressed());
+                    t.on_touch_end(3);
+                } else {
+                    assert!(matches!(t.classify_zone(x, y), TouchZone::Reading));
+                }
+            }
+            let drag = area.center();
+            t.on_touch_start(4, drag.x, drag.y);
+            t.on_touch_start(5, home.x, home.y);
+            t.on_touch_move(5, home.x, home.y + 70.0);
+            assert!(t.take_tick_intent().move_forward < -0.5);
+            t.set_doorway_card(false);
+            t.on_touch_move(4, px, py);
+            assert_eq!(t.look_delta(), (0.0, 0.0));
+            assert!(t.to_intent().move_forward < -0.5);
+            t.on_touch_end(4);
+            t.on_touch_end(5);
+            t.on_touch_start(6, px, py);
+            assert!(t.to_intent().place_block, "a fresh tap works outside");
+        }
     }
 
     #[test]

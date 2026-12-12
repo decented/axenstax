@@ -312,12 +312,38 @@ fn desktop_keeps_full_art_and_enter_opens_before_it_plays() {
 #[test]
 fn island_doorway_has_only_play_without_stealing_focus() {
     let card = crate::trials_gallery::card_for("onboarding", &TrialBests::default()).unwrap();
-    for screen in [PHONE, TABLET, PORTRAIT] {
+    for screen in [PHONE, TABLET, SHORT, PORTRAIT] {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, true);
-        let frame = |events| {
+        let mut touch = crate::touch_input::TouchInput::new();
+        let [l, t, r, b] = screen.insets;
+        let usable = Rect::from_min_max(pos2(l, t), screen.pixels.to_pos2() - vec2(r, b));
+        touch.set_safe_rect(usable, screen.scale);
+        touch.set_doorway_card(true);
+        let mut frame = |events: Vec<Event>| {
+            // As in winit, the very same finger reaches both egui in points
+            // and the game controls in physical pixels.
+            for event in &events {
+                if let Event::Touch { phase, pos, .. } = event {
+                    let at = pos.to_vec2() * screen.scale;
+                    match phase {
+                        egui::TouchPhase::Start => touch.on_touch_start(1, at.x, at.y),
+                        egui::TouchPhase::Move => touch.on_touch_move(1, at.x, at.y),
+                        egui::TouchPhase::End => touch.on_touch_end(1),
+                        egui::TouchPhase::Cancel => touch.release_all(),
+                    }
+                }
+            }
+            let intent = touch.to_intent();
+            assert_eq!(touch.look_delta(), (0.0, 0.0));
+            assert_eq!((intent.move_forward, intent.move_right), (0.0, 0.0));
+            assert!(!intent.break_block && !intent.place_block && !intent.use_held);
+            assert!(!intent.sneak && !intent.jump_held && !intent.toggle_inventory);
+            assert!(intent.hotbar_select.is_none() && !intent.swap_hands);
             ctx.begin_pass(screen.input(events));
-            let played = crate::trials_island_ui::draw_card(&ctx, &card, None);
+            let played = crate::trials_island_ui::draw_card(&ctx, &card, None, true);
+            crate::touch_input::draw_touch_overlay(&ctx, &touch);
+            touch.end_frame();
             (played, ctx.end_pass())
         };
         for _ in 0..8 {
@@ -327,9 +353,25 @@ fn island_doorway_has_only_play_without_stealing_focus() {
         assert!(!played && ctx.memory(|m| m.focused()).is_none());
         assert!(visible(&out, "How it works").is_none() && visible(&out, "First Light").is_some());
         let play = visible(&out, "Play").unwrap();
-        assert!(ui_safe_area::rect(&ctx).contains_rect(play));
+        let area = crate::touch_input::doorway_area(ctx.content_rect());
+        assert!(area.contains_rect(play));
+        let close = visible(&out, "Use the stick to step back out and close this.").unwrap();
+        assert!(area.contains_rect(close));
+        let at = play.center() - vec2(0.0, 60.0);
+        for events in touch_events::drag(at, at - vec2(0.0, 96.0), 10) {
+            assert!(!frame(events).0);
+        }
+        let (_, after) = frame(vec![]);
+        if screen.pixels == SHORT.pixels {
+            assert!(visible(&after, "First Light").is_none(), "drag scrolls the brief");
+        }
+        assert!(visible(&after, "Play").unwrap().center().distance(play.center()) < 1.0);
+        for events in touch_events::drag(at, play.center(), 8) {
+            assert!(!frame(events).0, "releasing a drag over Play does not launch");
+        }
+        // The right half of the button sits over gameplay controls on a phone.
         let mut starts = 0;
-        for events in touch_events::tap(play.center()) {
+        for events in touch_events::tap(play.center() + vec2(96.0, 0.0)) {
             starts += usize::from(frame(events).0);
         }
         assert_eq!(starts, 1);
