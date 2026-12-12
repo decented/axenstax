@@ -107,8 +107,14 @@ only a Blueprint attachment laid out under the sky develops.
 
 ## 3. Build (and rebuild)
 
-Hold a **developed** plan and right-click to open the Inspect dialog,
-then choose **"Place in world"** to enter a ghost preview.
+Hold a **developed** plan and right-click to open the Inspect dialog.
+For Plans with up to 1,024 blocks, **Turn view** rotates the drawing.
+**Layers** looks straight down at one course. Use **Up** or **Down** to
+look inside a house, then **Whole** to see its roof again. A drawing shows
+the blocks as cubes. A larger Plan shows its footprint as text.
+
+Choose **Place in world** to enter a ghost preview. Turning the drawing
+leaves this starting orientation alone.
 
 | Control | What it does |
 |---|---|

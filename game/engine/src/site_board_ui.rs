@@ -21,6 +21,8 @@
 
 use crate::site_board::{Job, Op, SiteBoard, MAX_TASKS};
 
+mod crossings;
+
 /// What the player did this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteBoardUiOutcome {
@@ -123,6 +125,8 @@ pub struct DrawnBoard {
     pub picker: Option<egui::Rect>,
     /// The picker's job buttons, when it is open, in `Job::ALL` order.
     pub picks: Vec<egui::Rect>,
+    /// Local drawings are available to readers, even on a full board.
+    pub crossings: Option<egui::Rect>,
     /// The lines drawn: the help line, the empty line, the full line.
     pub lines: Vec<&'static str>,
     pub done: Option<egui::Rect>,
@@ -165,6 +169,7 @@ pub fn draw_site_board_ui_measured(
         jobs: Vec::new(),
         picker: None,
         picks: Vec::new(),
+        crossings: None,
         lines: Vec::new(),
         done: None,
     };
@@ -283,6 +288,12 @@ fn draw_body(
             drawn.picker = Some(header.header_response.rect);
         }
     });
+
+    // A proposal gives a purpose to a shared job. Trying a different
+    // footprint is private and never sends a board op or a build request.
+    if board.tasks.iter().any(|task| task.job == Job::BuildBridge && !task.done) {
+        drawn.crossings = Some(crossings::show(ui, player_index));
+    }
 }
 
 #[cfg(test)]
@@ -448,6 +459,29 @@ pub(crate) mod tests {
         [false, true].into_iter().flat_map(|touch| {
             CASES.into_iter().map(move |((x, y, width, height), ppp)| (touch, ViewportRect { x, y, width, height }, ppp))
         })
+    }
+
+    #[test]
+    fn a_bridge_proposal_can_be_read_without_changing_any_job() {
+        for (touch, seat, ppp) in cases() {
+            for read_only in [false, true] {
+                let mut board = board_of(7);
+                crate::site_board::apply(&mut board, Op::add(Job::BuildBridge)).unwrap();
+                let mut rig = Rig::new(seat, ppp, touch, board.clone(), [0; 3], 0, read_only);
+                let heading = rig.scroll_to(|d| d.crossings);
+                assert_eq!(rig.click(heading.center()), SiteBoardUiOutcome::InProgress);
+                for _ in 0..18 {
+                    rig.redraw();
+                }
+                rig.assert_fits("the drawing stays inside the board");
+                assert_eq!(rig.board, board);
+                let done = rig.drawn().done.unwrap();
+                assert_eq!(rig.click(done.center()), SiteBoardUiOutcome::Closed);
+                crate::site_board::apply(&mut board, Op::toggle(7, Job::BuildBridge)).unwrap();
+                let rig = Rig::new(seat, ppp, touch, board, [0; 3], 0, read_only);
+                assert!(rig.drawn().crossings.is_none());
+            }
+        }
     }
 
     /// Three current asks, three ticked (three Life asks closing as three Food asks appear) and eight

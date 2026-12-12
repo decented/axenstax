@@ -294,7 +294,6 @@ pub fn show_inspect_dialog(
     // The Plan's contents, never its price: the price is the destination's (`inspect_place_enabled`).
     let rows = material_summary(plan);
     let can_place = inspect_place_enabled(plan, inventory, is_creative);
-    let footprint_ascii = ascii_footprint(plan);
     let mut outcome = InspectDialogOutcome::InProgress;
 
     egui::Area::new(egui::Id::new(("plan_inspect", player_index)))
@@ -413,7 +412,7 @@ pub fn show_inspect_dialog(
                 ui.add_space(8.0);
             }
 
-            // ASCII top-down preview — monospace label.
+            // Turning the picture leaves the actual placement alone.
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
                 ui.label(
@@ -423,15 +422,10 @@ pub fn show_inspect_dialog(
                         .color(egui::Color32::from_rgb(200, 200, 220)),
                 );
             });
-            ui.horizontal(|ui| {
-                ui.add_space(40.0);
-                ui.label(
-                    egui::RichText::new(&footprint_ascii)
-                        .monospace()
-                        .size(14.0)
-                        .color(egui::Color32::from_rgb(200, 200, 200)),
-                );
-            });
+            let picture = egui::Id::new(("inspect_picture", player_index));
+            if !crate::plan_drawing::show(ui, picture, plan, |block| registry.color(block)) {
+                ui.monospace(ascii_footprint(plan));
+            }
             ui.add_space(12.0);
 
             // What the Plan holds. Not what it costs: that depends on where it goes, and the ghost says.

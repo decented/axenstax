@@ -2219,6 +2219,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   at the top of the map, and the hotbar, heart and hunger rows and objective
   card centred. Test both cut-out orientations, portrait and 4:3 displays
   with `touch_input::layout_tests` and the closed touch chat tests.
+- **Plan drawings** in Inspect and on the Site Board use a bounded mesh
+  of shaded cubes with the Plan's relative cell positions. Turn view uses
+  the four quarter turns of the placement code. Layers shows one horizontal
+  course from above, including its empty cells. Controls act only on the
+  viewing seat's drawing. The price, placement orientation, block state,
+  licence and lineage stay untouched. Up to 1,024 cells can be drawn.
+  Inspect retains the text footprint for larger Plans or invalid geometry.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it
