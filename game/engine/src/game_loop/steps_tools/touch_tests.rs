@@ -46,7 +46,6 @@ fn screens() -> impl Iterator<Item = Screen> {
     .map(|(surface, scale, [l, t, r, b])| {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, true);
-        ctx.set_pixels_per_point(scale);
         let safe = Rect::from_min_max(pos2(l, t), surface.to_pos2() - vec2(r, b));
         Screen {
             ctx,
@@ -60,7 +59,7 @@ fn screens() -> impl Iterator<Item = Screen> {
 
 impl Screen {
     fn frame<R>(&mut self, events: Vec<Event>, draw: impl FnOnce(&egui::Context) -> R) -> R {
-        self.ctx.begin_pass(egui::RawInput {
+        let mut input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.surface / self.scale)),
             safe_area_insets: Some(crate::ui_safe_area::egui_insets(
                 self.surface,
@@ -69,7 +68,13 @@ impl Screen {
             )),
             events,
             ..Default::default()
-        });
+        };
+        input
+            .viewports
+            .get_mut(&input.viewport_id)
+            .unwrap()
+            .native_pixels_per_point = Some(self.scale);
+        self.ctx.begin_pass(input);
         let result = draw(&self.ctx);
         self.shapes = self.ctx.end_pass().shapes;
         result
@@ -125,7 +130,17 @@ impl Screen {
         registry: &BlockRegistry,
         held: bool,
     ) -> RigStudioResult {
-        let mut events = tap(self.centre(label));
+        self.tap_at(self.centre(label), state, registry, held)
+    }
+
+    fn tap_at(
+        &mut self,
+        point: Pos2,
+        state: &RigStudioState,
+        registry: &BlockRegistry,
+        held: bool,
+    ) -> RigStudioResult {
+        let mut events = tap(point);
         let up = events.pop().unwrap();
         for frame in events {
             let r = self.studio(frame, state, registry, held);
@@ -237,8 +252,18 @@ fn touch_rig_studio_assigns_and_spawns_only_a_built_part_on_release() {
         for _ in 0..25 {
             screen.studio(vec![], &state, &registry, true);
         }
-        assert_eq!(screen.centre("Close"), close);
-        assert_eq!(screen.centre("Spawn"), spawn);
+        // Text can snap to a neighbouring pixel while the panel settles.
+        // Both original touch points must still work after scrolling.
+        for (label, point) in [("Close", close), ("Spawn", spawn)] {
+            let pixels = screen.centre(label).distance(point) * screen.scale;
+            assert!(pixels <= 1.01, "{label} shifted {pixels} pixels");
+        }
+        assert!(screen.tap_at(spawn, &state, &registry, true).spawn);
+        assert!(
+            screen
+                .tap_at(close, &state, &registry, true)
+                .close_requested
+        );
         let chosen = screen
             .tap_button("Fish", &state, &registry, true)
             .select
