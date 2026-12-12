@@ -16627,16 +16627,11 @@ impl super::GameState {
                 && intent.cursor_captured
                 && self.players[pidx].place_cooldown == 0
             {
-                // Living world S3 (review M1) — food held at a Feast Table or
-                // a Feast Marker is for the feast (or for reading the marker),
-                // never eaten: the click falls through to the use chain below.
-                let at_feast = self.players[pidx].target_block.is_some_and(|b| {
-                    crate::feast::is_feast_block(self.world.get_block(b[0], b[1], b[2]))
-                });
-                let is_food = !at_feast
-                    && self.players[pidx].held_for_use(hand)
-                        .map(|s| s.item.is_food())
-                        .unwrap_or(false);
+                // Leave cooking and feasting to their normal use arms below,
+                // even when a bite would be due or would swallow this press.
+                let target = self.players[pidx].target_block.map(|[x, y, z]| self.world.get_block(x, y, z));
+                let is_food = self.players[pidx].held_for_use(hand)
+                    .is_some_and(|s| crate::block_use::food_for_eating(target, &s.item));
                 // A joiner reads these from the server's copy: its hunger
                 // (`own_hunger`) and its health (`health_sync`).
                 // Eating is paced in fixed ticks on every path (C2a verify
