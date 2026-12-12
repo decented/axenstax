@@ -218,7 +218,9 @@ pub(crate) fn message_space(w: f32, h: f32) -> (egui::Pos2, f32) {
         (egui::pos2((right + left) / 2.0, l.inset), (right - left).min(550.0))
     } else {
         let edge = l.inset + l.corner + 8.0;
-        (egui::pos2(w * 0.5, map.bottom() + 8.0), (w - 2.0 * edge).max(104.0))
+        // On a narrow portrait phone the map can shrink below the height
+        // of Inventory. Clear both before starting a Plan message.
+        (egui::pos2(w * 0.5, (map.bottom() + 8.0).max(edge)), (w - 2.0 * edge).max(104.0))
     }
 }
 

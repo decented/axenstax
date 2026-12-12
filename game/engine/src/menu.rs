@@ -3999,7 +3999,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     ui.add_space(4.0);
 
                     let retry_btn = egui::Button::new(
-                        egui::RichText::new("\u{21bb} Try Again")
+                        egui::RichText::new(if compact { "Try Again" } else { "\u{21bb} Try Again" })
                             .size(16.0)
                             .color(egui::Color32::from_rgb(120, 180, 255)),
                     )
@@ -4013,7 +4013,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     ui.add_space(4.0);
 
                     let leave_btn = egui::Button::new(
-                        egui::RichText::new("\u{2190} Leave")
+                        egui::RichText::new(if compact { "Leave" } else { "\u{2190} Leave" })
                             .size(16.0)
                             .color(egui::Color32::from_rgb(220, 170, 70)),
                     )

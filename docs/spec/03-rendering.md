@@ -2166,7 +2166,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   touch, messages use the gap between the controls and minimap, or start
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
-  scrollable objective. A drag on that card leaves the camera still.
+  scrollable objective. A drag on that card leaves the camera still. The touch
+  Trial shows its full instructions in this card and its name without a repeated
+  subtitle. There is no separate keyboard prompt or second introduction over
+  it. With the card closed, the next task or race time occupies at most two
+  lines in the same space as a touch hint. A notice, placement cost or held
+  Plan takes precedence. The objective card itself carries the running clock
+  when open. The view button and the minimap stay clear.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it

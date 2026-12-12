@@ -4020,6 +4020,12 @@ impl super::GameState {
         });
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
+        // Touch starts on the live Steps card. A second message here
+        // would cover the clock and point the player at a keyboard.
+        if crate::touch_input::is_touch_device() {
+            self.satoshi_brief = None;
+            return;
+        }
         let tail = match pb {
             Some(t) => format!(" Beat your best: {t}."),
             None => " Set the first time!".to_string(),
@@ -4477,6 +4483,11 @@ impl super::GameState {
             }
             #[cfg(target_arch = "wasm32")]
             self.request_web_save(crate::web_save::Request::Background);
+        }
+        // The touch player already has the full briefing open in Steps.
+        if crate::touch_input::is_touch_device() {
+            self.satoshi_brief = None;
+            return;
         }
         // A coverage Challenge is tapped under "Trials", so give it a
         // Trial-flavoured toast rather than the generic "Experience started"
@@ -9645,6 +9656,7 @@ impl super::GameState {
         !matches!(self.mode, GameMode::Playing)
             || self.players.first().is_none_or(|p| p.is_dead())
             || self.p0_ui_modal_open()
+            || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
     }
 
     /// World-level gate shared by Chat and slash commands. A line going to
@@ -23757,6 +23769,13 @@ impl super::GameState {
                 let message_free = hints_allowed && slot.ghost_state.is_none()
                     && self.toast.as_ref().is_none_or(|(_, until)| Instant::now() >= *until);
                 let free_note = self.place_edges.free_note(pidx, Instant::now());
+                // A phone shares its only message strip. The map and the
+                // corner controls stay put. Plan instructions and temporary
+                // notices take the strip ahead of the persistent Trial line.
+                let show_trial_line = !crate::touch_input::is_touch_device()
+                    || (pidx == 0 && !critical && message_free && free_note.is_none()
+                        && !slot.inventory.hotbar_slot(slot.hotbar_slot)
+                            .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));
                 if message_free && let Some(note) = free_note {
                     crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
                 }
@@ -23851,7 +23870,7 @@ impl super::GameState {
                         );
                     }
                 // Trials — the live race clock while a trial is running.
-                if pidx == 0
+                if pidx == 0 && show_trial_line
                     && let Some(at) = self.active_trial.as_ref() {
                         let (blocks_done, blocks_total) = self.race_distance();
                         crate::hud_ui::draw_trial_clock(
@@ -23968,7 +23987,7 @@ impl super::GameState {
                 // Goal 1 — scenario status badge (clock + running work score)
                 // while a scenario is active. The end-card (when ended) is drawn
                 // in the modal if/else chain above (alongside the death screen).
-                if let Some(scenario) = self.scenario.as_ref() {
+                if show_trial_line && let Some(scenario) = self.scenario.as_ref() {
                     crate::hud_ui::draw_scenario_hud(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -24032,14 +24051,30 @@ impl super::GameState {
                     // Render a TaskList as a "✓ done / ➜ now / • next" checklist
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
                     // "Pick a way:" then each route).
+                    let touch = crate::touch_input::is_touch_device();
                     let (title, how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
-                        let (_i, hint) = crate::scenario::trial_satoshi(at.id.as_str());
+                        let (_, hint) = if touch {
+                            crate::scenario::trial_satoshi_touch(&at.id)
+                        } else {
+                            crate::scenario::trial_satoshi(&at.id)
+                        };
                         let (done, total) = self.race_distance();
-                        let steps = "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost".to_string();
+                        let steps = if touch {
+                            "Run to the bright finish beacon.\nYou race your own ghost."
+                        } else {
+                            "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost"
+                        };
+                        let mut progress = format!("{done} / {total} blocks run");
+                        if touch {
+                            progress = format!("{} · {progress}", crate::trials::format_time(at.run.elapsed_ticks));
+                            if let Some(best) = self.trial_bests.best(&at.id) {
+                                progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
+                            }
+                        }
                         (
                             at.name.clone(),
-                            with_tip(steps, hint),
-                            format!("{done} / {total} blocks run"),
+                            with_tip(steps.to_string(), hint),
+                            progress,
                         )
                     } else if let Some(s) = self.scenario.as_ref() {
                         let display = s.display_name().to_string();
@@ -24048,18 +24083,26 @@ impl super::GameState {
                         let status = s.step_status();
                         let current = s.current_step();
                         // A Place leaf shows its stage words after the line.
-                        let block = crate::objective_progress::task_text_with_notes(
+                        let block = crate::objective_progress::task_text_for_controls(
                             &tasks,
                             &status,
                             current,
                             &s.place_notes(),
+                            touch,
                         );
-                        let (_i, hint) = crate::scenario::trial_satoshi_for_display(&display);
+                        let (_, hint) = if touch {
+                            crate::scenario::trial_satoshi_touch_for_display(&display)
+                        } else {
+                            crate::scenario::trial_satoshi_for_display(&display)
+                        };
                         let how_to = with_tip(block, hint);
                         let progress = match (&s.def().objective, s.place_stage_phrase(), s.objective_progress()) {
                             // A place coming back to life reads in words, not numbers.
                             (crate::scenario::Objective::Place { .. }, phrase, _) => {
                                 phrase.unwrap_or_default().to_string()
+                            }
+                            (crate::scenario::Objective::Timed { .. } | crate::scenario::Objective::FirstSatori, _, _) if touch => {
+                                crate::hud_ui::touch_trial::status(s).unwrap_or_default()
                             }
                             (_, _, Some((d, t))) => format!("Steps done:  {d} / {t}"),
                             _ => String::new(),
@@ -28250,6 +28293,26 @@ mod touch_policy_tests {
         game.state.controls_card_open = false;
         game.tickless_frames(1);
         assert!(game.state.minimap.texture.is_some());
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_touch_trial_end_card_owns_the_last_tap() {
+        use crate::scenario::{ChallengeEvent, ScenarioState, named_builtin_def};
+        let _root = crate::save::WorldsRootGuard::new("touch-trial");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("touch-trial");
+        game.state.controls_card_open = false;
+        game.state.scenario = Some(ScenarioState::new(named_builtin_def("mine").unwrap()));
+        game.state.show_objective = true;
+        assert!(!game.state.touch_suspended());
+        let run = game.state.scenario.as_mut().unwrap();
+        for _ in 0..20 {
+            run.on_event(ChallengeEvent::BreakBlock { block: Some(crate::block::STONE) });
+        }
+        assert!(run.shows_blocking_end_card());
+        assert!(game.state.touch_suspended());
+        game.state.scenario = None;
+        assert!(!game.state.touch_suspended());
     }
 }
 

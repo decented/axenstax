@@ -3969,6 +3969,10 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   Neither preview press reaches the simulation as a block action. The inventory action
   cannot also fire. In a Trial use Steps or Hide for the objective. Back
   dismisses it after higher-priority panels. The clock continues to run.
+  Touch labels the current step **Now** and completed steps **Done**. A race
+  clock, distance and any personal best are shown in the scrollable card.
+  A blocking result takes over all the gameplay touch targets, just as
+  the race finish does. A non-blocking celebration leaves movement available.
 - **Backing out of a recipe.** Back or Escape unwinds one ingredient at a
   time, then closes the guide before the inventory. The Close button still
   addresses the whole inventory. A frozen crafting window goes to Pause.

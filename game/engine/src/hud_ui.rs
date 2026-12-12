@@ -14,6 +14,8 @@ use crate::remote_client::RemoteIdentity;
 use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
+pub(crate) mod touch_trial;
+
 /// Theme colours for the HUD.
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(13, 27, 30, 220);
 const SLOT_BORDER: egui::Color32 = crate::brand::BORDER;
@@ -507,6 +509,16 @@ pub fn draw_trial_clock(
     blocks_done: u32,
     blocks_total: u32,
 ) {
+    if crate::touch_input::is_touch_device() {
+        let time = crate::trials::format_time(elapsed_ticks);
+        let label = if blocks_total > 0 {
+            format!("{time}   ·   {blocks_done}/{blocks_total} blocks")
+        } else {
+            time
+        };
+        touch_trial::draw(ctx, viewport, label);
+        return;
+    }
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
     egui::Area::new(egui::Id::new("trial_clock"))
@@ -2568,10 +2580,10 @@ fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
-                    .id_salt("objective_text")
+                    .id_salt(("objective_text", title))
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(title).strong().size(17.0).color(crate::brand::LANTERN));
+                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
                         if !progress.is_empty() {
                             ui.label(egui::RichText::new(progress).strong().size(14.0).color(crate::brand::STONE));
                         }
@@ -2705,6 +2717,12 @@ pub fn draw_scenario_hud(
     player_index: usize,
     scenario: &crate::scenario::ScenarioState,
 ) {
+    if crate::touch_input::is_touch_device() {
+        if let Some(label) = touch_trial::status(scenario) {
+            touch_trial::draw(ctx, viewport, label);
+        }
+        return;
+    }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     // The badge content depends on objective + state. Timed runs count DOWN and
     // hand off to a blocking modal on end; the Satori speedrun counts UP and ends

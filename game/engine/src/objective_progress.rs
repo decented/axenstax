@@ -311,11 +311,23 @@ pub fn task_text(tasks: &crate::scenario::TaskList, status: &[(u32, u32)], curre
 /// [`task_text`] with a short state note after a line: `notes[i]` is appended
 /// to line `i` as " — <note>" (a `Place` leaf's stage phrase). Missing or
 /// `None` entries add nothing.
+#[cfg(test)]
 pub fn task_text_with_notes(
     tasks: &crate::scenario::TaskList,
     status: &[(u32, u32)],
     current: Option<usize>,
     notes: &[Option<String>],
+) -> String {
+    task_text_for_controls(tasks, status, current, notes, false)
+}
+
+/// Name the active line on touch. Some mobile fonts draw the arrow as an empty box.
+pub(crate) fn task_text_for_controls(
+    tasks: &crate::scenario::TaskList,
+    status: &[(u32, u32)],
+    current: Option<usize>,
+    notes: &[Option<String>],
+    touch: bool,
 ) -> String {
     let line = |i: usize, number: Option<usize>, indent: &str| -> String {
         let text = &match notes.get(i).and_then(|n| n.as_deref()) {
@@ -324,12 +336,12 @@ pub fn task_text_with_notes(
         };
         let (done, total) = status.get(i).copied().unwrap_or((0, 0));
         let complete = total > 0 && done >= total;
-        let marker = if complete {
-            "\u{2713}" // ✓
-        } else if Some(i) == current {
-            "\u{279C}" // ➜
-        } else {
-            "\u{2022}" // •
+        let marker = match (complete, Some(i) == current, touch) {
+            (true, _, true) => "Done",
+            (true, _, false) => "\u{2713}",
+            (_, true, true) => "Now",
+            (_, true, false) => "\u{279C}",
+            _ => "\u{2022}",
         };
         let count = if total > 1 && !complete { format!("  ({done}/{total})") } else { String::new() };
         match number {
