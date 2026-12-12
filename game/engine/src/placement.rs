@@ -9,6 +9,23 @@ pub const PLAYER_HALF_WIDTH: f32 = 0.3;
 /// Player collision height used by the placement overlap check.
 pub const PLAYER_HEIGHT: f32 = 1.8;
 
+/// The generic placement arm and its cost hint both use the adjacent cell.
+pub(crate) fn destination(hit: [i32; 3], face: [i32; 3]) -> (i32, i32, i32) {
+    (hit[0] + face[0], hit[1] + face[1], hit[2] + face[2])
+}
+
+/// Check every local body, including the other seats of a split screen.
+pub(crate) fn overlaps_any_player(
+    players: &[crate::player_slot::PlayerSlot],
+    cell: (i32, i32, i32),
+    solid: bool,
+) -> bool {
+    players.iter().any(|p| {
+        let pos = p.player.pos;
+        placement_blocked_by_player(cell, (pos.x, pos.y, pos.z), solid)
+    })
+}
+
 /// Would placing a block at `place` be blocked because this player is
 /// standing in that cell?
 ///

@@ -211,37 +211,12 @@ pub(crate) struct Reading {
 }
 
 impl Reading {
-    pub(crate) fn draw(&self, ctx: &egui::Context, viewport: &ViewportRect, seat: usize) {
-        let safe = crate::craft_ui::viewport_points(ctx, viewport);
-        let centre_y = (viewport.y as f32 + viewport.height as f32 * 0.5) / ctx.pixels_per_point().max(0.5);
-        self.paint(ctx, safe, centre_y, seat, crate::touch_input::is_touch_device());
+    fn words(&self) -> String {
+        format!("{}\n{}", self.name, self.detail)
     }
 
-    /// Paint directly. This label has no hit target and follows the same
-    /// in-reach crosshair on touch, pad and mouse, even at low detail.
-    fn paint(&self, ctx: &egui::Context, safe: egui::Rect, centre_y: f32, seat: usize, touch: bool) -> egui::Rect {
-        let painter = ctx
-            .layer_painter(egui::LayerId::new(egui::Order::Middle, egui::Id::new(("mill", seat))))
-            .with_clip_rect(safe);
-        let width = if touch {
-            crate::touch_input::objective_rect(safe.width(), safe.height()).width()
-        } else {
-            safe.width()
-        };
-        let colour = egui::Color32::WHITE;
-        let text = format!("{}\n{}", self.name, self.detail);
-        let mut job =
-            egui::text::LayoutJob::simple(text, egui::FontId::proportional(14.0), colour, (width - 24.0).max(40.0));
-        job.halign = egui::Align::Center;
-        let galley = painter.layout_job(job);
-        let size = galley.size() + egui::vec2(18.0, 10.0);
-        let bottom = centre_y - (safe.height() * 0.08).clamp(22.0, 56.0);
-        let bounds = egui::Rect::from_center_size(egui::pos2(safe.center().x, bottom - size.y * 0.5), size);
-        if safe.contains_rect(bounds) {
-            painter.rect_filled(bounds, 6.0, egui::Color32::from_black_alpha(220));
-            painter.galley(bounds.center() - galley.rect.center().to_vec2(), galley, colour);
-        }
-        bounds
+    pub(crate) fn draw(&self, ctx: &egui::Context, viewport: &ViewportRect, seat: usize) {
+        crate::hud_ui::aim::draw(ctx, viewport, seat, self.words());
     }
 }
 

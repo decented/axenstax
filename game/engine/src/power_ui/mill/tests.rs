@@ -252,76 +252,17 @@ fn only_the_authorised_window_establishes_store_room_for_a_joiner() {
 
 #[test]
 fn words_fit_above_the_crosshair_clear_of_buttons_cutouts_and_other_seats() {
-    for (w, h, scale, split) in [
-        (800, 360, 3, false),
-        (360, 640, 3, false),
-        (580, 320, 3, false),
-        (768, 576, 2, false),
-        (768, 1024, 2, false),
-        (1024, 768, 2, false),
-        (640, 360, 1, true),
-    ] {
-        let ctx = egui::Context::default();
-        let touch = !split;
-        crate::egui_integration::configure_style_for(&ctx, touch);
-        ctx.set_pixels_per_point(scale as f32);
-        let mut viewport = ViewportRect::full(w * scale, h * scale);
-        if split {
-            viewport.width /= 2;
-            viewport.height /= 2;
-            viewport.x = viewport.width;
-            viewport.y = viewport.height;
+    let lines = [
+        "Resting · well stocked",
+        "Needs four trees of one kind",
+        "Needs natural stone below",
+    ]
+    .map(|detail| {
+        Reading {
+            name: "Stone Mill",
+            detail,
         }
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(w as f32, h as f32),
-            )),
-            safe_area_insets: touch.then_some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
-                left: 34.0,
-                right: 0.0,
-                top: 0.0,
-                bottom: 24.0,
-            })),
-            ..Default::default()
-        };
-        for detail in [
-            "Resting · well stocked",
-            "Needs four trees of one kind",
-            "Needs natural stone below",
-        ] {
-            let text = Reading {
-                name: "Stone Mill",
-                detail,
-            };
-            let mut rect = egui::Rect::NOTHING;
-            let output = ctx.run_ui(input.clone(), |ui| {
-                let safe = crate::craft_ui::viewport_points(ui.ctx(), &viewport);
-                let centre_y = (viewport.y as f32 + viewport.height as f32 * 0.5) / scale as f32;
-                rect = text.paint(ui.ctx(), safe, centre_y, 0, touch);
-                assert!(safe.contains_rect(rect), "{rect:?} at {safe:?}");
-                assert!(rect.bottom() <= centre_y - 20.0);
-                if touch {
-                    for (kind, b) in crate::touch_input::layout_buttons(safe.width(), safe.height(), 1.0) {
-                        let button = egui::Rect::from_min_max(egui::pos2(b.x0, b.y0), egui::pos2(b.x1, b.y1));
-                        assert!(
-                            !rect.intersects(button.translate(safe.min.to_vec2())),
-                            "{kind:?} at {safe:?}"
-                        );
-                    }
-                    let map = crate::touch_input::minimap_rect(safe.width(), safe.height());
-                    assert!(!rect.intersects(map.translate(safe.min.to_vec2())));
-                }
-            });
-            let expected = format!("Stone Mill\n{detail}");
-            assert!(
-                output.shapes.iter().any(|s| {
-                    let egui::Shape::Text(t) = &s.shape else { return false };
-                    let bounds = t.galley.rect.translate(t.pos.to_vec2());
-                    t.galley.text() == expected && rect.contains_rect(bounds) && s.clip_rect.contains_rect(bounds)
-                }),
-                "legible words at {w} × {h}"
-            );
-        }
-    }
+        .words()
+    });
+    crate::hud_ui::aim::assert_legible(&lines);
 }

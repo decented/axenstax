@@ -3,6 +3,8 @@
 //! All HUD elements use egui's modern, anti-aliased rendering.
 //! Block textures in hotbar slots are displayed as egui managed textures.
 
+pub(crate) mod aim;
+
 use std::collections::HashMap;
 
 use crate::block::BlockRegistry;
