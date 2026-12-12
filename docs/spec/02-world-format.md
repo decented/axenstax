@@ -3526,7 +3526,11 @@ against the slice before allocating.
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
     3. Rename the undo directory back to the preparation name and sync the world folder.
-       Only then may cleanup remove the backups. The presence of `.save-undo/` always
+       The running session records the newly written sections as soon as the
+       rename succeeds. A failed final sync still reports a save error. Previously
+       a player who mined out a new section before retrying could keep the goods
+       and get the block back on reload. Cleanup may remove the backups only
+       after the sync succeeds. The presence of `.save-undo/` always
        selects rollback, including after a second interruption. An ordinary open, lobby
        listing, metadata edit or later save completes recovery before using the world.
        Check all required entries and backup files before applying a recovered manifest.

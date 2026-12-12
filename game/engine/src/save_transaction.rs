@@ -207,9 +207,10 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
 
 // Once the rename is durable, cleanup can be interrupted without changing
 // the decision. Never recursively remove an active rollback directory.
-fn finish(root: &Path) -> Result<(), String> {
+fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     let prep = root.join(PREP);
     save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
+    on_visible();
     sync(root)?;
     if let Err(e) = fs::remove_dir_all(&prep) {
         log::warn!("save transaction cleanup {}: {e}", prep.display());
@@ -250,7 +251,7 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
         interrupt(Cut::Restored(i + 1))?;
     }
     sync_live(root, journal.target)?;
-    finish(root)
+    finish(root, || {})
 }
 
 fn lock(root: &Path) -> Result<fs::File, String> {
@@ -443,7 +444,7 @@ pub(crate) fn write(
         #[cfg(test)]
         if e.starts_with("save cut short after ") && save::LEGACY_CUT_AFTER_CHUNKS.get().is_some() {
             // Explicitly construct legacy, pre-journal fixtures for the compatibility tests.
-            finish(root)?;
+            finish(root, || {})?;
             return Err(e);
         }
         return match rollback(root, &journal) {
@@ -451,10 +452,13 @@ pub(crate) fn write(
             Err(why) => Err(format!("{e}. Recovery pending: {why}")),
         };
     }
-    finish(root)?;
-    for (key, _, _) in writes {
-        world.note_disk_chunk(key);
-    }
+    finish(root, || {
+        // The rename makes these sections live even if the final sync fails.
+        // A player who keeps playing can mine one out before the next save.
+        for (key, _, _) in writes {
+            world.note_disk_chunk(key);
+        }
+    })?;
     if target == Target::Supersede {
         save::clear_autosave_in(root);
     }
