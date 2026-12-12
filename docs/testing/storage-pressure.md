@@ -60,6 +60,24 @@ to check the mill stock, exact paid count, Plan body and mark signature,
 and who placed each block. Lifting the free repair should return nothing.
 Lifting the other should restore the original count.
 
-This covers a Linux per-file limit on an existing world with one local seat.
-Disk exhaustion (`ENOSPC`), power loss, other filesystems and the client’s
-autosave and recovery screens need separate checks.
+## Saving on a full filesystem
+
+On a Linux machine that permits unprivileged user and mount namespaces,
+run the following from `game/engine` as a regular user. The test needs
+`unshare`, `mount` and `sh`. If the machine disallows private mounts,
+leave this case unverified there. Do not elevate privileges.
+
+```sh
+cargo test --lib millrace::tests::town::pressure::volume::town_on_full_storage -- --exact --ignored --nocapture --test-threads=1
+```
+
+Only the test children see the 8 MiB temporary filesystem. A bounded
+write fills it. Leave space for zero files, then for the manifest and
+one section, then for the manifest and both sections. Expect `ENOSPC`
+on the next write each time. Compare the complete directory with the
+original, reopen in a new process, retry with room and count the items
+as above. The parent's temporary mount point should remain empty.
+
+Both native runs use one local seat in an existing world. Power loss,
+other filesystems and the client's autosave and recovery screens need
+separate checks.

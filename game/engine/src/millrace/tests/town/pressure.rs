@@ -1,6 +1,7 @@
 //! Opt-in Linux filesystem rehearsal. See docs/testing/storage-pressure.md.
 //! Only the disposable child ever opens a world. No save fault hooks.
 use super::*;
+mod volume;
 use crate::{
     chunk_record::{FREE_LEN, WIRE_LEN},
     persona_store::Owner,
@@ -41,7 +42,7 @@ fn cap(step: &str) -> Option<usize> {
         "manifest" => Some(32),          // shorter than even the journal header
         "section" => Some(FREE_LEN - 1), // the paid section still fits
         "record" => Some(FREE_LEN),      // both sections fit
-        "prepare" | "recover" | "retry" | "reopen" => None,
+        "prepare" | "recover" | "retry" | "reopen" | "full-manifest" | "full-section" | "full-record" => None,
         _ => panic!("unknown pressure step"),
     }
 }
@@ -86,6 +87,8 @@ fn run(root: &Path, key: &str, step: &str) {
     );
     if let Some(limit) = cap(step) {
         println!("{step}  short write at {limit} bytes, EFBIG on the expected file");
+    } else if step.starts_with("full-") {
+        println!("{step}  ENOSPC on the expected file");
     }
 }
 
@@ -120,6 +123,10 @@ fn files(world: &Path) -> BTreeMap<PathBuf, Option<[u8; 32]>> {
 #[test]
 #[ignore = "Linux kernel file-size rehearsal, see docs/testing/storage-pressure.md"]
 fn town_save_under_file_pressure() {
+    rehearse(&["manifest", "section", "record"]);
+}
+
+fn rehearse(steps: &[&str]) {
     let mut random = [0; 16];
     getrandom::fill(&mut random).unwrap();
     let key = hex::encode(random);
@@ -132,7 +139,7 @@ fn town_save_under_file_pressure() {
     run(&root.0, &key, "prepare");
     let before = files(&world);
     assert!(fs::metadata(world.join("world.dat")).unwrap().len() > FREE_LEN as u64);
-    for step in ["manifest", "section", "record"] {
+    for &step in steps {
         // Inspect before recovery too. No deferred cleanup or partial new file.
         for action in [step, "recover"] {
             run(&root.0, &key, action);
@@ -270,7 +277,10 @@ fn exercise(step: &str) {
         assert_eq!(h.place_held(Hand::Main, cell(at), &AuthorKey::Local(0)), Some((block::COBBLESTONE, free)));
     }
     check(&h, true, count);
-    if let Some(limit) = cap(step) {
+    if step.starts_with("full-") {
+        volume::fail_save(&h, step);
+        check(&h, true, count);
+    } else if let Some(limit) = cap(step) {
         // Observe the actual kernel short write and the next write's errno.
         let mut probe = fs::File::create_new("size-probe").unwrap();
         assert_eq!(probe.write(&vec![0; limit + 1]).unwrap(), limit);
