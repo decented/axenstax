@@ -569,6 +569,7 @@ mod reputation;
 mod reputation_day;
 mod economy;
 mod raid;
+mod millrace;
 mod spawn_pref;
 mod spawn_protection;
 mod spawn_safety;

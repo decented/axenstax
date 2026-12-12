@@ -2227,10 +2227,10 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     meta.satoshi_enabled = (meta.world_type == "normal"
                         || meta.world_type == "testlab")
                         && (meta.game_mode == "survival" || meta.game_mode == "creative");
+                    let pref = crate::millrace::configure_new(&mut meta, state.spawn_pref);
                     if let Err(e) = save::save_world_meta(&folder, &meta) {
                         log::error!("Failed to save world meta: {e}");
                     }
-                    let pref = state.spawn_pref;
                     state.dialog = MenuDialog::None;
                     action = MenuAction::LoadWorld(folder, pref);
                 }
@@ -3341,13 +3341,17 @@ fn draw_create_dialog(
 
         ui.add_space(14.0);
 
-        // Seed field
+        // Retain a typed seed in case the player switches back to Normal.
         ui.label(egui::RichText::new("SEED").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("(optional — leave blank for random)").size(11.0).color(egui::Color32::from_rgb(85, 85, 102)));
-        });
-        ui.add_space(4.0);
-        menu_text_field(ui, &mut seed_buf, "Seed (optional)", "e.g. 12345", 360.0, 15.0);
+        if world_type_buf == crate::millrace::OPTION {
+            ui.label(egui::RichText::new("Millrace Crossing uses a fixed landscape.").size(13.0).color(TEXT_COLOR));
+        } else {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("(optional — leave blank for random)").size(11.0).color(egui::Color32::from_rgb(85, 85, 102)));
+            });
+            ui.add_space(4.0);
+            menu_text_field(ui, &mut seed_buf, "Seed (optional)", "e.g. 12345", 360.0, 15.0);
+        }
 
         // Game mode selector
         ui.add_space(14.0);
@@ -3369,6 +3373,9 @@ fn draw_create_dialog(
                 .corner_radius(egui::CornerRadius::same(6))
             ).clicked() {
                 creative_buf = true;
+                if world_type_buf == crate::millrace::OPTION {
+                    world_type_buf = "normal".to_string();
+                }
             }
         });
 
@@ -3408,7 +3415,24 @@ fn draw_create_dialog(
             ).clicked() {
                 world_type_buf = "testlab".to_string();
             }
+            if !creative_buf {
+                let selected = world_type_buf == crate::millrace::OPTION;
+                let ink = egui::Color32::from_rgb(132, 214, 206);
+                let fill = if selected { egui::Color32::from_rgb(23, 66, 65) } else { egui::Color32::from_rgb(30, 33, 40) };
+                if ui.add(egui::Button::new(egui::RichText::new(crate::millrace::NAME).size(14.0).color(ink))
+                    .min_size(egui::vec2(170.0, 36.0))
+                    .fill(fill)
+                    .corner_radius(egui::CornerRadius::same(6))
+                ).clicked() {
+                    world_type_buf = crate::millrace::OPTION.to_string();
+                }
+            }
         });
+        if world_type_buf == crate::millrace::OPTION {
+            ui.add_space(6.0);
+            ui.label(egui::RichText::new("A broken bridge and a still wheel. Run the cart to the mill or the fishing landing.")
+                .size(13.0).color(egui::Color32::from_rgb(132, 214, 206)));
+        }
         if world_type_buf == "testlab" {
             ui.add_space(6.0);
             ui.label(

@@ -22,6 +22,8 @@ pub enum SpawnPref {
     /// default spawn point (new world). No override applied.
     #[default]
     Default,
+    /// One-shot Create request, never offered in the spawn dropdown or used to move a saved seat.
+    Millrace,
     /// Teleport to the nearest village anchor.
     NearVillage,
     /// Teleport to a wilderness cell — one whose own grid cell has no
@@ -49,6 +51,7 @@ impl SpawnPref {
     pub fn label(self) -> &'static str {
         match self {
             SpawnPref::Default => "Default (saved position)",
+            SpawnPref::Millrace => crate::millrace::NAME,
             SpawnPref::NearVillage => "Near a village",
             SpawnPref::FarFromVillages => "Wilderness (no village in cell)",
             SpawnPref::InPlains => "In open plains",
@@ -260,7 +263,7 @@ pub fn resolve_spawn(
     saved_position: Vec3,
 ) -> Vec3 {
     match pref {
-        SpawnPref::Default => saved_position,
+        SpawnPref::Default | SpawnPref::Millrace => saved_position,
         SpawnPref::NearVillage => nearest_village_anchor(seed, biome_gen, saved_position, 32)
             .unwrap_or(saved_position),
         SpawnPref::AtOrigin => {

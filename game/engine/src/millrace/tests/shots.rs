@@ -1,0 +1,131 @@
+//! Optional live views for art review. Set AXENSTAX_VALLEY_SHOTS to a private output directory
+//! and run the ignored millrace_shots test. The fixture uses an isolated save folder.
+
+use super::*;
+use crate::test_game_harness::HeadlessGame;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+fn boot() -> HeadlessGame {
+    let (meta, pref) = new_world();
+    let folder = "millrace-review";
+    save::save_world_meta(folder, &meta).unwrap();
+    let mut hg = HeadlessGame {
+        state: pollster::block_on(crate::GameState::new_headless(1280, 720)),
+    };
+    hg.state.mode = crate::GameMode::Menu(Box::new(crate::menu::MenuState::new()));
+    hg.state.graphics.controls_card_seen = true;
+    hg.state.test_menu_action = Some(crate::menu::MenuAction::LoadWorld(folder.to_string(), pref));
+    let deadline = Instant::now() + Duration::from_secs(180);
+    while !matches!(hg.state.mode, crate::GameMode::Playing) {
+        hg.frames(1);
+        assert!(Instant::now() < deadline, "load did not reach the crossing");
+    }
+    assert_eq!(hg.state.players[0].spawn_pos, feet(START));
+    assert_eq!(hg.state.pending_spawn_pref, SpawnPref::Default);
+    assert_eq!(read(&hg.state.world, WHEEL), block::WATER_WHEEL);
+    assert_eq!(hg.state.world.pace, 2);
+    assert!(!hg.state.world.satoshi.enabled);
+    hg
+}
+
+fn snap(hg: &mut HeadlessGame, out: &Path, name: &str, view: Option<(Cell, Cell)>) {
+    if let Some((from, at)) = view {
+        let p = &mut hg.state.players[0];
+        p.player.pos = feet(from);
+        p.player.velocity = Vec3::ZERO;
+        p.player.reset_fall();
+        p.camera.position = p.player.eye_pos();
+        let d = (feet(at) + 0.5 * Vec3::Y - p.camera.position).normalize();
+        p.camera.yaw = (-d.x).atan2(-d.z);
+        p.camera.pitch = d.y.asin();
+    }
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        hg.tickless_frames(3);
+        if hg.state.dirty_mesh_chunks.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "unsettled meshes at {name}");
+    }
+    let path = out.join(format!("{name}.png"));
+    for _ in 0..2 {
+        hg.state
+            .renderer
+            .render_view_to_png(path.to_str().unwrap(), 0, |_, _| {});
+    }
+    assert!(path.metadata().is_ok_and(|m| m.len() > 1024), "missing view {name}");
+    eprintln!("Millrace view {}", path.display());
+}
+
+fn edit(hg: &mut HeadlessGame, at: Cell, id: BlockId) {
+    let s = &mut hg.state;
+    let (x, y, z) = cell(at);
+    let old = s.world.get_block(x, y, z);
+    s.world.set_block(x, y, z, id);
+    s.world.set_placed(x, y, z, id != block::AIR);
+    if id == block::AIR {
+        s.water.notify_block_removed(x, y, z, &s.world);
+    }
+    crate::lighting::update_for_block_change(&mut s.world, (x, y, z), old, id, &s.registry);
+    s.rebuild_chunks_for_lighting(x, y, z);
+}
+
+fn send(hg: &mut HeadlessGame, from: Cell, stop: Cell) {
+    let s = &mut hg.state;
+    let id = cart::dispatch_cart(&mut s.ecs, &mut s.world, cell(from), Vec3::NEG_Z).unwrap();
+    for _ in 0..400 {
+        cart::tick_carts(&mut s.ecs, &mut s.world);
+        let cart = s.ecs.get::<&cart::CartData>(id).unwrap();
+        if cart.speed == 0.0 {
+            assert_eq!(cart.cell, cell(stop));
+            return;
+        }
+    }
+    panic!("cart from {from:?} did not reach {stop:?}");
+}
+
+#[test]
+#[ignore = "art review, needs a GPU adapter holding the atlas and AXENSTAX_VALLEY_SHOTS"]
+fn game_harness_millrace_shots() {
+    let Some(dir) = std::env::var_os("AXENSTAX_VALLEY_SHOTS").filter(|s| !s.is_empty()) else {
+        return;
+    };
+    let out = Path::new(&dir);
+    std::fs::create_dir_all(out).unwrap();
+    let _worlds = save::WorldsRootGuard::new("millrace");
+    let mut hg = boot();
+    hg.ticks(2);
+    snap(&mut hg, out, "01-arrival", None);
+    hg.state.write_clock(12000, 0);
+    snap(&mut hg, out, "02-bothy", Some(((1, 1, 0), STORE)));
+    snap(&mut hg, out, "03-west-bank", Some(((-12, 1, 7), (1, 1, 10))));
+    snap(&mut hg, out, "04-return-view", Some(((4, 1, 13), (0, 1, 2))));
+    snap(&mut hg, out, "05-spring", Some(((4, 3, 19), (7, 2, 18))));
+    edit(&mut hg, STOPPER, block::AIR);
+    hg.ticks(144);
+    assert_eq!(read(&hg.state.world, LIGHT), block::ELECTRIC_LAMP_LIT);
+    assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
+    snap(&mut hg, out, "06-mill", Some(((8, 2, 14), (9, 1, 17))));
+    snap(&mut hg, out, "07-output", Some(((12, 0, 16), OUTPUT)));
+    for n in [7, 8] {
+        for x in 0..=2 {
+            edit(&mut hg, (x, 0, n), block::OAK_PLANKS);
+        }
+        edit(&mut hg, (2, 1, n), TRACK);
+    }
+    edit(&mut hg, (3, 1, 13), TRACK);
+    send(&mut hg, HOME, RIM);
+    snap(&mut hg, out, "08-upper-line", Some(((6, 2, 14), RIM)));
+    send(&mut hg, RIM, HOME);
+    edit(&mut hg, (3, 1, 13), block::AIR);
+    edit(&mut hg, (1, 1, 13), TRACK);
+    send(&mut hg, HOME, JETTY);
+    snap(&mut hg, out, "09-landing", Some(((-4, 0, 14), JETTY)));
+    send(&mut hg, JETTY, HOME);
+    edit(&mut hg, (3, 1, 13), TRACK);
+    send(&mut hg, HOME, (2, 1, 13));
+    snap(&mut hg, out, "10-fork", Some(((1, 1, 10), (2, 1, 13))));
+    hg.state.write_clock(22400, 0);
+    snap(&mut hg, out, "11-lamps", Some(((0, 1, 0), (1, 1, 12))));
+}

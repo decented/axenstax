@@ -21,17 +21,19 @@ Click **Create Your First World** (or **+** if you already have worlds). The Cre
 
 Click **Create & Play**. The world generates, the menu closes, and you spawn in.
 
-> Your typed seed is honoured — numeric or text (Minecraft-style hashing) — and drives real terrain generation, saved per world so re-entering a world always regenerates the same terrain from its own seed.
+On Normal terrain you can type a numeric or text seed. The world keeps it when saved.
+
+**[Millrace Crossing](millrace-crossing.md)** is an optional Survival start with a fixed landscape and starting point. Choose it to begin beside a broken bridge, a water wheel and a fishing landing. Switching back to Normal before you create the world brings back any seed you typed.
 
 ## The Spawn dropdown
 
-Above the world list. **Applies to whichever world you load next**, including a fresh Create. It's a per-session pick — survives world-list refreshes but resets to Default the next time the app starts.
+Above the world list. Applies to the next world you load. A new Millrace Crossing always starts at the bridge. It's a per-session pick — survives world-list refreshes but resets to Default the next time the app starts.
 
 Nine options:
 
 | Option | Behaviour |
 |---|---|
-| **Default (saved position)** | No override. Existing worlds: spawn at your saved position. New worlds: spawn at world origin (0, surface, 0). |
+| **Default (saved position)** | No override. Existing worlds: spawn at your saved position. New worlds start on clear ground near the world’s chosen spawn. |
 | **Near a village** | Search outward for the nearest village anchor (within ~32 grid cells / ~1 km). Teleport there. |
 | **Wilderness (no village in cell)** | Search outward for a grid cell that has no village in it. Plain wilderness drop. |
 | **In open plains** | Search for a Plains-biome tile. |
