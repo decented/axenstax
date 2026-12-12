@@ -75,6 +75,44 @@ fn controller_lobby_from_empty_home_through_create_and_back_to_play() {
 }
 
 #[test]
+fn pointer_release_and_pad_confirm_do_not_both_activate_the_lobby() {
+    let _root = crate::save::WorldsRootGuard::new("controller-pointer");
+    let mut pads = GamepadSystem::offline_for_test();
+    poll(&mut pads, Some(Button::South));
+    let mut input = raw(vec![Event::PointerButton {
+        pos: Pos2::ZERO,
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    assert!(!lobby_nav(&egui::Context::default(), &mut input, &pads, &MenuState::new()));
+    assert_eq!(input.events.len(), 1);
+}
+
+#[test]
+fn controller_create_focus_also_works_in_run_ui() {
+    let _root = crate::save::WorldsRootGuard::new("controller-create-focus");
+    let mut menu = MenuState::new();
+    menu.dialog = menu::new_create_dialog();
+    let ctx = egui::Context::default();
+    let _ = ctx.run_ui(raw(vec![]), |ui| menu::focus_pad_create(ui.ctx()));
+    let mut output = egui::FullOutput::default();
+    for _ in 0..6 {
+        output = ctx.run_ui(raw(vec![]), |ui| {
+            assert!(matches!(menu::draw_main_menu(ui.ctx(), &mut menu), MenuAction::None));
+        });
+    }
+    let focused = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).unwrap();
+    assert!(output.shapes.iter().any(|s| {
+        let egui::Shape::Text(t) = &s.shape else {
+            return false;
+        };
+        t.galley.text() == "Create & Play" && focused.interact_rect.contains(t.pos)
+    }));
+    assert!(crate::save::list_world_entries().is_empty());
+}
+
+#[test]
 fn controller_connected_does_not_take_keyboard_focus_from_world_name() {
     let _root = crate::save::WorldsRootGuard::new("controller-text");
     let mut pads = GamepadSystem::offline_for_test();
@@ -82,6 +120,13 @@ fn controller_connected_does_not_take_keyboard_focus_from_world_name() {
     let mut menu = MenuState::new();
     menu.dialog = menu::new_create_dialog();
     let ctx = egui::Context::default();
+    // An abandoned pad request must expire even if another screen
+    // replaced Create for just one frame before the user typed.
+    ctx.begin_pass(raw(vec![]));
+    menu::focus_pad_create(&ctx);
+    let _ = ctx.end_pass();
+    ctx.begin_pass(raw(vec![]));
+    let _ = ctx.end_pass();
     for _ in 0..6 {
         lobby(&ctx, &mut menu, &mut pads, None, vec![]);
     }

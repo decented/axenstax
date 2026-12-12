@@ -32,8 +32,8 @@ pub(crate) struct Keys {
 /// The first direction on a pad selects the same primary action as an
 /// arrow key on a keyboard. Do not send a second movement to egui.
 pub(crate) fn seed_from_pad(ctx: &egui::Context) {
-    let frame = ctx.cumulative_frame_nr();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_seed_page"), frame));
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_seed_page"), pass));
 }
 
 /// Draw the current lobby page for one frame.
@@ -60,7 +60,7 @@ pub(crate) fn draw(ctx: &egui::Context, state: &mut MenuState, host: HostOnline)
             .any(|k| i.key_pressed(*k))
     });
     let pad_seed = ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_seed_page")));
-    let keys = Keys { seed_focus: nothing_focused && (arrow || pad_seed == Some(ctx.cumulative_frame_nr())) };
+    let keys = Keys { seed_focus: nothing_focused && (arrow || pad_seed == Some(ctx.cumulative_pass_nr())) };
 
     let mut action = MenuAction::None;
     #[allow(deprecated)]

@@ -14,6 +14,11 @@ pub(super) fn lobby_nav(
     gamepad: &GamepadSystem,
     menu: &MenuState,
 ) -> bool {
+    // Let a pointer gesture belong to the button under it. An unrelated
+    // A press in this pass must not seed Create in the following pass.
+    if input.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. })) {
+        return false;
+    }
     let seed = matches!(menu.page, LobbyPage::Home | LobbyPage::Worlds)
         && matches!(menu.dialog, MenuDialog::None)
         && !menu.trials_gallery.is_open()

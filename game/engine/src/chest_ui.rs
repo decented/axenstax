@@ -66,11 +66,15 @@ pub fn show_chest_dialog(
     let heading = store_note.map(|note| format!("{note}\n{title}"));
     let title = heading.as_deref().unwrap_or(title);
     let controls = Some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
-    let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, egui::Id::new(("block-container", pidx, pos)), false, true, controls);
+    let id = egui::Id::new(("block-container", pidx, pos));
+    let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, id, false, true, controls);
     if pad.is_some_and(|p| p.b_pressed) {
         result.close_requested = true;
     }
-    if result.close_requested { result.stop = None; }
+    if result.close_requested {
+        stop::dismiss(ctx, id);
+        result.stop = None;
+    }
     result
 }
 

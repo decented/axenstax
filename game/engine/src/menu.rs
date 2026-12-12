@@ -3238,7 +3238,9 @@ pub(crate) enum PanelAction {
 /// Opening Create with a pad should lead to the safe auto-name path. The
 /// request expires after the next frame and never reclaims a text field.
 pub(crate) fn focus_pad_create(ctx: &egui::Context) {
-    let next = ctx.cumulative_frame_nr() + 1;
+    // The engine uses begin_pass/end_pass directly. Only Context::run
+    // advances the frame counter, so use the completed pass count.
+    let next = ctx.cumulative_pass_nr() + 1;
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_open_create"), next));
 }
 
@@ -3297,7 +3299,7 @@ pub(crate) fn scrolling_panel(
                                 .min_size(egui::vec2(ui.available_width().min(180.0), crate::ui_safe_area::HIT))
                                 .fill(brand::FOREST);
                             let confirm = ui.add(create);
-                            if ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_open_create"))) == Some(ctx.cumulative_frame_nr()) {
+                            if ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_open_create"))) == Some(ctx.cumulative_pass_nr()) {
                                 confirm.request_focus();
                             }
                             if confirm.clicked() {
