@@ -116,7 +116,7 @@ pub fn route_intents(
     num_players: usize,
     p1_gamepad: Option<usize>,
     kbm_intent: PlayerIntent,
-    gamepad_intent: impl Fn(usize) -> Option<PlayerIntent>,
+    mut gamepad_intent: impl FnMut(usize) -> Option<PlayerIntent>,
 ) -> Vec<PlayerIntent> {
     let mut intents = Vec::with_capacity(num_players);
     for player_idx in 0..num_players {

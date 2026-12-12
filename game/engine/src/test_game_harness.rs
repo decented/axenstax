@@ -190,6 +190,8 @@ impl HeadlessGame {
 
 #[cfg(test)]
 mod tests {
+    #[path = "controller.rs"]
+    mod controller;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "quest_baseline.rs"]
     mod quest_baseline;

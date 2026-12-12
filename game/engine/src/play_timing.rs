@@ -15,6 +15,10 @@ const MAX_CONTINUOUS_STEP: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub(crate) struct PlayTiming {
+    /// Drive both the tick accumulator and stick rotation with the same
+    /// chosen frame instant in real-loop tests, independent of GPU speed.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_now: Option<Instant>,
     last_frame: Option<Instant>,
     frames: VecDeque<Duration>,
     ticks: VecDeque<Duration>,

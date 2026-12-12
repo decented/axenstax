@@ -1310,7 +1310,7 @@ fn controls_field_guide_scrolls_with_the_table_and_got_it_stays_tappable() {
     for size in CARD_SIZES {
         let mut dismissed = false;
         let mut rig = CardRig::new(size, |ctx| {
-            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings);
+            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings, None);
         });
         let button = rig.centre("Got it");
         assert!(button.y < size.y * 0.25);

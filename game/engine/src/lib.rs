@@ -2918,6 +2918,7 @@ impl GameState {
     /// dialog's eventual text answer belongs to its broker.
     fn release_unfocused_inputs(&mut self) {
         self.play_timing.reset();
+        self.gamepad.release_unfocused();
         interrupt_input(&mut self.input, &mut self.touch);
         if self.input.cursor_captured {
             self.release_cursor();
@@ -2932,6 +2933,7 @@ impl GameState {
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
         self.silence_ambience();
+        self.gamepad.consume_menu_jumps();
         self.play_timing.route.interrupt();
         self.play_timing.route.open = false;
         self.release_cursor();
