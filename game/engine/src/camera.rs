@@ -606,10 +606,10 @@ pub struct CameraUniform {
     /// x, packed four to a vec4 (`bloom::present::pack_grid`).
     pub bloom_grid: [[f32; 4]; 64],
     /// Carried light (off-hand plan slice 4, Spec 03 §4.7a): element 0 holds the
-    /// number of lights in `x` (0 to 8), elements 1 to 8 the lights as
-    /// `(world x, y, z, level 0 to 15)`. All zero on every path with no carried
-    /// light, and always on the viewmodel pass (its `world_pos` is view space; the
-    /// first-person hand is lit on the CPU instead).
+    /// number of lights in `x` (0 to 8) and the seasonal leaf phases in `yzw`
+    /// (oak, birch, dark oak). Elements 1 to 8 hold the lights as
+    /// `(world x, y, z, level 0 to 15)`. The viewmodel pass uses all zeros.
+    /// Its `world_pos` is in view space and the CPU lights the first-person hand.
     pub carried: [[f32; 4]; 9],
 }
 

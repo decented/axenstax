@@ -79,6 +79,9 @@ pub struct Chunk {
     /// world-gen blocks have the bit clear and earn work normally.
     /// Persisted alongside `blocks`; absent in pre-feature saves (all-natural).
     placed: [u64; PLACED_WORDS],
+    /// Joined rendering only. A bare leaf delta has no placement bit. Preserve its colour
+    /// until the next complete section replaces it with known provenance.
+    unclassified_leaves: Option<Box<[u64; PLACED_WORDS]>>,
     /// True if the mesh needs rebuilding.
     pub mesh_dirty: bool,
     /// Spec 02 §7.5 — "this chunk must survive an unload": it differs from pure
@@ -106,6 +109,7 @@ impl Chunk {
             saplings: 0,
             light: [0; CHUNK_VOLUME],
             placed: [0; PLACED_WORDS],
+            unclassified_leaves: None,
             mesh_dirty: true,
             persist: false,
         }
@@ -365,6 +369,17 @@ impl Chunk {
         (self.placed[idx / 64] >> (idx % 64)) & 1 == 1
     }
 
+    pub(crate) fn preserve_leaf_colour(&mut self, idx: usize) {
+        let mask = self.unclassified_leaves.get_or_insert_with(|| Box::new([0; PLACED_WORDS]));
+        mask[idx / 64] |= 1 << (idx % 64);
+    }
+
+    pub(crate) fn natural_leaf(&self, x: usize, y: usize, z: usize) -> bool {
+        let idx = Self::index(x, y, z);
+        let unknown = self.unclassified_leaves.as_ref().map_or(0, |mask| mask[idx / 64]);
+        (self.placed[idx / 64] | unknown) & (1 << (idx % 64)) == 0
+    }
+
     /// Mark / unmark the block at (x, y, z) as player-placed.
     #[inline]
     pub fn set_placed(&mut self, x: usize, y: usize, z: usize, placed: bool) {
@@ -565,6 +580,7 @@ impl Chunk {
             saplings,
             light: [0; CHUNK_VOLUME],
             placed,
+            unclassified_leaves: None,
             mesh_dirty: true,
             // From a save or the network — never regenerate over it.
             persist: true,

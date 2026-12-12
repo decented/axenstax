@@ -1036,6 +1036,9 @@ impl super::GameState {
                         self.note_hearth_sent_back([bc.x, bc.y, bc.z]);
                     }
                     if self.world.apply_remote_block_change(bc) {
+                        if old_block != bc.new_block && crate::canopy::species(bc.new_block) != 0 && self.joined() {
+                            self.world.preserve_leaf_colour(bc.x, bc.y, bc.z);
+                        }
                         self.rebuild_chunk_at(bc.x, bc.y, bc.z);
                         // pt1124 review 12 — a torch broken (or dropped) on the
                         // server takes its light here too, and the sections

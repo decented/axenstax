@@ -23,7 +23,8 @@ use occlusion::{Corners, Neighbourhood};
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
-    /// Low 16 bits select the layer. Bits 24..25 are the occlusion count.
+    /// Low 16 bits select the layer. Bits 24..25 are the occlusion count,
+    /// 26..27 the seasonal leaf species (zero for unchanged colours).
     pub tex_layer: u32,
     pub uv: [f32; 2],
     /// Block-light channel (torch/lava/lamp), 0..=1 (+ the >1.5 emissive
@@ -1898,7 +1899,7 @@ fn build_transparent_mesh(
 /// shows against air / water / a different transparent block, but not where it
 /// abuts stone or more of its own kind. Shaped (panes/slabs), micro-model and
 /// render-hidden cells render via their own paths and are skipped here. The mask
-/// keys on (block, light) so only same-block-same-light cells merge.
+/// also separates planted decoration from seasonally coloured foliage.
 #[allow(clippy::too_many_arguments)]
 fn greedy_transparent_face(
     chunk: &Chunk,
@@ -1916,8 +1917,7 @@ fn greedy_transparent_face(
     let cs = CHUNK_SIZE;
 
     for layer in 0..cs {
-        let mut mask: [[Option<(BlockId, u8, u8)>; CHUNK_SIZE]; CHUNK_SIZE] =
-            [[None; CHUNK_SIZE]; CHUNK_SIZE];
+        let mut mask = [[None; CHUNK_SIZE]; CHUNK_SIZE];
 
         for (v, row) in mask.iter_mut().enumerate() {
             for (u, cell) in row.iter_mut().enumerate() {
@@ -1945,7 +1945,8 @@ fn greedy_transparent_face(
                 if !same_type && !occludes {
                     let bl = world.block_light_at(wx, wy, wz);
                     let sl = world.sky_light_at(wx, wy, wz);
-                    *cell = Some((block, bl, sl));
+                    let canopy = crate::canopy::tag(block, sl, chunk, (lx, ly, lz));
+                    *cell = Some((block, bl, sl, canopy));
                 }
             }
         }
@@ -1975,12 +1976,21 @@ fn greedy_transparent_face(
                         visited[v + dv][u + du] = true;
                     }
                 }
-                let (block, bl, sl) = entry.unwrap();
-                let tex_layer = match face {
-                    Face::Top => registry.tex_top(block),
-                    Face::Bottom => registry.tex_bottom(block),
-                    _ => registry.tex_side(block),
-                } | layer_flags(block);
+                let (block, bl, sl, canopy) = entry.unwrap();
+                // A Workshop leaf design owns its colour in both detail modes.
+                let paint = if crate::canopy::species(block) != 0 {
+                    world.override_registry.block_face_layer(block, face.index() as u8)
+                } else {
+                    None
+                };
+                let tex_layer = paint.unwrap_or_else(|| {
+                    let layer = match face {
+                        Face::Top => registry.tex_top(block),
+                        Face::Bottom => registry.tex_bottom(block),
+                        _ => registry.tex_side(block),
+                    };
+                    layer | crate::canopy::layer_bits(canopy)
+                }) | layer_flags(block);
                 let (bl_f, sl_f) = (bl as f32 / 15.0, sl as f32 / 15.0);
                 emit_quad(
                     face, layer, u, v, w, h,
@@ -2032,7 +2042,9 @@ fn greedy_face(
                     let (x, y, z) = (x as usize, y as usize, z as usize);
                     (chunk.block_light_at(x, y, z), chunk.sky_light_at(x, y, z))
                 };
-                *cell = Some((chunk.get(lx, ly, lz), bl, sl, corners));
+                let block = chunk.get(lx, ly, lz);
+                let canopy = crate::canopy::tag(block, sl, chunk, (lx, ly, lz));
+                *cell = Some((block, bl, sl, corners, canopy));
             }
         }
 
@@ -2044,7 +2056,7 @@ fn greedy_face(
                     continue;
                 }
                 let entry = mask[v][u];
-                let Some((block, bl, sl, corners)) = entry else {
+                let Some((block, bl, sl, corners, canopy)) = entry else {
                     continue;
                 };
 
@@ -2079,10 +2091,13 @@ fn greedy_face(
                 let tex_layer = world
                     .override_registry
                     .block_face_layer(block, face.index() as u8)
-                    .unwrap_or_else(|| match face {
-                        Face::Top => registry.tex_top(block),
-                        Face::Bottom => registry.tex_bottom(block),
-                        _ => registry.tex_side(block),
+                    .unwrap_or_else(|| {
+                        let layer = match face {
+                            Face::Top => registry.tex_top(block),
+                            Face::Bottom => registry.tex_bottom(block),
+                            _ => registry.tex_side(block),
+                        };
+                        layer | crate::canopy::layer_bits(canopy)
                     });
 
                 // "Leaves: Fast" — the leaf texture's cutout holes have no

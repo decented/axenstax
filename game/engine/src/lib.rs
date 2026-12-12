@@ -60,6 +60,7 @@ mod biome;
 mod bloom;
 mod block;
 mod camera;
+mod canopy; // Seasonal colour of sky-lit, natural deciduous leaves.
 mod chunk;
 mod chunk_record;
 mod meta;

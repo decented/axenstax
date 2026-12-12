@@ -6,6 +6,7 @@ use crate::test_game_harness::HeadlessGame;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+mod canopy;
 mod coast;
 mod sky;
 

@@ -20147,6 +20147,10 @@ impl super::GameState {
         }
 
         let clarity = if flash_white > 0.0 { 0.0 } else { self.rain.sky_clarity() };
+        // All eyes see the same slow colour change, even through windows. Never drive it from
+        // the sun dial, a local joiner's session age or the camera's position.
+        let canopy_tick = self.remote_client.as_ref().map_or(self.tick_counter, |c| c.canopy_clock.tick());
+        let canopy = self.renderer.canopy.phases(&self.world, canopy_tick);
         for screen in &screens {
             let pidx = match &screen.content {
                 crate::screen::ScreenContent::LocalPlayer(idx) => *idx,
@@ -20218,6 +20222,7 @@ impl super::GameState {
                 camera_uniform.carried = crate::carried_light::pack(&lights);
                 lights
             };
+            camera_uniform.carried[0][1..].copy_from_slice(&canopy);
             self.renderer.update_camera(pidx, &camera_uniform);
             self.renderer.update_lighthouses(
                 pidx,
@@ -25224,6 +25229,9 @@ impl super::GameState {
             client_chunks = std::mem::take(&mut client.chunk_queue);
             client_undecodable = std::mem::take(&mut client.undecodable_chunks);
             client_state = client.latest_state.take();
+            if let Some(state) = &client_state {
+                client.canopy_clock.observe(state.tick);
+            }
             client_own_body = std::mem::take(&mut client.latest_own_body);
             client_peer_ropes = std::mem::take(&mut client.pending_peer_ropes);
             pending_mode = client.pending_play_mode.take();

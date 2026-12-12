@@ -21,7 +21,7 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
         gen_sand(),               // 5: TEX_SAND
         gen_oak_log_side(),       // 6: TEX_OAK_LOG_SIDE
         gen_oak_log_top(),        // 7: TEX_OAK_LOG_TOP
-        gen_oak_leaves(),         // 8: TEX_OAK_LEAVES
+        deciduous_leaves(crate::block::TEX_OAK_LEAVES), // 8
         gen_oak_planks(),         // 9: TEX_OAK_PLANKS
         gen_cobblestone(),        // 10: TEX_COBBLESTONE
         gen_water(),              // 11: TEX_WATER
@@ -585,11 +585,11 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // #130 — per-species leaf textures, 421..=425 (lock-step with TEXTURE_KEYS +
     // the TEX_*_LEAVES constants). Retinted oak-leaf noise; distinct seeds so the
     // speckle differs, base hues echo each BlockDef.color.
-    textures.push(gen_species_leaves(901, 105, 150, 72)); // 421 birch  — light yellow-green
+    textures.push(deciduous_leaves(crate::block::TEX_BIRCH_LEAVES)); // 421 birch
     textures.push(gen_species_leaves(902, 38, 84, 60));   // 422 spruce — dark blue-green conifer
     textures.push(gen_species_leaves(903, 40, 145, 32));  // 423 jungle — vivid green
     textures.push(gen_species_leaves(904, 96, 122, 44));  // 424 acacia — olive
-    textures.push(gen_species_leaves(905, 32, 74, 28));   // 425 dark oak — deep green
+    textures.push(deciduous_leaves(crate::block::TEX_DARK_OAK_LEAVES)); // 425 dark oak
 
     // #132 — per-species WOOD textures, 426..=440 (3 per species: log_side,
     // log_top, planks; lock-step with TEXTURE_KEYS + the TEX_* consts). Mirrors
@@ -2827,10 +2827,14 @@ fn gen_oak_log_top() -> Vec<u8> {
 /// The `fs_transparent` shader discards `alpha < 0.04`, so these are real holes.
 const LEAF_CUTOUT_PCT: u32 = 20;
 
-fn gen_oak_leaves() -> Vec<u8> {
-    // Oak = the species generator at oak's seed + hue (byte-identical colour to
-    // the old inline version, now with the shared cutout holes — #131).
-    gen_species_leaves(900, 48, 110, 25)
+/// Stock art for the atlas and its per-species pack check. Never regenerate the full atlas for that check.
+pub(crate) fn deciduous_leaves(layer: u32) -> Vec<u8> {
+    match layer {
+        crate::block::TEX_OAK_LEAVES => gen_species_leaves(900, 48, 110, 25),
+        crate::block::TEX_BIRCH_LEAVES => gen_species_leaves(901, 105, 150, 72),
+        crate::block::TEX_DARK_OAK_LEAVES => gen_species_leaves(905, 32, 74, 28),
+        _ => Vec::new(),
+    }
 }
 
 /// Per-species leaf texture (#130 colour + #131 cutout). The oak-leaf noise
