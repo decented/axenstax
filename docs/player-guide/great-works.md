@@ -1,11 +1,11 @@
-# Great Works: the Lighthouse
+# Great Works
 
-A **Great Work** is a big build that a whole place raises together, one stage at a time. When it is finished it
-gives the place something for good. The first Great Work is **the Lighthouse**: when it is raised, quiet nights
-reach further out from the place.
+A **Great Work** is a big build that a whole place raises together, one stage at a time. A **Lighthouse**
+takes quiet nights beyond the town. A [Station](#the-station) lets more railway lines run. An
+[Aqueduct](#the-aqueduct) helps other settlements grow enough food.
 
-You can raise one on your own with the help of the village's hands, or with other people. Raised with other people,
-it is the full Lighthouse and its gift reaches further.
+You can raise one on your own with the help of the village’s hands, or work with other people for a bigger
+gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise.
 
 ## Before you start
 
@@ -13,7 +13,7 @@ it is the full Lighthouse and its gift reaches further.
   one of its people.
 - Craft a **Cornerstone**: 4 cobblestone round 1 Blueprint Paper.
 - Pick the spot. Place the Cornerstone on the ground and Use it. Its window lists the Great Works with a
-  **Choose** button. If the spot will not do, the window says why:
+  **Choose** button. The window says why a site will or won’t do. These are the Lighthouse’s requirements.
   - **"It needs high ground."** The Cornerstone must be at least 12 blocks above sea level.
   - **"It needs room above."** The Lighthouse is 40 blocks tall.
   - **"The whole site must stand inside the place."** All 13 x 13 blocks round the Cornerstone.
@@ -21,7 +21,7 @@ it is the full Lighthouse and its gift reaches further.
     snow are fine), and nothing in the 6 blocks round the square may stand higher than one block above the
     Cornerstone.
   - **"Walk closer so the whole site is in view."**
-- A place raises one Great Work at a time, and the Lighthouse once.
+- A place raises one Great Work at a time, and each kind once.
 
 You can still change your mind: breaking the Cornerstone during the first stage gives up the Work. After that it says
 **"The work is too far along to abandon."**
@@ -153,4 +153,39 @@ Raised by at least two different people, with no more than half of each step don
 Station (4 more arches); any other raising is the lesser Station (2 more).
 
 Gather **92 glass** in all; glass is never free to place, even in a Town.
+
+## The Aqueduct
+
+Build this one for your neighbours. Another place within reach needs less Food to thrive while
+somebody is there. Even a visitor can tend the fields. People can leave the town that built it and the
+water will still help, as long as the town stays lively and the Cornerstone stands.
+
+Choose a dry bank in your Town, at least two blocks above sea level. Level a patch **25 blocks east to
+west and 11 north to south**. Set the Cornerstone in the middle. The three arches take up 21 by 7 blocks
+and need 12 clear above the ground. Leave two blocks clear all round so people can reach the stairs.
+
+| Build in order | Cobblestone | Sandstone | Glass | Oak planks | Blue Wallpaper |
+|---|---:|---:|---:|---:|---:|
+| Footings | 92 | 6 | – | – | – |
+| Arcade | 259 | 50 | 12 | – | 12 |
+| Channel | 73 | 8 | 48 | 38 | 23 |
+| Total | 424 | 64 | 60 | 38 | 35 |
+
+1. Read the price at the Cornerstone. When the Town supplies the wood and cobblestone, bring
+   64 sandstone, 60 glass, 35 Blue Wallpaper and two Keystones. Use **Build** to set the blue blocks
+   into the walls. Applying wallpaper by hand can paint the face you touch.
+2. After the Arcade, stand to the south facing the middle arch. Look just above the sandstone surround
+   on either side. Aim into the gaps at the cobblestone behind them. Set one Keystone each or wait for
+   a village hand to help with the second.
+3. Build the Channel and gather at the **Cornerstone below**. Hold Use. Two hands are enough.
+   With the village’s help you can finish even when nobody else is playing. The lamp lights and the
+   plaque appears on your left as you face north.
+4. Read the plaque. A lesser Aqueduct reaches 12 chunks from the town’s centre north or south
+   and 12 east or west. A full one reaches 16 each way. The corners count. Check the
+   [Hearth](the-hearth.md) at another settlement for the water message. Two Aqueducts reaching
+   the same place give it the same help as one.
+
+For a view along the channel, go round the back. Start at either outer corner on the north side.
+Walk towards the middle and hold Jump up the steps. Follow the planks and cross the glass a few
+blocks to one side of the lamp. Mind the open edges. The blue water is decorative and you can walk on it.
 

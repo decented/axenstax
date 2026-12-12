@@ -11,7 +11,7 @@
 
 use crate::copy_lint::{banned_in, BANNED_MONEY_WORDS, PLACE_COPY_BANNED};
 use crate::plan::PlanData;
-use crate::works::def::{self, StepDef, WorkCell, WorkDef, MAX_HANDS, MAX_SOCKETS, MAX_STAGE_SIDE};
+use crate::works::def::{self, GiftKind, StepDef, WorkCell, WorkDef, MAX_HANDS, MAX_SOCKETS, MAX_STAGE_SIDE};
 
 /// The identifiers no file under `works/` may name outside a comment.
 const PERSONA_READS: &[&str] = &["Stamp::now", "current_owner_pubkey"];
@@ -72,12 +72,42 @@ fn filled(plan: &PlanData, (x, y, z): (u8, u8, u8)) -> Option<crate::block::Bloc
     plan.cells.iter().find(|c| (c.rx, c.ry, c.rz) == (x, y, z)).map(|c| c.block_id)
 }
 
+/// A mixed-up gift or an id outside the fixed WorkView slots quietly does nothing at run time.
+fn check_gifts(w: &WorkDef) -> Result<(), String> {
+    let Some((lesser, full)) = w.gift_lesser.as_ref().zip(w.gift_full.as_ref()) else {
+        return Err(format!("{}: both gift sizes (gift_lesser and gift_full) are required", w.name));
+    };
+    let expected = match w.id {
+        def::LIGHTHOUSE => GiftKind::QuietNights,
+        def::STATION => GiftKind::Junction,
+        def::AQUEDUCT => GiftKind::Irrigation,
+        _ => return Err(format!("{}: unassigned Work id {}", w.name, w.id)),
+    };
+    if usize::from(w.id) > crate::works_wire::WORKS_PER_PLACE {
+        return Err(format!("{}: no WorkView slot for {}", w.name, w.id));
+    }
+    for gift in [lesser, full] {
+        let valid = gift.kind == expected && match expected {
+            GiftKind::QuietNights => gift.extra_chunks > 0 && gift.beam_blocks > 0 && gift.extra_arches == 0 && gift.reach_chunks == 0,
+            GiftKind::Junction => gift.extra_arches > 0 && gift.extra_chunks == 0 && gift.beam_blocks == 0 && gift.reach_chunks == 0,
+            GiftKind::Irrigation => gift.reach_chunks > 0 && gift.extra_arches == 0 && gift.extra_chunks == 0 && gift.beam_blocks == 0,
+        };
+        if !valid {
+            return Err(format!("{}: wrong gift or parameters for {expected:?}", w.name));
+        }
+    }
+    if expected == GiftKind::Irrigation && (lesser.reach_chunks, full.reach_chunks) != (12, 16) {
+        return Err(format!("{}: irrigation must reach 12 then 16 chunks", w.name));
+    }
+    Ok(())
+}
+
 /// The rules of one definition, against its stage Plans (`plans` looks one up by name).
 fn check_def(w: &WorkDef, plans: &dyn Fn(&str) -> Option<PlanData>) -> Result<(), String> {
     let mut problems = Vec::new();
     let reg = crate::block::BlockRegistry::new();
-    if w.gift_lesser.is_none() || w.gift_full.is_none() {
-        problems.push(format!("{}: both gift sizes (gift_lesser and gift_full) are required", w.name));
+    if let Err(problem) = check_gifts(w) {
+        problems.push(problem);
     }
     let mut staged: Vec<(WorkCell, PlanData, String)> = Vec::new();
     let mut marked: Vec<WorkCell> = Vec::new();
@@ -246,6 +276,7 @@ fn the_lighthouse_definition_passes_the_lint() {
     }
     assert_eq!(def::bundled().len(), def::WORK_SOURCES.len(), "every bundled definition parses at run time");
     let mut ids: Vec<u8> = def::bundled().iter().map(|w| w.id).collect();
+    ids.sort_unstable();
     ids.dedup();
     assert_eq!(ids.len(), def::bundled().len(), "Work ids are unique");
     check_no_persona_reads(&works_sources()).unwrap_or_else(|e| panic!("{e}"));
@@ -265,6 +296,20 @@ fn the_lighthouse_definition_passes_the_lint() {
 }
 
 // ── Each check bites ──────────────────────────────────────────────────────
+
+#[test]
+fn works_lint_fails_a_gift_on_the_wrong_work_or_with_the_wrong_reach() {
+    let mut w = def::work(def::AQUEDUCT).expect("the Aqueduct is bundled").clone();
+    w.gift_full.as_mut().unwrap().reach_chunks = 12;
+    assert!(check_gifts(&w).unwrap_err().contains("12 then 16"));
+    w.gift_full = lighthouse().gift_full;
+    assert!(check_gifts(&w).unwrap_err().contains("Irrigation"));
+    w.id = 3;
+    assert!(check_gifts(&w).unwrap_err().contains("unassigned"));
+    let mut lighthouse = lighthouse();
+    lighthouse.gift_lesser.as_mut().unwrap().reach_chunks = 16;
+    assert!(check_gifts(&lighthouse).unwrap_err().contains("QuietNights"));
+}
 
 #[test]
 fn works_lint_fails_an_unknown_field() {

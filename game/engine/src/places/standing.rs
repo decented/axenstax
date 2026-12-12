@@ -97,6 +97,8 @@ pub struct ViewInputs<'a> {
     pub guests: Vec<(GuestToken, String)>,
     /// Is standing on (`hooks::standing_on`: a pace and not Creative)? A member may welcome only then.
     pub standing_on: bool,
+    /// The authority counted a live Aqueduct in another place within reach.
+    pub irrigated: bool,
 }
 
 /// The label a local seat goes by when it has no roster name and more than one seat shares the
@@ -176,6 +178,7 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
         may_welcome,
         stocked: input.standing_on && place.stocked,
         waiting_for_time: input.standing_on && place.waiting_for_time,
+        irrigated: input.standing_on && input.irrigated,
     }
 }
 

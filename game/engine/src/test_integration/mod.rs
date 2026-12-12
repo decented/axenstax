@@ -41,6 +41,7 @@ pub(crate) mod gate_join; // Tier 3 S12a J2 — a Gate join at the far host: who
 mod letters; // Tier 3 S13 — letters at the Gate: a holder may be named by a line and ride in; torn up, refused at once.
 mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
 mod station; // Tier 3 S12b — the Station Work and its gift: more working arches in its place.
+mod aqueduct;
 mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).
 pub(crate) mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
@@ -151,6 +152,7 @@ mod chunk_record_lint; // Tier 3 S3 C4 — a chunk file is read and written thro
 mod chunk_records; // Tier 3 S3 C4 — free provenance in every chunk file: the writers, readers, binders, interrupted saves.
 pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
+mod irrigation; // W §3.7 — a live Aqueduct helps its neighbours through a crop loss and a restart.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.
 mod free_provenance; // Tier 3 S3 C3 — free placement, free break, lifetime of the free bit on the local paths.
 mod plan_paid_cells; // Tier 3 S3 C3b — a Plan build pays per cell: the list, the stamp, the cancel and the slip.

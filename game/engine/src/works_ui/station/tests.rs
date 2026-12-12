@@ -14,42 +14,6 @@ fn painted(shape: &egui::epaint::Shape, needle: &str) -> Option<egui::Rect> {
 }
 
 #[test]
-fn a_station_needs_the_right_work_both_blocks_and_the_same_town() {
-    let mut w = World::new();
-    let incarnation = w.places.found_hearth(TOWN, None, (1, 80, 1), 0).unwrap();
-    let stone = (0, 80, 15);
-    let marker = plaque::plaque_cell_of(STATION, stone).unwrap();
-    let plaque = WorkTarget::Plaque(marker.into());
-    w.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
-    assert_eq!(stone_for(&w, plaque), None);
-    w.set_block(marker.0, marker.1, marker.2, block::WORK_PLAQUE);
-    assert_eq!(stone_for(&w, plaque), Some(stone));
-    assert_eq!(stone_for(&w, WorkTarget::Stone(stone.into())), Some(stone));
-    assert_eq!(stone_for(&w, WorkTarget::Ribbon(marker.into())), None);
-    let at = w
-        .works
-        .pick(state::SavedWork::chosen(STATION, TOWN, incarnation, stone, 0, 0))
-        .unwrap();
-    assert_eq!(local_station(&w, stone), None);
-    assert!(w.works.grow(at, |row| {
-        row.finished_day = Some(6);
-        row.size = raise::SIZE_LESSER;
-        row.raisings = vec![(6, row.size)];
-    }));
-    assert_eq!(local_station(&w, stone), Some((TOWN, false, raise::SIZE_LESSER)));
-    assert_eq!(gates::station_allowance(&w, TOWN), 0);
-    let town = w.places.places.get_mut(&TOWN).unwrap();
-    town.life_known = true;
-    town.life = 800;
-    assert_eq!(local_station(&w, stone), Some((TOWN, true, raise::SIZE_LESSER)));
-    assert_eq!(gates::station_allowance(&w, TOWN), 2);
-    w.places.places.get_mut(&TOWN).unwrap().incarnation += 1;
-    assert_eq!(local_station(&w, stone), None);
-    w.set_block(stone.0, stone.1, stone.2, block::AIR);
-    assert_eq!(stone_for(&w, plaque), None);
-}
-
-#[test]
 fn only_an_unambiguous_green_end_in_this_town_has_directions() {
     use std::f32::consts::{FRAC_PI_2, PI};
     let mut w = World::new();
@@ -93,6 +57,17 @@ fn only_an_unambiguous_green_end_in_this_town_has_directions() {
 
 #[test]
 fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
+    check_plaque(false);
+}
+
+#[test]
+fn aqueduct_purpose_and_return_fit_on_phone_and_tablet() {
+    check_plaque(true);
+}
+
+fn check_plaque(water: bool) {
+    use crate::works::plaque;
+    use crate::works_ui::guide::Guide as VisitorGuide;
     use crate::works_plaque_ui::{self, PlaqueOutcome};
     // Pixels, scale, left cut-out and bottom navigation bar.
     for (width, height, scale, cut, bar, touch) in [
@@ -109,20 +84,24 @@ fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
         let usable = egui::Rect::from_min_max(egui::pos2(cut, 0.0), egui::pos2(size.x, size.y - bar));
         let bounds = egui::Rect::from_min_max(usable.min / scale, usable.max / scale);
         let body = plaque::WorkBody {
-            name: "The Station".into(),
+            name: if water { "The Aqueduct" } else { "The Station" }.into(),
             finished_day: Some(9),
-            size_line: "A full Station.".into(),
+            size_line: if water { "A full Aqueduct." } else { "A full Station." }.into(),
             lines: vec!["Laid the hall".into(); 64],
             thanks: Vec::new(),
             offer: None,
             garlands: 0,
             may_garland: true,
         };
-        let guide = Guide {
-            extra: 4,
-            lively: true,
-            signal: Some("Green Signal Lamp · 26 blocks behind on your left".into()),
-            touch,
+        let guide = if water {
+            VisitorGuide::Water { reach: 16, lively: true }
+        } else {
+            VisitorGuide::Boarding(Guide {
+                extra: 4,
+                lively: true,
+                signal: Some("Green Signal Lamp · 26 blocks behind on your left".into()),
+                touch,
+            })
         };
         let frame = |events| {
             let mut outcome = PlaqueOutcome::InProgress;
@@ -160,7 +139,14 @@ fn a_station_window_wraps_inside_the_seat_and_done_works_above_the_inset() {
         };
         let done = label("Done");
         assert!(bounds.contains_rect(done));
-        if touch {
+        if touch && water {
+            assert!(label("Water for neighbours").bottom() < done.top());
+            if width >= 1536 || height > width {
+                assert!(label("first visit").bottom() < done.top());
+                assert!(label("16 chunks").bottom() < done.top());
+                assert!(label("Check the Hearth").bottom() < done.top());
+            }
+        } else if touch {
             assert!(label("Boarding").bottom() < done.top());
             if width >= 1536 || height > width {
                 assert!(label("tap Place").bottom() < done.top());

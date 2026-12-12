@@ -177,7 +177,7 @@ fn a_refresh_is_answered_at_most_once_per_twenty_ticks() {
 fn a_reply_to_a_replaced_view_is_dropped_by_the_client() {
     let (srv, mut rc) = bare_client();
     let place = Place::new(PlaceKey::new(0, 0), PlaceKind::Hearth, 1);
-    let body = view_body(&place, &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), standing_on: true });
+    let body = view_body(&place, &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), irrigated: false, standing_on: true });
     let cell = [3, 70, 4];
     rc.open_hearth(cell);
     rc.open_hearth(cell);
@@ -222,7 +222,7 @@ fn a_joiners_body_is_the_one_view_body_builds_for_a_local_seat_with_the_same_sta
     let received = a.rc.hearth_body().expect("a body").clone();
     let place = &hs.server.world.places.places[&key];
     let names = |k: &AuthorKey| hs.roster_name(k);
-    let built = view_body(place, &ViewInputs { viewer: Some(&me), current_name: &names, guests: Vec::new(), standing_on: true });
+    let built = view_body(place, &ViewInputs { viewer: Some(&me), current_name: &names, guests: Vec::new(), irrigated: false, standing_on: true });
     assert_eq!(received, built, "the same body for the same Place and standing, with no packet needed");
     assert!(received.quiet_line && received.you_are_member);
     assert_eq!((received.materials[0], received.materials[1].1, received.asks), ((2, 0), 2, [4, 7, 0]));
@@ -302,7 +302,7 @@ fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_
     assert_eq!(rc.hearth_known(cell), Some(Known { stage: 0, you_are_member: false }), "from PlaceState alone");
 
     // A Hearth view says more (a member, a Camp): it is cached under the place's incarnation.
-    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), standing_on: true });
+    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), irrigated: false, standing_on: true });
     (body.stage, body.you_are_member) = (1, true);
     rc.open_hearth(cell);
     srv.send_to_client(&protocol::serialize_packet(PacketType::HearthView, &HearthReply { hearth: cell, incarnation: 1, view: Some(body) }));
@@ -317,7 +317,7 @@ fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_
 
     // The Place is replaced (a new incarnation): nothing cached of the old one applies.
     rc.open_hearth(cell);
-    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), standing_on: true });
+    let mut body = view_body(&Place::new(anchor, PlaceKind::Village, 5), &ViewInputs { viewer: None, current_name: &|_| None, guests: Vec::new(), irrigated: false, standing_on: true });
     (body.stage, body.you_are_member) = (3, true);
     srv.send_to_client(&protocol::serialize_packet(PacketType::HearthView, &HearthReply { hearth: cell, incarnation: 2, view: Some(body) }));
     rc.poll();
@@ -328,6 +328,32 @@ fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_
     // The Place is gone: nothing is known of it.
     tell(&srv, &mut rc, 4, false, vec![], vec![PlaceGone { cx: 0, cz: 0, incarnation: 6 }]);
     assert_eq!(rc.hearth_known(cell), None, "a place that is gone answers nothing");
+}
+
+#[test]
+fn aqueduct_help_reaches_an_unsigned_guest_and_leaves_the_open_hearth_when_the_giver_goes_quiet() {
+    let (_g, mut hs, mut guest, slot) = rig("hv-water", false);
+    let cell = cell_beside(&hs, slot, 2, 0, 0);
+    let place = founded_by_the_host(&mut hs, cell);
+    let source = PlaceKey::new(place.cx + 16, place.cz - 16);
+    let world = &mut hs.server.world;
+    let stone = super::irrigation::neighbour(world, source, crate::works::state::SIZE_FULL);
+    assert!(crate::works::irrigation::reaches(world, place));
+    guest.rc.open_hearth(cell3(cell));
+    run(&mut hs, &mut [&mut guest], 3);
+    let wet = guest.rc.hearth_body().expect("the guest can read the Hearth");
+    assert!(wet.irrigated);
+    assert!(!wet.you_are_member && !wet.may_welcome);
+    // Keep the same window open. Nobody has visited or joined the giver.
+    hs.server.world.places.places.get_mut(&source).unwrap().life = 0;
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(!guest.rc.hearth_body().unwrap().irrigated);
+    hs.server.world.places.places.get_mut(&source).unwrap().life = 800;
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(guest.rc.hearth_body().unwrap().irrigated);
+    hs.server.world.set_block(stone.0, stone.1, stone.2, crate::block::AIR);
+    run(&mut hs, &mut [&mut guest], 44);
+    assert!(!guest.rc.hearth_body().unwrap().irrigated);
 }
 
 #[test]

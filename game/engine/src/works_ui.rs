@@ -2,9 +2,8 @@
 //! calls the block the Cornerstone.
 //!
 //! Before a Work is chosen it lists the Works, each with "Choose" (enabled when the site passes) or the line that
-//! says why the site does not, and the stages. (The two-sizes statement of Spec W §3.5 is not shown: the village's
-//! hands, the Raise and the gift it speaks of are not built yet, and the window says nothing the game does not do.
-//! It comes back with them.) After, it shows the chosen Work: when it was
+//! says why the site does not, and the stages. A finished Station or Aqueduct explains its gift.
+//! After choosing, the window shows the Work, when it was
 //! chosen, its stages with the one under way marked, and, in a Build step, "Build the <stage>" with what it would
 //! lock (S9-4); while that build is under way, "Stop the build" for its starter only. In a `--no-lend` process it says
 //! only that Great Works can't be raised there.
@@ -14,7 +13,8 @@
 
 use crate::works::def::{StepDef, WorkDef};
 
-pub(crate) mod station;
+pub(crate) mod guide;
+mod station;
 
 /// The window's title: the block's name to the player.
 pub const TITLE: &str = "Cornerstone";
@@ -94,7 +94,7 @@ pub fn step_words(step: &StepDef) -> String {
         StepDef::Build => "build it".to_string(),
         StepDef::Keystones { count, .. } => format!("set {count} Keystones"),
         StepDef::Grown { .. } => "grow a living garden round it".to_string(),
-        StepDef::Raise { hands } => format!("raise it together, {hands} hands on the lamp"),
+        StepDef::Raise { hands } => format!("raise it together, {hands} hands on the Cornerstone"),
     }
 }
 
@@ -105,6 +105,19 @@ pub fn stage_lines(def: &WorkDef) -> Vec<String> {
         .enumerate()
         .map(|(i, s)| format!("{}. {}: {}", i + 1, s.name, s.steps.iter().map(step_words).collect::<Vec<_>>().join(", then ")))
         .collect()
+}
+
+/// A visitor can read this before the water runs. Only the host's local window offers a Build.
+pub(crate) fn site_hint(id: u8, stage: u8) -> Option<&'static str> {
+    if id != crate::works::def::AQUEDUCT {
+        return None;
+    }
+    match stage {
+        0 => Some("This will water other settlements. Leave the south side open for the plaque."),
+        1 => Some("The two Keystone sockets face south, above the sandstone on either side of the middle arch."),
+        2 => Some("The north stairs lead up to the channel. Gather at the Cornerstone below to raise the Work."),
+        _ => None,
+    }
 }
 
 /// The Keystones step's lines (S9-5, fix round): how many of the Work's sockets are set (a number about the Work, never
@@ -140,7 +153,7 @@ pub fn garden_line(g: &crate::works::garden::GardenView) -> String {
 }
 
 /// How a Raise is held (S9-7): the line under the count.
-pub const RAISE_HOW_LINE: &str = "Hold Use on the Cornerstone together, within 12 blocks of it. Sneak and Use opens this window.";
+pub const RAISE_HOW_LINE: &str = "Within 12 blocks, hold Use on the Cornerstone together. Sneak and Use opens this window. On touch, Use is the Place button.";
 
 /// The Raise step's lines (S9-7): hands holding now and villager hands ready, against what the step needs (numbers
 /// about the Work, never about a person), how to hold, and a waiting raising's line.
@@ -206,7 +219,7 @@ pub fn draw_stone_ui(
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     view: &StoneView,
-    guide: Option<&station::Guide>,
+    guide: Option<&guide::Guide>,
 ) -> StoneOutcome {
     let mut outcome = StoneOutcome::InProgress;
     if work_window(ctx, viewport, player_index, TITLE, ("work_stone_window", "work_stone_body"), |ui| {
@@ -217,7 +230,7 @@ pub fn draw_stone_ui(
     outcome
 }
 
-fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&station::Guide>, outcome: &mut StoneOutcome) {
+fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, outcome: &mut StoneOutcome) {
     match view {
         StoneView::Asleep => {
             ui.label(crate::works::pick::ASLEEP_LINE);
@@ -227,6 +240,15 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&station::Guide>
             for c in choices {
                 ui.add_space(6.0);
                 ui.heading(c.name.as_str());
+                match c.id {
+                    crate::works::def::LIGHTHOUSE => { ui.label("Extend the town’s quiet nights beyond its edge."); }
+                    crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
+                    crate::works::def::AQUEDUCT => {
+                        ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
+                        ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
+                    }
+                    _ => {}
+                }
                 if let Some(def) = crate::works::def::work(c.id) {
                     for line in stage_lines(def) {
                         ui.label(egui::RichText::new(line).size(12.0));
@@ -254,6 +276,12 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&station::Guide>
                 guide.draw(ui);
             }
             ui.label(format!("Chosen on day {chosen_day}."));
+            if !raised && let Some(line) = site_hint(*id, *stage) {
+                ui.label(line);
+                if *stage > 0 && build.is_some() {
+                    ui.label("Use the Cornerstone build to set the blue blocks. By hand, Blue Wallpaper can paint the face instead.");
+                }
+            }
             if let Some(def) = crate::works::def::work(*id) {
                 for (i, line) in stage_lines(def).into_iter().enumerate() {
                     let mark = if *raised || i < usize::from(*stage) {

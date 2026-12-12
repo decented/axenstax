@@ -101,7 +101,7 @@ fn arm_with(
     Some(Ok(j.setter))
 }
 
-fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
+pub(super) fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
     arm_with(w, seat, cell, inv, owner, || {}, || {})
 }
 

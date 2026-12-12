@@ -28,7 +28,7 @@ pub fn draw_plaque_ui(
     player_index: usize,
     body: &WorkBody,
     note: Option<&'static str>,
-    guide: Option<&crate::works_ui::station::Guide>,
+    guide: Option<&crate::works_ui::guide::Guide>,
 ) -> PlaqueOutcome {
     let mut outcome = PlaqueOutcome::InProgress;
     if crate::works_ui::work_window(ctx, viewport, player_index, TITLE, ("work_plaque_window", "work_plaque_body"), |ui| {
@@ -44,7 +44,7 @@ fn draw_body(
     player_index: usize,
     body: &WorkBody,
     note: Option<&'static str>,
-    guide: Option<&crate::works_ui::station::Guide>,
+    guide: Option<&crate::works_ui::guide::Guide>,
     outcome: &mut PlaqueOutcome,
 ) {
     ui.heading(&body.name);

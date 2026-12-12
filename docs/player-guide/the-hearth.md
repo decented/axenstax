@@ -37,6 +37,11 @@ It shows:
 
 Food requests explain the crop, kitchen and animal requirements. In split-screen each player has a window of their own.
 
+When a neighbour’s [Aqueduct](great-works.md#the-aqueduct) reaches this place, the Hearth says so.
+It takes less Food for the settlement to thrive. Keep tending the fields and kitchen here. If the
+other town has gone quiet, helping life return there can bring the water back. The list of requests
+can take a little longer to catch up.
+
 If the Hearth says **“The fields are doing enough. Give this place time as you play.”**, you have met all the Food conditions. The land and the pace of the world still ask for more than any fields can give. Keep playing. The need eases with time spent in the world, and the place advances while someone is there. Other materials can have the same wait.
 
 **“A machine has enough in store. It still counts while it rests.”** means a [mill](sawmill-and-stone-mill.md) or [Bloomery](places.md) has enough of its own product in store to count without making another batch. Keep it ready to run. There is no need to throw anything away.

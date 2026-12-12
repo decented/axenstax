@@ -422,6 +422,9 @@ fn draw_hearth_ui_measured(
                 ui.label(words);
             }
 
+            if body.irrigated {
+                ui.label("A neighbour’s Aqueduct waters this place. It needs less Food to thrive while someone is here.");
+            }
             if body.stocked {
                 ui.label("A machine has enough in store. It still counts while it rests.");
             }
@@ -515,6 +518,7 @@ mod tests {
             may_welcome: false,
             stocked: false,
             waiting_for_time: false,
+            irrigated: false,
         }
     }
 

@@ -167,7 +167,11 @@ impl GameState {
         let guests = guests_of(place, &self.hearth_guest_candidates()).into_iter().map(|g| (g.token, g.name)).collect();
         Some(view_body(
             place,
-            &ViewInputs { viewer: viewer.as_ref(), current_name: &names, guests, standing_on: standing_on(&self.world) },
+            &ViewInputs {
+                viewer: viewer.as_ref(), current_name: &names, guests,
+                standing_on: standing_on(&self.world),
+                irrigated: crate::works::irrigation::reaches(&self.world, place.key),
+            },
         ))
     }
 

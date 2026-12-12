@@ -30,6 +30,9 @@ pub(crate) fn stone_lines(world: &crate::world::World, at: Option<usize>) -> (St
     };
     let Some(def) = crate::works::def::work(w.id) else { return (crate::works_ui::TITLE.to_string(), Vec::new()) };
     let mut lines = vec![format!("Chosen on day {}.", w.started_day)];
+    if w.under_way() && let Some(line) = crate::works_ui::site_hint(w.id, w.stage) {
+        lines.push(line.to_owned());
+    }
     for (i, l) in crate::works_ui::stage_lines(def).into_iter().enumerate() {
         let now = w.under_way() && usize::from(w.stage) == i;
         lines.push(if now { format!("{l} (under way)") } else { l });

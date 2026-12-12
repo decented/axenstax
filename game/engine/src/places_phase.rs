@@ -129,6 +129,9 @@ pub fn run(
         anyone_present: !bodies.is_empty(),
         standing_deeds: standing_deeds(world),
     };
+    // Check the standing sources before any Place eases Life. Neither the key order nor where
+    // a visitor is standing can change which neighbours give water during this step.
+    let irrigation = if ctx.anyone_present { crate::works::irrigation::Snapshot::take(world) } else { Default::default() };
     // The table and the memo come out of the world so the reads can borrow it whole.
     let mut places = std::mem::take(&mut world.places);
     // The recount reads Works records through WorldReads while the step mutates
@@ -137,6 +140,7 @@ pub fn run(
     let mut memo = std::mem::take(&mut world.places_memo);
     {
         let mut reads = WorldReads::new(world, &mut memo, biome_gen, registry, ecs, bodies, tick_counter);
+        reads.irrigation = irrigation;
         step_places(&mut places, &ctx, &mut reads);
     }
     places.machines = std::mem::take(&mut world.places.machines);

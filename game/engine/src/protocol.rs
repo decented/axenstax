@@ -3535,7 +3535,10 @@ pub struct ServerAnnouncePacket {
 ///
 /// v120: HearthViewBody appends the stock and time cues, ContainerOpened appends two optional Auto stop
 ///   offers and ItemAction appends PlanStop (21). A v119 or earlier peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 120;
+///
+/// v121: HearthViewBody appends the irrigation cue. Work id 4 is the Aqueduct in the fourth slot.
+///   Peers through v120 lack the cue and definition and are refused at join.
+pub const PROTOCOL_VERSION: u32 = 121;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3772,7 +3775,8 @@ mod tests {
         // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and
         // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
         // v120 — Hearth and building changes.
-        assert_eq!(super::PROTOCOL_VERSION, 120);
+        // v121 — the Aqueduct and the Hearth irrigation cue.
+        assert_eq!(super::PROTOCOL_VERSION, 121);
     }
 
     #[test]
@@ -4624,7 +4628,8 @@ mod tests {
         // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and
         // Tier 3 books (item_kind::BOOK = 6, MaterialId::Book 170, PushedEntity::Sign.player).
         // v120 — Hearth and building changes.
-        assert_eq!(PROTOCOL_VERSION, 120);
+        // v121 — the Aqueduct and the Hearth irrigation cue.
+        assert_eq!(PROTOCOL_VERSION, 121);
     }
 
     fn sample_accept() -> JoinAcceptPacket {

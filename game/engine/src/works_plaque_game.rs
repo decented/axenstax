@@ -88,7 +88,7 @@ impl GameState {
         let viewer = self.plaque_viewer(pidx, at);
         let Some(body) = plaque::view_body(&self.world, at, viewer.as_ref(), Route::Local) else { return };
         let (x, y, z) = win.plaque;
-        let guide = self.station_guide(pidx, crate::works_wire::WorkTarget::Plaque([x, y, z]));
+        let guide = self.work_guide(pidx, crate::works_wire::WorkTarget::Plaque([x, y, z]));
         let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, win.note, guide.as_ref());
         let note = match outcome {
             PlaqueOutcome::InProgress => return,

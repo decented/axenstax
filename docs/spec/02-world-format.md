@@ -2716,13 +2716,14 @@ against the slice before allocating.
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
       `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70) +
-      `SAVE_LAYOUT_REVISION` (19 today, one revision for two unreleased lanes: Plans carrying block state (a version-3 `PlanData` appends one state byte per cell after its mark, a nested change as 14 was) and Tier 3 books (the item row `SavedSlot::Book { data }` appended and material 170 `Book`, with field 70); footer 88, 69 fields and revision 19, was written only by the block-state lane's unreleased commits and is still opened; above 18, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 89. The current `SAVE_FORMAT_VERSION` is `89` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `SAVE_LAYOUT_REVISION` (20 for the Aqueduct in field 69) = 90.
+      The current `SAVE_FORMAT_VERSION` is `90` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
-      fails). A wire change that is **not** an appended field (a field or enum variant
-      inside a nested saved type, a retype) is invisible to both tripwires and must
-      bump `SAVE_LAYOUT_REVISION` by hand.
+      fails). Incompatible nested changes are invisible to both tripwires. Bump
+      `SAVE_LAYOUT_REVISION` by hand for new fields or variants inside a saved type,
+      retypes and ids that older builds would discard.
     - **Layout revision 5 (format 61, living world S3, 2026-11-08): block ids 373..=375.**
       `FEAST_TABLE` (373), `FEAST_MARKER` (374) and `COMMONS_STONE` (375) follow the
       building variants (320..=372). Like revision 4, a build that does not know a block id
@@ -3104,6 +3105,29 @@ against the slice before allocating.
       two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
       desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
       any release.
+    - **Layout revision 20 (format 90, Aqueduct).** Great Work id 4 uses the existing `SavedWork.id`
+      in field 69. Id 3 remains reserved for the Library. Format 89 can decode the bytes, but one unknown
+      Work fails validation of the entire table. A keeping world would start with no Works and write that
+      loss back on the next save. Every new `world.dat` therefore carries footer 90, even without an
+      Aqueduct. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
+      fields with the same encoding and bounds. The earlier footer rows and legacy reader stay in place.
+      - **Upgrade and recovery.** Desktop, Android and dedicated servers check both the manual and
+        crash-recovery footers before choosing a copy. A damaged format-90 autosave can fall back to a
+        good format-89 manual save. An unsupported footer on either copy blocks opening and writing,
+        even when that copy looks stale. A format-89 build therefore refuses the folder as soon as
+        either copy reaches 90. Browser play checks the same footer inside the local archive.
+      - **Backups.** Before opening in the new build, close the old game or server and keep a private
+        copy of the complete world folder where accessible. Preserve the original format-89 copy for
+        rollback. On the web, download and check the backup in the old build first, then close all
+        old tabs. The footer guards reads. It cannot stop a tab already playing the world on an older
+        storage script from overwriting the record. Newly packed `.axeworld` files and worlds in a
+        new `.axeprofile` use 90 even when the source was 89. These shareable copies retain the
+        existing privacy removals. They omit hosted player records and authority proofs. The profile
+        container remains at version 1 (§9.5).
+      - **Host transfer.** Finish any pending handover on matching builds before upgrading. A new
+        handover requires both the exact current manifest member schema and the exact current
+        `world.dat` footer. A signed format-89 member cannot be relabelled or used as a format-90
+        checkpoint. The ordinary local reader still opens a valid format-89 world.
     - **Layout revision 19 and field 70, `sign_writers` (format 89, Plans carrying block state and Tier 3 books,
       2026-12-11).** One revision carries two unreleased lanes, merged before any release: a version-3 Plan's
       block-state bytes (see the Plan bullets), and the books. For the books the revision moves
@@ -3119,13 +3143,12 @@ against the slice before allocating.
       the writer rows. Exports and live handovers remove persona keys. An external file import (a native or web
       `.axeworld`, or a world in an `.axeprofile`) removes every sign writer row, including `Game`. The text stays
       subject to the reading rule for unknown writers. Trials restores its own signs and their `Game` marks from
-      the local island layout on each visit. A footer-87 world opens with no writers and is written back at 89.
+      the local island layout on each visit. A footer-87 world opens with no writers and is saved at the current format.
     - **Layout revision 17 and field 69, `works` (format 86, Tier 3 S9-2, 2026-12-04).** The revision moves for blocks
       389 to 392 (above) and the field is appended in the same step, so the footer is 86 = 69 fields + revision 17;
       footer 85 was written by none. `FOOTER_FIELD_COUNTS` gains `(86, [69])`. A footer-84 world opens with no Work and
-      is written back at 86 (`a_genuine_footer_84_world_opens_and_writes_back_86`); the handover's exact checkpoint reader
-      admits only the current footer, so a footer-84 member is refused once 86 is current (the tolerant native reader
-      still opens it).
+      is saved at the current format. The handover's exact checkpoint reader admits only the current footer,
+      so it refuses a footer-84 member even though the native reader still opens it.
       - *Shape.* One blob, `Option<SavedWorksBlob { rows: Vec<u8> }>`, the bincode of
         `SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
         (the Place key's two `i32`s), `incarnation`, `stone`, `stage`, `step`, `step_started_tick`, `started_day`,

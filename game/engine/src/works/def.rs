@@ -111,6 +111,9 @@ pub struct GiftDef {
     /// `Junction` (Tier 3 S12b): how many working Gate arches the place may hold past the world's one line.
     #[serde(default)]
     pub extra_arches: u8,
+    /// `Irrigation`: Chebyshev distance between the two place centres, in chunks.
+    #[serde(default)]
+    pub reach_chunks: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,12 +122,15 @@ pub enum GiftKind {
     QuietNights,
     /// The place becomes a junction: more working Gate arches (the Station, Tier 3 S12b, `gates::working_arches`).
     Junction,
+    /// Other settlements need less Food (the Aqueduct).
+    Irrigation,
 }
 
 /// The bundled Work definitions: `(file name, JSON)`.
 pub const WORK_SOURCES: &[(&str, &str)] = &[
     ("lighthouse", include_str!("../../assets/works/lighthouse.json")),
     ("station", include_str!("../../assets/works/station.json")),
+    ("aqueduct", include_str!("../../assets/works/aqueduct.json")),
 ];
 
 /// The bundled stage Plans: `(name, JSON)`, the `plan_registry::BundledPlan` form. Never in the village
@@ -136,12 +142,17 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
     ("station_hall", include_str!("../../assets/works/station_hall.plan.json")),
     ("station_tower", include_str!("../../assets/works/station_tower.plan.json")),
     ("station_clock", include_str!("../../assets/works/station_clock.plan.json")),
+    ("aqueduct_footings", include_str!("../../assets/works/aqueduct_footings.plan.json")),
+    ("aqueduct_arcade", include_str!("../../assets/works/aqueduct_arcade.plan.json")),
+    ("aqueduct_channel", include_str!("../../assets/works/aqueduct_channel.plan.json")),
 ];
 
-/// The Lighthouse's id (Spec W §3.7). Ids 3 and 4 are reserved (the Library, the Aqueduct).
+/// The Lighthouse's id (Spec W §3.7).
 pub const LIGHTHOUSE: u8 = 1;
 /// The Station's id (Spec W §3.7, Tier 3 S12b): its gift makes its place a junction of Gate lines.
 pub const STATION: u8 = 2;
+/// The Aqueduct helps neighbouring places to grow. Id 3 stays reserved for the Library.
+pub const AQUEDUCT: u8 = 4;
 
 static WORKS: LazyLock<Vec<WorkDef>> = LazyLock::new(|| {
     WORK_SOURCES

@@ -21,6 +21,7 @@ pub mod build;
 pub mod def;
 pub mod garden;
 pub mod holder;
+pub mod irrigation;
 pub mod keys;
 pub mod names;
 pub mod phase;
@@ -35,6 +36,8 @@ pub mod state;
 pub mod table;
 #[cfg(test)]
 pub(crate) mod testing;
+#[cfg(test)]
+mod aqueduct;
 #[cfg(test)]
 mod lighthouse_gen;
 #[cfg(test)]

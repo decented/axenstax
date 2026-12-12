@@ -122,13 +122,15 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     // ac4ddd73..) and gives the 118 fence and both messages. Protocol 119 used the same byte layouts.
     // For protocol 120 we checked the independent calculation against all three protocol 119 values
     // (5d5a6880.., 81512062.., 5d2ba670..) before hashing the new version for the fence and both messages.
+    // For v121, tools/fixtures/park-goldens.py 120 121 reproduced the three v120 values
+    // (e0894144.., 4ccb416a.., 0410d03c..) and gave the new fence and both messages below.
     assert_eq!(
         hex::encode(authority_digest(&authority)),
         "30a50bb9c25270bddc7157141c13c3fbd7efc722c1cf66b8b043feee033b62c1"
     );
     assert_eq!(
         hex::encode(fence.digest(&authority).unwrap()),
-        "e0894144e8cab341813920bd19fc9fca813dfababa4f77d8d769e27cc1db88ae"
+        "57a45a08a9b05773a35ccc9db2468a7b21e36cdb99f5a2516b7dda0b2052f83b"
     );
     assert_eq!(
         hex::encode(attachment.digest()),
@@ -136,7 +138,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, attachment).unwrap()),
-        "4ccb416a20b1ff23ed95644a819c43c3b392e0ac4fa4bd63aedccbbc3f56a1cb"
+        "6c692dd6fe12b45d1fe1d0870a0ef91481268f49a6a76a26bcff70475267c5d2"
     );
     let imported = Attachment {
         context: GameplayContext::Imported(crate::personal_value::PersonalContext {
@@ -153,7 +155,7 @@ fn ordered_park_canonical_domains_match_independent_fixed_layout_goldens() {
     );
     assert_eq!(
         hex::encode(fence.message(&authority, imported).unwrap()),
-        "0410d03c38c4a254dd41567db2e57b83820488a16c6752d93ad1f5cab27c3b4f"
+        "6cc01d24a3696a4cb075ca24279c44dface7ed84c0cebe45d860ae69715d1639"
     );
 }
 
