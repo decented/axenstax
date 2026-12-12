@@ -130,6 +130,10 @@ and freezes your body; **F6** again returns you. Full detail: **[Cinematic Camer
 
 Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for couch co-op split-screen.
 
+On desktop, press a direction on the D-pad to highlight **Play** or **Create a world** on Home. Press **A** (cross) to choose. For a new world, press it again on **Create & Play** to use an automatic name. Give the first player the pad that opened the world. Another player can join local play with **A** on the next pad.
+
+On the Controls card, scroll with the D-pad and close with **A** or **B** (circle). Press **Start** to pause. The gold outline shows your selection. Press **B** to go back one screen or resume from Pause.
+
 | Input | Action |
 |---|---|
 | **Left stick** | Move |
@@ -142,11 +146,14 @@ Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for 
 | **Left trigger** | Place / use |
 | **LB / L1** | Hotbar previous |
 | **RB / R1** | Hotbar next |
+| **D-pad Up** | Fire the hook or let go |
 | **D-pad Down** | Drop one item |
 | **Left stick click (L3)** | Toggle sprint |
 | **Right stick click (R3)** | Toggle sneak |
 | **Start** | Pause |
 | **A double-tap** | Toggle flight (Creative) |
+
+In the inventory, move between slots with the D-pad. Use **A** for the whole stack and **X** (square) to split a stack or place one item. Close with **B**.
 
 **Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer and the Workshop editing keys. Use a keyboard for those.
 

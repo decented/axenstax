@@ -5052,13 +5052,13 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 ### 11.10 Controls card and the H help sheet (built 2026-10-05, W2)
 
-`game/engine/src/controls.rs` is the **single source of truth** for what the keys do. Two tables (keyboard + mouse, touch) of rows `{keys, action, source, native_only}`; every row cites the real binding it documents (`input.rs`, `lib.rs` key handling, `touch_input.rs`) and unit tests press the documented keys on a real `InputState`. Three surfaces read it:
+`game/engine/src/controls.rs` is the **single source of truth** for what the keys do. The keyboard and mouse, touch and pad tables use rows `{keys, action, source, native_only}`. Each row cites the binding it documents. Tests exercise the keyboard with a real `InputState` and the native controller handlers with a virtual device. Three surfaces read these tables.
 
 - **First-spawn controls card** — shown once per device when the first world finishes loading (`GraphicsSettings::controls_card_seen`, persisted like `has_seen_license_onboarding`, so it survives a web reload). A player-0 modal (`GameState.controls_card_open`): frees the cursor, freezes movement, closes with "Got it", Enter or Esc, then re-captures the cursor.
 - **Pause menu "Controls" button** (normal and Trial pause menus) — reopens the same card any time.
 - **Free-play H help sheet** — built from the same tables (`controls::help_sheet_text`), replacing the hand-written cheat-sheet.
 
-**Platform:** the touch table is used when `touch_input::is_touch_device()` is true (set from `navigator.maxTouchPoints` on the web, unconditionally on Android); keyboard + mouse otherwise. `TOUCH_PLATFORM` is deliberately not used — it is true for every web build, including a desktop with a mouse. **Gamepad is parked: the card makes no gamepad claim.**
+**Platform.** A touch device uses the touch table (`touch_input::is_touch_device()`, from `navigator.maxTouchPoints` on the web and always true on Android). For other devices, the Controls card shows pad bindings if player one used a pad to enter the world and it is still connected. The default is keyboard and mouse. H continues to show the keyboard guide on desktop. On the pad card the Survival field guide starts expanded below the bindings. D-pad up and down scroll, A and B dismiss. The card takes its own seat's input and blocks joining, so a dismissal cannot seat another player or toggle inventory. A keyboard player alone may also dismiss the card with the unassigned first pad.
 
 **Loading tips** (`assets/loading_tips.json`, shared by the engine and the web loader) no longer contain "New — tell us how it feels" cards or gamepad mentions: the game has no feedback channel (the native one was removed 2026-11-01), so no tip may ask for feedback (a unit test in `loading_screen.rs` enforces it).
 
@@ -5110,9 +5110,9 @@ The routing table is determined at session start and is not hot-swapped mid-game
 **Look delta sources**:
 
 - Mouse: `mouse_dx * sensitivity`, `mouse_dy * sensitivity` — accumulated since last tick, applied to Player 0's yaw/pitch. `sensitivity` defaults to `graphics_settings::DEFAULT_SENSITIVITY` (0.002, lowered from 0.003 on 2026-06-16). A persisted profile (native `settings.json` / web `axenstax_gfx`) still carrying the old 0.003 default is migrated onto 0.002 on load (`GraphicsSettings::load` → `migrate`, 2026-09-06) — a deliberately-chosen value that merely differs from both defaults is left untouched.
-- Gamepad right stick: `stick_x * gamepad_look_speed`, `stick_y * gamepad_look_speed` — per-tick, with deadzone (inner 15% of stick travel ignored) and non-linear curve (square root of stick magnitude for fine control near centre).
+- Both sticks use an independent dead zone on each axis. Magnitude 0.15 or less gives zero, 0.95 or more gives full input, with linear scaling between. The left stick supplies movement to the ordinary 20 Hz player physics. The right stick rotates each player's camera once per rendered playing frame, up to 2.5 radians per second per axis. The control interval is capped at 100 ms and resets on interruption. Do not threshold the result after multiplication by time. That lost fine turns at high frame rates. A seat with a modal window open does not turn behind it. Other seats retain their own view.
 
-**Gamepad button mapping** (default, remappable). Table corrected 2026-06-12
+**Gamepad button mapping** (fixed). Table corrected 2026-06-12
 to match the shipped code (`gamepad.rs::state_to_intent`) — the earlier
 version of this table (B=sneak, X=sprint, Select=inventory) had drifted from
 the implementation:
@@ -5137,19 +5137,25 @@ the implementation:
 
 **Controller mapping matches Minecraft console standard**: RT = break (right index finger, dominant action), LT = place (left index finger). This was initially mapped backwards and caused confusion during testing.
 
-**Menu navigation** (reworked 2026-06-12): d-pad/A/B are injected into the
-egui `RawInput` **before** `Context::begin_pass` — egui's focus system
-consumes Arrow/Tab keys from the RawInput at the start of the pass, so the
-previous post-pass `ctx.input_mut` injection reached `key_pressed()` checks
-(A=Enter activated, B=Escape dismissed) but never actually moved focus; the
-d-pad was a silent no-op on menus. If no widget has focus yet, the first
-d-pad press is sent as **Tab** to seed focus on the first interactive widget;
-subsequent presses ride egui 0.34's directional arrow-key navigation
-(`FocusDirection`). Focused widgets show a gold ring: standard widgets via
-the global `active.bg_stroke` style (egui renders `has_focus` with the
-"active" visuals), custom-styled lobby buttons and world cards via
-`menu::focus_ring`. Enter/Space fake-click the focused widget
-(`Sense::click()` is focusable), so A activates world cards and buttons.
+**Controller timing.** A short A press and a Creative double-tap (less than
+300 ms apart) survive render frames until the next 20 Hz tick. Each edge is
+used once even if several ticks run together. Holding A remains continuous.
+Menu presses and the A that joins a seat cannot jump, rise or arm a later
+flight toggle. Pause, loss of focus and disconnection cancel pending edges.
+Disconnect clears the old sticks, triggers and toggles before reuse.
+
+**Menu navigation.** Inject paired key presses and releases before
+`Context::begin_pass`. The first direction on Home or Your worlds uses the
+page's primary action instead of tabbing to an unrelated header control.
+Opening Create with A focuses **Create & Play** for the auto-name route.
+Keyboard entry keeps its normal field focus. Start opens Pause on **Resume**.
+Where a confirmation needs a focus seed, prefer **Go Back**. Other surfaces
+can seed with Tab. Use directional arrows from there. A confirms with Enter.
+B first closes the appropriate dialog or Settings, backs out of a pause
+confirmation or resumes from the bare Pause screen. Other layers such as
+Performance and Your look receive Escape. B never quits at Home. A consumed
+Back press cannot open the inventory. Focus on custom buttons is shown by
+`ui_safe_area::paint_focus_ring`.
 
 **Inventory/crafting slot-cursor** (2026-06-12): with the crafting UI open,
 the d-pad moves a gold-highlighted slot cursor (`craft_ui::PadSlot`,

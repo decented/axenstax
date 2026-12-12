@@ -49,6 +49,11 @@ pub struct GamepadState {
     /// edge `a_pressed`, used so `jump_held` stays true while A is held
     /// rather than firing once per frame.
     pub(crate) a_held: bool,
+    // A button edge can arrive and leave between fixed simulation ticks.
+    // UI confirmation has its own lifetime and cannot carry into play.
+    jump_pending: bool,
+    flight_pending: bool,
+    a_consumed: bool,
     /// Trigger values (0.0-1.0).
     pub(crate) left_trigger: f32,
     pub(crate) right_trigger: f32,
@@ -87,6 +92,9 @@ impl GamepadState {
             lb_pressed: false,
             rb_pressed: false,
             a_held: false,
+            jump_pending: false,
+            flight_pending: false,
+            a_consumed: false,
             left_trigger: 0.0,
             right_trigger: 0.0,
             l3_pressed: false,
@@ -126,12 +134,39 @@ impl GamepadState {
     /// helper — this method's only job is to read the clock and drive it.
     pub(crate) fn on_a_pressed(&mut self) {
         self.a_pressed = true;
+        self.a_consumed = false;
+        self.jump_pending = true;
         let now = Instant::now();
         if let Some(last) = self.last_a_time
             && is_double_tap(now.duration_since(last).as_millis()) {
                 self.toggle_flight = true;
+                self.flight_pending = true;
             }
         self.last_a_time = Some(now);
+    }
+
+    fn consume_menu_jump(&mut self) {
+        self.jump_pending = false;
+        self.flight_pending = false;
+        self.toggle_flight = false;
+        self.last_a_time = None;
+        // Raw A remains available to the menu, slot cursor or join handler.
+        // Holding it through Resume must not jump until a fresh press.
+        self.a_consumed = true;
+    }
+
+    fn take_tick_intent(&mut self, dt: f32) -> Option<PlayerIntent> {
+        let mut intent = state_to_intent(self, dt)?;
+        intent.jump_pressed = std::mem::take(&mut self.jump_pending);
+        intent.jump_held = intent.jump_pressed || (self.a_held && !self.a_consumed);
+        intent.toggle_flight = std::mem::take(&mut self.flight_pending);
+        Some(intent)
+    }
+
+    fn disconnect(&mut self) {
+        // No release events are guaranteed after unplugging a controller.
+        // Reconnecting a slot must not resume a held trigger or a turn.
+        *self = Self { connected: false, disconnected_this_frame: true, ..Self::new_connected() };
     }
 }
 
@@ -229,8 +264,8 @@ pub fn state_to_intent(gp: &GamepadState, dt: f32) -> Option<PlayerIntent> {
         look_dy: (-look_y * LOOK_SENSITIVITY * dt) as f64, // Inverted Y
         sprint: gp.sprint_on,
         sneak: gp.sneak_on, // R3 toggle (Bedrock console standard)
-        jump_held: gp.a_pressed || gp.a_held,
-        jump_pressed: gp.a_pressed,
+        jump_held: !gp.a_consumed && (gp.a_pressed || gp.a_held),
+        jump_pressed: !gp.a_consumed && gp.a_pressed,
         toggle_flight: gp.toggle_flight,
         break_block: gp.right_trigger > 0.5, // RT = break/punch (Minecraft standard)
         place_block: gp.left_trigger > 0.5,  // LT = place block
@@ -316,6 +351,38 @@ impl GamepadSystem {
         self.inner.states()
     }
 
+    pub(crate) fn take_tick_intent(&mut self, index: usize, dt: f32) -> Option<PlayerIntent> {
+        self.inner.states_mut().get_mut(index)?.take_tick_intent(dt)
+    }
+
+    pub(crate) fn consume_menu_jump(&mut self, index: usize) {
+        if let Some(pad) = self.inner.states_mut().get_mut(index) {
+            pad.consume_menu_jump();
+        }
+    }
+
+    pub(crate) fn consume_menu_jumps(&mut self) {
+        for pad in self.inner.states_mut() {
+            pad.consume_menu_jump();
+        }
+    }
+
+    /// A background window cannot count on receiving release events.
+    pub(crate) fn release_unfocused(&mut self) {
+        for pad in self.inner.states_mut().iter_mut().filter(|p| p.connected) {
+            *pad = GamepadState { a_consumed: true, ..GamepadState::new_connected() };
+        }
+    }
+
+    /// Back belongs only to the topmost screen. Do not also send Escape
+    /// to the screen below or open the inventory on the first resumed frame.
+    pub(crate) fn consume_menu_back(&mut self) {
+        if let Some(pad) = self.inner.states_mut().iter_mut().find(|p| p.connected) {
+            pad.b_pressed = false;
+            pad.a_pressed = false;
+        }
+    }
+
     /// Returns true if at least one gamepad is connected.
     pub fn any_connected(&self) -> bool {
         self.gamepads().iter().any(|g| g.connected)
@@ -344,6 +411,23 @@ impl GamepadSystem {
 }
 
 impl GamepadSystem {
+    /// Isolated input for native harnesses, with no physical device polling.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn offline_for_test() -> Self {
+        Self { inner: native::NativeBackend::offline_for_test() }
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn button_for_test(&mut self, index: usize, button: gilrs::Button, pressed: bool) {
+        self.inner.button_for_test(index, button, pressed);
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn axis_for_test(&mut self, index: usize, axis: gilrs::Axis, value: f32) {
+        self.inner.state_for_test(index);
+        self.inner.handle_axis_change(index, axis, value);
+    }
+
     /// Test only: the state of the controller in slot `index` (made, connected, if it is not
     /// yet): a harness test's way of pressing a seat's triggers with no device plugged in.
     #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -386,6 +470,72 @@ impl GamepadSystem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn controller_short_a_survives_render_frames_and_only_one_catchup_tick() {
+        let mut pad = GamepadState::new_connected();
+        apply_standard_button_press(&mut pad, 0);
+        apply_standard_button_value(&mut pad, 0, false, 0.0);
+        for _ in 0..5 {
+            pad.reset_frame_flags();
+        }
+        let tick = pad.take_tick_intent(0.05).unwrap();
+        assert!(tick.jump_held && tick.jump_pressed && !tick.toggle_flight);
+        let next = pad.take_tick_intent(0.05).unwrap();
+        assert!(!next.jump_pressed && !next.jump_held);
+        pad.last_a_time = Some(Instant::now());
+        apply_standard_button_press(&mut pad, 0);
+        pad.reset_frame_flags();
+        let tick = pad.take_tick_intent(0.05).unwrap();
+        assert!(tick.jump_pressed && tick.toggle_flight);
+        let next = pad.take_tick_intent(0.05).unwrap();
+        assert!(next.jump_held && !next.jump_pressed && !next.toggle_flight);
+    }
+
+    #[test]
+    fn controller_menu_a_cannot_arm_flight_or_resume_a_jump() {
+        let mut pad = GamepadState::new_connected();
+        apply_standard_button_press(&mut pad, 0);
+        pad.consume_menu_jump();
+        assert!(pad.a_pressed, "the UI still sees the press");
+        pad.reset_frame_flags();
+        assert!(!pad.take_tick_intent(0.05).unwrap().jump_held);
+        apply_standard_button_value(&mut pad, 0, false, 0.0);
+        apply_standard_button_press(&mut pad, 0);
+        let tick = pad.take_tick_intent(0.05).unwrap();
+        assert!(tick.jump_pressed && !tick.toggle_flight);
+        pad.left_x = 0.8;
+        pad.right_y = -0.7;
+        pad.right_trigger = 1.0;
+        pad.sprint_on = true;
+        pad.sneak_on = true;
+        pad.disconnect();
+        assert!(pad.disconnected_this_frame && pad.take_tick_intent(0.05).is_none());
+        pad.connected = true;
+        let tick = pad.take_tick_intent(0.05).unwrap();
+        assert!(!tick.jump_held && !tick.toggle_flight && !tick.break_block);
+        assert!(!tick.sprint && !tick.sneak);
+        assert_eq!((tick.move_right, tick.look_dy), (0.0, 0.0));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn controller_focus_loss_cancels_latches_on_every_seat() {
+        let mut pads = GamepadSystem::offline_for_test();
+        for slot in 0..2 {
+            pads.axis_for_test(slot, gilrs::Axis::LeftStickY, 1.0);
+            pads.axis_for_test(slot, gilrs::Axis::RightStickX, 1.0);
+            pads.button_for_test(slot, gilrs::Button::LeftThumb, true);
+            pads.press_a_for_test(slot);
+        }
+        pads.update();
+        pads.release_unfocused();
+        for slot in 0..2 {
+            let tick = pads.take_tick_intent(slot, 0.05).unwrap();
+            assert_eq!((tick.move_forward, tick.look_dx), (0.0, 0.0));
+            assert!(!tick.jump_held && !tick.toggle_flight && !tick.sprint);
+        }
+    }
 
     #[test]
     fn deadzone_inside_returns_zero() {

@@ -118,6 +118,14 @@ impl WebBackend {
         }
     }
 
+    fn clear_slot(&mut self, slot: usize) {
+        if self.states[slot].connected {
+            self.states[slot].disconnect();
+            log::info!("Gamepad disconnected (slot {slot})");
+        }
+        self.bookkeeping[slot].prev_pressed = [false; NUM_TRACKED_BUTTONS];
+    }
+
     /// Poll `navigator.getGamepads()`. Called once per frame by
     /// [`super::GamepadSystem::update`].
     pub fn update(&mut self) {
@@ -136,22 +144,15 @@ impl WebBackend {
         let pads_len = pads_array.length() as usize;
         self.ensure_capacity(pads_len.min(MAX_BROWSER_SLOTS));
 
-        for slot in 0..pads_len.min(MAX_BROWSER_SLOTS) {
+        // The browser may shrink the array as well as leaving null slots.
+        for slot in 0..self.states.len() {
+            if slot >= pads_len {
+                self.clear_slot(slot);
+                continue;
+            }
             let entry = pads_array.get(slot as u32);
             if entry.is_null() || entry.is_undefined() {
-                // Slot empty this frame. If it was previously occupied,
-                // mark a disconnect; otherwise just leave it alone.
-                if let Some(state) = self.states.get_mut(slot) {
-                    if state.connected {
-                        state.connected = false;
-                        state.disconnected_this_frame = true;
-                        state.a_held = false;
-                        log::info!("Gamepad disconnected (slot {})", slot);
-                    }
-                }
-                if let Some(book) = self.bookkeeping.get_mut(slot) {
-                    book.prev_pressed = [false; NUM_TRACKED_BUTTONS];
-                }
+                self.clear_slot(slot);
                 continue;
             }
 
@@ -161,6 +162,7 @@ impl WebBackend {
             };
 
             if !pad.connected() {
+                self.clear_slot(slot);
                 continue;
             }
 
@@ -168,6 +170,7 @@ impl WebBackend {
             // invisible to the engine; log once per slot so a real
             // hardware report can be filed.
             if pad.mapping() != GamepadMappingType::Standard {
+                self.clear_slot(slot);
                 let book = &mut self.bookkeeping[slot];
                 if !book.ever_occupied {
                     log::warn!(
@@ -198,5 +201,9 @@ impl WebBackend {
 
     pub fn states(&self) -> &[GamepadState] {
         &self.states
+    }
+
+    pub(super) fn states_mut(&mut self) -> &mut [GamepadState] {
+        &mut self.states
     }
 }

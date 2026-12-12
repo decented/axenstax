@@ -3235,6 +3235,17 @@ pub(crate) enum PanelAction {
     Confirm,
 }
 
+/// Opening Create with a pad should lead to the safe auto-name path. The
+/// request expires after the next frame and never reclaims a text field.
+pub(crate) fn focus_pad_create(ctx: &egui::Context) {
+    let next = ctx.cumulative_frame_nr() + 1;
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_open_create"), next));
+}
+
+pub(crate) fn focus_pad_pause(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_open_pause"), true));
+}
+
 /// One scroll surface with its title and actions always in reach. Measure the
 /// header after layout, including a second row on a narrow portrait screen.
 pub(crate) fn scrolling_panel(
@@ -3285,7 +3296,11 @@ pub(crate) fn scrolling_panel(
                             let create = egui::Button::new(egui::RichText::new(label).size(16.0).color(TEXT_COLOR))
                                 .min_size(egui::vec2(ui.available_width().min(180.0), crate::ui_safe_area::HIT))
                                 .fill(brand::FOREST);
-                            if ui.add(create).clicked() {
+                            let confirm = ui.add(create);
+                            if ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_open_create"))) == Some(ctx.cumulative_frame_nr()) {
+                                confirm.request_focus();
+                            }
+                            if confirm.clicked() {
                                 action = PanelAction::Confirm;
                             }
                         }
@@ -3304,6 +3319,7 @@ pub(crate) fn scrolling_panel(
                     });
             });
         });
+    crate::ui_safe_area::paint_focus_ring(ctx);
     action
 }
 
@@ -3615,9 +3631,9 @@ enum DeleteChoice {
 /// Delete first, can delete a world. Esc and Back close the dialog; the
 /// overlay swallows a click outside the card.
 ///
-/// The dialog reads Esc and Back itself: the focused button makes egui swallow the key before
-/// the lobby's own Escape handler sees it. A gamepad's B arrives as an injected Esc, Android's
-/// Back as egui's `BrowserBack`; both close it here.
+/// The focused button can make egui swallow the key before the lobby sees it.
+/// Handle Esc and Android Back here too. The controller's B already closes
+/// the top dialog before the draw.
 fn draw_delete_dialog(ctx: &egui::Context, world_name: &str) -> DeleteChoice {
     let mut choice = DeleteChoice::Pending;
     let border = egui::Color32::from_rgb(90, 40, 40);
@@ -3889,6 +3905,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
     // the other controls scroll under them, so nothing that leaves the menu is off screen.
     let compact = dialog_is_compact(ctx);
     let confirming = *confirm_quit || *confirm_creative;
+    let seed_pad = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("pad_open_pause"))).unwrap_or(false);
 
     // A separate empty Area shrinks to zero on the second frame, leaving
     // pale labels against the sky. Let the full panel paint its own shade.
@@ -4003,7 +4020,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(no_btn).clicked() {
+                    let back = ui.add(no_btn);
+                    if seed_pad { back.request_focus(); }
+                    if back.clicked() {
                         *confirm_quit = false;
                     }
                     }
@@ -4041,7 +4060,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(no_btn).clicked() {
+                    let back = ui.add(no_btn);
+                    if seed_pad { back.request_focus(); }
+                    if back.clicked() {
                         *confirm_creative = false;
                     }
                     }
@@ -4058,7 +4079,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(resume_btn).clicked() {
+                    let resume = ui.add(resume_btn);
+                    if seed_pad { resume.request_focus(); }
+                    if resume.clicked() {
                         clicked = PAUSE_RESUME;
                     }
                     ui.add_space(4.0);
@@ -4131,7 +4154,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         .corner_radius(egui::CornerRadius::same(4))
                         .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
 
-                        if ui.add(button).clicked() {
+                        let response = ui.add(button);
+                        if seed_pad && i as i32 == PAUSE_RESUME { response.request_focus(); }
+                        if response.clicked() {
                             if i as i32 == PAUSE_QUIT_NO_SAVE {
                                 *confirm_quit = true;
                             } else {
@@ -4312,6 +4337,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
             });
         });
 
+    crate::ui_safe_area::paint_focus_ring(ctx);
     clicked
 }
 

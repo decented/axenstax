@@ -33,6 +33,11 @@ pub struct NativeBackend {
 }
 
 impl NativeBackend {
+    #[cfg(test)]
+    pub(super) fn offline_for_test() -> Self {
+        Self { gilrs: None, states: Vec::new(), ids: Vec::new(), test_buttons: Vec::new() }
+    }
+
     pub fn new() -> Self {
         let gilrs = match Gilrs::new() {
             Ok(g) => Some(g),
@@ -125,7 +130,7 @@ impl NativeBackend {
         }
     }
 
-    fn handle_axis_change(&mut self, idx: usize, axis: Axis, value: f32) {
+    pub(super) fn handle_axis_change(&mut self, idx: usize, axis: Axis, value: f32) {
         let gp = &mut self.states[idx];
         match axis {
             Axis::LeftStickX => gp.left_x = value,
@@ -179,9 +184,7 @@ impl NativeBackend {
                 }
                 EventType::Disconnected => {
                     if let Some(pos) = self.ids.iter().position(|&existing| existing == id) {
-                        self.states[pos].connected = false;
-                        self.states[pos].disconnected_this_frame = true;
-                        self.states[pos].a_held = false;
+                        self.states[pos].disconnect();
                         log::info!("Gamepad disconnected (slot {pos})");
                     }
                 }
@@ -213,6 +216,10 @@ impl NativeBackend {
     /// Immutable slice of all known gamepad states.
     pub fn states(&self) -> &[GamepadState] {
         &self.states
+    }
+
+    pub(super) fn states_mut(&mut self) -> &mut [GamepadState] {
+        &mut self.states
     }
 
     /// Test only: slot `index`, made and connected if it is not yet, for a harness test to hold a

@@ -15,6 +15,8 @@ use super::{
 use crate::player_intent::PlayerIntent;
 use crate::sim_lend::SimSystem;
 
+mod pad;
+
 /// Exhibits — texture-id base. The Nth authored exhibit's image uploads under
 /// `EXHIBIT_TEX_BASE + N`.
 const EXHIBIT_TEX_BASE: u64 = 1_000_000;
@@ -468,13 +470,13 @@ const SHOW_PLAYER_NAMETAGS: bool = true;
 /// (so A=Enter activated the focused widget and B=Escape closed dialogs) but
 /// never moved focus, leaving the d-pad a silent no-op on menus.
 ///
-/// If no widget has focus yet, the first d-pad press is sent as Tab so egui
-/// seeds focus on the first interactive widget; subsequent presses ride
-/// egui's directional arrow-key navigation.
+/// Without focus, Home and Your worlds use their own primary-action seed.
+/// Other surfaces start with Tab. Subsequent presses use directional keys.
 fn inject_gamepad_nav(
     ctx: &egui::Context,
     raw_input: &mut egui::RawInput,
     gamepad: &crate::gamepad::GamepadSystem,
+    page_seeds_focus: bool,
 ) -> bool {
     if !gamepad.any_connected() { return false; }
     let (dpad_up, dpad_down, dpad_left, dpad_right) = gamepad.first_dpad();
@@ -485,13 +487,21 @@ fn inject_gamepad_nav(
     let any_dir = dpad_up || dpad_down || dpad_left || dpad_right;
 
     let mut push = |key: egui::Key| {
-        raw_input.events.push(egui::Event::Key {
-            key, pressed: true, repeat: false,
-            modifiers: egui::Modifiers::NONE, physical_key: None,
-        });
+        for pressed in [true, false] {
+            raw_input.events.push(egui::Event::Key {
+                key, pressed, repeat: false,
+                modifiers: egui::Modifiers::NONE, physical_key: None,
+            });
+        }
     };
     if any_dir && nothing_focused {
-        push(egui::Key::Tab); // seed focus, don't move yet
+        if page_seeds_focus {
+            // Sending an arrow as well can move away from the primary
+            // button at the end of the very pass that picked it.
+            crate::lobby_pages_ui::seed_from_pad(ctx);
+        } else {
+            push(egui::Key::Tab);
+        }
     } else {
         let pairs = [
             (dpad_up, egui::Key::ArrowUp),
@@ -8409,12 +8419,12 @@ impl super::GameState {
                 // frame path; clearing them at the 20 Hz tick fired each tap 0–3×
                 // depending on accumulator timing.
             }
-            let gamepad = &self.gamepad;
+            let gamepad = &mut self.gamepad;
             crate::local_join::route_intents(
                 self.players.len(),
                 self.p1_gamepad,
                 kbm,
-                |idx| gamepad.to_intent(idx, dt),
+                |idx| gamepad.take_tick_intent(idx, dt),
             )
         };
 
@@ -10649,6 +10659,11 @@ impl super::GameState {
         // Poll gamepad events every frame. Cross-platform: native uses
         // gilrs's event queue, WASM polls `navigator.getGamepads()`.
         self.gamepad.update();
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.window.has_focus() {
+            self.gamepad.release_unfocused();
+        }
+        self.guard_pad_jumps();
 
         // ── Part H: Pause from any player (frame-side) ───────────────────────
         // Gamepad disconnect → pause for all
@@ -10660,6 +10675,7 @@ impl super::GameState {
         // Check ALL gamepads for Start press (any player can pause)
         {
             let mut any_pause = self.gamepad.gamepads().iter().any(|gp| gp.connected && gp.start_pressed);
+            any_pause |= self.pad_back_to_play();
             // Touch Pause/Chat buttons (web + Android overlay). Consumed here at
             // frame rate, *before* the tick loop's `end_frame` clears the edges.
             // Pause shares the gamepad/Esc toggle below; Chat has no
@@ -10716,6 +10732,12 @@ impl super::GameState {
                         }
                         self.pause_game();
                     }
+                    GameMode::Paused { .. } if self.settings_panel.open => {
+                        crate::escape_closes_settings(&mut self.mode, &mut self.settings_panel);
+                    }
+                    GameMode::Paused { .. } if self.skin_panel.open => {
+                        self.skin_panel.open = false;
+                    }
                     GameMode::Paused { .. } if self.play_timing.route.open => {
                         self.play_timing.route.back();
                     }
@@ -10737,7 +10759,7 @@ impl super::GameState {
         // the splash is a pure cosmetic beat — same as native.
         if let GameMode::Splash(ref splash_state) = self.mode {
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
-            inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
+            inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad, false);
             self.renderer.egui.ctx.begin_pass(raw_input);
             let timer_done = crate::splash_ui::draw_splash(&self.renderer.egui.ctx, splash_state);
 
@@ -11150,8 +11172,8 @@ impl super::GameState {
         // Menu mode: render menu only
         if let GameMode::Menu(ref mut menu_state) = self.mode {
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
-            let gamepad_activated =
-                inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
+            let gamepad_activated = pad::lobby_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad, menu_state);
+            let opening_dialog = gamepad_activated && matches!(menu_state.dialog, crate::menu::MenuDialog::None);
             self.renderer.egui.ctx.begin_pass(raw_input);
             // The sign-in QR and Signet contacts pairing read the player's relay
             // list off the menu state; keep that copy current (it can change in
@@ -11164,6 +11186,9 @@ impl super::GameState {
             menu_state.poll_handovers();
             #[allow(unused_mut)]
             let mut action = crate::menu::draw_main_menu(&self.renderer.egui.ctx, menu_state);
+            if opening_dialog && matches!(menu_state.dialog, crate::menu::MenuDialog::Create { .. }) {
+                crate::menu::focus_pad_create(&self.renderer.egui.ctx);
+            }
             // Tier 3 S12a (D9) — the Travelling screen, over the world list while a crossing stands; its press
             // is acted on at the next frame boundary (`poll_crossing`).
             #[cfg(not(target_arch = "wasm32"))]
@@ -12373,7 +12398,8 @@ impl super::GameState {
             let display_name = crate::menu::pause_world_line(&display_name, joined_seat);
             let size_notice = self.session_saves.size_notice.map(|notice| notice.pause_message(&self.players));
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
-            inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
+            let panel = self.skin_panel.open || self.settings_panel.open || self.play_timing.route.open;
+            pad::pause_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad, panel);
             self.renderer.egui.ctx.begin_pass(raw_input);
 
             // "Your look" panel takes over the pause overlay while it's open —
@@ -13013,7 +13039,7 @@ impl super::GameState {
         // panel must not seat a new player — solo KB+M P1's UI listens to the
         // unowned gamepads[0], which is exactly the pad the join rule watches.
         // Tier 3 S6a — an open plaque window claims its own seat's pad's A (and only that pad's).
-        if self.players.iter().all(|p| !p.crafting_ui.open) {
+        if !self.controls_card_open && self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
             let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)).collect();
             let gamepads = self.gamepad.gamepads();
@@ -13042,6 +13068,8 @@ impl super::GameState {
                 d => d,
             };
             if let Some(decision) = decision {
+                // Joining the couch must not also jump or arm Creative flight.
+                self.gamepad.consume_menu_jump(decision.gp_idx);
                 // Placeholder aspect; the screen-recompute loop below sets
                 // the real aspect off the new layout.
                 let mut new_slot = crate::player_slot::PlayerSlot::new(
@@ -13122,6 +13150,8 @@ impl super::GameState {
 
         // Accumulate time and run fixed-rate ticks
         let now = Instant::now();
+        #[cfg(all(test, not(target_arch = "wasm32")))]
+        let now = self.play_timing.test_now.take().unwrap_or(now);
         self.tick_accumulator += now - self.last_tick;
         self.last_tick = now;
 
@@ -13303,6 +13333,12 @@ impl super::GameState {
             };
             let intent = &mut intent_local;
 
+            // The first-spawn card reads its own pad below, including B.
+            // No inventory, hotbar or camera action behind the card.
+            if pidx == 0 && self.controls_card_open {
+                *intent = PlayerIntent::default();
+            }
+
             // Cinematic Director (Phase 1) — slot 0 only. Run the Director rig at
             // the TOP of the per-player loop, BEFORE the dead/riding `continue`s
             // and the body mouse-look, so (a) F6 toggles even while the avatar is
@@ -13435,7 +13471,10 @@ impl super::GameState {
             }
             // Stick look is already in radians. The deadzone is applied
             // before scaling by time, so fine input survives at high FPS.
-            if intent.look_dx != 0.0 || intent.look_dy != 0.0 {
+            if (intent.look_dx != 0.0 || intent.look_dy != 0.0)
+                && !self.seat_modal_open(pidx)
+                && !(pidx == 0 && self.p0_ui_modal_open())
+            {
                 self.players[pidx].camera.rotate(intent.look_dx as f32, intent.look_dy as f32, 1.0);
             }
 
@@ -24575,8 +24614,15 @@ impl super::GameState {
         // Controls card (`controls.rs`): first spawn + the pause menu's "Controls"
         // button. One table feeds this card and the H help sheet.
         if self.controls_card_open {
-            let layout = crate::controls::ControlsLayout::current();
-            if crate::controls::show_controls_card(&self.renderer.egui.ctx, layout, self.input.bindings()) {
+            let pad = crate::local_join::ui_pad_index(0, self.p1_gamepad, self.players.len())
+                .and_then(|idx| self.gamepad.gamepads().get(idx))
+                .filter(|p| p.connected);
+            let layout = if self.p1_gamepad.is_some() && pad.is_some() && !crate::touch_input::is_touch_device() {
+                crate::controls::ControlsLayout::Pad
+            } else {
+                crate::controls::ControlsLayout::current()
+            };
+            if crate::controls::show_controls_card(&self.renderer.egui.ctx, layout, self.input.bindings(), pad) {
                 self.dismiss_controls_card();
                 if !self.p0_ui_modal_open() {
                     self.capture_cursor();

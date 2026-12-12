@@ -1,0 +1,175 @@
+//! Native input handlers and the actual egui screens without a window or GPU.
+
+use super::*;
+use crate::menu::{self, MenuAction};
+use egui::{Event, Pos2, RawInput, Rect, vec2};
+use gilrs::Button;
+
+fn raw(events: Vec<Event>) -> RawInput {
+    RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1280.0, 720.0))),
+        events,
+        ..Default::default()
+    }
+}
+
+fn poll(pads: &mut GamepadSystem, btn: Option<Button>) {
+    if let Some(btn) = btn {
+        pads.button_for_test(0, btn, true);
+        pads.button_for_test(0, btn, false);
+    }
+    pads.update();
+    pads.consume_menu_jumps();
+}
+
+fn lobby(
+    ctx: &egui::Context,
+    menu: &mut MenuState,
+    pads: &mut GamepadSystem,
+    button: Option<Button>,
+    events: Vec<Event>,
+) -> MenuAction {
+    poll(pads, button);
+    let mut input = raw(events);
+    let activate = lobby_nav(ctx, &mut input, pads, menu);
+    let entering = activate && matches!(menu.dialog, MenuDialog::None);
+    ctx.begin_pass(input);
+    let action = menu::draw_main_menu(ctx, menu);
+    if entering && matches!(menu.dialog, MenuDialog::Create { .. }) {
+        menu::focus_pad_create(ctx);
+    }
+    let _ = ctx.end_pass();
+    action
+}
+
+#[test]
+fn controller_lobby_from_empty_home_through_create_and_back_to_play() {
+    let _root = crate::save::WorldsRootGuard::new("controller-lobby");
+    let mut pads = GamepadSystem::offline_for_test();
+    for empty in [true, false] {
+        let mut menu = MenuState::new();
+        assert_eq!(menu.worlds.is_empty(), empty);
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let mut frame = |btn| lobby(&ctx, &mut menu, &mut pads, btn, vec![]);
+        for btn in [None, None, None, Some(Button::DPadDown), None] {
+            assert!(matches!(frame(btn), MenuAction::None));
+        }
+        if empty {
+            assert!(matches!(frame(Some(Button::South)), MenuAction::None));
+            for _ in 0..5 {
+                assert!(matches!(frame(None), MenuAction::None));
+            }
+        }
+        let MenuAction::LoadWorld(folder, _) = frame(Some(Button::South)) else {
+            panic!("the focused local action must play (empty = {empty})");
+        };
+        assert_eq!(
+            crate::save::load_world_meta(&folder).display_name,
+            "New World 1"
+        );
+        assert_eq!(crate::save::list_world_entries().len(), 1);
+        let tick = pads.take_tick_intent(0, 0.05).unwrap();
+        assert!(!tick.jump_pressed && !tick.toggle_flight);
+    }
+}
+
+#[test]
+fn controller_connected_does_not_take_keyboard_focus_from_world_name() {
+    let _root = crate::save::WorldsRootGuard::new("controller-text");
+    let mut pads = GamepadSystem::offline_for_test();
+    pads.pad_for_test(0);
+    let mut menu = MenuState::new();
+    menu.dialog = menu::new_create_dialog();
+    let ctx = egui::Context::default();
+    for _ in 0..6 {
+        lobby(&ctx, &mut menu, &mut pads, None, vec![]);
+    }
+    lobby(
+        &ctx,
+        &mut menu,
+        &mut pads,
+        None,
+        vec![Event::Text("Mill".into())],
+    );
+    assert!(matches!(menu.dialog, MenuDialog::Create { ref name, .. } if name == "Mill"));
+    assert!(crate::save::list_world_entries().is_empty());
+}
+
+#[test]
+fn controller_pause_seeds_resume_and_protects_both_confirmations() {
+    for (mut quit, mut creative) in [(false, false), (true, false), (false, true)] {
+        let confirming = quit || creative;
+        let mut pads = GamepadSystem::offline_for_test();
+        let ctx = egui::Context::default();
+        let mut difficulty = String::from("normal");
+        let mut frame = |btn| {
+            poll(&mut pads, btn);
+            let mut input = raw(vec![]);
+            pause_nav(&ctx, &mut input, &pads, false);
+            ctx.begin_pass(input);
+            let click = menu::draw_pause_menu(
+                &ctx,
+                "Valley",
+                &mut quit,
+                &mut creative,
+                &mut difficulty,
+                false,
+                false,
+                1,
+                false,
+                None,
+                None,
+                None,
+            );
+            let _ = ctx.end_pass();
+            click
+        };
+        for btn in [None, None, Some(Button::Start), None, None] {
+            assert_eq!(frame(btn), -1);
+        }
+        let click = frame(Some(Button::South));
+        assert_eq!(click, if confirming { -1 } else { menu::PAUSE_RESUME });
+        assert!(!quit && !creative);
+        assert_eq!(difficulty, "normal");
+    }
+}
+
+#[test]
+fn controller_controls_card_scrolls_and_both_face_buttons_can_dismiss() {
+    use crate::controls::{ControlsLayout, show_controls_card};
+    let ctx = egui::Context::default();
+    let mut pads = GamepadSystem::offline_for_test();
+    let mut frame = |btn| {
+        poll(&mut pads, btn);
+        let mut input = raw(vec![]);
+        input.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, vec2(960.0, 500.0)));
+        ctx.begin_pass(input);
+        let closed = show_controls_card(
+            &ctx,
+            ControlsLayout::Pad,
+            &crate::keybindings::Bindings::defaults(),
+            pads.gamepads().first(),
+        );
+        let output = ctx.end_pass();
+        let visible = output.shapes.iter().any(|shape| {
+            let egui::Shape::Text(t) = &shape.shape else {
+                return false;
+            };
+            t.galley.text() == "A / B" && shape.clip_rect.contains(t.pos)
+        });
+        (closed, visible)
+    };
+    for _ in 0..4 {
+        assert!(!frame(None).0);
+    }
+    let mut read = false;
+    for _ in 0..14 {
+        let (closed, visible) = frame(Some(Button::DPadDown));
+        assert!(!closed);
+        read |= visible;
+    }
+    assert!(read, "last mapping must be reachable on a short screen");
+    assert!(frame(Some(Button::East)).0);
+    assert!(frame(Some(Button::South)).0);
+}
