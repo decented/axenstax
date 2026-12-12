@@ -165,10 +165,14 @@ pub fn show_capture_dialog(
                         .desired_width(ui.available_width().min(380.0))
                         .char_limit(crate::plan_claim::PLAN_NAME_CHARS));
                 }
-                if pending.parent_match.is_some() {
+                if let Some(matched) = pending.parent_match.as_ref() {
                     let parent = parent_name.map(crate::display_text::plan_name)
                         .unwrap_or_else(|| "an existing plan".to_string());
                     ui.checkbox(&mut pending.mark_as_derivative, format!("Mark as derivative of «{parent}»"));
+                    crate::plan_drawing::compare(
+                        ui, egui::Id::new(("compare_capture", player_index)), matched.drawing(), plan,
+                        |block| registry.color(block),
+                    );
                 }
                 ui.label(egui::RichText::new("Plan uses").strong());
                 for (id, n) in material_summary(plan) {

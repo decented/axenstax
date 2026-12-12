@@ -731,6 +731,10 @@ pub struct CaptureParent {
 }
 
 impl CaptureParent {
+    pub fn drawing(&self) -> &PlanData {
+        &self.original
+    }
+
     fn still_held(&self, inventory: &crate::inventory::Inventory) -> bool {
         matches!(
             inventory.slot(self.slot).map(|s| &s.item),

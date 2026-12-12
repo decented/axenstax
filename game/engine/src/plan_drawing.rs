@@ -6,6 +6,9 @@ use crate::brand;
 use crate::plan::{CapturedCell, PlanData};
 use egui::{Color32, Mesh, Pos2, Rect, vec2};
 
+mod comparison;
+pub(crate) use comparison::compare;
+
 // At most 12 vertices per cell. Larger designs keep the existing text
 // footprint. Never pass a cell outside its advertised box to rotate_cells.
 const MAX_CELLS: usize = 1024;
@@ -27,9 +30,21 @@ fn drawable(plan: &PlanData) -> bool {
 /// Draw individual blocks and their shadows as one mesh. A slice looks
 /// straight down, with room for the grid even when the whole layer is empty.
 fn drawing(plan: &PlanData, view: View, area: Rect, colour: impl Fn(BlockId) -> [f32; 3]) -> Mesh {
-    let mut cells = crate::plan::rotate_cells(&plan.cells, view.turns, plan.width, plan.depth);
-    let mut w = f32::from(plan.width);
-    let mut d = f32::from(plan.depth);
+    draw_cells(&plan.cells, [plan.width, plan.depth, plan.height], view, area, colour)
+}
+
+/// When comparing two drawings, turn both around the same corner of the
+/// same box. A shorter wall should still look shorter after a quarter turn.
+fn draw_cells(
+    cells: &[CapturedCell],
+    [width, depth, height]: [u8; 3],
+    view: View,
+    area: Rect,
+    colour: impl Fn(BlockId) -> [f32; 3],
+) -> Mesh {
+    let mut cells = crate::plan::rotate_cells(cells, view.turns, width, depth);
+    let mut w = f32::from(width);
+    let mut d = f32::from(depth);
     if view.turns % 2 == 1 {
         std::mem::swap(&mut w, &mut d);
     }
@@ -58,7 +73,7 @@ fn drawing(plan: &PlanData, view: View, area: Rect, colour: impl Fn(BlockId) -> 
     }
     // Orthographic projection from the positive corner. Each ray through
     // the image crosses faces in increasing x + y + z order.
-    let h = f32::from(plan.height);
+    let h = f32::from(height);
     let unit = (area.width() / (w + d)).min(area.height() / (0.5 * (w + d) + h));
     let origin = area.center() + unit * vec2((d - w) * 0.5, h * 0.5 - (w + d) * 0.25);
     let right = unit * vec2(1.0, 0.5);

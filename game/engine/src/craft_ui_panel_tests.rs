@@ -301,6 +301,44 @@ fn wood_is_read_only_in_survival_and_the_recipe_stock_label_fits_on_touch_screen
 }
 
 #[test]
+fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_plan() {
+    use crate::item::{Item, ItemStack};
+    use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
+    use crate::plan_ui::CaptureDialogOutcome::{Cancelled, InProgress};
+
+    let reg = BlockRegistry::new();
+    let mut master = PlanData::debug_3x3_stone();
+    master.name = "Ferry pier".to_string();
+    let mut sketch = master.clone();
+    sketch.name = "Shelter".to_string();
+    sketch.height = 2;
+    sketch.cells[3].ry = 1;
+    let mut inventory = crate::inventory::Inventory::new();
+    inventory.set_slot(5, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+
+    for (size, ppp) in SCREENS {
+        let candidate = PlanCaptureCandidate { data: sketch.clone(), tile_positions: vec![(4, 7, 9)] };
+        let mut pending = PendingCapture::begin(candidate, &inventory);
+        let mut panel = Screen::new(size, ppp, |ctx, vp| {
+            let name = pending.parent_for_display(&inventory);
+            crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, name.as_deref(), &reg)
+        });
+        for action in ["Compare drawings", "Turn both", "Layers", "Up"] {
+            let at = panel.reveal(action, |out| *out == InProgress);
+            assert_eq!(panel.tap(at), InProgress, "{action} at {size:?}");
+            panel.shown("Confirm");
+            panel.shown("Cancel");
+        }
+        panel.reveal("0 kept · 0 changed · 1 added · 0 removed", |out| *out == InProgress);
+        assert_eq!(panel.tap(panel.shown("Cancel")), Cancelled);
+        drop(panel);
+        assert_eq!(pending.candidate.data, sketch);
+        assert_eq!(pending.candidate.tile_positions, vec![(4, 7, 9)]);
+        assert_eq!(pending.take_parent(&inventory).as_ref(), Some(&master));
+    }
+}
+
+#[test]
 fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
     use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
     use crate::plan_ui::CaptureDialogOutcome;
