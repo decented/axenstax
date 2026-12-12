@@ -213,11 +213,14 @@ impl Scene<'_> {
                     let corner = |across: f32, up: i32| {
                         let p = face + side.as_vec3() * across + Vec3::Y * (up as f32 - 0.5);
                         let align = horizontal(p - source).dot(towards).max(0.0);
-                        let band = [0.0, 0.46, 1.0, 0.52, 0.0][(up + 1) as usize];
-                        let heat = band * (0.36 + 0.64 * align.powi(8));
+                        // From the road the whole room may be only a few
+                        // pixels high. Keep both shoulders of the lens lit,
+                        // with an amber edge and the hottest glass in the middle.
+                        let band = [0.0, 0.66, 1.0, 0.72, 0.0][(up + 1) as usize];
+                        let heat = band * (0.52 + 0.48 * align.powi(6));
                         WireVertex {
                             position: p.to_array(),
-                            color: [1.0, 0.32 + 0.55 * heat, 0.04 + 0.45 * heat, heat * light.strength],
+                            color: [1.0, 0.25 + 0.64 * heat, 0.025 + 0.48 * heat * heat, heat * light.strength],
                         }
                     };
                     let a = corner(-0.5, level);
