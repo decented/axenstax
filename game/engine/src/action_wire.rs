@@ -95,7 +95,7 @@ impl ActionIntent {
     /// likewise (Mirror-only, plan final §8; the panel waits for the outcome).
     pub fn predicts_nothing(&self) -> bool {
         matches!(self, ActionIntent::Attack(_) | ActionIntent::Interact(_) | ActionIntent::Device { .. } | ActionIntent::Pack(_) | ActionIntent::Quest(_))
-            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } | protocol::ItemAction::Work { .. }))
+            || matches!(self, ActionIntent::Item(p) if matches!(p.action, protocol::ItemAction::Shoot { .. } | protocol::ItemAction::Eat { .. } | protocol::ItemAction::CreativeGive { .. } | protocol::ItemAction::Sleep { .. } | protocol::ItemAction::Hearth { .. } | protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } | protocol::ItemAction::PlanStop { .. } | protocol::ItemAction::Work { .. }))
     }
 }
 

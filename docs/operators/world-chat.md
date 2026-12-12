@@ -13,7 +13,7 @@ Design and reasoning: `docs/foundations/2026-09-05-world-chat.md`.
   the build if any of it leaks in. The web taster is anonymous and local; chat
   would make it a service.
 - **Signed-in players only.** No verified key, no chat.
-- **Charter sets a child's ceiling. You can only tighten it, never loosen it.**
+- **A world can only tighten a player's chat limit.** Household controls apply on the computer.
 - **Relays for a room are yours.** There is no default, on purpose.
 
 ---
@@ -54,7 +54,7 @@ the client, because a client that filters is a client that can be patched not to
 ```
 
 This is a **ceiling on your world**, applied to everybody in it. The effective
-level for each player is `min(their Charter level, your world level)`.
+level for each player is the tighter of their own level and your world level.
 
 You can only tighten. Setting `anyone` does not grant anything — it means you
 have declined to tighten. If a guardian has set a child to `approved`, your
@@ -186,17 +186,29 @@ flood each other.
 
 ---
 
+## Guardian copy
+
+On the native app a [household admin](household-controls.md) can sign a
+request to copy a player's chat. The player's app encrypts what that player
+said and heard for the admin's key and sends it over the family's own relays.
+The player's chat panel says “A grown-up can read your chat.” Other players
+see a grown-up mark on that player's lines.
+
+Copy is best effort. Leaving a world queues the remaining lines. On quit, the
+app gives outstanding sends up to two seconds of the remaining shutdown time.
+Even if a relay accepts a batch, the app cannot tell whether the grown-up got
+it. A failed batch is lost. There is no stored retry queue.
+
+---
+
 ## Not built yet
 
 Stated plainly so you do not plan around it:
 
-- **Guardian copy** — sending a child's own conversation to their guardian's key
-  is specced and its payload handling is written and tested, but **the send path
-  and the in-game indicator are not wired**. It does nothing today.
 - **Proximity voice** — not started, by design. It will get its own guardian
   permission; permitting typing is not permitting an open microphone.
-- **Charter comms clause** — Charter has no comms capability yet, so a child's
-  ceiling currently comes from a local policy file
+- **Charter comms clause** — Charter has no comms capability yet. Alongside
+  household controls there is a local policy file
   (`~/.config/axenstax/guardian-policy.json`) that can only lower it below the
   safe default, never raise it. The file carries no proof of who wrote it, and
   the game does not check one: any signature or key in it is ignored. The

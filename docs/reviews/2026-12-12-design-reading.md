@@ -1,0 +1,48 @@
+# Design reading for the Living World
+
+12 December 2026 · Research notes for maintainers · Companion to the [roadmap](../roadmap.md) and [code review](2026-12-12-code-review.md). These are interpretations and proposed tests. No affiliation, endorsement, integration or new rule is implied.
+
+## What changes when a town has enough?
+
+Emad Mostaque's starting question is what happens to people when machines can do more of the work that once secured a livelihood. A settlement can have productive machines and still leave people without access, influence or a reason to be there. The strongest game test is to arrive late, empty-handed, in a town whose founding builders have moved on. **Can I use what is here? Can I understand and change it? Is there something worth doing together that nobody has already chosen for me?**
+
+### How the argument develops
+
+1. In [The Last Economy, chapters 1](https://ii.inc/the-last-economy/chapter-1), [3](https://ii.inc/the-last-economy/chapter-3) and [4](https://ii.inc/the-last-economy/chapter-4), cheap, reproducible intelligence unsettles the link between work, price and benefit. A measure of transactions can miss the value of something freely available. In the game a finished bridge can be valuable on the day **no one has to haul stone**. Test crossing it, not the size of the stockpile.
+2. [Chapter 8](https://ii.inc/the-last-economy/chapter-8) and [Appendix C](https://ii.inc/the-last-economy/appendix-c) propose four complementary forms of capital, abbreviated MIND. The book models them multiplicatively. Use them as four questions in a design review. A literal formula could turn an experiment in cooperation into another way to optimise a score.
+3. [The three flows](https://ii.inc/the-last-economy/chapter-9), [open coordination](https://ii.inc/the-last-economy/chapter-11) and [cooperation](https://ii.inc/the-last-economy/chapter-12) make room for several kinds of activity at once. A tool exchanged in a hard winter, a roof design reused freely and an old path that still connects the two farms each solve a different problem. [The dual engine](https://ii.inc/the-last-economy/chapter-13) suggests keeping fast experiments and slow change in the same game.
+4. In [chapters 14](https://ii.inc/the-last-economy/chapter-14), [15](https://ii.inc/the-last-economy/chapter-15) and [16](https://ii.inc/the-last-economy/chapter-16), delegation can concentrate control or leave communities isolated. His preferred alternative keeps people able to direct machines and cooperate. [Chapter 19](https://ii.inc/the-last-economy/chapter-19) starts small. One functioning valley is a model another can learn from. [Chapter 21](https://ii.inc/the-last-economy/chapter-21) separates material provision from identity, community, daily structure and purpose. The player who no longer has to gather timber needs real choices, including stopping for the evening.
+5. [Intelligent Economics](https://ie.ii.inc/) revisits the link between production and provision. The [December working revision](https://ie.ii.inc/papers/intelligent-economics-2026-12.pdf) explicitly limits its claims about machine substitution and material scarcity. It asks who shapes the knowledge and assumptions behind decisions. [Common Wealth](https://ii.inc/common-wealth) takes the question further. Personhood does not depend on productive ability. Decisions must remain open to challenge. People must retain the power to write the rules. In a sandbox, standing can govern edits to a shared structure without becoming a measure of anyone's worth.
+6. [The First Principle](https://ii.inc/the-first-principle) separates constraints, dated observations and forecasts. [The Transition](https://tfp.stealth.inc/read/chapter-twenty-one/) puts an explicit test on a forecast. That is useful discipline here. A measured reduction in hauling, a player deciding to return and a prediction that a town will still matter in a year are three different claims.
+7. Part VI of [Intelligent Machines](https://machines.ii.inc/) asks who gets to change the goals a machine follows and whether people can take back control. A deterministic tool can still make a bad decision hard to undo. Try stopping an automatic bridge build when the first pier reveals that it will block a landing. The builder should be able to choose a new route and account for the unused stone after a restart. D4 in the review explains the gap today.
+
+### What the Founding Council adds
+
+[Council](https://council.ii.inc/) redirected to [Champion](https://ii.inc/champion) when checked. The invitation describes a locally owned institution bringing technology into everyday use. The [founding thesis, parts II–VI](https://thesis.ii.inc/) gives the council an initial task of assembling leadership, commitments and resources. Continuing responsibility passes to directors and operators. [Mostaque's account of Champions](https://ii.inc/blog/post/champions) also insists on being able to replace suppliers while keeping records, control and continuity. [II's home page](https://ii.inc/) stresses access, ownership and the benefit reaching later generations.
+
+Translate that distinction into a playtest. The first group builds a common workshop and chooses what it wants help with. A second group arrives with no founder in the session. They can see what the workshop needs, use the common facilities, decline an unfinished proposal and start a different project under the world's existing permissions. A founding plaque can remain after the founders stop deciding things. Check this with the host still running, then separately test an authorised operator moving a backup to another machine. A host going offline and a founder being absent are different problems.
+
+There is no need for an in-game council office, inherited privilege, compulsory voting, or an external authority. No civic mechanic may change household permissions, override the operator, or take a private chest. An accessible fork or export is a form of choice. A public export must still remove private records. It serves a different purpose from an operator's private backup.
+
+### Where to draw the line
+
+The [Master Plan](https://ii.inc/blog/post/master-plan) and [whitepaper](https://ii.inc/whitepaper) propose their own monetary and technical systems. Foundation Coin also appears in part V of the current founding thesis. It would be inaccurate to assume that the newer local ownership work abandoned that idea. For Axe'n'Stax, keep the design question of who benefits. Leave coins, equity, age-based allocations and economic scoring out of the mechanics. Proof of Play stays educational.
+
+[Symbioism](https://ii.inc/blog/post/symbioism) pairs explicit constraints with space for people to invent. [II-Commons](https://ii.inc/blog/post/ii-commons), [Common Ground Core](https://ii.inc/blog/post/common-ground-core-cgc) and [Factory Agent](https://ii.inc/blog/post/factory-agent) offer practical analogies for shared knowledge, legible coordination and work that can be inspected during creation. Here those jobs can belong to a Plan, a board and a visible construction site. Deterministic crews suffice. No hosted model, external account, player profiling or imported software stack is required.
+
+## Four checks to run on one saved valley
+
+| Lens | Remove one thing | What would convince us |
+|---|---|---|
+| Material | Stop emptying the output chests | The town can put its stored supply to use. A power failure reads differently from having enough. Compare the current behaviour in D1 of the review. |
+| Intelligence | Send the original designer away | Another builder can read a Plan, understand its cost here and adapt the idea using local materials. The source survives and only authorised credit travels. |
+| Network | Withhold a founder's invitation to a civic project | A permitted newcomer can still benefit and contribute. Welcome helps, private possessions stay private and the solo route remains complete. |
+| Diversity | Interrupt the principal crop or route | An alternative changes how the settlement looks and works. Two valleys with the same equipment need not converge on the same layout. |
+
+A failed row is a design investigation. Never calculate a combined player rating. In particular, simulated capacity and a person's decision to use a place are separate observations.
+
+## Reading coverage
+
+The [public sitemap](https://ii.inc/sitemap.xml) returned 800 URLs. I retrieved and screened all 75 distinct English entries, including 35 blog articles and the 29 English book routes (landing page, introduction, 21 chapters, epilogue, four appendices and bibliography). The other 725 are parallel routes for 25 translations. I also followed the navigation beyond the sitemap, including the research tabs, Books, Champion, the Council redirect, founding thesis, Common Wealth papers, economics revision and the embedded First Principle reader (32 reading routes). The [research catalogue](https://ii.inc/releases) includes work by II teams and technical papers outside the design question. I treated those as background.
+
+This was a full-text retrieval and relevance review with close reading of the passages above. Some older links from the blog were unavailable, including the registration page and the Agent, Genii and Commons product sites. The related announcements on the main site were accessible. The review does not cover every line of every technical paper, translated edition, recording, external reference, signed-in product or private council material. The source links support the authors' positions. The mapping to play and the proposed acceptance checks are my interpretation.

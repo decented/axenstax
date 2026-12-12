@@ -80,6 +80,7 @@ The admin controls are on a page in **Settings**, in a "Grown-ups" section near 
 - Say yes to a player's request to play on this computer, and say yes to a friend they may play with. A player who is refused at sign-in can press **Ask**; the request waits on the page under "Waiting for a yes" until you say yes or no.
 - Turn on each permission, one line at a time: putting a name on Plans that leave a world, travel and letters beyond contacts, and play on the local network for the whole computer. Each can be **Once** (until the game closes) or **Always**. Nothing opens everything at once.
 - Turn things off, for one player or for everyone on the computer: playing in other people's worlds, hosting for others, railway travel, bringing Plans in from files, sending Plans out to files, typed chat, and the Grown-up panel. "Guests" can be off, local game only, or local game and what their own permissions allow.
+- Ask for [copies of what a player says and hears](chat-and-commands.md). The player sees a notice while this is on. Copies are encrypted for you and sent over your own relays. Some lines may never reach you, especially if a connection fails or the game closes.
 - See who has a yes and which permissions are on, each with **Revoke**. A revoke ends that permission however it was given: if a permission was turned on both once and always, revoking either ends both.
 - Switch "New contacts need my yes" off (it is on by default).
 

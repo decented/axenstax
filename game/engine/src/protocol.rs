@@ -1589,6 +1589,9 @@ pub enum ItemAction {
     /// standing at `cell` (= 20). Judged as `PlaceCart` is: reach, play mode, plot and Place, the hull
     /// clear (`blimp::can_place`), and an owed take; an Envelope is never believed.
     PlaceBlimp { cell: [i32; 3], hotbar_slot: u8, held_kind: u8, held_id: u16, held_full: WireItem },
+    /// v119 — stop one Auto build (21). Only an open chest's single-use
+    /// ticket travels back. The server owns both the lock and the chest.
+    PlanStop { ticket: [u8; 16] },
 }
 
 /// C3c-2 (v81) — the weapon an [`ItemAction::Shoot`] fires. Wire-stable,
@@ -1826,6 +1829,8 @@ pub struct ContainerOpenedPacket {
     /// in `events_applied`, so the server knows exactly which view each of
     /// the client's container ops was predicted on. 0 for a refusal.
     pub window_event: u32,
+    /// v119 — only for this starter on a Mirror seat at an ordinary chest.
+    pub plan_stops: crate::plan_stop::Offers,
 }
 
 /// C3b-1 — `WindowSlotSetPacket::reason` values.
@@ -2657,7 +2662,7 @@ pub enum PlayerEventType {
     FreePlacement { block: crate::block::BlockId },
     /// v117 (guardian copy GC-2): this player's chat is (or is no longer) copied to a grown-up.
     /// Sent to everyone when it changes, and to a new joiner for every copied player present.
-    /// Clients draw the name mark ("A grown-up reads this player's chat.") from it.
+    /// Clients draw the name mark ("A grown-up can read this player's chat.") from it.
     ChatCopied { on: bool },
 }
 
@@ -3510,7 +3515,10 @@ pub struct ServerAnnouncePacket {
 ///   also goes to a joiner for a full run-up ride into any working arch with a line, and appends `lamp`
 ///   (the rider's lamp) and `dest_tag` (the line's tag), both judged at the ride, so the client dispatches
 ///   from the ride and not from its last packet 83. A v117 peer is refused at join.
-pub const PROTOCOL_VERSION: u32 = 118;
+///
+/// v119: HearthViewBody appends the stock and time cues, ContainerOpened appends two optional Auto stop
+///   offers and ItemAction appends PlanStop (21). A v118 peer is refused at join.
+pub const PROTOCOL_VERSION: u32 = 119;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this
 /// build's `JoinRequestPacket` (an older or newer client's shape). It is the
@@ -3744,7 +3752,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(super::PROTOCOL_VERSION, 118);
+        // v119 — Hearth and building changes.
+        assert_eq!(super::PROTOCOL_VERSION, 119);
     }
 
     #[test]
@@ -4593,7 +4602,8 @@ mod tests {
         // v116 — Tier 3 S17: ChatDeliverPacket.room_shared (the room notice).
         // v117 — guardian copy GC-2: InputPacket.chat_copied, ChatDeliverPacket.from_copied, PlayerEventType::ChatCopied.
         // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
-        assert_eq!(PROTOCOL_VERSION, 118);
+        // v119 — Hearth and building changes.
+        assert_eq!(PROTOCOL_VERSION, 119);
     }
 
     fn sample_accept() -> JoinAcceptPacket {
@@ -5149,6 +5159,12 @@ mod tests {
         let (_, blimp_payload) = deserialize_header(&bytes).unwrap();
         assert_eq!(safe_deserialize::<ItemActionPacket>(blimp_payload).unwrap(), blimp);
         assert_eq!(&blimp_payload[4..8], &20u32.to_le_bytes(), "PlaceBlimp = 20");
+        let stop = ItemActionPacket { action: ItemAction::PlanStop { ticket: [77; 16] }, ..blimp };
+        let bytes = serialize_packet(PacketType::ItemAction, &stop);
+        let (_, stop_payload) = deserialize_header(&bytes).unwrap();
+        assert_eq!(safe_deserialize::<ItemActionPacket>(stop_payload).unwrap(), stop);
+        assert_eq!(&stop_payload[4..8], &21u32.to_le_bytes(), "PlanStop = 21");
+        assert_eq!(&stop_payload[8..24], &[77; 16]);
         assert_eq!(EntityKind::Blimp as u32, 40, "EntityKind::Blimp = 40");
         assert_eq!(&payload[8..12], &0x0102_0304u32.to_le_bytes(), "the upload");
         assert_eq!(&payload[12..16], &(-7i32).to_le_bytes(), "the anchor");
@@ -5608,6 +5624,7 @@ mod tests {
                 furnace: Some(FurnaceView { smelt_progress: 40, smelt_total: 200, fuel_ticks_remaining: 1500, lit: true }),
                 refused: None,
                 window_event: 0x0102_0304,
+                plan_stops: [Some(crate::plan_stop::Offer { anchor: [-4, 5, 6], ticket: [77; 16] }), None],
             };
             let bytes = serialize_packet(PacketType::ContainerOpened, &pkt);
             assert_eq!(bytes[0], 65, "wire-stable tag");
@@ -5615,8 +5632,10 @@ mod tests {
             assert_eq!(ptype, PacketType::ContainerOpened);
             assert_eq!(safe_deserialize::<ContainerOpenedPacket>(payload).unwrap(), pkt);
             assert_eq!(&payload[12..16], &index.to_le_bytes(), "ContainerKind variant {index}");
-            // v78 — the opened view's window event closes the packet.
-            assert_eq!(&payload[payload.len() - 4..], &0x0102_0304u32.to_le_bytes(), "window_event (v78)");
+            // v119 — two option tags, one anchor and one ticket follow the window event.
+            let n = payload.len();
+            assert_eq!(&payload[n - 34..n - 30], &0x0102_0304u32.to_le_bytes(), "window_event (v78)");
+            assert_eq!(&payload[n - 17..n - 1], &[77; 16]);
         }
         for (refusal, index) in [
             (OpenRefusal::OutOfReach, 0u8),
@@ -5632,6 +5651,7 @@ mod tests {
                 furnace: None,
                 refused: Some(refusal),
                 window_event: 0,
+                plan_stops: [None; 2],
             };
             let bytes = serialize_packet(PacketType::ContainerOpened, &pkt);
             let (_, payload) = deserialize_header(&bytes).unwrap();
@@ -5647,6 +5667,7 @@ mod tests {
                 furnace: None,
                 refused: None,
                 window_event: 0,
+                plan_stops: [None; 2],
             };
             let bytes = serialize_packet(PacketType::ContainerOpened, &pkt);
             let (_, payload) = deserialize_header(&bytes).unwrap();

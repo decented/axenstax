@@ -1881,6 +1881,12 @@ impl GameServer {
         // Live server render distance (Spec 39 — was the `RENDER_DISTANCE` const).
         let rd = self.render_distance;
 
+        // The selected rules and the personal-record check below must see
+        // the same generation as the open. A bound restore remains read-only.
+        #[cfg(not(target_arch = "wasm32"))]
+        if !restoring {
+            crate::save_transaction::recover(&crate::save::world_dir(&self.world_name))?;
+        }
         self.load_meta_rules();
 
         // Ordinary servers retain the primary-only policy. An imported local
@@ -4123,7 +4129,7 @@ impl GameServer {
     /// BRIDGE: ServerPlayer doesn't match PlayerSlot — save uses raw fields.
     /// When GameServer becomes truly authoritative, unify the save path.
     /// Native-only for now; the WASM single-player path still autosaves
-    /// through the client's `save::save_world_wasm` (IndexedDB upload). Once
+    /// through the client's `web_save` module (IndexedDB). Once
     /// single-player routes through HostedServer on WASM we'll add a WASM
     /// branch here.
     /// Returns whether the save landed.
@@ -4157,27 +4163,9 @@ impl GameServer {
 
     /// [`save`](Self::save), reporting failure instead of only logging it.
     ///
-    /// Same write discipline as the client save (`save::write_world_folder`):
-    /// every file goes through tmp + rename, so a crash or full disk never
-    /// leaves a torn file. Chunks are written FIRST (no per-file fsync, one
-    /// directory fsync at the end), then `world.dat` — except on a world's first
-    /// save (`save::is_first_save`), which stages its chunks in `chunks.new/` and
-    /// publishes them only after `world.dat` (`save::write_first_save`): cut
-    /// short, the world is still new or whole, never holed, and any chunk that
-    /// fails fails it before `world.dat`. A mined-out chunk's file is deleted by
-    /// the client's rule (`save::partition_chunks_for_save`: read or written this
-    /// session, now all-air and really emptied). On a later save every chunk is attempted
-    /// and each failure is logged with its path; any failure makes the save
-    /// return `Err`. `world.dat` is still written when SOME chunks failed: the
-    /// good chunks have already been renamed in, so skipping it would leave
-    /// players, inventories and block entities from the last save beside newer
-    /// chunks — and a chunk path that fails every time would freeze them for
-    /// good (item loss / duplication on restart). Only when EVERY chunk write
-    /// failed (likely a dead disk) is `world.dat` skipped, leaving the last
-    /// consistent pair untouched. `exhibits.json` is a sidecar for the
-    /// Operator Console, written after `world.dat`; its failure is logged but
-    /// doesn't fail the save. The joiners' sidecars are staged before all of it
-    /// and published once `world.dat` has committed (`joiner_stage`).
+    /// First saves stage a complete set of chunks. Later saves use the same
+    /// undo journal as the client, including removed sections. Joiners stage
+    /// before any live file changes. The console exhibit list is best effort.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn try_save(&self) -> Result<(), String> {
         self.try_save_selected(self.selected_local_personal.as_ref())
@@ -4217,10 +4205,14 @@ impl GameServer {
         if !refused.is_empty() {
             return Err(refused.join("; "));
         }
-        if !joiner_rows.is_empty() {
-            crate::joiner_stage::stage(&dir, &joiner_rows, &encoded)?;
+        let mut stage = |bytes: &[u8]| {
+            if joiner_rows.is_empty() { Ok(()) } else { crate::joiner_stage::stage(&dir, &joiner_rows, bytes) }
+        };
+        if first_save {
+            // With no live generation to replace, stage before preparing chunks.
+            stage(&encoded)?;
         }
-        let committed = self.commit_world_files(&dir, &encoded, first_save);
+        let committed = self.commit_world_files(&dir, &encoded, first_save, &mut stage);
         // Whichever way that went, the disk says whether this save's world.dat
         // committed, and so whether its sidecars publish or drop.
         let published = self.settle_joiner_stage();
@@ -4540,82 +4532,17 @@ impl GameServer {
 
     /// The chunks, then `world.dat`, then the exhibits file; see [`Self::try_save`].
     #[cfg(not(target_arch = "wasm32"))]
-    fn commit_world_files(&self, dir: &std::path::Path, encoded: &[u8], first_save: bool) -> Result<(), String> {
-        let chunks_dir = dir.join("chunks");
-        let world_dat = dir.join("world.dat");
-
-        // Spec 02 §7.5 — loaded + evicted chunks, written before the commit point.
-        let mut chunk_attempts = 0usize;
-        let mut chunk_failures = 0usize;
-        let mut first_failure: Option<String> = None;
+    fn commit_world_files(
+        &self, dir: &std::path::Path, encoded: &[u8], first_save: bool, before_commit: &mut crate::save::BeforeCommit<'_>,
+    ) -> Result<(), String> {
         if first_save {
-            // A world's FIRST save (the tick-0 save) stages its chunks and
-            // publishes them only after world.dat (`save::write_first_save`):
-            // a server killed mid-save leaves a world still new or a whole one —
-            // never chunks without a world.dat (refused at every boot), nor some
-            // of a column's chunks (holes no load ever fills). Any chunk that
-            // can't be written fails it before world.dat.
             crate::save::write_first_save(
-                dir,
-                &self.world,
-                encoded,
-                // The server never reads or clears the client's autosave.
-                crate::save::AtCommit::KeepAutosave,
-                // Every held chunk, pristine columns included, like the later
-                // saves below: a Keep checkpoint binds each held section to its
-                // file (Spec 02 §7.5.1).
-                crate::save::ChunksToWrite::EveryHeldChunk,
+                dir, &self.world, encoded, crate::save::AtCommit::KeepAutosave, crate::save::ChunksToWrite::EveryHeldChunk,
             )?;
         } else {
-            // A mined-out chunk's file is deleted, by the client's rule
-            // (`save::partition_chunks_for_save`): only for a chunk this session
-            // read from disk or wrote, now all-air and really emptied. Without it
-            // a mined-out chunk came back after a restart. A file the session
-            // never read is left alone.
-            let (_, to_delete) = crate::save::partition_chunks_for_save(&self.world);
-            for (cx, cy, cz) in to_delete {
-                let path = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-                if let Err(e) = std::fs::remove_file(&path)
-                    && e.kind() != std::io::ErrorKind::NotFound
-                {
-                    log::warn!("Server save: stale chunk delete failed ({}): {e}", path.display());
-                }
-            }
-            std::fs::create_dir_all(&chunks_dir)
-                .map_err(|e| format!("mkdir {}: {e}", chunks_dir.display()))?;
-            #[cfg(test)]
-            crate::save::save_cut(0)?;
-            // Every held chunk, pristine columns included, unlike the client's
-            // save (`World::saved_chunks`): the Keep checkpoint binds each held
-            // section to its file and its restore generates nothing (Spec 02
-            // §7.5.1).
-            for ((cx, cy, cz), chunk) in self.world.persistable_chunks() {
-                if chunk.is_empty() { continue; }
-                chunk_attempts += 1;
-                let path = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-                match crate::save::write_atomic_nosync(&path, &self.world.chunk_record_bytes((cx, cy, cz), chunk)) {
-                    // Known on disk from here: a later save may delete it once mined out.
-                    Ok(()) => {
-                        self.world.note_disk_chunk((cx, cy, cz));
-                        // Test only: the process is killed after this many chunk files, before world.dat.
-                        #[cfg(test)]
-                        crate::save::save_cut(chunk_attempts - chunk_failures)?;
-                    }
-                    Err(e) => {
-                        log::error!("Server save: chunk write failed ({}): {e}", path.display());
-                        chunk_failures += 1;
-                        first_failure.get_or_insert(e);
-                    }
-                }
-            }
-            crate::save::sync_dir(&chunks_dir);
-            if chunk_failures > 0 && chunk_failures == chunk_attempts {
-                return Err(format!(
-                    "all {chunk_failures} chunk write(s) failed, world.dat not updated; first: {}",
-                    first_failure.unwrap_or_default()
-                ));
-            }
-            crate::save::write_atomic(&world_dat, encoded)?;
+            crate::save_transaction::write(
+                dir, crate::save_transaction::Target::Dedicated, &self.world, encoded, None, before_commit,
+            )?;
         }
 
         // Creator-gallery (Spec 2026-06-19 §9) — write an `exhibits.json` sidecar
@@ -4630,12 +4557,7 @@ impl GameServer {
             }
             Err(e) => log::warn!("exhibits.json sidecar serialise failed ({}): {e}", exhibits_path.display()),
         }
-        match first_failure {
-            Some(first) => Err(format!(
-                "{chunk_failures} of {chunk_attempts} chunk write(s) failed (world.dat written); first: {first}"
-            )),
-            None => Ok(()),
-        }
+        Ok(())
     }
 }
 
@@ -4772,13 +4694,11 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// T0-7 — a chunk write failure is reported (with the chunk's path), not
-    /// swallowed. While other chunks still save, `world.dat` IS written so
-    /// player/block-entity state never falls behind chunks already renamed in;
-    /// only when every chunk fails is `world.dat` left alone.
+    /// A single failed write must preserve both sections and the previous world record.
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
-    fn server_save_reports_chunk_failure_and_keeps_world_dat_in_step() {
+    fn server_save_rolls_back_every_chunk_on_one_failure() {
+        let _g = crate::save::WorldsRootGuard::new("server-atomic-chunk-failure");
         let name = "__test_server_atomic_save_chunk_failure__";
         let dir = crate::save::world_dir(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -4793,23 +4713,26 @@ mod tests {
         // where a chunk's tmp file must go makes that write fail.
         std::fs::create_dir_all(dir.join("chunks/0_4_0.chunk.tmp")).unwrap();
 
-        // One of several chunks fails: Err names it, world.dat still written.
-        std::fs::remove_file(dir.join("world.dat")).unwrap();
+        let before = fs_snapshot(&dir);
+        fn fs_snapshot(dir: &std::path::Path) -> [Vec<u8>; 3] {
+            ["world.dat", "chunks/0_4_0.chunk", "chunks/2_4_0.chunk"].map(|p| std::fs::read(dir.join(p)).unwrap())
+        }
+        server.world.set_block(3, 64, 5, crate::block::STONE);
+        server.world.set_block(40, 64, 5, crate::block::STONE);
         let err = server.try_save().expect_err("a failed chunk write must fail the save");
         assert!(err.contains("0_4_0.chunk"), "error names the chunk path: {err}");
-        assert!(dir.join("world.dat").is_file(), "world.dat must keep step with the chunks that saved");
+        assert_eq!(fs_snapshot(&dir), before);
 
-        // Every chunk fails: world.dat is left alone.
-        for e in std::fs::read_dir(dir.join("chunks")).unwrap().filter_map(|e| e.ok()) {
-            let file = e.file_name().to_string_lossy().into_owned();
-            if file.ends_with(".chunk") {
-                std::fs::create_dir_all(dir.join("chunks").join(format!("{file}.tmp"))).unwrap();
-            }
+        std::fs::create_dir(dir.join("chunks/2_4_0.chunk.tmp")).unwrap();
+        assert!(server.try_save().is_err());
+        assert_eq!(fs_snapshot(&dir), before);
+        for name in ["0_4_0", "2_4_0"] {
+            std::fs::remove_dir(dir.join(format!("chunks/{name}.chunk.tmp"))).unwrap();
         }
-        std::fs::remove_file(dir.join("world.dat")).unwrap();
-        let err = server.try_save().expect_err("all chunks failing must fail the save");
-        assert!(err.contains("not updated"), "{err}");
-        assert!(!dir.join("world.dat").exists(), "no world.dat when no chunk saved");
+        server.try_save().unwrap();
+        let after = fs_snapshot(&dir);
+        assert_ne!(after[1], before[1]);
+        assert_ne!(after[2], before[2]);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

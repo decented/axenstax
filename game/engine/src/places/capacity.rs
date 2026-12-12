@@ -11,6 +11,18 @@ pub const CROP_KIND_CELLS: u32 = 16;
 /// A scan saves each kind's per-column count as at most this.
 pub const CROP_SAVE_CAP: u32 = 16;
 
+/// The most capacity the place can supply, even with every condition met.
+/// The Hearth uses this to distinguish a slow tide from a missing ingredient.
+pub fn ceiling(rung: Rung) -> u16 {
+    match rung {
+        Rung::Food => 2 * FOOD_CROPS.len() as u16 + 3 + 2 + 2,
+        Rung::Wood => wood(3, 0x7f).0,
+        Rung::Stone => stone(3),
+        Rung::Iron => iron(3),
+        Rung::Air => air(2),
+    }
+}
+
 /// The figures an ask condition reads (T §4.7, §5.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Gaps {
@@ -40,6 +52,8 @@ pub struct CountReads {
     pub stone_mills: u8,
     pub bloomeries: u8,
     pub gas_works: u8,
+    /// At least one machine counted through its stock after its output window expired.
+    pub stocked: bool,
     pub commons_stone: bool,
     pub shelf_filled: bool,
 }

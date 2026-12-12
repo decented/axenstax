@@ -28,6 +28,15 @@ On a crafting table, arrange six cobblestone, two iron ingots and a piston.
 
 Stand the mill on natural stone or deepslate, and put a chest directly above it. When powered it makes one cobblestone every 100 ticks, about five seconds. The ground under it stays in place.
 
+## When the chest is full
+
+A mill counts for one world day after making something. After that, it can keep helping while it rests. Leave the power on and keep it ready to work.
+
+- A **Stone Mill** needs its natural bed and a chest full of cobblestone.
+- A **Sawmill** needs a grove with a grown tree it can fell. The chest must hold only planks, at least half a chest in all, with too little space for that tree’s whole batch. Mixed planks are fine.
+
+You can leave that supply for the next person. A new mill must make something before it counts. Filling a chest with unrelated items will only block the mill.
+
 ## Who can take a mill down
 
 In a place, the founder and members of at least three lived days can break a mill. Guests leave it standing. Plot and Commons permissions still apply.

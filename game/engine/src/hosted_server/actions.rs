@@ -287,7 +287,7 @@ impl HostedServer {
                         // seat stays (`strict_item.rs`).
                         // Tier 3 S6b-2 (plan final §4.4 step 1, §8) — nor starts a joined Auto build: the same
                         // world-fact `NotHere`, before any offer is touched.
-                        protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } => {
+                        protocol::ItemAction::PlanCopy { .. } | protocol::ItemAction::PlanBuild { .. } | protocol::ItemAction::PlanStop { .. } => {
                             if !self.serve_strict_plan_copy(i, packet.action, &req) { return; }
                         }
                         // Tier 3 S9-9 (v113) — a Great Works op (`works_view.rs`, served in `strict_item.rs`).

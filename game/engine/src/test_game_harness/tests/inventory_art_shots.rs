@@ -126,6 +126,10 @@ fn inventory_art_review_shots() {
                                 &chest,
                                 &p.inventory,
                                 (0, 0, 0),
+                                0,
+                                &vp,
+                                &[],
+                                None,
                             );
                         }
                         _ => {

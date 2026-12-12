@@ -303,17 +303,40 @@ pub(crate) fn effective_gain(volume: f32, muted: bool) -> f32 {
     v * v
 }
 
+/// The step sound is one mono sample. Mix coincident footsteps once per
+/// frame, but advance every due seat so a walker cannot silence a runner.
+pub(crate) fn footstep_due(
+    seats: &mut [crate::player_slot::PlayerSlot],
+    inputs: &[crate::player_intent::PlayerIntent],
+    now: web_time::Instant,
+) -> bool {
+    let mut due = false;
+    for (seat, input) in seats.iter_mut().zip(inputs) {
+        let player = &seat.player;
+        if seat.combat.dead || seat.seated() || !player.on_ground || player.flying || player.in_water
+            || player.velocity.x.hypot(player.velocity.z) <= 0.01
+        {
+            continue;
+        }
+        let sprinting = input.sprint && seat.shield_ticks == 0 && !seat.sighting;
+        let interval = web_time::Duration::from_millis(if sprinting { 350 } else { 450 });
+        if seat.last_footstep.is_none_or(|t| now.saturating_duration_since(t) >= interval) {
+            seat.last_footstep = Some(now);
+            due = true;
+        }
+    }
+    due
+}
+
 // ─── Native audio (rodio) ────────────────────────────────────────────────────
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use super::{effective_gain, render_mix, Sound, SAMPLE_RATE};
     use rodio::Source;
-    use std::time::{Duration, Instant};
 
     pub struct AudioEngine {
         _stream: Option<rodio::OutputStream>,
         stream_handle: Option<rodio::OutputStreamHandle>,
-        last_footstep: Instant,
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -327,14 +350,14 @@ mod native {
                     (None, None)
                 }
             };
-            Self { _stream: stream, stream_handle, last_footstep: Instant::now(), gain: 1.0 }
+            Self { _stream: stream, stream_handle, gain: 1.0 }
         }
 
         /// No caller — `new()` already falls back to silent internally on
         /// init failure, so an explicit silent constructor is redundant today.
         #[allow(dead_code)]
         pub fn new_silent() -> Self {
-            Self { _stream: None, stream_handle: None, last_footstep: Instant::now(), gain: 1.0 }
+            Self { _stream: None, stream_handle: None, gain: 1.0 }
         }
 
         /// Apply the persisted master volume (`0..=1`) and mute switch.
@@ -361,13 +384,7 @@ mod native {
         /// One bite of food (the eating presentation, `eating.rs`).
         pub fn play_munch(&self) { self.play(Sound::Munch); }
 
-        pub fn play_footstep(&mut self, sprinting: bool) {
-            let interval = if sprinting { Duration::from_millis(350) } else { Duration::from_millis(450) };
-            if self.last_footstep.elapsed() >= interval {
-                self.play(Sound::Footstep);
-                self.last_footstep = Instant::now();
-            }
-        }
+        pub fn play_footstep(&self) { self.play(Sound::Footstep); }
 
         fn play(&self, sound: Sound) {
             self.play_scaled(sound, 1.0);
@@ -392,9 +409,7 @@ mod native {
 mod wasm {
     use super::{effective_gain, render_mix, Sound, SAMPLE_RATE};
     use std::cell::RefCell;
-    use std::time::Duration;
     use wasm_bindgen::JsCast;
-    use web_time::Instant;
 
     pub struct AudioEngine {
         ctx: Option<web_sys::AudioContext>,
@@ -402,7 +417,6 @@ mod wasm {
         master: Option<web_sys::GainNode>,
         /// Rendered `AudioBuffer`s, one slot per [`Sound`] (filled lazily).
         buffers: RefCell<Vec<Option<web_sys::AudioBuffer>>>,
-        last_footstep: Instant,
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -448,7 +462,6 @@ mod wasm {
                 ctx,
                 master,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
-                last_footstep: Instant::now(),
                 gain: 1.0,
             }
         }
@@ -459,7 +472,6 @@ mod wasm {
                 ctx: None,
                 master: None,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
-                last_footstep: Instant::now(),
                 gain: 1.0,
             }
         }
@@ -489,13 +501,7 @@ mod wasm {
         /// One bite of food (the eating presentation, `eating.rs`).
         pub fn play_munch(&self) { self.play(Sound::Munch); }
 
-        pub fn play_footstep(&mut self, sprinting: bool) {
-            let interval = if sprinting { Duration::from_millis(350) } else { Duration::from_millis(450) };
-            if self.last_footstep.elapsed() >= interval {
-                self.play(Sound::Footstep);
-                self.last_footstep = Instant::now();
-            }
-        }
+        pub fn play_footstep(&self) { self.play(Sound::Footstep); }
 
         /// The cached `AudioBuffer` for `sound`, rendering it on first use.
         fn buffer_for(&self, ctx: &web_sys::AudioContext, sound: Sound) -> Option<web_sys::AudioBuffer> {
@@ -564,6 +570,33 @@ pub use wasm::AudioEngine;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn staggered_seats_keep_their_own_walk_and_sprint_rhythm() {
+        use crate::{player_intent::PlayerIntent, player_slot::PlayerSlot};
+        let mut seats = [PlayerSlot::new(0, glam::Vec3::ZERO, 1.0), PlayerSlot::new(1, glam::Vec3::ZERO, 1.0)];
+        let inputs = [PlayerIntent::default(), PlayerIntent { sprint: true, ..Default::default() }];
+        for slot in &mut seats {
+            slot.player.on_ground = true;
+            slot.player.flying = false;
+        }
+        let start = web_time::Instant::now();
+        let at = |ms| start + web_time::Duration::from_millis(ms);
+        seats[0].player.velocity.x = 0.2;
+        assert!(footstep_due(&mut seats, &inputs, start));
+        seats[1].player.velocity.z = 0.3;
+        assert!(footstep_due(&mut seats, &inputs, at(100)));
+        assert!(!footstep_due(&mut seats, &inputs, at(449)));
+        assert!(footstep_due(&mut seats, &inputs, at(450)), "both are due");
+        assert!(seats.iter().all(|s| s.last_footstep == Some(at(450))));
+        seats[0].player.velocity.x = 0.0;
+        assert!(footstep_due(&mut seats, &inputs, at(800)), "runner only");
+        assert!(!footstep_due(&mut seats, &inputs, at(900)), "walker has stopped");
+        seats[1].sighting = true;
+        assert!(!footstep_due(&mut seats, &inputs, at(1150)), "sighting prevents a sprint");
+        seats[1].player.on_ground = false;
+        assert!(!footstep_due(&mut seats, &inputs, at(1350)), "airborne");
+    }
 
     #[test]
     fn every_sound_has_a_recipe_and_renders_audible_samples() {

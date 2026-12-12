@@ -142,7 +142,7 @@ impl HostedServer {
         self.server.players[i].last_window_op_seq = op_seq;
         self.complete_typed_result(i, action, ActionFate::Accepted, result);
         let kind = cw::ContainerKind::of_block(self.server.world.get_block(cell[0], cell[1], cell[2])).unwrap_or(cw::ContainerKind::Dispenser);
-        let pkt = protocol::ContainerOpenedPacket { cell, kind, slots: Vec::new(), furnace: None, refused: Some(why), window_event: 0 };
+        let pkt = protocol::ContainerOpenedPacket { cell, kind, slots: Vec::new(), furnace: None, refused: Some(why), window_event: 0, plan_stops: [None; 2] };
         self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::ContainerOpened, &pkt));
         self.strict_fold_holds(i, "container open")
     }
@@ -201,7 +201,7 @@ impl HostedServer {
         sp.last_window_op_seq = op.op_seq;
         let window_event = prepared.commit(sp, now);
         self.complete_typed_result(i, action, ActionFate::Accepted, result);
-        let pkt = protocol::ContainerOpenedPacket { cell, kind, slots, furnace, refused: None, window_event };
+        let pkt = protocol::ContainerOpenedPacket { cell, kind, slots, furnace, refused: None, window_event, plan_stops: [None; 2] };
         self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::ContainerOpened, &pkt));
         self.strict_fold_holds(i, "container open")
     }

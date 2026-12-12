@@ -1,7 +1,7 @@
 //! Tier 3 S1 step 4b — interrupted saves (T §11.2): a save cut after any number of chunk writes and
 //! before `world.dat`, at each of the three sites that write chunks and then commit
 //! (`save::write_world_folder_encoded`, `save::autosave_world_with`, `GameServer::commit_world_files`),
-//! through the test-only `save::SAVE_CUT_AFTER_CHUNKS`. What each leaves: a Place's Hearth cell
+//! through the test-only `save::LEGACY_CUT_AFTER_CHUNKS`. What each leaves: a Place's Hearth cell
 //! that holds no Hearth (the Place is Removed on the record's lived day, a village loses its
 //! hearth), a Hearth no standing Place names (an ordinary block), and a keg-lighter row with no
 //! burning keg (dropped).
@@ -15,7 +15,7 @@ use crate::places::hearth::Placement;
 use crate::places::state::{Member, PlaceKey, PlaceKind};
 use crate::places_edit::{self, HearthEdit};
 use crate::player_slot::PlayerSlot;
-use crate::save::{self, WorldsRootGuard, SAVE_CUT_AFTER_CHUNKS};
+use crate::save::{self, WorldsRootGuard, LEGACY_CUT_AFTER_CHUNKS};
 use crate::server::GameServer;
 use crate::world::World;
 
@@ -74,9 +74,9 @@ impl Rig {
 
     /// A save the process was killed in, after `after` chunk files and before `world.dat`.
     pub(super) fn save_cut_after(&mut self, after: usize) {
-        SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(after)));
+        LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(after)));
         let result = self.save();
-        SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+        LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
         assert!(result.is_err(), "{:?}: the save was cut short, not made", self.site);
     }
 

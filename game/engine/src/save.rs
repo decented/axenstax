@@ -1876,12 +1876,12 @@ thread_local! {
         const { std::cell::Cell::new(None) };
 }
 
-/// Test hook: a later save (not a first one) stops after this many chunk files are
-/// written, on this thread, before `world.dat` (the commit point), as if the process were
-/// killed there: `write_world_folder_encoded`, `autosave_world_with` and the server's
-/// `commit_world_files`. `Some(0)` stops before the first chunk file.
+// Test hooks for later saves. Zero stops before the first chunk record.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 thread_local! {
+    // Fixtures which need the older, mixed generation left by pre-journal builds.
+    pub(crate) static LEGACY_CUT_AFTER_CHUNKS: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
     pub(crate) static SAVE_CUT_AFTER_CHUNKS: std::cell::Cell<Option<usize>> =
         const { std::cell::Cell::new(None) };
 }
@@ -1889,7 +1889,7 @@ thread_local! {
 /// `Err` when the test hook says a save stops once `written` chunk files are written.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn save_cut(written: usize) -> Result<(), String> {
-    if SAVE_CUT_AFTER_CHUNKS.with(|c| c.get()) == Some(written) {
+    if SAVE_CUT_AFTER_CHUNKS.get() == Some(written) || LEGACY_CUT_AFTER_CHUNKS.get() == Some(written) {
         Err(format!("save cut short after {written} chunk file(s) (test)"))
     } else {
         Ok(())
@@ -2068,6 +2068,7 @@ pub fn restore_offhand(saved: Option<&Vec<SavedSlot>>, index: usize) -> Option<I
 /// loaded chunk made each save, each world open and the session's memory grow
 /// with every column the player had walked past).
 #[cfg(not(target_arch = "wasm32"))]
+#[cfg(test)]
 pub(crate) fn partition_chunks_for_save(
     world: &World,
 ) -> (Vec<(i32, i32, i32)>, Vec<(i32, i32, i32)>) {
@@ -2077,14 +2078,18 @@ pub(crate) fn partition_chunks_for_save(
         .filter(|(_, chunk)| !chunk.is_empty())
         .map(|(key, _)| key)
         .collect();
+    (write, deleted_chunks(world))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn deleted_chunks(world: &World) -> Vec<(i32, i32, i32)> {
     // A `persist` chunk is always in a column `saved_chunks` keeps, so this is
     // the same set it would name.
-    let delete = world
+    world
         .persistable_chunks()
         .filter(|(key, chunk)| chunk.is_empty() && chunk.persist() && world.knows_disk_chunk(*key))
         .map(|(key, _)| key)
-        .collect();
-    (write, delete)
+        .collect()
 }
 
 /// Which chunks a world-folder save writes (Spec 02 §7.5.1).
@@ -2102,7 +2107,7 @@ pub(crate) enum ChunksToWrite {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn chunks_to_write(world: &World, which: ChunksToWrite) -> Box<dyn Iterator<Item = ((i32, i32, i32), &Chunk)> + '_> {
+pub(crate) fn chunks_to_write(world: &World, which: ChunksToWrite) -> Box<dyn Iterator<Item = ((i32, i32, i32), &Chunk)> + '_> {
     match which {
         ChunksToWrite::ChangedColumns => Box::new(world.saved_chunks()),
         ChunksToWrite::EveryHeldChunk => Box::new(world.persistable_chunks()),
@@ -2112,8 +2117,8 @@ fn chunks_to_write(world: &World, which: ChunksToWrite) -> Box<dyn Iterator<Item
 /// True when `dir` holds nothing of a saved world yet — no `world.dat` and no
 /// `chunks/*.chunk` — so the save about to run is the world's FIRST, written by
 /// [`write_first_save`] (`write_world_folder`, `GameServer::try_save`). Every
-/// later save writes its chunks into `chunks/` and `world.dat` last, its commit
-/// point. When the folder can't be checked this is `false`: the usual order.
+/// later save protects the existing files with an undo journal. When the
+/// folder cannot be checked, this returns `false` so the checks still run.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn is_first_save(dir: &std::path::Path) -> bool {
     matches!(dir.join("world.dat").try_exists(), Ok(false))
@@ -2335,8 +2340,7 @@ fn refuse_world_write(dir: &std::path::Path) -> Result<(), String> {
 /// It does NOT bump `meta.version` or update proof-of-play stats — callers that
 /// need those (i.e. the live-game `save_world`) do so themselves after the call.
 ///
-/// Chunk deletion (for mined-out air chunks from an in-progress live world) is
-/// also the caller's responsibility; it is not needed for a fresh import.
+/// Later saves include mined-out sections and metadata in the undo journal.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn write_world_folder(
     name: &str,
@@ -2382,47 +2386,16 @@ fn write_world_folder_encoded(
     refuse_world_write(&dir)?;
     finish_staged_first_save(&dir)?;
     crate::joiner_stage::settle(&dir, crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
-    before_commit(encoded)?;
-
     if is_first_save(&dir) {
+        before_commit(encoded)?;
         write_first_save(&dir, world, encoded, at_commit, ChunksToWrite::ChangedColumns)?;
         return save_world_meta(name, meta);
     }
-
-    // Spec 02 §7.5 — loaded + evicted chunks of the columns that differ from
-    // generation (§7.5.1: a pristine column is not written; the next load
-    // generates it). Written FIRST (tmp + rename, one
-    // directory fsync at the end — review S2), so `world.dat` below is the commit
-    // point: a crash before it leaves the old world.dat with new-or-old chunks,
-    // never new block-entity state over old block data.
-    let chunks_dir = dir.join("chunks");
-    fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir: {e}"))?;
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    let mut written = 0usize;
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    save_cut(written)?;
-    for ((cx, cy, cz), chunk) in world.saved_chunks() {
-        if chunk.is_empty() {
-            continue;
-        }
-        let filename = format!("{cx}_{cy}_{cz}.chunk");
-        let path = chunks_dir.join(&filename);
-        let bytes = world.chunk_record_bytes((cx, cy, cz), chunk);
-        write_atomic_nosync(&path, &bytes).map_err(|e| format!("write chunk {filename}: {e}"))?;
-        world.note_disk_chunk((cx, cy, cz));
-        #[cfg(all(test, not(target_arch = "wasm32")))]
-        {
-            written += 1;
-            save_cut(written)?;
-        }
-    }
-    sync_dir(&chunks_dir);
-
-    write_atomic(&dir.join("world.dat"), encoded)?;
-    world_dat_committed(&dir, at_commit);
-    save_world_meta(name, meta)?;
-
-    Ok(())
+    let target = match at_commit {
+        AtCommit::KeepAutosave => crate::save_transaction::Target::Manual,
+        AtCommit::DropAutosave => crate::save_transaction::Target::Supersede,
+    };
+    crate::save_transaction::write(&dir, target, world, encoded, Some(meta), before_commit)
 }
 
 /// Save the world to disk. Leaves any crash-recovery autosave alone; the live
@@ -2724,10 +2697,8 @@ fn save_world_at(
     // committed first save below and the stale-chunk deletes after it.
     let encoded = crate::save_format::encode_world_save(&save)?;
     crate::save_format::check_world_dat_size(&encoded)?;
-    // A committed first save cut short is published before any delete below,
-    // so a chunk mined out since can't come back with it.
+    crate::save_transaction::recover(&dir)?;
     finish_staged_first_save(&dir)?;
-    let chunks_dir = dir.join("chunks");
 
     // Increment version counter + flush proof-of-play stats into meta BEFORE
     // the folder write so world_meta.json on disk matches the live state.
@@ -2742,17 +2713,6 @@ fn save_world_at(
     meta.total_work = world.total_work;
     meta.total_ticks = world.total_ticks;
 
-    // Delete stale air-chunk files before writing new ones: a chunk that's
-    // been fully mined out (all-air) must not resurrect from its old file.
-    // partition_chunks_for_save returns the (write, delete) split for loaded
-    // chunks — deleting only files this session read in or wrote (Spec 02 §8.4);
-    // write_world_folder then writes only the non-empty ones.
-    let (_, to_delete) = partition_chunks_for_save(world);
-    for (cx, cy, cz) in to_delete {
-        let gone = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-        let _ = crate::save_fence::commit_quiet(&gone, || fs::remove_file(&gone).map_err(|e| e.to_string()));
-    }
-
     // Delegate the actual file writes (world.dat, world_meta.json, chunks/)
     // to the shared helper so import uses the same code path.
     write_world_folder_encoded(name, &meta, &encoded, world, at_commit, before_commit)?;
@@ -2766,61 +2726,6 @@ fn save_world_at(
     let p0_z = save.player_z;
     log::info!("Saved world '{name}' v{}: {saved} chunks, {} player(s), P0 at ({:.1}, {:.1}, {:.1})",
         meta.version, players.len(), p0_x, p0_y, p0_z);
-    Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn save_world(
-    name: &str,
-    world: &World,
-    players: &[crate::player_slot::PlayerSlot],
-    seed: u32,
-    carts: &[SavedCart],
-    saved_mobs: &[SavedTamedPet],
-    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
-    authority_clock: Option<&crate::sim_clock::SavedClock>,
-) -> Result<(), String> {
-    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
-    if players.is_empty() {
-        return Err("save_world: no players to save".to_string());
-    }
-    // WASM save: the one record builder, then tar → gzip → fire-and-forget async IndexedDB write.
-    let save_data = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
-
-    // Bump version in cached meta (native increments via save_world_meta; WASM
-    // does the same via the thread_local so reloading the world comes up to date).
-    let mut meta = load_world_meta(name);
-    meta.version += 1;
-    // Seam B — stamp the owning persona (on WASM the pubkey is always present, so
-    // this claims it on first save and is a no-op thereafter).
-    meta.claim_owner(current_owner_pubkey().as_deref());
-    // Goal 1 — flush the live per-world proof-of-play stats into the meta that
-    // gets cached + packed into the world blob (Spec 2 §9.1).
-    meta.total_work = world.total_work;
-    meta.total_ticks = world.total_ticks;
-    WASM_META_CACHE.with(|c| {
-        c.borrow_mut().insert(name.to_string(), meta.clone());
-    });
-
-    // BRIDGE: web Stash blobs don't yet carry exhibit images — the browser keeps
-    // its art in a JS-side store, not on a filesystem like native. Empty here means
-    // a stashed gallery world round-trips its placements but not its image bytes.
-    // Replace when the P3 web-publish path wires the JS exhibit-image store into
-    // pack/unpack (build spec §2.3, §6.5). Native export/import already carries them.
-    let compressed = crate::wasm_save::pack_world(&meta, &save_data, world, &[])?;
-    let size = compressed.len();
-    let meta_json = serde_json::to_string(&meta)
-        .map_err(|e| format!("meta serialise: {e}"))?;
-
-    let pubkey = wasm_storage_key();
-    let name_owned = name.to_string();
-
-    wasm_bindgen_futures::spawn_local(async move {
-        match crate::wasm_save::save_world_wasm(&pubkey, &name_owned, compressed, meta_json).await {
-            Ok(_) => log::info!("WASM save OK: '{name_owned}' ({size} bytes compressed)"),
-            Err(e) => log::error!("WASM save failed for '{name_owned}': {e}"),
-        }
-    });
     Ok(())
 }
 
@@ -3294,10 +3199,17 @@ pub(crate) fn save_refusal_in(dir: &std::path::Path) -> Option<WorldSaveError> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn world_open_refusal(folder_name: &str) -> Option<String> {
     let dir = world_dir(folder_name);
-    // A world whose meta parses but names a terrain generator this build lacks
-    // is a newer build's world: the lobby must not edit, Stash, fork or open it
-    // (terrain T1 review S1).
-    save_refusal_in(&dir).map(|e| e.to_string()).or_else(|| unrunnable_generator_in(&dir).map(|(_, why)| why))
+    if let Err(why) = crate::save_transaction::recover(&dir) {
+        return Some(why);
+    }
+    read_only_refusal(&dir)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn read_only_refusal(dir: &std::path::Path) -> Option<String> {
+    // A world whose meta names an unknown terrain generator belongs to a
+    // newer build. The lobby must not edit, Stash, fork or open it.
+    save_refusal_in(dir).map(|e| e.to_string()).or_else(|| unrunnable_generator_in(dir).map(|(_, why)| why))
 }
 
 /// Web: the IndexedDB / cloud blob is checked as it is unpacked
@@ -3411,6 +3323,11 @@ fn load_world_with(name: &str, world: &mut World, at_load: AtLoad) -> Result<(Wo
     #[cfg(not(target_arch = "wasm32"))]
     crate::handover::live::authority::open_guard(&dir).map_err(|r| r.0.to_string())?;
 
+    if at_load == AtLoad::Recover {
+        crate::save_transaction::recover(&dir)?;
+    } else if crate::save_transaction::pending(&dir)? {
+        return Err("world save recovery required before reading".to_string());
+    }
     // Refuse a world whose info is damaged beyond recovery rather than load it
     // under default meta (seed 42, survival) — audit 2026-09-27. Read-only: a
     // recoverable torn meta is repaired by `world_open::open_world` once the
@@ -4510,6 +4427,7 @@ pub fn peek_world_meta(folder_name: &str) -> Result<WorldMeta, String> {
 ///   moved, so a refused world is left byte-for-byte as it was (Spec 02 §8.4).
 #[cfg(not(target_arch = "wasm32"))]
 pub fn try_load_world_meta(folder_name: &str) -> Result<WorldMeta, String> {
+    crate::save_transaction::recover(&world_dir(folder_name))?;
     let (mut meta, damage) = read_world_meta(folder_name)?;
     let Some(damage) = damage else {
         return Ok(meta);
@@ -4662,7 +4580,7 @@ pub fn load_world_meta(folder_name: &str) -> WorldMeta {
 /// from a newer build). `None` for a meta that is missing, unreadable, torn or
 /// runnable — those have their own paths.
 #[cfg(not(target_arch = "wasm32"))]
-fn unrunnable_generator_in(dir: &std::path::Path) -> Option<(WorldMeta, String)> {
+pub(crate) fn unrunnable_generator_in(dir: &std::path::Path) -> Option<(WorldMeta, String)> {
     let data = fs::read(dir.join("world_meta.json")).ok()?;
     let meta = serde_json::from_slice::<WorldMeta>(&data).ok()?;
     let why = meta.runnable().err()?;
@@ -4696,7 +4614,7 @@ fn meta_write_blocked(dir: &std::path::Path) -> Option<String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn write_world_meta_file(dir: &std::path::Path, meta: &WorldMeta) -> Result<(), String> {
+pub(crate) fn write_world_meta_file(dir: &std::path::Path, meta: &WorldMeta) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("mkdir: {e}"))?;
     let json = serde_json::to_string_pretty(meta).map_err(|e| format!("serialize meta: {e}"))?;
     write_atomic(&dir.join("world_meta.json"), json.as_bytes())
@@ -4713,6 +4631,7 @@ pub fn load_world_meta(folder_name: &str) -> WorldMeta {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn save_world_meta(folder_name: &str, meta: &WorldMeta) -> Result<(), String> {
     let dir = world_dir(folder_name);
+    crate::save_transaction::recover(&dir)?;
     if let Some(why) = meta_write_blocked(&dir) {
         log::error!("world '{folder_name}': refusing to write world_meta.json: {why}");
         return Err(format!("refusing to write world_meta.json: {why}"));
@@ -4764,7 +4683,12 @@ pub fn list_world_entries() -> Vec<WorldEntry> {
             // A world whose info is damaged (see `try_load_world_meta`) still gets a
             // card, clearly labelled, so the player knows it exists; `load_world`
             // refuses to open it.
-            let meta = if let Some(refusal) = save_refusal_in(&world_dir(&folder_name)) {
+            let meta = if let Err(why) = crate::save_transaction::recover(&entry.path()) {
+                let mut m = WorldMeta::from_folder(&folder_name, &dat_path);
+                m.display_name = format!("{folder_name} (recovery required)");
+                m.description = why;
+                m
+            } else if let Some(refusal) = save_refusal_in(&world_dir(&folder_name)) {
                 let mut m = peek_world_meta(&folder_name)
                     .ok()
                     .or_else(|| unrunnable_generator_in(&world_dir(&folder_name)).map(|(m, _)| m))
@@ -4927,6 +4851,7 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // a newer build) is never copied into a playable world, exactly as
     // `load_world` and export refuse it. A source's retained copy is the
     // retained-copy slice's job, with its own rules, not this path.
+    crate::save_transaction::recover(&source_dir)?;
     if let Some(why) = save_refusal_in(&source_dir) {
         return Err(why.to_string());
     }
@@ -5307,67 +5232,16 @@ pub(crate) fn autosave_world_with(
     let encoded = crate::save_format::encode_world_save(&save)?;
     crate::save_format::check_world_dat_size(&encoded)?;
     crate::joiner_stage::settle(&world_dir(name), crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
-    let dir = world_dir(name).join("autosave");
-    let chunks_dir = dir.join("chunks");
-    fs::create_dir_all(&chunks_dir).map_err(|e| format!("mkdir autosave: {e}"))?;
-    before_commit(&encoded)?;
-
-    let mut saved = 0u32;
-    let (to_write, to_delete) = partition_chunks_for_save(world);
-    for (cx, cy, cz) in to_delete {
-        let gone = chunks_dir.join(format!("{cx}_{cy}_{cz}.chunk"));
-        let _ = crate::save_fence::commit_quiet(&gone, || fs::remove_file(&gone).map_err(|e| e.to_string()));
-    }
-    #[cfg(all(test, not(target_arch = "wasm32")))]
-    save_cut(0)?;
-    for (cx, cy, cz) in to_write {
-        if let Some(chunk) = world.persistable_chunk(cx, cy, cz) {
-            let filename = format!("{cx}_{cy}_{cz}.chunk");
-            write_atomic_nosync(&chunks_dir.join(&filename), &world.chunk_record_bytes((cx, cy, cz), chunk))
-                .map_err(|e| format!("write autosave chunk {filename}: {e}"))?;
-            world.note_disk_chunk((cx, cy, cz));
-            saved += 1;
-            #[cfg(all(test, not(target_arch = "wasm32")))]
-            save_cut(saved as usize)?;
-        }
-    }
-    // One directory fsync for all chunk renames (review S2), then world.dat as the
-    // commit point. Atomic + fsynced — a crash mid-autosave must not leave a torn
-    // world.dat, especially since the crash-recovery loader deletes the autosave.
-    sync_dir(&chunks_dir);
-    write_atomic(&dir.join("world.dat"), &encoded)?;
-
-    // Flush the live per-world stats to the ROOT world_meta.json so a crash
-    // recovery (which seeds total_work/total_ticks from meta) doesn't roll the
-    // world-clock back to the last MANUAL save. Best-effort; the chunks above
-    // are the autosave's main payload. genesis_found_at_tick is written eagerly
-    // at genesis, so it's already current in meta.
+    let root = world_dir(name);
+    refuse_world_write(&root)?;
     let mut meta = load_world_meta(name);
     meta.total_work = world.total_work;
     meta.total_ticks = world.total_ticks;
-    let _ = save_world_meta(name, &meta);
-
-    log::info!("Autosaved world '{name}': {saved} chunks");
+    crate::save_transaction::write(
+        &root, crate::save_transaction::Target::Autosave, world, &encoded, Some(&meta), before_commit,
+    )?;
+    log::info!("Autosaved world '{name}'");
     Ok(())
-}
-
-#[cfg(target_arch = "wasm32")]
-pub fn autosave_world(
-    name: &str,
-    world: &World,
-    players: &[crate::player_slot::PlayerSlot],
-    seed: u32,
-    carts: &[SavedCart],
-    saved_mobs: &[SavedTamedPet],
-    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
-    authority_clock: Option<&crate::sim_clock::SavedClock>,
-) -> Result<(), String> {
-    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
-    // On WASM, autosave writes to the same IndexedDB store as save_world.
-    // NOTE: there is NO cloud upload here yet. The cloud-save bridge tier
-    // (tools/sites/game POST /worlds/upload) exists but is not wired into this
-    // path — that's Phase 5 of docs/foundations/2026-05-26-cloud-save-blossom.md.
-    save_world(name, world, players, seed, carts, saved_mobs, quest_world, authority_clock)
 }
 
 /// Save the live session's world ([`save_world`]) and drop the crash-recovery
@@ -5383,7 +5257,8 @@ pub fn autosave_world(
 /// used to leave it behind (review 2026-10-06). A host's save goes through
 /// [`save_world_superseding_autosave_with`], so its joiners' sidecars commit
 /// with it.
-#[cfg_attr(all(not(test), not(target_arch = "wasm32")), allow(dead_code))]
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn save_world_superseding_autosave(
     name: &str,
     world: &World,
@@ -5394,15 +5269,7 @@ pub fn save_world_superseding_autosave(
     quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
     authority_clock: Option<&crate::sim_clock::SavedClock>,
 ) -> Result<(), String> {
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        save_world_at(name, world, players, seed, carts, saved_mobs, AtCommit::DropAutosave, quest_world, authority_clock, &mut |_| Ok(()))
-    }
-    // The web keeps no separate autosave (it writes the save itself).
-    #[cfg(target_arch = "wasm32")]
-    {
-        save_world(name, world, players, seed, carts, saved_mobs, quest_world, authority_clock)
-    }
+    save_world_at(name, world, players, seed, carts, saved_mobs, AtCommit::DropAutosave, quest_world, authority_clock, &mut |_| Ok(()))
 }
 
 /// [`save_world_superseding_autosave`], running `before_commit` with the
@@ -5460,6 +5327,7 @@ pub fn load_autosave(
     // M-1: a retired world's autosave is never loaded either.
     #[cfg(not(target_arch = "wasm32"))]
     crate::handover::live::authority::open_guard(&world_dir(name)).map_err(|r| r.0.to_string())?;
+    crate::save_transaction::recover(&world_dir(name))?;
     let dir = world_dir(name).join("autosave");
     let dat_path = dir.join("world.dat");
     let data =
@@ -5488,7 +5356,16 @@ pub fn load_autosave(
 /// Delete the autosave directory for a world.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn clear_autosave(name: &str) {
-    clear_autosave_in(&world_dir(name));
+    let root = world_dir(name);
+    // Explicit discard returns to the previous manual save. A successful
+    // superseding save calls clear_autosave_in directly and keeps its records.
+    if let Err(why) = crate::save_transaction::recover(&root)
+        .and_then(|_| crate::joiner_stage::select(&root, crate::joiner_stage::Commit::WorldDat))
+    {
+        log::error!("Cannot clear recovery copy: {why}");
+        return;
+    }
+    clear_autosave_in(&root);
 }
 
 /// Delete `<folder>/autosave/`: its `world.dat` (the autosave's commit point)

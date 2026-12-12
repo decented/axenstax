@@ -67,10 +67,12 @@ pub fn query_req(sub_id: &str, kinds: &[u16], author_hex: &str) -> String {
     json!(["REQ", sub_id, filter]).to_string()
 }
 
-/// Wrap a signed event (its JSON) in the relay publish frame `["EVENT", <event>]`.
-pub fn publish_frame(event_json: &str) -> Result<String, String> {
+/// Keep the event ID alongside the frame so an unrelated OK cannot
+/// confirm or refuse this publication.
+fn publish_frame(event_json: &str) -> Result<(String, String), String> {
     let ev: serde_json::Value = serde_json::from_str(event_json).map_err(|e| e.to_string())?;
-    Ok(json!(["EVENT", ev]).to_string())
+    let id = ev["id"].as_str().filter(|s| !s.is_empty()).ok_or("missing event id")?.to_owned();
+    Ok((json!(["EVENT", ev]).to_string(), id))
 }
 
 /// Parse a relay → client frame. Total: anything unexpected → [`RelayFrame::Unknown`].
@@ -138,11 +140,29 @@ where
     }
 }
 
-/// Publish a signed command event to the relay and wait briefly for the relay's
-/// `OK`. Returns `Ok(())` once accepted (or the wait times out — relays vary in
-/// whether they `OK`; the post still landed).
-pub async fn publish_event(relay_url: &str, event_json: &str) -> Result<(), String> {
-    let frame = publish_frame(event_json)?;
+/// Local send success and a positive relay response are different. Even
+/// acceptance by a relay says nothing about a recipient reading the event.
+#[derive(Debug, PartialEq, Eq)]
+pub enum PublishReceipt {
+    Accepted,
+    Unconfirmed,
+}
+
+fn acknowledgement(frame: RelayFrame, expected: &str) -> Option<Result<PublishReceipt, String>> {
+    match frame {
+        RelayFrame::Ok { id, accepted, message } if id == expected => Some(if accepted {
+            Ok(PublishReceipt::Accepted)
+        } else {
+            Err(format!("relay rejected the event: {message}"))
+        }),
+        _ => None,
+    }
+}
+
+/// Publish a signed event. A timeout or closed stream after sending leaves
+/// the result unconfirmed. Operator announcements still make a best effort.
+pub async fn publish_event(relay_url: &str, event_json: &str) -> Result<PublishReceipt, String> {
+    let (frame, expected) = publish_frame(event_json)?;
     let (ws, _) = tokio_tungstenite::connect_async(relay_url)
         .await
         .map_err(|e| format!("connect {relay_url}: {e}"))?;
@@ -150,22 +170,19 @@ pub async fn publish_event(relay_url: &str, event_json: &str) -> Result<(), Stri
     sink.send(Message::Text(frame.into()))
         .await
         .map_err(|e| format!("send: {e}"))?;
-    // Best-effort: read up to a few frames or ~5s for an OK acknowledgement.
-    let deadline = tokio::time::timeout(Duration::from_secs(5), async {
-        while let Some(Ok(Message::Text(t))) = stream.next().await {
-            if let RelayFrame::Ok { accepted, message, .. } = parse_relay_frame(&t) {
-                return Some((accepted, message));
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(Ok(msg)) = stream.next().await {
+            if let Message::Text(t) = &msg
+                && let Some(result) = acknowledgement(parse_relay_frame(t), &expected)
+            {
+                return result;
+            }
+            if matches!(msg, Message::Close(_)) {
+                break;
             }
         }
-        None
-    })
-    .await;
-    match deadline {
-        Ok(Some((true, _))) => Ok(()),
-        Ok(Some((false, msg))) => Err(format!("relay rejected the command: {msg}")),
-        // No OK (timeout or stream end) — treat as sent; many relays don't OK.
-        Ok(None) | Err(_) => Ok(()),
-    }
+        Ok(PublishReceipt::Unconfirmed)
+    }).await.unwrap_or(Ok(PublishReceipt::Unconfirmed))
 }
 
 #[cfg(test)]
@@ -238,7 +255,8 @@ mod tests {
     #[test]
     fn publish_frame_wraps_a_signed_event() {
         let ev = r#"{"id":"x","kind":27422,"sig":"yy"}"#;
-        let frame = publish_frame(ev).unwrap();
+        let (frame, id) = publish_frame(ev).unwrap();
+        assert_eq!(id, "x");
         let v: serde_json::Value = serde_json::from_str(&frame).unwrap();
         assert_eq!(v[0], "EVENT");
         assert_eq!(v[1]["kind"], 27422);
@@ -248,5 +266,16 @@ mod tests {
     #[test]
     fn publish_frame_rejects_non_json() {
         assert!(publish_frame("not json").is_err());
+        assert!(publish_frame("{}").is_err());
+    }
+
+    #[test]
+    fn confirmation_requires_a_matching_positive_acknowledgement() {
+        let ack = |msg| acknowledgement(parse_relay_frame(msg), "expected");
+        assert_eq!(ack(r#"["NOTICE","sent"]"#), None);
+        assert_eq!(ack(r#"["OK","other",true,""]"#), None);
+        assert_eq!(ack(r#"["OK","other",false,""]"#), None);
+        assert!(ack(r#"["OK","expected",false,"refused"]"#).unwrap().is_err());
+        assert_eq!(ack(r#"["OK","expected",true,""]"#), Some(Ok(PublishReceipt::Accepted)));
     }
 }

@@ -142,7 +142,9 @@ site_tests=(
 # A linked git worktree has no .venv of its own (they are gitignored), so fall
 # back to the main checkout's venv for the same site rather than failing every
 # fresh worktree. Not a skip — the tests still run, in a venv with the right deps.
-main_checkout="$(git worktree list --porcelain 2>/dev/null | awk '/^worktree / { sub(/^worktree /, ""); print; exit }')"
+# Drain the list. An early awk exit gives git SIGPIPE on larger checkouts
+# and pipefail then aborts the entire gate before the site tests.
+main_checkout="$(git worktree list --porcelain 2>/dev/null | awk 'NR == 1 && /^worktree / { sub(/^worktree /, ""); print }')"
 
 site_venv_python() {
     local site="$1"
@@ -209,17 +211,17 @@ for spec in "${site_tests[@]}"; do
     fi
 done
 
-section "published Signet npm consumer checks"
+section "published Signet npm consumers and browser world store"
 if command -v node >/dev/null 2>&1; then
-    if node --test tools/sites/test-signet-login-package.mjs tools/sites/console/test-console-login.mjs; then
-        ok "published Signet package and console consumer contracts pass"
-        verified+=("Signet npm consumer checks")
+    if node --test tools/sites/test-signet-login-package.mjs tools/sites/console/test-console-login.mjs tools/sites/game/test-world-store.mjs; then
+        ok "published Signet consumers and browser world store pass"
+        verified+=("Signet npm consumers and browser world store")
     else
-        fail "Signet npm consumer checks failed"
+        fail "Signet npm consumer or browser world store checks failed"
         failures=$((failures + 1))
     fi
 else
-    fail "node not found — Signet npm consumer checks could NOT run"
+    fail "node not found — Signet npm consumer and browser world store checks could NOT run"
     failures=$((failures + 1))
 fi
 

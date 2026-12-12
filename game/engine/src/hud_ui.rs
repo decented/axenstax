@@ -1051,10 +1051,7 @@ pub fn draw_hurt_vignette(ctx: &egui::Context, viewport: &ViewportRect, player_i
 }
 
 /// Rolling-window performance samples surfaced in the F3 debug overlay.
-/// Only populated on WASM where the engine maintains `frame_samples` and
-/// `tick_samples` rings — perf-budget checks on PWA quad split-screen
-/// (spec 15 phase 6) read from here. `None` on platforms that don't
-/// track the samples.
+/// Native and web measure playing frames and complete logical ticks.
 #[derive(Default, Clone, Copy)]
 pub struct PerfSamples {
     /// Mean frame time (ms) over the rolling window. `None` = no samples
@@ -1062,6 +1059,8 @@ pub struct PerfSamples {
     pub frame_ms_mean: Option<f32>,
     /// Mean tick time (ms) over the rolling window.
     pub tick_ms_mean: Option<f32>,
+    /// Slowest complete logical tick, including the host's simulation.
+    pub tick_ms_worst: Option<f32>,
     /// Worst-case frame time (ms) in the window — useful for spike
     /// hunting under chunk streaming.
     pub frame_ms_worst: Option<f32>,
@@ -2251,26 +2250,15 @@ fn draw_debug_overlay(
                         )).font(font.clone()).color(color));
                     }
 
-                    // Perf line — only when the host engine populates the
-                    // sample windows. Format:
-                    //   Frame: 14.2 ms (worst 31.5) | Tick: 3.1 ms
-                    if perf.frame_ms_mean.is_some() || perf.tick_ms_mean.is_some() {
-                        let frame_part = match (perf.frame_ms_mean, perf.frame_ms_worst) {
-                            (Some(m), Some(w)) => format!("Frame: {m:.1} ms (worst {w:.1})"),
-                            (Some(m), None) => format!("Frame: {m:.1} ms"),
-                            _ => String::new(),
-                        };
-                        let tick_part = match perf.tick_ms_mean {
-                            Some(m) => format!("Tick: {m:.1} ms"),
-                            None => String::new(),
-                        };
-                        let line = match (frame_part.is_empty(), tick_part.is_empty()) {
-                            (false, false) => format!("{frame_part} | {tick_part}"),
-                            (false, true) => frame_part,
-                            (true, false) => tick_part,
-                            (true, true) => return,
-                        };
-                        ui.label(egui::RichText::new(line).font(font.clone()).color(color));
+                    // One line per window keeps spikes legible in split-screen.
+                    for (name, mean, worst) in [
+                        ("Frame", perf.frame_ms_mean, perf.frame_ms_worst),
+                        ("Tick", perf.tick_ms_mean, perf.tick_ms_worst),
+                    ] {
+                        if let (Some(m), Some(w)) = (mean, worst) {
+                            ui.label(egui::RichText::new(format!("{name}: {m:.1} ms (worst {w:.1})"))
+                                .font(font.clone()).color(color));
+                        }
                     }
 
                     // Draw-call line (Spec 39 A1) — shows the frustum-culling

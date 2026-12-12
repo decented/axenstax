@@ -80,7 +80,18 @@ When you have joined someone else's game, you can build a Plan there with **Auto
 - When the host accepts, the panel closes and says "Building «name»…". If anything changed while you were choosing, you are shown "Something here changed. Look again." and nothing is taken.
 - If your last press is still on its way, the panel says "Your last build is still on its way."
 
-**There is no Stop.** Once a build starts it runs to the end, in a friend's world and in your own. It keeps going if you leave.
+### Stopping an Auto build
+
+While your build is still going, open an ordinary chest that you can use. Use a chest where you are happy for others to find the blocks. A Commons Shelf, pack or dispenser cannot take the return.
+
+- With a mouse or touch, choose **Stop an Auto build…**. Use **Next site** if there is more than one. Check the coordinates before pressing **Stop Auto**.
+- On your controller, press **left or right on the D-pad** to choose a site. Check the coordinates, then press **A** to stop or **B** to close the chest.
+
+Only the local player who started the job, or the same signed-in player who started it in a friend’s world, can stop it. Placed blocks stay. The unused blocks you supplied go straight into the chest. Free placements give nothing back. The chest and the stopped job are saved together. If the whole return will not fit, nothing moves and the build continues. Make room and reopen the chest, or try a larger one.
+
+Leaving the world does not stop a build. If the last block goes in before you press, the build finishes normally. Builder commissions and Great Works have their own rules.
+
+### When Auto finishes
 
 **Leftover blocks drop at the build.** Blocks the build did not use are dropped beside where it stands when it finishes, not put back in your bag. Pick them up before the world is closed: blocks still lying there are gone when the world closes, as any dropped item is. If someone claims a Plot over part of the build after it starts, those cells are left out and their blocks join the leftovers.
 
@@ -105,12 +116,12 @@ Credit for a build reaches back 64 ancestors, as it does for the original.
 ## Limits in this build
 
 - A joined player can take a copy, build with Auto or be credited for a capture only as the first player at their computer and in the host's usual inventory mode, and only signed in for Auto and credit.
-- There is no Stop for an Auto build. Its leftover blocks drop where it stands, and any not picked up are gone when the world closes.
+- Stop works while an Auto build is in progress. At normal completion, leftover blocks drop at the site and disappear if the world closes before anyone collects them.
 - A build finished before this update has no Plan to copy, except a village building and a player's own build of an unchanged Plan that came with the game.
 - A copy of a player's design shows a two-word name, not the name its maker typed, and a second design can draw the same two words (there are 256 names). A village building's copy keeps its own name.
 - A copy is never a Master, so it cannot be the parent of a Save As, and a Vendor Block's direct Master listing refuses it. A Vendor Block switched from Licence mode to Master mode with a Plan that is not a Master in its slot still lists it as a Master, as it does today.
 - A world keeps about 12 MiB of different designs (a little more when builds begun before the update, builds begun while hosting with `--no-lend`, or villages take it past), and a build that would pass it cannot start until some design has no plaque and no build left. A design whose own history has passed 1 MiB cannot be built at all.
-- In the browser only the first player takes copies. A Spectator cannot take a copy. Only A and B work on a controller.
+- In the browser only the first player takes copies. A Spectator cannot take a copy. The plaque window uses A and B on a controller.
 - After a crash in the middle of a save, a plaque that was replaced at the same cell since the last whole save can give the older Plan until it is rebuilt, or, when it is the plaque's own chunk that was not written, can have no Plan or the newer build's.
 - While you host with `--no-lend` (an old option for running a second copy of the world), the world's Plan keep sleeps: no copy is taken, a build finished then has no Plan to copy afterwards either, and a plaque broken or replaced then keeps its old Plan until its ground is loaded again without the option.
 - A world file can be at most 64 MiB, the most a world can be opened with. On the desktop app, a save that would pass it is refused before anything is written: "This world is too big to save: … Nothing was written. Your last save is safe." A bag full of copies of one very large design can take a world there on its own.

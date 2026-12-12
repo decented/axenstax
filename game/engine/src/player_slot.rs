@@ -31,6 +31,8 @@ pub const PLACE_COOLDOWN_TICKS: u32 = 4;
 pub struct PlayerSlot {
     /// Player physics (position, velocity, on_ground, flying).
     pub player: Player,
+    /// Local cadence follows this seat through a change of screen order.
+    pub(crate) last_footstep: Option<web_time::Instant>,
     /// Camera for this player's viewport.
     pub camera: Camera,
     /// Input state (keyboard/mouse or gamepad). Vestigial — never written; all
@@ -615,6 +617,7 @@ impl PlayerSlot {
     pub fn new(index: usize, spawn: Vec3, aspect: f32) -> Self {
         Self {
             player: Player::new(spawn),
+            last_footstep: None,
             camera: Camera::new(spawn, aspect),
             input: InputState::new(),
             inventory: Inventory::new_client(),

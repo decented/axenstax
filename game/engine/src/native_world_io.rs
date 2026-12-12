@@ -10,14 +10,14 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::save::{
-    exhibit_image_path, load_world, load_world_meta, sanitize_folder_name, sanitize_image_ref,
+    exhibit_image_path, load_world, load_world_meta, reserve_world_folder, sanitize_image_ref,
     slugify_folder_name, worlds_root, write_world_folder, WorldMeta, WorldSave,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use crate::world::World;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::world_archive::{
-    dedupe_world_name, pack_world_for_export, unpack_world_for_import, ExhibitImage,
+    pack_world_for_export, unpack_world_for_import, ExhibitImage,
 };
 
 /// Read an exported world's exhibit images off disk (`worlds/<name>/exhibits/<ref>`)
@@ -61,35 +61,17 @@ pub fn export_world_native(name: &str) -> Result<Vec<u8>, String> {
     pack_world_for_export(&meta, save, &scratch, &images)
 }
 
-/// Write an unpacked archive into `worlds/<final_name>/`.
-///
-/// Shared by every import path (single `.axeworld` file, folder scan, and the
-/// `.axeprofile` bundle) so they can't drift. When the folder name had to be
-/// changed to avoid a collision, the display name follows it — otherwise the
-/// world list would show two identically-named worlds sitting in different
-/// folders.
+/// Both callers have exclusively reserved this directory. Only this import may clean it up.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_unpacked_world(
     final_name: &str,
-    base_slug: &str,
     meta: WorldMeta,
     save: &WorldSave,
     world: &World,
     images: &[ExhibitImage],
 ) -> Result<(), String> {
-    // Belt and braces behind the collision set: an import only ever creates a
-    // folder, never writes into one that is there.
     let dir = crate::save::world_dir(final_name);
-    if dir.exists() {
-        return Err(format!("{} already exists; not importing over it", dir.display()));
-    }
-    let mut meta2 = meta;
-    if final_name != base_slug {
-        meta2.display_name = final_name.to_string();
-    }
-    // The folder is this import's own (checked above): one that failed part-way
-    // is removed, never left in the lobby with chunks missing (review 2026-10-06).
-    if let Err(why) = write_world_folder(final_name, &meta2, save, world) {
+    if let Err(why) = write_world_folder(final_name, &meta, save, world) {
         if let Err(e) = std::fs::remove_dir_all(&dir)
             && e.kind() != std::io::ErrorKind::NotFound
         {
@@ -137,26 +119,17 @@ fn existing_world_folders() -> Result<Vec<String>, String> {
 
 /// Unpack a `.axeworld` byte blob into a new world folder.
 ///
-/// The folder name is derived by sanitising the archive's `display_name` into a
-/// filesystem-safe slug (via [`sanitize_folder_name`]) and then deduplicating it
-/// against existing world folder names (via [`dedupe_world_name`]).  The
-/// deduplication appends `" (imported)"`, `" (imported 2)"`, … so an import
-/// never silently overwrites an existing world.
-///
-/// Returns the final folder name (i.e. the key to pass to `load_world` /
-/// `load_world_meta` afterwards).
+/// Claim a new folder using the same exclusive creation and reserved names as a fork.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn import_world_native(bytes: &[u8]) -> Result<String, String> {
-    // Unpack archive into a scratch World.
     let mut world = World::new();
-    let (meta, save, images) = unpack_world_for_import(bytes, &mut world)?;
-
-    // Derive a filesystem-safe folder name from the archive's display name.
-    let base_slug = sanitize_folder_name(&meta.display_name);
-    let final_name = dedupe_world_name(&base_slug, &existing_world_folders()?);
-
+    let (mut meta, save, images) = unpack_world_for_import(bytes, &mut world)?;
     let display = meta.display_name.clone();
-    write_unpacked_world(&final_name, &base_slug, meta, &save, &world, &images)?;
+    let final_name = reserve_world_folder(&display)?;
+    if final_name != slugify_folder_name(&display) {
+        meta.display_name = final_name.clone();
+    }
+    write_unpacked_world(&final_name, meta, &save, &world, &images)?;
 
     log::info!(
         "Imported world '{display}' as folder '{final_name}' ({} exhibit image(s))",
@@ -210,19 +183,45 @@ pub fn keep_both_name(base: &str, existing: &[String]) -> String {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn import_profile_world(bytes: &[u8], entry_name: &str) -> Result<(String, bool), String> {
     let mut world = World::new();
-    let (meta, save, images) = unpack_world_for_import(bytes, &mut world)?;
-
-    // CP21 (CP19 review HIGH-1): never a Trial arena's or a reserved folder.
-    let base_slug = crate::save::off_arena_folder(slugify_folder_name(entry_name));
-    let mut taken = existing_world_folders()?;
-    if crate::save::is_reserved_folder(&base_slug) {
-        taken.push(base_slug.clone());
+    let (mut meta, save, images) = unpack_world_for_import(bytes, &mut world)?;
+    let base = crate::save::off_arena_folder(slugify_folder_name(entry_name));
+    let (folder, display) = reserve_profile_folder(&base)?;
+    let renamed = display != base;
+    if renamed {
+        meta.display_name = display;
     }
-    let final_name = keep_both_name(&base_slug, &taken);
-    let renamed = final_name != base_slug;
+    write_unpacked_world(&folder, meta, &save, &world, &images)?;
+    Ok((folder, renamed))
+}
 
-    write_unpacked_world(&final_name, &base_slug, meta, &save, &world, &images)?;
-    Ok((final_name, renamed))
+/// The list preserves legacy display suffixes. Only create_dir decides ownership,
+/// including on a case-insensitive filesystem and when two importers race.
+#[cfg(not(target_arch = "wasm32"))]
+fn reserve_profile_folder(base: &str) -> Result<(String, String), String> {
+    let root = worlds_root();
+    std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
+    let mut taken = existing_world_folders()?;
+    if crate::save::is_reserved_folder(base) {
+        taken.push(base.to_owned());
+    }
+    loop {
+        let display = keep_both_name(base, &taken);
+        // Preserve the full base even at the 32-character slug limit.
+        let suffix = &display[base.len()..];
+        let folder = if suffix.is_empty() {
+            display.clone()
+        } else {
+            format!("{base}_{}", slugify_folder_name(suffix))
+        };
+        if !crate::home_lines::plain_folder(&folder) {
+            return Err("The imported world's folder name is invalid.".into());
+        }
+        match std::fs::create_dir(root.join(&folder)) {
+            Ok(()) => return Ok((folder, display)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => taken.push(display),
+            Err(e) => return Err(format!("{}: {e}", root.join(&folder).display())),
+        }
+    }
 }
 
 /// What a `.axeprofile` import did, for the summary line the lobby shows.
@@ -573,7 +572,8 @@ mod tests {
         );
 
         // The original is untouched and the copy sits beside it.
-        let copy = format!("{src_name} (web)");
+        let copy = format!("{src_name}_web");
+        assert_eq!(load_world_meta(&copy).display_name, format!("{src_name} (web)"));
         assert!(world_dir(src_name).exists(), "the existing world must survive");
         assert!(world_dir(&copy).exists(), "the imported copy must be a second folder");
 
@@ -628,10 +628,10 @@ mod tests {
         let workshop_dat = std::fs::read(world_dir(crate::workshop::WORKSHOP_FOLDER).join("world.dat")).unwrap();
 
         for (entry, folder) in [
-            ("The Workshop", "the_workshop (web)"),
-            ("chunks-only", "chunks-only (web)"),
-            ("autosave-only", "autosave-only (web)"),
-            ("stray", "stray (web)"),
+            ("The Workshop", "the_workshop_web"),
+            ("chunks-only", "chunks-only_web"),
+            ("autosave-only", "autosave-only_web"),
+            ("stray", "stray_web"),
         ] {
             let (name, renamed) = import_profile_world(&bytes, entry).expect(entry);
             assert_eq!(name, folder, "{entry}");
@@ -687,6 +687,77 @@ mod tests {
         let mut back = World::new();
         load_world(&name, &mut back).expect("the import opens");
         assert_eq!(back.get_block(40, 64, 5), block::STONE);
+    }
+
+    #[test]
+    fn concurrent_native_imports_clean_up_only_their_own_reservation() {
+        use crate::save::{FirstSaveCut, FIRST_SAVE_CUT};
+        let _g = crate::save::WorldsRootGuard::new("import-race");
+        let root = worlds_root();
+        let mut w = World::new();
+        w.set_block(4, 64, 4, block::STONE);
+        let bytes = crate::world_archive::pack_world(
+            &WorldMeta::new("valley"), &crate::save::minimal_world_save_for_tests(51), &w, &[],
+        ).unwrap();
+        for profile in [false, true] {
+            let barrier = std::sync::Barrier::new(3);
+            let run = |fail: bool| crate::save::with_worlds_root(&root, || {
+                FIRST_SAVE_CUT.with(|c| c.set(fail.then_some(FirstSaveCut::BeforePublish)));
+                barrier.wait();
+                if profile {
+                    import_profile_world(&bytes, "valley").map(|p| p.0)
+                } else {
+                    import_world_native(&bytes)
+                }
+            });
+            std::thread::scope(|scope| {
+                let a = scope.spawn(|| run(false));
+                let b = scope.spawn(|| run(false));
+                let c = scope.spawn(|| run(true));
+                let a = a.join().unwrap().unwrap();
+                let b = b.join().unwrap().unwrap();
+                assert!(c.join().unwrap().unwrap_err().contains("cut short"));
+                assert_ne!(a, b);
+                for name in [a, b] {
+                    let mut back = World::new();
+                    assert_eq!(load_world(&name, &mut back).unwrap().0.seed, 51);
+                    assert_eq!(back.get_block(4, 64, 4), block::STONE);
+                    assert!(crate::home_lines::plain_folder(&name));
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn imported_profile_line_returns_to_the_same_copy_even_after_restart() {
+        use crate::home_lines::*;
+        let _g = crate::save::WorldsRootGuard::new("profile-line");
+        let bytes = crate::world_archive::pack_world(
+            &WorldMeta::new("Valley"), &crate::save::minimal_world_save_for_tests(51), &World::new(), &[],
+        ).unwrap();
+        let (first, _) = import_profile_world(&bytes, "Valley").unwrap();
+        let (copy, renamed) = import_profile_world(&bytes, "Valley").unwrap();
+        assert!(renamed && copy != first);
+        let mut info = load_world_meta(&copy);
+        assert_eq!(info.display_name, "valley (web)");
+        let (owner, far) = ([7u8; 32], [8u8; 32]);
+        info.owner_pubkey = Some(hex::encode(owner));
+        crate::save::save_world_meta(&copy, &info).unwrap();
+        for folder in [&copy[..], "valley (web)"] {
+            if folder != copy {
+                std::fs::rename(world_dir(&copy), world_dir(folder)).unwrap();
+            }
+            assert!(under_worlds_root(folder));
+            let home = departing_line(folder, &owner).unwrap();
+            check_home(&home, &owner).unwrap();
+            let lines = worlds_root().join("lines.json");
+            keep_at(&lines, &far, &home).unwrap();
+            land_at(&lines, &far, &home).unwrap();
+            let restored = home_at(&lines, &far).unwrap();
+            assert_eq!(restored.world, folder);
+            check_home(&restored, &owner).unwrap();
+            assert!(check_home(&restored, &far).is_err());
+        }
     }
 
     #[test]

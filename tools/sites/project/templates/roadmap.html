@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="referrer" content="no-referrer">
     <title>Engineering roadmap — Axe'n'Stax</title>
-    <meta name="description" content="Where Axe'n'Stax stands: what has shipped, what is waiting on live tests and people, the design calls that come next, later horizons, and the red lines the project will not cross.">
+    <meta name="description" content="From a first shelter to a living town. The proposed quality targets, engineering work and playtests behind the Axe'n'Stax roadmap.">
     <link rel="stylesheet" href="/static/style.css">
     <link rel="stylesheet" href="/static/marketing.css">
     <link rel="icon" type="image/svg+xml" href="/static/brand/axenstax-favicon.svg">
@@ -27,46 +27,53 @@
 
     <header class="hero hero-marketing">
         <h1>Engineering<br>roadmap.</h1>
-        <p class="tagline">Where the project stands, what is waiting on people and real devices, and what comes later. As of 10 November 2026: source at <strong>v0.2.33</strong>. The full roadmap lives on the <a href="{{ docs_url }}/roadmap" style="color:var(--copper);">docs site</a>; this is the short version.</p>
+        <p class="tagline">Our aim is a world worth returning to years after the first shelter. The <a href="{{ docs_url }}/roadmap" style="color:var(--copper);">full roadmap</a> sets out the proposed milestones, the source inventory and the tests for each step.</p>
     </header>
 
-    <!-- WHERE WE ARE -->
-    <section style="max-width:1000px;margin:0 auto;padding:2.5rem 2rem 0;">
-        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">Where we are</h2>
-        <p style="text-align:center;color:var(--stone-muted);max-width:680px;margin:0.4rem auto 0;">An open-source, self-hostable voxel sandbox with its own engine, client and server, written in Rust. What is left is mostly work that needs a person or a real device, and a short list of design decisions.</p>
+    <section style="max-width:1000px;margin:0 auto;padding:1.5rem 2rem 0;">
+        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">What would AAA quality mean here?</h2>
+        <p style="text-align:center;color:var(--stone-muted);max-width:620px;margin:0.4rem auto 0;">Start with one valley. Follow a player from a first night in the rain to a town where the mills have freed up an evening. What do they choose to build next?</p>
     </section>
     <section class="features-grid">
         <div class="feature-card">
-            <h3>Web: a taster</h3>
-            <p>The browser game at play.axenstax.com is an anonymous, local-only sandbox. No login, no multiplayer, no cloud save. Worlds live in your browser and can be exported to the desktop app.</p>
+            <h3>1. Trust the world</h3>
+            <p>Interrupt saves, imports, departures and upgrades. Check the terrain, chests, Plans and players together after reopening. A failed save must leave a way to recover.</p>
         </div>
         <div class="feature-card">
-            <h3>Native: the full game</h3>
-            <p>The Linux AppImage has Signet sign-in, LAN play, online play by contact, the dedicated server. Windows and macOS installers are not published yet; both build from source.</p>
+            <h3>2. Finish one valley</h3>
+            <p>Polish the crossing from quarry to Hearth. Make the first signs of plenty readable by sight, sound and the way building feels. Test the walk again at low detail.</p>
         </div>
         <div class="feature-card">
-            <h3>Parked</h3>
-            <p>Android is proven on hardware but nothing is published. Gamepad support is built and working, but is not a launch priority.</p>
+            <h3>3. Give time back</h3>
+            <p>Test a town whose stores are full. The machinery should let builders spend an evening designing a better crossing without having to keep emptying chests.</p>
         </div>
         <div class="feature-card">
-            <h3>Posture</h3>
-            <p>Self-hosted, sovereign, player-owned. Worlds, saves and identity belong to the player. AxeNStax ships software, not a service.</p>
+            <h3>4. Preserve history</h3>
+            <p>Explore how a path, a repaired bridge and an adapted Plan can tell a newcomer what happened before they arrived. The original builders should be free to move on.</p>
+        </div>
+        <div class="feature-card">
+            <h3>5. Prove it across devices</h3>
+            <p>Proposed targets include 60 fps on a reference desktop, 30 on an entry machine and a full 20 simulation ticks per second in a busy town. Measure stalls, test accessibility and publish the hardware used.</p>
+        </div>
+        <div class="feature-card">
+            <h3>How we will judge it</h3>
+            <p>Watch what a new player does once a chore disappears. Can they help a neighbour or choose a project of their own? Use voluntary playtests without tracking play.</p>
         </div>
     </section>
 
-    <!-- SHIPPED -->
+    <!-- SOURCE -->
     <section style="max-width:1000px;margin:0 auto;padding:1.5rem 2rem 0;">
-        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">Shipped</h2>
-        <p style="text-align:center;color:var(--stone-muted);max-width:620px;margin:0.4rem auto 0;">Implemented and in the current build. <a href="/built" style="color:var(--copper);">The long version is on Built</a>.</p>
+        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">In the source</h2>
+        <p style="text-align:center;color:var(--stone-muted);max-width:620px;margin:0.4rem auto 0;">The December 2026 source snapshot includes these systems. Check the <a href="{{ docs_url }}/download" style="color:var(--copper);">download page</a> for available builds.</p>
     </section>
     <section class="features-grid">
         <div class="feature-card">
             <h3>Engine and rendering</h3>
-            <p>A custom Rust engine on wgpu, native and WebAssembly from one codebase. Greedy meshing, day and night, weather, water and lava flow, lighting, particles, resolution-agnostic texture packs with hot-swap, and a single regression gate that covers lint, tests, the web build and a bundle-size limit.</p>
+            <p>A custom Rust engine on wgpu, native and WebAssembly from one codebase. Greedy meshing, day and night, weather, water and lava flow, lighting, particles, resolution-agnostic texture packs with hot-swap, and a single regression gate that covers lint, tests, the web build and a bundle-size warning.</p>
         </div>
         <div class="feature-card">
             <h3>World and gameplay</h3>
-            <p>Survival and creative, crafting and smelting, farming and fishing, armour, hunger, biomes, caves, ravines, villages and a full ore set. Electricity with wires, batteries, lamps, a windmill and a water wheel. Timed Trials, slash commands and an optional guided companion.</p>
+            <p>Survival and creative, crafting and smelting, farming and fishing, armour, hunger, biomes, caves, ravines, villages and underground ores. Electricity with wires, batteries, lamps, a windmill and a water wheel. Timed Trials, slash commands and an optional guided companion.</p>
         </div>
         <div class="feature-card">
             <h3>Creatures</h3>
@@ -78,11 +85,11 @@
         </div>
         <div class="feature-card">
             <h3>Multiplayer and identity</h3>
-            <p>LAN co-op, split-screen and a headless dedicated server with an Operator Console. Online play by contact: join a friend's home-hosted world by their Signet persona or an invite. Relays carry connection setup only, then the connection is direct and strangers get silence. World chat is native-only. Signet QR sign-in and contacts sync are in. An operator can publish their own server through an opt-in Nostr announce; nothing is ever announced automatically.</p>
+            <p>Native play includes split-screen, LAN, direct joins by contact and a dedicated server. A Gate Arch can link friends’ hosted worlds. A Station adds lines. Dedicated servers have no railway. Relays carry connection setup only.</p>
         </div>
         <div class="feature-card">
             <h3>Living World</h3>
-            <p>Bloom shows how alive a place is, as colour, sound and life, never as a number (v0.2.30). The Feast, Commons ground, the Grey Quarry trial and a grown-up Tally panel came with it. v0.2.31 added who-built-it block credit, Commons protection, Worn Paths, the Commons Shelf, the Site Board, blight for one-crop fields, Plan credit counts and Plot succession.</p>
+            <p>A Hearth marks a place. Food, Wood, Stone, Iron and Air can become plentiful there through fields, machinery and care. A place can grow from Wild to Town. Plans, crews, the Lighthouse and Station give people ways to build together.</p>
         </div>
         <div class="feature-card">
             <h3>Sites and distribution</h3>
@@ -90,31 +97,27 @@
         </div>
         <div class="feature-card">
             <h3>Privacy by construction</h3>
-            <p>The web build has no login, cookies, analytics or feedback channel, and the site apps do not log IP addresses. The game has no in-game feedback channel. Saves are crash-safe. Proof of Play is an educational proof-of-work primitive, never an earning mechanic.</p>
+            <p>The web build has no login, cookies, analytics or feedback channel, and the site apps do not log IP addresses. The game has no in-game feedback channel. Native household controls include approvals and individual limits. Proof of Play is an educational proof-of-work primitive, never an earning mechanic.</p>
         </div>
     </section>
 
     <!-- NOW -->
     <section style="max-width:1000px;margin:0 auto;padding:1.5rem 2rem 0;">
-        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">Now: waiting on people and devices</h2>
-        <p style="text-align:center;color:var(--stone-muted);max-width:620px;margin:0.4rem auto 0;">Each of these needs a second machine, a real device or a decision that is not the code's to make.</p>
+        <h2 style="text-align:center;color:var(--copper);letter-spacing:1px;">Verification still to do</h2>
+        <p style="text-align:center;color:var(--stone-muted);max-width:620px;margin:0.4rem auto 0;">Check each supported configuration on the build being considered for release.</p>
     </section>
     <section class="features-grid">
         <div class="feature-card">
-            <h3>Live tests</h3>
-            <p>Two-machine LAN play with a real remote signer, and online play by contact across two real homes. Contacts sync and QR sign-in on a phone. Death drops and late-joiner backfill with a second player, the unverified Trials, an electricity switch test across two machines, and first launch of the data migration and updater on real hardware.</p>
+            <h3>Two real homes</h3>
+            <p>Test Signet on a phone, approvals, a visit, the railway out and back, a restart away and an unavailable host. Check the dedicated server separately with a late join and a restart.</p>
         </div>
         <div class="feature-card">
-            <h3>Fun test</h3>
-            <p>Play-testing with volunteer children who are not family. Family play has been a bug hunt, not evidence that the game is fun, so fun is still unvalidated.</p>
+            <h3>Recovery</h3>
+            <p>Check a browser storage refusal, competing imports and an interrupted save with other players present. Rehearse restoring a private backup on another machine.</p>
         </div>
         <div class="feature-card">
-            <h3>Privacy follow-ups</h3>
-            <p>A route for people to contact the project about their data, and the log-retention facts for the relay we run. Sign-in and pairing default to decentralised public relays, with one relay list players can edit before they connect; the phone tests are pending.</p>
-        </div>
-        <div class="feature-card">
-            <h3>Release</h3>
-            <p>The source is public and at v0.2.33. The published desktop download is still 0.2.18, so it is older than the source.</p>
+            <h3>Distribution</h3>
+            <p>Match each platform’s download, update notice and signed release. Check phone controls in landscape and the migration of an older desktop world.</p>
         </div>
     </section>
 
@@ -154,7 +157,7 @@
     <section class="features-grid">
         <div class="feature-card">
             <h3>Deeper systems</h3>
-            <p>An eight-tier farming economy. Player-driven economies on the settled non-custodial model (the engine holds a score, never a balance). Rail logistics phases 2 to 4. Electricity phases 3 and 4. A wireless-signalling element, designed but not built.</p>
+            <p>An eight-tier farming economy. Optional local trade in early survival. Rail logistics phases 2 to 4. Electricity phases 3 and 4. A wireless-signalling element, designed but not built.</p>
         </div>
         <div class="feature-card">
             <h3>Worlds and creators</h3>
@@ -162,7 +165,7 @@
         </div>
         <div class="feature-card">
             <h3>Play and access</h3>
-            <p>Voice and proximity audio (not built). Guardian-facing controls: the operator allowlist exists, a guardian surface does not. A companion screen, networked spectator tiers, and non-custodial, bring-your-own-key cloud save on native.</p>
+            <p>Voice and proximity audio (not built). Further household settings subject to permission checks. A companion screen, networked spectator tiers, and non-custodial, bring-your-own-key cloud save on native.</p>
         </div>
         <div class="feature-card">
             <h3>Platforms and tooling</h3>

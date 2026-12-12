@@ -20,6 +20,9 @@ use std::fs;
 use std::io::Write as _;
 use std::path::Path;
 
+mod copies;
+pub(crate) use copies::{COPIES, mark_autosave, select};
+
 /// Where a save stages its joiners' sidecars, beside `joiners/`.
 pub(crate) const STAGED_JOINERS: &str = "joiners.new";
 /// Names the commit a stage belongs to: the SHA-256, in hex, of that `world.dat`.
@@ -54,6 +57,8 @@ pub(crate) enum Cut {
     AfterCommit,
     /// This many sidecars published.
     DuringPublish(usize),
+    /// This many joiners restored from the selected generation.
+    DuringRestore(usize),
     /// Every sidecar published, the staging directory still there.
     BeforeRemoval,
 }
@@ -116,6 +121,7 @@ fn write_stage(world: &Path, rows: &[Row], committing: &[u8]) -> Result<(), Stri
 /// read a commit file to judge is left untouched: a read that fails isn't a
 /// commit that never happened.
 pub(crate) fn settle(world: &Path, commit: Commit, note: &mut dyn FnMut(&Path, &[u8])) -> Result<(), String> {
+    crate::save_transaction::recover(world)?;
     let staging = world.join(STAGED_JOINERS);
     match fs::symlink_metadata(&staging) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -141,7 +147,11 @@ pub(crate) fn settle(world: &Path, commit: Commit, note: &mut dyn FnMut(&Path, &
 /// The `world.dat` (relative to the world) whose digest the marker names, if any.
 fn committed_file(world: &Path, staging: &Path, commit: Commit) -> Result<Option<&'static str>, String> {
     let Some(marker) = read_marker(staging)? else { return Ok(None) };
+    let marked_auto = crate::bounded::read_regular_file(&staging.join(copies::AUTO_MARKER), 1)
+        .map_err(|e| format!("Cannot read the autosave stage marker ({e})."))?.is_some();
     let files: &[&str] = match commit {
+        Commit::WorldDat if marked_auto => return Ok(None),
+        Commit::Either if marked_auto => &["autosave/world.dat"],
         Commit::WorldDat => &["world.dat"],
         Commit::Autosave => &["autosave/world.dat"],
         Commit::Either => &["world.dat", "autosave/world.dat"],
@@ -209,7 +219,7 @@ fn publish(world: &Path, staging: &Path, note: &mut dyn FnMut(&Path, &[u8])) -> 
 /// Remove whatever is at the stage's path, without following a link. Every
 /// sidecar has left a stage that was published, so what goes here is what was
 /// never committed.
-fn remove_staging(world: &Path) -> Result<(), String> {
+pub(crate) fn remove_staging(world: &Path) -> Result<(), String> {
     let staging = world.join(STAGED_JOINERS);
     let metadata = match fs::symlink_metadata(&staging) {
         Ok(metadata) => metadata,
@@ -223,7 +233,7 @@ fn remove_staging(world: &Path) -> Result<(), String> {
     sync_dir(world)
 }
 
-fn create_private_dir(path: &Path) -> Result<(), String> {
+pub(crate) fn create_private_dir(path: &Path) -> Result<(), String> {
     fs::create_dir(path).map_err(|e| format!("mkdir {}: {e}", path.display()))?;
     #[cfg(unix)]
     {

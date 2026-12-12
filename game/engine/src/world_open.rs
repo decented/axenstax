@@ -157,6 +157,7 @@ pub(crate) fn open_world(
                 OpenedFrom::Autosave | OpenedFrom::AutosaveAfterLastSaveFailed { .. } => crate::joiner_stage::Commit::Autosave,
                 OpenedFrom::LastSave | OpenedFrom::LastSaveAfterAutosaveFailed { .. } => crate::joiner_stage::Commit::WorldDat,
             };
+            crate::joiner_stage::select(&dir, commit)?;
             crate::joiner_stage::settle(&dir, commit, &mut |_, _| {})?;
         }
         crate::save::try_load_world_meta(name)?;
@@ -187,6 +188,9 @@ pub(crate) fn open_world(
         let (save, chunks) = crate::save::load_world(name, world).map_err(|e| {
             format!("{e}; its crash-recovery autosave failed too ({autosave_err})")
         })?;
+        // The recovery records live with the autosave. Restore the manual
+        // sidecars durably before moving that directory out of reach.
+        crate::joiner_stage::select(&dir, crate::joiner_stage::Commit::WorldDat)?;
         let kept = crate::save::quarantine_corrupt(&dir.join("autosave")).map_err(|e| {
             format!("the crash-recovery autosave couldn't be opened ({autosave_err}) or kept aside ({e})")
         })?;
@@ -281,7 +285,7 @@ pub(crate) fn clear_stale_autosave(name: &str) {
 /// time can't be read the autosave counts as newer — the old rule (it is crash
 /// recovery), and `world.dat` is still the fallback if it fails to load.
 #[cfg(not(target_arch = "wasm32"))]
-fn autosave_is_newer(dir: &std::path::Path) -> bool {
+pub(crate) fn autosave_is_newer(dir: &std::path::Path) -> bool {
     let written = |rel: &str| std::fs::metadata(dir.join(rel)).and_then(|m| m.modified());
     match (written("autosave/world.dat"), written("world.dat")) {
         (Ok(autosave), Ok(world_dat)) => autosave > world_dat,
@@ -316,7 +320,11 @@ pub(crate) fn open_world(
 /// the restored world settles what is left over, as any persist does.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn open_bound_world(name: &str, world: &mut World) -> Result<OpenedWorld, String> {
-    if let Some(why) = crate::save::world_open_refusal(name) {
+    let dir = crate::save::world_dir(name);
+    if crate::save_transaction::pending(&dir)? {
+        return Err("World save recovery required before restoring a checkpoint.".into());
+    }
+    if let Some(why) = crate::save::read_only_refusal(&dir) {
         return Err(why);
     }
     // Tier 3 S9-2 (M9) — the Keep restore reconciles the Works once its layout is pruned
@@ -1134,11 +1142,9 @@ mod tests {
         assert_eq!(back.get_block(3, 64, 5), crate::block::STONE);
     }
 
-    /// Only the FIRST save reorders: a later save still writes chunks first and
-    /// `world.dat` last (its commit point), so when every chunk write fails the
-    /// last consistent `world.dat` is left as it was.
+    /// A chunk failure preserves the last consistent record.
     #[test]
-    fn a_later_save_keeps_world_dat_as_the_commit_point() {
+    fn a_later_save_keeps_world_dat_on_chunk_failure() {
         let _g = WorldsRootGuard::new("open_later_save_commit");
         let dir = saved_world("w");
         let before = fs::read(dir.join("world.dat")).unwrap();
@@ -1172,12 +1178,10 @@ mod tests {
         }
     }
 
-    /// A later save that fails AFTER `world.dat` committed (here its meta write)
-    /// kept the older crash-recovery autosave, and the next open preferred it over
-    /// the newer `world.dat`: the save rolled back. The autosave now goes the
-    /// moment `world.dat` commits.
+    /// A metadata failure now rolls back the whole attempt, including the
+    /// decision to supersede an autosave. Only a successful retry drops it.
     #[test]
-    fn a_save_that_fails_after_world_dat_commits_still_drops_the_older_autosave() {
+    fn metadata_failure_preserves_the_last_save_and_the_autosave() {
         let _g = WorldsRootGuard::new("save_post_commit_fail");
         let dir = saved_world("w");
         let s = slot();
@@ -1190,8 +1194,11 @@ mod tests {
         let err = crate::save::save_world_superseding_autosave("w", &w, std::slice::from_ref(&s), 77, &[], &[], None, None)
             .unwrap_err();
         assert!(err.contains("world_meta.json"), "{err}");
-        assert!(!dir.join("autosave").exists(), "world.dat committed: the older autosave is superseded");
+        assert!(dir.join("autosave/world.dat").exists());
+        assert_eq!(opened_block("w"), (OpenedFrom::Autosave, crate::block::STONE));
         fs::remove_dir(dir.join("world_meta.json.tmp")).unwrap();
+        crate::save::save_world_superseding_autosave("w", &w, std::slice::from_ref(&s), 77, &[], &[], None, None).unwrap();
+        assert!(!dir.join("autosave").exists());
         assert_eq!(opened_block("w"), (OpenedFrom::LastSave, crate::block::DIRT));
     }
 

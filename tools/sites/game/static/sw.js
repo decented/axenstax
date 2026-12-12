@@ -30,8 +30,9 @@
 // the build id only changes when the wasm does. Bump CACHE_REV whenever /static
 // changes without a wasm change, so activate() evicts the old cache and clients
 // stop serving deleted/stale JS. rev 2 (2026-10-05, T0-4): the Stash/relay/Beacon
-// bundles and trotters meta were removed from the page.
-const CACHE_REV = 2;
+// bundles and trotters meta were removed from the page. Rev 3 adds the
+// create-only world import bridge and waits for IndexedDB transaction results.
+const CACHE_REV = 3;
 const CACHE = 'axenstax-r' + CACHE_REV + '-__BUILD_ID__';
 
 self.addEventListener('install', (event) => {

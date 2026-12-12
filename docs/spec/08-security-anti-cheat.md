@@ -51,6 +51,16 @@ can therefore no longer choose the installed bytes; the remaining trust root is
 the release-signing key. See `docs/superpowers/specs/2026-07-29-native-version-update-indicator-design.md`
 § "In-place update" for the full flow.
 
+*Staggered releases (2026-12-12).* The site serves the same static document
+to every platform. It keeps the six original fields, including the highest
+version across all installers, and adds `platform_versions` with the newest
+downloadable version for each OS. The native client selects its own OS locally.
+Missing or invalid entries produce no site notice. With an older document only
+a named Linux AppImage or Android APK can support a notice on that OS. Only
+Linux queries the signed AppImage feed. Its verified release still takes
+precedence, and the stored release mark applies to the selected site version.
+No platform gets install authority from the site.
+
 *Freshness and durability (2026-11-03).* The updater never goes backwards, and
 replacing the AppImage survives a power cut:
 
@@ -1293,6 +1303,13 @@ Built on branch `tier3-s6b2`, awaiting merge. Wire and order of checks: Spec 04 
   commit**, so the world never saves an anchor beside an undebited record (a duplicate on restart). A `PlanBuild` is
   also `NotNow` when the seat's record cannot be saved at all. Crash after a leave and before the next world save:
   the lock is lost, never duplicated (O-B20).
+- **Auto Stop (v119).** Only the starter sees an offer for an unfinished ordinary job. A Mirror request
+  echoes a single-use ticket from the current chest opening. The authority rechecks the connection, life,
+  verified starter key, job generation, open chest, edit rights, reach and available room at the press.
+  A matching ticket is spent even on a refusal. Neither the number of blocks nor the destination comes
+  from the client. The return goes directly from the remaining lock to the world’s chest. No bag credit,
+  item drop, completion record or free-cell refund is created. The original `lock_unsaved` protection stays
+  in effect. See Spec 04 §4.2k and Spec 05 §16.13.
 - **The plaque column.** The Plot check runs on every footprint column **and the plaque's column**
   (`plan::plaque_columns`), at the quote and again at serve, so a build cannot set its plaque on another player's
   Plot; Creative too. A Plot claimed after the start skips its cells into the leftovers.
@@ -1505,9 +1522,24 @@ Output: ALLOW / FILTER / BLOCK / ESCALATE
 
 **(b) No chat without a verified pubkey.** A player with no verified pubkey (`ServerPlayer.verified_pubkey == None`) gets no chat: the UI is hidden, and any line arriving from them is dropped, not merely delivered unattributed. This is deliberate, not a convenience default. An anonymous chat path would hand a child a working bypass of their own guardian's ceiling — simply don't sign in, and the tier/Charter system governing a signed-in persona never engages. That is exactly the Grokster line the project holds (CLAUDE.md, "facilitate, never induce"): a capability boundary that is trivially optional in this one spot is indistinguishable from a "turn off safety" switch. The boundary is the key, not a checkbox, and there is no config file that lifts it.
 
-**(c) Guardian copy — trust model.** When Charter says a child's chat is copied to their guardian, the copy is sent by the **child's own client**, from a **device key** of the child's own client (not the persona key; the old feedback mailbox module that once minted one was removed 2026-11-01, so guardian copy needs its own) — never the persona secret, which never lives on the machine to begin with, so there is nothing to leak here. It travels as a NIP-17 gift-wrapped rumour to the guardian's key, over the **family's own relays**, using a NIP-17 wrap/publish primitive that is not yet built. AxeNStax operates none of the relays this travels over and sees none of the plaintext. The child's HUD carries a **persistent, non-dismissable indicator** for as long as copying is active — a copy the child doesn't know about is surveillance; a copy they can see is parenting, and the indicator is what keeps those two distinguishable. This is a design requirement, not a nicety.
+**(c) Guardian copy — trust model.** The child's own client sends a NIP-17
+gift-wrapped rumour to the guardian's key over the family's own relays. The
+persona secret stays with the signer. AxeNStax operates none of these relays
+and sees none of the plaintext. The child's HUD must carry a persistent,
+non-dismissable indicator for as long as copying is active.
 
 **(c1) As built (2026-12-08, GC-1 and GC-2).** Copy is turned on by a household admin's signed `chat-copy` record (§9.7), not Charter; batches are signed by the install's runtime key; the chat panel indicator is drawn while copy is on; and every other player sees a name mark beside a copied player's name (protocol 117, `InputPacket.chat_copied`, client asserted: a modified client can drop its own mark, so the mark is a courtesy to the others, and the child's own indicator is the guarantee).
+
+**(c2) Publication and shutdown.** A full batch, a change of copy instruction
+or a world exit queues a worker without blocking play. It tries the named family
+relays concurrently. Only a positive `OK` for the published event ID from at
+least one relay counts as acceptance. Silence, timeout and socket close leave
+publication unconfirmed. Rejection and local failure cannot confirm it either.
+Even relay acceptance gives no evidence of receipt or reading by the guardian.
+On app exit, pending jobs share up to two seconds of the ten-second shutdown
+allowance left after handover. A failed or interrupted batch can be lost.
+There is no disk queue or retry. Local worker diagnostics omit the text, relay
+addresses, replies and identities. No report goes to a central service.
 
 **(d) The room boundary.** The room (KithMoot) is a member of the world's conversation, not a side channel around it: a line is mirrored to the room only if the room's membership would pass the same tier rule, and a line from the room is delivered into the world under the same rule, attributed to whichever room member sent it. Two further constraints close off the obvious ways this boundary could leak:
 - **Agents must be owned by a member** (`RoomPolicy.agents == "owned-by-members"`), enforced by the engine refusing to attach to a room whose link doesn't carry that policy — never a warning, a refusal. An unowned agent in a room with a child is an anonymous stranger with a language model attached, which is exactly what the tier system exists to prevent.

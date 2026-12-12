@@ -2080,49 +2080,45 @@ seam on the newcomer's side (a generated column and a restored one alike).
 
 **Status**: Active for Phase 1α. Single-player only, no cloud sync.
 
-On the WASM target, world persistence uses **IndexedDB** accessed via a small JS helper (`tools/website/static/world_store.js`) invoked from Rust via `wasm-bindgen`. Rust does not call `web_sys::IdbFactory` directly — the event-listener boilerplate is prohibitive.
+Rust calls the IndexedDB bridge in `tools/sites/game/static/world_store.js` via
+`wasm-bindgen`. Database `axenstax_worlds` version 1 has one store, `worlds`.
+Records contain `key` (`<pubkey>:<world_name>`), `pubkey` (`local` for guests),
+`name`, `blob` (a tar + gzip archive as a `Uint8Array`), `meta` (world metadata),
+`size` in bytes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
+the list to one namespace. Records are unencrypted on this device.
 
-**Database schema** (DB `axenstax_worlds`, version 1):
+The browser exposes these methods on `window`.
 
-- Object store: `worlds`
-- Key path: compound string `"<pubkey>:<world_name>"` (per-pubkey scoping is the only isolation — no cross-pubkey reads).
-- Index: `by_pubkey` on the `pubkey` field for listing.
-- Record value:
-  ```ts
-  {
-    blob: Uint8Array,   // packed via pack_world (tar + gzip), same format as native
-    meta: {
-      name: string,
-      size: number,        // bytes in blob
-      last_saved: number,  // unix seconds
-      game_mode: string,   // "creative" | "survival"
-    }
-  }
-  ```
+- `axenstax_save_world(pubkey, name, bytes, meta_json) → Promise<void>`
+- `axenstax_create_world(pubkey, name, bytes, meta_json) → Promise<boolean>`
+- `axenstax_load_world(pubkey, name) → Promise<Uint8Array | null>`
+- `axenstax_list_worlds(pubkey) → Promise<LocalWorldEntry[]>`
+- `axenstax_delete_world(pubkey, name) → Promise<void>`
 
-**Canonical `WorldEntry` shape** (Rust, as returned by `list_worlds_wasm`):
+**Import safety.** Import validates and repacks the picked archive with a
+fresh proof-of-play secret. A failed or malformed listing stops the import.
+The same rule prevents a profile backup from silently omitting all worlds.
+A successful listing suggests the first free name. IndexedDB `add` then
+claims the name atomically. Only a duplicate key returns `false` and permits
+trying a suffix, up to 16 attempts in all. The chosen suffix also appears in
+the title in both the card and the stored archive. Each retry starts from the
+original title. Failure to open the store, a missing
+bridge, quota exhaustion or another abort ends the import with an error. An
+import can never replace a world, even when two tabs pick the same name.
+Normal play uses `put` to update the current world.
 
-```rust
-pub struct WorldEntry {
-    pub name: String,
-    pub size: u64,
-    pub last_saved: i64,   // unix seconds
-    pub game_mode: String, // "creative" | "survival"
-}
-```
-
-**JS API** (`window.AxeStore`):
-
-- `save(pubkey, name, u8array, meta) → Promise<void>`
-- `load(pubkey, name) → Promise<Uint8Array | null>`
-- `list(pubkey) → Promise<WorldEntry-JSON[]>`
-- `delete(pubkey, name) → Promise<void>`
-
-On `QuotaExceededError`, the promise rejects with `"quota"` and the caller surfaces it in the page. (The server-side `/api/wasm-error` log was removed 2026-10-03 — nothing about a player's browser is stored on our server.) No automatic pruning — testers use "Switch user" to clear.
-
-**Serialisation** reuses `pack_world` / `unpack_world` (tar + gzip) from the native save path. No encryption at rest for alpha; post-alpha encrypted-at-rest is a separate design.
-
-**What's explicitly out of scope**: cloud save (Blossom), cross-device sync, native ↔ WASM save migration, import/export.
+**Saving and leaving.** Manual saves, periodic saves and exits that save
+share one transaction at a time in a tab. Requests in the same frame take
+one snapshot of the completed tick, including its exhibit images. A leave
+takes priority over an in-place save, which takes priority over a periodic
+save. The game holds the world and suspends play until IndexedDB reports
+transaction completion or failure. After 200 ms it displays a saving screen.
+Only completion advances the cached metadata, confirms a manual save or
+runs the requested exit and onward journey. An abort or capture error keeps
+the live world open and shows a reason so the player can retry. A reply from
+an old visit cannot advance the current visit. A periodic save replaces the
+same record. There is no separate native-style autosave on web. Closing the
+browser tab during a write can still lose the latest changes.
 
 **No Stash choice is shown on native (2026-12-03, Tier 3 S11b G2, red line 4).** Nothing on native uploads a world
 (the native save path writes local files only; the pause menu's toggle only persisted `WorldMeta.cloud_save`). So the
@@ -2201,20 +2197,21 @@ Most blocks don't change at all between saves.
 per-file native store (`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`), a chunk
 that becomes all-air (e.g. fully mined out) is *not written* — but its
 previously-saved file must be **deleted**, or the mined-out area reloads from
-the stale file and resurrects (engine audit 2026-06-04, A#4). `save_world` /
-`autosave_world` partition the loaded chunks (`partition_chunks_for_save`) into
-write-set + delete-set and `fs::remove_file` the delete-set first. Regression:
-`save::save_world_deletes_stale_file_for_emptied_chunk`.
+the stale file and resurrects (engine audit 2026-06-04, A#4). The native writers delete a section only if the world knows the file and
+the section was persisted or genuinely edited, including after eviction
+(`save::deleted_chunks`). A missing file is already gone. Any other deletion
+failure stops the save and restores the previous generation (§8.4).
+Regression tests cover both a blocked removal and a successful retry.
 
 **Only changed columns are written (2026-11-09).** The write-set is the non-empty
 chunks of the columns that differ from generation (`World::saved_chunks`,
 §7.5.1), whole; a pristine column has no file and regenerates on load. A world
 nobody has changed saves a `world.dat` and no chunk file, and is a saved world
-all the same (`world_open::is_new_world` reads `world.dat`). The native save,
-the autosave and the WASM save still rewrite every changed column each time, in
-full: the autosave folder is a complete copy (`load_autosave` reads it alone)
-that each committed save deletes, so skipping unchanged files needs per-folder
-written-state, not one dirty bit (not built).
+all the same (`world_open::is_new_world` reads `world.dat`). Each native target compares the full encoded record with its own
+file, including free-cell bits and authorship. Identical files stay in place.
+An autosave remains complete without reading any manual chunks. Dedicated
+servers include every held section needed to bind the checkpoint. The browser
+still writes a whole archive.
 
 **Save robustness invariants** (engine audit 2026-06-04, A):
 - `save_world` / `autosave_world` reject an **empty `players` slice** with an
@@ -2255,10 +2252,9 @@ Mitigation:
 - **Every other prototype file is atomic too, and damage is never papered over**
   (audit 2026-09-27). `world_meta.json`, each `chunks/<cx>_<cy>_<cz>.chunk`, and the
   profile blobs (`profile/skins.blob`, `profile/wardrobe.blob`) are written tmp + rename.
-  `world.dat`, `world_meta.json` and the blobs are fsynced per file (`save::write_atomic`);
-  chunk files are NOT (thousands per save made autosave a multi-second stall) — they use
-  `write_atomic_nosync` plus ONE fsync of the `chunks/` directory, and are written BEFORE
-  `world.dat`, which is the save's commit point. A write that replaces a file gives the temp
+  The native writer syncs `world.dat`, metadata, profile blobs and every changed
+  chunk in a later save. The first save stages its chunks separately (§8.4).
+  A write that replaces a file gives the temp
   file the replaced file's mode, and only when the two differ. If the mount refuses that
   change, a world save still goes ahead with a warning; a policy file's write
   (`write_atomic_unique_tmp`) fails instead, so a hand-tightened mode is never loosened. A file that fails to decode is renamed to
@@ -2315,15 +2311,41 @@ work (`joiner_stage.rs`). No format changed.
 1. Stage: each record into `joiners.new/` (mode `0700`, files `0600`, each fsynced), then the
    marker `joiners.new/world-dat.sha256` (the SHA-256, in hex, of the exact `world.dat` bytes
    about to commit), written last, then the directory and the world folder fsynced. A stage
-   with a marker is whole.
-2. Commit: chunk files, then `world.dat`, as in §8.4 and the bullets above. Its rename is the
-   commit point.
+   with a marker is whole. A host's autosave also tags its stage with
+   `joiners.new/autosave`, so identical world bytes cannot make a manual open
+   publish an autosave's sidecars.
+2. Commit the generation as in §8.4. The first save commits at the rename
+   of `world.dat`. A later save must also finish its undo transaction.
 3. Publish: rename each staged record into `joiners/` (behind the late-save fence), fsync
    `joiners/` and the world folder, then remove `joiners.new/`.
 
-A save with no joiner record to save creates no `joiners.new/` and behaves as it did before.
+A save with no joiner record to stage creates no `joiners.new/`.
 
-**Recovery rule** (`joiner_stage::settle`), run before any sidecar is read: read the marker and
+**Choosing a copy after publication.** A native autosave that changes a
+joiner record keeps the original manual bytes, or its absence, and the
+automatic bytes in `autosave/.joiner-copies`. Repeated autosaves preserve
+the original manual baseline. The file belongs to the same undo transaction
+as `autosave/world.dat`. It is private (0600 on Unix), checksummed, limited to
+64 MiB and 4,096 records and keyed by public key. It stays local and is
+excluded from the files copied into forks, exports and handovers.
+
+On opening a world the client or server checks the selected generation
+against the recorded SHA-256 digests of the world files. It checks the
+affected records, including their personal authority, against the player and
+world before changing any. The selected sidecars are restored by durable
+replacement or removal. Both choices remain available if that switch stops
+halfway. An independently changed record blocks the switch and preserves
+both saves. A dedicated server that has since committed a newer manual world
+keeps its own sidecars. An older recovery file cannot overwrite them.
+
+Ignoring an autosave, falling back after a damaged autosave or explicitly
+discarding it restores the manual records before moving or deleting the
+recovery data. A successful superseding save keeps its own new generation.
+Worlds saved before this file existed have no recoverable manual baseline.
+
+**Recovery rule** (`joiner_stage::settle`). Before reading a sidecar, roll back
+any pending world transaction and discard its stage, even if two world records
+have identical bytes. For a stage left after a commit, read the marker and
 compare it with the digest of the commit file. A match means the commit happened, so the
 publish is finished, after the folder holding the matched file (the world folder, or
 `autosave/`) is fsynced: a match proves the rename is visible, not that it is durable, and no
@@ -2350,8 +2372,8 @@ refuses a handover while a stage is there. A retired world is never settled (`op
 | Path | Commit file | Refused record |
 |---|---|---|
 | `GameServer::try_save` (dedicated server, `--keep-world`, role cut) | `world.dat`, first save included | Refuses the save before anything is touched; nothing is published |
-| `save_live_world` (a host's save, through `GameServer::save_with_joiners`) | `world.dat`, first save included | The world still saves; that joiner's record stands as it is on disk; the save reports `Err` |
-| A host's autosave (`save_with_joiners`) | `autosave/world.dat` | As above, logged |
+| `save_live_world` (a host's save, through `GameServer::save_with_joiners`) | `world.dat`, first save included | Refuse the entire save before any new world changes or joiner writes |
+| A host's autosave (`save_with_joiners`) | `autosave/world.dat` | Refuse the entire autosave and report the error |
 
 Failing to write the stage itself stops the save before its commit on every path.
 
@@ -2375,16 +2397,9 @@ format: no reader of a save opens it, and a world never run as an authority does
 
 **Known windows, still open:**
 
-- **Chunk files.** A later save (not a world's first) deletes mined-out chunk files and writes
-  chunks before `world.dat`, and a chunk file names no generation. A crash there leaves chunks
-  ahead of `world.dat` and the sidecars, which do still match each other. The first save is
-  whole (`chunks.new/`, §8.4). Not changed by this section.
 - **A joiner leaving.** `release_slot` writes that joiner's record at once, outside any save,
   because the slot's state goes with it. A record written outside a save can be ahead of
   `world.dat` until the next commit. A clean stop saves, so it doesn't reach this.
-- **A host's rollback.** A host's autosave publishes into the one `joiners/` once it has
-  committed. A host that then drops that autosave and reopens the last save, or a later open
-  that ignores or fails to read it, gets `world.dat` older than the records published since.
 
 ### 8.3 Atomic Snapshots
 
@@ -3249,8 +3264,8 @@ against the slice before allocating.
     build without staging saved over a committed first save it couldn't see, so
     the `chunks/` beside `world.dat` is newer — and is set aside whole as
     `chunks.new.stale-<ts>` (third review, 2026-10-06: it was refused at every load
-    and save, forever). Every later save still writes its chunks into `chunks/`
-    first and `world.dat` last (its commit point). Tests cut a first save short at
+    and save, forever). Later saves use the journal below.
+    Tests cut a first save short at
     every chunk boundary and just before the publish (`save::FIRST_SAVE_CUT`) and
     check that the folder is new or whole — and one lets the next SAVE, with no
     open in between, finish the publish and delete a chunk mined out since.
@@ -3265,10 +3280,11 @@ against the slice before allocating.
   - **A failed save never funnels the player into deleting the autosave** (second
     review, 2026-10-06). `world_exit::SessionSaves` on `GameState` records what the
     session's saves have left the crash-recovery autosave guarding: `save_failed`
-    (the last save failed, so the autosave may be the newest copy there is),
-    `opened_from_autosave` (set in `chunk_stream::begin_load`) and
-    `close_save_failed`. A save that lands resets it; every world entry and exit
-    does too. While `keeps_autosave()` (`save_failed || opened_from_autosave`) holds,
+    (a manual or periodic attempt failed, including a refusal before encoding
+    or writing), `opened_from_autosave` (set in `chunk_stream::begin_load`) and
+    `close_save_failed`. A successful manual save resets this state, as does
+    every world entry and exit. A later periodic save keeps the guard in place.
+    While `keeps_autosave()` (`save_failed || opened_from_autosave`) holds,
     "Quit without saving" (`SaveChoice::Discard`) keeps the autosave, like a
     window close or a dropped connection does (`should_clear_autosave(.., keep_autosave)`),
     and the pause menu says so rather than promising a discard — the button reads
@@ -3282,22 +3298,41 @@ against the slice before allocating.
     by a `SaveChoice::Abandon` that keeps the autosave — so a save that keeps
     failing never traps the player in the world, and a close never quits without
     first trying to save (third review, 2026-10-06: the flag used to make every
-    later close quit unsaved, however much was played since). Any save that lands
-    clears the flag.
-  - **Every save of the live session supersedes the autosave the moment its
-    `world.dat` commits** (`save::save_world_superseding_autosave` →
-    `AtCommit::DropAutosave`, via `GameState::save_live_world`): the pause-menu
-    Save, Save & Quit and every other exit that saves, a resumable scenario's start
-    and the replay snapshot — the last two used to leave a stale autosave behind,
-    which the loader preferred and so rolled the fresh save back after a crash. It
-    is dropped at the commit, before the publish and the meta write (third review,
-    2026-10-06): a save that failed AFTER the commit kept the older autosave and
-    the next open preferred it over the newer `world.dat`. A save that fails
-    BEFORE its commit keeps the autosave. `clear_autosave` removes
-    `autosave/world.dat` (its commit point) first, so a clear that fails part-way
-    never leaves an autosave that loads with some of its chunks gone. Imports
-    (`write_world_folder`) and the dedicated server (`write_first_save` with
-    `AtCommit::KeepAutosave`) leave it alone.
+    later close quit unsaved, however much was played since). A successful manual
+    save clears the flag.
+  - **A later native save recovers as a unit** (`save_transaction.rs`, December 2026).
+    Previously the server could publish a new chest inventory after a chunk write
+    failed. Even a writer that returned an error could leave a mixed column.
+    Manual saves, autosaves, hosting and dedicated saves now use the same sequence.
+    1. Run the size, format, authority and handover checks and settle the previous save.
+       Capture failures stop the new save. Hold the world's advisory lock for the transaction.
+       Under `.save-preparing/`, keep a numbered hard link to each existing file about to
+       change. Fall back to a synced copy preserving the modification time where hard links
+       are unavailable. Record absent destinations too. The versioned, checksummed manifest names typed
+       records and chunk coordinates. The backup covers the target world record, changed
+       and deleted sections, any metadata being written, joiner recovery data for an
+       autosave, and the old autosave record when superseded.
+    2. Sync the manifest and directory, rename it to `.save-undo/` and sync the world
+       folder before staging any new joiner records (§8.2.1). Apply deletions, changed
+       chunks, the world record and metadata. A superseding save also removes
+       `autosave/world.dat`. Sync affected directories. A failure restores the backups
+       and removes files that were previously absent.
+    3. Rename the undo directory back to the preparation name and sync the world folder.
+       Only then may cleanup remove the backups. The presence of `.save-undo/` always
+       selects rollback, including after a second interruption. An ordinary open, lobby
+       listing, metadata edit or later save completes recovery before using the world.
+       Check all required entries and backup files before applying a recovered manifest.
+       If recovery fails, retain the journal and refuse to proceed. A read-only Keep
+       restore refuses a pending journal and changes no files.
+    4. After commit, publish any staged joiners and clean up a superseded autosave.
+       On first save, `AtCommit::DropAutosave` still drops it at the world record rename.
+       A dedicated save and an import leave the autosave in place. An explicit discard
+       removes the autosave record before removing its remaining files. A new autosave
+       sets aside any orphaned chunks left without an autosave record.
+    This changes no chunk or `world.dat` layout. Older engines cannot interpret an
+    outstanding undo directory. Recover with the writing engine before downgrading.
+    Required spare space includes the new changed files, the manifest and, on
+    filesystems without hard links, copies of the replaced files.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
     the lobby list (which shows only folders with a `world.dat` and hides the
@@ -3326,12 +3361,9 @@ against the slice before allocating.
     repack the record without the original (the web has no side file to keep it
     in). Import, backup download and replay stay lenient (the archive itself is
     untouched there).
-  - **Known, not fixed (open design call).** Only a world's FIRST save is
-    all-or-nothing. A LATER save cut short can still leave a partial NEW column —
-    world-generation chunks of a column first saved in that save, written one by one
-    into `chunks/` — the same hole class (the loaders never generate the rest of a
-    column that has any saved chunk). Closing it needs a manifest or a loader that
-    can tell a complete column from a partial one. And `World::set_block` still
+  - **Remaining limits.** Old mixed saves lack the information needed to recover
+    a previous generation. Keep the legacy repair and provenance tests.
+    `World::set_block` still
     auto-creates a chunk for an unloaded cell (known debt), so a non-air write into
     a column the streamer had dropped can overwrite the real file.
   - The first **non-append** change to `WorldSave` itself (reorder / removal /
@@ -3364,8 +3396,8 @@ capture without discarding the held body. Local reads resolve the same marker
 and recorded development when the body exists; missing or inconsistent bodies
 remain honest same-marker stubs. Dedicated reads retain markers only. These
 records authorise no network Plan-body transfer. All startup/resume paths share
-saved-pet restoration, including the dedicated server. Existing per-file world
-and player writes remain separate crash transactions; no new journal is added.
+saved-pet restoration, including the dedicated server. Joiners captured by a world save follow §8.2.1.
+A separate leave write can still get ahead of the next world save.
 
 ### 8.5 Sleeping Worlds (Personal Tier)
 
@@ -3626,7 +3658,15 @@ then, `count` times:
 ticks wins on a race best, completed challenges are a union, the faster rival ghost wins).
 
 **Conflict policy — INTERIM.** A world whose slug already exists in `worlds/` is imported
-as `<name> (web)`, then `(web 2)`, … It never overwrites and never silently skips; the
+under the display name `<name> (web)`, then `(web 2)`, … The corresponding folders
+are `<name>_web`, `<name>_web_2`, … A profile import recognises the old suffixes
+when choosing a display name. Home lines accept the earlier exact ` (web)` and
+` (imported)` forms (also with a canonical number from 2) after a slug, keeping
+the full folder name and checking the same path, owner and world identity.
+Both archive and profile imports reserve a fresh directory with exclusive
+creation before writing and only clean up that reservation. An existing
+entry, even a file or a hidden world, cannot be claimed by a competing import.
+An archive uses the same slug and numeric collision rules as a fork. The
 summary states imported / renamed / failed counts. This is a **placeholder for an owner
 decision** (last-writer-wins by save version vs merge vs prompt — see `docs/roadmap.md`,
 "Take your worlds to native"), implemented at exactly one site

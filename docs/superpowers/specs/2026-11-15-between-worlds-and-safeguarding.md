@@ -1742,9 +1742,9 @@ Plan named with a marker string, then grep the file bytes for it), `a_hand_edite
 
 ## 10. Known limits
 
-- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. No Stop, for a joined or a local
-  auto-build: a regretted build runs to its end, and its unused lock lands at the anchor, not in the bag, where an
-  unpicked spill is gone when the world closes. At most two builds a key at once. A lock that needs a block still
+- **Open Plans (S6b-2): a joiner's auto-build.** Mirror and signed-in only. Since v119 the starter
+  can stop an unfinished Auto job at a chest (Spec 04 §4.2k). A normal completion spills unused blocks
+  at the anchor and any unpicked spill is gone when the world closes. At most two builds a key at once. A lock that needs a block still
   arriving, or that meets a whole-window install still waiting, is refused until the ack ("You don't have the blocks
   this build needs."). A leave after the debit and a crash before the next world save lose the lock (never
   duplicate it). A Creative joined build over a foreign Plot is refused at the quote (the stamp's rule). Art

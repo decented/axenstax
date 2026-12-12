@@ -322,6 +322,7 @@ mod chunk_stream;
 mod stream_mesh;
 // Fixed-rate tick catch-up policy: backlog clamp + per-frame tick-time budget.
 mod tick_catchup;
+mod play_timing;
 mod prediction; // Spec 04 §5.3 — a joiner's prediction + reconciliation of its own body.
 mod block_interact;
 mod falling_blocks;
@@ -447,6 +448,8 @@ mod inventory_sync;
 mod joiner_save;
 #[cfg(not(target_arch = "wasm32"))]
 mod joiner_stage;
+#[cfg(not(target_arch = "wasm32"))]
+mod save_transaction;
 mod saved_item_slot;
 mod personal_value;
 pub(crate) mod progression;
@@ -501,6 +504,7 @@ mod workstation;
 mod drying_rack;
 mod papyrus;
 mod plan;
+mod plan_stop; // Auto jobs and the unused materials a starter can return to an open chest.
 mod plan_mint; // C3c-3a — a joiner's Plans on the server's copy of its inventory, by marker.
 mod plan_registry;
 mod plan_ui;
@@ -823,6 +827,8 @@ mod native_world_io;
 // Cross-platform: pure helpers are now in `world_archive`; wasm_save re-exports
 // them and adds the IndexedDB/file-picker glue (wasm-only).
 mod wasm_save;
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_save;
 #[cfg(target_arch = "wasm32")]
 mod web_logger;
 
@@ -1144,6 +1150,24 @@ mod skin_paint_session_tests {
         assert_eq!(s.layer(), crate::skin_uv::SkinLayer::Base);
         s.clothes_on = true;
         assert_eq!(s.layer(), crate::skin_uv::SkinLayer::Overlay);
+    }
+
+    #[test]
+    fn limb_separation_takes_a_fifth_of_a_second_at_different_rates() {
+        for hz in [30_u32, 60, 120] {
+            let mut s = session(0);
+            s.limbs_apart = true;
+            let mut timing = crate::play_timing::PlayTiming::default();
+            let start = web_time::Instant::now();
+            for frame in 0..=hz / 5 {
+                let elapsed = web_time::Duration::from_secs_f64(frame as f64 / hz as f64);
+                s.tick_limbs(timing.frame(start + elapsed).controls);
+                if frame == hz / 10 {
+                    assert!((s.limbs_t - 0.5).abs() < 1e-5, "halfway at {hz} Hz");
+                }
+            }
+            assert!((s.limbs_t - 1.0).abs() < 1e-5, "fully apart at {hz} Hz");
+        }
     }
 
     #[test]
@@ -1983,25 +2007,17 @@ pub(crate) struct GameState {
     /// `touch_input::TOUCH_PLATFORM` const, so the field must exist on every
     /// target for them to compile. On desktop nothing ever writes to it.
     pub(crate) touch: crate::touch_input::TouchInput,
-    /// Per-frame render durations (seconds). Rolling ~5-second window — fed
-    /// by `update_and_render`, consumed by the #44 debug-HUD FPS line (native +
-    /// WASM).
-    pub(crate) frame_samples: std::collections::VecDeque<f32>,
+    /// One continuous run of play. Drives the debug HUD and bounded control deltas.
+    pub(crate) play_timing: crate::play_timing::PlayTiming,
     /// Auto-quality governor (Spec 03 §10.3): the temporary offset below the
     /// player's graphics values. Never persisted; see `quality_governor`.
     pub(crate) governor: crate::quality_governor::Governor,
     /// The display's refresh rate (millihertz) as last read from the window,
     /// and when; re-read every couple of seconds (the window may move monitors).
     pub(crate) display_refresh: (Option<u32>, Option<Instant>),
-    /// Last observed frame start timestamp, used to compute the next frame
-    /// delta. None on the first frame.
-    pub(crate) last_frame_instant: Option<Instant>,
     /// Last rendered menu/pause frame — throttles the lightweight lobby screens
     /// to ~20 fps so an idle lobby doesn't spin the GPU at full display rate.
     pub(crate) last_menu_frame: Option<Instant>,
-    /// Per-tick simulation durations (seconds). Rolling ~5-second window at
-    /// 20 TPS — fed by `tick`, consumed by the debug-HUD perf line.
-    pub(crate) tick_samples: std::collections::VecDeque<f32>,
     /// Deepslate Reserve snapshot (Spec 16). Defaults to
     /// `synthetic_default` and updates from incoming `StateUpdatePacket`
     /// frames so the client always has a current value for HUD + future
@@ -2135,6 +2151,8 @@ pub(crate) struct GameState {
     /// guarding — a failed save, an autosave open, a failed close-save — so a
     /// "Quit without saving" or a second close keeps it (`world_exit`).
     pub(crate) session_saves: crate::world_exit::SessionSaves,
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_save: crate::web_save::WebSave<crate::web_save::AfterLeave>,
     /// One-shot menu action fired on the lobby's next frame — an in-world
     /// arena launch (J board / `/scenario`) leaves the world and then runs the
     /// Trials menu's own `PlayScenario` path through this. Stamped with when
@@ -2763,10 +2781,8 @@ impl GameState {
             window_inbox: Default::default(),
             pending_mined: Vec::new(),
             touch: crate::touch_input::TouchInput::new(),
-            frame_samples: std::collections::VecDeque::with_capacity(300),
-            last_frame_instant: None,
+            play_timing: Default::default(),
             last_menu_frame: None,
-            tick_samples: std::collections::VecDeque::with_capacity(100),
             reserve: crate::reserve::ReserveState::synthetic_default(),
             fund_dialog: None,
             sats_policy: crate::economy::ServerSatsPolicy::default(),
@@ -2785,6 +2801,8 @@ impl GameState {
             island_arrival: None,
             live_world: None,
             session_saves: crate::world_exit::SessionSaves::default(),
+            #[cfg(target_arch = "wasm32")]
+            web_save: Default::default(),
             pending_menu_action: None,
             region_broadcast_queue: Default::default(),
             pending_skin_adopt: None,
@@ -3206,6 +3224,18 @@ impl ApplicationHandler for App {
             return;
         };
 
+        // Don't let a key press resume play or edit the world underneath
+        // Save and Quit. Releases still clear previously held inputs.
+        #[cfg(target_arch = "wasm32")]
+        if state.web_save.busy()
+            && matches!(event,
+                WindowEvent::KeyboardInput { event: KeyEvent { state: ElementState::Pressed, .. }, .. }
+                | WindowEvent::MouseInput { state: ElementState::Pressed, .. }
+                | WindowEvent::MouseWheel { .. })
+        {
+            return;
+        }
+
         // Settings → Controls is waiting for a key (Spec 05 §1.9): the next
         // key or mouse press is the new binding and nothing else sees it, not
         // egui (Enter must not re-press the focused Change button; Esc cancels
@@ -3350,6 +3380,8 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::Focused(focused) => {
+                // A background tab can spend minutes without a frame.
+                state.play_timing.reset();
                 if !focused {
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:
@@ -3576,6 +3608,7 @@ impl ApplicationHandler for App {
                                     // look" panel so it doesn't linger open.
                                     state.skin_panel.open = false;
                                     state.mode = GameMode::Playing;
+                                    state.reset_tick_timing();
                                     // P6 audit: a panel left open behind the
                                     // pause screen (see close_topmost_ui_panel)
                                     // must keep the cursor free — capturing

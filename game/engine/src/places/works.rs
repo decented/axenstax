@@ -88,7 +88,8 @@ pub const fn fresh(kind: u8) -> Machine {
     Machine { kind, last_output_tick: None, timer: 0, grove: 0 }
 }
 
-/// The one "working" rule (T §5.6): the record has put an item out within the last 24,000 ticks of
+/// Recent production (T §5.6). A recount also checks `mill::stock` once this window has elapsed.
+/// This record has put an item out within the last 24,000 ticks of
 /// the world's monotonic `tick_counter`. `None` never counts, and a stamp ahead of the counter
 /// (`checked_sub` is `None`) does not either.
 pub fn is_working(m: &Machine, tick_counter: u64) -> bool {

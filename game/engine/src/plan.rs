@@ -1792,6 +1792,7 @@ pub fn insert_build(
     // replace anyway).
     // [D] (S3, review of C3c, 2026-11-19) — a new build at this anchor starts with nothing presettled.
     world.presettled.remove(&anchor);
+    world.authors.clear_starter(anchor);
     // Tier 3 S7 (T §8) — and with no crew: a row left at this anchor by an earlier build is not this one's.
     crate::places::crews::scrub(world, anchor);
     world.construction_anchors.insert(
@@ -2290,6 +2291,16 @@ fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, ne
     }
 }
 
+/// Retire a cancelled job. An unused paid block belongs to the lock until a
+/// caller has room for it. A presettled cell was already debited on restore.
+pub(crate) fn retire_cancelled(world: &mut World, anchor: (i32, i32, i32)) -> Option<ConstructionAnchorData> {
+    let data = world.construction_anchors.remove(&anchor)?;
+    world.authors.clear_starter(anchor);
+    crate::places::crews::scrub(world, anchor);
+    world.presettled.remove(&anchor);
+    Some(data)
+}
+
 /// Spec 24 Phase 11 — cancel an in-progress build. Refunds any
 /// remaining `locked_materials` to the inventory (already-placed
 /// blocks remain in the world) + removes the anchor data.
@@ -2299,23 +2310,16 @@ fn stamp_power_device(world: &mut World, cell: (i32, i32, i32), old: BlockId, ne
 /// anchor is gone after this call, so the remainder is handed out exactly once.
 ///
 /// In creative `locked_materials` is empty, so the refund is a
-/// no-op; the cancel still works. No UI "cancel my self-build" button calls
-/// this yet (only NPC-commissioned builds can be cancelled today, via
-/// `builder::cancel_commission_refund`) — tested directly.
+/// no-op. The player's Stop uses `plan_stop` and an ordinary chest so
+/// the whole return survives a save without any dropped items.
 #[must_use = "what did not fit the bag is spilled with spill_leftovers"]
 pub fn cancel_build(
     world: &mut World,
     anchor_pos: (i32, i32, i32),
     inventory: &mut crate::inventory::Inventory,
 ) -> Vec<crate::item::ItemStack> {
-    world.authors.clear_starter(anchor_pos);
-    // Tier 3 S7 (T §8) — the build is gone, and its crew with it.
-    crate::places::crews::scrub(world, anchor_pos);
-    // [D] (S3, review of C3c, 2026-11-19) — the lock is refunded as it stands: a presettled cell's debit was
-    // already taken at the restore, and its block stands.
-    world.presettled.remove(&anchor_pos);
     let mut remainder = Vec::new();
-    if let Some(data) = world.construction_anchors.remove(&anchor_pos) {
+    if let Some(data) = retire_cancelled(world, anchor_pos) {
         // [D] (S3, review of C3c, 2026-11-19) — in block-id order BEFORE the bag is filled: which material takes
         // the bag's last empty slot (and which is left over) must not depend on the order an older anchor saved
         // its locked stacks in; sorting the remainder afterwards cannot change what fitted. A stable sort.
@@ -2371,7 +2375,7 @@ pub fn spill_leftovers(
 }
 
 /// Where a stack sorts when a build's items are spilled: blocks by id, then everything else.
-fn spill_order_key(stack: &crate::item::ItemStack) -> (u8, u32) {
+pub(crate) fn spill_order_key(stack: &crate::item::ItemStack) -> (u8, u32) {
     match stack.item {
         crate::item::Item::Block(b) => (0, u32::from(b)),
         _ => (1, 0),

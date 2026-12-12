@@ -11,6 +11,8 @@
 //! pure functions below), on the real chest or on a joiner's mirror of the
 //! server's.
 
+mod stop;
+
 use egui::RichText;
 
 use crate::chest::ChestData;
@@ -19,6 +21,12 @@ use crate::inventory::Inventory;
 use crate::item::ItemStack;
 
 const SLOT_SIZE: f32 = 36.0;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Stop {
+    Local(crate::plan_stop::Job),
+    Joined(crate::plan_stop::Offer),
+}
 
 /// Side-effect output of a single dialog render. Caller applies these
 /// to `PlayerSlot.open_chest` after the egui pass.
@@ -34,6 +42,7 @@ pub struct ChestUiResult {
     /// unequips the pack + returns the chest. Always `false` for real
     /// chests/dispensers, which never render the button.
     pub remove_pack_requested: bool,
+    pub(crate) stop: Option<Stop>,
 }
 
 /// Render the chest dialog over `chest` and the player's `inventory`; the
@@ -43,11 +52,20 @@ pub fn show_chest_dialog(
     chest: &ChestData,
     inventory: &Inventory,
     pos: (i32, i32, i32),
+    pidx: usize,
+    viewport: &crate::screen::ViewportRect,
+    stops: &[Stop],
+    pad: Option<&crate::gamepad::GamepadState>,
 ) -> ChestUiResult {
-    // #15 — tier drives the title; the grid + interactions are shared with
-    // every other ChestData-backed container (dispenser/dropper).
     let title = chest.tier.display_name();
-    show_container_dialog(ctx, title, chest, inventory, pos)
+    let caption = format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2);
+    let controls = (!stops.is_empty()).then_some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
+    let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, egui::Id::new(("block-container", pidx, pos)), false, true, controls);
+    if pad.is_some_and(|p| p.b_pressed) {
+        result.close_requested = true;
+    }
+    if result.close_requested { result.stop = None; }
+    result
 }
 
 /// Whether a container dialog should render the donkey/mule-pack "Remove
@@ -74,10 +92,8 @@ pub fn show_container_dialog(
 }
 
 /// As [`show_container_dialog`], plus `show_remove_pack`: when `true`, the
-/// dialog renders a donkey/mule-only "Remove pack" button (Task 20). Every
-/// non-pack caller (chest tiers, dispenser, dropper) goes through the
-/// 5-arg wrapper above with the flag `false`, so real containers never
-/// grow the button.
+/// dialog renders a donkey/mule-only "Remove pack" button (Task 20).
+/// A block container never offers pack removal.
 pub fn show_container_dialog_ext(
     ctx: &egui::Context,
     title: &str,
@@ -86,16 +102,16 @@ pub fn show_container_dialog_ext(
     pos: (i32, i32, i32),
     show_remove_pack: bool,
 ) -> ChestUiResult {
-    show_container_dialog_inner(ctx, title, chest, inventory, format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2), egui::Id::new(("block-container", pos)), show_remove_pack, true)
+    show_container_dialog_inner(ctx, title, chest, inventory, format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2), egui::Id::new(("block-container", pos)), show_remove_pack, true, None)
 }
 
 /// Entity packs have their own stable identity rather than a block address.
 pub fn show_pack_dialog(ctx: &egui::Context, title: &str, chest: &ChestData, inventory: &Inventory, id: egui::Id, enabled: bool) -> ChestUiResult {
-    show_container_dialog_inner(ctx, title, chest, inventory, title.to_string(), id, true, enabled)
+    show_container_dialog_inner(ctx, title, chest, inventory, title.to_string(), id, true, enabled, None)
 }
 
 #[allow(clippy::too_many_arguments)]
-fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestData, inventory: &Inventory, window_title: String, id: egui::Id, show_remove_pack: bool, enabled: bool) -> ChestUiResult {
+fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestData, inventory: &Inventory, window_title: String, id: egui::Id, show_remove_pack: bool, enabled: bool, stops: Option<stop::Controls<'_>>) -> ChestUiResult {
     let mut result = ChestUiResult::default();
     let mut window_open = true;
     static REGISTRY: std::sync::OnceLock<crate::block::BlockRegistry> = std::sync::OnceLock::new();
@@ -104,12 +120,25 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
     let tier_name = title;
     let tier_rows = chest.slots.len().div_ceil(9);
 
-    egui::Window::new(window_title)
+    let mut window = egui::Window::new(window_title)
         .id(id)
         .open(&mut window_open)
         .resizable(false)
-        .collapsible(false)
-        .show(ctx, |ui| {
+        .collapsible(false);
+    if let Some(controls) = &stops {
+        let bounds = controls.bounds(ctx);
+        window = window.pivot(egui::Align2::CENTER_CENTER).fixed_pos(bounds.center()).constrain_to(bounds)
+            .max_size((bounds.size() - egui::vec2(24.0, 54.0)).max(egui::vec2(120.0, 80.0)))
+            .scroll([true, true]);
+    }
+    window.show(ctx, |ui| {
+            if let Some(controls) = &stops {
+                let width = (controls.bounds(ctx).width() - 32.0).clamp(100.0, 430.0);
+                ui.scope(|ui| {
+                    ui.set_max_width(width);
+                    result.stop = controls.show(ui, id);
+                });
+            }
             if !enabled { ui.label("Waiting for the host…"); }
             ui.add_enabled_ui(enabled, |ui| {
             ui.label("Click an item to move one, or Shift-click for its whole stack.");
@@ -162,8 +191,7 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
                 });
             }
 
-            // #45 P1/P2 — container QoL buttons (mouse + touch + gamepad-cursor
-            // reachable, since they're ordinary egui buttons in the dialog).
+            // #45 P1/P2 — container shortcuts for the mouse and touch.
             ui.add_space(8.0);
             ui.horizontal(|ui| {
                 if ui.button("Sort").clicked() {

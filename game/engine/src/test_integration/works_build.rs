@@ -434,6 +434,10 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     let mut inv = bag(545, 2);
     start_as(&mut w, &actor(1, None), &mut inv, Some(O)).unwrap();
     assert_eq!(row(&w).stage_starter, Some(WorkKey::Home));
+    let chest = (STONE.0 - 2, STONE.1 + 4, STONE.2);
+    w.set_block(chest.0, chest.1, chest.2, block::CHEST);
+    w.insert_chest(chest, crate::chest::ChestData::new());
+    assert!(crate::plan_stop::choices(&w, chest, &AuthorKey::Local(1)).is_empty(), "Auto cannot take a Great Work's lock");
     // Persona B at seat 0 is another person: refused, the build untouched.
     let mut other = Inventory::new();
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, Some(B))), Some(false));

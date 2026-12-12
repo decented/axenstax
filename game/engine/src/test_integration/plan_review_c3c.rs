@@ -476,3 +476,43 @@ fn the_ghost_draws_where_the_stamp_writes_and_a_build_counts_only_when_a_cell_st
     plan::complete_build(&mut h.server.world, anchor).expect("done");
     assert_eq!(count(&h, &stones), 1, "one cell holds its block: the build counts");
 }
+
+#[test]
+fn stopping_with_a_chest_uses_only_the_unspent_lock_and_preserves_provenance() {
+    use crate::plan_stop::{choices, stop};
+    let mut h = free_world();
+    let edge = first_x_outside(&h);
+    let at = prepare_site(&mut h, edge - 2);
+    let mut inv = bag(3);
+    start(&mut h, at, &mut inv).unwrap();
+    let w = &mut h.server.world;
+    let chest = (at.0 - 1, Y, at.2);
+    w.set_block(chest.0, chest.1, chest.2, block::CHEST);
+    w.insert_chest(chest, crate::chest::ChestData::new());
+    let job = choices(w, chest, &GUEST)[0];
+    let step = plan::tick_build_reporting(w, at);
+    assert_eq!(step.placed.len(), 2);
+    let before: Vec<_> = step.placed.iter().map(|&(x, y, z, _)| (w.is_free_cell(x, y, z), w.author_at(x, y, z).cloned())).collect();
+    let paid = before.iter().filter(|(free, _)| !free).count();
+    stop(w, chest, &GUEST, job).unwrap();
+    let returned = w.chest_at(chest).unwrap().slots[0].as_ref().unwrap();
+    assert_eq!(returned.item, Item::Block(block::STONE));
+    assert_eq!(usize::from(returned.count) + paid, 3, "the free cells are worth no return");
+    for (&(x, y, z, _), state) in step.placed.iter().zip(before) {
+        assert_eq!(w.get_block(x, y, z), block::STONE);
+        assert_eq!((w.is_free_cell(x, y, z), w.author_at(x, y, z).cloned()), state);
+    }
+
+    // A crash left two free blocks and one paid block standing ahead of the
+    // saved cursor. The restore debits exactly that paid block.
+    let (mut h, at, _) = after_a_cut([true, true, false], 1);
+    let w = &mut h.server.world;
+    plan::presettle_on_restore(w);
+    assert!(w.presettled.contains_key(&at));
+    w.set_block(chest.0, chest.1, chest.2, block::CHEST);
+    w.insert_chest(chest, crate::chest::ChestData::new());
+    let job = choices(w, chest, &GUEST)[0];
+    stop(w, chest, &GUEST, job).unwrap();
+    assert_eq!(w.chest_at(chest).unwrap().occupied(), 0);
+    assert!(!w.presettled.contains_key(&at));
+}

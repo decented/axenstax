@@ -424,6 +424,10 @@ fn every_writer_checks_before_its_first_destructive_step() {
         "finish_staged_first_save",
         "settle_joiner_stage",
         "commit_world_files",
+        "save_transaction::write(",
+        "save_transaction::recover(",
+        "prepare(root,",
+        "quarantine_corrupt(",
         "write_first_save(",
         "write_world_folder_encoded(",
         "before_commit(",
@@ -434,6 +438,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         ("save.rs", save_rs, "autosave_world_with"),
         ("save.rs", save_rs, "write_first_save"),
         ("server.rs", server_rs, "try_save_returning"),
+        ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
         let b = body(src, writer);
@@ -448,20 +453,29 @@ fn every_writer_checks_before_its_first_destructive_step() {
     // first (they keep the last save as it is), then the guard, then its stale-chunk deletes.
     let b = body(save_rs, "save_world_at");
     let check = b.find("check_world_dat_size(").expect("save_world_at: no save guard");
-    for step in ["remove_file", "write_world_folder_encoded("] {
+    for step in ["save_transaction::recover(", "write_world_folder_encoded("] {
         assert!(check < b.find(step).unwrap(), "save_world_at: `{step}` runs before the save guard");
     }
     // A host's saves run the preflight before `save_with_joiners` settles the joiner stage.
     let world_exit_rs = include_str!("../world_exit.rs");
     let game_loop_rs = include_str!("../game_loop.rs");
-    let live = body(world_exit_rs, "save_live_world");
     let start = game_loop_rs.find("// Autosave every 5 minutes").expect("the autosave block");
     let end = start + game_loop_rs[start..].find("// Spec 40 persistence").expect("its end");
-    for (what, b) in [("save_live_world", live.as_str()), ("the periodic autosave", &game_loop_rs[start..end])] {
-        let joiners = b.find("save_with_joiners(").unwrap_or_else(|| panic!("{what}: no host save"));
-        let pre = b[joiners..].find("check_world_save_size(").unwrap_or_else(|| panic!("{what}: no preflight"));
-        assert!(pre < 120, "{what}: save_with_joiners's preflight is the size check");
+    let periodic = &game_loop_rs[start..end];
+    assert!(periodic.contains("self.autosave_live_world()"));
+    assert!(!periodic.contains("save_with_joiners("));
+    for (entry, kind) in [("save_live_world", "Manual"), ("autosave_live_world", "Autosave")] {
+        let b = body(world_exit_rs, entry);
+        assert!(b.contains(&format!("self.write_native_save(NativeSave::{kind})")), "{entry}: no shared writer");
+        assert!(!b.contains("save_with_joiners("), "{entry}: bypassed the shared preflight");
     }
+    let live = body(world_exit_rs, "write_native_save");
+    assert!(live.contains("NativeSave::Manual => crate::save::save_world_superseding_autosave_with"));
+    assert!(live.contains("NativeSave::Autosave => crate::save::autosave_world_with"));
+    assert_eq!(live.matches("save_with_joiners(").count(), 1);
+    let joiners = live.find("save_with_joiners(").expect("shared host save");
+    let pre = live[joiners..].find("check_world_save_size(").expect("no host preflight");
+    assert!(pre < 120, "save_with_joiners's preflight is the size check");
     // `save_with_joiners` runs its preflight before it settles anything.
     let b = body(include_str!("../joiner_save.rs"), "save_with_joiners");
     assert!(b.find("preflight()?").unwrap() < b.find("settle_joiner_stage").unwrap());
@@ -482,6 +496,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let writes = |src: &str| {
         src.split("#[cfg(test)]\nmod tests").next().unwrap().matches(".join(\"world.dat\"), ").count()
     };
-    assert_eq!(writes(save_rs), 3, "save.rs: write_first_save, write_world_folder_encoded, autosave_world_with");
+    assert_eq!(writes(save_rs), 1, "save.rs: write_first_save");
+    assert_eq!(writes(include_str!("../save_transaction.rs")), 1, "manual, automatic and dedicated saves");
     assert_eq!(writes(adapter_rs), 1, "personal_adapter.rs: write_world_snapshot");
 }

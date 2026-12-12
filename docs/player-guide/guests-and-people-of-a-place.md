@@ -11,7 +11,9 @@ It is about worlds that have a **turn** (a world made with a pace). In any other
 
 It is a plain yes or no, per place. You can be of one place and a guest in the next. There are no levels, no ranks and no scores, and nothing here can be swapped or turned into anything else. The world keeps it on the computer that holds the world, and it does not travel to any other world.
 
-To be of a place at all you need to be **signed in**. Someone with no key to be known by stays a guest everywhere.
+**Playing on your own computer.** You can found a place and become one of its people offline. In split-screen, the world remembers each local player separately, including the second player. This also applies to the people at the computer hosting a game.
+
+**Joining another computer.** Sign in to found a place, receive a Welcome or have your deeds remembered. Without a verified sign-in you stay a guest. You still share what the place provides, including its food and plentiful materials.
 
 ## What a guest can do
 
@@ -38,7 +40,7 @@ It is judged **once a day, at the day mark**, and it is judged whether you are t
 
 ## Welcome
 
-A person of the place can **Welcome** a guest who is there. Open the Hearth window: it lists the guests who are present, by name, each with a **Welcome** button.
+A person of the place can **Welcome** a guest who is there. Open the Hearth window. It lists guests who can still receive a Welcome, by name, each with a **Welcome** button. A visitor who joined without signing in or who has already been welcomed is left off the list.
 
 - A welcomed guest needs **one deed fewer**, and never fewer than one. With the usual two, a welcomed guest needs one kind.
 - Each guest can be welcomed once in a place, by anyone of the place. It cannot be taken back.

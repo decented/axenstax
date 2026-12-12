@@ -103,7 +103,16 @@ pub struct Authorship {
     ids: AHashMap<AuthorKey, AuthorId>,
     chunks: AHashMap<ChunkPos, AHashMap<u16, AuthorId>>,
     /// Plan builds in progress: anchor position to the key of who started it.
-    starters: AHashMap<(i32, i32, i32), AuthorId>,
+    starters: AHashMap<(i32, i32, i32), Starter>,
+    // Runtime only. A Stop offered for one job must never stop its replacement,
+    // even if the same person starts the same Plan in the same spot.
+    next_job: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Starter {
+    id: AuthorId,
+    job: u64,
 }
 
 impl Authorship {
@@ -234,7 +243,7 @@ impl Authorship {
             }
         }
         let before = self.starters.len();
-        self.starters.retain(|&(x, _, z), a| !(*a == id && in_box(x, z)));
+        self.starters.retain(|&(x, _, z), a| !(a.id == id && in_box(x, z)));
         gone + (before - self.starters.len())
     }
 
@@ -244,12 +253,22 @@ impl Authorship {
     pub fn set_starter(&mut self, anchor: (i32, i32, i32), key: Option<&AuthorKey>) {
         match key.and_then(|k| self.intern(k)) {
             Some(id) => {
-                self.starters.insert(anchor, id);
+                self.record_start(anchor, id);
             }
             None => {
                 self.starters.remove(&anchor);
             }
         }
+    }
+
+    fn record_start(&mut self, anchor: (i32, i32, i32), id: AuthorId) {
+        self.next_job = self.next_job.checked_add(1).expect("build generation exhausted");
+        self.starters.insert(anchor, Starter { id, job: self.next_job });
+    }
+
+    pub(crate) fn job_for(&self, anchor: (i32, i32, i32), key: &AuthorKey) -> Option<u64> {
+        let starter = self.starters.get(&anchor)?;
+        (self.keys.get(starter.id as usize) == Some(key)).then_some(starter.job)
     }
 
     /// Would [`Self::set_starter`] record `key` (it is in the key table, or the table has room)? A start that
@@ -260,7 +279,7 @@ impl Authorship {
 
     /// Who started the build at `anchor`, if known.
     pub fn starter(&self, anchor: (i32, i32, i32)) -> Option<&AuthorKey> {
-        self.keys.get(*self.starters.get(&anchor)? as usize)
+        self.keys.get(self.starters.get(&anchor)?.id as usize)
     }
 
     /// The build at `anchor` is over (done or cancelled).
@@ -324,8 +343,8 @@ impl Authorship {
                 note(id);
             }
         }
-        for &id in self.starters.values() {
-            note(id);
+        for starter in self.starters.values() {
+            note(starter.id);
         }
         used.sort_unstable();
         let remap = |id: AuthorId| -> AuthorId {
@@ -343,7 +362,7 @@ impl Authorship {
             .collect();
         chunks.sort_unstable_by_key(|c| (c.0, c.1, c.2));
         let mut starters: Vec<(i32, i32, i32, AuthorId)> =
-            self.starters.iter().map(|(&(x, y, z), &id)| (x, y, z, remap(id))).collect();
+            self.starters.iter().map(|(&(x, y, z), s)| (x, y, z, remap(s.id))).collect();
         starters.sort_unstable();
         Some(SavedAuthorship { keys: used.into_iter().cloned().collect(), chunks, starters })
     }
@@ -387,7 +406,7 @@ impl Authorship {
         for &(x, y, z, author) in &saved.starters {
             match table.get(author as usize).copied().flatten() {
                 Some(id) => {
-                    out.starters.insert((x, y, z), id);
+                    out.record_start((x, y, z), id);
                 }
                 None => dropped += 1,
             }
@@ -437,8 +456,8 @@ impl SavedAuthorship {
                 }
             }
             match to {
-                Some(to) => table.starters.values_mut().filter(|v| **v == id).for_each(|v| *v = to),
-                None => table.starters.retain(|_, v| *v != id),
+                Some(to) => table.starters.values_mut().filter(|v| v.id == id).for_each(|v| v.id = to),
+                None => table.starters.retain(|_, v| v.id != id),
             }
         }
         table.chunks.retain(|_, m| !m.is_empty());

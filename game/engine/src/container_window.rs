@@ -1073,6 +1073,7 @@ impl ContainerData {
 pub struct SharedContainer {
     pub target: ContainerTarget,
     pub pack_session: Option<PackMirrorSession>,
+    pub plan_stops: crate::plan_stop::Offers,
     pub kind: ContainerKind,
     pub contents: ContainerData,
 }
@@ -1104,6 +1105,7 @@ impl SharedContainer {
     pub fn from_pack(view: &crate::pack_wire::PackView, actor_respawns: u32, registry: &crate::block::BlockRegistry) -> Result<Self, String> {
         Ok(Self {
             target: view.target,
+            plan_stops: [None; 2],
             kind: ContainerKind::Chest { tier: ChestTier::Wood },
             contents: ContainerData::Chest(view.decode_contents(registry)?),
             pack_session: Some(PackMirrorSession { actor_respawns, incarnation: view.incarnation, revision: view.revision, close_requested: false }),
@@ -1133,7 +1135,7 @@ impl SharedContainer {
             ContainerKind::Chest { tier } => ContainerData::Chest(ChestData { slots, tier }),
             ContainerKind::Dispenser | ContainerKind::Dropper => ContainerData::Chest(ChestData { slots, tier: ChestTier::Wood }),
         };
-        Some(SharedContainer { target: ContainerTarget::Block(pkt.cell), pack_session: None, kind: pkt.kind, contents })
+        Some(SharedContainer { target: ContainerTarget::Block(pkt.cell), pack_session: None, plan_stops: pkt.plan_stops, kind: pkt.kind, contents })
     }
 
     /// The mirror as the window's container hook.
@@ -1669,6 +1671,7 @@ mod tests {
             furnace: None,
             refused: None,
             window_event: 1,
+            plan_stops: [None; 2],
         };
         let mirror = SharedContainer::from_opened(&pkt, &registry).expect("opened");
         let ContainerData::Chest(m) = &mirror.contents else { panic!("a chest") };

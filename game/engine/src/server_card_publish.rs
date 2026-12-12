@@ -6,6 +6,7 @@
 //! that isn't announced publishes nothing. **Owner boundary:** the live relay
 //! publish needs a real relay.
 
+use crate::server_identity::admin_relay::PublishReceipt;
 use crate::server_identity::server_card::{build_card_event, ServerCard};
 use crate::server_identity::store::ServerIdentity;
 
@@ -51,10 +52,11 @@ pub async fn publish_card(id: &ServerIdentity, card: &ServerCard, relays: &[Stri
     let mut sent = 0usize;
     for relay in relays {
         match crate::server_identity::admin_relay::publish_event(relay, &json).await {
-            Ok(()) => {
+            Ok(PublishReceipt::Accepted) => {
                 sent += 1;
                 log::info!("card publish: announced on {relay}");
             }
+            Ok(PublishReceipt::Unconfirmed) => log::warn!("card publish: no acknowledgement from {relay}"),
             Err(e) => log::warn!("card publish: {relay} failed: {e}"),
         }
     }
@@ -80,10 +82,11 @@ pub async fn retract_card(id: &ServerIdentity, relays: &[String]) -> usize {
     let mut sent = 0usize;
     for relay in relays {
         match crate::server_identity::admin_relay::publish_event(relay, &json).await {
-            Ok(()) => {
+            Ok(PublishReceipt::Accepted) => {
                 sent += 1;
                 log::info!("card publish: retracted on {relay}");
             }
+            Ok(PublishReceipt::Unconfirmed) => log::warn!("card publish: retraction unconfirmed on {relay}"),
             Err(e) => log::warn!("card publish: retract on {relay} failed: {e}"),
         }
     }

@@ -100,6 +100,7 @@ impl crate::GameState {
         let key = (cell[0], cell[1], cell[2]);
         let mut clicks: Vec<ContainerClick> = Vec::new();
         let mut closed = false;
+        let mut stop = None;
         match &mirror.contents {
             ContainerData::Furnace(data) => {
                 match crate::furnace_ui::draw_furnace_ui(
@@ -122,13 +123,15 @@ impl crate::GameState {
                 }
             }
             ContainerData::Chest(data) => {
-                let result = crate::chest_ui::show_container_dialog(
-                    &self.renderer.egui.ctx,
-                    mirror.kind.title(),
-                    data,
-                    &self.players[pidx].inventory,
-                    key,
-                );
+                let ctx = &self.renderer.egui.ctx;
+                let bag = &self.players[pidx].inventory;
+                let result = if pidx == 0 && matches!(mirror.kind, crate::container_window::ContainerKind::Chest { .. }) {
+                    let stops: Vec<_> = mirror.plan_stops.iter().flatten().copied().map(crate::chest_ui::Stop::Joined).collect();
+                    crate::chest_ui::show_chest_dialog(ctx, data, bag, key, pidx, viewport, &stops, self.chest_pad(pidx))
+                } else {
+                    crate::chest_ui::show_container_dialog(ctx, mirror.kind.title(), data, bag, key)
+                };
+                stop = result.stop;
                 clicks = result.clicks;
                 closed = result.close_requested;
                 // A test drives the joined chest window as the local one is driven (`TestHudClick`).
@@ -158,6 +161,12 @@ impl crate::GameState {
                 };
                 self.toast = Some((text.to_string(), Instant::now() + Duration::from_secs(3)));
             }
+        }
+        if let Some(crate::chest_ui::Stop::Joined(offer)) = stop {
+            for slot in &mut mirror.plan_stops {
+                if *slot == Some(offer) { *slot = None; }
+            }
+            self.send_plan_stop(offer.ticket);
         }
         let p = &mut self.players[pidx];
         p.shared_container = Some(mirror);

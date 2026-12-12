@@ -83,10 +83,24 @@ fn now_secs() -> u64 {
 /// device names, the Trial arenas, the Workshop, the joined world). So never a separator, a dot, a drive
 /// prefix (`C:other`) or anything else a path join could read as more than one plain part.
 pub fn plain_folder(name: &str) -> bool {
-    !name.is_empty()
-        && name.chars().count() <= MAX_FOLDER_CHARS
-        && name.chars().all(|c| (c.is_alphanumeric() && !c.is_uppercase()) || c == '_' || c == '-')
-        && !crate::save::is_reserved_folder(name)
+    if name.is_empty() || name.chars().count() > MAX_FOLDER_CHARS || crate::save::is_reserved_folder(name) {
+        return false;
+    }
+    // Old profile imports used the display suffix in the actual folder. Accept only
+    // those exact suffixes after a slug, preserving the full name for identity checks.
+    let base = if let Some((base, tail)) = name.split_once(" (") {
+        let Some(suffix) = tail.strip_suffix(')') else { return false };
+        let (kind, number) = suffix.split_once(' ').map_or((suffix, None), |(k, n)| (k, Some(n)));
+        if !matches!(kind, "web" | "imported")
+            || number.is_some_and(|n| !n.parse::<u32>().is_ok_and(|i| i >= 2 && i.to_string() == n))
+        {
+            return false;
+        }
+        base
+    } else {
+        name
+    };
+    !base.is_empty() && base.chars().all(|c| (c.is_alphanumeric() && !c.is_uppercase()) || c == '_' || c == '-')
 }
 
 /// Whether `folder` is a real folder directly under the worlds folder, with both resolved (so a link, there
@@ -398,6 +412,12 @@ mod tests {
             assert!(lines.keep(&FAR, hl(bad)).is_err(), "{bad:?} is not a world folder the game makes");
         }
         lines.keep(&FAR, hl("my_world-2")).expect("a game-made name");
+        for old in ["valley (web)", "valley (web 2)", "valley (imported 12)"] {
+            lines.keep(&FAR, hl(old)).expect("old import");
+        }
+        for bad in [" (web)", "a/b (web)", "a (web 01)", "a (web 1)", "a (web 2)/b", "a (web) (web)", "a (other)"] {
+            assert!(!plain_folder(bad), "{bad}");
+        }
     }
 
     /// Fix round 1 (frame stall) — a home lines path that is a FIFO is never opened (it would block until a

@@ -1,0 +1,9 @@
+{
+  "version": "0.5.1",
+  "linux_appimage": null,
+  "android_apk": "axenstax-engine_0.5.1_arm64-v8a.apk",
+  "download_url": "https://docs.axenstax.org/download",
+  "linux_appimage_sha256": null,
+  "linux_appimage_url": null,
+  "platform_versions": {"linux": "0.5.0", "android": "0.5.1"}
+}

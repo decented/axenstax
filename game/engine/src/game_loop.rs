@@ -3024,9 +3024,9 @@ impl super::GameState {
         // which used to keep running into the Workshop), then re-enter through
         // the menu's world-load path. A save that failed keeps the player here,
         // told why — no hop.
-        if self.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby) {
-            self.pending_workshop_for_skin = true;
-        }
+        self.leave_then(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby, |game| {
+            game.pending_workshop_for_skin = true;
+        });
     }
 
     /// Export a 64×64 skin as a Minecraft PNG. Web → browser download (the
@@ -3458,6 +3458,7 @@ impl super::GameState {
     /// Reset tick timing to prevent speed-up after pause/menu/focus loss.
     /// Call this whenever transitioning to GameMode::Playing.
     pub(crate) fn reset_tick_timing(&mut self) {
+        self.play_timing.reset();
         self.last_tick = Instant::now();
         self.tick_accumulator = Duration::ZERO;
     }
@@ -4058,6 +4059,11 @@ impl super::GameState {
         // Nothing about the last world's saves carries over (`begin_load`
         // records whether this one opened from its autosave).
         self.session_saves = crate::world_exit::SessionSaves::default();
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.web_save = Default::default();
+            self.pending_exhibit_images.clear();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.local_personal = None;
@@ -4458,9 +4464,12 @@ impl super::GameState {
             // Through the session's one save path: a save that lands drops the
             // autosave it superseded (a crash before the next autosave used to
             // roll the run back to it), a failure guards it (review 2026-10-06).
+            #[cfg(not(target_arch = "wasm32"))]
             if let Err(e) = self.save_live_world() {
                 log::warn!("scenario-start save failed: {e}");
             }
+            #[cfg(target_arch = "wasm32")]
+            self.request_web_save(crate::web_save::Request::Background);
         }
         // A coverage Challenge is tapped under "Trials", so give it a
         // Trial-flavoured toast rather than the generic "Experience started"
@@ -4599,7 +4608,7 @@ impl super::GameState {
     /// Base/Outer (Sculpt is meaningless for skins); G eyedrops; left-click
     /// (`break_block`) paints with the held dye (or the eyedropper override), or
     /// ERASES with an empty hand. Reskin only — no carve, no place.
-    fn workshop_avatar_paint_dispatch(&mut self, pidx: usize, intent: &mut PlayerIntent) {
+    fn workshop_avatar_paint_dispatch(&mut self, pidx: usize, intent: &mut PlayerIntent, dt: f32) {
         // Panel buttons queued while drawing (the panel borrows the session
         // mutably, so its actions cannot run inline). Folded into the intent
         // FIRST so they reach the undo/redo/pin handlers below on this same
@@ -4688,7 +4697,7 @@ impl super::GameState {
         // Ease the separation toward its target. The SAME factor goes to the
         // renderer and to the hit-test below — that pairing is load-bearing.
         if let Some(s) = self.skin_paint.as_mut() {
-            s.tick_limbs(1.0 / 60.0);
+            s.tick_limbs(dt);
         }
         // Campaign S — Shift+Z: step forward again after an undo.
         if intent.workshop_redo {
@@ -7868,7 +7877,7 @@ impl super::GameState {
         }
 
         // Autosave every 5 minutes (6000 ticks at 20 TPS)
-        // Works on both native (filesystem) and WASM (cloud upload)
+        // Works on both native (filesystem) and WASM (IndexedDB).
         // Never for a joined session: the host owns that world, and a local
         // "remote_game" autosave used to seed the NEXT join with this one's
         // inventory and chunks.
@@ -7876,57 +7885,7 @@ impl super::GameState {
         if self.autosave_counter >= 6000 && self.persists_locally()
             && !crate::sim_death::has_pending(&self.ecs) {
             self.autosave_counter = 0;
-            #[cfg(not(target_arch = "wasm32"))]
-            if let Err(e) = self.preflight_personal_local() { log::error!("Personal autosave failed: {e}"); return; }
-            let quest_world = match crate::quest_npcs::capture(self.world.quest_scope, &self.ecs) {
-                Ok(saved) => saved,
-                Err(error) => { log::error!("Quest autosave failed: {error}"); return; }
-            };
-            let clock = self.clock_to_save();
-            if let Err(e) = crate::save::tamed_mobs_to_saved(&self.ecs).and_then(|pets| {
-                let carts = crate::save::carts_to_saved(&self.ecs);
-                // Joiners' records commit with this autosave (Spec 02 §8.2.1).
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    let save = |before_commit: &mut crate::save::BeforeCommit<'_>| crate::save::autosave_world_with(
-                        &self.world_name, &self.world, &self.players, self.biome_gen.seed,
-                        &carts,
-                        &pets,
-                        quest_world.as_ref(),
-                        Some(&clock),
-                        before_commit,
-                    );
-                    match &self.hosted_server {
-                        // The save guard's preflight runs before the joiner stage is settled (Spec 02 §8.4).
-                        Some(h) => h.server.save_with_joiners(
-                            || crate::save::check_world_save_size(
-                                &self.world, &self.players, self.biome_gen.seed,
-                                &carts,
-                                &pets,
-                                quest_world.as_ref(),
-                                Some(&clock),
-                            ),
-                            save,
-                        ),
-                        None => save(&mut |_| Ok(())),
-                    }
-                }
-                #[cfg(target_arch = "wasm32")]
-                {
-                    crate::save::autosave_world(
-                        &self.world_name, &self.world, &self.players, self.biome_gen.seed,
-                        &carts,
-                        &pets,
-                        quest_world.as_ref(),
-                        Some(&clock),
-                    )
-                }
-            }) {
-                #[cfg(not(target_arch = "wasm32"))]
-                self.autosave_failed(&e);
-                #[cfg(target_arch = "wasm32")]
-                log::error!("Autosave failed: {e}");
-            }
+            self.autosave_live_world();
         }
 
         // Spec 40 persistence — debounced wardrobe flush. Authoring sets
@@ -10021,6 +9980,10 @@ impl super::GameState {
     }
 
     fn update_and_render_frame(&mut self) {
+        #[cfg(target_arch = "wasm32")]
+        if self.poll_web_save() {
+            return;
+        }
         // Touch: hide the buttons and drop held fingers while dead / in a menu.
         self.sync_touch_gate();
         // Settings → Controls: a capture or Reset all changed the stored
@@ -10603,8 +10566,7 @@ impl super::GameState {
             }
         // Check ALL gamepads for Start press (any player can pause)
         {
-            let num_gp = self.gamepad.connected_count();
-            let mut any_pause = false;
+            let mut any_pause = self.gamepad.gamepads().iter().any(|gp| gp.connected && gp.start_pressed);
             // Touch Pause/Chat buttons (web + Android overlay). Consumed here at
             // frame rate, *before* the tick loop's `end_frame` clears the edges.
             // Pause shares the gamepad/Esc toggle below; Chat has no
@@ -10643,13 +10605,6 @@ impl super::GameState {
                         self.chat.pending_submit = Some(line);
                     }
                 }
-            }
-            for gi in 0..num_gp {
-                if let Some(gp_intent) = self.gamepad.to_intent(gi, 1.0 / 60.0)
-                    && gp_intent.pause {
-                        any_pause = true;
-                        break;
-                    }
             }
             if any_pause {
                 match &self.mode {
@@ -12899,7 +12854,7 @@ impl super::GameState {
         // Tier 3 S6a — an open plaque window claims its own seat's pad's A (and only that pad's).
         if self.players.iter().all(|p| !p.crafting_ui.open) {
             let p0_pos = self.players[0].player.pos;
-            let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad)).collect();
+            let claimed: Vec<usize> = (0..4).filter(|&pad| self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)).collect();
             let gamepads = self.gamepad.gamepads();
             let press = |idx: usize| -> Option<(bool, bool)> {
                 gamepads.get(idx).map(|gp| (gp.connected, gp.a_pressed && !claimed.contains(&idx)))
@@ -13009,27 +12964,11 @@ impl super::GameState {
         self.tick_accumulator += now - self.last_tick;
         self.last_tick = now;
 
-        // Record frame-delta for the rolling FPS window. Cross-platform: the
-        // #44 debug HUD shows a real FPS number on native too (web_time::Instant
-        // works on both targets), and on WASM it still feeds the voice-feedback
-        // perf snapshot. Cap history at ~5 s at 60 fps.
-        {
-            if let Some(prev) = self.last_frame_instant.replace(now) {
-                let dt = (now - prev).as_secs_f32();
-                if dt.is_finite() && dt > 0.0 && dt < 1.0 {
-                    if self.frame_samples.len() == 300 {
-                        self.frame_samples.pop_front();
-                    }
-                    self.frame_samples.push_back(dt);
-                    // Auto quality (Spec 03 §10.3) judges in-world frames only:
-                    // menus, pauses and loading screens have their own pacing.
-                    if matches!(self.mode, GameMode::Playing) {
-                        self.tick_quality_governor(dt);
-                    }
-                }
-            } else {
-                self.last_frame_instant = Some(now);
-            }
+        // Only playing frames arrive here. Pausing, loading or losing focus
+        // breaks the interval, so the next frame carries no accumulated look.
+        let frame_time = self.play_timing.frame(now);
+        if let Some(dt) = frame_time.governor {
+            self.tick_quality_governor(dt);
         }
 
         // Tick catch-up policy (`tick_catchup`): never carry more than a few
@@ -13107,14 +13046,6 @@ impl super::GameState {
             // Arming stays in network_receive (per frame) — see update_remote_swing.
             // Cross-platform: the browser animates remote avatars when joined.
             self.tick_remote_swing();
-            // Per-tick timing → debug-HUD perf line (#44, cross-platform now).
-            {
-                let dt = (Instant::now() - tick_start).as_secs_f32();
-                if self.tick_samples.len() == 100 {
-                    self.tick_samples.pop_front();
-                }
-                self.tick_samples.push_back(dt);
-            }
             // Send local player state to server after each tick, then
             // advance the hosted server one tick so its sim/broadcast
             // reflects this frame's input. Previously HostedServer ran its
@@ -13135,18 +13066,11 @@ impl super::GameState {
             // accumulator at zero, so the `>= TICK_DURATION` guard exits the loop.
             self.tick_accumulator = self.tick_accumulator.saturating_sub(TICK_DURATION);
             ticks_run += 1;
-            tick_time_spent += tick_start.elapsed();
-        }
-
-        // Footstep sounds for all local players
-        for slot in &self.players {
-            if slot.player.on_ground {
-                let vel = slot.player.velocity;
-                let horiz_speed = (vel.x * vel.x + vel.z * vel.z).sqrt();
-                if horiz_speed > 0.01 {
-                    self.audio.play_footstep(false);
-                }
-            }
+            // Include the hosted simulation in both the F3 sample and the
+            // catch-up budget. They must describe the same logical tick.
+            let elapsed = tick_start.elapsed();
+            tick_time_spent += elapsed;
+            self.play_timing.tick(elapsed);
         }
 
         // ── Per-player frame intents ─────────────────────────────────────────
@@ -13161,8 +13085,6 @@ impl super::GameState {
         let frame_intents: Vec<PlayerIntent> = if self.handover_holds_play() {
             Vec::new()
         } else {
-            let dt = 1.0 / 60.0;
-            #[allow(unused_mut)]
             let mut kbm = self.input.to_intent();
             if crate::touch_input::TOUCH_PLATFORM {
                 let touch_intent = self.touch.to_intent();
@@ -13175,14 +13097,25 @@ impl super::GameState {
                     kbm.cursor_captured = true;
                 }
             }
+            // Mouse and touch use their own displacement and sensitivity
+            // below. Leave only the routed stick rotation in this intent.
+            kbm.look_dx = 0.0;
+            kbm.look_dy = 0.0;
             let gamepad = &self.gamepad;
             crate::local_join::route_intents(
                 self.players.len(),
                 self.p1_gamepad,
                 kbm,
-                |idx| gamepad.to_intent(idx, dt),
+                |idx| gamepad.to_intent(idx, frame_time.controls),
             )
         };
+
+        if crate::audio::footstep_due(&mut self.players, &frame_intents, now) {
+            self.audio.play_footstep();
+        }
+
+        // The Workshop has one shared mannequin even with several seats.
+        let mut workshop_dt = frame_time.controls;
 
         // ── Per-player frame logic (look, hotbar, crafting, raycast, block interaction) ──
         for pidx in 0..self.players.len() {
@@ -13221,6 +13154,8 @@ impl super::GameState {
             // camera is detached").
             #[cfg(not(target_arch = "wasm32"))]
             if pidx == 0 && self.director_active() {
+                intent.look_dx = 0.0;
+                intent.look_dy = 0.0;
                 intent.break_block = false;
                 intent.place_block = false;
                 intent.drop_item = false;
@@ -13328,27 +13263,10 @@ impl super::GameState {
                     self.players[0].camera.rotate(lx, ly, sens);
                 }
             }
-            // Gamepad right stick look (applied separately — already pre-scaled in to_intent).
-            // Same controller-mapping formula as the intent collector, so look
-            // and movement come from the same physical controller. Solo +
-            // KB+M is the bonus case: Gamepad[0] is unowned so P1 may use it.
-            // Cross-platform: native uses gilrs, WASM uses the browser's
-            // Gamepad API.
-            {
-                let gp_index =
-                    crate::local_join::expected_controller_index(pidx, self.p1_gamepad)
-                        .or({
-                            if pidx == 0 && self.players.len() == 1 {
-                                Some(0)
-                            } else {
-                                None
-                            }
-                        });
-                if let Some(gi) = gp_index
-                    && let Some(gp) = self.gamepad.to_intent(gi, 1.0 / 60.0)
-                        && (gp.look_dx.abs() > 0.001 || gp.look_dy.abs() > 0.001) {
-                            self.players[pidx].camera.rotate(gp.look_dx as f32, gp.look_dy as f32, 1.0);
-                        }
+            // Stick look is already in radians. The deadzone is applied
+            // before scaling by time, so fine input survives at high FPS.
+            if intent.look_dx != 0.0 || intent.look_dy != 0.0 {
+                self.players[pidx].camera.rotate(intent.look_dx as f32, intent.look_dy as f32, 1.0);
             }
 
             // ── Ride-along — "you're on the train" ─────────────────────────────
@@ -15663,7 +15581,7 @@ impl super::GameState {
                 // / Paint↔Sculpt and the block paint chain stay block-only.
                 let avatar_active = self.world.workshop.locked_avatar_project().is_some();
                 if avatar_active {
-                    self.workshop_avatar_paint_dispatch(pidx, intent);
+                    self.workshop_avatar_paint_dispatch(pidx, intent, std::mem::take(&mut workshop_dt));
                 }
                 if !avatar_active && intent.workshop_cycle_symmetry {
                     let s = self.world.workshop.cycle_symmetry();
@@ -20730,40 +20648,18 @@ impl super::GameState {
             }
         }
 
-        // Roll up perf samples for the F3 overlay. Only populated on WASM
-        // where the engine tracks per-frame and per-tick durations (spec
-        // 15 phase 6 — informs the quad-PWA frame budget).
-        #[allow(unused_mut)]
-        let mut perf_samples = crate::hud_ui::PerfSamples::default();
-        // Frustum-culling counters (Spec 39 A1) — cross-platform, sourced from
-        // the previous frame's render pass (one frame stale, fine for a debug
-        // readout). Shows the cull win directly: Draws drops when facing a wall.
-        {
+        // F3 on both targets. Keep collecting when hidden, but only
+        // calculate the rolling figures when someone will see them.
+        let perf_samples = if self.show_debug {
             let stats = self.renderer.last_draw_stats;
-            perf_samples.draw_calls = Some(stats.draw_calls);
-            perf_samples.culled = Some(stats.culled);
-        }
-        // Frame/tick timing → FPS + perf line. Cross-platform now (#44): the
-        // frame samples are recorded on both targets, so the debug HUD shows a
-        // real FPS number natively. Empty sample rings leave the fields `None`.
-        {
-            if !self.frame_samples.is_empty() {
-                let mean = self.frame_samples.iter().sum::<f32>()
-                    / self.frame_samples.len() as f32;
-                let worst = self
-                    .frame_samples
-                    .iter()
-                    .copied()
-                    .fold(0.0_f32, f32::max);
-                perf_samples.frame_ms_mean = Some(mean * 1000.0);
-                perf_samples.frame_ms_worst = Some(worst * 1000.0);
+            crate::hud_ui::PerfSamples {
+                draw_calls: Some(stats.draw_calls),
+                culled: Some(stats.culled),
+                ..self.play_timing.samples()
             }
-            if !self.tick_samples.is_empty() {
-                let mean = self.tick_samples.iter().sum::<f32>()
-                    / self.tick_samples.len() as f32;
-                perf_samples.tick_ms_mean = Some(mean * 1000.0);
-            }
-        }
+        } else {
+            crate::hud_ui::PerfSamples::default()
+        };
 
         // Spec 40 — the Workshop face-painter is a single (player 0) modal; its
         // terminal Pin/Cancel is processed after the per-screen loop to avoid
@@ -22419,12 +22315,17 @@ impl super::GameState {
                 // commit it back through the world accessor.
                 let chest_data = self.world.chest_at(chest_pos).cloned();
                 if let Some(data) = chest_data {
+                    let stops: Vec<_> = self.local_stop_choices(pidx, chest_pos).into_iter().map(crate::chest_ui::Stop::Local).collect();
                     #[allow(unused_mut)]
                     let mut result = crate::chest_ui::show_chest_dialog(
                         &self.renderer.egui.ctx,
                         &data,
                         &self.players[pidx].inventory,
                         chest_pos,
+                        pidx,
+                        &screen.viewport,
+                        &stops,
+                        self.chest_pad(pidx),
                     );
                     #[cfg(test)]
                     match self.test_hud_click.take() {
@@ -22459,6 +22360,9 @@ impl super::GameState {
                                 self.note_local_shelf(pidx, [chest_pos.0, chest_pos.1, chest_pos.2], delta);
                             }
                         }
+                    }
+                    if let Some(crate::chest_ui::Stop::Local(job)) = result.stop {
+                        self.stop_local_job(pidx, chest_pos, job);
                     }
                     if result.close_requested {
                         self.players[pidx].open_chest = None;
@@ -26417,6 +26321,14 @@ impl super::GameState {
         self.send_use_request(pidx, asked, None, hot, crate::hands::Hand::Main, crate::protocol::ItemAction::SiteBoard { pos: cell, op });
     }
 
+    pub(crate) fn send_plan_stop(&mut self, ticket: [u8; 16]) {
+        let hot = self.players[0].hotbar_slot;
+        let action = crate::protocol::ItemAction::PlanStop { ticket };
+        if !self.send_use_request(0, crate::joiner_actions::Asked::PlanStop, None, hot, crate::hands::Hand::Main, action) {
+            self.show_stop_result(Err(crate::item_actions::ItemNote::NotNow));
+        }
+    }
+
     /// Ask the server to grant what fits from this shared grave. One request
     /// waits per grave; the joined client changes no inventory locally.
     fn send_open_grave(&mut self, pidx: usize, cell: [i32; 3]) {
@@ -26586,6 +26498,10 @@ impl super::GameState {
             return;
         };
         if self.players.is_empty() {
+            return;
+        }
+        if request.kind == crate::joiner_actions::Asked::PlanStop {
+            self.show_stop_result(if out.accepted { Ok(()) } else { Err(crate::item_actions::ItemNote::from_wire(out.note)) });
             return;
         }
         let p = &mut self.players[0];

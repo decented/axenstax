@@ -326,11 +326,6 @@ impl GamepadSystem {
         self.gamepads().iter().any(|g| g.disconnected_this_frame)
     }
 
-    /// Number of currently connected gamepads.
-    pub fn connected_count(&self) -> usize {
-        self.gamepads().iter().filter(|g| g.connected).count()
-    }
-
     /// D-pad state of the first connected gamepad (up, down, left, right).
     pub fn first_dpad(&self) -> (bool, bool, bool, bool) {
         if let Some(g) = self.gamepads().iter().find(|g| g.connected) {
@@ -419,6 +414,29 @@ mod tests {
     fn deadzone_preserves_sign() {
         assert!(apply_deadzone(0.5) > 0.0);
         assert!(apply_deadzone(-0.5) < 0.0);
+    }
+
+    #[test]
+    fn independent_sticks_turn_by_the_same_angle_in_a_second_at_each_frame_rate() {
+        use crate::{camera::Camera, local_join::route_intents, play_timing::PlayTiming};
+        let mut pads = [GamepadState::new_connected(), GamepadState::new_connected()];
+        pads[0].right_x = 0.17; // just outside the deadzone, tiny deltas at high FPS
+        pads[1].right_x = -1.0;
+        for hz in [30, 60, 120] {
+            let mut cameras = [Camera::new(glam::Vec3::ZERO, 1.0), Camera::new(glam::Vec3::ZERO, 1.0)];
+            let mut timing = PlayTiming::default();
+            let start = Instant::now();
+            for frame in 0..=hz {
+                let elapsed = web_time::Duration::from_secs_f64(frame as f64 / hz as f64);
+                let dt = timing.frame(start + elapsed).controls;
+                let intents = route_intents(2, Some(0), PlayerIntent::default(), |i| state_to_intent(&pads[i], dt));
+                for (cam, input) in cameras.iter_mut().zip(intents) {
+                    cam.rotate(input.look_dx as f32, input.look_dy as f32, 1.0);
+                }
+            }
+            assert!((cameras[0].yaw + 0.0625).abs() < 1e-5, "fine control at {hz} Hz");
+            assert!((cameras[1].yaw - 2.5).abs() < 1e-5, "full turn at {hz} Hz");
+        }
     }
 
     #[test]

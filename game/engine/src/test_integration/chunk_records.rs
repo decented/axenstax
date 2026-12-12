@@ -19,7 +19,7 @@ use crate::places::state::{Cell, Machine, PlaceKey};
 use crate::places::step::StepReads;
 use crate::places::works;
 use crate::player_slot::PlayerSlot;
-use crate::save::{self, WorldsRootGuard, SAVE_CUT_AFTER_CHUNKS};
+use crate::save::{self, WorldsRootGuard, SAVE_CUT_AFTER_CHUNKS, LEGACY_CUT_AFTER_CHUNKS};
 use crate::test_harness::TestHost;
 use crate::world::World;
 
@@ -221,7 +221,8 @@ fn an_interrupted_save_never_reads_a_free_block_as_paid() {
     for site in SITES {
         let cuts = for_every_cut(site, "c4-int", state_one, state_two, |k, w| {
             let label = format!("{site:?}, cut after {k} chunk file(s)");
-            // Each chunk file is whole, old or new, and a cell is what its chunk's version says.
+            assert_state(w, if k == usize::MAX { &TWO } else { &ONE }, &label);
+            // All chunks agree with the same save, including their free bits.
             let x_new = w.get_block(PF.0, PF.1, PF.2) == block::OAK_PLANKS;
             let y_new = w.get_block(FP.0, FP.1, FP.2) == block::OAK_PLANKS;
             let z_new = w.get_block(F3.0, F3.1, F3.2) == block::OAK_LOG;
@@ -272,6 +273,7 @@ fn a_free_block_moved_across_a_chunk_border_survives_an_interrupted_save() {
     for site in SITES {
         // Every cut point of the real save.
         let cuts = for_every_cut(site, "c4-border", setup, push, |k, w| {
+            assert_eq!(logs(w), vec![if k == usize::MAX { beyond } else { log }]);
             for c in logs(w) {
                 assert!(is_free(w, c), "{site:?}, cut after {k}: the log at {c:?} is free");
                 assert!(!drops(&p, w, c), "{site:?}, cut after {k}: the log at {c:?} drops nothing");
@@ -288,9 +290,9 @@ fn a_free_block_moved_across_a_chunk_border_survives_an_interrupted_save() {
             rig.save().expect("whole");
             let old_files = rig.chunk_files();
             push(rig.world());
-            SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(old_files.len())));
+            LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(old_files.len())));
             assert!(rig.save().is_err(), "{site:?}: the save was cut after every chunk file");
-            SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+            LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
             let name = format!("{}_{}_{}.chunk", old_one.0, old_one.1, old_one.2);
             let keep_old: Vec<_> = old_files.iter().filter(|(path, _)| path.file_name().is_some_and(|n| *n == *name)).cloned().collect();
             assert_eq!(keep_old.len(), 1, "{site:?}: the old file of chunk {old_one:?} exists");
@@ -364,7 +366,8 @@ fn repeated_interrupted_autosaves_keep_free_provenance() {
         let err = cut.expect_err(&format!("cut {k}: the autosave was cut short"));
         assert!(err.contains(&format!("save cut short after {k} chunk file(s)")), "cut {k}: the cut was {err:?}");
         let got = loaded(&format!("cut {k}"));
-        // Whatever mix of chunk versions is on disk, each cell is a (block, bit) that existed, and a
+        assert_eq!(snapshot(&got), history[1], "the last complete autosave");
+        // Each cell is a (block, bit) that existed, and a
         // standing free block still carries its bit.
         for (i, c) in ALL.iter().enumerate() {
             let seen = pair(&got, *c);
@@ -535,9 +538,9 @@ fn replayed_plan(cut: PlanCut, no_lend: bool) {
 
     // The cut: every chunk file written, then `world.dat` not.
     let total = h.server.world.persistable_chunks().filter(|(_, c)| !c.is_empty()).count();
-    SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(total)));
+    LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(total)));
     assert!(h.server.try_save().is_err(), "{label}: cut after every chunk file");
-    SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+    LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
     let put_back = |keys: &[(i32, i32, i32)]| {
         for (path, bytes) in old.iter().filter(|(p, _)| keys.iter().any(|k| *p == chunk_file(*k))) {
             match bytes {

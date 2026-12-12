@@ -1,0 +1,226 @@
+//! Interrupt the real later-save journal, leaving it for a fresh reader.
+//! The older mixed-chunk fixtures exercise imported pre-journal worlds separately.
+use super::*;
+use crate::{block, player_slot::PlayerSlot, world::World};
+
+fn slot() -> PlayerSlot {
+    PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0)
+}
+
+fn write_as(name: &str, w: &World, target: Target) -> Result<(), String> {
+    let seats = &[slot()];
+    match target {
+        Target::Manual => save::save_world(name, w, seats, 51, &[], &[], None, None),
+        Target::Supersede => save::save_world_superseding_autosave(name, w, seats, 51, &[], &[], None, None),
+        Target::Autosave => save::autosave_world(name, w, seats, 51, &[], &[], None, None),
+        Target::Dedicated => {
+            let save = save::try_build_world_save(w, seats, 51, &[], &[], None, None)?;
+            let encoded = crate::save_format::encode_world_save(&save)?;
+            write(&save::world_dir(name), target, w, &encoded, None, &mut |_| Ok(()))
+        }
+    }
+}
+
+fn loaded(name: &str, target: Target) -> World {
+    let mut back = World::new();
+    if target == Target::Autosave {
+        save::load_autosave(name, &mut back).unwrap();
+    } else {
+        save::load_world(name, &mut back).unwrap();
+    }
+    back
+}
+
+fn previous(name: &str) -> World {
+    let mut w = World::new();
+    w.set_block(1, 65, 1, block::STONE);
+    w.set_block(32, 65, 1, block::GLASS);
+    write_as(name, &w, Target::Manual).unwrap();
+    write_as(name, &w, Target::Autosave).unwrap();
+    w
+}
+
+fn edit(w: &mut World) {
+    w.set_block(1, 65, 1, block::AIR);
+    w.set_block(32, 65, 1, block::STONE);
+    w.set_block(65, 65, 1, block::DIRT);
+    w.set_block(66, 65, 1, block::CHEST);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = Some(crate::item::ItemStack::new_block(block::STONE, 7));
+    w.insert_chest((66, 65, 1), chest);
+    w.total_ticks += 123;
+}
+
+#[test]
+fn interrupted_later_save_recovers_one_generation_including_removals_and_metadata() {
+    for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
+        for step in [
+            Cut::Prepared,
+            Cut::Deleted,
+            Cut::Chunk(1),
+            Cut::Chunk(2),
+            Cut::Data,
+            Cut::Meta,
+        ] {
+            let _guard = save::WorldsRootGuard::new("undo");
+            let name = "w";
+            let root = save::world_dir(name);
+            let mut w = previous(name);
+            let records =
+                || ["world.dat", "world_meta.json", "autosave/world.dat"].map(|p| fs::read(root.join(p)).unwrap());
+            let old = records();
+            edit(&mut w);
+            CUT.set(Some(step));
+            let result = write_as(name, &w, target);
+            CUT.set(None);
+            assert!(result.unwrap_err().contains("interrupted"), "{target:?} {step:?}");
+            assert!(pending(&root).unwrap());
+            for _ in 0..2 {
+                let back = loaded(name, target);
+                assert_eq!(back.get_block(1, 65, 1), block::STONE);
+                assert_eq!(back.get_block(32, 65, 1), block::GLASS);
+                assert_eq!(back.get_block(65, 65, 1), block::AIR);
+                assert!(back.chest_at((66, 65, 1)).is_none());
+                assert_eq!(records(), old);
+                assert!(!pending(&root).unwrap());
+            }
+            write_as(name, &w, target).unwrap();
+            let back = loaded(name, target);
+            assert_eq!(back.get_block(1, 65, 1), block::AIR);
+            assert_eq!(back.get_block(32, 65, 1), block::STONE);
+            assert_eq!(back.get_block(65, 65, 1), block::DIRT);
+            assert_eq!(back.chest_at((66, 65, 1)).unwrap().slots[0].as_ref().unwrap().count, 7);
+            assert_eq!(save::has_autosave(name), target != Target::Supersede);
+        }
+    }
+}
+
+#[test]
+fn a_blocked_deletion_fails_without_touching_other_files_and_missing_is_fine() {
+    for target in [Target::Manual, Target::Autosave, Target::Dedicated] {
+        let _guard = save::WorldsRootGuard::new("undo-deletes");
+        let root = save::world_dir("w");
+        let mut w = previous("w");
+        let dir = target.dir(&root);
+        let gone = dir.join("chunks/0_4_0.chunk");
+        let bytes = fs::read(&gone).unwrap();
+        let other = dir.join("chunks/2_4_0.chunk");
+        let old = fs::read(&other).unwrap();
+        edit(&mut w);
+        assert!(w.evict_column(0, 0));
+        fs::remove_file(&gone).unwrap();
+        fs::create_dir(&gone).unwrap();
+        let why = write_as("w", &w, target).unwrap_err();
+        assert!(why.contains("0_4_0.chunk"), "{target:?}: {why}");
+        assert_eq!(fs::read(&other).unwrap(), old);
+        fs::remove_dir(&gone).unwrap();
+        fs::write(&gone, bytes).unwrap();
+        write_as("w", &w, target).unwrap();
+        assert!(!gone.exists());
+        write_as("w", &w, target).unwrap();
+        assert_eq!(loaded("w", target).get_block(1, 65, 1), block::AIR);
+    }
+}
+
+#[test]
+fn failed_joiner_staging_cannot_delete_a_chunk_or_publish_an_identical_digest() {
+    let _guard = save::WorldsRootGuard::new("undo-stage");
+    let root = save::world_dir("w");
+    let mut w = previous("w");
+    let old = fs::read(root.join("world.dat")).unwrap();
+    edit(&mut w);
+    let result = save::save_world_superseding_autosave_with("w", &w, &[slot()], 51, &[], &[], None, None, &mut |_| {
+        joiner_stage::stage(
+            &root,
+            &[joiner_stage::Row {
+                name: "npub1test.dat".into(),
+                bytes: vec![1],
+            }],
+            &old,
+        )?;
+        Err("staging refused".into())
+    });
+    assert_eq!(result, Err("staging refused".into()));
+    assert!(root.join("chunks/0_4_0.chunk").is_file());
+    assert!(!root.join(joiner_stage::STAGED_JOINERS).exists());
+    assert!(save::has_autosave("w"));
+}
+
+#[test]
+fn a_damaged_backup_or_manifest_blocks_all_live_changes_until_repaired() {
+    let _guard = save::WorldsRootGuard::new("undo-damaged");
+    let root = save::world_dir("w");
+    let mut w = previous("w");
+    let old = fs::read(root.join("world.dat")).unwrap();
+    edit(&mut w);
+    CUT.set(Some(Cut::Data));
+    let result = write_as("w", &w, Target::Manual);
+    CUT.set(None);
+    assert!(result.unwrap_err().contains("interrupted"));
+    let mut bound = World::new();
+    assert!(crate::world_open::open_bound_world("w", &mut bound).is_err());
+    assert!(pending(&root).unwrap(), "a checkpoint restore must never write");
+    let current = fs::read(root.join("world.dat")).unwrap();
+    assert_ne!(current, old);
+    let undo = root.join(UNDO);
+    let manifest = undo.join("manifest");
+    let original = fs::read(&manifest).unwrap();
+    let mut journal = Journal::decode(&original).unwrap();
+    let mut damaged = original.clone();
+    damaged[MAGIC.len()] ^= 1;
+    fs::write(&manifest, damaged).unwrap();
+    assert!(recover(&root).unwrap_err().contains("damaged recovery manifest"));
+    assert_eq!(fs::read(root.join("world.dat")).unwrap(), current);
+    fs::write(&manifest, &original).unwrap();
+    let last = journal
+        .entries
+        .iter()
+        .rposition(|(e, present)| matches!(e, Entry::Chunk(_)) && *present)
+        .unwrap();
+    let backup = undo.join(last.to_string());
+    fs::rename(&backup, undo.join("aside")).unwrap();
+    assert!(recover(&root).is_err());
+    assert_eq!(fs::read(root.join("world.dat")).unwrap(), current);
+    fs::rename(undo.join("aside"), backup).unwrap();
+    journal.entries.push((Entry::Data, false));
+    fs::write(&manifest, journal.encode().unwrap()).unwrap();
+    assert!(save::world_open_refusal("w").is_some());
+    assert!(save::save_world_meta("w", &save::WorldMeta::new("changed")).is_err());
+    assert_eq!(fs::read(root.join("world.dat")).unwrap(), current);
+    assert!(pending(&root).unwrap());
+    fs::write(manifest, original).unwrap();
+    recover(&root).unwrap();
+    assert_eq!(fs::read(root.join("world.dat")).unwrap(), old);
+}
+
+#[test]
+fn lobby_finishes_a_second_interruption_during_rollback_before_editing_meta() {
+    let _guard = save::WorldsRootGuard::new("undo-lobby");
+    let root = save::world_dir("w");
+    let mut w = previous("w");
+    let mut meta = save::try_load_world_meta("w").unwrap();
+    meta.display_name = "Original".to_owned();
+    save::save_world_meta("w", &meta).unwrap();
+    edit(&mut w);
+    CUT.set(Some(Cut::Meta));
+    let result = write_as("w", &w, Target::Supersede);
+    CUT.set(None);
+    assert!(result.unwrap_err().contains("interrupted"));
+    assert!(!root.join("autosave/world.dat").exists());
+    CUT.set(Some(Cut::Restored(1)));
+    let partial = recover(&root);
+    CUT.set(None);
+    assert!(partial.unwrap_err().contains("interrupted"));
+    assert!(pending(&root).unwrap());
+    let entry = save::list_world_entries()
+        .into_iter()
+        .find(|e| e.folder_name == "w")
+        .unwrap();
+    assert_eq!(entry.meta.display_name, "Original");
+    assert!(save::has_autosave("w"));
+    assert!(!pending(&root).unwrap());
+    meta.display_name = "Now edited".to_owned();
+    save::save_world_meta("w", &meta).unwrap();
+    assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::STONE);
+    assert_eq!(save::try_load_world_meta("w").unwrap().display_name, "Now edited");
+}

@@ -349,10 +349,9 @@ fn a_refused_joiner_stops_a_server_save_with_nothing_published() {
     assert_pair(load(AutosavePolicy::Ignore), 3, "the old save, whole");
 }
 
-/// A host's own world still saves past one joiner's refused record, as it
-/// always has, and reports it: that joiner keeps the record it has.
+/// A host cannot advance the chest without every affected inventory.
 #[test]
-fn a_refused_joiner_lets_a_hosts_save_commit_and_reports_it() {
+fn a_refused_joiner_stops_the_whole_host_save_until_retry() {
     let _root = WorldsRootGuard::new("stage-refused-host");
     let mut s = rig();
     hold(&mut s, 3);
@@ -360,9 +359,12 @@ fn a_refused_joiner_lets_a_hosts_save_commit_and_reports_it() {
     hold(&mut s, 20);
     s.players[1].personal_read_failed = true;
     assert!(save_by(Route::HostSave, &s).is_err(), "the refusal is reported");
-    drop(s);
-    assert_eq!(load(AutosavePolicy::Prefer), (STONE - 40, [20, 3]));
     assert!(!staging().exists());
+    assert_pair(load(AutosavePolicy::Prefer), 3, "the old save, whole");
+    s.players[1].personal_read_failed = false;
+    save_by(Route::HostSave, &s).unwrap();
+    drop(s);
+    assert_pair(load(AutosavePolicy::Prefer), 20, "the retry, whole");
 }
 
 /// A publish that failed with the session still running is finished before a
@@ -595,3 +597,6 @@ fn a_host_save_too_big_to_save_leaves_a_pending_stage_untouched() {
         }
     }
 }
+
+#[path = "joiner_stage/copy_tests.rs"]
+mod copy_tests;

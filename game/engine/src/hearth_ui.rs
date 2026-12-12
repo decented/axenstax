@@ -124,6 +124,21 @@ impl WelcomeState {
     }
 }
 
+/// A pause in the tide, distinct from missing capacity and from a quiet place.
+fn waiting_words(body: &HearthViewBody) -> Option<&'static str> {
+    if !body.waiting_for_time || !body.alive || body.asks != [0; 3] {
+        return None;
+    }
+    let first = body.materials.iter().position(|&(state, _)| state != STATE_PLENTIFUL)?;
+    Some(match first {
+        0 => "The fields are doing enough. Give this place time as you play.",
+        1 => "The sawmills are doing enough. Give this place time as you play.",
+        2 => "The stone mills are doing enough. Give this place time as you play.",
+        3 => "The bloomeries are doing enough. Give this place time as you play.",
+        _ => "The gas works are doing enough. Give this place time as you play.",
+    })
+}
+
 /// The window's title for a place at `stage` (0 Wild to 4 Town).
 pub fn title(stage: u8) -> String {
     format!("Hearth: {}", stage_name(stage))
@@ -376,6 +391,13 @@ fn draw_hearth_ui_measured(
                 ui.label(words);
             }
 
+            if body.stocked {
+                ui.label("A machine has enough in store. It still counts while it rests.");
+            }
+            if let Some(words) = waiting_words(body) {
+                ui.label(words);
+            }
+
             let asks: Vec<_> = body.asks.iter().filter_map(|&id| Some((id, ask_words(id)?))).collect();
             if !asks.is_empty() {
                 ui.add_space(8.0);
@@ -464,7 +486,30 @@ mod tests {
             guests: BoundedList::new(vec![]).unwrap(),
             you_are_member: true,
             may_welcome: false,
+            stocked: false,
+            waiting_for_time: false,
         }
+    }
+
+    #[test]
+    fn a_wait_is_explained_in_words_only_for_the_next_material() {
+        let mut view = body(0);
+        view.materials = [(STATE_SHORT, 0); 5];
+        view.asks = [0; 3];
+        assert_eq!(waiting_words(&view), None);
+        view.waiting_for_time = true;
+        for (i, noun) in ["fields", "sawmills", "stone mills", "bloomeries", "gas works"].into_iter().enumerate() {
+            let line = waiting_words(&view).unwrap();
+            assert!(line.contains(noun) && !line.chars().any(|c| c.is_numeric()));
+            view.materials[i] = (STATE_PLENTIFUL, 0);
+        }
+        assert_eq!(waiting_words(&view), None);
+        view.materials[0] = (STATE_SHORT, 0);
+        view.asks = [4, 0, 0];
+        assert_eq!(waiting_words(&view), None);
+        view.asks = [0; 3];
+        view.alive = false;
+        assert_eq!(waiting_words(&view), None);
     }
 
     #[test]

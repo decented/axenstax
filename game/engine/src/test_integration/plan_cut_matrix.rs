@@ -34,7 +34,7 @@ use crate::places::free_here;
 use crate::places::state::Cell;
 use crate::player_slot::PlayerSlot;
 use crate::plan::{self, CapturedCell, ConstructionAnchorData, PlanData};
-use crate::save::{self, WorldsRootGuard, SAVE_CUT_AFTER_CHUNKS};
+use crate::save::{self, WorldsRootGuard, LEGACY_CUT_AFTER_CHUNKS};
 use crate::test_harness::TestHost;
 use crate::world::World;
 
@@ -263,12 +263,13 @@ fn save_whole(h: &mut TestHost, label: &str) {
     h.server.try_save().unwrap_or_else(|e| panic!("{label}: a whole save: {e}"));
 }
 
-/// Save with the cut after every chunk file and before `world.dat`.
+/// Construct a pre-journal save interrupted between the chunks and `world.dat`.
+/// These worlds must still be readable after the upgrade.
 fn save_cut(h: &mut TestHost, label: &str) {
     let total = h.server.world.persistable_chunks().filter(|(_, c)| !c.is_empty()).count();
-    SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(total)));
+    LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(total)));
     let cut = h.server.try_save().is_err();
-    SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+    LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
     assert!(cut, "{label}: the save was cut after every chunk file");
 }
 
@@ -838,7 +839,16 @@ fn a_replacement_placed_by_hand_cannot_revive_a_mined_cells_debit() {
 /// units. No mechanism tells a plank the Plan stamped from one it never did; it is the same class as the
 /// interrupted-save exceptions (§11.2), with the same trigger: atomic saves.
 #[test]
-fn a_piston_displaced_paid_plank_and_a_cut_save_make_two_from_one_known_limit() {
+fn a_pre_journal_piston_displacement_can_still_duplicate_a_paid_plank() {
+    displaced_paid_plank(true);
+}
+
+#[test]
+fn a_journalled_save_never_duplicates_a_displaced_paid_plank() {
+    displaced_paid_plank(false);
+}
+
+fn displaced_paid_plank(legacy: bool) {
     let _root = WorldsRootGuard::new("c3s-b1");
     let row = Row::TwoPaid;
     let mut h = free_world();
@@ -863,18 +873,26 @@ fn a_piston_displaced_paid_plank_and_a_cut_save_make_two_from_one_known_limit() 
     assert_eq!(state(&h.server.world, paid_cell), (block::AIR, false), "the planned cell is empty again");
     assert_eq!(state(&h.server.world, displaced), (PLANK, false), "the stamped plank stands outside the footprint");
     assert_eq!(chunk_of(paid_cell), chunk_of(displaced), "both cells are in one chunk");
-    save_cut(&mut h, "b1");
+    if legacy {
+        save_cut(&mut h, "b1");
+    } else {
+        use crate::save_transaction::{CUT, Cut};
+        CUT.set(Some(Cut::Data));
+        let result = h.server.try_save();
+        CUT.set(None);
+        assert!(result.unwrap_err().contains("interrupted"));
+    }
     drop(h);
 
     let mut h = reload(&name, Mode::Normal, "b1");
-    assert_eq!(state(&h.server.world, displaced), (PLANK, false), "the cut left the displaced plank written");
+    assert_eq!(state(&h.server.world, displaced), (if legacy { PLANK } else { block::AIR }, false));
     assert_eq!(state(&h.server.world, paid_cell), (block::AIR, false), "and the planned cell empty");
     assert_eq!(locked(&h.server.world, anchor), 2, "so no unit was presettled: both are still locked");
     run_to_completion(&mut h, anchor, "b1").expect("completes");
     let in_row = paid_standing(&h.server.world, &cells);
     let total = in_row + paid_standing(&h.server.world, &[displaced]) + ground(&h);
     assert_eq!(in_row, 2, "the replay stamped both paid cells");
-    assert_eq!(total, 3, "KNOWN LIMIT: three paid planks from the two units locked (two from one)");
+    assert_eq!(total, if legacy { 3 } else { 2 }, "only a legacy cut can leave the displaced plank");
 }
 
 // ── Tier 3 S7 (T §8, test T12): the cut matrix's rows at the crew's pace ──

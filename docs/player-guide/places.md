@@ -47,7 +47,7 @@ How much a place must have depends on the pace and on the land. Plains and savan
 
 ## Plentiful materials
 
-When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Browser guests on a dedicated server use inventory for placements.
+When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Visitors share these benefits too, even when they join without signing in. The browser taster plays locally.
 
 A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
 
@@ -68,7 +68,7 @@ Hover over it to see: "Fuel goes in the chest above. Ingots come out below. Need
 
 **How fast.** One iron ingot every **20 seconds** of powered, fuelled work, with room in the chest below. It only burns fuel while it is making an ingot. Fuel goes a long way: **20 leaves** make one ingot, **ten planks** make six, and **one coal** makes twelve. A Sawmill can fill the fuel chest with planks for you. If the chest runs dry, the power goes off or the chest below is full, it waits, keeping what it has, and carries on when that is put right.
 
-**What it gives the place.** A Bloomery counts as working for one world day after it last put out an ingot. Each working Bloomery adds three to the place's Iron, and **three count at most**, so nine. How many a place needs depends on its pace and on how long the world has been lived in. When Food, Wood, Stone and Iron are all Plentiful, the place becomes a **Village**. In our tests, a Hamlet at the Steady pace needed three Bloomeries to become a Village, and a Hamlet at the Sprint pace needed two. In a Saga world the need can stand above nine, so Iron cannot turn until the need has eased with time. The Hearth window tells you what a place is short of.
+**What it gives the place.** A Bloomery counts as working for one world day after it last put out an ingot. After that it still counts if its output chest is full of iron ingots, it has power and a Stone Mill nearby, and it has enough fuel to finish another ingot. A Bloomery must have made an ingot itself before this applies. Each working Bloomery adds three to the place's Iron, and **three count at most**, so nine. How many a place needs depends on its pace and on how long the world has been lived in. When Food, Wood, Stone and Iron are all Plentiful, the place becomes a **Village**. In our tests, a Hamlet at the Steady pace needed three Bloomeries to become a Village, and a Hamlet at the Sprint pace needed two. In a Saga world the need can stand above nine, so Iron cannot turn until the need has eased with time. The Hearth window tells you what a place is short of.
 
 **In a Village**, iron blocks, iron bars and track cost nothing to place inside the place, just as wood and stone do when those are Plentiful. Hold one to show the game what to place. Read the Hearth to see what is free there.
 

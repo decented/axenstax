@@ -3,13 +3,19 @@
 Pure — no FastAPI, no filesystem — so it is unit-testable with a bare
 `python3` (no site venv) and `check.sh` can gate it on every machine. The
 native engine's `game/engine/src/update_check.rs` consumes the document
-`latest_manifest` builds; its `the_docs_site_document_shape_parses` test pins
-the same shape from the client side. Change the keys here and BOTH tests go red.
+`latest_manifest` builds. Its staggered-release tests share the same
+manifest fixtures with `test_versioning.py`.
 """
 
 from __future__ import annotations
 
 import re
+from pathlib import PurePath
+
+if __package__:
+    from .platforms import INSTALLER_META
+else:
+    from platforms import INSTALLER_META
 
 # cargo-packager names artefacts `axenstax-engine_<version>_<arch>.<ext>`, so the
 # version is the underscore-delimited field between the name and the arch. This
@@ -25,12 +31,14 @@ import re
 # At least TWO numeric segments are required (`{1,3}`, not `{0,3}`): a bare
 # `\d+` would match the "64" in `_x86_64.AppImage` and report it as the version.
 INSTALLER_VERSION_RE = re.compile(r"_(\d+(?:\.\d+){1,3})(?=_|\.[A-Za-z])")
+# The stand-alone Windows packager and older desktop installers use hyphens.
+DESKTOP_VERSION_RE = re.compile(
+    r"^(?:Axe-n-Stax|AxeNStax)-(\d+(?:\.\d+){1,3})(?:-win(?:dows-x64-setup)?)?\.(?:exe|msi|dmg)$",
+    re.IGNORECASE,
+)
 
-# The keys the native client reads (`update_check.rs` reads `version`; the
-# rest are for the download page's own consumers and the future updater).
-# The last two (added 2026-09-03) are what an in-place AppImage updater
-# needs to fetch and verify the new build without re-deriving anything:
-# the absolute download URL and the sha256 of that exact file.
+# Preserve the original six fields, including the global version. New clients
+# use the newest version for their own OS to decide whether to show a notice.
 MANIFEST_KEYS = (
     "version",
     "linux_appimage",
@@ -38,12 +46,13 @@ MANIFEST_KEYS = (
     "download_url",
     "linux_appimage_sha256",
     "linux_appimage_url",
+    "platform_versions",
 )
 
 
 def installer_version(filename: str) -> str | None:
     """Extract `0.2.16` from `axenstax-engine_0.2.16_x86_64.AppImage`."""
-    m = INSTALLER_VERSION_RE.search(filename)
+    m = INSTALLER_VERSION_RE.search(filename) or DESKTOP_VERSION_RE.match(filename)
     return m.group(1) if m else None
 
 
@@ -97,8 +106,8 @@ def latest_manifest(installers: list[dict], download_url: str, installer_url_bas
     the page-rendering fields it doesn't need). `version` is the highest
     version any of them carries, and each per-kind entry names a file OF THAT
     VERSION — a stale older file of one kind never wins, and with no versioned
-    installer at all every field but `download_url` is None (never
-    `None == None` matching an unversioned file as "the newest").
+    installer at all the original release fields are None. `platform_versions`
+    gives each OS with at least one versioned installer its own latest version.
 
     `linux_appimage_sha256` / `linux_appimage_url` (added 2026-09-03) are what
     an in-place AppImage updater needs to fetch and verify the newest Linux
@@ -107,11 +116,21 @@ def latest_manifest(installers: list[dict], download_url: str, installer_url_bas
     `/download/installer/{name}` route, NOT the bare `/download/{name}`
     auto-update-channel route. Both are None whenever `linux_appimage` is."""
     filenames = [i["filename"] for i in installers]
-    versions = sorted(
-        {v for f in filenames if (v := installer_version(f))},
-        key=version_sort_key,
-    )
-    latest = versions[-1] if versions else None
+    platform_versions: dict[str, str] = {}
+    versions = []
+    for filename in filenames:
+        version = installer_version(filename)
+        if version is None:
+            continue
+        versions.append(version)
+        meta = INSTALLER_META.get(PurePath(filename).suffix.lower())
+        if meta is None:
+            continue
+        os_key = meta[0]
+        current = platform_versions.get(os_key)
+        if current is None or version_sort_key(version) > version_sort_key(current):
+            platform_versions[os_key] = version
+    latest = max(versions, key=version_sort_key, default=None)
 
     def newest_with_suffix(suffix: str) -> str | None:
         if latest is None:
@@ -141,6 +160,7 @@ def latest_manifest(installers: list[dict], download_url: str, installer_url_bas
         "download_url": download_url,
         "linux_appimage_sha256": linux_appimage_sha256,
         "linux_appimage_url": linux_appimage_url,
+        "platform_versions": platform_versions,
     }
 
 

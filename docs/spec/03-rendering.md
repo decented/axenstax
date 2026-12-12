@@ -1939,10 +1939,13 @@ the HUD through its existing seams — no parallel HUD, no bridge code:
   call site only when the overlay is on (no per-frame cost when off). The new
   read-outs travel in a `hud_ui::DebugReadout` struct so `draw_hud` gained one
   parameter, not four.
-- **Frame/tick timing is now cross-platform.** The `frame_samples` / `tick_samples`
-  rings (and `last_frame_instant`) were WASM-only; they now record on native too
-  (`web_time::Instant` works on both), so native shows a real FPS. WASM still feeds
-  the voice-feedback perf snapshot from the same rings.
+- **Frame and tick timing** — on native and web, F3 shows mean and worst
+  milliseconds over the last 300 playing frame intervals and 100 simulation
+  ticks. `PlayTiming` starts afresh on entering or resuming play and on focus
+  changes. Menu, loading and pause time stays out of the samples. F3 retains
+  stalls of a second or longer even when the quality governor ignores them.
+  The tick ends after the hosted server step, using the same elapsed time as
+  the catch-up budget. Samples stay local and are summarised only for F3.
 - **Vital counts (`hud_ui::draw_vital_counts`)** — free inventory-slot count
   (`Inventory::free_slot_count`) and total arrows (`Inventory::arrow_count`, plain +
   Nostrich), bottom-right above the hotbar, survival-only (mirrors the hearts/hunger

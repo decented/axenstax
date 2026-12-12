@@ -263,31 +263,29 @@ impl crate::GameState {
         }
         let def = open.card.def.clone();
         let ret = IslandReturn { token: token.to_string(), trial_folder: trial_folder(&def) };
-        if !self.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby) {
-            return;
-        }
-        log::info!("Trials island: '{token}' launched from its doorway");
-        self.pending_menu_action =
-            Some((crate::menu::MenuAction::PlayScenario { def: Box::new(def) }, Instant::now()));
-        self.island_return = Some(ret);
-        self.release_cursor();
+        self.leave_then(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby, move |game| {
+            log::info!("Trials island: '{token}' launched from its doorway");
+            game.pending_menu_action =
+                Some((crate::menu::MenuAction::PlayScenario { def: Box::new(def) }, Instant::now()));
+            game.island_return = Some(ret);
+            game.release_cursor();
+        });
     }
 
     /// A trial's end card "Back to Trials": to the island's doorway when the
     /// trial was launched from there, else to the lobby as before.
     pub(crate) fn back_to_trials(&mut self) {
-        let ret = return_token(self.island_return.take(), &self.world_name);
-        if !self.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby) {
-            return;
-        }
-        if let Some(token) = ret {
-            log::info!("Trials island: back to the '{token}' doorway");
-            self.pending_menu_action = Some((
-                crate::menu::MenuAction::PlayScenario { def: Box::new(crate::scenario::trials_island_def()) },
-                Instant::now(),
-            ));
-            self.island_arrival = Some(token);
-        }
+        let ret = return_token(self.island_return.clone(), &self.world_name);
+        self.leave_then(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby, move |game| {
+            if let Some(token) = ret {
+                log::info!("Trials island: back to the '{token}' doorway");
+                game.pending_menu_action = Some((
+                    crate::menu::MenuAction::PlayScenario { def: Box::new(crate::scenario::trials_island_def()) },
+                    Instant::now(),
+                ));
+                game.island_arrival = Some(token);
+            }
+        });
     }
 
     /// Hang each open doorway's newest postcard on its arch (a wall exhibit,

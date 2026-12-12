@@ -15,10 +15,9 @@
 //!
 //! ## Shape
 //!
-//! [`spawn_check`] does the network call on a worker thread and reports exactly
-//! one [`UpdateState`] back through an `mpsc` channel — the same off-thread
-//! pattern as `native_file_dialog.rs` and `native_signin.rs`, for the same
-//! reason: a blocking request on the render thread stalls the frame loop.
+//! [`start_once`] runs a worker thread and sets the process-wide [`UpdateState`].
+//! Every platform gets the same static document and selects its OS locally.
+//! Only Linux consults the signed AppImage release feed.
 //!
 //! ## Privacy
 //!
@@ -172,14 +171,30 @@ pub fn start_once(relays: Vec<String>) {
         // the site's answer is judged against it. The site's answer is dropped
         // when it is below the highest signed release ever seen: a stale or
         // replayed manifest never goes backwards.
-        let nostr = crate::nostr_release::fetch_latest(&relays);
-        let http = crate::nostr_release::drop_below_stored_mark(fetch_latest_version());
-        let state = decide(current_version(), http, nostr);
+        let state = check_platform(
+            current_version(),
+            std::env::consts::OS,
+            || crate::nostr_release::fetch_latest(&relays),
+            |os| crate::nostr_release::drop_below_stored_mark(fetch_latest_version(os)),
+        );
         log::debug!("update check: {state:?}");
         if let Ok(mut slot) = RESULT.lock() {
             *slot = state;
         }
     });
+}
+
+/// The signed feed names Linux AppImages. Querying it on Android, for example,
+/// would let an AppImage release displace the available APK and raise the
+/// stored mark with an unrelated version. Keep the signed lookup first.
+fn check_platform(
+    current: &str,
+    os: &str,
+    signed_appimage: impl FnOnce() -> Option<Latest>,
+    manifest: impl FnOnce(&str) -> Option<Latest>,
+) -> UpdateState {
+    let signed = if os == "linux" { signed_appimage() } else { None };
+    decide(current, manifest(os), signed)
 }
 
 /// Combine the two update sources into what the lobby shows (audit 2026-09-27:
@@ -218,7 +233,7 @@ pub(crate) fn decide(current: &str, http: Option<Latest>, signed: Option<Latest>
 /// on ANY failure — offline, DNS, timeout, non-200, malformed JSON, missing
 /// field. Every one of those means the same thing to the player: show the
 /// bare version and say nothing.
-fn fetch_latest_version() -> Option<Latest> {
+fn fetch_latest_version(os: &str) -> Option<Latest> {
     // redirects(0) mirrors `mc_import::http_get_text`: a redirect surfaces as a
     // non-200 and is treated as failure rather than followed.
     let agent = ureq::AgentBuilder::new()
@@ -226,26 +241,32 @@ fn fetch_latest_version() -> Option<Latest> {
         .redirects(0)
         .build();
     let body = agent.get(LATEST_URL).call().ok()?.into_string().ok()?;
-    parse_latest(&body)
+    parse_latest(&body, os)
 }
 
-/// The client half of the `/download/latest.json` contract: pull `version`
-/// (and, when present, the AppImage sha256/url) out of the document the docs
-/// site emits. Split from the network call so the contract is unit-testable —
-/// the design doc requires a test that the JSON keys the server writes are the
-/// keys the client reads, and nothing else enforces that. `None` for
-/// malformed JSON, a missing/`null`/non-string `version` (the site emits
-/// `null` when no installer has been published yet), or an empty string.
-fn parse_latest(body: &str) -> Option<Latest> {
+/// The global version covers every installer. On a staggered release each OS
+/// can have a different version. Older documents only name an AppImage or APK
+/// if it matches the global version, so a missing name means no usable hint.
+fn parse_latest(body: &str, os: &str) -> Option<Latest> {
     let json: serde_json::Value = serde_json::from_str(body).ok()?;
-    let v = json.get("version")?.as_str()?;
-    if v.is_empty() {
+    let global = json.get("version")?.as_str()?;
+    let version = match json.get("platform_versions") {
+        Some(versions) => versions.get(os)?.as_str()?,
+        None => match os {
+            "linux" if is_valid_appimage_filename(json.get("linux_appimage")?.as_str()?) => global,
+            "android" if json.get("android_apk")?.as_str()?.ends_with(".apk") => global,
+            _ => return None,
+        },
+    };
+    if parse_version(version)? > parse_version(global)? {
         return None;
     }
-    Some(Latest {
-        version: v.to_string(),
-        appimage: parse_appimage_ref(&json),
-    })
+    let appimage = if os == "linux" && version == global {
+        parse_appimage_ref(&json)
+    } else {
+        None
+    };
+    Some(Latest { version: version.to_string(), appimage })
 }
 
 /// Pull `linux_appimage` / `linux_appimage_url` / `linux_appimage_sha256` out
@@ -338,6 +359,58 @@ mod tests {
     }
 
     const REAL_SHA: &str = "988cb00c22c80df26bb4c3a5281f8ab5e36cf00c006798a3593b41149457b794";
+    const APK_FIRST: &str = include_str!("../../../tools/sites/docs/testdata/apk-first.json");
+    const APPIMAGE_FIRST: &str = include_str!("../../../tools/sites/docs/testdata/appimage-first.json");
+
+    #[test]
+    fn a_staggered_release_only_notifies_the_platform_that_shipped() {
+        let check = |os: &str, body: &str| {
+            check_platform("0.5.0", os, || None, |platform| parse_latest(body, platform))
+        };
+        assert_eq!(check("linux", APK_FIRST), UpdateState::Current);
+        assert_eq!(check("android", APK_FIRST), available("0.5.1"));
+        assert_eq!(check("linux", APPIMAGE_FIRST), available("0.5.1"));
+        assert_eq!(check("android", APPIMAGE_FIRST), UpdateState::Current);
+        assert_eq!(check("windows", APPIMAGE_FIRST), UpdateState::Unknown);
+        assert_eq!(check("macos", APK_FIRST), UpdateState::Unknown);
+        assert_eq!(parse_latest(APPIMAGE_FIRST, "android"), Some(bare("0.5.0")));
+        assert_eq!(parse_latest(APPIMAGE_FIRST, "linux").unwrap().appimage.unwrap().sha256, REAL_SHA);
+    }
+
+    #[test]
+    fn an_appimage_release_is_authoritative_on_linux_only() {
+        let release = signed("0.5.2", "https://signed.example/a.AppImage");
+        assert_eq!(
+            check_platform("0.5.0", "linux", || Some(release.clone()), |os| parse_latest(APK_FIRST, os)),
+            UpdateState::Available { version: release.version, appimage: release.appimage },
+        );
+        let doc = r#"{"version":"0.5.2","platform_versions":{"macos":"0.5.2","windows":"0.5.1","android":"0.5.0"}}"#;
+        for (os, expected) in [
+            ("android", UpdateState::Current),
+            ("windows", available("0.5.1")),
+            ("macos", available("0.5.2")),
+        ] {
+            let state = check_platform(
+                "0.5.0", os,
+                || panic!("must not request AppImage releases on {os}"),
+                |platform| parse_latest(doc, platform),
+            );
+            assert_eq!(state, expected);
+        }
+    }
+
+    #[test]
+    fn a_missing_or_bad_platform_row_never_falls_back_to_the_global_version() {
+        for versions in [
+            "null", "[]", "{}", r#"{"linux":null}"#, r#"{"linux":1}"#,
+            r#"{"linux":"bad"}"#, r#"{"linux":"0.5.2"}"#,
+        ] {
+            let body = format!(
+                r#"{{"version":"0.5.1","linux_appimage":"a.AppImage","platform_versions":{versions}}}"#
+            );
+            assert_eq!(parse_latest(&body, "linux"), None);
+        }
+    }
 
     #[test]
     fn equal_versions_are_current() {
@@ -405,7 +478,7 @@ mod tests {
         );
     }
 
-    /// The current 6-key `latest.json` document (design doc sample, also
+    /// The legacy 6-key `latest.json` document (design doc sample, also
     /// pinned server-side by `test_versioning.py`). If the server renames a
     /// key this is the test that goes red; nothing else ties the two halves
     /// together.
@@ -414,7 +487,7 @@ mod tests {
         let body = format!(
             r#"{{"version":"0.2.18","linux_appimage":"axenstax-engine_0.2.18_x86_64.AppImage","android_apk":null,"download_url":"https://docs.axenstax.org/download","linux_appimage_sha256":"{REAL_SHA}","linux_appimage_url":"https://docs.axenstax.org/download/installer/axenstax-engine_0.2.18_x86_64.AppImage"}}"#
         );
-        let latest = parse_latest(&body).expect("parses");
+        let latest = parse_latest(&body, "linux").expect("parses");
         assert_eq!(latest.version, "0.2.18");
         let r = latest.appimage.expect("appimage ref present");
         assert_eq!(r.filename, "axenstax-engine_0.2.18_x86_64.AppImage");
@@ -431,20 +504,21 @@ mod tests {
     #[test]
     fn an_older_four_key_manifest_parses_version_with_no_appimage_ref() {
         let body = r#"{"version":"0.2.18","linux_appimage":"axenstax-engine_0.2.18_x86_64.AppImage","android_apk":null,"download_url":"https://docs.axenstax.org/download"}"#;
-        let latest = parse_latest(body).expect("parses");
+        let latest = parse_latest(body, "linux").expect("parses");
         assert_eq!(latest.version, "0.2.18");
         assert_eq!(latest.appimage, None);
     }
 
-    /// No Linux build published yet: the site emits all three AppImage
-    /// fields as `null`. Must not panic and must yield no AppImage ref.
     #[test]
-    fn null_appimage_fields_yield_no_appimage_ref() {
-        let body = format!(
-            r#"{{"version":"0.2.18","linux_appimage":null,"android_apk":null,"download_url":"https://docs.axenstax.org/download","linux_appimage_sha256":null,"linux_appimage_url":null}}"#
-        );
-        let latest = parse_latest(&body).expect("parses");
-        assert_eq!(latest.appimage, None);
+    fn legacy_manifests_only_notify_the_platform_with_an_installer() {
+        let apk = r#"{"version":"0.5.1","linux_appimage":null,"android_apk":"axenstax_0.5.1.apk"}"#;
+        assert_eq!(parse_latest(apk, "linux"), None);
+        assert_eq!(parse_latest(apk, "android"), Some(bare("0.5.1")));
+        let linux = r#"{"version":"0.5.1","linux_appimage":"x.AppImage","android_apk":null}"#;
+        assert_eq!(parse_latest(linux, "android"), None);
+        assert_eq!(parse_latest(linux, "windows"), None);
+        assert_eq!(parse_latest(linux, "macos"), None);
+        assert_eq!(parse_latest(linux, "linux"), Some(bare("0.5.1")));
     }
 
     /// A malformed sha256 (wrong length, or non-hex) must never be handed to
@@ -460,7 +534,7 @@ mod tests {
             let body = format!(
                 r#"{{"version":"0.2.18","linux_appimage":"a.AppImage","android_apk":null,"download_url":"d","linux_appimage_sha256":"{bad_sha}","linux_appimage_url":"https://docs.axenstax.org/download/installer/a.AppImage"}}"#
             );
-            let latest = parse_latest(&body).expect("parses");
+            let latest = parse_latest(&body, "linux").expect("parses");
             assert_eq!(latest.appimage, None, "sha {bad_sha:?}");
         }
     }
@@ -474,7 +548,7 @@ mod tests {
             r#"{{"version":"0.2.18","linux_appimage":"a.AppImage","android_apk":null,"download_url":"d","linux_appimage_sha256":"{}","linux_appimage_url":"https://docs.axenstax.org/download/installer/a.AppImage"}}"#,
             REAL_SHA.to_uppercase()
         );
-        let latest = parse_latest(&body).expect("parses");
+        let latest = parse_latest(&body, "linux").expect("parses");
         assert_eq!(latest.appimage.unwrap().sha256, REAL_SHA);
     }
 
@@ -490,7 +564,7 @@ mod tests {
             "not json",
             "",
         ] {
-            assert_eq!(parse_latest(body), None, "{body:?}");
+            assert_eq!(parse_latest(body, "linux"), None, "{body:?}");
         }
     }
 
@@ -591,7 +665,7 @@ mod tests {
         let body = format!(
             r#"{{"version":"0.2.18","linux_appimage":"/../../x","linux_appimage_sha256":"{REAL_SHA}","linux_appimage_url":"https://e.example/x"}}"#
         );
-        assert_eq!(parse_latest(&body).unwrap().appimage, None);
+        assert_eq!(parse_latest(&body, "linux"), None);
     }
 
     #[test]

@@ -255,9 +255,9 @@ To prevent confusion:
 - **Llama.** Deferred. (Wolves, Cats, Foxes and Parrots are all in — see [Wolves](wolves.md) and [Combat & Mobs](combat-and-mobs.md).)
 - **Coloured wool / dyeing live sheep.** The dyes themselves **shipped** — but dyeing a live
   sheep or making coloured wool isn't in yet.
-- **Parental control over world chat.** World chat shipped (see above), but there is no
-  guardian control over it. The only limit is a local policy file that can lower what a
-  player may do, never raise it.
+- **More choices for world chat.** A separate permission for chat with people outside
+  your contacts is still missing. In the native app a grown-up can already
+  [turn typed chat off](for-grown-ups.md) or [ask for copies of a player's chat](chat-and-commands.md).
 - **Authoring your own Experience.** You can adopt a skin or play an Experience someone else
   has published (see **[Minigames](minigames.md)**), but there's
   no in-game tool yet for building a new Experience of your own to publish.

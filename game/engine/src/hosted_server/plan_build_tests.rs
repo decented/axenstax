@@ -495,11 +495,10 @@ fn snapshot(hs: &HostedServer, a: [i32; 3]) -> (Option<(usize, Vec<ItemStack>)>,
     (anchor, column, bags)
 }
 
-/// O-B14: there is no Stop for an ordinary auto-build. No packet asks for one (the only Stop is the Works stage
-/// Stop, a local window's), and that Stop needs a Work stone's `stage_anchor`, so at a joined build's anchor it is
-/// `LookAgain` for the host, another joiner and the starter alike, and reaches no `cancel_build`.
+/// The Great Works Stop still needs a Work stone's stage anchor.
+/// An ordinary Auto job has its own chest route.
 #[test]
-fn no_one_can_stop_a_joined_auto_build() {
+fn a_works_stop_never_stops_a_joined_auto_build() {
     let (_g, mut hs, mut u, a) = ready_rig("b-nostop");
     let other = another(&mut hs, u.j.slot, 9);
     a_tall_build_under_way(&mut hs, &mut u, a);
@@ -522,7 +521,7 @@ fn no_one_can_stop_a_joined_auto_build() {
 }
 
 #[test]
-fn a_repeated_stop_changes_nothing() {
+fn a_repeated_works_stop_changes_nothing() {
     let (_g, mut hs, mut u, a) = ready_rig("b-stop-twice");
     a_tall_build_under_way(&mut hs, &mut u, a);
     let starter = key_of(&hs, u.j.slot);
@@ -730,4 +729,94 @@ fn a_guest_joiners_plan_build_gets_no_crew() {
     let stride = joined_wall_stride(&mut hs, &mut u, a);
     assert!(!hs.server.world.places.crews.contains(&(a[0], a[1], a[2])), "no crew row for a guest");
     assert_eq!(stride, crate::plan::BLOCKS_PER_BUILD_TICK, "the ordinary pace");
+}
+
+fn chest_beside(hs: &mut HostedServer, slot: usize) -> [i32; 3] {
+    let c = cell_beside(hs, slot, 1, 0, -1);
+    hs.server.world.set_block(c.0, c.1, c.2, crate::block::CHEST);
+    hs.server.world.insert_chest(c, crate::chest::ChestData::new());
+    c.into()
+}
+
+fn open_stop(hs: &mut HostedServer, slot: usize, chest: [i32; 3]) -> [u8; 16] {
+    hs.open_joiner_container(slot, chest);
+    hs.server.players[slot].container_sent.plan_stops[0].expect("a stop for this job").offer.ticket
+}
+
+#[test]
+fn stop_spends_one_chest_offer_and_survives_disconnect_and_restart() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-stop-save");
+    let slot = u.j.slot;
+    a_tall_build_under_way(&mut hs, &mut u, a);
+    let at = (a[0], a[1], a[2]);
+    let data = hs.server.world.construction_anchors.get_mut(&at).unwrap();
+    data.pace_divider = u8::MAX;
+    data.pace_counter = 1;
+    let placed = data.placed_index;
+    let chest = chest_beside(&mut hs, slot);
+    let ticket = open_stop(&mut hs, slot, chest);
+    for seq in [3, 4] {
+        let action = protocol::ItemAction::PlanStop { ticket };
+        u.j.rc.send_item_action(&protocol::ItemActionPacket { seq, action, events_applied: 0, hand: crate::hands::Hand::Main });
+        run(&mut hs, &mut [&mut u], 2);
+        let outcomes = u.outcomes.lock().unwrap();
+        let result = outcomes.iter().find(|o| o.seq == seq).expect("an outcome");
+        assert_eq!(result.accepted, seq == 3, "{result:?}");
+        assert_eq!(result.consume_held, 0);
+        assert_eq!(held(&hs, slot, crate::block::STONE), 0);
+        assert!(anchor_at(&hs, a).is_none());
+    }
+    let (name, seed) = (hs.server.world_name.clone(), hs.server.biome_gen.seed);
+    hs.release_slot_for_test(slot);
+    hs.server.try_save().unwrap();
+    drop(u);
+    drop(hs);
+    let hs = HostedServer::start(0, name, seed, 0, crate::hosted_server::RemoteTransport::WebSocket { port: 0 }).unwrap();
+    let w = &hs.server.world;
+    assert!(!w.construction_anchors.contains_key(&at));
+    let left = w.chest_at(chest.into()).unwrap();
+    assert_eq!(left.occupied(), 1);
+    assert_eq!(left.slots[0], Some(ItemStack::new_block(crate::block::STONE, (8 - placed) as u8)));
+    assert!((1..=placed as i32).all(|n| w.get_block(at.0, at.1 + n, at.2) == crate::block::STONE));
+}
+
+#[test]
+fn stop_only_accepts_the_starters_current_chest_and_exact_job() {
+    let (_g, mut hs, mut u, a) = ready_rig("b-stop-check");
+    let slot = u.j.slot;
+    let other = another(&mut hs, slot, 9);
+    a_tall_build_under_way(&mut hs, &mut u, a);
+    let chest = chest_beside(&mut hs, slot);
+    let stale = open_stop(&mut hs, slot, chest);
+    let ticket = open_stop(&mut hs, slot, chest);
+    let before = snapshot(&hs, a);
+    assert_eq!(hs.serve_plan_stop(slot, stale), Err(ItemNote::LookAgain));
+    hs.open_joiner_container(other.j.slot, chest);
+    assert!(hs.server.players[other.j.slot].container_sent.plan_stops.iter().all(Option::is_none));
+    assert_eq!(hs.serve_plan_stop(other.j.slot, ticket), Err(ItemNote::LookAgain));
+    hs.server.players[slot].open_container = None;
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain));
+    let ticket = open_stop(&mut hs, slot, chest);
+    let c = hs.server.world.chest_at_mut(chest.into()).unwrap();
+    c.slots.fill(Some(ItemStack::new_block(crate::block::DIRT, 64)));
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::InventoryFull));
+    hs.server.world.chest_at_mut(chest.into()).unwrap().slots.fill(None);
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain));
+    let ticket = open_stop(&mut hs, slot, chest);
+    let key = key_of(&hs, slot);
+    hs.server.world.authors.set_starter(a.into(), Some(&key));
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain), "same starter, new job");
+    let ticket = open_stop(&mut hs, slot, chest);
+    hs.server.players[slot].respawns += 1;
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain), "a fresh life needs a fresh opening");
+    hs.server.players[slot].respawns -= 1;
+    let ticket = open_stop(&mut hs, slot, chest);
+    hs.server.players[slot].attach_gen += 1;
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain), "a fresh connection needs a fresh opening");
+    hs.server.players[slot].attach_gen -= 1;
+    let ticket = open_stop(&mut hs, slot, chest);
+    foreign_plot(&mut hs, chest[0], chest[2]);
+    assert_eq!(hs.serve_plan_stop(slot, ticket), Err(ItemNote::LookAgain));
+    assert_eq!(snapshot(&hs, a), before);
+    assert_eq!(hs.server.world.chest_at(chest.into()).unwrap().occupied(), 0);
 }

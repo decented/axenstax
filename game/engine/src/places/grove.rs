@@ -51,7 +51,11 @@ impl Reach {
     /// natural, and that check is false for an authorless cell, so it can never refuse a felling
     /// today: it stays as a guard).
     fn allows(&self, world: &World, (x, y, z): Cell) -> bool {
-        place_key_at(world, x, z) == self.place
+        // A recount temporarily takes the Place table out of the world. A known
+        // standing footprint is sufficient because two Places never overlap.
+        self.place.map_or_else(|| place_key_at(world, x, z).is_none(), |key| {
+            key.contains_column(PlaceKey::column_of(x), PlaceKey::column_of(z))
+        })
             && !match &self.author {
                 Some(key) => crate::plot::is_in_plot_foreign_to_author(&world.plots, x, z, key),
                 None => world.plots.iter().any(|p| p.contains_column(x, z)),
@@ -144,7 +148,16 @@ pub fn grown_tree(world: &World, reach: &Reach, root: Cell) -> Option<Tree> {
 /// What the mill at `mill` sees: every grown tree rooted in its reach in the order it would take
 /// them, and its grove.
 pub fn look(world: &World, mill: Cell) -> Sight {
-    let reach = Reach::of(world, mill);
+    look_with_reach(world, Reach::of(world, mill))
+}
+
+/// A recount knows the standing Place despite its table being out on loan.
+pub(super) fn look_in_place(world: &World, mill: Cell, place: PlaceKey) -> Sight {
+    look_with_reach(world, Reach { place: Some(place), ..Reach::of(world, mill) })
+}
+
+fn look_with_reach(world: &World, reach: Reach) -> Sight {
+    let mill = reach.mill;
     let mut roots: Vec<(i64, Cell)> = Vec::new();
     let mut saplings = [0u32; 7];
     for x in mill.0 - REACH..=mill.0 + REACH {

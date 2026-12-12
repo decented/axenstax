@@ -101,6 +101,9 @@ pub struct HearthViewBody {
     pub guests: BoundedList<(GuestToken, Name), MAX_GUESTS>,
     pub you_are_member: bool,
     pub may_welcome: bool,
+    /// v119. What the last recount saw and what the tide still holds back.
+    pub stocked: bool,
+    pub waiting_for_time: bool,
 }
 
 impl HearthViewBody {
@@ -395,6 +398,8 @@ mod tests {
             guests: BoundedList::new(vec![]).unwrap(),
             you_are_member: true,
             may_welcome: false,
+            stocked: false,
+            waiting_for_time: false,
         }
     }
 

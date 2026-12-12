@@ -1032,3 +1032,26 @@ fn powering_and_removing_a_bloomery_at_many_cells_keeps_the_feed_memo_to_the_liv
     assert!(!h.server.world.places.machines.contains_key(&at), "the sweep dropped the record");
     assert_eq!((live(&h), memo(&h)), (1, 1), "the Bloomery cleared to air is forgotten at the sweep");
 }
+
+#[test]
+fn stored_iron_needs_a_feed_and_enough_fuel_to_finish_another_ingot() {
+    use crate::places::step::StepReads;
+    let mut h = bloomery(vec![leaves(20)]);
+    h.tick(400);
+    let then = stamp(&h, AT).unwrap();
+    let stocked = |h: &TestHost| {
+        let ecs = hecs::World::new();
+        let mut memo = crate::bloom::natural::NaturalCache::default();
+        let reads = crate::places_reads::WorldReads::new(&h.server.world, &mut memo, &h.server.biome_gen, &h.server.registry, &ecs, &[], then + 24_000);
+        reads.count_reads(crate::places::state::PlaceKey::new(2, 2)).bloomeries
+    };
+    chest(&mut h, down(AT), block::CHEST, vec![ItemStack { item: iron(), count: 64 }; 27]);
+    chest(&mut h, up(AT), block::CHEST, vec![leaves(19)]);
+    assert_eq!(stocked(&h), 0, "not enough fuel");
+    burning(&mut h, AT, 20);
+    assert_eq!(stocked(&h), 1, "a part-burnt unit still counts");
+    assert_eq!((burn(&h, AT), stamp(&h, AT)), (20, Some(then)));
+    assert_eq!(count(&h, up(AT), &leaf()), 19);
+    h.break_power_block(MILL.0, MILL.1, MILL.2);
+    assert_eq!(stocked(&h), 0, "the feed is gone");
+}

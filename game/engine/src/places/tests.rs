@@ -554,3 +554,61 @@ fn a_safe_footprint_wins_over_any_halo_and_the_lowest_key_wins_between_halos() {
     t.places.get_mut(&key(0, 0)).unwrap().life = 100;
     assert_eq!(safe_at(&t, 8, 8), Some(key(30, 0)));
 }
+
+#[test]
+fn a_full_farm_waits_for_the_tide_only_while_the_next_rung_cannot_rise() {
+    for pace in [1, 2, 3] {
+        let mut places = alive_place(0);
+        let mut world = Fake::new();
+        world.crop = 16;
+        world.kitchen = true;
+        world.animals = 3;
+        world.feast = true;
+        step_places(&mut places, &ctx(pace, 20, true), &mut world);
+        let p = &places.places[&key(0, 0)];
+        assert_eq!(p.capacity[0], 15);
+        assert_eq!(p.asks, [0; 3]);
+        assert_eq!(p.waiting_for_time, pace == 3);
+        if pace != 3 {
+            continue;
+        }
+        places.lived_ticks = 3_060_000 - STEP_TICKS;
+        step_places(&mut places, &ctx(3, 40, true), &mut world);
+        assert!(places.places[&key(0, 0)].waiting_for_time, "rounding still requires 16");
+        step_places(&mut places, &ctx(3, 60, true), &mut world);
+        let place = &places.places[&key(0, 0)];
+        assert!(!place.waiting_for_time, "the tide eased between recounts");
+        assert!(place.rungs[0].progress > 0);
+    }
+
+    let mut places = alive_place(0);
+    step_places(&mut places, &ctx(3, 20, true), &mut Fake::new());
+    let p = &places.places[&key(0, 0)];
+    assert!(!p.waiting_for_time && p.asks.contains(&4), "missing capacity calls for work");
+}
+
+#[test]
+fn the_hearth_rechecks_the_wait_on_the_first_active_step_after_a_break() {
+    let mut places = alive_place(0);
+    let k = key(0, 0);
+    let p = places.places.get_mut(&k).unwrap();
+    p.capacity[0] = 15;
+    p.counted_tick = Some(20);
+    p.waiting_for_time = true;
+    p.stocked = true;
+    let (mut reopened, pace) = Places::from_saved(places.to_saved(3));
+    let p = &reopened.places[&k];
+    assert!(!p.stocked && !p.waiting_for_time, "cues are transient");
+    let mut world = Fake::new();
+    world.inactive.insert(k);
+    step_places(&mut reopened, &ctx(pace, 40, false), &mut world);
+    assert_eq!(reopened.lived_ticks, 0, "no progress while everyone is away");
+    world.inactive.clear();
+    step_places(&mut reopened, &ctx(pace, 60, true), &mut world);
+    assert!(reopened.places[&k].waiting_for_time);
+    assert_eq!(reopened.places[&k].counted_tick, Some(20), "computed before the next recount");
+    reopened.lived_ticks = 3_060_000;
+    let (mut eased, pace) = Places::from_saved(reopened.to_saved(3));
+    step_places(&mut eased, &ctx(pace, 80, true), &mut world);
+    assert!(!eased.places[&k].waiting_for_time);
+}

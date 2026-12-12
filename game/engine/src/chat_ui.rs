@@ -38,7 +38,7 @@ pub const COPY_INDICATOR: &str = "A grown-up can read your chat.";
 /// the Players window line) whose chat is copied to a grown-up. Its hover text is [`COPY_MARK`].
 pub const COPY_MARK_BADGE: &str = "grown-up";
 /// What the name mark means, on hover and in the Players window.
-pub const COPY_MARK: &str = "A grown-up reads this player's chat.";
+pub const COPY_MARK: &str = "A grown-up can read this player's chat.";
 /// The system line everyone gets when a room is attached.
 pub const ROOM_ATTACHED_LINE: &str = "This world's chat is now shared with a room outside the game.";
 /// The system line everyone gets when the room is removed.

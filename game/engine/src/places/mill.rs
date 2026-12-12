@@ -19,6 +19,8 @@
 //! powered, and the one kind that keeps a remainder past its period. A Gas Works (Tier 3 S8a, T §5.5)
 //! burns the same way from the same chest-above draw and makes no item: see [`gas_works_step`].
 
+pub(crate) mod stock;
+
 use super::grove::{self, Tree};
 use super::state::Cell;
 use super::works::{
@@ -474,6 +476,15 @@ fn fuel_ticks(item: &Item) -> Option<u32> {
     ticks.filter(|&t| t > 0)
 }
 
+/// Use the live block for the fuel source. A stranded chest record or a
+/// Commons Shelf cannot establish capacity or supply a burn.
+fn fuel_chest(world: &World, cell: Cell) -> Option<&ChestData> {
+    let above = fuel_chest_cell(cell);
+    let tier = ChestTier::from_block(world.get_block(above.0, above.1, above.2))?;
+    if tier == ChestTier::Shelf { return None; }
+    world.chest_at(above)
+}
+
 /// Decision 6: take one unit of fuel for the Bloomery (or, from Tier 3 S8a, the Gas Works) at `cell`, and
 /// give its burn ticks. Only when the cell holds a power device of that `kind` (to keep the burn time in) and the cell directly above holds a
 /// live chest BLOCK of any tier but the Commons Shelf with its `ChestData` (the block decides, never the
@@ -485,12 +496,7 @@ fn draw_fuel(world: &World, cell: Cell, kind: PowerDeviceKind, drawn: &mut Optio
     if !world.power_device_at(cell).is_some_and(|d| d.kind == kind) {
         return None;
     }
-    let above = fuel_chest_cell(cell);
-    let tier = ChestTier::from_block(world.get_block(above.0, above.1, above.2))?;
-    if tier == ChestTier::Shelf {
-        return None;
-    }
-    let live = world.chest_at(above)?;
+    let live = fuel_chest(world, cell)?;
     let (slot, ticks) = drawn.as_ref().unwrap_or(live).slots.iter().enumerate().find_map(|(i, s)| {
         let stack = s.as_ref().filter(|st| st.count > 0)?;
         fuel_ticks(&stack.item).map(|t| (i, t))

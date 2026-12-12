@@ -1,0 +1,73 @@
+# Bugs and gaps
+
+**12 December 2026 · Changes in development against v0.5.1 (`74080d47`)**
+
+The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The working tree uses protocol **119** and save format **87**. Use matching clients and hosts.
+
+## Verification on 12 December
+
+**All 14 default checks passed** in `./check.sh` on Linux. Rust reported **11,193 passed, 0 failed and 495 ignored**. Three of the ignored GPU tests passed separately. The site tests, 15 Node checks, Clippy with warnings denied, native build, licence audit, browser build and checks for native-only code in the browser all passed. The optional smoke run is described below.
+
+**Size warning.** The release HTML, JavaScript and WebAssembly measured **5.65 MiB** with Brotli compression, 661 KiB above the 5 MiB target. The debug bundle measured 6.36 MiB. These figures exclude the site's separate static assets.
+
+**Local release builds.** Linux, Windows x64 and the browser taster built from the reviewed working tree based on `74080d47`. The packages are unsigned and unpublished. The [playtest sheet](../test-sheets/2026-12-12-protocol-119.md) covers the remaining hands-on checks.
+
+- **Linux.** The executable extracted from the Debian package matched the release binary. It rendered the lobby at desktop, television, tablet and phone sizes on Intel Iris Xe. All four were renders on the same Linux machine.
+- **Windows.** The installer and portable archive passed integrity checks and contained identical 64-bit game executables. Installation and play on Windows remain untested.
+- **Packaged browser.** The extracted ZIP served the game in Chrome using a fresh Python environment. The native-only and offline checks passed. A separate run on the extracted package simulated a delayed save, quota refusal and missing storage bridge. The old bytes survived. Retrying committed once and reopening restored the player's new position. Concurrent restores in two tabs preserved the original and two distinct copies through reload.
+
+The following checks were also run during development.
+
+- **Chrome 159, Intel WebGPU, disposable local profile.** The earlier client left the world while a save was pending. In the rebuilt client the pending screen held. A simulated quota error, a missing bridge and an aborted IndexedDB transaction each kept the game open and the saved bytes unchanged. One retry advanced the version once. Reopening restored the moved player.
+- **Restore in two tabs.** A rejected list left the original untouched and produced no empty profile download. Two concurrent restores of a valid archive chose `valley (imported)` and `valley (imported 2)`. All three records survived reload. The first check supplied file-picker input and the quota error at the browser bridge. A second check used the actual download and an automated selection in the browser picker. The first run exposed identical card titles. With the fix, the two restored titles retained their suffixes through separate saves, reopens and reloads. Each save left the original and the other copy unchanged.
+- **Native save and retry.** Three additional GPU-backed cases passed, covering early refusal, metadata rollback during preparation and solo-hosted retry. All five journal tests also passed with 371 hard link calls forced to return `EXDEV` on Linux. A separate `ENOSPC` injected when opening the metadata temporary file preserved the previous world and autosave, then allowed a retry. These are controlled failures on disposable worlds.
+- **Browser smoke.** The optional Playwright smoke checks passed against an isolated loopback copy of the game site. The temporary launcher used installed Chrome because the managed Chromium executable was unavailable. The assertions were unchanged.
+- **Updates.** The local download service advertised both packages in each release order. Newer Android and newer Linux cases each retained the installer for the other platform. The client and service share both fixtures.
+
+## Technical findings
+
+| ID | Change in this checkout | Regression evidence and limits |
+|---|---|---|
+| R1 · High | Browser Restore and profile imports use create-only writes. A name collision retries under a fresh suffix, also shown on the restored world card. A list failure stops the operation. | [Store tests](../../tools/sites/game/test-world-store.mjs) and Rust name selection cover collisions, listing errors and transaction aborts. Normal saves can still replace their own record. Two tabs editing the same already-open world have no merge facility. |
+| R2 · High | [Browser saves](../../game/engine/src/web_save.rs) wait for the storage result before leaving, running a follow-up action or updating cached metadata. Failure keeps the live world open to retry. | Request, delayed result, failure, stale reply and retry tests. A browser or OS closing the tab can still interrupt an outstanding transaction. |
+| R3 · High | A shared [native save path](../../game/engine/src/world_exit.rs) records the whole attempt, including capture and identity failures. A periodic success preserves the guard until a successful manual save. | Session tests and the GPU test `game_harness_early_save_refusals_protect_recovery_and_allow_retry` cover refusal, discard and recovery. |
+| R4 · High | A failed deletion of a mined-out section fails the save. A previously removed file already satisfies the request. | [Journal tests](../../game/engine/src/save_transaction_tests.rs) block the actual path, include an evicted column, check adjacent files and retry. |
+| R5 · High | A [native undo journal](../../game/engine/src/save_transaction.rs) protects changed and removed sections, world data and metadata. A refused joiner record stops the save. An autosave keeps [both versions of affected joiner records](../../game/engine/src/joiner_stage/copies.rs). | Interruption matrix, Plan and free-block tests, missing backups, second interruption, damaged autosave, copy switching and retry. See the limits below. |
+| R6 · High | [Native imports](../../game/engine/src/native_world_io.rs) reserve directories exclusively and clean up only their own reservation. | Concurrent single-world and profile imports, a failed writer and a check that the surviving world's bytes remain intact. |
+| R7 · Medium | The controller and Workshop camera use elapsed play time, capped after a hitch. | Equal-duration 30, 60 and 120 fps input and pause/resume tests. Check the feel with real sticks. |
+| R8 · Medium | [Play timing](../../game/engine/src/play_timing.rs) retains long stalls in local measurements, resets between sessions and includes hosted simulation in tick time. | Stall, reset and rolling-window tests. Compare with an independent trace before accepting the roadmap budgets. |
+| R9 · Medium | [Guardian copy](../../game/engine/src/guardian_copy/pending.rs) tracks queued work and distinguishes relay acceptance from unknown or failed outcomes. Shutdown allows up to two seconds within its remaining budget. | Local fake transports cover delay, failure, timeout and the final batch. Relay acceptance cannot establish that anyone read a message. No live family messages were sent. |
+| R10 · Medium | The [download service](../../tools/sites/docs/versioning.py) publishes package versions by platform. The [client](../../game/engine/src/update_check.rs) compares the package it can use. | Shared fixtures and a local HTTP test of both staggered release orders. Check real signed packages on each advertised system before release. |
+| R11 · Low | Each seat tracks walking and sprinting separately. | `staggered_seats_keep_their_own_walk_and_sprint_rhythm` tests alternating walkers and a stop. The final mix needs listening on speakers and headphones. |
+| R12 · Medium | Profile imports keep familiar display names and use safe folder names. [Home lines](../../game/engine/src/home_lines.rs) recognise exact historical suffixes while retaining ownership and path checks. | A duplicate import can return to the same copy after restart. Run the two-machine journey and failed connection with an older profile too. |
+
+### Recovery limits
+
+- [Spec 02 §§8.2.1 and 8.4](../spec/02-world-format.md) describe the commit points. When an undo directory exists, use the writing build to recover before downgrading. Keep a separate private backup. A journal cannot reconstruct a mixed save or absent manual joiner baseline left by a previous version.
+- A joiner leaving can write a personal record independently of a world save. The game refuses an unsafe rewind when it detects a conflicting record. Test disconnects and independent transfers separately. The review does not establish general item conservation across every route.
+- The tests interrupt actual file operations at controlled points. Real power loss, storage exhaustion, filesystems without hard links, large worlds and end-to-end recovery on another machine still require rehearsal. Measure disk headroom and save time, particularly when many sections change at once.
+
+## Design and guide decisions
+
+| ID | Decision in this checkout | Regression coverage and remaining checks |
+|---|---|---|
+| D1 | A [mill](../player-guide/sawmill-and-stone-mill.md) or Bloomery that produced before can keep counting when its own output blocks the next batch. It must still have power and the inputs for that batch. | `works_mill` and `bloomery_step` check actual output, a blocked batch, fresh machines, wrong stock, lost power, lost bed, grove, fuel and feed. Try leaving a store for a second player and watch the next recount. |
+| D2 | The [Hearth](../player-guide/the-hearth.md) says when the fields or machines have done enough and the world needs time. The three paces, including the 42½-hour early Saga wait on neutral land, are unchanged. | `places::tests`, `hearth_ui` and `hearth_view_joined` cover the paces, a missing condition, a return after a break and an open joined view as need eases. Check with players whether the words help them decide what to do next. |
+| D3 | The [guest guide](../player-guide/guests-and-people-of-a-place.md) distinguishes each offline or split-screen seat from a remote visitor without a verified sign-in. The browser taster is local. | The standing and guest-list rules in `places::tests_hearth` and `places::standing` distinguish local seats, verified joins and keyless visits. The guides now match these rules. |
+| D4 | Only the starter can [stop an ordinary Auto build](../player-guide/plan-copies.md#stopping-an-auto-build). An ordinary chest must fit all unused paid materials. Completed cells stay. A full chest leaves the entire job running. | `plan_stop`, `plan_review_c3c`, `hosted_server/plan_build_tests.rs` and `chest_ui::stop` cover the last beat, restarts, free placements, stale requests, disconnects and selecting the site. Check on physical controllers and in a live joined game. |
+
+The [gameplay rules](../spec/05-gameplay-systems.md#1613-places-and-the-turn-tier-3-s1-to-s5-s8a-and-open-plans-s6a-s6b-1-s6b-2) and [protocol 119](../spec/04-networking.md) record these changes. The clock only advances with play. A Stop can return supplies while the build is under way. **Normal completion still drops any unused blocks at the site.** Collect them before closing the world. That limit follows the existing completion rule, O-B21.
+
+## Other work needed for the roadmap
+
+These are existing engineering limits and missing evidence, separate from the 12 findings. See [known technical debt](../../CLAUDE.md#known-technical-debt-fix-before-building-on-top) and the [engineering dependencies](../roadmap.md#engineering-dependencies).
+
+| Area | Evidence still needed |
+|---|---|
+| Multiplayer | Account for every item and marked Plan across pack and quest exchanges, refusal, disconnect and restart. Verify villager quests and dedicated population separately. |
+| World integrity | Check edits to unloaded sections, local ownership after a seat change and recovery as a world approaches the 64 MiB world record limit. |
+| Simulation | Compare solo, solo-hosted, lending host and dedicated play for the same town. Include chest collection and Builder jobs. |
+| Travel and release | Run the [two-machine missions](../missions/latest.md), including restart away, then restore a private backup on a clean machine. Verify the signed package on each advertised platform. |
+| AAA quality | Measure the proposed frame and tick budgets on named machines. Test access with different controls and without sound. Observe whether newcomers can use and adapt a town after its founders leave. |
+
+For release, record the packaged revision and attach the device and playtest results to the relevant IDs. Keep the dated review as the original evidence.

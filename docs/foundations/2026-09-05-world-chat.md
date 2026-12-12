@@ -310,13 +310,18 @@ Stored on the player as `PlayerSlot.charter_comms: CommsLevel`, following the sh
 > a mark); the server keeps it per player (`ServerPlayer.chat_copied`), stamps it on that player's
 > chat lines (`ChatDeliverPacket.from_copied`) and tells every client when it changes and each
 > newcomer on join (`PlayerEventType::ChatCopied`). Every player then sees a small "grown-up" mark
-> before that player's chat lines (hover: "A grown-up reads this player's chat.") and that line
+> before that player's chat lines (hover: "A grown-up can read this player's chat.") and that line
 > under the name in the Players window. Not built: a live test of a real guardian opening a batch;
 > retry of a failed relay publish (a batch that fails is dropped, nothing is kept on disk). The
 > Players window only lists players who joined after this client (an older gap), so the mark shows
 > there only for them; chat lines carry it for everyone.
 
-When the Charter value says a child's chat is copied to their guardian, the **child's own client**
+> **Shutdown (2026-12-12).** World leave queues a partial batch. App exit
+> gives all outstanding workers up to two seconds of the time left after
+> handover. A matching positive reply confirms relay acceptance only. The
+> guardian may still miss lines. See Spec 08 §10.1b.
+
+When a signed household record enables copying, the **child's own client**
 sends both directions of the child's conversation to the guardian's key as NIP-17, over the
 family's relays, in batches.
 
@@ -380,7 +385,7 @@ the safeguarding spec (`docs/superpowers/specs/2026-11-15-between-worlds-and-saf
 - **Names.** A delivered line whose sender's name matches a known name under another key carries
   "A different person from the <name> you know (npub1...)" between the name and the words
   (`look_alike.rs`). The warning hides with the line when the seats change.
-- **The world room is untouched** by any of this, and so is guardian copy (still not wired, §3.4).
+- **The world room is untouched** by any of this, and so is guardian copy (§3.4).
 
 ---
 

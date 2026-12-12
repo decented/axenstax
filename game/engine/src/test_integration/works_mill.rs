@@ -1839,3 +1839,68 @@ fn a_broken_bloomery_spills_nothing_and_leaves_both_chests_as_they_were() {
     let w = &hs.server.world;
     assert_eq!((w.chest_at(above(cell)).cloned(), w.chest_at(below(cell)).cloned()), (fuel, out), "and through the steps after");
 }
+
+/// Run the actual authority read, advancing the counter without changing the
+/// world's day, the machine's output history or its store.
+fn supply(h: &TestHost, at: Cell, now: u64) -> capacity::CountReads {
+    let ecs = hecs::World::new();
+    let mut memo = crate::bloom::natural::NaturalCache::default();
+    let reads = crate::places_reads::WorldReads::new(&h.server.world, &mut memo, &h.server.biome_gen, &h.server.registry, &ecs, &[], now);
+    reads.count_reads(PlaceKey::new(PlaceKey::column_of(at.0), PlaceKey::column_of(at.2)))
+}
+
+#[test]
+fn a_working_stone_mill_can_rest_without_losing_its_supply_or_creating_output() {
+    let mut h = stone_mill_on_stone();
+    let dest = above(MILL);
+    chest_at(&mut h, dest, vec![full_stack(); 27]);
+    assert_eq!(supply(&h, MILL, 99_000).stone_mills, 0, "pre-filling a new machine buys nothing");
+    h.server.world.chest_at_mut(dest).unwrap().slots[0].as_mut().unwrap().count -= 1;
+    beat(&mut h, MILL);
+    let produced = record(&h, MILL).last_output_tick.unwrap();
+    let now = produced + works::WORKING_TICKS;
+    let before = h.server.world.chest_at(dest).unwrap().clone();
+    let active = supply(&h, MILL, now - 1);
+    assert_eq!((active.stone_mills, active.stocked), (1, false));
+    for tick in [now, now + 1_200, now + 240_000] {
+        let counted = supply(&h, MILL, tick);
+        assert_eq!((counted.stone_mills, counted.stocked), (1, true));
+        assert_eq!(record(&h, MILL).last_output_tick, Some(produced));
+        assert_eq!(h.server.world.chest_at(dest), Some(&before));
+    }
+    assert_eq!(supply(&h, MILL, produced - 1).stone_mills, 0, "a future stamp cannot count");
+    h.toggle_lever(MILL.0 + 1, MILL.1, MILL.2);
+    assert_eq!(supply(&h, MILL, now).stone_mills, 0, "no power");
+    h.toggle_lever(MILL.0 + 1, MILL.1, MILL.2);
+    h.server.world.chest_at_mut(dest).unwrap().slots[0] = Some(ItemStack::new_block(block::DIRT, 64));
+    assert_eq!(supply(&h, MILL, now).stone_mills, 0, "blocked by an unrelated item");
+    h.server.world.insert_chest(dest, before.clone());
+    h.set_block(dest.0, dest.1, dest.2, block::AIR);
+    assert_eq!(supply(&h, MILL, now).stone_mills, 0, "chest data without a chest");
+    h.set_block(dest.0, dest.1, dest.2, block::CHEST);
+    h.server.world.insert_chest(dest, before);
+    assert_eq!(supply(&h, MILL, now).stone_mills, 1);
+    h.set_block(MILL.0, Y - 1, MILL.2, block::AIR);
+    assert_eq!(supply(&h, MILL, now).stone_mills, 0, "lost its bed");
+    h.server.world.place_player_block(MILL.0, Y - 1, MILL.2, block::STONE);
+    assert_eq!(supply(&h, MILL, now).stone_mills, 0, "a placed bed is not natural");
+}
+
+#[test]
+fn stored_planks_count_only_with_a_real_grove_and_too_little_room_for_the_whole_tree() {
+    let mut h = mill_and_tree(2);
+    beat(&mut h, MILL);
+    let now = record(&h, MILL).last_output_tick.unwrap() + works::WORKING_TICKS;
+    let mut store = vec![Some(ItemStack::new_block(block::OAK_PLANKS, 64)); 27];
+    store[0] = Some(ItemStack::new_block(block::OAK_PLANKS, 57));
+    chest_at(&mut h, below(MILL), store);
+    assert_eq!(supply(&h, MILL, now).sawmills, 0, "a sapling cannot be felled");
+    tree(&mut h, 42, 40, WoodSpecies::Oak, 2);
+    let counted = supply(&h, MILL, now);
+    assert_eq!((counted.sawmills, counted.grove_mask, counted.stocked), (1, 1, true));
+    assert_eq!(h.get_block(42, Y, 40), block::OAK_LOG, "the recount did not fell it");
+    h.server.world.chest_at_mut(below(MILL)).unwrap().slots[0].as_mut().unwrap().count -= 1;
+    assert_eq!(supply(&h, MILL, now).sawmills, 0, "the next batch fits, wait for its real output");
+    chest_at(&mut h, below(MILL), vec![full_stack(); 27]);
+    assert_eq!(supply(&h, MILL, now).sawmills, 0, "cobble in the plank store");
+}

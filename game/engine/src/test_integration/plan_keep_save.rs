@@ -1095,7 +1095,7 @@ fn a_dedicated_server_started_with_the_flag_binds_and_saves_an_award() {
     assert_eq!(body_for(&mut reopen(&name).server.world, cell), Ok(washed(&plan)), "and copies after a reopen");
 }
 
-/// The writer's own cut seam (`save::SAVE_CUT_AFTER_CHUNKS`): a saved plaque is broken and the next save
+/// The writer's own cut seam (`save::LEGACY_CUT_AFTER_CHUNKS`): a saved plaque is broken and the next save
 /// stops after its chunk is written, before `world.dat`. In one run the sweep drops the row and binding
 /// once the column loads and a Mason's Mark placed afterwards has no Plan; in another the Mark is placed
 /// before any sweep has run, and at once it has no row and no binding and the unshared body is gone.
@@ -1109,9 +1109,9 @@ fn a_save_cut_after_the_chunks_and_before_world_dat_leaves_no_binding_under_a_br
         let cell = build(&mut h, &a, (6, Y, 6));
         h.server.try_save().unwrap();
         h.server.world.place_player_block(cell.0, cell.1, cell.2, block::AIR);
-        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
+        save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
         let cut = h.server.try_save();
-        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+        save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
         assert!(cut.is_err(), "the save was cut");
         let mut back = reopen(name);
         let w = &mut back.server.world;
@@ -1153,9 +1153,9 @@ fn a_save_cut_after_a_build_finishes_rebinds_when_the_build_finishes_again() {
         h.tick(4);
     }
     let cell = plaque_of(&h.server.world, &a, at).expect("finished");
-    save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
+    save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
     let cut = h.server.try_save();
-    save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+    save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
     assert!(cut.is_err(), "the save was cut");
     let mut back = reopen("w");
     assert_eq!(back.server.world.get_block(cell.0, cell.1, cell.2), block::ARCHITECT_PLAQUE, "the chunk has the plaque");
@@ -1185,7 +1185,7 @@ fn planks(name: &str) -> PlanData {
 /// The recorded limit of decision 4 (decision 13), pinned in both forms of each cut so a later fix changes
 /// them on purpose. Nothing in a chunk says which installation its plaque block is.
 ///
-/// The writer's cut (`save::SAVE_CUT_AFTER_CHUNKS`: the chunks are written, `world.dat` is not): (a) a
+/// The writer's cut (`save::LEGACY_CUT_AFTER_CHUNKS`: the chunks are written, `world.dat` is not): (a) a
 /// Mason's Mark placed by hand over a broken plaque A since the last whole save, (b) build B finished over
 /// plaque A since then. Reopened, the chunk shows the newer blocks and `world.dat` still binds A: the plaque
 /// serves A's Plan until a build is finished there again.
@@ -1216,9 +1216,9 @@ fn a_save_cut_after_a_plaque_was_replaced_serves_the_older_plan_until_rebuilt() 
             assert_eq!(body_for(&mut h.server.world, cell), Err(CopyRefusal::NotKept), "{form}: the Mark has no Plan");
         }
         h.server.world.set_block(probe.0, probe.1, probe.2, block::GLASS);
-        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
+        save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(Some(1)));
         let cut = h.server.try_save();
-        save::SAVE_CUT_AFTER_CHUNKS.with(|c| c.set(None));
+        save::LEGACY_CUT_AFTER_CHUNKS.with(|c| c.set(None));
         assert!(cut.is_err(), "{form}: the save was cut");
         drop(h);
         let mut back = reopen(name);
@@ -1247,11 +1247,21 @@ fn a_save_cut_after_a_plaque_was_replaced_serves_the_older_plan_until_rebuilt() 
         }
         h.server.world.set_block(40, Y + 1, 5, block::GLASS);
         let (cx, cy, cz) = (cell.0.div_euclid(16), cell.1.div_euclid(16), cell.2.div_euclid(16));
+        h.server.world.set_block(cx * 16, cy * 16, cz * 16, block::GLASS);
         let blocked = world_dir(name).join("chunks").join(format!("{cx}_{cy}_{cz}.chunk.tmp"));
         std::fs::create_dir_all(&blocked).unwrap();
         let err = h.server.try_save().expect_err("the plaque's chunk write fails");
-        assert!(err.contains("world.dat written"), "{form}: world.dat commits: {err}");
+        assert!(err.contains(".chunk.tmp"), "{form}: failed chunk: {err}");
         std::fs::remove_dir_all(&blocked).unwrap();
+        let rolled_back = reopen(name);
+        assert_ne!(rolled_back.server.world.get_block(40, Y + 1, 5), block::GLASS);
+        drop(rolled_back);
+        // Explicitly reconstruct the old server's partial commit to keep the
+        // compatibility checks below, even though the writer now rolls back.
+        let file = blocked.with_extension("");
+        let old = std::fs::read(&file).unwrap();
+        h.server.try_save().unwrap();
+        std::fs::write(file, old).unwrap();
         drop(h);
         let mut back = reopen(name);
         assert_eq!(back.server.world.get_block(40, Y + 1, 5), block::GLASS, "{form}: the other chunk saved");

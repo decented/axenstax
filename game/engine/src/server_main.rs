@@ -811,7 +811,12 @@ pub fn run_admin_publish(args: &[String]) {
     }
     let rt = cli_runtime();
     match rt.block_on(crate::server_identity::admin_relay::publish_event(&relay, &json)) {
-        Ok(()) => println!("✅ published to {relay} (the running server applies it within ~5s)"),
+        Ok(crate::server_identity::admin_relay::PublishReceipt::Accepted) => {
+            println!("✅ published to {relay} (the running server applies it within ~5s)")
+        }
+        Ok(crate::server_identity::admin_relay::PublishReceipt::Unconfirmed) => {
+            println!("Sent to {relay}. No acknowledgement received.")
+        }
         Err(e) => {
             eprintln!("❌ publish failed: {e}");
             std::process::exit(1);
@@ -860,7 +865,12 @@ pub fn run_admin_sign(args: &[String]) {
         &relay,
         &event.as_json(),
     )) {
-        Ok(()) => println!("✅ signed + published to {relay} (live within ~5s)"),
+        Ok(crate::server_identity::admin_relay::PublishReceipt::Accepted) => {
+            println!("✅ signed + published to {relay} (live within ~5s)")
+        }
+        Ok(crate::server_identity::admin_relay::PublishReceipt::Unconfirmed) => {
+            println!("Signed and sent to {relay}. No acknowledgement received.")
+        }
         Err(e) => {
             eprintln!("❌ publish failed (event was signed):\n{}\n{e}", event.as_json());
             std::process::exit(1);

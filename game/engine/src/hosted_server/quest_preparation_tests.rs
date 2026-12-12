@@ -100,7 +100,7 @@ fn d2c3_dedicated_preparation_early_fence_preserves_the_selected_predecessor() {
 }
 
 #[test]
-fn d2c3_dedicated_preparation_retains_a_primary_after_ordinary_postcommit_error() {
+fn d2c3_dedicated_preparation_retries_after_chunk_rollback() {
     let _root = crate::save::WorldsRootGuard::new("d2c3-dedicated-ordinary-postcommit");
     let mut host = tests::start_room_test_server("d2c3-dedicated-ordinary-postcommit", 0);
     host.server.world.set_block(3, 64, 5, crate::block::BEDROCK);
@@ -110,30 +110,19 @@ fn d2c3_dedicated_preparation_retains_a_primary_after_ordinary_postcommit_error(
     host.server.try_save().unwrap();
     let directory = crate::save::world_dir(&host.server.world_name);
     let old = primary(&directory);
+    host.server.world.set_block(3, 64, 5, crate::block::STONE);
     let blocked = directory.join("chunks/0_4_0.chunk.tmp");
     std::fs::create_dir(&blocked).unwrap();
     let error = host.server.prepare_signed_scope().unwrap_err();
-    assert!(
-        error.contains("world.dat written"),
-        "actual ordinary post-rename failure: {error}"
-    );
+    assert!(error.contains("0_4_0.chunk"), "{error}");
     assert!(host.server.world.quest_scope.is_none());
-    let retained = primary(&directory);
-    assert_ne!(retained, old);
-    let proposed = scope(&directory);
-    assert_eq!(
-        host.server.gameplay_preparation.as_ref().unwrap().scope,
-        proposed
-    );
-    assert!(host.server.try_save().is_err());
-    assert_eq!(primary(&directory), retained);
-    let again = host.server.prepare_signed_scope().unwrap_err();
-    assert!(again.contains("world.dat written"));
-    assert_eq!(scope(&directory), proposed);
-    assert!(host.server.world.quest_scope.is_none());
+    assert_eq!(primary(&directory), old);
+    assert!(host.server.gameplay_preparation.is_none());
+    assert!(host.server.prepare_signed_scope().is_err());
+    assert_eq!(primary(&directory), old);
     std::fs::remove_dir(&blocked).unwrap();
     host.server.prepare_signed_scope().unwrap();
-    assert_eq!(host.server.world.quest_scope, Some(proposed));
+    assert_eq!(host.server.world.quest_scope, Some(scope(&directory)));
     assert!(host.server.gameplay_preparation.is_none());
 }
 

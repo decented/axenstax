@@ -312,20 +312,29 @@ impl StepReads for WorldReads<'_> {
             key.contains_column((a.min_x + h).div_euclid(CHUNK_SIZE as i32), (a.min_z + h).div_euclid(CHUNK_SIZE as i32))
         });
         // Tier 3 S3 (T §5.6) — the machine records of the Works blocks inside the footprint: a record
-        // counts only while its cell holds its own kind, and only while it is working (the one rule,
-        // `works::is_working`). The Sawmills' groves are ORed together.
+        // counts once, either from recent output or an otherwise ready machine
+        // with sufficient matching stock. The Sawmills' groves are ORed together.
+        let mut stock = crate::places::mill::stock::StockCheck::default();
+        let mut stocked = false;
         let (mut sawmills, mut grove_mask, mut stone_mills, mut bloomeries, mut gas_works) = (0u8, 0u8, 0u8, 0u8, 0u8);
         for (&cell, m) in &self.world.places.machines {
             if !key.contains_column(PlaceKey::column_of(cell.0), PlaceKey::column_of(cell.2))
                 || !crate::places::works::holds_its_kind(self.world, cell, m)
-                || !crate::places::works::is_working(m, self.tick)
             {
                 continue;
             }
+            let grove = if crate::places::works::is_working(m, self.tick) {
+                m.grove
+            } else if let Some(mask) = stock.grove_if_stocked(self.world, key, cell, m, self.tick) {
+                stocked = true;
+                mask
+            } else {
+                continue;
+            };
             match m.kind {
                 crate::places::works::SAWMILL_KIND => {
                     sawmills = sawmills.saturating_add(1);
-                    grove_mask |= m.grove;
+                    grove_mask |= grove;
                 }
                 crate::places::works::STONE_MILL_KIND => stone_mills = stone_mills.saturating_add(1),
                 crate::places::works::BLOOMERY_KIND => bloomeries = bloomeries.saturating_add(1),
@@ -341,6 +350,7 @@ impl StepReads for WorldReads<'_> {
             stone_mills,
             bloomeries,
             gas_works,
+            stocked,
             commons_stone,
             shelf_filled,
         }

@@ -1,4 +1,4 @@
-//! WASM world persistence — IndexedDB wrappers + re-exports of archive helpers.
+//! WASM world persistence — IndexedDB wrappers and local imports.
 //!
 //! World blobs are tar+gzip (same format as native), written to IndexedDB via
 //! the small `world_store.js` helper (no encryption at rest for alpha; per-pubkey
@@ -8,21 +8,11 @@
 //! Scoping is per-pubkey: the JS layer keys records by "<pubkey>:<world_name>"
 //! and won't return another pubkey's entries.
 //!
-//! The pack/unpack logic and `dedupe_world_name` now live in
-//! `crate::world_archive` (cross-platform, no cfg gate). This file re-exports
-//! them so existing WASM call sites are unchanged.
-
-// Re-export cross-platform archive helpers so call sites in this file don't need
-// to change (they reference `pack_world`, `dedupe_world_name` directly). Only the
-// WASM-gated functions below actually call them, so the re-export is gated the
-// same way (else it's unused on the native build). The play path unpacks with
-// `world_archive::unpack_world_to_play` (Spec 02 §8.4), so `unpack_world` is not
-// re-exported here.
-#[cfg(target_arch = "wasm32")]
-pub use crate::world_archive::{dedupe_world_name, pack_world};
+//! The pack/unpack logic and `dedupe_world_name` live in `crate::world_archive`.
 
 #[cfg(target_arch = "wasm32")]
-use crate::save::{WorldMeta, WorldSave};
+use crate::world_archive::pack_world;
+
 #[cfg(target_arch = "wasm32")]
 use crate::world::World;
 
@@ -40,6 +30,14 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     #[wasm_bindgen(js_name = axenstax_save_world, catch)]
     async fn js_save_world(
+        pubkey: String,
+        name: String,
+        blob: Uint8Array,
+        meta_json: String,
+    ) -> Result<JsValue, JsValue>;
+
+    #[wasm_bindgen(js_name = axenstax_create_world, catch)]
+    async fn js_create_world(
         pubkey: String,
         name: String,
         blob: Uint8Array,
@@ -181,6 +179,20 @@ fn jsval_err(e: JsValue) -> String {
     e.as_string().unwrap_or_else(|| format!("{e:?}"))
 }
 
+#[cfg(target_arch = "wasm32")]
+fn store_err(e: JsValue) -> String {
+    let reason = js_sys::Reflect::get(&e, &JsValue::from_str("message"))
+        .ok()
+        .and_then(|m| m.as_string())
+        .or_else(|| e.as_string());
+    log::warn!("Browser world store: {e:?}");
+    match reason.as_deref() {
+        Some("quota") => "Browser storage is full. Free some space and try again".to_string(),
+        Some("Close other tabs of the game and try again.") => "Close other tabs of the game and try again".to_string(),
+        _ => "The browser could not access storage. Try again".to_string(),
+    }
+}
+
 /// True when the named global glue function (e.g. `window.axenstax_list_worlds`)
 /// is actually present on the page.
 ///
@@ -191,8 +203,8 @@ fn jsval_err(e: JsValue) -> String {
 /// `TypeError: Cannot read properties of undefined (reading 'then')` and
 /// hard-crashes the boot — exactly what the lobby's `list_worlds` fetch did on
 /// that page (red error bar, stuck on "Starting game…"). Each wrapper
-/// below consults this first and degrades to a safe default (empty world list /
-/// cloud-off / no skin) instead of crashing. On the full website the bridges are
+/// below consults this first and returns a storage error or a safe default
+/// (cloud-off / no skin). On the full website the bridges are
 /// present, so this always returns `true` and behaviour is unchanged.
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn bridge_present(name: &str) -> bool {
@@ -213,13 +225,13 @@ pub async fn save_world_wasm(
     meta_json: String,
 ) -> Result<(), String> {
     if !bridge_present("axenstax_save_world") {
-        return Ok(());
+        return Err("Browser storage is unavailable. Keep this tab open and try again".into());
     }
     let u8 = Uint8Array::new_with_length(blob.len() as u32);
     u8.copy_from(&blob);
     js_save_world(pubkey.to_string(), name.to_string(), u8, meta_json)
         .await
-        .map_err(jsval_err)?;
+        .map_err(store_err)?;
     Ok(())
 }
 
@@ -240,18 +252,23 @@ pub async fn load_world_wasm(pubkey: &str, name: &str) -> Result<Option<Vec<u8>>
 
 #[cfg(target_arch = "wasm32")]
 pub async fn list_worlds_wasm(pubkey: &str) -> Result<Vec<LocalWorldEntry>, String> {
-    // No local world-store bridge (dedicated-server page) → no local worlds.
+    // A missing bridge or failed listing must never look like an empty store
+    // to Restore or Save everything.
+    const LIST_ERROR: &str = "Could not read your saved worlds. Try again.";
     if !bridge_present("axenstax_list_worlds") {
-        return Ok(Vec::new());
+        return Err(LIST_ERROR.to_owned());
     }
     let jsval = js_list_worlds(pubkey.to_string())
         .await
-        .map_err(jsval_err)?;
+        .map_err(|e| {
+            log::warn!("World listing failed: {e:?}");
+            LIST_ERROR
+        })?;
     let txt = js_sys::JSON::stringify(&jsval)
-        .map_err(|e| format!("stringify: {e:?}"))?
+        .map_err(|_| LIST_ERROR)?
         .as_string()
-        .unwrap_or_else(|| "[]".to_string());
-    serde_json::from_str(&txt).map_err(|e| format!("parse: {e}"))
+        .ok_or(LIST_ERROR)?;
+    serde_json::from_str(&txt).map_err(|_| LIST_ERROR.to_owned())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -600,7 +617,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
         return Err("This page needs a refresh first (press reload).".to_string());
     }
 
-    let listed = list_worlds_wasm(&pubkey).await.unwrap_or_default();
+    let listed = list_worlds_wasm(&pubkey).await?;
     let mut entries: Vec<Entry> = Vec::with_capacity(listed.len() + 1);
     let mut skipped = 0usize;
     for e in &listed {
@@ -669,6 +686,12 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
 /// no-op, not an error to surface.
 #[cfg(target_arch = "wasm32")]
 pub async fn import_world_wasm(pubkey: String) -> Result<String, String> {
+    // An old cached page must never fall back to an ordinary (replacing) save.
+    if !["axenstax_pick_world_file", "axenstax_list_worlds", "axenstax_create_world"]
+        .iter().all(|name| bridge_present(name))
+    {
+        return Err("Refresh this page before restoring a world.".into());
+    }
     let picked = js_pick_world_file().await.map_err(jsval_err)?;
     if picked.is_null() || picked.is_undefined() {
         return Err("cancelled".to_string());
@@ -689,26 +712,52 @@ pub async fn import_world_wasm(pubkey: String) -> Result<String, String> {
     // fresh one and re-pack, so the stored blob (the web load path reads the
     // meta from it) carries the new secret (Spec 06 §2.2).
     let mut scratch = World::new();
-    let (meta, save, images) = crate::world_archive::unpack_world_for_import(&bytes, &mut scratch)
+    let (mut meta, save, images) = crate::world_archive::unpack_world_for_import(&bytes, &mut scratch)
         .map_err(|_| "That's not an Axe'n'Stax world.".to_string())?;
-    let bytes = pack_world(&meta, &save, &scratch, &images)?;
+    drop(bytes);
+    let original = meta.display_name.clone();
+    let existing = list_worlds_wasm(&pubkey).await
+        .map(|rows| rows.into_iter().map(|row| row.name).collect());
+    create_import(&name, existing, async |candidate| {
+        // The card and the loaded archive must identify the same copy.
+        // Start from the original title on each retry so suffixes never stack.
+        meta.display_name = imported_title(&original, &name, &candidate);
+        let meta_json = serde_json::to_string(&meta)
+            .map_err(|e| format!("serialise meta: {e}"))?;
+        let bytes = pack_world(&meta, &save, &scratch, &images)?;
+        let u8 = Uint8Array::from(bytes.as_slice());
+        drop(bytes);
+        let added = js_create_world(pubkey.clone(), candidate, u8, meta_json)
+            .await
+            .map_err(store_err)?;
+        added.as_bool().ok_or_else(|| "The browser did not confirm the import.".to_string())
+    }).await
+}
 
-    // Compute a non-colliding name against the player's existing worlds.
-    let existing: Vec<String> = list_worlds_wasm(&pubkey)
-        .await
-        .map(|entries| entries.into_iter().map(|e| e.name).collect())
-        .unwrap_or_default();
-    let final_name = dedupe_world_name(&name, &existing);
+#[cfg(any(test, target_arch = "wasm32"))]
+fn imported_title(title: &str, basename: &str, candidate: &str) -> String {
+    let base = if title.trim().is_empty() { basename } else { title };
+    let suffix = candidate.strip_prefix(basename).unwrap_or_default();
+    format!("{base}{suffix}")
+}
 
-    let meta_json = serde_json::to_string(&meta)
-        .map_err(|e| format!("serialise meta: {e}"))?;
-    let u8 = Uint8Array::new_with_length(bytes.len() as u32);
-    u8.copy_from(&bytes);
-    js_save_world(pubkey, final_name.clone(), u8, meta_json)
-        .await
-        .map_err(jsval_err)?;
-
-    Ok(final_name)
+/// Another tab can take any candidate between the listing and the write.
+/// Only a confirmed collision moves to another name.
+#[cfg(any(test, target_arch = "wasm32"))]
+async fn create_import(
+    name: &str,
+    listed: Result<Vec<String>, String>,
+    mut add: impl AsyncFnMut(String) -> Result<bool, String>,
+) -> Result<String, String> {
+    let mut existing = listed?;
+    for _ in 0..16 {
+        let candidate = crate::world_archive::dedupe_world_name(name, &existing);
+        if add(candidate.clone()).await? {
+            return Ok(candidate);
+        }
+        existing.push(candidate);
+    }
+    Err("Another tab is importing the same world. Try again.".into())
 }
 
 /// Shape returned by `list_worlds_wasm` (mirrors the JSON emitted by world_store.js).
@@ -736,5 +785,49 @@ fn default_difficulty() -> String {
     "normal".to_string()
 }
 
-// Tests for dedupe_world_name and pack/unpack round-trip live in
-// `crate::world_archive` (they are cross-platform and run on native).
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+    use std::collections::{BTreeMap, btree_map::Entry};
+
+    #[test]
+    fn an_import_never_writes_after_a_failed_listing_or_retries_an_abort() {
+        let mut attempts = 0;
+        for (listed, why) in [(Err("list".into()), "list"), (Ok(vec![]), "quota")] {
+            let result = pollster::block_on(create_import("valley", listed, async |_| {
+                attempts += 1;
+                Err("quota".into())
+            }));
+            assert_eq!(result.unwrap_err(), why);
+        }
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn the_chosen_suffix_survives_a_reload_in_the_world_title() {
+        assert_eq!(imported_title("My Valley", "valley", "valley"), "My Valley");
+        assert_eq!(imported_title("My Valley", "valley", "valley (imported)"), "My Valley (imported)");
+        assert_eq!(imported_title("My Valley", "valley", "valley (imported 2)"), "My Valley (imported 2)");
+        assert_eq!(imported_title("", "valley", "valley (imported)"), "valley (imported)");
+    }
+
+    #[test]
+    fn two_tabs_with_the_same_listing_keep_the_original_and_both_imports() {
+        let mut saved = BTreeMap::from([("valley".to_string(), 0)]);
+        let stale = saved.keys().cloned().collect::<Vec<_>>();
+        for (bytes, name) in [(1, "valley (imported)"), (2, "valley (imported 2)")] {
+            let result = pollster::block_on(create_import("valley", Ok(stale.clone()), async |key| {
+                if let Entry::Vacant(slot) = saved.entry(key) {
+                    slot.insert(bytes);
+                    Ok(true)
+                } else {
+                    Ok(false)
+                }
+            }));
+            assert_eq!(result.unwrap(), name);
+            assert_eq!(saved[name], bytes);
+        }
+        assert_eq!(saved["valley"], 0);
+        assert_eq!(saved["valley (imported)"], 1);
+    }
+}

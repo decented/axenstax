@@ -68,6 +68,8 @@ mod quest_carry_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod quest_carry_failures;
 mod strict_container;
+#[cfg(not(target_arch = "wasm32"))]
+mod plan_stop;
 mod strict_edit;
 mod strict_attack;
 mod strict_interact;
@@ -3487,6 +3489,10 @@ impl HostedServer {
             protocol::ItemAction::Work { stone, opening, op } => {
                 return self.serve_work_item(i, req.seq, *stone, *opening, *op);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            protocol::ItemAction::PlanStop { ticket } => self.serve_plan_stop(i, *ticket).map(|()| 0),
+            #[cfg(target_arch = "wasm32")]
+            protocol::ItemAction::PlanStop { .. } => Err(ItemNote::NotNow),
             // Tier 3 S6b-2 (v114) — a joined seat's auto-build, against its upload's one-use offer
             // (`hosted_server/plan_build.rs`, plan final §4.4). Native only: the web build has no joined play.
             #[cfg(not(target_arch = "wasm32"))]
@@ -4698,7 +4704,11 @@ impl HostedServer {
                 let opened = crate::window_ops::ViewEvent::Opened(crate::window_ops::MirrorView { cell, kind, contents });
                 let window_event =
                     crate::window_events::queue(sp, crate::window_events::WindowEvent::ContainerView(opened), now);
-                protocol::ContainerOpenedPacket { cell, kind, slots, furnace, refused: None, window_event }
+                #[cfg(not(target_arch = "wasm32"))]
+                let plan_stops = self.offer_stops(i, cell);
+                #[cfg(target_arch = "wasm32")]
+                let plan_stops = [None; 2];
+                protocol::ContainerOpenedPacket { cell, kind, slots, furnace, refused: None, window_event, plan_stops }
             }
             Err(why) => {
                 log::debug!("{}'s container at {cell:?} didn't open: {why:?}", sp.display_name);
@@ -4709,6 +4719,7 @@ impl HostedServer {
                     furnace: None,
                     refused: Some(why),
                     window_event: 0,
+                    plan_stops: [None; 2],
                 }
             }
         };

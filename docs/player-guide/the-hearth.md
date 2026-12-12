@@ -15,7 +15,8 @@ Placing a Hearth in open land **founds a place**: the **9 x 9 chunk columns** ro
 - If the land is **claimed**, that is, the 9 x 9 columns round the new Hearth would overlap another place, the message names the village or Hearth whose footprint overlaps.
 - If it stands inside a **village**, it does not found anything. It becomes that village's hearth. If the village already has one: "This place has a hearth."
 - If the world holds as many places as it can: "This world can't hold another place."
-- On a joined game, you need to be **signed in** to found a place: "Sign in to found a place." Nothing is taken from you when it is refused.
+- You can found a place offline. Each player in split-screen is remembered separately.
+- When you join another computer, you need to be **signed in** to found a place. If you see "Sign in to found a place.", you keep the Hearth.
 - If you put a Hearth back in the same chunk column as one that was taken down within the last few days, the old place **comes back** as it was.
 
 You can walk out of one place and still be too close to found another. On open land, a second Hearth exactly **144 blocks due east, west, north or south** of the first clears its claim. A village claims land even before it has a Hearth. If the new square would overlap the edge of a village, try another direction from your first Hearth.
@@ -32,9 +33,13 @@ It shows:
 - the five **materials**, each **Short**, a step in words (just begun, under way, well on, nearly there) or **Plentiful**;
 - "This place has gone quiet." when it has, and otherwise, under "This place is short of", what the place could use next: somewhere green, open ground, a filled shelf, more kinds of crop, a kitchen, animals or a feast;
 - **People of this place**: the names of those who belong to it, in alphabetical order, with no numbers. That is the one who founded it and everyone who has become of it since (a name the world has never seen reads "a traveller"). Guests are not on this list.
-- **Guests here**: the people standing in the place who are not of it. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
+- **Guests here** lists visitors standing here who can still receive a Welcome. Anyone already welcomed, or joining another computer without signing in, stays off this list. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
 Food requests explain the crop, kitchen and animal requirements. In split-screen each player has a window of their own.
+
+If the Hearth says **“The fields are doing enough. Give this place time as you play.”**, you have met all the Food conditions. The land and the pace of the world still ask for more than any fields can give. Keep playing. The need eases with time spent in the world, and the place advances while someone is there. Other materials can have the same wait.
+
+**“A machine has enough in store. It still counts while it rests.”** means a [mill](sawmill-and-stone-mill.md) or [Bloomery](places.md) has enough of its own product in store to count without making another batch. Keep it ready to run. There is no need to throw anything away.
 
 ## Breaking it
 

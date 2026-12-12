@@ -2,7 +2,25 @@
 
 **Date:** 2026-07-29
 **Status:** SHIPPED v0.2.18 (2026-07-30) — `update_check.rs` + `/download/latest.json` live; `check.sh` version-parity gate in place. Implementation deviates in one way: the result is a process-global (`update_check::state()`), not a per-menu `Receiver` — `MenuState::new()` re-runs every lobby return and a per-instance receiver would re-fire the request. In-place AppImage update added 2026-09-03 — see "In-place update" below.
-**Applies to:** Linux AppImage (now), Android APK (when it ships)
+**Applies to** Linux, Android, macOS and Windows. In-place installation is Linux AppImage only.
+
+## Staggered releases (2026-12-12)
+
+The lobby selects its OS from `platform_versions` locally. Each key is the
+OS used by the download page (`linux`, `android`, `macos`, `windows`) and its
+value is the highest version available for that OS in any listed format.
+An OS with no versioned installer is absent. A missing, invalid or inconsistent
+entry yields no site notice. Devices request the same document without adding
+platform information to the URL. A 0.5.0 Linux build stays current when an
+Android 0.5.1 APK ships first and vice versa.
+
+The six original fields retain their meaning for older consumers. With an
+older document the client can use the global version only when the matching
+Linux AppImage or Android APK is named. The site can suggest an update or
+provide an AppImage mirror. Only Linux queries the signed AppImage feed, and
+only a verified event may authorise installation. The signed version still
+wins over any site hint. Both sides test the same staggered-release documents
+in `tools/sites/docs/testdata/`.
 
 ## Problem
 
@@ -74,7 +92,8 @@ downloadable. Static, cacheable, no query parameters.
   "android_apk": null,
   "download_url": "https://docs.axenstax.org/download",
   "linux_appimage_sha256": "988cb00c22c80df26bb4c3a5281f8ab5e36cf00c006798a3593b41149457b794",
-  "linux_appimage_url": "https://docs.axenstax.org/download/installer/axenstax-engine_0.2.16_x86_64.AppImage"
+  "linux_appimage_url": "https://docs.axenstax.org/download/installer/axenstax-engine_0.2.16_x86_64.AppImage",
+  "platform_versions": {"linux": "0.2.16"}
 }
 ```
 

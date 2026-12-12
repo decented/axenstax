@@ -485,6 +485,7 @@ fn unpack_world_inner(
 /// Pick a stored-world name that doesn't collide with `existing`. If `name` is
 /// free, return it unchanged. Otherwise append `" (imported)"`, then
 /// `" (imported 2)"`, `" (imported 3)"`, … until one is free. Never overwrites.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub fn dedupe_world_name(name: &str, existing: &[String]) -> String {
     if !existing.iter().any(|e| e == name) {
         return name.to_string();

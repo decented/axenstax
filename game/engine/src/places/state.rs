@@ -339,6 +339,12 @@ pub struct Place {
     /// and is 0 for a new Place, after a reopen and when a Removed Place is revived. Falling out of the
     /// top three is not closing.
     pub closed_asks: u16,
+    /// Presentation only. An otherwise ready machine counted on stored output
+    /// at the last recount. Refreshed on a recount, never saved.
+    pub stocked: bool,
+    /// The next rung is at capacity but the tide has yet to ease. Derived every
+    /// active step. Neither this cue nor the stock cue enters the saved table.
+    pub waiting_for_time: bool,
     pub day_marked: u32,
     pub eco_mark: u16,
     pub eco_mark_prev: u16,
@@ -378,6 +384,8 @@ impl Place {
             counted_tick: None,
             asks: [0; 3],
             closed_asks: 0,
+            stocked: false,
+            waiting_for_time: false,
             day_marked: 0,
             eco_mark: 0,
             eco_mark_prev: 0,

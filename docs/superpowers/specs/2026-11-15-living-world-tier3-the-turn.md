@@ -603,6 +603,12 @@ land, always; Life is set at the first wrap that has at least one scanned column
 `eco_mark` 0 and is never Stripped. Only the Food rung can reach Plentiful in S1, because no Works block exists to give the
 others capacity (§5.6). Asks 1 to 7 are in the build (`land::ASK_IN_BUILD`); 8 to 10 joined them in S3 (step C2) and 11 in S5 (the Bloomery); 12 waits for its block.
 
+**Time at full capacity (v119).** After each active rung step, find the first rung below Plentiful.
+If the place is alive, there are no asks, capacity for this rung equals its ceiling and supply is still below
+need, set `waiting_for_time`. Otherwise clear it. This is the live need including land, pace and tide. The
+Hearth names the fields or machinery already doing enough, with no count or estimated time. Its answer can
+change between recounts without closing or creating an ask.
+
 **As built (S5): the asks on the Site Board.** Ask 11 is now given (`land::ASK_IN_BUILD[11]`):
 fewer than 3 working Bloomeries (§5.6). A Place keeps `closed_asks: u16` beside `asks` (bit N set = ask N), set in
 `step_place` at a recount, before `asks` is overwritten: a **closed ask** is one shown at the previous recount whose own
@@ -841,13 +847,24 @@ per rung the working machines and (Wood) the grove term.
 
 The live Places phase keeps the Works records available to the world-backed reader throughout each recount.
 
-**Working.** One rule for every Works block: it counts towards capacity if it put out an item within the last 24,000
+**Working.** Every Works block counts towards capacity if it put out an item within the last 24,000
 ticks of the world tick counter: `last_output_tick` is `Some(t)` and `tick_counter.checked_sub(t)` is `Some(age)` with
 `age < 24,000`. A block that has never put anything out (`None`) never counts, so an unpowered mill in a world's first
 day counts nothing. The counter is the world's monotonic `tick_counter` (saved in the authority clock), not the day
 clock, so `/time` and sleeping change nothing, and a restart carries on from the saved values. Losing power stops
 output but removes no capacity until the 24,000 ticks lapse; when power returns, the next output stamps the record
 again and the next recount (at most 1,200 ticks later) sees it.
+
+**Full stores (v119).** Once that output window expires, the authority can still count a machine at a recount
+if it has a real prior stamp, stands loaded and powered, and has enough of its product that it cannot commit
+another batch. Check its actual destination and tier, using the same direct or hopper path as production.
+A Stone Mill needs its natural bed and full stacks of cobblestone in every slot. A Bloomery needs its feed
+and fuel for the remainder of the next ingot (the burning unit plus available fuel above) and full stacks of
+iron ingots in every output slot. A Sawmill needs a living grove and a grown tree it could fell now. Its chest
+holds only planks, at least half the tier's total capacity in units, with too little room for that first
+eligible tree's exact species and whole batch. Count the current grove mask. Gas Works have no output chest
+and keep the charge rule. This is a read only. It never consumes stock or fuel, advances a timer, refreshes
+a stamp, credits a deed or counts the same machine twice. The recount sets `stocked` if any such machine counted.
 
 **A machine record's life.** It is stamped only by output actually committed to the destination (§5). It is made
 wherever the block's power device is made, and follows the device at every site [D] (S3 spec check, 2026-11-18): the local place and
@@ -2822,6 +2839,7 @@ HearthViewBody {
   members: Vec<Text<32>>, more_members: bool,  // at most 64 names, alphabetical, then "and others"
   guests: Vec<(token: GuestToken, name: Text<32>)>,  // at most 16
   you_are_member: bool, may_welcome: bool,
+  stocked: bool, waiting_for_time: bool,       // v119, §11.4
 }
 GuestToken = Seat { seat: u8 } | Joiner { slot: u8, generation: u32 }
 ```
@@ -2956,6 +2974,10 @@ ticked or removed on a Site Board still reaches a joiner as the board's block vi
 of the handover moved with the version (they hash `PROTOCOL_VERSION`). Spec 04 v105.
 
 ### 11.4 What the player sees
+- Packet 82 (v119) appends `stocked` and `waiting_for_time` to `HearthViewBody`, built from the same authority
+  facts for local and joined seats. Both are off when standing is inactive. Both flags start clear on load or
+  revival. The first active step recomputes the wait from the current need and capacity. Stock is checked
+  at a recount. Neither flag is saved or sent with packet 80.
 - The **Hearth window** (packet 82): the place's stage, the five materials each as Short, Turning (one of four steps
   in words: "just begun", "under way", "well on", "nearly there"; never a bar or a number) or Plentiful, which
   classes are free (from S3), "This place has gone quiet." only when `quiet_line` is set (§4.6), what the place is

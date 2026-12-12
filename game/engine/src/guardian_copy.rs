@@ -24,9 +24,14 @@
 //! feeds a [`Copier`] the seat's said and heard lines, batches them, and on a full batch or on
 //! leaving the world sends one NIP-17 gift wrap (NIP-59, sealed by this install's runtime key to
 //! the guardian's key, NIP-40 expiration 30 days out) to the record's relays on a worker thread.
-//! Nothing here blocks a frame.
+//! Leaving a world only queues work. The app's final exit gives outstanding
+//! batches a bounded chance to finish. Relay acceptance cannot prove receipt.
 
 #![cfg(not(target_arch = "wasm32"))]
+
+mod pending;
+
+use std::time::Duration;
 
 /// Which way a copied line went, from the child's point of view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -180,7 +185,11 @@ pub struct Copier {
     world: String,
     /// Whose chat this is (npub), named in each batch.
     subject: String,
-    /// Test builds keep what would have been sent instead of spawning a worker.
+    jobs: pending::Pending,
+    /// Tests can simulate a slow delivery without ever contacting a real relay.
+    #[cfg(test)]
+    test_send: Option<Box<dyn FnOnce(Outgoing) -> pending::Outcome + Send>>,
+    /// Test builds keep what would have been sent instead of contacting relays.
     #[cfg(test)]
     pub(crate) sent: Vec<Outgoing>,
 }
@@ -189,6 +198,9 @@ impl Copier {
     /// Follow the household's copy line. A change of guardian or relays, or turning it off, first
     /// sends what was gathered under the old line (it was copied while the child was told so).
     pub fn set_line(&mut self, line: Option<&(nostr::PublicKey, Vec<String>)>) {
+        // The household watch runs once per frame. Reap completed sends
+        // even after copy is switched off or a world was left for the lobby.
+        self.jobs.collect(Duration::ZERO);
         if self.line.as_ref() == line {
             return;
         }
@@ -238,9 +250,23 @@ impl Copier {
         let Some((to, relays)) = self.line.clone() else { return };
         let out = Outgoing { to, relays, body: build_copy_body(&self.world, &self.subject, &batch) };
         #[cfg(test)]
-        self.sent.push(out);
+        let deliver = {
+            self.sent.push(out.clone());
+            let Some(deliver) = self.test_send.take() else { return };
+            deliver
+        };
         #[cfg(not(test))]
-        send_on_worker(out);
+        let deliver = publish;
+        self.jobs.start(move || deliver(out));
+    }
+
+    /// Only called on app exit. World changes and failed closes never
+    /// wait on a network operation.
+    pub(crate) fn finish_within(&mut self, grace: Duration) {
+        self.flush();
+        if self.jobs.collect(grace.min(Duration::from_secs(2))).waiting != 0 {
+            log::warn!("[guardian-copy] quitting with publication still pending");
+        }
     }
 }
 
@@ -256,37 +282,33 @@ pub async fn wrap_batch(keys: &nostr::Keys, to: &nostr::PublicKey, body: &str, n
     EventBuilder::gift_wrap(keys, to, rumor, [Tag::expiration(expires)]).await.map_err(|e| e.to_string())
 }
 
-/// Seal and publish one batch on its own thread: the runtime key is read there (never on a frame),
-/// and each relay gets the same wrap. A relay that refuses is logged; the copy is not retried.
+/// Seal once and try every family relay concurrently so a stalled first
+/// connection cannot prevent the others being tried. Never log the relay
+/// address, the response text, the recipient or the message.
 #[cfg(not(test))]
-fn send_on_worker(out: Outgoing) {
-    let spawned = std::thread::Builder::new().name("guardian-copy".into()).spawn(move || {
-        let keys = match crate::runtime_identity::load_or_mint_runtime(&crate::runtime_identity::runtime_key_path()) {
-            Ok(k) => k,
-            Err(e) => return log::warn!("[guardian-copy] no runtime key: {e}"),
-        };
-        let rt = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(rt) => rt,
-            Err(e) => return log::warn!("[guardian-copy] no runtime: {e}"),
-        };
-        rt.block_on(async move {
-            let now = nostr::Timestamp::now().as_secs();
-            let ev = match wrap_batch(&keys, &out.to, &out.body, now).await {
-                Ok(ev) => ev,
-                Err(e) => return log::warn!("[guardian-copy] could not seal: {e}"),
-            };
-            use nostr::JsonUtil;
-            let json = ev.as_json();
-            for relay in &out.relays {
-                if let Err(e) = crate::server_identity::admin_relay::publish_event(relay, &json).await {
-                    log::warn!("[guardian-copy] {relay}: {e}");
-                }
+fn publish(out: Outgoing) -> pending::Outcome {
+    use crate::server_identity::admin_relay::{PublishReceipt, publish_event};
+    use nostr::JsonUtil;
+    let keys = crate::runtime_identity::load_or_mint_runtime(&crate::runtime_identity::runtime_key_path())
+        .map_err(|_| ())?;
+    let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|_| ())?;
+    rt.block_on(async move {
+        let now = nostr::Timestamp::now().as_secs();
+        let ev = wrap_batch(&keys, &out.to, &out.body, now).await.map_err(|_| ())?;
+        let json = ev.as_json();
+        let results = futures_util::future::join_all(out.relays.iter().map(|relay| {
+            tokio::time::timeout(Duration::from_secs(6), publish_event(relay, &json))
+        })).await;
+        let mut outcome = Err(());
+        for result in results {
+            match result {
+                Ok(Ok(PublishReceipt::Accepted)) => return Ok(PublishReceipt::Accepted),
+                Ok(Ok(PublishReceipt::Unconfirmed)) | Err(_) => outcome = Ok(PublishReceipt::Unconfirmed),
+                Ok(Err(_)) => {}
             }
-        });
-    });
-    if let Err(e) = spawned {
-        log::warn!("[guardian-copy] could not start the worker: {e}");
-    }
+        }
+        outcome
+    })
 }
 
 #[cfg(test)]

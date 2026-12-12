@@ -127,23 +127,22 @@ pub(crate) fn after_close_save(left: bool, close_save_failed: bool) -> CloseOutc
 }
 
 /// What this session's saves have left the crash-recovery autosave guarding.
-/// Cleared on every world entry and exit, and by any save that lands.
+/// Cleared on every world entry and exit, and by a committed main save.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct SessionSaves {
-    /// The last save this session tried failed, so the autosave may be the
-    /// newest copy of the session there is.
+    /// A manual or periodic attempt failed since the last main save.
+    /// The autosave may be the newest copy of the session.
     pub(crate) save_failed: bool,
-    /// The world opened from its crash-recovery autosave and no save has
+    /// The world opened from its crash-recovery autosave and no main save has
     /// landed since: with a damaged `world.dat` it is the only good copy.
     pub(crate) opened_from_autosave: bool,
     /// A window close tried to save and failed: the next close tries once more
     /// and quits either way, keeping the autosave if that fails too
-    /// ([`after_close_save`]). Cleared by any save that lands.
+    /// ([`after_close_save`]). Cleared by a committed main save.
     pub(crate) close_save_failed: bool,
     /// When the player was last told an autosave was too big to save
     /// (`GameState::autosave_failed`), so the toast comes once every
-    /// `server::TOO_BIG_LOG_EVERY`, not every five minutes. Cleared by any save
-    /// that lands.
+    /// `server::TOO_BIG_LOG_EVERY`. Cleared by a committed main save.
     pub(crate) too_big_told: Option<web_time::Instant>,
 }
 
@@ -233,6 +232,9 @@ pub(crate) fn close_again_hint(kept: Option<&str>) -> String {
 /// that copy is safe; the session itself is still in memory, and a failed Save &
 /// Quit keeps the player in it to retry (review 2026-10-06: it used to only log).
 pub(crate) fn save_failed_toast(why: &str) -> String {
+    if cfg!(target_arch = "wasm32") {
+        return format!("Couldn't save: {}. Your world is still open. Use Save to retry.", why.trim_end_matches('.'));
+    }
     // The save guard's refusal already says what happened (Spec 02 §8.4, the save guard).
     #[cfg(not(target_arch = "wasm32"))]
     if why.starts_with(crate::save_format::TOO_BIG_TO_SAVE) {
@@ -448,79 +450,64 @@ pub(crate) fn kill_all_mobs(ecs: &mut hecs::World) {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+enum NativeSave {
+    Manual,
+    Autosave,
+}
+
 impl crate::GameState {
-    /// Write the live world — every save of the session goes through here:
-    /// Save, Save & Quit and every other exit that saves, a resumable
-    /// scenario's start, the replay snapshot. A save that lands drops the
-    /// crash-recovery autosave it superseded
-    /// (`save::save_world_superseding_autosave`); the outcome is recorded in
-    /// [`SessionSaves`].
+    /// Include all the early refusals in the attempt. Even a failure *before*
+    /// encoding can leave the autosave as this session's only recovery copy.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_live_world(&mut self) -> Result<(), String> {
-        // World handover: a frozen world is never written (the copy being
-        // handed over was taken from it; nothing may land after the cut).
+        let result = self.write_native_save(NativeSave::Manual);
+        self.session_saves.note_save(result.is_ok());
+        result.inspect_err(|e| log::error!("Save failed: {e}"))
+    }
+
+    /// Background saves never clear a failed manual save's recovery guard.
+    pub(crate) fn autosave_live_world(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
+        if let Err(why) = self.write_native_save(NativeSave::Autosave) {
+            self.autosave_failed(&why);
+        }
+        #[cfg(target_arch = "wasm32")]
+        self.request_web_save(crate::web_save::Request::Background);
+    }
+
+    /// One preflight, capture and host commit path for both native writers.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn write_native_save(&self, kind: NativeSave) -> Result<(), String> {
         if self.handover_freezes_world() {
             return Err(crate::handover::live::copy::SAVE_PAUSED.to_string());
         }
-        // D7: a world whose authority was handed over (any retirement record
-        // beside it, or one that can't be read) is never written again, so a
-        // late save can't rewrite retired authority.
-        #[cfg(not(target_arch = "wasm32"))]
+        // A handover retirement (or an unreadable record) forbids either writer.
         crate::handover::live::authority::open_guard(&crate::save::world_dir(&self.world_name)).map_err(|r| r.0.to_string())?;
-        #[cfg(not(target_arch = "wasm32"))]
         self.preflight_personal_local()?;
         let quest_world = crate::quest_npcs::capture(self.world.quest_scope, &self.ecs)?;
         let clock = self.clock_to_save();
-        let result = crate::save::tamed_mobs_to_saved(&self.ecs).and_then(|pets| {
-            let carts = crate::save::carts_to_saved(&self.ecs);
-            // Joiners' records commit with this world.dat (Spec 02 §8.2.1).
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                let save = |before_commit: &mut crate::save::BeforeCommit<'_>| crate::save::save_world_superseding_autosave_with(
-                    &self.world_name,
-                    &self.world,
-                    &self.players,
-                    self.biome_gen.seed,
-                    &carts,
-                    &pets,
-                    quest_world.as_ref(),
-                    Some(&clock),
-                    before_commit,
-                );
-                match &self.hosted_server {
-                    // The save guard's preflight runs before the joiner stage is settled (Spec 02 §8.4).
-                    Some(h) => h.server.save_with_joiners(
-                        || crate::save::check_world_save_size(
-                            &self.world,
-                            &self.players,
-                            self.biome_gen.seed,
-                            &carts,
-                            &pets,
-                            quest_world.as_ref(),
-                            Some(&clock),
-                        ),
-                        save,
-                    ),
-                    None => save(&mut |_| Ok(())),
-                }
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                crate::save::save_world_superseding_autosave(
-                    &self.world_name,
-                    &self.world,
-                    &self.players,
-                    self.biome_gen.seed,
-                    &carts,
-                    &pets,
-                    quest_world.as_ref(),
-                    Some(&clock),
-                )
-            }
-        })
-        .inspect_err(|e| log::error!("Save failed: {e}"));
-        self.session_saves.note_save(result.is_ok());
-        result
+        let pets = crate::save::tamed_mobs_to_saved(&self.ecs)?;
+        let carts = crate::save::carts_to_saved(&self.ecs);
+        let writer = match kind {
+            NativeSave::Manual => crate::save::save_world_superseding_autosave_with,
+            NativeSave::Autosave => crate::save::autosave_world_with,
+        };
+        let save = |before_commit: &mut crate::save::BeforeCommit<'_>| writer(
+            &self.world_name, &self.world, &self.players, self.biome_gen.seed,
+            &carts, &pets, quest_world.as_ref(), Some(&clock), before_commit,
+        );
+        match &self.hosted_server {
+            // The save guard must run before settling the joiner stage (Spec 02 §8.4).
+            Some(h) => h.server.save_with_joiners(
+                || crate::save::check_world_save_size(
+                    &self.world, &self.players, self.biome_gen.seed,
+                    &carts, &pets, quest_world.as_ref(), Some(&clock),
+                ),
+                save,
+            ),
+            None => save(&mut |_| Ok(())),
+        }
     }
 
     /// The age of the crash-recovery autosave a "Quit without saving" would
@@ -536,11 +523,13 @@ impl crate::GameState {
     /// A background autosave failed. The save guard's refusal (Spec 02 §8.4) is shown
     /// to the player as a toast, once every `server::TOO_BIG_LOG_EVERY` while the
     /// world stays too big (every autosave still tries, and the first that fits
-    /// lands); any other failure is logged as before.
+    /// lands). Other refusals also reach the player, once per failed attempt.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn autosave_failed(&mut self, why: &str) {
+        self.session_saves.note_save(false);
         if !why.starts_with(crate::save_format::TOO_BIG_TO_SAVE) {
             log::error!("Autosave failed: {why}");
+            self.show_save_failed(why);
             return;
         }
         let now = web_time::Instant::now();
@@ -558,7 +547,7 @@ impl crate::GameState {
     }
 
     /// Tell the player a save failed (see [`save_failed_toast`]).
-    fn show_save_failed(&mut self, why: &str) {
+    pub(crate) fn show_save_failed(&mut self, why: &str) {
         self.toast = Some((
             save_failed_toast(why),
             web_time::Instant::now() + std::time::Duration::from_secs(SAVE_FAILED_TOAST_SECS),
@@ -571,10 +560,13 @@ impl crate::GameState {
     /// session); a failure says why. A joined session never writes a local save
     /// (no "remote_game" folder) — the host owns that world.
     pub(crate) fn pause_save(&mut self) {
-        if self.persists_locally()
-            && let Err(why) = self.save_live_world()
-        {
-            self.show_save_failed(&why);
+        if self.persists_locally() {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Err(why) = self.save_live_world() {
+                self.show_save_failed(&why);
+            }
+            #[cfg(target_arch = "wasm32")]
+            self.request_web_save(crate::web_save::Request::InPlace);
         }
         // Spec 40 persistence — flush the player wardrobe so the latest pin/edit
         // is never lost (the debounce may not have fired yet). Best-effort;
@@ -612,6 +604,23 @@ impl crate::GameState {
     /// silence). Callers that hop somewhere after leaving must not hop on
     /// `false`.
     pub(crate) fn leave_world(&mut self, save: SaveChoice, to: ExitTo) -> bool {
+        self.leave_then(save, to, |_| {})
+    }
+
+    /// Keep a requested hop with the save that owes it. Native saves complete
+    /// here. Browser saves run the continuation only after IndexedDB commits.
+    /// A deferred leave returns false because the world is still live.
+    pub(crate) fn leave_then(
+        &mut self,
+        save: SaveChoice,
+        to: ExitTo,
+        after: impl FnOnce(&mut Self) + 'static,
+    ) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        if should_save_on_leave(save, self.live_world, self.remote_client.is_some()) {
+            self.request_web_save(crate::web_save::Request::Leave(to, Box::new(after)));
+            return false;
+        }
         // CP7 review HIGH-1: a world this machine's handover retired is no
         // longer its to save: the leave writes nothing and touches nothing on
         // disk (`Abandon`, stricter than `Discard`, which deletes the
@@ -619,7 +628,7 @@ impl crate::GameState {
         // host down. Nothing on the way out unfreezes it.
         #[cfg(not(target_arch = "wasm32"))]
         let save = if self.source_handover_retired() { SaveChoice::Abandon } else { save };
-        // Guardian copy (GC-1): a partial batch goes on leaving, so the copy has no gaps.
+        // Guardian copy (GC-1): queue a partial batch without blocking world leave.
         #[cfg(not(target_arch = "wasm32"))]
         self.guardian_copy.flush();
         // World handover first: a source handover is cancelled while its world
@@ -629,7 +638,17 @@ impl crate::GameState {
         let handover_notice = self.handover_on_leave();
         #[cfg(target_arch = "wasm32")]
         let handover_notice: Option<String> = None;
-        let live = self.live_world.take();
+        let live = self.live_world;
+        let joined = self.remote_client.is_some();
+        let saved = should_save_on_leave(save, live, joined);
+        #[cfg(not(target_arch = "wasm32"))]
+        if saved && let Err(why) = self.save_live_world() {
+            self.show_save_failed(&why);
+            return false;
+        }
+        self.live_world = None;
+        #[cfg(target_arch = "wasm32")]
+        { self.web_save = Default::default(); }
         // Tier 3 S11 H3b-2 — the visit ends here: a Plan file picker still open changes nothing after it.
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_files.new_visit();
@@ -639,15 +658,6 @@ impl crate::GameState {
             seat.open_work_stone = None;
             // S9 merge review — and a joined Work window: its view ends with the connection below.
             seat.open_joined_work = None;
-        }
-        let joined = self.remote_client.is_some();
-        // Reaching the line after this means any save it asked for landed
-        // (and dropped the autosave it superseded).
-        let saved = should_save_on_leave(save, live, joined);
-        if saved && let Err(why) = self.save_live_world() {
-            self.live_world = live;
-            self.show_save_failed(&why);
-            return false;
         }
         // Tier 3 S12a (D11) — a gate event not acted on belongs to the world being left.
         self.gate_trigger = None;
@@ -763,6 +773,7 @@ impl crate::GameState {
             menu.notice = handover_notice;
             self.mode = crate::GameMode::Menu(Box::new(menu));
         }
+        after(self);
         true
     }
 
@@ -821,7 +832,11 @@ impl crate::GameState {
         if !self.close_window() {
             return false;
         }
+        // Guardian copy workers run during handover's grace. Give them
+        // only the remaining budget, with a shorter cap of their own.
+        let started = std::time::Instant::now();
         crate::handover::live::resumer::Resumer::global().finish_within(EXIT_GRACE);
+        self.guardian_copy.finish_within(EXIT_GRACE.saturating_sub(started.elapsed()));
         true
     }
 
@@ -850,15 +865,13 @@ impl crate::GameState {
                 // then queue the launch: the lobby's first frame fires it
                 // exactly as if the Trials menu's Play had been clicked. A save
                 // that failed keeps the player here, told why — no hop.
-                if !self.leave_world(SaveChoice::Save, ExitTo::Lobby) {
-                    return true;
-                }
-                self.pending_menu_action = Some((
-                    crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
-                    web_time::Instant::now(),
-                ));
-                self.release_cursor();
-                false
+                !self.leave_then(SaveChoice::Save, ExitTo::Lobby, move |game| {
+                    game.pending_menu_action = Some((
+                        crate::menu::MenuAction::PlayScenario { def: Box::new(def) },
+                        web_time::Instant::now(),
+                    ));
+                    game.release_cursor();
+                })
             }
             LaunchMode::Refused => {
                 self.toast = Some((
@@ -1237,6 +1250,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn a_failed_save_says_why_and_that_the_last_save_is_safe() {
         assert_eq!(
             save_failed_toast("refusing to write: existing world_meta.json is damaged"),
@@ -1355,6 +1369,52 @@ mod tests {
         let dir = crate::save::world_dir(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("world_meta.json"), b"{ torn").unwrap();
+    }
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas — run: cargo test -- --ignored game_harness"]
+    fn game_harness_early_save_refusals_protect_recovery_and_allow_retry() {
+        use crate::progression::{GameplayBinding, WorldPlayer};
+
+        let _root = crate::save::WorldsRootGuard::new("exit-early-refusals");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("valley");
+        let state = &mut game.state;
+        state.save_live_world().unwrap();
+        state.players[0].player.pos.x += 1.0;
+        state.autosave_live_world();
+        let recovery = crate::save::world_dir("valley").join("autosave/world.dat");
+        let before = std::fs::read(&recovery).unwrap();
+        assert_ne!(before, std::fs::read(crate::save::world_dir("valley").join("world.dat")).unwrap());
+        let identity = state.local_personal.take();
+        let other = if state.handover_signed_in() == Some([1; 32]) { [2; 32] } else { [1; 32] };
+        state.local_personal = Some(GameplayBinding::WorldLocal {
+            scope: [3; 16],
+            player: WorldPlayer::Npub(other),
+        });
+        state.pause_save();
+        assert!(state.toast.as_ref().unwrap().0.contains("Sign in as this world's saved player"));
+        assert!(state.kept_autosave_age().is_some());
+        assert_eq!(std::fs::read(&recovery).unwrap(), before);
+
+        state.local_personal = identity;
+        state.autosave_live_world();
+        assert!(state.kept_autosave_age().is_some(), "periodic success still needs protection");
+        state.save_live_world().expect("retry with the original player");
+        assert!(!state.session_saves.keeps_autosave());
+        state.players[0].player.pos.x += 1.0;
+        state.autosave_live_world();
+        let before = std::fs::read(&recovery).unwrap();
+        state.world.quest_scope = None;
+        state.ecs.spawn((crate::quest_npcs::QuestNpcId([7; 16]),));
+        state.toast = None;
+        state.autosave_live_world();
+        assert!(state.toast.as_ref().unwrap().0.contains("Quest givers have no durable world scope"));
+        assert!(state.session_saves.keeps_autosave());
+        assert!(!state.leave_world(SaveChoice::Save, ExitTo::Quit));
+        assert!(state.kept_autosave_age().is_some());
+        assert!(state.leave_world(SaveChoice::Discard, ExitTo::Quit));
+        assert_eq!(std::fs::read(&recovery).unwrap(), before);
     }
 
     /// Review 2026-10-06 — a failed Save & Quit used to only log, then leave:

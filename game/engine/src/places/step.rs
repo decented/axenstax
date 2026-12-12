@@ -249,7 +249,9 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
     }
     let need = need_effs(place.land, ctx.turn, lived_ticks);
     if recount_due(place.counted_tick, ctx.tick_counter) {
-        let (capacity, gaps) = count(&place.columns, &reads.count_reads(place.key));
+        let supply = reads.count_reads(place.key);
+        let (capacity, gaps) = count(&place.columns, &supply);
+        place.stocked = supply.stocked;
         place.capacity = capacity;
         place.counted_tick = Some(ctx.tick_counter);
         let s = supplies(&place.capacity, &need);
@@ -266,4 +268,11 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
     let s = supplies(&place.capacity, &need);
     let alive = place.alive();
     step_rungs(&mut place.rungs, &s, &need, alive, place.strain2, place.ballast15, unit);
+    // The tide can cross a threshold between recounts. Never infer this
+    // from an empty list of requests, which could also mean normal progress.
+    place.waiting_for_time = alive && place.asks == [0; 3]
+        && Rung::ALL.into_iter().find(|r| !place.rungs[r.index()].is_plentiful()).is_some_and(|r| {
+            let i = r.index();
+            s[i] < need[i] && place.capacity[i] == super::capacity::ceiling(r)
+        });
 }

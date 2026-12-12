@@ -385,14 +385,12 @@ async def latest_json():
     (`game/engine/src/update_check.rs`) to show
     `AxeNStax v0.2.16 (v0.2.18 available)` in the lobby.
 
-    Built from the SAME `_discover_installers()` call that renders the download
-    page, so the advertised version cannot drift from what is downloadable — the
-    exact failure that let a June AppImage sit installed for a month without
-    anything saying so.
+    Built from the same `_discover_installers()` call that renders the download
+    page. `version` covers all installers. `platform_versions` lets the native
+    client select its own OS locally even when releases arrive at different times.
 
-    Also carries `linux_appimage_sha256` + `linux_appimage_url` (added
-    2026-09-03) so an in-place AppImage updater can fetch and verify the newest
-    build directly, without re-deriving a URL or re-hashing anything itself.
+    `linux_appimage_sha256` and `linux_appimage_url` describe an AppImage at the
+    global version. Only the signed release can authorise an in-place update.
     `linux_appimage_url` points at the versioned `/download/installer/{name}`
     route (the same one the download page links to), not the bare
     `/download/{name}` auto-update-channel route.

@@ -258,10 +258,10 @@ impl PlayerIntent {
             self.move_forward = other.move_forward;
             self.move_right = other.move_right;
         }
-        if other.look_dx.abs() > 0.001 || other.look_dy.abs() > 0.001 {
-            self.look_dx += other.look_dx;
-            self.look_dy += other.look_dy;
-        }
+        // The stick deadzone applies before conversion to radians. A
+        // second threshold here would erase fine turns at higher FPS.
+        self.look_dx += other.look_dx;
+        self.look_dy += other.look_dy;
         self.sprint = self.sprint || other.sprint;
         self.sneak = self.sneak || other.sneak;
         self.jump_held = self.jump_held || other.jump_held;

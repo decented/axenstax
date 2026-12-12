@@ -168,6 +168,8 @@ pub fn apply_placement(
                 // S5 decision 8: a revived Place starts with no closed-ask ticks. A village Place that
                 // stood throughout keeps its ticks when a Hearth is attached again (the arm below).
                 p.closed_asks = 0;
+                p.waiting_for_time = false;
+                p.stocked = false;
                 true
             }
             _ => false,

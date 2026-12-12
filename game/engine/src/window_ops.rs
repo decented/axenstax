@@ -681,6 +681,9 @@ impl<const UNITS: u32, const TICKS_PER_UNIT: u32> Bucket<UNITS, TICKS_PER_UNIT> 
 /// (`ServerPlayer::container_sent`).
 #[derive(Clone, Debug, Default)]
 pub struct ContainerViews {
+    /// v119 — bound to this opening only. A close makes these unusable.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub plan_stops: [Option<crate::plan_stop::Pending>; 2],
     /// The kind of the real container `ServerPlayer::open_container` names.
     pub open_kind: Option<ContainerKind>,
     /// C-M1 — the joiner's mirror as its client holds it after the last
@@ -845,6 +848,8 @@ pub fn op_closes_container_view(op: &WireWindowOp) -> bool {
 
 /// Forget joiner `sp`'s open container and the model of its view.
 pub fn close_container_view(sp: &mut ServerPlayer) {
+    #[cfg(not(target_arch = "wasm32"))]
+    { sp.container_sent.plan_stops = [None; 2]; }
     sp.open_container = None;
     sp.container_sent.open_kind = None;
     sp.container_sent.seen = None;

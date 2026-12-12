@@ -6,6 +6,7 @@
 //
 // Exposes these async functions on `window`:
 //   axenstax_save_world(pubkey, name, u8array, meta_json)  → Promise<void>
+//   axenstax_create_world(pubkey, name, u8array, meta_json) → Promise<boolean> (false on collision)
 //   axenstax_load_world(pubkey, name)                      → Promise<Uint8Array | null>
 //   axenstax_list_worlds(pubkey)                           → Promise<Array<meta>>
 //   axenstax_delete_world(pubkey, name)                    → Promise<void>
@@ -23,6 +24,11 @@
     function openDb() {
         return new Promise((resolve, reject) => {
             const req = indexedDB.open(DB_NAME, DB_VERSION);
+            let blocked = false;
+            req.onblocked = () => {
+                blocked = true;
+                reject(new Error('Close other tabs of the game and try again.'));
+            };
             req.onupgradeneeded = () => {
                 const db = req.result;
                 if (!db.objectStoreNames.contains(STORE)) {
@@ -30,7 +36,10 @@
                     store.createIndex('by_pubkey', 'pubkey', { unique: false });
                 }
             };
-            req.onsuccess = () => resolve(req.result);
+            req.onsuccess = () => {
+                if (blocked) req.result.close();
+                else resolve(req.result);
+            };
             req.onerror = () => reject(req.error || new Error('open failed'));
         });
     }
@@ -47,7 +56,9 @@
         return pk === 'local' || (typeof pk === 'string' && /^[0-9a-f]{64}$/i.test(pk));
     }
 
-    async function save(pubkey, name, u8array, meta_json) {
+    // One transaction per attempt. The key seen in a previous list can be
+    // taken by another tab before we get here. Only an import uses add().
+    async function write(pubkey, name, u8array, meta_json, createOnly) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
         if (!name) throw new Error('bad name');
         let meta;
@@ -55,12 +66,17 @@
         catch (e) { throw new Error('meta parse: ' + e.message); }
         const db = await openDb();
         try {
-            await new Promise((resolve, reject) => {
+            return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readwrite');
-                tx.oncomplete = resolve;
-                tx.onerror = () => reject(tx.error || new Error('tx failed'));
-                tx.onabort = () => reject(tx.error || new Error('tx aborted — likely QuotaExceeded'));
-                tx.objectStore(STORE).put({
+                const store = tx.objectStore(STORE);
+                // A successful request can still fail at commit. An error
+                // bubbles from the request before tx.error is set on abort.
+                tx.oncomplete = () => resolve(createOnly ? true : undefined);
+                tx.onabort = () => {
+                    if (createOnly && tx.error?.name === 'ConstraintError') resolve(false);
+                    else reject(tx.error || new Error('The browser stopped the save.'));
+                };
+                const record = {
                     key: key(pubkey, name),
                     pubkey,
                     name,
@@ -68,7 +84,9 @@
                     meta,
                     last_saved: Math.floor(Date.now() / 1000),
                     size: u8array.byteLength,
-                });
+                };
+                if (createOnly) store.add(record);
+                else store.put(record);
             });
         } catch (e) {
             if (e && e.name === 'QuotaExceededError') {
@@ -78,6 +96,14 @@
         } finally {
             db.close();
         }
+    }
+
+    function save(pubkey, name, u8array, meta_json) {
+        return write(pubkey, name, u8array, meta_json, false);
+    }
+
+    function create(pubkey, name, u8array, meta_json) {
+        return write(pubkey, name, u8array, meta_json, true);
     }
 
     async function load(pubkey, name) {
@@ -113,9 +139,11 @@
                 const index = store.index('by_pubkey');
                 const req = index.openCursor(IDBKeyRange.only(pubkey));
                 const out = [];
+                tx.onabort = () => reject(tx.error || new Error('Could not list saved worlds.'));
+                tx.oncomplete = () => resolve(out);
                 req.onsuccess = () => {
                     const cursor = req.result;
-                    if (!cursor) { resolve(out); return; }
+                    if (!cursor) return;
                     const r = cursor.value;
                     out.push({
                         name: r.name,
@@ -309,6 +337,7 @@
     }
 
     window.axenstax_save_world = save;
+    window.axenstax_create_world = create;
     window.axenstax_load_world = load;
     window.axenstax_load_exhibit_art = loadExhibitArt;
     window.axenstax_list_worlds = list;

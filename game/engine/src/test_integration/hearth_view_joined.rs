@@ -329,3 +329,27 @@ fn what_a_hearth_view_taught_the_client_follows_the_place_incarnation_and_newer_
     tell(&srv, &mut rc, 4, false, vec![], vec![PlaceGone { cx: 0, cz: 0, incarnation: 6 }]);
     assert_eq!(rc.hearth_known(cell), None, "a place that is gone answers nothing");
 }
+
+#[test]
+fn the_joiner_sees_the_same_full_store_and_wait_as_the_authority() {
+    let (_g, mut hs, mut a, slot) = rig("hv-wait", true);
+    let c = cell_beside(&hs, slot, 2, 0, 0);
+    founded_by_the_host(&mut hs, c);
+    hs.server.world.pace = 3;
+    let now = hs.server.tick_counter;
+    let p = hs.server.world.places.places.get_mut(&key_of(c)).unwrap();
+    p.life_known = true;
+    p.life = 700;
+    p.capacity[0] = 15;
+    p.counted_tick = Some(now);
+    p.stocked = true;
+    p.waiting_for_time = true;
+    p.asks = [0; 3];
+    a.rc.open_hearth(cell3(c));
+    run(&mut hs, &mut [&mut a], 3);
+    let body = a.rc.hearth_body().unwrap();
+    assert!(body.stocked && body.waiting_for_time && body.alive);
+    hs.server.world.places.lived_ticks = 3_060_020;
+    run(&mut hs, &mut [&mut a], 44);
+    assert!(!a.rc.hearth_body().unwrap().waiting_for_time);
+}

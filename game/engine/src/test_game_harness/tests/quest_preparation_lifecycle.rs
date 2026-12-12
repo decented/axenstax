@@ -66,7 +66,7 @@ fn game_harness_d2c3_first_native_preparation_refuses_a_replaced_bound_primary()
 
 #[test]
 #[ignore = "needs an actual ordinary metadata error after the first scope rename"]
-fn game_harness_d2c3_native_preparation_retains_a_primary_after_ordinary_postcommit_error() {
+fn game_harness_d2c3_native_preparation_retries_after_metadata_rollback() {
     let _root = crate::save::WorldsRootGuard::new("d2c3-native-ordinary-postcommit");
     let mut game = HeadlessGame::boot_into_world("d2c3-native-ordinary-postcommit");
     game.state.save_live_world().unwrap();
@@ -81,22 +81,14 @@ fn game_harness_d2c3_native_preparation_retains_a_primary_after_ordinary_postcom
         "actual ordinary metadata failure: {error}"
     );
     assert_eq!(live(&game), before);
-    let retained = primary(&directory);
-    assert_ne!(
-        retained, old,
-        "the actual ordinary writer already renamed a candidate primary"
-    );
-    let (selected, _) = selected_record(&directory);
-    let scope = selected.quest_world.unwrap().scope;
-    assert_eq!(
-        game.state.gameplay_preparation.as_ref().unwrap().scope,
-        scope
-    );
+    assert_eq!(primary(&directory), old);
+    assert!(game.state.gameplay_preparation.is_none());
     assert!(game.state.save_live_world().is_err());
-    assert_eq!(primary(&directory), retained);
+    assert_eq!(primary(&directory), old);
     std::fs::remove_dir(&blocked).unwrap();
     game.state.prepare_local_gameplay().unwrap();
-    assert_eq!(game.state.world.quest_scope, Some(scope));
+    let (selected, _) = selected_record(&directory);
+    assert_eq!(game.state.world.quest_scope, Some(selected.quest_world.unwrap().scope));
 }
 
 #[test]

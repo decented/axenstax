@@ -1082,9 +1082,8 @@ impl crate::server::GameServer {
         )
     }
     /// A host's save, whose commit is inside `save`: stage the joiners' records
-    /// for it, then publish them. A host's world saves past one joiner's refused
-    /// record, which stands as it is on disk and is reported in the `Err`; a
-    /// stage that can't be written stops the save before its commit.
+    /// for it, then publish them. A missing debit or credit would split the
+    /// inventories from the world. Refuse the entire save if any row fails.
     ///
     /// `preflight` runs first, before anything on disk changes: the save guard
     /// (`save::check_world_save_size`, Spec 02 §8.4), so a world too big to save
@@ -1105,6 +1104,10 @@ impl crate::server::GameServer {
             log::error!("joined build: slot {i}'s record cannot be saved after its build's debit; the save stops: {why}");
             return Err(format!("A joiner's record after a build could not be saved: {why}"));
         }
+        if !refused.is_empty() {
+            let reasons: Vec<_> = refused.into_iter().map(|(_, why)| why).collect();
+            return Err(reasons.join("; "));
+        }
         let seats: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
         let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
         let committed = save(&mut |encoded| {
@@ -1115,8 +1118,7 @@ impl crate::server::GameServer {
         for i in seats {
             self.players[i].lock_unsaved.set(false);
         }
-        let refused: Vec<String> = refused.into_iter().map(|(_, why)| why).collect();
-        if refused.is_empty() { Ok(()) } else { Err(refused.join("; ")) }
+        Ok(())
     }
     /// Write every connected joiner's record now, outside any commit. The game
     /// saves through [`Self::try_save`] and [`Self::save_with_joiners`]; a test

@@ -174,6 +174,8 @@ pub fn view_body(place: &Place, input: &ViewInputs<'_>) -> HearthViewBody {
         guests: BoundedList::new(guest_rows).expect("at most 16 guests"),
         you_are_member,
         may_welcome,
+        stocked: input.standing_on && place.stocked,
+        waiting_for_time: input.standing_on && place.waiting_for_time,
     }
 }
 

@@ -1,6 +1,8 @@
 """Unit tests for the `/download/latest.json` contract. Run by `check.sh`
 with a bare `python3` — no venv, no FastAPI — so the gate can never skip."""
 
+import json
+from pathlib import Path
 import unittest
 
 from versioning import (
@@ -111,6 +113,36 @@ class VersionOrdering(unittest.TestCase):
 
 
 class LatestManifest(unittest.TestCase):
+    def test_staggered_releases_match_the_native_clients_fixtures(self):
+        for fixture, linux, android in [
+            ("apk-first.json", "0.5.0", "0.5.1"),
+            ("appimage-first.json", "0.5.1", "0.5.0"),
+        ]:
+            expected = json.loads((Path(__file__).parent / "testdata" / fixture).read_text())
+            installers = _installers(
+                f"axenstax-engine_{linux}_x86_64.AppImage",
+                f"axenstax-engine_{android}_arm64-v8a.apk",
+            )
+            installers[0]["sha256"] = "988cb00c22c80df26bb4c3a5281f8ab5e36cf00c006798a3593b41149457b794"
+            self.assertEqual(latest_manifest(installers, DL, INSTALLER_BASE), expected)
+
+    def test_each_desktop_gets_its_own_newest_format(self):
+        files = _installers(
+            "axenstax-engine_0.5.10_amd64.deb",
+            "axenstax-engine_0.5.9_x86_64.AppImage",
+            "Axe-n-Stax-0.5.5-Windows-x64-Setup.exe",
+            "axenstax-engine_0.5.4_x64.msi",
+            "AxeNStax-0.5.3.dmg",
+            "axenstax.apk",
+        )
+        doc = latest_manifest(files, DL, INSTALLER_BASE)
+        self.assertEqual(doc["version"], "0.5.10")
+        self.assertEqual(
+            doc["platform_versions"],
+            {"linux": "0.5.10", "windows": "0.5.5", "macos": "0.5.3"},
+        )
+        self.assertIsNone(doc["linux_appimage"])
+
     def test_document_shape_matches_what_the_native_client_parses(self):
         # Mirror of update_check.rs::the_docs_site_document_shape_parses.
         doc = latest_manifest(
@@ -174,6 +206,7 @@ class LatestManifest(unittest.TestCase):
             "download_url": DL,
             "linux_appimage_sha256": None,
             "linux_appimage_url": None,
+            "platform_versions": {},
         })
 
     def test_unversioned_files_never_match_a_null_version(self):
@@ -217,7 +250,7 @@ class LatestManifestAppimageChecksum(unittest.TestCase):
             ("version", "linux_appimage", "android_apk", "download_url"),
         )
         self.assertEqual(
-            tuple(doc.keys())[4:],
+            tuple(doc.keys())[4:6],
             ("linux_appimage_sha256", "linux_appimage_url"),
         )
 
