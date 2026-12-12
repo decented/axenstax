@@ -36,6 +36,14 @@ pub struct LoadingCard {
     pub kind: CardKind,
     pub title: String,
     pub body: String,
+    /// The browser's download card uses the same override on a touchscreen.
+    pub touch: Option<String>,
+}
+
+impl LoadingCard {
+    fn body_for(&self, touch: bool) -> &str {
+        if touch { self.touch.as_deref().unwrap_or(&self.body) } else { &self.body }
+    }
 }
 
 /// Parse the bundled card JSON.
@@ -192,7 +200,7 @@ fn paint_loading(ui: &mut egui::Ui, card: Option<&LoadingCard>, progress: f32, s
         [
             line(kind, 12.0, brand::LANTERN),
             line(&card.title, 20.0, Color32::WHITE),
-            line(&card.body, 16.0, Color32::from_rgb(208, 220, 216)),
+            line(card.body_for(crate::touch_input::is_touch_device()), 16.0, Color32::from_rgb(208, 220, 216)),
         ]
     });
     let gap = 16.0 * scale;
@@ -309,6 +317,22 @@ mod tests {
     }
 
     #[test]
+    fn touch_loading_tips_describe_the_controls_on_screen() {
+        let cards = parse_cards(CARDS_JSON).unwrap();
+        let see = cards.iter().find(|c| c.title == "See yourself").unwrap();
+        assert!(see.body_for(false).contains("F5"));
+        assert!(see.body_for(true).contains("Tap View"));
+        for card in cards {
+            let tip = card.body_for(true);
+            assert!(!tip.trim().is_empty());
+            assert_eq!(card.body_for(false), card.body);
+            for key in ["Press ", "F5", "click", "Ctrl", "Shift", "Esc ", "Space", "scroll wheel", "number keys"] {
+                assert!(!tip.contains(key), "Touch tip {} mentions {key}", card.title);
+            }
+        }
+    }
+
+    #[test]
     fn diamond_age_lore_tips_present() {
         // Moonshot Phase A (theme capture) — the Diamond-Age lore cards seed
         // the founding-myth setting diegetically. Titles are the stable key;
@@ -333,7 +357,7 @@ mod tests {
             .iter()
             .map(|c| crate::copy_lint::Item {
                 at: format!("loading card '{}'", c.title),
-                text: format!("{} {}", c.title, c.body),
+                text: format!("{} {} {}", c.title, c.body, c.touch.as_deref().unwrap_or_default()),
             })
             .collect();
         assert!(items.len() > 10, "the card scan must cover the real deck");
@@ -349,7 +373,7 @@ mod tests {
         // no card claims it.
         let cards = parse_cards(CARDS_JSON).expect("bundled cards parse");
         for c in &cards {
-            let text = format!("{} {}", c.title, c.body).to_lowercase();
+            let text = format!("{} {} {}", c.title, c.body, c.touch.as_deref().unwrap_or_default()).to_lowercase();
             for banned in [
                 "tell us", "let us know", "report", "feedback", "your notes",
                 "/bug", "/idea", "needs testing", "gamepad", "controller",
