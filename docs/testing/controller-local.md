@@ -80,6 +80,8 @@ Up or down switches to the item grid. **Y** returns to the job picker.
 Try both paths and confirm once on a visible selection.
 
 Open a Site Board with **LT**. Scroll with the right stick or the
-**D-pad**, then close with **B**. In split-screen, try both panels while
-the other player plays. Only the panel's owner's controller should
-change it.
+**D-pad**. If there is an open bridge job, press **X** to compare the
+two crossings, left or right to choose, and **LB/RB** to change length.
+Try both with the original job still open, then close with **B**. In
+split-screen, try both panels while the other player plays. The other
+seat should keep its own controls and drawing choices.

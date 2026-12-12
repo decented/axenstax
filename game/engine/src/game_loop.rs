@@ -22784,15 +22784,11 @@ impl super::GameState {
                     let read_only = self.strict_window_connection();
                     // Tier 3 S9-3 — the Place's Great Work rows (derived; a local seat's only before S9-9).
                     let works = crate::site_board_client::work_rows(&self.world, self.remote_client.as_ref().map(|rc| rc.remote_places()), board_pos);
-                    let pad_scroll = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len())
+                    let pad = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len())
                         .and_then(|i| self.gamepad.gamepads().get(i))
                         .filter(|p| p.connected)
-                        .map(|p| {
-                            let pages = i32::from(p.dpad_down) - i32::from(p.dpad_up);
-                            let stick = crate::gamepad::apply_deadzone(p.right_y);
-                            pages as f32 * 96.0 - stick * frame_time.controls * 320.0
-                        });
-                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only, pad_scroll) {
+                        .map(|p| crate::site_board_ui::BoardPad::from_gamepad(p, frame_time.controls));
+                    match crate::site_board_ui::draw_site_board_ui(&self.renderer.egui.ctx, &screen.viewport, pidx, &board, asks, closed, &works, read_only, pad) {
                         crate::site_board_ui::SiteBoardUiOutcome::InProgress => {}
                         crate::site_board_ui::SiteBoardUiOutcome::Closed => {
                             self.players[pidx].open_site_board = None;

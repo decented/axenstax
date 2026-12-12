@@ -67,15 +67,28 @@ impl Study {
     }
 }
 
-pub(super) fn show(ui: &mut egui::Ui, player: usize) -> egui::Rect {
+pub(super) fn show(ui: &mut egui::Ui, player: usize, pad: Option<super::BoardPad>) -> egui::Rect {
     let id = egui::Id::new(("crossings", player));
-    egui::CollapsingHeader::new("Compare crossings")
+    let toggle = pad.is_some_and(|p| p.compare);
+    let open = toggle.then(|| {
+        let header_id = ui.make_persistent_id(egui::Id::new(id));
+        !egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), header_id, false).is_open()
+    });
+    let response = egui::CollapsingHeader::new("Compare crossings")
         .id_salt(id)
+        .open(open)
         .show(ui, |ui| {
             let mut study = ui.data(|d| d.get_temp::<Study>(id)).unwrap_or(Study {
                 route: Route::Footbridge,
                 length: 6,
             });
+            if let Some(pad) = pad {
+                ui.weak("Left/right to choose · LB/RB to change length");
+                if pad.route != 0 {
+                    study.route = if pad.route < 0 { Route::Footbridge } else { Route::Landing };
+                }
+                study.length = study.length.saturating_add_signed(pad.length).clamp(SHORTEST, LONGEST);
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.selectable_value(&mut study.route, Route::Footbridge, "Footbridge");
                 ui.selectable_value(&mut study.route, Route::Landing, "Sheltered landing");
@@ -108,13 +121,46 @@ pub(super) fn show(ui: &mut egui::Ui, player: usize) -> egui::Rect {
             ui.label("These blocks make up the drawing. Local supplies decide what you spend when you build by hand.");
             ui.weak("Only you see this choice. The board keeps the job.");
             ui.data_mut(|d| d.insert_temp(id, study));
-        })
-        .header_response.rect
+        });
+    if open == Some(true) {
+        response.header_response.scroll_to_me(Some(egui::Align::TOP));
+    }
+    response.header_response.rect
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn site_board_controller_preview_changes_only_the_viewing_seats_drawing() {
+        use crate::site_board_ui::BoardPad;
+
+        let ctx = egui::Context::default();
+        let draw = |pad0, pad1| {
+            ctx.begin_pass(egui::RawInput::default());
+            egui::CentralPanel::default().show(&ctx, |ui| {
+                show(ui, 0, pad0);
+                show(ui, 1, pad1);
+            });
+            let _ = ctx.end_pass();
+        };
+        let selection = |seat: usize| {
+            ctx.data(|d| d.get_temp::<Study>(egui::Id::new(("crossings", seat))))
+                .map(|study| (study.plan().name.as_str(), study.length))
+        };
+
+        draw(None, None);
+        draw(Some(BoardPad { compare: true, ..BoardPad::default() }), None);
+        draw(Some(BoardPad { route: 1, length: 1, ..BoardPad::default() }), None);
+        assert_eq!(selection(0), Some(("Sheltered landing", 7)));
+        assert!(selection(1).is_none());
+
+        draw(None, Some(BoardPad { compare: true, ..BoardPad::default() }));
+        draw(None, Some(BoardPad::default()));
+        assert_eq!(selection(0), Some(("Sheltered landing", 7)));
+        assert_eq!(selection(1), Some(("Footbridge", 6)));
+    }
 
     #[test]
     fn both_crossings_have_a_two_wide_clear_walk_and_a_supported_deck_at_every_length() {
