@@ -1016,6 +1016,19 @@ impl PlayerSlot {
         )
     }
 
+    /// Start Fresh Coat looking at the middle of the standing mannequin.
+    pub(crate) fn face_workshop_mannequin(&mut self) {
+        let body = glam::Vec3::from_array(crate::workshop::WORKSHOP_MANNEQUIN_POS) + glam::Vec3::Y;
+        let d = body - self.player.eye_pos();
+        self.camera.yaw = (-d.x).atan2(-d.z);
+        self.camera.pitch = d.y.atan2(d.x.hypot(d.z));
+    }
+
+    /// The Workshop Bellows act from the selected slot only.
+    pub(crate) fn holding_bellows(&self) -> bool {
+        matches!(self.hands_items().0, Some(crate::item::Item::Material(crate::item::MaterialId::Bellows)))
+    }
+
     /// What a joiner's request claims it holds in `hand` (v101): the selected
     /// hotbar slot (an off-hand use leaves the selection be), the item, and
     /// its wire forms (the `ItemRef` pair, then full fidelity).

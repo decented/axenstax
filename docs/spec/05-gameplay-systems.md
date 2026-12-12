@@ -4790,6 +4790,42 @@ Foundation: `docs/foundations/2026-06-04-the-workshop-community-redesign.md`. Bu
 
 **Control surface.** The **16×16 paint-grid editor** (`workshop_painter.rs`) opens with `/ws edit <asset>`: six face grids seeded from the asset's current texture, a 16-colour palette, click/drag to paint, Pin → global reskin (headless-rendered via `--shot-painter`). The **`/ws` command** (`commands/builtins/workshop.rs`: `place` / `edit` / `paint` / `pump` / `deflate` / `pin` / `reshape` / `list` / `reset`) drives the whole loop. Remaining tactile *feel/flavour* — the **bellows-inflate gesture** as a held tool, an **in-world 3D inflated copy**, the **mob mannequin + play toggle** — is the **playtest boundary**.
 
+**Avatar painting on touch, including Fresh Coat.** This is a local first-seat
+Workshop gesture. On a fresh touch launch of the bundled Fresh Coat arena, face
+the standing mannequin once from the ordinary Workshop spawn. Its position
+can fall outside a portrait camera's initial view. Preserve the spawn, kit,
+equipped slot, stored camera settings, ordinary Workshops and resumed games.
+
+- The old touch Place sent one press, too short for the Bellows. With Bellows
+  selected, its target reads **Pump**. A held finger drives the same aim,
+  nearer-block check and 18-tick charge as the mouse. Early release collapses
+  the copy. Sneak and Pump keep the existing discard route.
+- When the mannequin locks, the shared touch message strip prompts the player
+  to select an empty slot until the Bellows are put away. The usual rule is
+  any non-Bellows slot. Only a live paint session matching the locked avatar
+  offers **Paint** and **Dab** in the Place and Break positions. Inventory,
+  movement, look and zoom stay available. A Plan preview, a modal, a handover,
+  an ended Trial card or a joined client cannot acquire these controls.
+- **Paint** hides Steps and opens the session's modal. **Close**, **Pin**,
+  **Undo** and **Redo** stay visible while the colour and tool rows scroll.
+  Named dye swatches, recent colours and RGB sliders edit the existing colour.
+  Both layers, all six tools, brush size, mirror, grid, arm style and the
+  limbs-apart pose use the desktop session. The eyedropper and straight-line
+  modifier keep their keyboard bindings. Touch controls here cover the avatar.
+  Block sculpting has separate controls.
+- A tap on **Dab** survives a lift between frames. Holding it continues a
+  stroke on the avatar ray, with a new undo snapshot for each new press.
+  Missing the body cannot mine a block. Pump and Dab stay out of gameplay
+  packets. A context change drops held fingers. **Close** preserves the
+  draft. Undo, Redo and Pin close the panel so the normal frame handler can
+  consume each request with the cursor captured again. Opening another draft
+  clears stale requests. Only the existing avatar Pin path updates the
+  wardrobe, applies the look and fires `SaveSkin`. The event, unlock rules,
+  household controls, local storage and multiplayer permissions are unchanged.
+
+Device checks and the focused test names are in
+[Fresh Coat on touch](../testing/fresh-coat-touch.md).
+
 **The v2 gesture — blow-up-and-sculpt (Spec 40 evolution, `docs/foundations/2026-06-08-workshop-blow-up-and-sculpt.md`).** The authoring *front-end* was redesigned from `/ws place` + 2D paint-grid into one in-world gesture (the 2D grid + `/ws place` are kept as a power-user/test fallback). The player **places a normal block**, **aims the Bellows at it**, and **holds right-click** to blow it up to a fixed **×4** working size:
 
 - **Cage preview + room-check (Phase 1).** While aiming, a green/red 4×4×4 wireframe cage shows where it will grow — anchored at the block's near-bottom corner, growing up and away from the player (`workshop::blow_up_cage_min`/`_cells`/`_clear`, drawn via the ghost-wireframe path). Green = clear, red = blocked (the blow-up refuses with a toast). The crosshair resolves the exact texel via `raycast::face_texel`.

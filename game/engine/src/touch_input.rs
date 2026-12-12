@@ -137,6 +137,15 @@ impl BtnRect {
     }
 }
 
+/// Workshop gestures use the existing Place and Break targets.
+/// A press belongs to one context only, just like a Plan preview.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WorkshopControls {
+    Off,
+    Bellows,
+    Paint,
+}
+
 /// The on-screen buttons, in priority order (checked first-to-last in
 /// `classify_zone`, so earlier entries win any seam overlap).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -402,6 +411,9 @@ pub struct TouchInput {
     /// A Trial has a steps button. Some(true) means the sheet is on screen.
     pub objective: Option<bool>,
     objective_pressed: bool,
+    workshop: WorkshopControls,
+    paint_pressed: bool,
+    dab_pressed: bool,
     /// During a Plan preview three buttons take the preview's own actions.
     positioning_plan: bool,
     rotate_pressed: bool,
@@ -476,6 +488,9 @@ impl TouchInput {
             zoom_enabled: true,
             objective: None,
             objective_pressed: false,
+            workshop: WorkshopControls::Off,
+            paint_pressed: false,
+            dab_pressed: false,
             positioning_plan: false,
             rotate_pressed: false,
             confirm_pressed: false,
@@ -572,6 +587,34 @@ impl TouchInput {
             self.release_all();
             self.positioning_plan = active;
         }
+    }
+
+    pub(crate) fn set_workshop_controls(&mut self, controls: WorkshopControls) {
+        if self.workshop != controls {
+            self.release_all();
+            self.workshop = controls;
+        }
+    }
+
+    pub(crate) fn take_paint_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.paint_pressed) && self.workshop == WorkshopControls::Paint
+    }
+
+    /// Only the local Workshop reads these. A hold drives the Bellows across
+    /// consecutive frames, while a single tap on Dab can paint one pixel even
+    /// when the finger lifts before the next frame.
+    pub(crate) fn pumping(&self) -> bool {
+        self.workshop == WorkshopControls::Bellows && self.place_held
+    }
+
+    pub(crate) fn painting(&self) -> bool {
+        self.workshop == WorkshopControls::Paint && (self.break_held || self.dab_pressed)
+    }
+
+    /// Two quick taps can land on consecutive frames with no idle frame
+    /// between them. Each still starts its own undoable stroke.
+    pub(crate) fn dab_started(&self) -> bool {
+        self.dab_pressed
     }
 
     /// Drop every finger, hold, edge and drag. Keeps the screen size, the scale
@@ -734,6 +777,7 @@ impl TouchInput {
                 ButtonKind::Inventory if self.positioning_plan => self.rotate_pressed = true,
                 ButtonKind::Break if self.positioning_plan => self.confirm_pressed = true,
                 ButtonKind::Place if self.positioning_plan => self.place_pressed = true,
+                ButtonKind::Place if self.workshop == WorkshopControls::Paint => self.paint_pressed = true,
                 ButtonKind::Place if self.place_id.is_none() => {
                     self.place_pressed = true;
                     self.place_held = true;
@@ -744,6 +788,7 @@ impl TouchInput {
                 ButtonKind::Chat => self.chat_pressed = true,
                 ButtonKind::Perspective => self.camera_cycle = true,
                 ButtonKind::Break if self.break_id.is_none() => {
+                    self.dab_pressed = self.workshop == WorkshopControls::Paint;
                     self.break_held = true;
                     self.break_id = Some(id);
                 }
@@ -877,10 +922,12 @@ impl TouchInput {
             break_block: if self.positioning_plan {
                 self.confirm_pressed && !self.place_pressed
             } else {
-                self.break_held
+                // Dab is a stroke even if the crosshair misses the body.
+                // Never mine or attack behind the mannequin.
+                self.workshop != WorkshopControls::Paint && self.break_held
             },
-            place_block: self.place_pressed,
-            use_held: self.place_held,
+            place_block: self.place_pressed && (self.positioning_plan || self.workshop != WorkshopControls::Bellows),
+            use_held: self.place_held && self.workshop != WorkshopControls::Bellows,
             guarding: false,
             sighting: false, // set per tick by the game loop (a spyglass look)
             toggle_inventory: self.inventory_pressed,
@@ -952,6 +999,8 @@ impl TouchInput {
         self.chat_pressed = false;
         self.hotbar_select = None;
         self.objective_pressed = false;
+        self.paint_pressed = false;
+        self.dab_pressed = false;
         self.rotate_pressed = false;
         self.confirm_pressed = false;
         self.inventory_pressed = false;
@@ -974,7 +1023,7 @@ fn button_fill(active: bool) -> egui::Color32 {
 
 const ICON_COL: egui::Color32 = egui::Color32::from_rgba_premultiplied(238, 240, 248, 235);
 
-fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bool, plan: bool) {
+fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bool, touch: &TouchInput) {
     let radius = rect.height() * 0.22;
     p.rect_filled(rect, radius, button_fill(active));
     p.rect_stroke(
@@ -983,10 +1032,14 @@ fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bo
         egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 50)),
         egui::StrokeKind::Inside,
     );
+    let plan = touch.positioning_plan;
     let label = match kind {
         ButtonKind::Inventory if plan => Some("Turn"),
         ButtonKind::Break if plan => Some("Build"),
         ButtonKind::Place if plan => Some("Cancel"),
+        ButtonKind::Place if touch.workshop == WorkshopControls::Bellows => Some("Pump"),
+        ButtonKind::Place if touch.workshop == WorkshopControls::Paint => Some("Paint"),
+        ButtonKind::Break if touch.workshop == WorkshopControls::Paint => Some("Dab"),
         ButtonKind::Objective if active => Some("Hide"),
         ButtonKind::Objective => Some("Steps"),
         _ => None,
@@ -1176,7 +1229,7 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
                     ButtonKind::Objective => touch.objective == Some(true),
                     _ => false,
                 };
-                draw_button(p, r, kind, active, touch.positioning_plan);
+                draw_button(p, r, kind, active, touch);
             }
         });
 }
@@ -1405,6 +1458,87 @@ mod tests {
         t.on_touch_start(1, 640.0, 360.0);
         assert!(t.controls_visible(), "any touch latches them back on");
         set_touch_device(false); // reset shared global for other tests
+    }
+
+    #[test]
+    fn fresh_coat_labels_fit_the_same_targets_that_receive_the_taps() {
+        for (w, h) in [(765.0, 344.0), (866.0, 387.0), (768.0, 576.0), (320.0, 480.0)] {
+            let mut t = phone_touch(w, h, 1.0);
+            let ctx = egui::Context::default();
+            crate::egui_integration::configure_style_for(&ctx, true);
+            t.objective = Some(false);
+            for (controls, kind, label) in [
+                (WorkshopControls::Bellows, ButtonKind::Place, "Pump"),
+                (WorkshopControls::Paint, ButtonKind::Place, "Paint"),
+                (WorkshopControls::Paint, ButtonKind::Break, "Dab"),
+            ] {
+                t.set_workshop_controls(controls);
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+                let mut out = egui::FullOutput::default();
+                for _ in 0..4 {
+                    let input = egui::RawInput { screen_rect: Some(screen), ..Default::default() };
+                    out = ctx.run_ui(input, |root| draw_touch_overlay(root.ctx(), &t));
+                }
+                let text = out.shapes.iter().find_map(|s| {
+                    let egui::Shape::Text(caption) = &s.shape else { return None };
+                    let bounds = caption.galley.rect.translate(caption.pos.to_vec2());
+                    (caption.galley.text() == label && s.clip_rect.contains_rect(bounds)).then_some(bounds)
+                }).unwrap_or_else(|| panic!("missing {label} at {w}x{h}"));
+                let button = rect_for(kind, w, h);
+                assert!(button.contains(text.left(), text.top()) && button.contains(text.right(), text.bottom()));
+                for (other, rect) in layout_buttons(w, h, 1.0) {
+                    if other != kind && t.button_visible(other) {
+                        assert!(!rect.overlaps(&button), "{label} overlaps {other:?} at {w}x{h}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fresh_coat_pump_and_dab_are_local_and_cannot_carry_through_an_open_panel() {
+        for (w, h) in [(765.0, 344.0), (866.0, 387.0), (768.0, 576.0), (320.0, 480.0)] {
+            let mut t = phone_touch(w, h, 1.0);
+            let down = |t: &mut TouchInput, id, kind| {
+                let (x, y) = centre_of(&rect_for(kind, w, h));
+                t.on_touch_start(id, x, y);
+            };
+            t.set_workshop_controls(WorkshopControls::Bellows);
+            down(&mut t, 1, ButtonKind::Place);
+            for _ in 0..crate::workshop::BLOW_UP_CHARGE_TICKS {
+                assert!(t.pumping() && !t.to_intent().place_block);
+                let tick = t.take_tick_intent();
+                assert!(!tick.place_block && !tick.use_held);
+                t.end_frame();
+            }
+            t.on_touch_end(1);
+            assert!(!t.pumping());
+            down(&mut t, 2, ButtonKind::Break);
+            assert!(t.to_intent().break_block);
+            t.set_workshop_controls(WorkshopControls::Paint);
+            assert!(!t.painting(), "a held Break cannot start a stroke");
+            down(&mut t, 3, ButtonKind::Break);
+            t.on_touch_end(3);
+            assert!(t.painting() && t.dab_started(), "retain a tap shorter than one frame");
+            assert!(!t.to_intent().break_block && !t.take_tick_intent().break_block);
+            t.end_frame();
+            assert!(!t.painting());
+            down(&mut t, 4, ButtonKind::Break);
+            t.end_frame();
+            assert!(t.painting() && !t.dab_started());
+            down(&mut t, 5, ButtonKind::Place);
+            assert!(t.take_paint_pressed() && !t.take_paint_pressed());
+            assert!(!t.to_intent().place_block);
+            t.set_suspended(true);
+            down(&mut t, 6, ButtonKind::Place);
+            t.set_suspended(false);
+            assert!(!t.painting() && !t.take_paint_pressed());
+            down(&mut t, 7, ButtonKind::Inventory);
+            assert!(t.to_intent().toggle_inventory, "the inventory is still available");
+            t.set_workshop_controls(WorkshopControls::Off);
+            down(&mut t, 8, ButtonKind::Place);
+            assert!(t.to_intent().place_block && t.to_intent().use_held);
+        }
     }
 
     #[test]

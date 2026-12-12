@@ -114,8 +114,8 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Select the Plan and tap Place. Use Turn to rotate, then tap Build and choose Guide me. Fill each glowing space with the matching block.",
         ),
         "fresh-coat" => (
-            "Fresh Coat needs a keyboard to open the paint panel.",
-            "A keyboard opens the paint panel. For a touch Trial, try Skybox Studio in the gallery.",
+            "Try a new colour on your mannequin. Pin saves your look and puts it on.",
+            "Tap Hide. Select the Bellows and aim at the mannequin. Hold Pump until it stays big. Tap an empty slot, then Paint. Pick a colour and close. Aim at the body and tap Dab. Open Paint again and tap Pin.",
         ),
         "bouncer" => (
             "Bouncer needs a keyboard to open Rig Studio.",
@@ -158,7 +158,7 @@ mod tests {
             "mouse", "click", "clicking", "key", "keys", "wasd", "shift", "ctrl", "tab",
             "spacebar", "press", "esc", "e", "h", "r", "y",
         ];
-        if !matches!(token, "fresh-coat" | "bouncer") {
+        if token != "bouncer" {
             desktop.push("keyboard");
         }
         let hits = crate::copy_lint::banned_in(text, &desktop);
@@ -247,10 +247,12 @@ mod tests {
         for action in ["Place", "Turn", "Build", "Guide me"] {
             assert!(plan.contains(action), "missing {action} from {plan}");
         }
-        for editor in ["fresh-coat", "bouncer"] {
-            let (intro, hint) = trial_satoshi_touch(editor);
-            assert!(intro.contains("keyboard") && hint.contains("keyboard"));
+        let (_, paint) = trial_satoshi_touch("fresh-coat");
+        for action in ["Bellows", "Pump", "empty slot", "Paint", "Dab", "Pin"] {
+            assert!(paint.contains(action), "missing {action} from {paint}");
         }
+        let (intro, hint) = trial_satoshi_touch("bouncer");
+        assert!(intro.contains("keyboard") && hint.contains("keyboard"));
     }
 
     #[test]

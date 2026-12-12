@@ -1131,7 +1131,7 @@ impl SkinPaintSession {
 mod skin_paint_session_tests {
     use super::SkinPaintSession;
 
-    fn session(fill: u8) -> SkinPaintSession {
+    pub(crate) fn session(fill: u8) -> SkinPaintSession {
         SkinPaintSession {
             project_id: 0,
             editing_id: Default::default(),
