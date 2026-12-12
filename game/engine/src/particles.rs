@@ -83,9 +83,17 @@ pub struct Particle {
     pub blink: f32,
 }
 
+/// The texture is not a reliable way to decide what to keep. For
+/// example snowflakes and smoke share the same layer.
+struct LiveParticle {
+    particle: Particle,
+    drifting: bool,
+}
+
 pub struct ParticleSystem {
-    pool: Vec<Particle>,
+    pool: Vec<LiveParticle>,
     cap: usize,
+    reduce_motion: bool,
 }
 
 impl Default for ParticleSystem {
@@ -96,7 +104,7 @@ impl Default for ParticleSystem {
 
 impl ParticleSystem {
     pub fn new() -> Self {
-        Self { pool: Vec::new(), cap: CAP_FULL }
+        Self { pool: Vec::new(), cap: CAP_FULL, reduce_motion: false }
     }
 
     /// Apply the graphics setting. Off clears the pool immediately.
@@ -131,9 +139,24 @@ impl ParticleSystem {
         self.pool.clear();
     }
 
-    fn spawn(&mut self, p: Particle) {
+    /// Remove even the long-lived snow and fireflies on the first frame
+    /// after a change. Keep action feedback such as smoke, chips and bolts.
+    pub(crate) fn set_reduce_motion(&mut self, enabled: bool) {
+        if enabled && !self.reduce_motion {
+            self.pool.retain(|p| !p.drifting);
+        }
+        self.reduce_motion = enabled;
+    }
+
+    fn spawn(&mut self, particle: Particle) {
         if self.pool.len() < self.cap {
-            self.pool.push(p);
+            self.pool.push(LiveParticle { particle, drifting: false });
+        }
+    }
+
+    fn drift(&mut self, particle: Particle) {
+        if !self.reduce_motion && self.pool.len() < self.cap {
+            self.pool.push(LiveParticle { particle, drifting: true });
         }
     }
 
@@ -425,7 +448,7 @@ impl ParticleSystem {
     /// on the air and fades out. Gentle and sparse; it says "this place is
     /// alive" and nothing more.
     pub fn pollen_mote(&mut self, pos: Vec3, seed: u64) {
-        self.spawn(Particle {
+        self.drift(Particle {
             pos,
             vel: Vec3::new(
                 0.10 + jitter(seed, 1) * 0.10,
@@ -450,7 +473,7 @@ impl ParticleSystem {
     /// phase).
     pub fn firefly(&mut self, pos: Vec3, seed: u64) {
         let life = 7.0 + unit(seed, 4) * 5.0;
-        self.spawn(Particle {
+        self.drift(Particle {
             pos,
             vel: Vec3::new(jitter(seed, 1) * 0.25, jitter(seed, 2) * 0.10, jitter(seed, 3) * 0.25),
             life,
@@ -469,7 +492,7 @@ impl ParticleSystem {
     /// One rain streak. The live column check in `tick_world` keeps it
     /// out of shelter, including on its first frame.
     pub fn rain_streak(&mut self, spawn: Vec3) {
-        self.spawn(Particle {
+        self.drift(Particle {
             pos: spawn,
             vel: Vec3::new(0.0, -RAIN_FALL, 0.0),
             life: 3.0,
@@ -487,7 +510,7 @@ impl ParticleSystem {
 
     /// One drifting snowflake (ambient tundra/mountain weather).
     pub fn snow_flake(&mut self, spawn: Vec3, kill_y: f32, seed: u64) {
-        self.spawn(Particle {
+        self.drift(Particle {
             pos: spawn,
             vel: Vec3::new(jitter(seed, 1) * 0.4, -SNOW_FALL - unit(seed, 2) * 0.6, jitter(seed, 3) * 0.4),
             life: 14.0,
@@ -528,7 +551,7 @@ impl ParticleSystem {
     fn tick(&mut self, dt: f32, collides: impl Fn(&Particle) -> bool) {
         let mut i = 0;
         while i < self.pool.len() {
-            let p = &mut self.pool[i];
+            let p = &mut self.pool[i].particle;
             p.life -= dt;
             p.vel.y -= GRAVITY * p.gravity * dt;
             let drag = 1.0 - (1.0 - DRAG_PER_SEC) * p.drag * dt;
@@ -557,7 +580,7 @@ impl ParticleSystem {
         out: &mut Vec<crate::mesh::ParticleInstance>,
     ) {
         out.clear();
-        for p in &self.pool {
+        for LiveParticle { particle: p, .. } in &self.pool {
             let frac = (p.life / p.max_life).clamp(0.0, 1.0);
             let mut alpha = p.color[3] * (frac / 0.4).min(1.0);
             if p.blink > 0.0 {
@@ -655,7 +678,7 @@ mod tests {
             world.set_block(1, 72, 0, block::STONE);
             ps.tick_world(0.1, &world, &registry, true);
             assert_eq!(ps.live(), 1, "a slow frame cannot skip through a newly placed roof");
-            assert_eq!(ps.pool[0].pos.x, 2.5);
+            assert_eq!(ps.pool[0].particle.pos.x, 2.5);
             world.set_block(2, 90, 0, block::STONE);
             ps.tick_world(0.01, &world, &registry, true);
             assert_eq!(ps.live(), 0, "a new roof clears rain already beneath it");
@@ -803,6 +826,40 @@ mod tests {
         assert_eq!(before.len(), 4);
         assert_eq!(after.len(), ps.live());
         assert!(after[0].size > before[0].size, "smoke grows");
+    }
+
+    #[test]
+    fn reduce_motion_clears_live_weather_and_motes_but_keeps_action_feedback() {
+        let weather = |ps: &mut ParticleSystem| {
+            ps.rain_streak(Vec3::Y);
+            ps.snow_flake(Vec3::ZERO, -2.0, 1);
+            ps.pollen_mote(Vec3::X, 2);
+            ps.firefly(Vec3::Z, 3);
+        };
+        for level in [ParticleLevel::Full, ParticleLevel::Reduced] {
+            let mut ps = ParticleSystem::new();
+            ps.set_cap(level);
+            weather(&mut ps);
+            ps.burst_smoke(Vec3::ZERO, 2, 4);
+            ps.bolt(Vec3::ZERO, 3.0, 5);
+            assert_eq!(ps.live(), 9);
+            ps.set_reduce_motion(true);
+            assert_eq!(ps.live(), 5);
+            weather(&mut ps);
+            ps.burst_chips(Vec3::ZERO, [1.0; 3], 1, 6);
+            let mut instances = Vec::new();
+            ps.instances(|_, _, _| 15, &mut instances);
+            assert_eq!(instances.len(), 6);
+            assert_eq!(ps.is_reduced(), level == ParticleLevel::Reduced);
+            ps.set_reduce_motion(false);
+            weather(&mut ps);
+            assert_eq!(ps.live(), 10);
+            ps.set_cap(ParticleLevel::Off);
+            ps.set_reduce_motion(true);
+            ps.set_reduce_motion(false);
+            weather(&mut ps);
+            assert_eq!(ps.live(), 0);
+        }
     }
 
     #[test]

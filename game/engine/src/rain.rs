@@ -62,6 +62,30 @@ pub(crate) fn exposed(world: &World, registry: &BlockRegistry, point: Vec3) -> b
     overhead(world, registry, point).is_none()
 }
 
+/// An exposed seat always gets a weather cue, including with particles
+/// and sound both off. The roof, weather clock and sound mix are separate.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Effect {
+    Drops,
+    Streaks,
+    Still,
+}
+
+impl Effect {
+    pub(crate) fn for_view(
+        particles: crate::graphics_settings::ParticleLevel,
+        reduce_motion: bool,
+    ) -> Self {
+        if reduce_motion {
+            Self::Still
+        } else if particles == crate::graphics_settings::ParticleLevel::Off {
+            Self::Streaks
+        } else {
+            Self::Drops
+        }
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 pub(crate) struct View {
     pub(crate) covered: bool,
@@ -299,7 +323,15 @@ mod tests {
         use egui::epaint::Shape;
         let ctx = egui::Context::default();
         for (width, height) in [(766, 336), (640, 480)] {
-            for legacy in [true, false] {
+            use crate::graphics_settings::ParticleLevel::{Full, Off, Reduced};
+            for (level, reduce_motion) in [
+                (Off, false),
+                (Full, false),
+                (Reduced, false),
+                (Off, true),
+                (Full, true),
+                (Reduced, true),
+            ] {
                 let input = egui::RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -319,16 +351,35 @@ mod tests {
                             covered,
                             cue_left: if covered { 1.6 } else { 0.0 },
                         };
-                        crate::hud_ui::draw_rain_overlay(ui.ctx(), &viewport, 42, view, legacy);
+                        let effect = Effect::for_view(level, reduce_motion);
+                        crate::hud_ui::draw_rain_overlay(ui.ctx(), &viewport, 42, view, effect);
                     }
                 });
                 let mut streaks = 0;
+                let mut still_marks = 0;
                 let mut cue = false;
+                let mut rain_label = false;
                 for shape in output.shapes {
                     match shape.shape {
-                        Shape::LineSegment { .. } => {
+                        Shape::LineSegment { points, .. } => {
                             assert!(shape.clip_rect.right() <= width as f32);
-                            streaks += 1;
+                            if reduce_motion {
+                                let badge = crate::touch_input::TouchLayout::Standard
+                                    .rain_cue(width as f32, height as f32);
+                                assert!(points.iter().all(|p| badge.contains(*p)));
+                                still_marks += 1;
+                            } else {
+                                streaks += 1;
+                            }
+                        }
+                        Shape::Text(text) if text.galley.text() == "Rain" => {
+                            assert!(shape.clip_rect.right() <= width as f32);
+                            assert!(
+                                shape
+                                    .clip_rect
+                                    .contains_rect(text.galley.rect.translate(text.pos.to_vec2()))
+                            );
+                            rain_label = true;
                         }
                         Shape::Text(text) if text.galley.text() == "Under cover" => {
                             assert!(shape.clip_rect.left() >= width as f32);
@@ -342,7 +393,16 @@ mod tests {
                         _ => {}
                     }
                 }
-                assert_eq!(streaks, if legacy { 70 } else { 0 });
+                assert_eq!(
+                    streaks,
+                    if level == Off && !reduce_motion {
+                        70
+                    } else {
+                        0
+                    }
+                );
+                assert_eq!(rain_label, level == Off || reduce_motion);
+                assert_eq!(still_marks, if reduce_motion { 3 } else { 0 });
                 assert!(
                     cue,
                     "silent shelter cue in this seat at both quality levels"

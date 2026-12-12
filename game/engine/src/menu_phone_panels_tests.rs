@@ -56,6 +56,7 @@ struct SettingsRig {
     ctx: egui::Context,
     size: egui::Vec2,
     touch_controls: bool,
+    trial: bool,
     state: SettingsPanelState,
     gfx: crate::graphics_settings::GraphicsSettings,
     action: SettingsPanelAction,
@@ -74,19 +75,22 @@ fn phone_ctx() -> egui::Context {
 
 impl SettingsRig {
     fn new(size: egui::Vec2, compact: Option<bool>) -> SettingsRig {
-        SettingsRig::build(egui::Context::default(), size, compact, false)
+        SettingsRig::build(egui::Context::default(), size, compact, false, false)
     }
 
     /// The Settings panel as a phone draws it: the touch style, compact layout.
     fn phone(size: egui::Vec2) -> SettingsRig {
-        SettingsRig::build(phone_ctx(), size, Some(true), true)
+        SettingsRig::build(phone_ctx(), size, Some(true), true, false)
     }
 
-    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>, touch_controls: bool) -> SettingsRig {
+    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>, touch_controls: bool, trial: bool) -> SettingsRig {
         if let Some(on) = compact {
             force_compact(&ctx, on);
         }
-        let mut rig = SettingsRig { ctx, size, touch_controls, state: SettingsPanelState::default(), gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default() };
+        let mut rig = SettingsRig {
+            ctx, size, touch_controls, trial, state: SettingsPanelState { open: true, ..Default::default() },
+            gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default(),
+        };
         for _ in 0..6 {
             rig.frame(vec![]);
         }
@@ -97,7 +101,7 @@ impl SettingsRig {
         let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
         let (state, gfx, action) = (&mut self.state, &mut self.gfx, &mut self.action);
         self.output = self.ctx.run(input, |ctx| {
-            *action = draw_settings_panel(ctx, state, gfx, self.touch_controls);
+            *action = draw_settings_panel(ctx, state, gfx, self.touch_controls, self.trial);
         });
         if self.action == SettingsPanelAction::Changed {
             self.changed_seen = true;
@@ -163,6 +167,9 @@ fn left_handed_controls_are_touch_only_and_reachable_without_scrolling() {
         assert_eq!(rig.gfx, original);
     }
 }
+
+#[path = "menu_motion_tests.rs"]
+mod motion_tests;
 
 #[test]
 fn settings_back_is_on_screen_with_no_scrolling_on_every_phone_size() {

@@ -1347,7 +1347,9 @@ The HUD clips the overcast tint to that viewport and lightens it under cover.
 On entering shelter, or when rain starts overhead, “Under cover” appears for
 1.6 s even with sound muted. A submerged eye skips the cue. With particles
 Off the fallback 70 screen-space streaks and “Rain” label appear only in
-exposed views. Spec 05 §11.6 describes the corresponding sound.
+exposed views. With Reduce motion (§9.4a) every detail level uses a still
+“Rain” label with three short marks outdoors. The tint and shelter cue
+remain. Spec 05 §11.6 describes the corresponding sound.
 
 ---
 
@@ -1643,7 +1645,8 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
     slot); (5) no arm or item triangle covers the centre +-5% of the viewport
     (+-0.10 NDC); (6) at the swing peak part of the item is still in view.
   - **Walk bob** — a sinusoidal sway (`viewmodel::BOB_AMP`) applied while
-    walking, baked into the slot's y (and a quarter to x).
+    walking, baked into the slot's y (and a quarter to x). Reduce motion
+    sets just this offset to zero for both hands and the rod tip (§9.4a).
   - **Swing on use** — mine/place rotates the whole arm + item about the
     shoulder (the model's X) via `entity_model::swing_angle` (peak 0.70 rad), so
     the hand arcs up the screen and the item rises toward the vertical middle of
@@ -2174,12 +2177,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   row (title, and the pinned Back on the right) and one scroll area taking the rest of the height,
   in text 1.2 times larger and sliders 180 points wide (on a screen at least 560 wide; a portrait phone keeps stock text).
 - **A desktop window scrolls too (2026-11-25).** Scrolling no longer depends on the compact gate. On a window 620 points or taller the Settings panel keeps its desktop layout (title, the dials, Back under them), but the dials sit in a scroll area no taller than the window less the panel's own chrome (`menu::settings_scroll_height`: 112 points of frame, title bar, gaps and Back, and 8 points from each edge, never under 120), so the whole panel is always inside the window and Back is always reachable; when the dials fit, the area shrinks to them and nothing scrolls. The pause menu's tall layout is the same: its body scrolls in what is left under the title (`menu::dialog_scroll_cap`, an 8-point margin), so a window just over 620 points tall no longer cuts off Resume or Switch to Creative. The Relays window (`relays_ui::draw_window`) scrolls on every platform, not only Android. The Controls section, 73 rows when opened, is inside the Settings scroll area. Tests: `settings_scrolls_and_keeps_back_reachable_on_a_desktop_window_of_every_size` (1280x640 up to 1920x1080), `a_desktop_window_just_over_the_compact_height_scrolls_the_pause_menu`.
-- **The pause menu on a short, wide phone (under 540 points tall, at least 614 wide)** is two columns:
-  the buttons that leave (Resume, Save, Save and Quit, Quit Without Saving, or a Trial's buttons) on
-  the left, never scrolled, and the rest (difficulty, Stash, Controls, Settings, Your look,
-  split-screen, Switch to Creative) in a scroll area on the right that takes the screen's whole
-  height, so a thumb can drag it from anywhere. A portrait phone keeps one column: the leave
-  buttons pinned and the rest scrolling under them.
+- **Pause on a short, wide phone** uses two columns when the screen is
+  under 540 points tall and at least 580 points wide. From 580 to 613
+  points it trims margins and the gap to retain 260-point buttons. The
+  left column pins Resume, Save, Save and Quit and Quit Without Saving.
+  In a Trial it pins Resume, Try Again, Leave and Controls. The remaining
+  controls, including Settings, scroll in the right column. A portrait
+  phone pins the same actions above the scrolling area.
 - **The inventory grid fits without scrolling.** `craft_ui::viewport_points` intersects
   the seat’s view with egui’s usable area. `craft_ui_compact::plan_for_input` fits
   28 to 48 point slots with the crafting area above or beside the bag. Touch
@@ -3278,6 +3282,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `leaves_fast` | `bool` (serde default `false`) | "Leaves: Fast": leaves render as opaque cubes with a shader cutout fill (§2.2); set by a preset, not part of preset equality (§9.2) |
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
+| `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
 | `mouse_sensitivity` | `f32` | mouse-look multiplier (personal pref) |
 | `frame_limit` | `VSync` / `Uncapped` / `Cap(n)` | `PresentMode` + frame pacer (Phase 6) |
 | `fog` | `bool` | fog uniform derived from render distance (Phase 6) |
@@ -3323,8 +3328,8 @@ fresh profile detecting as High.
 ### 9.3 Persistence
 
 Per-device, not per-world. WASM: `localStorage` key `axenstax_gfx` (JSON, via
-`web_sys::Storage`). Native: `settings.json` in the working directory next to
-`worlds/` (serde-JSON). `GraphicsSettings::load()` falls back to the High default
+`web_sys::Storage`). Native uses `settings.json` under `data_dir::data_root()`
+(serde-JSON). `GraphicsSettings::load()` falls back to the High default
 when the store is absent or unparseable and clamps every dial into range; an
 old/partial JSON file loads cleanly (`#[serde(default)]` fills missing fields
 from the High default). `save()` is best-effort — a write failure never breaks
@@ -3378,6 +3383,35 @@ applies without opening the panel; FOV is additionally re-applied every frame in
 the camera build (covers dynamically-added split-screen players). The hardcoded
 mouse-look `0.003` is replaced by `graphics.mouse_sensitivity`. Render scale
 (offscreen target) is Phase 5; software FPS cap + fog uniform are Phase 6.
+
+**Reduce motion.** The first controls in Settings include this switch in
+the lobby and in Pause. Touch devices also have Left-handed controls. Trial
+Pause appends Settings after Performance and offers only these comfort
+controls. Back or Escape returns to the same Pause. A change applies on the
+next draw. Presets, the governor and loading another world leave this
+per-device preference alone. The default for a new device or a file missing
+the key is off. It applies to all local viewports, including when joined.
+
+- `viewmodel::walk_bob` returns zero. Deliberate swings, shielding, eating
+  and casting keep their animation. A cart already pins the rider’s eye and
+  clears velocity. Neither walking nor riding adds a camera shake to remove.
+  Aim, look, camera collision, orbit, zoom and field of view are unchanged.
+- `BloomPresent::sway_clock` holds plant sway at a single phase. The clock,
+  colour grid, light, simulation, sound and weather continue. The particle
+  pool drops live rain, snow, pollen and fireflies on enabling and admits
+  none until disabled. It retains other effects such as smoke and chips.
+  The 2D streak fallback also becomes still (§6.4). Lightning and hit
+  flashes continue.
+- The loading mark holds still while progress and tips advance. A fixed
+  double outline replaces growth on the focused Trial or hovered album
+  postcard. Scrolling, navigation, countdowns and game time are unchanged.
+
+Check on a short landscape phone, a 4:3 tablet and a keyboard. Toggle from
+Pause and walk the Millrace bank holding a rod, then cast and ride the
+cart. Compare the same view and weather with sound muted and particles Off
+and Full. Step inside the bothy. Change preset and relaunch to check the
+box still holds. In a Trial verify the smaller panel opens and returns
+without restarting the run.
 
 ### 9.4c Render scale (Phase 5) — IMPLEMENTED 2026-06-03 (follow-up)
 
@@ -3556,7 +3590,8 @@ camera-facing billboards expanded in `vs_particle` from the NEW
 Drawn in **Pass 1.6** (after water, before entities): alpha-blended, depth
 READ-ONLY — terrain and water occlude particles, particles never occlude.
 Strictly client-side visual (no protocol / save / server). Gated by
-`GraphicsSettings.particles`: Off = inert (2D rain streaks in exposed views),
+`GraphicsSettings.particles`: Off = inert (exposed views use 2D rain streaks
+or the still label under Reduce motion),
 Reduced = 512 pool + halved ambient rates, Full = 2048. Textures 453–456
 (soft blob / spark / rain streak / chip — white masks tinted per instance).
 Deterministic: every burst is a seed hash, no RNG. A naga parse test guards

@@ -122,10 +122,6 @@ pub fn draw_sign_text(ctx: &egui::Context, viewport: &ViewportRect, text: &str) 
 /// `texture` is `None` until the first bake (or when the minimap is disabled /
 /// in the Workshop), in which case nothing draws. Waypoint markers land in a
 /// later increment. Feel (size, rotate-vs-north-up) = playtest.
-/// P8 — rain overlay. A faint overcast tint + animated diagonal streaks drawn
-/// in screen space (the engine has no 3D particle system yet) plus a small
-/// "Rain" indicator. `tick` drives the fall animation. Drawn over the world but
-/// under the HUD widgets (Background layer).
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the
 /// wall-vs-floor overload is unit-tested: right-click on a WALL face hangs
 /// the plan as a picture (and consumes it!), on the ground it opens the
@@ -287,12 +283,14 @@ pub fn draw_ghost_controls(
         });
 }
 
+/// Overcast tint and weather cue behind the controls. Only the low
+/// detail fallback draws moving drops in screen space.
 pub fn draw_rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
     rain: crate::rain::View,
-    legacy_streaks: bool,
+    effect: crate::rain::Effect,
 ) {
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
@@ -320,13 +318,24 @@ pub fn draw_rain_overlay(
         }
         return;
     }
-    // Falling streaks — deterministic per-streak x + speed, animated by `tick`.
-    // Since 2026-07-05 real 3D rain particles replace these; the 2D streaks
-    // only draw when particles are Off (`legacy_streaks`). The overcast tint
-    // above stays in both modes.
-    if !legacy_streaks {
+    if effect == crate::rain::Effect::Drops {
+        return; // Streaks already fall in world space.
+    }
+    if effect == crate::rain::Effect::Still {
+        let safe = bounds.intersect(ctx.content_rect());
+        let cue = crate::touch_input::TouchLayout::for_hud(ctx)
+            .rain_cue(safe.width(), safe.height()).translate(safe.min.to_vec2());
+        painter.rect_filled(cue, 6.0, egui::Color32::from_black_alpha(176));
+        painter.text(cue.center_top() + egui::vec2(0.0, 2.0), egui::Align2::CENTER_TOP,
+            "Rain", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        for dx in [-9.0, 0.0, 9.0] {
+            let p = cue.center_bottom() + egui::vec2(dx, -7.0);
+            painter.line_segment([p - egui::vec2(1.0, -2.5), p + egui::vec2(1.0, -2.5)],
+                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(190, 221, 249)));
+        }
         return;
     }
+    // Falling streaks — deterministic per-streak x + speed, animated by `tick`.
     let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(180, 200, 230, 110));
     let span = vp.height + 24.0;
     let w = vp.width.max(1.0) as u32;

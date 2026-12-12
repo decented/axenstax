@@ -329,6 +329,16 @@ impl TouchLayout {
         (egui::pos2(self.x(w, anchor.x), anchor.y), width)
     }
 
+    /// A steady weather cue fits below the Steps button, outside the
+    /// objective, minimap, hint and reticle, on either side of the screen.
+    pub(crate) fn rain_cue(self, w: f32, h: f32) -> egui::Rect {
+        let l = ControlLayout::new(w, h);
+        let rect = egui::Rect::from_min_size(
+            egui::pos2(l.inset, l.inset + 2.0 * (l.corner + 6.0)), egui::vec2(42.0, 32.0),
+        );
+        self.place_rect(w, rect)
+    }
+
     /// The nine slots stay centred and numbered from left to right. Only
     /// the swap box changes ends, including its narrow-screen fallback.
     pub(crate) fn offhand(self, bar: &crate::hud_ui::HotbarGeom) -> (f32, f32, f32) {

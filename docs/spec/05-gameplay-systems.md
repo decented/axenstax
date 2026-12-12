@@ -4924,7 +4924,7 @@ Particles are **client-side visual effects** with server-triggered events. The s
 
 - **Simple particles** (dust, smoke, flame): Rendered as **GPU-instanced billboarded quads**. The CPU updates a position/velocity buffer each frame; the GPU renders thousands of sprites in a single draw call. This is the default path and handles the vast majority of particles.
 - **Complex particles** (block fragments with per-fragment textures): Rendered as **small meshes** (2-4 triangle quads per fragment) with the block's texture. CPU-managed but batched by texture atlas page.
-- **Weather particles** share the world-space billboard pool. Rain checks live shelter for each drop and each local eye. With particles Off, exposed eyes get a clipped screen-space fallback (Spec 03 §6.4).
+- **Weather particles** share the world-space billboard pool. Rain checks live shelter for each drop and each local eye. With particles Off, exposed eyes get a clipped screen-space fallback. Reduce motion keeps the overcast tint and shelter cue and gives exposed eyes a still Rain label at every detail level (Spec 03 §6.4 and §9.4a).
 
 **Particle budget.** Full allows 2,048 particles and Reduced allows 512 with half the ambient emission rate. The pool drops new arrivals while full. Off clears it.
 
@@ -5144,6 +5144,7 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 - **First-spawn controls card** — shown once per device when the first world finishes loading (`GraphicsSettings::controls_card_seen`, persisted like `has_seen_license_onboarding`, so it survives a web reload). A player-0 modal (`GameState.controls_card_open`): frees the cursor, freezes movement, closes with "Got it", Enter or Esc, then re-captures the cursor.
 - **Pause menu "Controls" button** (normal and Trial pause menus) — reopens the same card any time.
+- **Pause → Settings** includes Reduce motion and, on touch, Left-handed controls. These are the only options in Trial Settings. Leaving the panel returns to Pause. The Trial still controls the difficulty, Save and Creative restrictions (Spec 03 §9.4a).
 - **Free-play H help sheet** — built from the same tables (`controls::help_sheet_text`), replacing the hand-written cheat-sheet.
 
 **Platform.** A touch device uses the touch table (`touch_input::is_touch_device()`, from `navigator.maxTouchPoints` on the web and always true on Android). For other devices, the Controls card shows pad bindings if player one used a pad to enter the world and it is still connected. The default is keyboard and mouse. H continues to show the keyboard guide on desktop. On the pad card the Survival field guide starts expanded below the bindings. D-pad up and down scroll, A and B dismiss. The card takes its own seat's input and blocks joining, so a dismissal cannot seat another player or toggle inventory. A keyboard player alone may also dismiss the card with the unassigned first pad.

@@ -192,3 +192,34 @@ fn left_handed_plan_and_steps_labels_trigger_only_the_action_they_name() {
     touch.on_touch_start(7, pause.x * 3.0, pause.y * 3.0);
     assert!(touch.take_pause_pressed());
 }
+
+#[test]
+fn reduce_motion_rain_cue_leaves_both_control_layouts_and_the_view_clear() {
+    for (w, h) in [
+        (580.0, 320.0),
+        (765.0, 344.0),
+        (766.0, 336.0),
+        (866.0, 387.0),
+        (768.0, 576.0),
+        (576.0, 768.0),
+        (320.0, 580.0),
+        (387.0, 866.0),
+    ] {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+        for layout in [TouchLayout::Standard, TouchLayout::LeftHanded] {
+            let badge = layout.rain_cue(w, h);
+            assert!(screen.contains_rect(badge));
+            assert!(!badge.intersects(objective_rect(w, h)));
+            assert!(!badge.intersects(layout.place_rect(w, minimap_rect(w, h))));
+            assert!(!badge.intersects(Rect::from_center_size(
+                layout.stick(w, h),
+                Vec2::splat(2.0 * joy_radius(h))
+            )));
+            assert!(!badge.contains(screen.center()));
+            for (kind, b) in layout.buttons(w, h, 1.0) {
+                let bounds = Rect::from_min_max(pos2(b.x0, b.y0), pos2(b.x1, b.y1));
+                assert!(!badge.intersects(bounds), "rain covers {kind:?} at {w}×{h}");
+            }
+        }
+    }
+}
