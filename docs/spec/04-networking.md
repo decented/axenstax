@@ -3937,13 +3937,29 @@ or finishes publishing the new pair. While the host is running, the next
 verified admission of that player takes their pending window. A reused seat
 inherits nothing. Guests have no such record.
 
+The client may never see a committed answer. Before reserving a native pack
+request other than Close, `pack_client::retain_pack_holdings` checks the
+visitor's actual Plan files, even after an earlier successful write. It
+checks each distinct complete non-bundled body in the bag, offhand, cursor
+and crafting grid once per press under the existing store lock (Spec 02
+§8.4). A missing or damaged file is repaired from the held Plan. The permanent
+held flag prevents another refused take from sweeping it, even if this press
+is later refused. The checks run sequentially with the existing 16 MiB
+encoded limit per body. A storage failure stops the request before sending.
+Close can run from a tick and moves no goods, so retains its previous check.
+Markers, ungranted offers and use history alone gain no held flag.
+
 `hosted_server::pack_tests::custody` exercises a Mirror visitor’s deposit,
 a second viewer’s stale take, a lost withdrawal reply and verified return
 after restart. Take all leaves private Plans and books in the pack. A local
 host can already hold a Plan there. Only its marker and development state
 are saved in that slot or sent in views. Dedicated startup keeps the marker.
 A client needs its own stored body to recover a private drawing and its mark.
-The test covers matching bags and normal inventory capacity. The marker-blind
+The lent-host test loses an accepted Take all result to outbox eviction, fails
+an autosave before commit and interrupts its retry during publication. A fresh
+signed join recovers the matching pack and bag, including when a damaged
+autosave forces a return to the manual save. These tests cover matching bags
+and normal inventory capacity. The marker-blind
 press digest, reverse overflow above and uncollected spills remain outside
 that guarantee. The two-machine owner playtest is still needed. No operated
 service, central collection, directory or age/identity input is introduced.

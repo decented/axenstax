@@ -62,9 +62,12 @@ impl Rig {
         }
         result.expect("bounded state wait reached a real PackResult")
     }
-    pub(in crate::hosted_server) fn apply(&mut self, result: &PackResult) {
+    fn acknowledge(&mut self, result: &PackResult) {
         self.joiner.applied = self.joiner.applied.max(result.window_event);
         self.joiner.client.send_to_server(&protocol::serialize_packet(protocol::PacketType::AppliedActionAck, &AppliedActionAck { session: result.action.session, epoch: result.action.epoch, life: result.action.life, through: result.action.seq, included_events: result.window_event }));
+    }
+    pub(in crate::hosted_server) fn apply(&mut self, result: &PackResult) {
+        self.acknowledge(result);
         self.hs.tick();
         assert!(self.hs.server.players[self.joiner.i].pack_flight.is_none(), "the real validated applied metadata releases the flight");
     }

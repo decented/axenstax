@@ -3,6 +3,38 @@ use crate::{container_window::{ContainerTarget, SharedContainer}, item::{Item, I
 #[cfg(test)]
 mod tests;
 
+/// A dropped reply can leave only the host's marker at the next join.
+/// Keep actual holdings before sending, never a proposed copy or use history.
+/// Close moves no goods and can be retried by the tick, so keep its existing
+/// lightweight check. The browser has no native store or joined play.
+pub(crate) fn retain_pack_holdings<'a>(
+    held: impl Iterator<Item = &'a ItemStack>,
+    operation: &PackOperation,
+) -> Result<(), String> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = operation;
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut covered = std::collections::BTreeSet::new();
+    for stack in held {
+        let Item::Plan(body) = &stack.item else { continue };
+        if body.marker.is_some() { continue; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if !matches!(operation, PackOperation::Close { .. }) {
+            // Bundled bodies need no file. Check each other body once per
+            // press, even after a successful earlier write in this process.
+            if covered.is_empty() {
+                covered.extend(crate::plan_store::builtin_plans().each_ref().map(crate::plan::marker));
+            }
+            if covered.insert(crate::plan::marker(body)) {
+                crate::plan_store::keep_held(body)?;
+            }
+            continue;
+        }
+        crate::plan_store::remember_checked(body, 0)?;
+    }
+    Ok(())
+}
+
 fn remember_window(view: &WindowMut, uses: &crate::use_edits::SentUses) -> Result<(), String> {
     for stack in view.inv.slots_iter().flatten().chain(view.offhand.iter()).chain(view.cursor.iter()).chain(view.grid.iter().flatten().flatten()) {
         if let Item::Plan(body) = &stack.item { crate::plan_store::remember_checked(body, 0)?; }
@@ -135,12 +167,10 @@ impl crate::GameState {
         if self.window_inbox.add_bounded(Vec::new(), Vec::new(), Vec::new(), (external.0, external.1.saturating_add(self.chunk_intake.carried_metadata_bytes()))).is_err() { return false; }
         let p = &self.players[pidx];
         let held = p.inventory.slots_iter().flatten().chain(p.offhand.iter()).chain(p.crafting_ui.cursor_item.iter()).chain(p.crafting_ui.grid.iter().flatten().flatten());
-        for stack in held {
-            if let Item::Plan(body) = &stack.item && let Err(error) = crate::plan_store::remember_checked(body, 0) {
-                log::warn!("Pack request could not retain its private Plan: {error}");
-                self.toast = Some(("A local Plan could not be saved; try again.".into(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
-                return false;
-            }
+        if let Err(error) = retain_pack_holdings(held, &operation) {
+            log::warn!("Pack request could not retain its private Plan: {error}");
+            self.toast = Some(("Can't keep your Plan. Check local storage and try again.".into(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
+            return false;
         }
         for body in self.sent_uses.private_plans() {
             if let Err(error) = crate::plan_store::remember_checked(body, 0) { log::warn!("Pack request could not retain use history: {error}"); return false; }

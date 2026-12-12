@@ -14,6 +14,7 @@ use crate::{
     window_events::{EffectiveWindow, effective_window},
 };
 
+mod lent;
 mod store;
 
 const STOCK: u8 = 11;
@@ -114,15 +115,24 @@ fn on_client<T>(who: [u8; 32], f: impl FnOnce() -> T) -> T {
 }
 
 fn connect(hs: &mut HostedServer, who: [u8; 32], binding: u8) -> (Joiner, ClientModel) {
+    connect_with(hs, who, binding, HostedServer::tick)
+}
+
+fn connect_with(
+    hs: &mut HostedServer,
+    who: [u8; 32],
+    binding: u8,
+    mut tick: impl FnMut(&mut HostedServer),
+) -> (Joiner, ClientModel) {
     let binding = Some([binding; 32]);
     let client = hs.attach_test_remote_with_binding(binding);
     tests::send_signed_join(&client, who, binding);
-    hs.tick();
+    tick(hs);
     let initial = tests::initial_packets(&client);
     let host_root = save::worlds_root();
     let actor = on_client(who, || {
         tests::install_initial_personal(hs, &client, &initial, |hs| {
-            save::with_worlds_root(&host_root, || hs.tick());
+            save::with_worlds_root(&host_root, || tick(hs));
         })
     });
     let accept = initial.accept;
@@ -161,6 +171,12 @@ fn open(rig: &mut Rig, model: &mut ClientModel, who: [u8; 32]) -> PackView {
         .get::<&crate::entity::Position>(rig.entity)
         .unwrap()
         .0;
+    face_steed(rig, pos);
+    let request = rig.press(model, PackOperation::Open);
+    answer(rig, model, who, request, ActionFate::Accepted)
+}
+
+fn face_steed(rig: &mut Rig, pos: glam::Vec3) {
     let sp = &mut rig.hs.server.players[rig.joiner.i];
     sp.player.pos = pos + glam::Vec3::Z * 1.5;
     sp.player.velocity = glam::Vec3::ZERO;
@@ -169,8 +185,6 @@ fn open(rig: &mut Rig, model: &mut ClientModel, who: [u8; 32]) -> PackView {
         .normalize()
         .y
         .asin();
-    let request = rig.press(model, PackOperation::Open);
-    answer(rig, model, who, request, ActionFate::Accepted)
 }
 
 fn click(view: &PackView, click: ContainerClick) -> PackOperation {
@@ -220,24 +234,34 @@ fn pushed(joiner: &Joiner, before: &PackView) -> PackView {
 
 fn fixture(tag: &str, host: &Drawing, visitor: &Drawing) -> (Rig, ClientModel) {
     let mut rig = Rig::new(tag, InventoryMode::Mirror);
-    let mut pack = store::local_cargo(host);
-    pack.slots[1] = Some(ItemStack::new_block(block::OAK_PLANKS, STOCK - CARRIED));
+    let pack = cargo(host);
     rig.hs
         .server
         .ecs
         .get::<&mut HorseData>(rig.entity)
         .unwrap()
         .pack = Some(pack);
+    let model = bag(&mut rig, visitor);
+    (rig, model)
+}
+
+fn cargo(host: &Drawing) -> ChestData {
+    let mut pack = store::local_cargo(host);
+    pack.slots[1] = Some(ItemStack::new_block(block::OAK_PLANKS, STOCK - CARRIED));
+    pack
+}
+
+fn bag(rig: &mut Rig, visitor: &Drawing) -> ClientModel {
     // Seed already-owned goods. From here every change goes through the
     // ordinary signed action and its result, or a real initial inventory sync.
     let sp = &mut rig.hs.server.players[rig.joiner.i];
     sp.inventory
         .set_slot(1, Some(ItemStack::new_block(block::OAK_PLANKS, CARRIED)));
     sp.inventory.set_slot(7, Some(visitor.stack(false)));
-    let mut model = ClientModel::of(&rig, InventoryMode::Mirror);
+    let mut model = ClientModel::of(rig, InventoryMode::Mirror);
     model.w.inv.set_slot(7, Some(visitor.stack(true)));
     on_client(KEY, || plan_store::remember_checked(&visitor.0, 0).unwrap());
-    (rig, model)
+    model
 }
 
 fn packed_steed(ecs: &hecs::World) -> hecs::Entity {
