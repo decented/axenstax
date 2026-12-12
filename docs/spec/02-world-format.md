@@ -3358,7 +3358,12 @@ against the slice before allocating.
     `world_open::autosave_is_newer`): neither file records when it was saved, and
     each is written whole by tmp + rename, so their modification times are
     compared — strictly later wins, a tie goes to `world.dat`, and when either time
-    can't be read the autosave goes first (the old rule). An autosave OLDER than
+    can't be read the autosave goes first (the old rule). A new native writer
+    with both copies present orders its updated file strictly after the other
+    before committing the journal. If their times collide or the clock has
+    moved back, set and check a representable later time. A failure rolls the
+    write back. A save that supersedes the autosave removes it as part of the
+    same transaction. An autosave OLDER than
     `world.dat` is stale (a save that committed but failed later, on a build that
     didn't yet drop it at the commit; or a dedicated-server save, which never
     clears one): it used to be preferred anyway, rolling the newer save back. It

@@ -215,6 +215,38 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     Ok(())
 }
 
+/// Make the generation being committed distinguishable from its peer.
+/// The filesystem can assign identical times to two renames, and a
+/// clock adjustment can even give the later write an older time. Keep
+/// the existing reader rule for saves written by earlier versions.
+fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), String> {
+    // A superseding save removes the autosave before committing.
+    let peer = match target {
+        Target::Autosave => root.join("world.dat"),
+        Target::Manual | Target::Dedicated => root.join("autosave/world.dat"),
+        Target::Supersede => return Ok(()),
+    };
+    let previous = match fs::metadata(&peer).and_then(|meta| meta.modified()) {
+        Ok(previous) => previous,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(err(&peer, error)),
+    };
+    let file = fsync::open_written(&mut fs::OpenOptions::new(), path)
+        .map_err(|error| err(path, error))?;
+    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(path, error));
+    if modified()? > previous {
+        return Ok(());
+    }
+    for offset in [std::time::Duration::from_nanos(1), std::time::Duration::from_secs(2)] {
+        let next = previous.checked_add(offset).ok_or_else(|| err(path, "save time is out of range"))?;
+        file.set_modified(next).map_err(|error| err(path, error))?;
+        if modified()? > previous {
+            return fsync::sync_written(&file).map_err(|error| err(path, error));
+        }
+    }
+    Err(err(path, "could not order the save timestamps"))
+}
+
 fn sync_live(root: &Path, target: Target) -> Result<(), String> {
     let dir = target.dir(root);
     sync(&dir.join("chunks"))?;
@@ -428,7 +460,9 @@ pub(crate) fn write(
                 interrupt(Cut::Chunk(written))?;
             }
         }
-        save::write_atomic(&dir.join("world.dat"), encoded)?;
+        let data = dir.join("world.dat");
+        save::write_atomic(&data, encoded)?;
+        order_world_data(root, target, &data)?;
         #[cfg(test)]
         interrupt(Cut::Data)?;
         if let Some(meta) = meta {
