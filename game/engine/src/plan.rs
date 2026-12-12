@@ -633,8 +633,7 @@ pub struct CommitResult {
 ///
 /// `parent_plan` is `Some(_)` only when the user has the "Mark as
 /// derivative" checkbox ticked AND a parent was detected at capture
-/// time — caller looks the plan up from inventory at the
-/// `pending.parent_match` hotbar slot.
+/// time. The caller checks the original Master against the bag again.
 #[cfg(test)]
 fn commit_capture(
     world: &mut World,
@@ -722,6 +721,24 @@ pub struct PlanCaptureCandidate {
     pub tile_positions: Vec<(i32, i32, i32)>,
 }
 
+/// The Master the player actually saw. A slot can change while a modal
+/// is open, and even two Plans with the same design hash can have different
+/// marks and ancestors. Keep one bounded snapshot until Confirm.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureParent {
+    slot: usize,
+    original: Box<PlanData>,
+}
+
+impl CaptureParent {
+    fn still_held(&self, inventory: &crate::inventory::Inventory) -> bool {
+        matches!(
+            inventory.slot(self.slot).map(|s| &s.item),
+            Some(crate::item::Item::Plan(plan)) if plan.is_master && plan == self.original.as_ref()
+        )
+    }
+}
+
 /// Spec 24 Phase 5 — transient state for the Capture egui dialog. Lives
 /// on `PlayerSlot.pending_capture: Option<PendingCapture>` between the
 /// right-click that triggers capture and the player's Confirm/Cancel on
@@ -729,14 +746,46 @@ pub struct PlanCaptureCandidate {
 #[derive(Clone, Debug)]
 pub struct PendingCapture {
     pub candidate: PlanCaptureCandidate,
-    /// Save-As parent detected from the player's inventory at capture
-    /// time. `Some((hotbar_slot, kind))` means a Master plan in the
-    /// player's inventory is a content-hash or 50%-block match.
-    pub parent_match: Option<(usize, ParentMatchKind)>,
+    /// Save As parent matched once, when the naming dialog opened.
+    pub parent_match: Option<CaptureParent>,
     /// Whether the player has the "Mark as derivative of «name»"
     /// checkbox checked. Defaults to `true` whenever `parent_match` is
     /// `Some`; ignored when no parent matched.
     pub mark_as_derivative: bool,
+}
+
+impl PendingCapture {
+    pub fn begin(candidate: PlanCaptureCandidate, inventory: &crate::inventory::Inventory) -> Self {
+        let plans = inventory.slots_iter().enumerate().filter_map(|(i, slot)| {
+            match &slot?.item {
+                crate::item::Item::Plan(plan) => Some((i, plan)),
+                _ => None,
+            }
+        });
+        let parent_match = detect_parent(&candidate.data, plans).and_then(|(slot, _)| {
+            let crate::item::Item::Plan(plan) = &inventory.slot(slot)?.item else { return None };
+            Some(CaptureParent { slot, original: Box::new(plan.clone()) })
+        });
+        Self { candidate, mark_as_derivative: parent_match.is_some(), parent_match }
+    }
+
+    /// Once the choice disappears, putting the old Plan back cannot opt
+    /// the author in again behind their back.
+    pub fn parent_for_display(&mut self, inventory: &crate::inventory::Inventory) -> Option<String> {
+        if let Some(parent) = &self.parent_match && parent.still_held(inventory) {
+            return Some(parent.original.name.clone());
+        }
+        self.parent_match = None;
+        self.mark_as_derivative = false;
+        None
+    }
+
+    /// A slot can also change in the frame of the press, before a redraw.
+    pub fn take_parent(&mut self, inventory: &crate::inventory::Inventory) -> Option<PlanData> {
+        self.parent_match.take()
+            .filter(|parent| self.mark_as_derivative && parent.still_held(inventory))
+            .map(|parent| *parent.original)
+    }
 }
 
 /// Why a capture refused.
@@ -3373,6 +3422,36 @@ mod tests {
         PendingCapture { candidate, parent_match: None, mark_as_derivative: false }
     }
 
+    #[test]
+    fn capture_parent_is_the_master_shown_even_with_an_identical_design_hash() {
+        let candidate = make_pending(&mut World::new()).candidate;
+        let mut master = candidate.data.clone();
+        master.name = "Old crossing".into();
+        master.derivation_chain = PlanData::debug_3x3_stone().derivation_chain;
+        let mut other = master.clone();
+        other.derivation_chain[0].plan_name = "Another bridge".into();
+        assert_eq!(content_hash(&master), content_hash(&other));
+        let stack = |plan: &PlanData| Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan.clone()), count: 1 });
+        let mut bag = crate::inventory::Inventory::new();
+        bag.set_slot(32, stack(&master));
+        let mut shown = PendingCapture::begin(candidate, &bag);
+        assert_eq!(shown.parent_for_display(&bag).as_deref(), Some("Old crossing"));
+        assert!(shown.mark_as_derivative);
+        assert_eq!(shown.clone().take_parent(&bag), Some(master.clone()));
+        let mut declined = shown.clone();
+        declined.mark_as_derivative = false;
+        assert!(declined.take_parent(&bag).is_none());
+
+        bag.set_slot(32, stack(&other));
+        bag.set_slot(1, stack(&master));
+        assert!(shown.clone().take_parent(&bag).is_none(), "a swap on the Confirm frame");
+        assert!(shown.parent_for_display(&bag).is_none(), "a swap before the next redraw");
+        assert!(!shown.mark_as_derivative);
+        bag.set_slot(32, stack(&master));
+        assert!(shown.parent_for_display(&bag).is_none());
+        assert!(shown.take_parent(&bag).is_none());
+    }
+
     /// Tier 3 S6a (decision 11) — a new capture carries `PlanLicense::default()` whatever the slot last chose:
     /// the naming dialog has no picker any more (two frames of it are drawn here) and nothing reads the slot's
     /// old choice.
@@ -3465,7 +3544,6 @@ mod tests {
         let mut world = World::new();
         let mut pending = make_pending(&mut world);
         pending.mark_as_derivative = true;
-        pending.parent_match = Some((0, ParentMatchKind::ContentHash));
 
         // Parent has two chain links — when derivative is committed,
         // the new plan should have 3 chain entries.
@@ -3501,7 +3579,6 @@ mod tests {
         let mut world = World::new();
         let mut pending = make_pending(&mut world);
         pending.mark_as_derivative = false;
-        pending.parent_match = Some((0, ParentMatchKind::ContentHash));
         let parent = PlanData::debug_3x3_stone();
         let mut inventory = crate::inventory::Inventory::new();
         let result = commit_capture(&mut world, &mut inventory, &pending, Some(&parent));

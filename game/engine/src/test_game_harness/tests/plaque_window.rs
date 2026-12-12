@@ -447,11 +447,7 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_drops_the_derived_fr
     let copy = crate::plan_wash::washed(&master);
     assert!(!copy.is_master, "a plaque copy is never a Master");
     hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master), count: 1 }));
-    hg.state.players[0].pending_capture = Some(crate::plan::PendingCapture {
-        candidate,
-        parent_match: Some((3, crate::plan::ParentMatchKind::ContentHash)),
-        mark_as_derivative: true,
-    });
+    hg.state.players[0].pending_capture = Some(crate::plan::PendingCapture::begin(candidate, &hg.state.players[0].inventory));
     hg.frames(3);
     let boxed = |hg: &HeadlessGame| painted(hg).iter().any(|(t, _, _)| t.starts_with("Mark as derivative of"));
     let p = hg.state.players[0].pending_capture.as_ref().expect("the dialog is open");
@@ -459,6 +455,6 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_drops_the_derived_fr
     hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(copy), count: 1 }));
     hg.frames(2);
     let p = hg.state.players[0].pending_capture.as_ref().expect("still open");
-    assert_eq!((p.parent_match, p.mark_as_derivative), (None, false), "the copy is no parent");
+    assert_eq!((p.parent_match.as_ref(), p.mark_as_derivative), (None, false), "the copy is no parent");
     assert!(!boxed(&hg), "the box is gone on the next redraw");
 }

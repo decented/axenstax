@@ -18447,26 +18447,9 @@ impl super::GameState {
                         match crate::blueprint_attach::paper_tile_under(&self.world, (pos[0], pos[1], pos[2])) {
                             Some(tile) => match crate::plan::capture(&self.world, tile, mode) {
                                 Ok(candidate) => {
-                                    // Detect a Save-As parent before opening the dialog so
-                                    // the modal can default the derivative checkbox.
-                                    let parent_match = {
-                                        let inv = &self.players[pidx].inventory;
-                                        let plans: Vec<(usize, &crate::plan::PlanData)> = inv
-                                            .slots_iter()
-                                            .enumerate()
-                                            .filter_map(|(i, slot)| match slot.map(|s| &s.item) {
-                                                Some(crate::item::Item::Plan(p)) => Some((i, p)),
-                                                _ => None,
-                                            })
-                                            .collect();
-                                        crate::plan::detect_parent(&candidate.data, plans.iter().copied())
-                                    };
+                                    let player = &mut self.players[pidx];
                                     crate::text_prompt::invalidate_draft();
-                                    self.players[pidx].pending_capture = Some(crate::plan::PendingCapture {
-                                        candidate,
-                                        parent_match,
-                                        mark_as_derivative: parent_match.is_some(),
-                                    });
+                                    player.pending_capture = Some(crate::plan::PendingCapture::begin(candidate, &player.inventory));
                                     // Bugfix: free the mouse so the capture dialog
                                     // is clickable (every other modal does this on
                                     // open; without it the cursor stayed locked and
@@ -23652,45 +23635,17 @@ impl super::GameState {
                 // Spec 24 Phase 5 — Capture dialog. Tier 3 S6a (decision 11): no first-time licence
                 // screen precedes it; the naming dialog opens at once.
                 {
-                    // Build parent_name for the dialog's checkbox label.
-                    let parent_name: Option<String> = self.players[pidx]
-                        .pending_capture
-                        .as_ref()
-                        .and_then(|p| p.parent_match)
-                        .and_then(|(slot_idx, _kind)| {
-                            self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                                // Tier 3 S6a (decision 1): rechecked as the parent is resolved for
-                                // display: the slot can now hold a non-Master (a plaque copy).
-                                if let crate::item::Item::Plan(pd) = &s.item
-                                    && pd.is_master
-                                {
-                                    Some(pd.name.clone())
-                                } else {
-                                    None
-                                }
-                            })
-                        });
-
-                    // The matched slot no longer holds a Master: no "derived from" box from this redraw on.
-                    if parent_name.is_none()
-                        && let Some(p) = self.players[pidx].pending_capture.as_mut()
-                    {
-                        p.parent_match = None;
-                        p.mark_as_derivative = false;
-                    }
-                    let pending_clone_for_outcome = {
-                        let pending = self.players[pidx].pending_capture.as_mut().unwrap();
-                        crate::plan_ui::show_capture_dialog(
-                            &self.renderer.egui.ctx,
-                            &screen.viewport,
-                            pidx,
-                            pending,
-                            parent_name.as_deref(),
-                            &self.registry,
-                        )
-                    };
-
-                    match pending_clone_for_outcome {
+                    let player = &mut self.players[pidx];
+                    let pending = player.pending_capture.as_mut().unwrap();
+                    let parent_name = pending.parent_for_display(&player.inventory);
+                    match crate::plan_ui::show_capture_dialog(
+                        &self.renderer.egui.ctx,
+                        &screen.viewport,
+                        pidx,
+                        pending,
+                        parent_name.as_deref(),
+                        &self.registry,
+                    ) {
                         crate::plan_ui::CaptureDialogOutcome::InProgress => {}
                         crate::plan_ui::CaptureDialogOutcome::Cancelled => {
                             self.players[pidx].pending_capture = None;
@@ -26167,31 +26122,9 @@ impl super::GameState {
             ));
             return;
         }
-        // Look up parent plan if Save-As ticked.
-        let parent_plan: Option<crate::plan::PlanData> = self.players[pidx]
-            .pending_capture
-            .as_ref()
-            .and_then(|p| {
-                if p.mark_as_derivative {
-                    p.parent_match.and_then(|(slot_idx, _)| {
-                        self.players[pidx].inventory.slot(slot_idx).and_then(|s| {
-                            // Tier 3 S6a (decision 1): a Save As parent is a Master, rechecked at
-                            // commit (the slot may have changed since the match).
-                            if let crate::item::Item::Plan(pd) = &s.item
-                                && pd.is_master
-                            {
-                                Some(pd.clone())
-                            } else {
-                                None
-                            }
-                        })
-                    })
-                } else {
-                    None
-                }
-            });
-        // Take the pending so commit can consume it.
-        let mut pending = self.players[pidx].pending_capture.take().unwrap();
+        let player = &mut self.players[pidx];
+        let mut pending = player.pending_capture.take().unwrap();
+        let parent_plan = pending.take_parent(&player.inventory);
         // Tier 3 books — a typed Plan name is player writing others can read: past the writing gate,
         // else the name the capture gave it.
         {

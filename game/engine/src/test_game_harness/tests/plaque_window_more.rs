@@ -216,7 +216,7 @@ fn paper_capture(hg: &mut HeadlessGame, name: &str) -> crate::plan::PendingCaptu
     hg.state.world.set_block(x, y + 1, z, block::STONE);
     let mut candidate = crate::plan::capture(&hg.state.world, (x, y, z), "survival").expect("a capture");
     candidate.data.name = name.into();
-    crate::plan::PendingCapture { candidate, parent_match: Some((3, crate::plan::ParentMatchKind::ContentHash)), mark_as_derivative: true }
+    crate::plan::PendingCapture::begin(candidate, &hg.state.players[0].inventory)
 }
 
 #[test]
@@ -285,6 +285,19 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_
     assert_eq!(b.derivation_chain.len(), 1, "a copy in the slot at Confirm: no parent, the capture's own link only");
     let inherited = |l: &DerivationLink| copy.derivation_chain.iter().any(|c| c.plan_hash == l.plan_hash) || l.plan_name == "The Master";
     assert!(!b.derivation_chain.iter().any(inherited), "nothing of the copy's lineage");
+
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+    let mut pending = paper_capture(&mut hg, "Leg Substitution");
+    assert_eq!(pending.parent_for_display(&hg.state.players[0].inventory).as_deref(), Some("The Master"));
+    hg.state.players[0].pending_capture = Some(pending);
+    let mut other = master.clone();
+    other.derivation_chain[0].plan_name = "Wrong ancestry".into();
+    assert_eq!(crate::plan::content_hash(&master), crate::plan::content_hash(&other));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(other), count: 1 }));
+    hg.state.confirm_capture(0);
+    let c = committed(&hg, "Leg Substitution");
+    assert_eq!(c.derivation_chain.len(), 1, "another Master in the slot cannot supply its lineage");
+    assert_eq!(c.derivation_chain[0].plan_name, c.name);
 }
 
 /// Decision 11's removals, as drawn: no licence label, picker or first-time licence screen.
