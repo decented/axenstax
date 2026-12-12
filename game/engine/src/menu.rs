@@ -3893,7 +3893,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         )
                         .min_size(DIFFICULTY_BUTTON_MIN)
                         .fill(if is_current { egui::Color32::from_rgb(35, 38, 50) } else { egui::Color32::from_rgb(22, 25, 32) })
-                        .stroke(if is_current { egui::Stroke::new(2.0, brand::LANTERN) } else { egui::Stroke::new(1.0, brand::BORDER) })
+                        .stroke(if is_current { egui::Stroke::new(2.0_f32, brand::LANTERN) } else { egui::Stroke::new(1.0_f32, brand::BORDER) })
                         .corner_radius(egui::CornerRadius::same(4));
                         if ui.add(btn).clicked() && !is_current {
                             *difficulty = level;

@@ -1706,7 +1706,7 @@ fn paint_result_arrow(painter: &egui::Painter, rect: egui::Rect) {
     let c = rect.center();
     let half = rect.width().min(rect.height()) * 0.43;
     let tip = c + egui::vec2(half, 0.0);
-    let stroke = egui::Stroke::new(2.0, crate::brand::STONE);
+    let stroke = egui::Stroke::new(2.0_f32, crate::brand::STONE);
     painter.line_segment([c - egui::vec2(half, 0.0), tip], stroke);
     for side in [-1.0, 1.0] {
         painter.line_segment([tip, tip + egui::vec2(-half * 0.72, side * half * 0.72)], stroke);
@@ -1736,7 +1736,7 @@ fn paint_equipment_outline(painter: &egui::Painter, rect: egui::Rect, kind: ArmS
         let outline = points.iter().map(|&(x, y)| {
             rect.center() + egui::vec2(x as f32 * mirror, y as f32) * (rect.width() / 48.0)
         }).collect();
-        painter.add(egui::Shape::closed_line(outline, egui::Stroke::new(1.5, crate::brand::MUTED_TEXT)));
+        painter.add(egui::Shape::closed_line(outline, egui::Stroke::new(1.5_f32, crate::brand::MUTED_TEXT)));
     };
     draw(1.0);
     if matches!(kind, ArmSlot::Boots) {
@@ -1761,7 +1761,7 @@ fn paint_shield_silhouette(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(egui::Shape::convex_polygon(
         outline,
         egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        egui::Stroke::new(1.5, crate::brand::MUTED_TEXT),
+        egui::Stroke::new(1.5_f32, crate::brand::MUTED_TEXT),
     ));
 }
 

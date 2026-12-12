@@ -427,7 +427,7 @@ fn pause_keeps_the_sky_behind_a_full_backdrop_and_marks_the_selected_difficulty(
         let normal = placed(&rig.output, "Normal").unwrap().0;
         assert!(rig.output.shapes.iter().any(|s| {
             matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains_rect(normal)
-                && r.stroke == egui::Stroke::new(2.0, brand::LANTERN))
+                && r.stroke == egui::Stroke::new(2.0_f32, brand::LANTERN))
         }), "no selection outline at {size:?}");
     }
 }

@@ -233,7 +233,7 @@ fn paint_loading(ui: &mut egui::Ui, card: Option<&LoadingCard>, progress: f32, s
         let top = bar.bottom() + status_height + gap;
         let rect = Rect::from_min_size(pos2(left, top), vec2(width, card_height));
         painter.rect_filled(rect, 12.0, brand::SURFACE);
-        painter.rect_stroke(rect, 12.0, egui::Stroke::new(1.0, brand::BORDER), egui::StrokeKind::Inside);
+        painter.rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, brand::BORDER), egui::StrokeKind::Inside);
         let mut at = pos2(left + pad, top + gap);
         for (line, after) in lines.into_iter().zip([4.0, 6.0, 0.0]) {
             let advance = line.size().y + after * scale;
