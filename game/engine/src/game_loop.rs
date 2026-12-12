@@ -18969,9 +18969,7 @@ impl super::GameState {
                             }
                         }
 
-                        let place_x = pos[0] + face[0];
-                        let place_y = pos[1] + face[1];
-                        let place_z = pos[2] + face[2];
+                        let (place_x, place_y, place_z) = crate::placement::destination(pos, face);
 
                         let existing = self.world.get_block(place_x, place_y, place_z);
                         if existing == block::AIR || existing == block::WATER {
@@ -18999,18 +18997,9 @@ impl super::GameState {
                                 ));
                             }
 
-                            // Check overlap with ALL players, not just this one
-                            let mut overlaps_any_player = false;
-                            for p in &self.players {
-                                if crate::placement::placement_blocked_by_player(
-                                    (place_x, place_y, place_z),
-                                    (p.player.pos.x, p.player.pos.y, p.player.pos.z),
-                                    would_place_solid,
-                                ) {
-                                    overlaps_any_player = true;
-                                    break;
-                                }
-                            }
+                            let overlaps_any_player = crate::placement::overlaps_any_player(
+                                &self.players, (place_x, place_y, place_z), would_place_solid,
+                            );
 
                             // Placing a solid block on the floor lands it at the
                             // player's own foot level, so aiming straight down at
@@ -24357,13 +24346,20 @@ impl super::GameState {
                             pidx,
                             aiming_wall,
                         );
-                    } else if let Some(cell) = aimed_mill
-                        && !self.handover_holds_play() && !self.players[pidx].hud_dialog_open()
+                    } else if !self.handover_holds_play() && !self.players[pidx].hud_dialog_open()
                         && (pidx != 0 || !self.island_card_open())
                     {
                         let joined = self.joined();
-                        if let Some(reading) = self.players[pidx].mill_view.read(&self.world, cell, joined, self.tick_counter) {
-                            reading.draw(&self.renderer.egui.ctx, &screen.viewport, pidx);
+                        if let Some(cell) = aimed_mill {
+                            if let Some(reading) = self.players[pidx].mill_view.read(&self.world, cell, joined, self.tick_counter) {
+                                reading.draw(&self.renderer.egui.ctx, &screen.viewport, pidx);
+                            }
+                        } else if !self.island_protects(self.players[pidx].target_block)
+                            && let Some(note) = crate::places_edge::placement_note(
+                                &self.world, &self.players, pidx, self.play_mode, joined,
+                            )
+                        {
+                            crate::hud_ui::aim::draw(&self.renderer.egui.ctx, &screen.viewport, pidx, note.to_owned());
                         }
                     }
                 } else if show_world_hint && self.players[pidx].ghost_state.is_some() {

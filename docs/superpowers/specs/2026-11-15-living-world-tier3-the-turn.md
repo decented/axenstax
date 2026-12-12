@@ -3019,6 +3019,19 @@ of the handover moved with the version (they hash `PROTOCOL_VERSION`). Spec 04 v
   `controls.rs`, the context synchronisation in `game_loop.rs`, capture and routing in `lib.rs`, and, for a toggled
   panel, the `OpenPanels` and `mouse_toggle_closes_panel` mapping. Esc and F1 to F12 stay fixed and Tab cannot be
   newly bound.
+- **Before placing across an edge.** For a local Survival seat, the in-reach crosshair shows “Placing here
+  uses no blocks” or “Placing here uses one block” on the two adjoining rows where the held material changes
+  cost. Read the hit cell plus its face normal, just as the placement arm does. Compare the current
+  `places::hooks::free_placement` at that destination with the cell across the chunk line on each applicable
+  horizontal axis. At a corner compare at most two neighbours. A diagonal alone does not qualify.
+  Show nothing when both sides agree, including when two Places both supply the material.
+  The preview covers main-hand plank, log, stone, cobblestone and iron blocks aimed against these ordinary
+  blocks or grass, dirt and worn paths. The destination must be loaded, in bounds and air, clear of local
+  bodies and outside any foreign Plot. Omit special uses, multi-cell placements, off-hand patterns and
+  joined seats. An accepted edit still decides its own cost. This is a conditional material reading and
+  never promises that a click will place a block. It takes no input and leaves inventory, cell provenance
+  and the edge and first-placement notices untouched. The mill and the preview share one hint position
+  per viewport. Dialogs, the objective, Plan guidance and notices have priority.
 - **A hotbar note**, once per seat per session and not saved: on the seat's first free placement, a toast names the
   class, "Wood is plentiful here: placing it uses none of yours." (Stone and Iron alike). It lives in a file `copy_lint`
   scans [D] (S3 spec check, 2026-11-18).

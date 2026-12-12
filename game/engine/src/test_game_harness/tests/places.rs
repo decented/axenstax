@@ -1647,6 +1647,46 @@ fn game_harness_free_placement_with_auto_refill_standalone() {
         Some("Wood is plentiful here: placing it uses none of yours."));
 }
 
+/// One stance, two adjacent floor faces. Read the actual words before
+/// each press, then check what the placement did to both bag and cell.
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_boundary_hint_matches_actual_placement_on_both_sides() {
+    for routing in both_routings() {
+        let (mut hg, feet) = boot(&format!("boundary-{routing:?}"), routing);
+        let hearth = [feet[0], feet[1], feet[2] - 3];
+        hold(&mut hg, 0, hearth_stack(1));
+        place_hearth_by_click(&mut hg, 0, hearth);
+        let key = key_of(hearth);
+        let edge = (key.cx + crate::places::state::FOOTPRINT as i32 / 2 + 1) * crate::chunk::CHUNK_SIZE as i32;
+        stand_on_pad(&mut hg, 0, [edge - 1, feet[1], feet[2]]);
+        hg.state.show_objective = false;
+        hg.state.input.cursor_captured = true;
+        hold(&mut hg, 0, ItemStack::new_block(block::OAK_PLANKS, 3));
+        for (x, free, line) in [
+            (edge, false, "Placing here uses one block"),
+            (edge - 1, true, "Placing here uses no blocks"),
+        ] {
+            pin(&mut hg, key, true);
+            hg.state.world.places.places.get_mut(&key).unwrap().rungs[1] =
+                RungState { progress: FULL, plentiful: true };
+            let at = [x, feet[1], feet[2] - 3];
+            hg.state.players[0].place_cooldown = 0;
+            hg.state.toast = None;
+            aim_floor(&mut hg, 0, at);
+            hg.frames(3);
+            assert!(shown_at(&hg, line).is_some(), "{routing:?} at {at:?}, painted {:?}", painted(&hg));
+            assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()), None);
+            assert_eq!(held_count(&hg, 0), Some(if free { 2 } else { 3 }));
+            use_press(&mut hg, 0);
+            assert_eq!(block_at(&hg, at), block::OAK_PLANKS);
+            assert_eq!(hg.state.world.is_free_cell(at[0], at[1], at[2]), free);
+            assert_eq!(held_count(&hg, 0), Some(2));
+            assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()).is_some(), free);
+        }
+    }
+}
+
 fn hamlet_for_quiet_nights(hg: &mut HeadlessGame, hearth: [i32; 3]) {
     let key = key_of(hearth);
     pin(hg, key, true);

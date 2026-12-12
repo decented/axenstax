@@ -49,6 +49,10 @@ How much a place must have depends on the pace and on the land. Plains and savan
 
 When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Visitors share these benefits too, even when they join without signing in. The browser taster plays locally.
 
+**Try a bridge across the edge.** In Survival on your own screen or the host’s, hold planks in your main hand and aim at the end of the bridge. Where Wood changes from Plentiful to short, the two rows along the edge say **Placing here uses no blocks** or **Placing here uses one block**. You can stay still and aim at each side. What matters is where the next block will land.
+
+The same hint works with logs, stone, cobblestone and iron blocks on simple building surfaces. It stays quiet away from the edge. If you joined from another device, check the Hearth for the materials available there.
+
 A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
 
 ## Iron and the Bloomery
