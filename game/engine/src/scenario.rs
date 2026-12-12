@@ -20,6 +20,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::item::MaterialId;
 
+mod touch;
+pub(crate) use touch::{trial_satoshi_touch, trial_satoshi_touch_for_display};
+
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
 /// the family so menus / official-content can label them. Open in spirit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1241,6 +1244,7 @@ pub fn event_task_label(event: &ChallengeEvent, count: u32) -> String {
 /// those lines: each route takes the next `len` lines, in order, and the task
 /// list reads "Pick a way:" then each route by name with its own steps. Empty
 /// `routes` = a plain list.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TaskList {
     pub ordered: bool,
     pub lines: Vec<String>,
@@ -1408,15 +1412,33 @@ pub fn trial_tasks_for_token(token: &str) -> Option<TaskList> {
     Some(objective_tasks(&def, trial_task_labels(token)))
 }
 
+/// The Steps panel asks for both tasks and a hint on each frame. Keep only
+/// the immutable text here. Live progress belongs to the running scenario.
+struct ChallengeText {
+    token: &'static str,
+    tasks: std::sync::OnceLock<Option<TaskList>>,
+}
+
+fn challenge_text(display: &str) -> Option<&'static ChallengeText> {
+    use std::collections::HashMap;
+    use std::sync::OnceLock;
+
+    static INDEX: OnceLock<HashMap<String, ChallengeText>> = OnceLock::new();
+    INDEX.get_or_init(|| {
+        let mut index = HashMap::new();
+        for (token, name) in challenge_listing() {
+            // Keep the first match, as in the ordered listing.
+            index.entry(name).or_insert_with(|| ChallengeText { token, tasks: OnceLock::new() });
+        }
+        index
+    }).get(display)
+}
+
 /// The authored [`TaskList`] for the active scenario, looked up by display name
 /// (the runtime holds a [`ScenarioDef`], not its token).
 pub fn trial_tasks_for_display(display: &str) -> Option<TaskList> {
-    for (token, d) in challenge_listing() {
-        if d == display {
-            return trial_tasks_for_token(token);
-        }
-    }
-    None
+    let entry = challenge_text(display)?;
+    entry.tasks.get_or_init(|| trial_tasks_for_token(entry.token)).clone()
 }
 
 /// Items a crafting trial wants you to make — their recipes auto-appear in the
@@ -1438,12 +1460,7 @@ pub fn trial_recipe_hints(token: &str) -> &'static [&'static str] {
 /// holds a [`ScenarioDef`], not its challenge token). Reverse-maps the display
 /// name → token via [`challenge_listing`], then defers to [`trial_recipe_hints`].
 pub fn trial_recipe_hints_for_display(display_name: &str) -> &'static [&'static str] {
-    for (token, display) in challenge_listing() {
-        if display == display_name {
-            return trial_recipe_hints(token);
-        }
-    }
-    &[]
+    challenge_text(display_name).map_or(&[], |entry| trial_recipe_hints(entry.token))
 }
 
 /// Player-facing help for a bundled Challenge, keyed by its `named_builtin_def`
@@ -1599,15 +1616,7 @@ pub fn challenge_help(name: &str) -> (&'static str, &'static str) {
 /// scenario that isn't a bundled challenge (e.g. a community def).
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn challenge_help_for_display(display: &str) -> (&'static str, &'static str) {
-    if load_scenario_def(ONBOARDING_JSON).map(|d| d.display_name == display).unwrap_or(false) {
-        return challenge_help("onboarding");
-    }
-    for (name, bytes) in EXPLORER_CHALLENGES {
-        if load_scenario_def(bytes).map(|d| d.display_name == display).unwrap_or(false) {
-            return challenge_help(name);
-        }
-    }
-    ("", "")
+    challenge_text(display).map_or(("", ""), |entry| challenge_help(entry.token))
 }
 
 /// Satoshi's spoken voice for a Trial, keyed by the same token as
@@ -1783,31 +1792,15 @@ pub fn trial_satoshi_end(name: &str) -> &'static str {
 /// `display_name`: match it back to a bundled-challenge token and return
 /// Satoshi's `(intro, hint)`. `("", "")` for a non-bundled scenario.
 pub fn trial_satoshi_for_display(display: &str) -> (&'static str, &'static str) {
-    if load_scenario_def(ONBOARDING_JSON).map(|d| d.display_name == display).unwrap_or(false) {
-        return trial_satoshi("onboarding");
-    }
-    for (name, bytes) in EXPLORER_CHALLENGES {
-        if load_scenario_def(bytes).map(|d| d.display_name == display).unwrap_or(false) {
-            return trial_satoshi(name);
-        }
-    }
-    ("", "")
+    challenge_text(display).map_or(("", ""), |entry| trial_satoshi(entry.token))
 }
 
 /// Satoshi's `(intro, hint, end line)` for a running scenario carrying only its
 /// `display_name`; all empty for a non-bundled scenario.
 pub fn trial_satoshi_lines_for_display(display: &str) -> (&'static str, &'static str, &'static str) {
-    if load_scenario_def(ONBOARDING_JSON).map(|d| d.display_name == display).unwrap_or(false) {
-        let (i, h) = trial_satoshi("onboarding");
-        return (i, h, trial_satoshi_end("onboarding"));
-    }
-    for (name, bytes) in EXPLORER_CHALLENGES {
-        if load_scenario_def(bytes).map(|d| d.display_name == display).unwrap_or(false) {
-            let (i, h) = trial_satoshi(name);
-            return (i, h, trial_satoshi_end(name));
-        }
-    }
-    ("", "", "")
+    let Some(entry) = challenge_text(display) else { return ("", "", "") };
+    let (intro, hint) = trial_satoshi(entry.token);
+    (intro, hint, trial_satoshi_end(entry.token))
 }
 
 /// Whether to OFFER the onboarding arc to a player arriving at the lobby.
@@ -3195,12 +3188,14 @@ mod tests {
         for (name, _d) in challenge_listing() {
             let (t, h) = challenge_help(name);
             let (i, hi) = trial_satoshi(name);
-            corpus.push_str(&format!(" {t} {h} {i} {hi} {} ", trial_satoshi_end(name)));
+            let (intro, hint) = trial_satoshi_touch(name);
+            corpus.push_str(&format!(" {t} {h} {i} {hi} {intro} {hint} {} ", trial_satoshi_end(name)));
         }
         for race in crate::trials::CATALOG {
             corpus.push_str(&format!(" {} {} ", race.blurb, race.how_to));
             let (i, hi) = trial_satoshi(race.id);
-            corpus.push_str(&format!(" {i} {hi} "));
+            let (intro, hint) = trial_satoshi_touch(race.id);
+            corpus.push_str(&format!(" {i} {hi} {intro} {hint} "));
         }
         let hits = crate::copy_lint::banned_in(&corpus, crate::copy_lint::BANNED_MONEY_WORDS);
         assert!(hits.is_empty(), "trial text contains banned money/earning word(s): {hits:?}");
