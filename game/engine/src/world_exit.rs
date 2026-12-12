@@ -754,6 +754,7 @@ impl crate::GameState {
         self.window_inbox.clear();
 
         // Session overlays that belong to the world being left.
+        self.play_timing.route = Default::default();
         self.scenario = None;
         self.scenario_fresh_arena = false;
         self.active_trial = None;

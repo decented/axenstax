@@ -4042,6 +4042,7 @@ impl super::GameState {
     }
 
     pub(crate) fn reset_for_world_change(&mut self) {
+        self.play_timing.route = Default::default();
         // Nothing is live until this load finishes (a close mid-load must not
         // save the half-built world over the real one).
         self.live_world = None;
@@ -10696,6 +10697,9 @@ impl super::GameState {
                         }
                         self.pause_game();
                     }
+                    GameMode::Paused { .. } if self.play_timing.route.open => {
+                        self.play_timing.route.back();
+                    }
                     GameMode::Paused { .. } => {
                         self.mode = GameMode::Playing;
                         self.reset_tick_timing();
@@ -12703,12 +12707,15 @@ impl super::GameState {
                     .as_ref()
                     .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
+            let performance = self.play_timing.route.panel(&self.renderer.egui.ctx);
             // T2-10: while this machine hosts a game, the pause menu shows its room code. Tier 3 S10a (G4b-1): both
             // hosting panels carry the one hosting page (Spec B §7.7); a chat level the host asks for is only ever
             // stricter, and reaches the host's own seat at once. The panel is drawn inside the pause menu, as the
             // last thing in its scrolling part, so it never covers a pause button (device check 2026-12-11).
             #[cfg(not(target_arch = "wasm32"))]
-            let clicked = {
+            let clicked = if let Some(action) = performance {
+                action
+            } else {
                 // The prompts' flags are copied out of `self.mode` and put back after the draw: the Plan rows
                 // below need all of `self`.
                 let (mut confirm_quit, mut confirm_creative) = (*confirm_quit, *confirm_creative);
@@ -12753,7 +12760,7 @@ impl super::GameState {
                 clicked
             };
             #[cfg(target_arch = "wasm32")]
-            let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), None);
+            let clicked = performance.unwrap_or_else(|| crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), None));
             // World handover (M-A): world settings wait while play is held.
             #[cfg(not(target_arch = "wasm32"))]
             let clicked = self.handover_gate_pause_click(clicked);
@@ -12762,9 +12769,13 @@ impl super::GameState {
             }
 
             match clicked {
-                crate::menu::PAUSE_RESUME => {
+                crate::menu::PAUSE_OPEN_PERFORMANCE => self.play_timing.route.inspect(),
+                crate::menu::PAUSE_RESUME | crate::menu::PAUSE_START_RUN => {
                     self.mode = GameMode::Playing;
                     self.reset_tick_timing();
+                    if clicked == crate::menu::PAUSE_START_RUN {
+                        self.play_timing.route.start();
+                    }
                     // P6 audit: a panel left open behind the pause menu (see
                     // `close_topmost_ui_panel`) must keep the cursor free —
                     // capturing it unconditionally here locked the cursor
@@ -13073,9 +13084,18 @@ impl super::GameState {
 
         // Only playing frames arrive here. Pausing, loading or losing focus
         // breaks the interval, so the next frame carries no accumulated look.
+        if self.play_timing.route.running() && (!self.window.has_focus() || self.handover_holds_play()) {
+            self.play_timing.route.interrupt();
+        }
         let frame_time = self.play_timing.frame(now);
         if let Some(dt) = frame_time.governor {
             self.tick_quality_governor(dt);
+        }
+        if self.play_timing.route.running() {
+            self.play_timing.route.display(
+                (self.renderer.width, self.renderer.height),
+                self.renderer.world_render_size(),
+            );
         }
 
         // Tick catch-up policy (`tick_catchup`): never carry more than a few
@@ -13177,7 +13197,7 @@ impl super::GameState {
             // catch-up budget. They must describe the same logical tick.
             let elapsed = tick_start.elapsed();
             tick_time_spent += elapsed;
-            self.play_timing.tick(elapsed);
+            self.play_timing.tick(elapsed, self.hosted_server.is_some());
         }
 
         // ── Per-player frame intents ─────────────────────────────────────────

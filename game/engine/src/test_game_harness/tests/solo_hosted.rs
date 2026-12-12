@@ -220,11 +220,17 @@ fn game_harness_solo_hosted_pause_stops_both_halves_and_catch_up_counts_logical_
     game.state.mode = GameMode::Playing;
     game.state.last_tick = web_time::Instant::now();
     game.state.tick_accumulator = crate::TICK_DURATION * 3;
+    game.state.play_timing.route.start();
     game.frames(1);
     let client = game.state.tick_counter - c0;
     let server = server_tick(&game) - s0;
     assert!((1..=crate::tick_catchup::MAX_BACKLOG_TICKS as u64 + 1).contains(&client), "caught up {client} ticks");
     assert_eq!(server, client, "each caught-up tick is one whole logical tick");
+    assert_eq!(
+        game.state.play_timing.route.tick_counts(),
+        (client as usize, server as usize),
+        "the local report counts one combined sample per hosted tick",
+    );
     assert_eq!(authority(&game).tick_counter, a0 + client, "the authority's clock stepped once per logical tick");
     assert_eq!(game.state.world_time, (w0 + client as u32) % 24_000, "and so did the day clock");
 }
