@@ -4,13 +4,13 @@ Choose **Create New World → Survival → Millrace Crossing**, pick a pace and 
 
 ## First evening
 
-Face the broken bridge. On your left there’s bread, a pick, a fishing rod, boards and track in the chest under the orange light. The fire has a little fuel left. The chest is shared and the supplies are finite.
+Walk down the grassy steps towards the cart. The bridge breaks off just short of the two lamps. On your left there’s bread, a pick, a fishing rod, boards and track in the chest under the orange light. The fire has a little fuel left. The chest is shared and the supplies are finite.
 
-You can walk round the left bank with dry feet. For a quick footbridge, fit two boards end to end into the gap. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
+For a dry walk round the left bank, go through the doorway beside the fire and follow the flat stones out onto the grass. For a quick footbridge, fit two boards end to end into the gap. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
 
 ## Run the mill
 
-Climb the right bank to the high timber frame. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.
+Climb the right bank to the wheel under the steep slate roof. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.
 
 Take the steps down. The chest **on top of the Stone Mill** gets one cobblestone about every five seconds while it runs. Leave the natural rock under the mill in place. You could build a stone bridge, or use eight cobblestones around a campfire to make a [Hearth](the-hearth.md).
 
@@ -20,8 +20,8 @@ Stand at the far end of the bridge with the fire behind you. There’s a pale bo
 
 | Lay track on | Where the cart stops |
 |---|---|
-| Left board | The covered landing. Walk out onto the low jetty to fish. |
-| Right board | The quarry rim above the mill. |
+| Left board | The low landing under blue and white bunting. Walk out onto the jetty to fish. |
+| Right board | The orange timber loading bay on the quarry rim above the mill. |
 | Both boards or neither | The fork. The two branches can still be walked. |
 
 Use the rail under the waiting cart with an empty hand to ride. Hold an item to send the cart on its own. A cart takes what’s in the box beside its starting rail and unloads into the box beside the last rail if there’s room. Move supplies from the mill or shelter to a trackside box yourself.

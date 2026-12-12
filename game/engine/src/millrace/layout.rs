@@ -1,7 +1,7 @@
 //! The crossing is built from the same pieces a visitor can move or replace. The two timber
 //! approaches frame an open view through the gap from the starting bank to the headrace.
 
-use super::{Cell, JETTY, RIM, SOURCE, STOPPER, Site, TRACK, cell};
+use super::{BOTHY_SIGN, Cell, JETTY, RIM, SOURCE, STOPPER, Site, TRACK, cell};
 use crate::block::{
     ACACIA_PLANKS, AIR, BERRY_BUSH_3, BIRCH_LOG, BIRCH_PLANKS, BUNTING_BLUE, BUNTING_WHITE, BlockId, COBBLESTONE,
     CORNFLOWER, CRAFTING_TABLE, DIRT, GLASS, GRASS, LANTERN, LIMESTONE, OAK_LOG, OAK_PLANKS, PAPER_LANTERN_LIGHT_BLUE,
@@ -9,6 +9,7 @@ use crate::block::{
     STONE_SLAB, WATER,
 };
 use crate::building_variants::{VShape, id_for_base};
+use crate::meta::{self, Facing};
 
 const CLEAR_TOP: i32 = 21;
 
@@ -18,11 +19,13 @@ pub(super) fn contains((x, y, n): Cell) -> bool {
 
 /// The pool's outline from the south bank to the north. A shallow shelf surrounds it, including
 /// steps out on either side of the breach. Two clear cells above the water under the intact deck.
-const POOL: [(i32, i32); 7] = [(-2, 5), (-6, 8), (-9, 10), (-10, 10), (-9, 8), (-9, 6), (-7, 3)];
+const POOL: [(i32, i32); 9] = [
+    (-2, 5), (-4, 8), (-6, 9), (-8, 10), (-9, 10), (-10, 10), (-9, 8), (-9, 6), (-7, 3),
+];
 
 fn shore_distance(x: i32, n: i32) -> i32 {
     POOL.iter().enumerate().fold(i32::MAX, |best, (row, &(lo, hi))| {
-        best.min((n - 5 - row as i32).abs() + (x - x.clamp(lo, hi)).abs())
+        best.min((n - 3 - row as i32).abs() + (x - x.clamp(lo, hi)).abs())
     })
 }
 
@@ -52,7 +55,7 @@ impl Site<'_> {
             (-3, -6, 2),
             (-2, -8, 4),
             (-1, -8, 5),
-            (0, -8, 6),
+            (0, -10, 6),
             (1, -10, 7),
             (2, -12, 8),
             (3, -12, 10),
@@ -76,8 +79,20 @@ impl Site<'_> {
             (21, 4, 11),
         ] {
             for x in west..=east {
-                if (-1..=3).contains(&x) && (n <= 4 || n >= 11) {
+                // The railway starts two steps below the grassy brow. Keep both
+                // shoulders open so the river is already visible at eye height.
+                if (-1..=3).contains(&x) && n < 0 {
+                    let high = n <= -2 && (0..=2).contains(&x);
+                    self.grade(x, n, if high { 2 } else { 1 }, GRASS);
+                    continue;
+                }
+                if n <= 1 || ((-1..=3).contains(&x) && (n == 2 || n >= 11)) {
                     self.grade(x, n, 0, GRASS);
+                    continue;
+                }
+                // A level walk beside each terminus, stepping up towards the quarry.
+                if n == 12 && x >= 4 {
+                    self.grade(x, n, if x >= 6 { 1 } else { 0 }, GRASS);
                     continue;
                 }
                 if x == -2 && n == 12 {
@@ -104,15 +119,15 @@ impl Site<'_> {
                 self.grade(x + outward * step, n, -3 + step, LIMESTONE);
             }
         }
-        for (x, n) in [(-10, 7), (-5, 5), (8, 10), (11, 8)] {
+        for (x, n) in [(-10, 7), (-7, 5), (8, 10), (11, 8)] {
             self.grade(x, n, -3, SAND);
             self.put((x, -4, n), SANDSTONE);
             self.put((x, -2, n), PAPYRUS_STAGE_3);
         }
-        for (x, n) in [(-8, 0), (-8, -1), (-4, 15), (5, 2), (4, 14)] {
+        for (x, n) in [(-8, -1), (-4, 15), (6, 0), (4, 14)] {
             self.put((x, 1, n), BERRY_BUSH_3);
         }
-        for (x, n) in [(-8, 1), (-9, 3), (-10, 4), (-3, 15), (4, 1), (6, 1)] {
+        for (x, n) in [(-8, 1), (-10, 3), (-11, 4), (-3, 15), (4, 1), (6, 1)] {
             self.put((x, 1, n), CORNFLOWER);
         }
     }
@@ -123,7 +138,14 @@ impl Site<'_> {
         let eave = id_for_base(SPRUCE_PLANKS, VShape::Slab).unwrap_or(SPRUCE_PLANKS);
         for n in -2..=4 {
             for x in -7..=-2 {
-                self.put((x, 0, n), if x == -7 { SLATE } else { SPRUCE_PLANKS });
+                // The last row is an overhang above the water.
+                if n < 4 {
+                    self.put((x, 0, n), if x == -7 { SLATE } else { SPRUCE_PLANKS });
+                }
+                // Trim the waterside corner to open a view of the landing.
+                if x == -2 && n >= 2 {
+                    continue;
+                }
                 let rise = (x + 7).min(-2 - x);
                 self.put((x, 4 + rise, n), if rise == 0 { eave } else { SPRUCE_PLANKS });
                 if rise > 0 {
@@ -132,7 +154,12 @@ impl Site<'_> {
             }
         }
         for n in -1..=3 {
-            self.post(-7, n, 1, if n == 1 { 2 } else { 3 }, LIMESTONE);
+            self.post(-7, n, if n == 0 { 3 } else { 1 }, 3, LIMESTONE);
+        }
+        // The fire sits beside a through passage. A few flat stones round
+        // the corner give way to grass that takes wear on the west bank.
+        for (x, n) in [(-8, 0), (-9, 0), (-9, 1), (-10, 2), (-11, 2), (-12, 3)] {
+            self.put((x, 0, n), LIMESTONE);
         }
         for n in [-1, 3] {
             for x in -6..=-3 {
@@ -145,9 +172,10 @@ impl Site<'_> {
         self.post(-6, 1, 1, 7, SLATE);
         self.put((-6, 8, 1), STONE_SLAB);
         self.put((-6, 1, 2), CRAFTING_TABLE);
-        self.put((-2, 3, 2), PAPER_LANTERN_ORANGE);
+        self.post(-3, 3, -3, -1, OAK_LOG);
+        self.put((-2, 3, 1), PAPER_LANTERN_ORANGE);
         self.sign(
-            (-1, 1, 3),
+            BOTHY_SIGN,
             "Millrace Crossing\nBoards and bread by the fire.\nThe left bank goes round.",
         );
     }
@@ -157,30 +185,38 @@ impl Site<'_> {
             if n == 7 || n == 8 {
                 continue;
             }
-            if (4..=11).contains(&n) {
-                for x in -1..=3 {
-                    self.put((x, 0, n), if x == 2 { SPRUCE_PLANKS } else { OAK_PLANKS });
+            if (3..=11).contains(&n) {
+                // Exposed near edge, pale end grain on the far side. From
+                // the bank the cut shows across the entire width of the deck.
+                let boards = match n {
+                    6 => SPRUCE_PLANKS,
+                    9 => BIRCH_PLANKS,
+                    _ => OAK_PLANKS,
+                };
+                for x in 0..=1 {
+                    self.put((x, 0, n), boards);
                 }
-                for x in [-1, 3] {
-                    if matches!(n, 4 | 6 | 9 | 11) {
-                        self.post(x, n, -3, 1, OAK_LOG);
-                    } else {
-                        self.put((x, 1, n), SPRUCE_FENCE_POST);
-                    }
-                }
-            } else {
-                self.put((2, 0, n), SPRUCE_PLANKS);
             }
+            self.put((2, 0, n), SPRUCE_PLANKS);
             self.put((2, 1, n), TRACK);
         }
-        // One plank still juts out over the deep side of the pool.
-        self.put((-1, 0, 7), OAK_PLANKS);
-        for (x, n) in [(-1, 4), (3, 11)] {
-            self.put((x, 2, n), LANTERN);
+        // The storm took the near parapet. Leave flush stumps at the
+        // lip, with the two intact lamps across the breach.
+        for x in [-1, 3] {
+            self.post(x, 6, -3, 0, OAK_LOG);
+            for n in 9..=11 {
+                if n == 10 {
+                    self.put((x, 0, n), OAK_PLANKS);
+                    self.put((x, 1, n), SPRUCE_FENCE_POST);
+                } else {
+                    self.post(x, n, -3, 1, OAK_LOG);
+                }
+            }
+            self.put((x, 2, 9), LANTERN);
         }
         self.put((3, 0, 0), OAK_PLANKS);
         self.sign(
-            (3, 1, 2),
+            (3, 1, 1),
             "Freight\nCarts take the load in the\nbox beside the last rail.",
         );
 
@@ -198,7 +234,14 @@ impl Site<'_> {
             if x == 1 || x == 3 {
                 self.put((x, 0, 13), BIRCH_PLANKS);
             } else {
-                self.put((x, y, 13), SPRUCE_PLANKS);
+                // Beyond the dark sleepers at the fork each branch picks up
+                // the timber of its destination.
+                let timber = match x {
+                    ..=-2 => BIRCH_PLANKS,
+                    6.. => ACACIA_PLANKS,
+                    _ => SPRUCE_PLANKS,
+                };
+                self.put((x, y, 13), timber);
                 self.put((x, y + 1, 13), TRACK);
             }
         }
@@ -278,14 +321,39 @@ impl Site<'_> {
             (12, 2, 14),
             "Quarry steps\nCobble gathers in the box\non top of the mill.",
         );
-        // High gantry and warm trim pick out the silent wheel across the pool.
-        for x in 4..=10 {
-            self.put((x, 6, 17), ACACIA_PLANKS);
-            self.put((x, 6, 18), SPRUCE_PLANKS);
+        // An open loading bay over the high box. Keep three cells free
+        // over the end rail, with the quarry steps open on the mill side.
+        for n in 12..=14 {
+            self.post(13, n, 2, 5, SPRUCE_LOG);
+            for x in 10..=13 {
+                self.put((x, 6, n), ACACIA_PLANKS);
+                self.put((x, 7, n), STONE_SLAB);
+            }
+        }
+        self.put((11, 5, 13), PAPER_LANTERN_ORANGE);
+        // A steep slate roof belongs to the quarry. Its timber frame leaves
+        // the wheel and lamp open to the bridge, even before the light comes on.
+        let slate = id_for_base(SLATE, VShape::Stairs).expect("slate stairs");
+        for x in 3..=11 {
+            let rise = (x - 3).min(11 - x);
+            let y = 6 + rise;
+            if rise > 0 {
+                self.put((x, 6, 17), ACACIA_PLANKS);
+                self.post(x, 17, 7, y - 1, if x == 7 { SPRUCE_LOG } else { LIMESTONE });
+            }
+            for n in 16..=19 {
+                let at = (x, y, n);
+                if x == 7 {
+                    self.put(at, SLATE);
+                } else {
+                    self.put(at, slate);
+                    let uphill = if x < 7 { Facing::East } else { Facing::West };
+                    self.0.set_meta(cell(at), meta::with_facing(0, uphill));
+                }
+            }
         }
         for x in [4, 10] {
-            self.post(x, 18, 3, 5, SPRUCE_LOG);
-            self.put((x, 7, 18), STONE_SLAB);
+            self.post(x, 18, 3, 6, SPRUCE_LOG);
         }
     }
 }

@@ -31,6 +31,10 @@ fn boot() -> HeadlessGame {
 
 fn snap(hg: &mut HeadlessGame, out: &Path, name: &str, view: Option<(Cell, Cell)>) {
     if let Some((from, at)) = view {
+        assert!(
+            spawn_safety::can_stand_exactly(&hg.state.world, &hg.state.registry, feet(from)),
+            "no footing for {name} at {from:?}"
+        );
         let p = &mut hg.state.players[0];
         p.player.pos = feet(from);
         p.player.velocity = Vec3::ZERO;
@@ -96,17 +100,21 @@ fn game_harness_millrace_shots() {
     let _worlds = save::WorldsRootGuard::new("millrace");
     let mut hg = boot();
     hg.ticks(2);
+    assert_eq!(hg.state.players[0].player.pos, feet(START));
+    assert_eq!(hg.state.players[0].camera.pitch, sightlines::PITCH);
     snap(&mut hg, out, "01-arrival", None);
     hg.state.write_clock(12000, 0);
     snap(&mut hg, out, "02-bothy", Some(((1, 1, 0), STORE)));
     snap(&mut hg, out, "03-west-bank", Some(((-12, 1, 7), (1, 1, 10))));
-    snap(&mut hg, out, "04-return-view", Some(((4, 1, 13), (0, 1, 2))));
-    snap(&mut hg, out, "05-spring", Some(((4, 3, 19), (7, 2, 18))));
+    snap(&mut hg, out, "04-return-view", Some(((1, 1, 11), (0, 1, 2))));
+    snap(&mut hg, out, "04a-break", Some(((1, 1, 6), (1, -1, 8))));
+    snap(&mut hg, out, "04b-west-door", Some(((-1, 1, 0), (-8, 1, 0))));
+    snap(&mut hg, out, "05-spring", Some(((5, 3, 19), STOPPER)));
     edit(&mut hg, STOPPER, block::AIR);
     hg.ticks(144);
     assert_eq!(read(&hg.state.world, LIGHT), block::ELECTRIC_LAMP_LIT);
     assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
-    snap(&mut hg, out, "06-mill", Some(((8, 2, 14), (9, 1, 17))));
+    snap(&mut hg, out, "06-mill", Some(((8, 2, 14), WHEEL)));
     snap(&mut hg, out, "07-output", Some(((12, 0, 16), OUTPUT)));
     for n in [7, 8] {
         for x in 0..=2 {
@@ -116,12 +124,12 @@ fn game_harness_millrace_shots() {
     }
     edit(&mut hg, (3, 1, 13), TRACK);
     send(&mut hg, HOME, RIM);
-    snap(&mut hg, out, "08-upper-line", Some(((6, 2, 14), RIM)));
+    snap(&mut hg, out, "08-upper-line", Some(((6, 2, 12), (10, 3, 15))));
     send(&mut hg, RIM, HOME);
     edit(&mut hg, (3, 1, 13), block::AIR);
     edit(&mut hg, (1, 1, 13), TRACK);
     send(&mut hg, HOME, JETTY);
-    snap(&mut hg, out, "09-landing", Some(((-4, 0, 14), JETTY)));
+    snap(&mut hg, out, "09-landing", Some(((-2, 0, 12), JETTY)));
     send(&mut hg, JETTY, HOME);
     edit(&mut hg, (3, 1, 13), TRACK);
     send(&mut hg, HOME, (2, 1, 13));
