@@ -3741,6 +3741,10 @@ impl super::GameState {
     /// Shared by the in-world HUD and the pause overlay, so a message raised
     /// from the pause menu — a failed Save — is seen where it was raised.
     fn draw_toast(&mut self) {
+        // The same top strip now contains the paint panel's Close button.
+        if self.skin_picker_open && self.skin_paint.is_some() && crate::touch_input::is_touch_device() {
+            return;
+        }
         if let Some((ref msg, expiry)) = self.toast {
             if Instant::now() < expiry {
                 crate::hud_ui::draw_toast_box(&self.renderer.egui.ctx, msg);
@@ -4655,7 +4659,11 @@ impl super::GameState {
                 Some(buf) => {
                     self.renderer.write_avatar_skin(&buf);
                     self.toast = Some((
-                        "Undid last paint. (X redoes)".to_string(),
+                        if crate::touch_input::is_touch_device() {
+                            "Undid last paint.".to_string()
+                        } else {
+                            "Undid last paint. (X redoes)".to_string()
+                        },
                         Instant::now() + std::time::Duration::from_secs(2),
                     ));
                 }
@@ -4868,7 +4876,10 @@ impl super::GameState {
             crate::workshop::WORKSHOP_MANNEQUIN_YAW,
             crate::workshop::AVATAR_BLOW_UP_SCALE,
         );
-        let break_held = intent.break_block;
+        // Dab belongs only to the avatar ray test. Even a miss cannot
+        // mine the backdrop or edit a nearby block.
+        let dab = pidx == 0 && self.touch.painting() && self.touch_paint_ready();
+        let break_held = intent.break_block || dab;
         let eyedrop_held = intent.workshop_eyedropper;
         let mut painted = false;
         if let Some(hit) = crate::skin_hit::ray_hit_avatar(o, d, layer, sep, true, arm) {
@@ -4902,7 +4913,7 @@ impl super::GameState {
                 intent.place_block = false;
             } else if break_held {
                 // Left-click → paint (held dye / override) or erase (empty hand).
-                let stroke_start = !self.workshop_paint_stroke_active;
+                let stroke_start = !self.workshop_paint_stroke_active || (dab && self.touch.dab_started());
                 let shift = intent.shift_down;
                 if let Some(msg) =
                     self.apply_avatar_paint(pidx, hit, layer, dye_color, stroke_start, shift)
@@ -7591,6 +7602,14 @@ impl super::GameState {
                     launch.def.display_name,
                     launch.has_fixed_arena()
                 );
+                // From the Workshop spawn the mannequin is off the left
+                // edge of a portrait phone. Turn once on this fresh launch.
+                if self.world.is_workshop && !self.joined() && crate::touch_input::is_touch_device()
+                    && crate::scenario::named_builtin_def("fresh-coat").as_ref() == Some(&launch.def)
+                    && let Some(player) = self.players.first_mut()
+                {
+                    player.face_workshop_mannequin();
+                }
                 self.start_scenario(launch.def);
                 // The scenario now runs in a fresh trial arena: it may set the
                 // bloom tempo (`place_trial::effective_bloom_time_scale`).
@@ -9710,6 +9729,40 @@ impl super::GameState {
         self.touch.set_safe_rect(rect, ppp);
     }
 
+    /// The touch shortcuts belong to the local Workshop's first seat. The
+    /// mannequin must already be locked and the ordinary edit session live.
+    fn touch_workshop_controls(&self) -> crate::touch_input::WorkshopControls {
+        use crate::touch_input::WorkshopControls;
+        let Some(seat) = self.players.first() else { return WorkshopControls::Off };
+        if !self.world.is_workshop || self.joined() || self.touch_suspended()
+            || self.handover_holds_play() || self.director_active() || seat.ghost_state.is_some()
+        {
+            return WorkshopControls::Off;
+        }
+        if seat.holding_bellows() {
+            return WorkshopControls::Bellows;
+        }
+        if let Some(session) = &self.skin_paint
+            && self.world.workshop.locked_avatar_project() == Some(session.project_id)
+        {
+            return WorkshopControls::Paint;
+        }
+        WorkshopControls::Off
+    }
+
+    pub(crate) fn touch_paint_ready(&self) -> bool {
+        self.touch_workshop_controls() == crate::touch_input::WorkshopControls::Paint
+    }
+
+    /// Both the Trial steps and the world button enter the same panel.
+    pub(crate) fn open_touch_paint_panel(&mut self) {
+        if self.touch_paint_ready() {
+            self.show_objective = false;
+            self.skin_picker_open = true;
+            self.touch.set_suspended(true);
+        }
+    }
+
     /// Hide the buttons / drop held touches when [`Self::touch_suspended`]
     /// changes. Cheap; called every frame and before each new touch is read.
     pub(crate) fn sync_touch_gate(&mut self) {
@@ -9724,6 +9777,7 @@ impl super::GameState {
             });
             self.touch.set_zoom_enabled(zoom);
             self.touch.set_positioning_plan(self.players.first().is_some_and(|p| p.ghost_state.is_some()));
+            self.touch.set_workshop_controls(self.touch_workshop_controls());
             self.touch.objective = (self.show_objective || self.active_trial.is_some() || self.scenario.is_some())
                 .then_some(self.show_objective);
         }
@@ -10668,6 +10722,9 @@ impl super::GameState {
                 }
                 if self.touch.take_pause_pressed() {
                     any_pause = true;
+                }
+                if self.touch.take_paint_pressed() && !any_pause {
+                    self.open_touch_paint_panel();
                 }
                 if self.touch.take_objective_pressed() && !any_pause && !self.touch_suspended() && !self.director_active() {
                     self.show_objective = !self.show_objective;
@@ -13660,14 +13717,7 @@ impl super::GameState {
             // The else-if guard below only clears when no plan ghost owns the
             // buffer, so we never stomp the plan handler's wireframe.
             if self.world.is_workshop {
-                let holding_bellows = self.players[pidx]
-                    .inventory
-                    .hotbar_slot(self.players[pidx].hotbar_slot)
-                    .map(|s| matches!(
-                        &s.item,
-                        crate::item::Item::Material(crate::item::MaterialId::Bellows)
-                    ))
-                    .unwrap_or(false);
+                let holding_bellows = self.players[pidx].holding_bellows();
                 if holding_bellows {
                     let eye = self.players[pidx].player.eye_pos().to_array();
                     let dir = self.players[pidx].camera.forward().to_array();
@@ -15496,16 +15546,14 @@ impl super::GameState {
             // sneak + right-click on a blown copy → collapse it; red cage → refuse
             // with a toast. The actual charging/collapsing is advanced once per
             // tick by `tick_blow_ups`, after this per-player loop. ──
-            let holding_bellows = self.players[pidx]
-                .inventory
-                .hotbar_slot(self.players[pidx].hotbar_slot)
-                .map(|s| matches!(
-                    &s.item,
-                    crate::item::Item::Material(crate::item::MaterialId::Bellows)
-                ))
-                .unwrap_or(false);
+            let holding_bellows = self.players[pidx].holding_bellows();
             if self.world.is_workshop && intent.cursor_captured
                 && holding_bellows {
+                    // A held Pump drives the same charge as a held right mouse
+                    // button. Do not turn it into repeated world-use presses.
+                    let pumping = intent.place_block
+                        || (pidx == 0 && self.touch.pumping()
+                            && self.touch_workshop_controls() == crate::touch_input::WorkshopControls::Bellows);
                     // The avatar mannequin competes with the aimed block for the
                     // Bellows: whichever is nearer wins this frame. The mannequin
                     // charges / locks / collapses exactly like a block balloon,
@@ -15541,18 +15589,18 @@ impl super::GameState {
                             crate::workshop::WORKSHOP_FLOOR_Y + 1,
                             crate::workshop::WORKSHOP_MANNEQUIN_POS[2].floor() as i32,
                         ];
-                        if intent.sneak && intent.place_block {
+                        if intent.sneak && pumping {
                             self.world.workshop.collapse_blow_up_at(corner);
-                        } else if intent.place_block {
+                        } else if pumping {
                             self.world.workshop.note_avatar_blow_up_aim(corner);
                         } else {
                             self.world.workshop.note_blow_up_release(corner);
                         }
                     } else if let Some(block) = self.players[pidx].target_block {
-                        if intent.sneak && intent.place_block {
+                        if intent.sneak && pumping {
                             // sneak + right-click → collapse the blown-up copy here.
                             self.world.workshop.collapse_blow_up_at(block);
-                        } else if intent.place_block {
+                        } else if pumping {
                             if block[1] == crate::workshop::WORKSHOP_FLOOR_Y {
                                 // Aiming the Bellows at the bare floor — there's
                                 // nothing to blow up. Guide the player to the
@@ -15692,6 +15740,10 @@ impl super::GameState {
                             grid: Default::default(),
                         });
                         self.skin_picker_open = false;
+                        // A queued button belongs to the previous session.
+                        self.pending_skin_pin = false;
+                        self.pending_skin_undo = false;
+                        self.pending_skin_redo = false;
                     }
                 // When the avatar is the locked target, painting forks to the
                 // skin pipeline (M/V/G/dye/erase on the mannequin). Block symmetry
@@ -23938,12 +23990,14 @@ impl super::GameState {
                     // show the avatar verb set (dye/G/M/V/erase/Z/P) instead of the
                     // block Paint/Sculpt hint.
                     if self.skin_paint.is_some() {
-                        crate::hud_ui::draw_workshop_avatar_edit_hint(
-                            &self.renderer.egui.ctx,
-                            &screen.viewport,
-                            pidx,
-                            self.input.bindings(),
-                        );
+                        if pidx != 0 || !crate::touch_input::is_touch_device() {
+                            crate::hud_ui::draw_workshop_avatar_edit_hint(
+                                &self.renderer.egui.ctx,
+                                &screen.viewport,
+                                pidx,
+                                self.input.bindings(),
+                            );
+                        }
                         // The paint panel (Tab) — colour wheel, all 16 dyes, the
                         // eraser and every option, so nothing needs memorising
                         // and no dye has to be in hand.
@@ -23966,7 +24020,9 @@ impl super::GameState {
                             self.pending_skin_redo |= act.redo;
                             self.pending_skin_pin |= act.pin;
                         }
-                    } else {
+                    } else if pidx != 0 || !crate::touch_input::is_touch_device()
+                        || self.world.workshop.locked_avatar_project().is_none()
+                    {
                         crate::hud_ui::draw_workshop_edit_hint(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
@@ -23987,7 +24043,16 @@ impl super::GameState {
                 // Goal 1 — scenario status badge (clock + running work score)
                 // while a scenario is active. The end-card (when ended) is drawn
                 // in the modal if/else chain above (alongside the death screen).
-                if show_trial_line && let Some(scenario) = self.scenario.as_ref() {
+                if show_trial_line && crate::touch_input::is_touch_device()
+                    && self.touch_workshop_controls() == crate::touch_input::WorkshopControls::Bellows
+                    && self.world.workshop.locked_avatar_project().is_some()
+                {
+                    // Leave the strip free the instant the player switches
+                    // slots, even if the mannequin locked on the last frame.
+                    crate::hud_ui::touch_trial::draw(
+                        &self.renderer.egui.ctx, &screen.viewport, "Tap an empty slot to use Paint.".into(),
+                    );
+                } else if show_trial_line && let Some(scenario) = self.scenario.as_ref() {
                     crate::hud_ui::draw_scenario_hud(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -28186,6 +28251,10 @@ mod effective_reach_tests {
         assert_eq!(reach_bonus_for_item_ref(ItemRef::Tool(2)), 0.0);
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "fresh_coat_tests.rs"]
+mod fresh_coat_tests;
 
 #[cfg(test)]
 mod touch_policy_tests {

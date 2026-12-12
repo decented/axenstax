@@ -80,10 +80,35 @@ paint it.
    *(Arrived from "Your look → Edit"? You're dropped straight here with that skin on the mannequin.)*
 3. Hold the **Bellows** (it's in your Workshop hotbar), aim at the mannequin, and **hold
    right-click** — it swells and **locks**, exactly like blowing up a block.
-4. **Fly around it** and paint. Press **Tab** for the paint panel — the colour wheel, a
+4. Select an empty hotbar slot to put the Bellows away.
+5. **Fly around it** and paint. Press **Tab** for the paint panel — the colour wheel, a
    **`#rrggbb` box** you can type a colour straight into, all 16 dye colours, your
    **recent colours**, the six tools and every option live in there, so you don't need
    dyes in your hotbar and there's nothing to memorise.
+
+### Fresh Coat on a phone or tablet
+
+In **Fresh Coat** you work on the skin you're wearing. **Pin** saves the changes
+to that skin. To keep a spare, duplicate the skin in **Your look** before you start.
+
+1. Tap **Hide** to put the Steps card away. Select the **Bellows** in your
+   hotbar. Aim at the mannequin and hold **Pump** for about a second. Let go
+   early and it shrinks back.
+2. When it stays big, tap an empty hotbar slot. **Pump** becomes **Paint**.
+   Tap it and pick a colour. You can also scroll to mix your own or try
+   **Limbs apart** to reach the insides of the arms.
+3. Tap **Close** to see the mannequin. Aim at a patch of skin. Tap **Dab**
+   for one mark, or hold it and drag with another finger to paint a stroke.
+   **Zoom** helps with tiny details.
+4. Reopen **Paint** for **Undo** or **Redo**. Each returns you to the
+   mannequin so you can see the change. When you're ready, tap **Pin** to
+   save and wear the skin and finish the Trial.
+
+The same controls work on the mannequin in your own Workshop. **Close** keeps
+the draft on the model. To discard it, select the Bellows, aim at the mannequin
+and hold **Sneak** while you use **Pump**.
+
+### Keyboard and mouse
 
 | Input | What it does |
 |---|---|

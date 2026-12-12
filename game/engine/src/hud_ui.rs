@@ -1719,6 +1719,9 @@ pub fn draw_workshop_avatar_edit_hint(
         });
 }
 
+#[path = "hud_ui_touch_paint.rs"]
+mod touch_paint;
+
 /// What the paint panel wants the caller to do this frame.
 #[derive(Default, Clone, Copy)]
 pub struct SkinPanelResult {
@@ -1740,6 +1743,9 @@ pub fn draw_skin_paint_panel(
     registry: &crate::block::BlockRegistry,
     keys: &Bindings,
 ) -> SkinPanelResult {
+    if crate::touch_input::TOUCH_PLATFORM && crate::craft_ui::panel::touch(ctx) {
+        return touch_paint::draw(ctx, viewport, session, registry);
+    }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let mut out = SkinPanelResult::default();
     let dim = egui::Color32::from_gray(150);
