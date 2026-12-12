@@ -62,9 +62,13 @@ command -v javac >/dev/null || { echo "ERROR: javac not on PATH (a JDK is needed
 
 echo "ABI=$ABI PROFILE=$PROFILE JOBS=$JOBS"
 
-OUT="$HERE/out"
+DEST="$HERE/out"
+mkdir -p "$DEST"
+# Keep the last working build available while the new one compiles. Only
+# publish the versioned name and switch the alias after signature verification.
+OUT="$(mktemp -d "$DEST/.apk-build.XXXXXXXX")"
+trap 'rm -rf -- "$OUT"' EXIT
 STAGE="$OUT/stage"
-rm -rf "$OUT"
 mkdir -p "$STAGE/lib/$ABI"
 
 # ── 1. Build the cdylib ────────────────────────────────────────────────────
@@ -91,7 +95,7 @@ REL_FLAG=""
 [ "$PROFILE" = "release" ] && REL_FLAG="--release"
 
 ( cd "$ENGINE" && nice -n "$NICE" cargo ndk -t "$ABI" -o "$STAGE/lib_cargo" \
-    build $REL_FLAG -j "$JOBS" )
+    build --locked $REL_FLAG -j "$JOBS" )
 
 cp "$STAGE/lib_cargo/$ABI/libaxenstax_engine.so" "$STAGE/lib/$ABI/"
 rm -rf "$STAGE/lib_cargo"
@@ -206,18 +210,22 @@ echo ">>> [6/6] apksigner ($SIGNED_WITH)"
     --ks-key-alias "$KEY_ALIAS" \
     --out "$APK" "$OUT/aligned.apk"
 
-rm -f "$OUT/unaligned.apk" "$OUT/aligned.apk" "$OUT/res.zip" "$APK.idsig"
-rm -rf "$STAGE"
+CERTIFICATES="$("$BUILD_TOOLS/apksigner" verify --print-certs "$APK")"
+printf '%s\n' "$CERTIFICATES" | grep -i 'SHA-256 digest\|DN:'
+"$BUILD_TOOLS/zipalign" -c -p 4 "$APK"
+NAME="$(basename "$APK")"
+mv -f -- "$APK" "$DEST/$NAME"
+APK="$DEST/$NAME"
 
 # Stable name for the documented adb workflow, so the recipe keeps working while
 # the published file stays versioned.
-ln -sf "$(basename "$APK")" "$OUT/axenstax.apk"
+ln -s "$NAME" "$OUT/axenstax.apk"
+mv -f -- "$OUT/axenstax.apk" "$DEST/axenstax.apk"
 
 echo
 echo "BUILT: $APK ($(du -h "$APK" | cut -f1))"
 echo "SIGNED WITH: $SIGNED_WITH"
-"$BUILD_TOOLS/apksigner" verify --print-certs "$APK" | grep -i 'SHA-256 digest\|DN:' || true
 echo
-echo "  adb install -r $OUT/axenstax.apk"
+echo "  adb install -r $DEST/axenstax.apk"
 echo "  adb shell am start -n com.axenstax.game/.AxenstaxActivity"
 echo "  adb logcat -s axenstax:V"
