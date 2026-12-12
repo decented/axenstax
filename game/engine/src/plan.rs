@@ -620,10 +620,8 @@ pub struct CommitResult {
     /// didn't change, and attachments don't sync as block changes — same
     /// posture as wallpaper).
     pub tile_positions: Vec<(i32, i32, i32)>,
-    /// `true` if the new `Item::Plan(_)` fit into the player's
-    /// inventory. `false` = full inventory; caller shows a toast and
-    /// the tiles are already-consumed (paper is locked in regardless —
-    /// see Spec 24 §"Paper economy"). The plan is dropped.
+    /// A refused capture leaves the paper on the floor. The caller must
+    /// only store, mark and announce a Plan that entered the bag.
     pub plan_inserted: bool,
 }
 
@@ -678,21 +676,20 @@ pub fn commit_capture_with_paper(
         plan_hash: hash,
     });
 
-    // Consume the BlueprintBlank top-attachment from each tile, leaving
-    // the player's floor block intact. No refund (paper locked in per
-    // the 2026-05-20 amendment + Spec 24 §"Paper economy").
-    if consume_paper { remove_capture_paper(world, &pending.candidate.tile_positions); }
-
-    // Insert plan into inventory.
+    // A Plan occupies one slot. Only spend the laid paper once the bag
+    // has accepted the whole item, even if a caller skipped the room check.
     let stack = crate::item::ItemStack {
         item: crate::item::Item::Plan(data.clone()),
         count: 1,
     };
     let inserted = inventory.add_item(stack).is_none();
+    if inserted && consume_paper {
+        remove_capture_paper(world, &pending.candidate.tile_positions);
+    }
 
     CommitResult {
         committed_plan: data,
-        tile_positions: pending.candidate.tile_positions.clone(),
+        tile_positions: if inserted { pending.candidate.tile_positions.clone() } else { Vec::new() },
         plan_inserted: inserted,
     }
 }
@@ -3525,15 +3522,25 @@ mod tests {
             );
         }
         let result = commit_capture(&mut world, &mut inventory, &pending, None);
-        // Attachment is still consumed — paper is gone regardless — but
-        // the player's floor block survives (R3b floor fix).
-        assert_eq!(world.get_block(0, 70, 0), block::DIRT);
-        assert_eq!(
-            world.face_attachment_at((0, 70, 0), crate::mesh::Face::Top.index()),
-            None
-        );
-        // Plan was not inserted.
         assert!(!result.plan_inserted);
+        assert!(result.tile_positions.is_empty());
+        let top = crate::mesh::Face::Top.index();
+        for &pos in &pending.candidate.tile_positions {
+            assert_eq!(world.get_block(pos.0, pos.1, pos.2), block::DIRT);
+            assert!(matches!(world.face_attachment_at(pos, top), Some(crate::world::FaceAttachment::BlueprintBlank)));
+        }
+        inventory.set_slot(35, None);
+        let candidate = capture(&world, (0, 70, 0), "survival").expect("paper can still be stamped");
+        let retry = PendingCapture { candidate, ..pending };
+        let saved = commit_capture(&mut world, &mut inventory, &retry, None);
+        assert!(saved.plan_inserted);
+        assert_eq!(saved.tile_positions.len(), 2);
+        for &pos in &saved.tile_positions {
+            assert_eq!(world.face_attachment_at(pos, top), None);
+            assert_eq!(world.get_block(pos.0, pos.1, pos.2), block::DIRT);
+        }
+        assert_eq!(inventory.slot(35).unwrap().item, crate::item::Item::Plan(saved.committed_plan));
+        assert!(capture(&world, (0, 70, 0), "survival").is_err());
     }
 
     // ─── Spec 24 Phase 9 — placement validation ──────────────────────

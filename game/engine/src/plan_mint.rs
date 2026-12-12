@@ -16,9 +16,8 @@
 //!   then tells the server what it minted and what it spent, routed and
 //!   ordered as a Q-drop is (`GameState::send_request`, never answered). The
 //!   server mirrors it by the client's steps in the client's order
-//!   ([`mirror_mint`]). A mint that wouldn't fit the joined client's bag is
-//!   refused before anything happens ([`plan_fits`]); single-player keeps its
-//!   own full-bag rules.
+//!   ([`mirror_mint`]). Every seat checks the bag has room before
+//!   committing a capture ([`plan_fits`]).
 //! - **A hang is a use edit** (`use_edits::UseKind::HangPrint`): its tag's
 //!   `used` is the Plan by marker, and the server takes the placeholder.
 //!
@@ -74,13 +73,11 @@ impl MintSource {
     }
 }
 
-/// What a joined client toasts when a mint wouldn't fit its bag.
+/// What a player sees when a Plan would not fit in their bag.
 pub const MAKE_ROOM_TOAST: &str = "Make room for the Plan first";
 
 /// Would a minted Plan fit `inv` by the client's `Inventory::add_item` (a Plan
-/// never stacks, so: is any of the 36 slots empty)? A joined client asks
-/// before it mints, so a mint never needs the full-bag fallbacks
-/// single-player keeps (a commit's lost Plan, an art capture's plain place).
+/// never stacks, so: is any of the 36 slots empty)?
 pub fn plan_fits(inv: &Inventory) -> bool {
     inv.slots_iter().any(|s| s.is_none())
 }

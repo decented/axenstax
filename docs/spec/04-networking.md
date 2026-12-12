@@ -2908,8 +2908,8 @@ so it never crosses the wire: a joiner's Plans are tracked BY MARKER
   client's bag is refused BEFORE anything happens, with the toast "Make room
   for the Plan first" (`plan_mint::plan_fits`: a Plan never stacks, so any
   empty slot of the 36; a refused commit closes the dialog and leaves the
-  tiles); the commit's full-bag loss and the art capture's fall-through stay
-  single-player only.
+  tiles). Local seats now use the same full-bag refusal for both captures.
+  No marker is sent on refusal. This changes no packet or authority rule.
 - *The server mirrors the mint by the client's steps in the client's order*
   (`plan_mint::mirror_mint`, `HostedServer::mirror_joiner_mint`): the
   placeholder lands by `Inventory::add_item` (the first empty slot, where the
