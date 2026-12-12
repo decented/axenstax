@@ -76,6 +76,7 @@ quick first-five-minutes summary.
 - **[Trade Value & the In-Game Economy](trade-value.md)** — the complexity ladder, server economy modes, the Genesis Block
 - **[Game Modes](game-modes.md)** — Survival vs Creative
 - **[World Creation & Spawn](world-creation-and-spawn.md)** — picking where to start
+- **[Millrace Crossing](millrace-crossing.md)** — mend a bridge, turn the wheel and decide where the cart should go
 - **[Moving Your Worlds](cloud-and-stash.md)** — save a world to a file, bring worlds in, and take your browser worlds to the desktop app (`.axeworld` / `.axeprofile`)
 - **[Maps & Coordinates](maps-and-coords.md)** — reading your F3 position and finding your way
 - **[Chat & Commands](chat-and-commands.md)** — the in-game console and `/` commands

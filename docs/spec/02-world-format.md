@@ -1582,6 +1582,14 @@ under it and no tree stands within 30 blocks of the anchor.
 spawn (`V4_MAPS_OUT=<dir>`); the GPU harness `game_harness_terrain_v4_shots`
 (`TERRAIN_SHOTS_OUT=<dir>`) shoots both at noon from above the start.
 
+#### 5.3.11 Millrace Crossing, an optional start after generation
+
+**Create.** The local Survival choice in Spec 05 §16.14 selects v4 seed 5, a wooded bank with the ground under the start at (200, 67, −200). The saved meta is an ordinary `normal` Survival world with the player's pace and command setting, cycling time, mobs enabled, ordinary deaths and no Satoshi onboarding. The choice overrides the spawn dropdown for this entry. It travels only in memory as `SpawnPref::Millrace`, absent from the dropdown itself. Neither the seed nor the world name requests a site.
+
+**First load.** `GameState::begin_load` consumes the choice once, even on a refused load. Only a genuinely fresh local Survival start can install the crossing. After the usual nine spawn columns are generated and before they are lit, `millrace::install` checks the seed, generator, spawn, columns, natural support under the Stone Mill and absence of block entities in the edited area. A failed check leaves the generated landscape alone. The terrain generator, its frozen outputs and the protocol fingerprint are unchanged.
+
+**Later loads.** The site uses ordinary block edits, including the sections' persistence marks, block entities, the Works machine record and a saved cart. Nothing identifies the Crossing as a special case in the save or on the wire. The normal column load registers the pool and the spring. Export and import use the existing archive rules. A joined player receives the owner's edited chunks. Resuming, importing, forking or joining never installs the site or replaces a broken block, a moved cart or a taken item.
+
 ### 5.4 Parallelization
 
 ```

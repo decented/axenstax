@@ -2230,10 +2230,10 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     meta.satoshi_enabled = (meta.world_type == "normal"
                         || meta.world_type == "testlab")
                         && (meta.game_mode == "survival" || meta.game_mode == "creative");
+                    let pref = crate::millrace::configure_new(&mut meta, state.spawn_pref);
                     if let Err(e) = save::save_world_meta(&folder, &meta) {
                         log::error!("Failed to save world meta: {e}");
                     }
-                    let pref = state.spawn_pref;
                     state.dialog = MenuDialog::None;
                     action = MenuAction::LoadWorld(folder, pref);
                 }
@@ -3443,6 +3443,12 @@ fn draw_create_dialog(
         ui.columns(columns, |cols| {
             for (i, (label, prompt, placeholder, buf)) in fields.into_iter().enumerate() {
                 let col = &mut cols[i % columns];
+                if i == 1 && world_type == crate::millrace::OPTION {
+                    // Keep a typed seed in case the player returns to Normal.
+                    col.label(egui::RichText::new("Seed").size(15.0).strong());
+                    col.label(egui::RichText::new("Fixed for Millrace Crossing").size(15.0).color(DIM_TEXT));
+                    continue;
+                }
                 col.label(egui::RichText::new(label).size(15.0).strong());
                 let width = col.available_width();
                 let response = menu_text_field_tall(
@@ -3458,6 +3464,9 @@ fn draw_create_dialog(
             (false, "Survival"), (true, "Creative"),
         ], 110.0) {
             *creative = value;
+            if value && world_type == crate::millrace::OPTION {
+                *world_type = "normal".into();
+            }
         }
         let worlds = [
             ("normal", "Normal"),
@@ -3465,12 +3474,19 @@ fn draw_create_dialog(
             // The browser taster has no Test Lab.
             #[cfg(not(target_arch = "wasm32"))]
             ("testlab", "Test Lab"),
+            (crate::millrace::OPTION, crate::millrace::NAME),
         ];
-        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), &worlds, 128.0) {
+        let choices = if *creative { &worlds[..worlds.len() - 1] } else { &worlds[..] };
+        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), choices, 154.0) {
             if value == "flat" {
                 *mobs_enabled = false;
             }
             *world_type = value.to_owned();
+        }
+        if world_type == crate::millrace::OPTION {
+            ui.label(egui::RichText::new(
+                "A broken bridge and a still wheel. Run the cart to the quarry or the fishing landing.",
+            ).size(15.0).color(DIM_TEXT));
         }
         if world_type == "testlab" {
             ui.label(egui::RichText::new(

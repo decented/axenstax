@@ -1,0 +1,406 @@
+//! Play the small site on real terrain. Only the last railway exercise supplies a late-game Place.
+//! Nothing in the start, the repairs or the operating mill turns a rung for the player.
+
+use super::*;
+use crate::block::BlockRegistry;
+use crate::hands::Hand;
+use crate::path_wear::{self, Foot};
+use crate::places::state::{FULL, Rung};
+use crate::sim_clock::MACHINE_BEAT;
+use crate::test_harness::{TestConfig, TestHost};
+use crate::test_integration::places::{FOUNDER, place_hearth};
+use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
+use glam::Vec3;
+
+fn new_world() -> (WorldMeta, SpawnPref) {
+    let mut meta = WorldMeta::new(NAME);
+    meta.world_type = OPTION.into();
+    meta.commands_enabled = false;
+    meta.pace = 2;
+    meta.time_lock = "night".into();
+    meta.mobs_enabled = false;
+    let pref = configure_new(&mut meta, SpawnPref::NearVillage);
+    (meta, pref)
+}
+
+fn read(world: &World, at: Cell) -> BlockId {
+    let (x, y, z) = cell(at);
+    world.get_block(x, y, z)
+}
+
+fn feet(at: Cell) -> Vec3 {
+    let (x, y, z) = cell(at);
+    Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)
+}
+
+#[test]
+fn only_the_create_choice_requests_a_crossing_once() {
+    let (mut meta, mut pref) = new_world();
+    assert_eq!(meta.world_type, "normal");
+    assert_eq!(meta.seed, SEED);
+    assert_eq!(meta.worldgen_version, Generator::V4.version());
+    assert_eq!(meta.time_lock, "cycle");
+    assert!(meta.mobs_enabled && !meta.satoshi_enabled && !meta.keep_inventory);
+    assert_eq!(meta.pace, 2);
+    assert!(!meta.commands_enabled);
+    assert!(!SpawnPref::all().contains(&pref));
+    assert!(take_request(&mut pref));
+    assert_eq!(pref, SpawnPref::Default);
+    assert!(!take_request(&mut pref));
+    // Even the very same name, seed and rules without the transient choice do nothing.
+    let before = serde_json::to_value(&meta).unwrap();
+    let mut normal = configure_new(&mut meta, SpawnPref::InForest);
+    assert!(!take_request(&mut normal));
+    assert_eq!(normal, SpawnPref::InForest);
+    assert_eq!(serde_json::to_value(&meta).unwrap(), before);
+    meta.mark_creative();
+    meta.world_type = OPTION.into();
+    assert_eq!(configure_new(&mut meta, SpawnPref::Default), SpawnPref::Default);
+}
+
+fn start() -> TestHost {
+    let (meta, _) = new_world();
+    let mut host = TestHost::start_seeded(
+        TestConfig {
+            generator: Generator::V4,
+            seed: SEED,
+            ..TestConfig::default()
+        },
+        1,
+    );
+    let s = &mut host.server;
+    s.world.apply_meta_rules(&meta);
+    assert!(
+        !install(&mut s.world, &mut s.ecs, &s.biome_gen),
+        "no writes before pregen"
+    );
+    let columns = chunk_stream::spawn_pregen_columns(&s.world, &s.biome_gen);
+    for (cx, cz) in columns {
+        s.world.generate_column(cx, cz, &s.biome_gen);
+    }
+    let seam = (MILL.0, MILL.1 - 1, MILL.2);
+    let foundation = read(&s.world, seam);
+    assert_eq!(foundation, block::STONE);
+    assert!(
+        install(&mut s.world, &mut s.ecs, &s.biome_gen),
+        "site unavailable, block entities at {:?}",
+        s.world.block_entities.keys().collect::<Vec<_>>()
+    );
+    assert_eq!(read(&s.world, seam), foundation);
+    assert!(works::stone_mill_stands_on_natural_stone(&s.world, cell(MILL)));
+    for at in [STORE, HOME, JETTY, RIM, WHEEL, MILL, STOPPER] {
+        let (x, y, z) = cell(at);
+        assert!(!s.world.is_placed(x, y, z));
+        assert!(!s.world.is_free_cell(x, y, z));
+        assert!(s.world.author_at(x, y, z).is_none());
+    }
+    for (cx, cz) in columns {
+        s.water.register_column_sources(cx, cz, &s.world);
+    }
+    host
+}
+
+fn can_aim(h: &TestHost, from: Cell, at: Cell) {
+    let w = h.world();
+    let r = &h.server.registry;
+    assert!(spawn_safety::can_stand_exactly(w, r, feet(from)), "footing at {from:?}");
+    let eye = crate::physics::Player::new(feet(from)).eye_pos();
+    let aim = (feet(at) + 0.5 * Vec3::Y - eye).normalize();
+    let (x, y, z) = cell(at);
+    let hit = crate::raycast::cast_ray(eye, aim, 4.5, w, r);
+    assert_eq!(
+        hit.map(|hit| hit.block_pos),
+        Some([x, y, z]),
+        "from {from:?} towards {at:?}"
+    );
+}
+
+#[test]
+fn shelter_and_both_banks_are_reachable_without_a_bridge_or_an_item() {
+    let mut h = start();
+    let registry = &h.server.registry;
+    assert_eq!(
+        chunk_stream::world_spawn_point(h.world(), &h.server.biome_gen),
+        feet(START)
+    );
+    assert!(crate::support::settle(&mut h.server.world, registry).is_empty());
+    assert!(h.world().campfire_at(cell(FIRE)).unwrap().is_lit());
+    assert_eq!(read(h.world(), (-4, 6, 1)), block::SPRUCE_PLANKS);
+    can_aim(&h, (0, 1, 0), (-1, 1, 3));
+    can_aim(&h, (-2, 1, 1), STORE);
+    can_aim(&h, (-4, 1, 1), FIRE);
+    can_aim(&h, (6, 3, 19), STOPPER);
+    can_aim(&h, (11, -1, 17), OUTPUT);
+    can_aim(&h, (1, 1, 12), (1, 0, 13));
+    can_aim(&h, (3, 1, 12), (3, 0, 13));
+    for n in [7, 8] {
+        assert_eq!(read(h.world(), (0, 0, n)), block::AIR);
+        assert_eq!(read(h.world(), (2, 1, n)), block::AIR);
+        assert_eq!(read(h.world(), (2, -3, n)), block::WATER);
+    }
+
+    // Walk the grassy west bank, under the low roof and out along the top road. No swim,
+    // equipment or leap across the missing span, at most a single step up or down at a time.
+    let mut here = START;
+    for (x, n) in [
+        (1, 0),
+        (-4, 0),
+        (-4, -2),
+        (-8, -2),
+        (-8, -1),
+        (-8, 2),
+        (-12, 2),
+        (-12, 12),
+        (-8, 12),
+        (-8, 10),
+        (-8, 12),
+        (4, 12),
+        (4, 15),
+        (6, 15),
+        (6, 16),
+        (6, 19),
+    ] {
+        while here.0 != x || here.2 != n {
+            let nx = here.0 + (x - here.0).signum();
+            let nn = here.2 + (n - here.2).signum();
+            here = [here.1, here.1 + 1, here.1 - 1]
+                .into_iter()
+                .map(|y| (nx, y, nn))
+                .find(|&at| spawn_safety::can_stand_exactly(h.world(), registry, feet(at)))
+                .unwrap_or_else(|| panic!("no dry step from {here:?} towards ({x}, {n})"));
+        }
+    }
+
+    let eye = crate::physics::Player::new(feet((-8, 0, 10))).eye_pos();
+    assert!(crate::fishing::finds_water(
+        eye,
+        Vec3::new(0.0, -1.75, 1.0).normalize(),
+        |x, y, z| h.world().is_water(x, y, z)
+    ));
+    for _ in 0..path_wear::FOOTFALLS {
+        for n in [5, 6] {
+            let foot = Foot {
+                key: 0,
+                pos: feet((-12, 1, n)),
+                on_ground: true,
+            };
+            path_wear::tick_wear(&mut h.server.world, &[foot], false);
+        }
+    }
+    assert_eq!(read(h.world(), (-12, 0, 6)), block::WORN_PATH);
+}
+
+fn run_mill(world: &mut World, registry: &BlockRegistry, from: u64, ticks: u64) {
+    for now in from + 1..=from + ticks {
+        power::power_tick(world, now, &[], crate::wind::WindSample::CALM, registry);
+        if now % MACHINE_BEAT == 0 {
+            places::mill::tick(world, now, &mut Vec::new());
+        }
+    }
+}
+
+#[test]
+fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
+    let mut h = start();
+    let lip = (2, 1, 6);
+    roll(&mut h, HOME, Vec3::NEG_Z, lip);
+    let (sx, sy, sz) = cell(SOURCE);
+    assert!(h.server.water.is_source(sx, sy, sz));
+    run_mill(&mut h.server.world, &h.server.registry, 0, 100);
+    assert_eq!(read(h.world(), WHEEL), block::WATER_WHEEL);
+    assert_eq!(read(h.world(), LIGHT), block::ELECTRIC_LAMP);
+    assert_eq!(h.world().chest_at(cell(OUTPUT)).unwrap().occupied(), 0);
+    assert_eq!(h.world().places.machines[&cell(MILL)].last_output_tick, None);
+
+    let pick = h.server.world.chest_at_mut(cell(STORE)).unwrap().slots[2].take();
+    h.server.players[0].inventory.set_slot(0, pick);
+    assert_eq!(h.break_held(cell(STOPPER)).replacement, block::AIR);
+    let (x, y, z) = cell(STOPPER);
+    let s = &mut h.server;
+    s.water.notify_block_removed(x, y, z, &s.world);
+    for _ in 0..8 {
+        s.water.tick_spread(&mut s.world);
+    }
+    assert!(power::has_current_neighbour(&s.world, cell(WHEEL)));
+    run_mill(&mut s.world, &s.registry, 100, 112);
+    assert_eq!(read(&s.world, WHEEL), block::WATER_WHEEL_TURNING);
+    assert_eq!(read(&s.world, LIGHT), block::ELECTRIC_LAMP_LIT);
+    assert_eq!(read(&s.world, (9, -2, 16)), block::CABLE_LIT);
+    assert_eq!(
+        s.world.chest_at(cell(OUTPUT)).unwrap().slots[0],
+        Some(ItemStack::new_block(block::COBBLESTONE, 1))
+    );
+    assert!(s.world.places.machines[&cell(MILL)].last_output_tick.is_some());
+    assert!(s.world.places.places.is_empty());
+    assert_eq!(s.world.places.lived_ticks, 0);
+    assert!(!places::free_here(&s.world, cell(MILL), block::COBBLESTONE));
+    check_push(&s.world, &s.registry);
+
+    let mut player = crate::player_slot::PlayerSlot::new(0, feet(START), 1.0);
+    player.inventory.set_slot(0, s.players[0].inventory.take_slot(0));
+    let carts = save::carts_to_saved(&s.ecs);
+    let save = save::try_build_world_save(&s.world, &[player], SEED, &carts, &[], None, None).unwrap();
+    let (meta, _) = new_world();
+    let owned = world_archive::pack_world(&meta, &save, &s.world, &[]).unwrap();
+    let share = world_archive::pack_world_for_export(&meta, save, &s.world, &[]).unwrap();
+    for (bytes, import) in [(owned, false), (share, true)] {
+        let mut after = World::new();
+        let (meta, save, _) = if import {
+            world_archive::unpack_world_for_import(&bytes, &mut after)
+        } else {
+            world_archive::unpack_world_to_play(&bytes, &mut after)
+        }
+        .unwrap();
+        assert_eq!(meta.world_type, "normal");
+        assert_eq!(save.carts.len(), 1);
+        assert_eq!(save.carts[0].data.cell, cell(lip));
+        after.apply_meta_rules(&meta);
+        save::apply_world_save_state(&mut after, &save);
+        assert_eq!(after.places.machines[&cell(MILL)], s.world.places.machines[&cell(MILL)]);
+        assert!(after.chest_at(cell(STORE)).unwrap().slots[2].is_none());
+        let mut empty = hecs::World::new();
+        assert!(
+            !install(&mut after, &mut empty, &s.biome_gen),
+            "refuse to replace an occupied site"
+        );
+        assert!(empty.is_empty());
+        assert_eq!(read(&after, STOPPER), block::WATER);
+        run_mill(&mut after, &s.registry, 212, 100);
+        assert_eq!(
+            after.chest_at(cell(OUTPUT)).unwrap().slots[0],
+            Some(ItemStack::new_block(block::COBBLESTONE, 2))
+        );
+    }
+}
+
+fn check_push(host: &World, registry: &BlockRegistry) {
+    use crate::protocol;
+    let mut intake = crate::chunk_intake::ChunkIntake::default();
+    let mut joined = World::new();
+    let mut loaded = ahash::AHashSet::new();
+    let mut columns = std::collections::BTreeSet::new();
+    let marks = [WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, (-1, 1, 3), JETTY, RIM];
+    for at in marks {
+        let (x, y, z) = cell(at);
+        let (cx, cy, cz) = World::block_to_chunk(x, y, z);
+        assert!(host.section_edited(cx, cy, cz));
+        columns.insert((cx, cz));
+    }
+    for (cx, cz) in columns {
+        for cy in 0..=crate::world::MAX_CHUNK_Y {
+            for raw in crate::chunk_push::build_chunk_packets(host, (cx, cy, cz)) {
+                let (_, payload) = protocol::deserialize_header(&raw).unwrap();
+                let pkt = protocol::safe_deserialize(payload).unwrap();
+                intake.apply(&mut joined, &mut loaded, registry, &pkt);
+            }
+        }
+        assert!(loaded.contains(&(cx, cz)));
+    }
+    for at in marks {
+        assert_eq!(read(&joined, at), read(host, at), "joined site {at:?}");
+    }
+    let sign = joined.sign_at(cell((-1, 1, 3))).unwrap();
+    assert_eq!(sign.writer, Some(crate::writing::Writer::Game));
+    assert!(sign.text.contains(NAME));
+    assert!(joined.places.machines.is_empty(), "the owner runs the machine");
+}
+
+fn roll(h: &mut TestHost, from: Cell, towards: Vec3, stop: Cell) {
+    let (x, y, z) = cell(from);
+    let id = h.dispatch_cart(x, y, z, towards).expect("parked cart");
+    for _ in 0..400 {
+        cart::tick_carts(&mut h.server.ecs, &mut h.server.world);
+        if h.cart_data(id).speed == 0.0 {
+            assert_eq!(h.cart_data(id).cell, cell(stop), "cart from {from:?}");
+            return;
+        }
+    }
+    panic!("cart from {from:?} never parked");
+}
+
+#[test]
+fn a_real_cart_carries_supplies_either_way_and_still_parks_at_a_fork_in_plenty() {
+    let mut h = start();
+    let lip = (2, 1, 6);
+    let fork = (2, 1, 13);
+    let left = (1, 1, 13);
+    let right = (3, 1, 13);
+    let freight = (3, 1, 0);
+    roll(&mut h, HOME, Vec3::NEG_Z, lip);
+    roll(&mut h, lip, Vec3::Z, HOME);
+    assert_eq!(h.world().chest_at(cell(STORE)).unwrap().occupied(), 5);
+    for slot in 0..2 {
+        let stack = h.server.world.chest_at_mut(cell(STORE)).unwrap().slots[slot].take();
+        h.server.players[0].inventory.set_slot(slot, stack);
+    }
+    h.server.players[0].hotbar_slot = 0;
+    for n in [7, 8] {
+        for x in 0..=2 {
+            assert_eq!(
+                h.place_held(Hand::Main, cell((x, 0, n)), &FOUNDER),
+                Some((block::OAK_PLANKS, false))
+            );
+        }
+    }
+    h.server.players[0].hotbar_slot = 1;
+    for n in [7, 8] {
+        assert_eq!(
+            h.place_held(Hand::Main, cell((2, 1, n)), &FOUNDER),
+            Some((TRACK, false))
+        );
+    }
+    assert_eq!(h.server.players[0].inventory.slot(1).unwrap().count, 4);
+    roll(&mut h, HOME, Vec3::NEG_Z, fork);
+    roll(&mut h, fork, Vec3::Z, HOME);
+
+    // A player founds an ordinary Place. Neither the infrastructure nor that act grants free rails.
+    place_hearth(&mut h.server.world, cell((-4, 1, 2)), &FOUNDER).unwrap();
+    assert!(!places::free_here(h.world(), cell(right), TRACK));
+    assert_eq!(h.place_held(Hand::Main, cell(right), &FOUNDER), Some((TRACK, false)));
+    let parcel = h.server.world.chest_at_mut(cell(STORE)).unwrap().slots[3]
+        .take()
+        .unwrap();
+    assert_eq!(parcel, ItemStack::new_material(MaterialId::Bread, 2));
+    h.server.world.chest_at_mut(cell(freight)).unwrap().slots[0] = Some(parcel.clone());
+    roll(&mut h, HOME, Vec3::NEG_Z, RIM);
+    assert_eq!(
+        h.world().chest_at(cell((12, 2, 13))).unwrap().slots[0].as_ref(),
+        Some(&parcel)
+    );
+    assert_eq!(h.world().chest_at(cell(OUTPUT)).unwrap().occupied(), 0);
+    roll(&mut h, RIM, Vec3::NEG_X, HOME);
+    assert_eq!(
+        h.world().chest_at(cell(freight)).unwrap().slots[0].as_ref(),
+        Some(&parcel)
+    );
+    h.break_held(cell(right));
+
+    // Advance only this test fixture to the late game, so the choice can be tried with free
+    // rails. Keep testing the real held pattern, free bit, absence of a drop and depot transfer.
+    let place = h.server.world.places.places.values_mut().next().unwrap();
+    place.life_known = true;
+    place.life = 1000;
+    for rung in [Rung::Food, Rung::Wood, Rung::Stone, Rung::Iron] {
+        place.rungs[rung.index()].progress = FULL;
+        place.rungs[rung.index()].relatch();
+    }
+    let pattern = h.server.players[0].inventory.slot(1).unwrap().clone();
+    assert_eq!(h.place_held(Hand::Main, cell(left), &FOUNDER), Some((TRACK, true)));
+    roll(&mut h, HOME, Vec3::NEG_Z, JETTY);
+    assert_eq!(
+        h.world().chest_at(cell((-10, 0, 13))).unwrap().slots[0].as_ref(),
+        Some(&parcel)
+    );
+    roll(&mut h, JETTY, Vec3::X, HOME);
+    assert_eq!(h.place_held(Hand::Main, cell(right), &FOUNDER), Some((TRACK, true)));
+    assert_eq!(h.server.players[0].inventory.slot(1), Some(&pattern));
+    roll(&mut h, HOME, Vec3::NEG_Z, fork);
+    assert!(h.break_held(cell(left)).drops.is_empty());
+    roll(&mut h, fork, Vec3::X, RIM);
+    assert_eq!(
+        h.world().chest_at(cell((12, 2, 13))).unwrap().slots[0].as_ref(),
+        Some(&parcel)
+    );
+}
+
+mod shots;

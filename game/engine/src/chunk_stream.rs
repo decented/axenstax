@@ -261,6 +261,7 @@ impl super::GameState {
         // on `GameState.world_preloaded`) — consumed here so it can never leak
         // into a later world entry.
         let world_preloaded = std::mem::take(&mut self.world_preloaded);
+        let crossing_requested = crate::millrace::take_request(&mut self.pending_spawn_pref);
         // Try loading a saved world first (the autosave first, for crash
         // recovery, falling back to the last manual save if it fails).
         // A joined session never reads a local save: an old "remote_game"
@@ -610,11 +611,26 @@ impl super::GameState {
             } else {
                 spawn_pregen_columns(&self.world, &self.biome_gen).to_vec()
             };
-            for (dx, dz) in pregen {
+            let crossing = crossing_requested && fresh && matches!(self.play_mode, crate::play_mode::PlayMode::Survival);
+            for &(dx, dz) in &pregen {
                 self.world.generate_column(dx, dz, &self.biome_gen);
-                crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                if !crossing {
+                    crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                }
                 self.loaded_columns.insert((dx, dz));
                 self.chunk_intake.column_held((dx, dz));
+            }
+            if crossing {
+                // Light this site only once its roofs are in. Lighting the empty air first leaves
+                // full sky under the eaves. Step-load registers the pool and spring as usual.
+                if crate::millrace::install(&mut self.world, &mut self.ecs, &self.biome_gen) {
+                    self.players[0].camera.pitch = -0.23;
+                } else {
+                    log::warn!("Millrace Crossing site unavailable. Keeping the original landscape.");
+                }
+                for (dx, dz) in pregen {
+                    crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                }
             }
 
             // Place the player on solid ground — never on tree canopy (#9) or in

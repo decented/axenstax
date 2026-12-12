@@ -1,0 +1,37 @@
+# Millrace Crossing
+
+Choose **Create New World → Survival → Millrace Crossing**, pick a pace and press **Create & Play**. You’ll start on the same stretch of riverbank each time you make a new Crossing. The world is yours to keep, alter and explore.
+
+## First evening
+
+Face the broken bridge. On your left there’s bread, a pick, a fishing rod, boards and track in the chest under the orange light. The fire has a little fuel left. The chest is shared and the supplies are finite.
+
+You can walk round the left bank with dry feet. For a quick footbridge, fit two boards end to end into the gap. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
+
+## Run the mill
+
+Climb the right bank to the high timber frame. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.
+
+Take the steps down. The chest **on top of the Stone Mill** gets one cobblestone about every five seconds while it runs. Leave the natural rock under the mill in place. You could build a stone bridge, or use eight cobblestones around a campfire to make a [Hearth](the-hearth.md).
+
+## Where should the cart go?
+
+Stand at the far end of the bridge with the fire behind you. There’s a pale board on either side of the last rail.
+
+| Lay track on | Where the cart stops |
+|---|---|
+| Left board | The covered landing. Walk out onto the low jetty to fish. |
+| Right board | The quarry rim above the mill. |
+| Both boards or neither | The fork. The two branches can still be walked. |
+
+Use the rail under the waiting cart with an empty hand to ride. Hold an item to send the cart on its own. A cart takes what’s in the box beside its starting rail and unloads into the box beside the last rail if there’s room. Move supplies from the mill or shelter to a trackside box yourself.
+
+To send a parked cart through a fork with both branches connected, lift one connecting rail where you have permission, face along the route and send it again. You can also build another line.
+
+## When there’s plenty
+
+A working mill helps a living [Place](places.md) towards Stone. You still need a Hearth, food, wood and time. The Hearth tells you what the place has enough of.
+
+Once Iron is Plentiful here, one piece of track in your hand lets you lay more. A rail laid for free gives nothing back when lifted. Even then, a junction with two onward lines stops the cart. You can leave a meeting point, run a direct service or redesign the crossing. Anyone arriving later finds the route you left.
+
+[World creation](world-creation-and-spawn.md) · [Mills](sawmill-and-stone-mill.md) · [Guests and people of a place](guests-and-people-of-a-place.md)
