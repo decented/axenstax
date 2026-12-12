@@ -2192,6 +2192,14 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   distinguishes whole steps completed from progress within one action.
   The four-second "Step done!" message names the next task in words so it
   stays legible when a device cannot draw a tick.
+  Aiming at a fire, machine or Gate Arch with a reading temporarily replaces
+  the compact task in this space. Looking away restores the task. An open
+  card, active Plan or urgent message keeps priority. A fire shows what to
+  use with Place, the most advanced portion and an estimate of fuel left.
+  A ready portion takes precedence even in a cold fire. Visitors waiting for
+  the first fire record see only the control. Machine labels keep the same
+  limits on what visitors can see. Desktop panels use the player's viewport
+  in interface points at every display scale.
   A fresh touch launch of the bundled First Light or Quarry Run faces
   the first grass or stone block. Other arenas, resumed games and in-world
   overlays keep their own view. The player and terrain do not move.

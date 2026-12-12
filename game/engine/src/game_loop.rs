@@ -1,5 +1,7 @@
 //! Game loop: per-tick simulation and per-frame update+render.
 
+mod target_readout;
+
 use web_time::{Duration, Instant};
 
 use crate::block;
@@ -23780,6 +23782,13 @@ impl super::GameState {
                     || (pidx == 0 && !critical && message_free && free_note.is_none()
                         && !slot.inventory.hotbar_slot(slot.hotbar_slot)
                             .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));
+                // Read the aimed fire or machine in the same safe strip.
+                // Looking away restores the task without a duplicate panel.
+                if show_trial_line && crate::touch_input::is_touch_device()
+                    && self.draw_target_readout(pidx, &screen.viewport)
+                {
+                    show_trial_line = false;
+                }
                 if message_free && let Some(note) = free_note {
                     crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
                 }
@@ -24231,12 +24240,7 @@ impl super::GameState {
             // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
             self.draw_plaque_lights(pidx, &screen.viewport);
 
-            // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
-            // when the player's crosshair targets a campfire block within
-            // strike distance. The raycast that drives `target_block` is
-            // already bounded by the player's effective reach (see
-            // `effective_reach`), so simply checking the targeted block is
-            // sufficient.
+            // On desktop, device readings sit outside the Trial line.
             let no_dialog = !self.players[pidx].is_dead()
                 && !self.players[pidx].crafting_ui.open
                 && self.players[pidx].dialogue_villager.is_none()
@@ -24251,93 +24255,8 @@ impl super::GameState {
                 && self.players[pidx].open_chest.is_none()
                 && self.players[pidx].explorer_state.is_none();
             if no_dialog {
-                if let Some([tx, ty, tz]) = self.players[pidx].target_block {
-                    let blk = self.world.get_block(tx, ty, tz);
-                    if blk == block::CAMPFIRE || blk == block::CAMPFIRE_UNLIT {
-                        // Spec 30 bugfix — freshly-placed campfires
-                        // don't auto-create a CampfireData entry until
-                        // the first right-click. Fall back to a
-                        // default-data render so the hover label still
-                        // shows ("Cold — Friction or flint and steel
-                        // to light") on an untouched campfire.
-                        let owned;
-                        let cf: &crate::campfire::CampfireData = match self.world.campfire_at((tx, ty, tz)) {
-                            Some(c) => c,
-                            None => {
-                                owned = crate::campfire::CampfireData::default();
-                                &owned
-                                // (We use `owned` outside the match by
-                                // having the binding live in this scope.)
-                            }
-                        };
-                        crate::campfire_ui::draw_campfire_hover_label(
-                            &self.renderer.egui.ctx,
-                            &screen.viewport,
-                            pidx,
-                            cf,
-                            blk == block::CAMPFIRE,
-                            &self.registry,
-                        );
-                    } else if blk == block::GATE_ARCH {
-                        // Tier 3 S12a (D5, J4) — a visitor reads that the arch has a line, never to whom.
-                        if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
-                            crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
-                        }
-                    } else if blk == block::BLOOMERY {
-                        // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
-                        // its powered reading, a joined seat (no power sweep, no Works records) not.
-                        let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if blk == block::GAS_WORKS {
-                        // Tier 3 S8a — the Gas Works's fixed line, the Bloomery's way: power only for a local seat.
-                        let text = crate::power_ui::gas_works_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if block::is_power_block(blk) {
-                        // Spec 48 polish — generalised crosshair hover label
-                        // for every Electricity device (the deferred
-                        // "generator fuel-gauge panel"). Mirrors the campfire
-                        // hover label above; no-op if the block has no
-                        // PowerDevice entity yet (freshly placed, pre-tick).
-                        if let Some(device) = self.world.power_device_at((tx, ty, tz)) {
-                            // A Battery satisfies `is_block_powered` off its own
-                            // output, so it would read "charging" while it was in
-                            // fact running flat. Ask the rule the device sweep
-                            // uses (`battery_is_fed`) for that one kind.
-                            let fed = if device.kind == crate::power::PowerDeviceKind::Battery {
-                                crate::power::battery_is_fed(&self.world, (tx, ty, tz))
-                            } else {
-                                crate::power::is_block_powered(&self.world, (tx, ty, tz))
-                            };
-                            // Wind wave §2.2 — the Windmill's label needs the
-                            // breeze at ITS height plus its sky check; every
-                            // other kind ignores the field, so only pay for the
-                            // world queries when a mill is actually targeted.
-                            let windmill = if device.kind
-                                == crate::power::PowerDeviceKind::Windmill
-                            {
-                                crate::power_ui::WindmillView {
-                                    speed: crate::wind::with_altitude(self.wind, ty).speed,
-                                    exposed: crate::power::windmill_is_exposed(
-                                        &self.world,
-                                        (tx, ty, tz),
-                                        &self.registry,
-                                    ),
-                                }
-                            } else {
-                                crate::power_ui::WindmillView::default()
-                            };
-                            crate::power_ui::draw_power_hover_label(
-                                &self.renderer.egui.ctx,
-                                &screen.viewport,
-                                pidx,
-                                device,
-                                blk,
-                                fed,
-                                windmill,
-                                &self.registry,
-                            );
-                        }
-                    }
+                if !crate::touch_input::is_touch_device() {
+                    self.draw_target_readout(pidx, &screen.viewport);
                 }
 
                 // TB-10 ("i dont get it") — persistent guidance while a Plan

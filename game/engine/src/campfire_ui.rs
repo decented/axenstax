@@ -10,6 +10,44 @@ use crate::block::BlockRegistry;
 use crate::campfire::{self, CampfireData, COOK_TICKS_PER_ITEM, heat_radius_blocks};
 use crate::screen::ViewportRect;
 
+/// The shared machine phase updates the counter every fourth game tick.
+/// Display a positive remainder until the last step, including on a relight.
+fn seconds(steps: u32) -> u32 {
+    steps.div_ceil(5)
+}
+
+/// One next action in the same space as the objective. A cooked portion
+/// can still be collected when the fuel has gone out.
+pub(crate) fn touch_reading(cf: &CampfireData, lit: bool, stick: bool) -> String {
+    if cf.first_cooked_slot().is_some() {
+        return "Ready · Empty hand, tap Place".into();
+    }
+    let first = cf.slots.iter().filter(|s| s.item.is_some()).map(|s| s.progress_ticks).max();
+    if cf.fuel_ticks == 0 {
+        return match (cf.is_smouldering(), first) {
+            (true, _) => "Embers · Tap Place with wood",
+            (_, Some(_)) => "Food waiting · Tap Place with wood",
+            _ => "Fire out · Tap Place with wood",
+        }.into();
+    }
+    if !lit {
+        return if stick {
+            "Hold Place with a stick to light".into()
+        } else {
+            "Tap Place with flint and steel".into()
+        };
+    }
+    let left = seconds(cf.fuel_ticks);
+    if let Some(done) = first {
+        let percent = (done.saturating_mul(100) / COOK_TICKS_PER_ITEM).min(100);
+        if COOK_TICKS_PER_ITEM.saturating_sub(done) > cf.fuel_ticks {
+            return format!("{percent}% · Tap Place with more wood");
+        }
+        return format!("Cooking {percent}% · Fuel ~{left} s");
+    }
+    format!("Tap Place with raw food · ~{left} s")
+}
+
 /// Pure: compute the campfire hover panel's title + body lines from state.
 /// Separated from the egui draw so it's unit-testable. `lit_block` is true
 /// when the targeted block id is `CAMPFIRE` (vs `CAMPFIRE_UNLIT`).
@@ -35,7 +73,7 @@ pub fn campfire_hover_text(
     let actively_cooking = lit_block && cf.fuel_ticks > 0;
     if actively_cooking {
         title = "Campfire — Lit";
-        body.push(format!("Fuel: {} s left", cf.fuel_ticks / 20));
+        body.push(format!("Fuel: {} s left", seconds(cf.fuel_ticks)));
         body.push(format!("Heat: radius {:.0} blocks", heat_radius_blocks(cf.fuel_ticks)));
         if cf.smoke_ticks > 0 {
             body.push("Smoke: on".to_string());
@@ -43,11 +81,11 @@ pub fn campfire_hover_text(
     } else if cf.fuel_ticks > 0 {
         // Unlit but fuelled — ready to light.
         title = "Campfire — Ready to light";
-        body.push(format!("Fuel: {} s", cf.fuel_ticks / 20));
+        body.push(format!("Fuel: {} s", seconds(cf.fuel_ticks)));
         body.push("Strike with a stick, or use flint & steel".to_string());
     } else if cf.is_smouldering() {
         title = "Campfire — Smouldering";
-        body.push(format!("Still warm for {} s", cf.smoulder_ticks / 20));
+        body.push(format!("Still warm for {} s", seconds(cf.smoulder_ticks)));
         body.push("Drop fuel to relight".to_string());
     } else {
         title = "Campfire — Cold";
@@ -95,17 +133,11 @@ pub fn draw_campfire_hover_label(
 ) {
     let (title, body) = campfire_hover_text(cf, lit_block, registry);
 
-    // Floating panel anchored near the top-centre of the player's
-    // viewport. egui doesn't easily project a world-space point to
-    // screen here without the camera plumbing, so we anchor in
-    // viewport coordinates as a v1 pragmatism — visible without
-    // needing to look up.
-    let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 150.0,
-        viewport.y as f32 + viewport.height as f32 / 3.0,
-    );
+    let view = crate::craft_ui::viewport_points(ctx, viewport);
     egui::Area::new(egui::Id::new(("campfire_hover", player_index)))
-        .fixed_pos(panel_origin)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(view.center_top() + egui::vec2(0.0, view.height() / 3.0))
+        .constrain_to(view)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -145,13 +177,66 @@ mod tests {
     use crate::item::MaterialId;
 
     #[test]
+    fn a_fire_shows_the_next_touch_action_until_the_meal_is_taken() {
+        let mut fire = CampfireData::default();
+        let mut readings = Vec::new();
+        let mut expect = |fire: &CampfireData, lit, stick, words: &str| {
+            let label = touch_reading(fire, lit, stick);
+            assert!(label.contains(words), "{label} should mention {words}");
+            assert!(!label.to_lowercase().contains("click"), "{label}");
+            readings.push(label);
+        };
+        expect(&fire, false, false, "wood");
+        fire.fuel_ticks = 240;
+        expect(&fire, false, false, "flint and steel");
+        expect(&fire, false, true, "Hold Place");
+        expect(&fire, true, false, "raw food · ~48 s");
+        fire.slots[0] = CookSlot {
+            item: Some(MaterialId::RawBeef),
+            progress_ticks: 0,
+        };
+        fire.slots[1] = CookSlot {
+            item: Some(MaterialId::RawPork),
+            progress_ticks: COOK_TICKS_PER_ITEM / 2,
+        };
+        fire.fuel_ticks = 101;
+        expect(&fire, true, false, "50% · Fuel ~21 s");
+        fire.fuel_ticks = 1;
+        expect(&fire, true, false, "more wood");
+        fire.fuel_ticks = 0;
+        expect(&fire, false, false, "Food waiting");
+        fire.smoulder_ticks = 1;
+        expect(&fire, false, false, "Embers");
+        fire.slots[1].progress_ticks = COOK_TICKS_PER_ITEM;
+        expect(&fire, false, false, "Empty hand");
+        let (_, lines) = campfire_hover_text(&fire, false, &BlockRegistry::new());
+        assert!(lines.iter().any(|l| l == "Still warm for 1 s"), "{lines:?}");
+
+        // The narrowest top gap leaves 160 points for the words. Measure
+        // real glyphs, including the last word of the collection prompt.
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, true);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for label in &readings {
+                let text = ui.painter().layout(
+                    label.clone(),
+                    egui::FontId::proportional(15.0),
+                    egui::Color32::WHITE,
+                    160.0,
+                );
+                assert!(text.rows.len() <= 2 && !text.elided, "{label}");
+            }
+        });
+    }
+
+    #[test]
     fn hover_unlit_but_fueled_reads_ready_and_shows_fuel() {
         // The exact state the player got stuck in: fuel was added but the
         // fire is unlit. Old UI said "Cold" and hid the fuel; now it says
         // "Ready to light", shows the fuel, and tells you how to light it.
         let reg = BlockRegistry::new();
         let mut cf = CampfireData::default();
-        cf.fuel_ticks = 60 * 20; // 60 s
+        cf.fuel_ticks = 60 * 5; // 60 s
         let (title, body) = campfire_hover_text(&cf, false, &reg);
         assert_eq!(title, "Campfire — Ready to light");
         assert!(

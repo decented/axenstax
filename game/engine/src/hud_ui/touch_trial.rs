@@ -58,7 +58,7 @@ pub(crate) fn status(run: &ScenarioState) -> Option<String> {
 
 /// Draw a measured, non-interactive badge. Use the same safe rectangle as
 /// the other touch hints, including when Android already cropped the window.
-pub(super) fn draw(ctx: &egui::Context, viewport: &ViewportRect, label: String) -> egui::Rect {
+pub(crate) fn draw(ctx: &egui::Context, viewport: &ViewportRect, label: String) -> egui::Rect {
     let (anchor, width) = super::touch_hint(super::ViewportPts::usable(ctx, viewport));
     let painter = ctx.layer_painter(egui::LayerId::background());
     let mut job = egui::text::LayoutJob::single_section(
