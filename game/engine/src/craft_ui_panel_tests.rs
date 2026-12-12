@@ -273,6 +273,34 @@ fn touch_catalogues_scroll_to_the_last_entry_and_keep_back_pinned() {
 }
 
 #[test]
+fn wood_is_read_only_in_survival_and_the_recipe_stock_label_fits_on_touch_screens() {
+    use crate::{block, crafting_catalogue, inventory_explorer};
+    let reg = BlockRegistry::new();
+    let entries = inventory_explorer::enumerate_all_items(&reg);
+    let mut inv = Inventory::new();
+    inv.set_slot(0, Some(ItemStack::new_block(block::OAK_LOG, 1)));
+    let oak = crafting_catalogue::recipe_index_for_output(&Item::Block(block::OAK_PLANKS)).unwrap();
+    for (size, ppp) in SCREENS {
+        let mut state = ExplorerState { query: "wood".into(), ..Default::default() };
+        let mut explorer = Screen::new(size, ppp, |ctx, vp| {
+            inventory_explorer::draw_inventory_explorer(ctx, vp, 0, false, &inv, &reg, &mut state, &entries)
+        });
+        let log = explorer.reveal("Oak Log  ×1", |r| matches!(r, ExplorerOutcome::InProgress));
+        assert!(matches!(explorer.tap(log), ExplorerOutcome::InProgress));
+
+        let mut craft = CraftingUi::new();
+        craft.open_book_uses(vec![oak]);
+        craft.book_search = "wood".into();
+        let mut book = Screen::new(size, ppp, |ctx, vp| {
+            crate::recipe_book_ui::draw_recipe_book(ctx, vp, 0, &mut craft, &inv, &reg)
+        });
+        let stock = book.reveal("Ingredients in bag", |r| *r == RecipeBookAction::None);
+        assert_eq!(book.tap(stock), RecipeBookAction::Fill(oak));
+        assert_eq!(inv.slot(0).unwrap().count, 1);
+    }
+}
+
+#[test]
 fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
     use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
     use crate::plan_ui::CaptureDialogOutcome;
