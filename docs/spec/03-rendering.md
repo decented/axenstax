@@ -128,6 +128,7 @@ Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`
 
 ### 1.6 WASM-Specific Considerations
 
+- **During download.** At a window height of 540 CSS pixels or less the web loader keeps a smaller still mark above the wordmark and drops the tagline. Progress, status and the complete tip take priority. With the browser's reduced motion preference the mark is still and the indeterminate bar is striped. Oversized content scrolls. `npm run loading` in `tools/smoke` checks the actual tip deck in Chromium without hosting a game.
 - **No threads in base WebGPU.** Chunk meshing runs on the main thread or via Web Workers posting `ArrayBuffer` back to the main thread. The mesh upload path is identical (`queue.write_buffer`) but the data arrives from a worker via `postMessage` with transferable buffers.
 - **Memory pressure.** WASM heaps are typically limited to 2--4 GB. The renderer tracks total GPU buffer allocations and enforces a configurable ceiling (default 512 MB for WASM, 2 GB for native).
 - **requestAnimationFrame.** On web the render loop is driven by `requestAnimationFrame` (capped at display refresh), not a spin loop.

@@ -31,11 +31,16 @@
             flex-direction: column;
             align-items: center;
             justify-content: center;
+            justify-content: safe center;
+            overflow-y: auto;
+            padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+                     env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
             background: radial-gradient(130% 100% at 50% 28%, #1F3F2E 0%, #0D1B1E 68%);
             color: #D27B3E;
             font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
             z-index: 100;
         }
+        #loading > * { flex-shrink: 0; }
         #loading.hidden { display: none; }
         #loading #status { color: rgba(230, 224, 209, .6); font-size: 0.95rem; margin-top: 0.9rem; }
 
@@ -77,6 +82,27 @@
         #ls-card .k.new { color: #D27B3E; }
         #ls-card .t { color: #E6E0D1; font-size: 1rem; font-weight: 700; margin-top: 6px; }
         #ls-card .b { color: rgba(230, 224, 209, .72); font-size: .86rem; line-height: 1.45; margin-top: 4px; }
+
+        /* Reserve the bar and the entire tip on a phone held sideways. */
+        @media (max-height: 540px) {
+            #ls-hero { margin-bottom: 4px; animation: none; }
+            #ls-mark { width: clamp(40px, 17vh, 88px); }
+            #ls-word { font-size: 1.45rem; }
+            #ls-tag { display: none; }
+            #ls-bar { margin-top: 10px; }
+            #loading #status { margin-top: 6px; }
+            #ls-card { margin-top: 12px; padding: 10px 16px; max-width: min(92vw, 100%); }
+            #ls-card .t { margin-top: 2px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            #ls-hero { animation: none; }
+            #ls-bar > i {
+                animation: none;
+                width: 100%;
+                background: repeating-linear-gradient(115deg, #D27B3E 0 8px, transparent 8px 13px);
+            }
+            #ls-card { transition: none; }
+        }
 
         #errors {
             position: fixed; bottom: 0; left: 0; right: 0;
