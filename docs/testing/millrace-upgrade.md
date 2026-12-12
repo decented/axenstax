@@ -12,9 +12,13 @@ This applies even if nobody has chosen the Aqueduct yet.
 2. In the old build, save and quit. Stop the server. Keep an untouched private copy of the
    full world folder on systems where the folder is accessible. Include the manual save,
    recovery files, player records, Plans and all the sections. Keep the same account and profile.
-3. On the web, download a backup and check that the old build can open a separate copy.
-   Close **every** tab of the old game before playing the new version. An old tab already
-   playing can still write over a record without reading the new version.
+3. On the web, save in the old game and use **Your worlds → Save everything to a file**
+   there if you want a file that the old desktop game can open. Check the download, then
+   close every older game tab. The new page offers a second opportunity to export before
+   updating. That file opens in **desktop 0.6 or later**. Check that the backup succeeded.
+   If a file is missing or the download failed, leave the update for later and keep site data.
+   Updating moves the browser database to version 2 without rewriting its worlds. Older tabs
+   can no longer read or write them. Do this only once all open changes are saved.
 4. A shareable world export leaves private information behind. Do not rely on it to restore
    the original host’s private records. If the only copy is on a phone with no accessible
    private backup, leave that installation alone and try a disposable world on a test device.
@@ -40,3 +44,27 @@ stay with the new copy. Never run two hosts for the same world.
 
 The [world format](../spec/02-world-format.md), [network protocol](../spec/04-networking.md)
 and [recovery tests](storage-pressure.md) cover the version guards and failure cases.
+
+## Check a real browser backup on desktop
+
+Use a small, disposable, single-player world from 0.5.5. Walk, change the bag, place
+a block and save. Keep a local `.axeworld` copy. Build the new taster and serve it
+with the matching game site on loopback. Run from the repository root with the
+smoke dependencies installed. Set `CHROME_BIN` if using an installed Chrome.
+
+```sh
+export AXENSTAX_PREVIOUS_WORLD=/absolute/path/to/valley.axeworld
+export AXENSTAX_UPGRADE_PROFILE="$(mktemp -d)/landing.axeprofile"
+AXE_SMOKE_BASE=http://127.0.0.1:8094 node tools/smoke/profile-upgrade.mjs \
+  "$AXENSTAX_PREVIOUS_WORLD" "$AXENSTAX_UPGRADE_PROFILE"
+cd game/engine
+cargo test --lib native_world_io::profile_upgrade::reopen_the_browser_backup_from_the_upgrade_prompt -- --exact --ignored --test-threads=1
+```
+
+The smoke uses a temporary browser profile, the old storage script and the actual new game.
+It tries a backup alongside a deliberately truncated second world, then removes only that
+fixture and tries again. It checks the original bytes before and after database approval.
+The native test unpacks the downloaded file, imports it and opens the new folder. Check for
+one executed test. It compares the character, inventory, other hand, sections, free cells,
+card edits and world time. It also checks that the export left the original world secret
+behind and the import created a fresh one. The separate worker rehearsal covers the cached page.

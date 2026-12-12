@@ -312,6 +312,9 @@ pub fn import_profile_native(bytes: &[u8]) -> Result<ProfileImportSummary, Strin
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
+mod profile_upgrade;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::block;
