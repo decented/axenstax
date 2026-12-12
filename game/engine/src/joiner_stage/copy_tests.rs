@@ -211,3 +211,75 @@ fn same_world_bytes_never_publish_an_autosave_stage_on_a_manual_open() {
     assert_pair(load(AutosavePolicy::Ignore), 10, "manual opening");
     assert_eq!(load(AutosavePolicy::Prefer), (40, [15, 5]));
 }
+
+#[test]
+fn failed_first_manual_save_cannot_publish_against_identical_autosave_bytes() {
+    use crate::save::{FIRST_SAVE_CUT, FirstSaveCut, save_world_superseding_autosave_with};
+
+    for crash in [false, true] {
+        let _root = WorldsRootGuard::new("first-manual-identical");
+        let mut s = rig();
+        s.world
+            .set_block(CHEST.0, CHEST.1, CHEST.2, crate::block::CHEST);
+        hold(&mut s, 10);
+        save_by(Route::HostAutosave, &s).unwrap();
+        let dir = world_dir(NAME);
+        let original = fs::read(dir.join("autosave/world.dat")).unwrap();
+        assert!(!dir.join("world.dat").exists());
+        // Only the visitors' bags change. The world digest cannot distinguish
+        // this attempted transfer from the last committed generation.
+        s.players[0].inventory.set_slot(0, stack(15));
+        s.players[1].inventory.set_slot(0, stack(5));
+        FIRST_SAVE_CUT.set(Some(FirstSaveCut::AfterChunks(1)));
+        let saved = if crash {
+            // A process cut skips the running host's post-error settle.
+            let rows = s.joiner_rows().unwrap();
+            let seat = PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+            save_world_superseding_autosave_with(
+                NAME,
+                &s.world,
+                &[seat],
+                42,
+                &[],
+                &[],
+                None,
+                None,
+                &mut |bytes| {
+                    assert_eq!(bytes, original.as_slice());
+                    stage(&dir, &rows, bytes)
+                },
+            )
+        } else {
+            save_by(Route::HostSave, &s)
+        };
+        FIRST_SAVE_CUT.set(None);
+        assert!(saved.unwrap_err().contains("first save cut short"));
+        assert!(!dir.join("world.dat").exists());
+        assert_eq!(staging().exists(), crash);
+        assert_eq!(KEYS.map(saved_stone), [10, 10]);
+        for _ in 0..2 {
+            assert_pair(load(AutosavePolicy::Prefer), 10, "the previous autosave");
+            assert!(!staging().exists());
+        }
+        if !crash {
+            save_by(Route::HostSave, &s).unwrap();
+            assert_eq!(fs::read(dir.join("world.dat")).unwrap(), original);
+            assert_eq!(load(AutosavePolicy::Prefer), (40, [15, 5]));
+        }
+    }
+}
+
+#[test]
+fn a_legacy_digest_only_stage_can_still_finish_an_autosave() {
+    let _root = WorldsRootGuard::new("legacy-auto-stage");
+    let mut s = rig();
+    hold(&mut s, 10);
+    cut_short(Cut::AfterCommit, || save_by(Route::HostAutosave, &s));
+    drop(s);
+    // Before either target tag or paired recovery records existed.
+    fs::remove_file(staging().join(crate::joiner_stage::copies::AUTO_MARKER)).unwrap();
+    fs::remove_file(world_dir(NAME).join("autosave").join(COPIES)).unwrap();
+    assert_eq!(KEYS.map(saved_stone), [0, 0]);
+    assert_pair(load(AutosavePolicy::Prefer), 10, "the legacy stage");
+    assert!(!staging().exists());
+}

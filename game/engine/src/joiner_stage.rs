@@ -28,6 +28,9 @@ pub(crate) const STAGED_JOINERS: &str = "joiners.new";
 /// Names the commit a stage belongs to: the SHA-256, in hex, of that `world.dat`.
 /// Written last, so a stage with a marker is whole.
 const MARKER: &str = "world-dat.sha256";
+/// A first primary save has no undo journal to discard its uncommitted stage.
+/// Its world bytes may already exist in an earlier autosave.
+const PRIMARY_MARKER: &str = "primary";
 
 /// Which commit a stage may belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +109,11 @@ fn write_stage(world: &Path, rows: &[Row], committing: &[u8]) -> Result<(), Stri
         file.write_all(&row.bytes).map_err(|e| format!("stage {}: {e}", path.display()))?;
         crate::fsync::sync_written(&file).map_err(|e| format!("fsync {}: {e}", path.display()))?;
     }
+    // Only the first primary save stages outside the undo journal. Tag it
+    // before the digest so even a cut during staging cannot claim an autosave.
+    if !crate::save_transaction::pending(world)? {
+        crate::save::write_atomic(&staging.join(PRIMARY_MARKER), b"1")?;
+    }
     sync_dir(&staging)?;
     // Last: a stage with a marker is a whole stage.
     crate::save::write_atomic(&staging.join(MARKER), hex::encode(sha256(committing)).as_bytes())?;
@@ -149,8 +157,16 @@ fn committed_file(world: &Path, staging: &Path, commit: Commit) -> Result<Option
     let Some(marker) = read_marker(staging)? else { return Ok(None) };
     let marked_auto = crate::bounded::read_regular_file(&staging.join(copies::AUTO_MARKER), 1)
         .map_err(|e| format!("Cannot read the autosave stage marker ({e})."))?.is_some();
+    let primary = crate::bounded::read_regular_file(&staging.join(PRIMARY_MARKER), 1)
+        .map_err(|e| format!("Cannot read the primary stage marker ({e})."))?.is_some();
+    if marked_auto && primary {
+        return Err("Conflicting joiner stage markers.".into());
+    }
+    // Legacy stages have only the digest and can belong to either file.
     let files: &[&str] = match commit {
         Commit::WorldDat if marked_auto => return Ok(None),
+        Commit::Autosave if primary => return Ok(None),
+        Commit::Either if primary => &["world.dat"],
         Commit::Either if marked_auto => &["autosave/world.dat"],
         Commit::WorldDat => &["world.dat"],
         Commit::Autosave => &["autosave/world.dat"],
