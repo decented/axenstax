@@ -626,6 +626,9 @@ fn the_probe_refuses_a_lock_the_raw_copy_cannot_cover() {
 #[path = "plan_build_settle_tests.rs"]
 mod settle;
 
+#[path = "plan_stop_recovery_tests.rs"]
+mod stop_recovery;
+
 /// Plan final §8 (Mirror-only) — a Strict seat's `PlanBuild` is refused `NotHere` before the offer is touched,
 /// the seat stays, nothing is debited or anchored, and the panel says "Auto build isn't open to this seat here.
 /// Use Guided."
