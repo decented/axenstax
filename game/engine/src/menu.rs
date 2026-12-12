@@ -5075,6 +5075,7 @@ pub fn draw_settings_panel(
     ctx: &egui::Context,
     state: &mut SettingsPanelState,
     gfx: &mut crate::graphics_settings::GraphicsSettings,
+    touch_controls: bool,
 ) -> SettingsPanelAction {
     use crate::graphics_settings::{
         FrameLimit, GraphicsPreset, ParticleLevel, AUTO_CENTRE_DELAY_MAX, AUTO_CENTRE_DELAY_MIN,
@@ -5152,6 +5153,12 @@ pub fn draw_settings_panel(
             }
 
             let mut settings_body = |ui: &mut egui::Ui| {
+            if touch_controls {
+                changed |= ui.add_sized(
+                    egui::vec2(ui.available_width(), 44.0),
+                    egui::Checkbox::new(&mut gfx.left_handed_touch, "Left-handed controls"),
+                ).changed();
+            }
             // Preset row — highlight the derived current preset.
             let current = gfx.preset();
             ui.label(

@@ -55,6 +55,7 @@ fn tap_events(at: egui::Pos2) -> [Vec<egui::Event>; 3] {
 struct SettingsRig {
     ctx: egui::Context,
     size: egui::Vec2,
+    touch_controls: bool,
     state: SettingsPanelState,
     gfx: crate::graphics_settings::GraphicsSettings,
     action: SettingsPanelAction,
@@ -73,19 +74,19 @@ fn phone_ctx() -> egui::Context {
 
 impl SettingsRig {
     fn new(size: egui::Vec2, compact: Option<bool>) -> SettingsRig {
-        SettingsRig::build(egui::Context::default(), size, compact)
+        SettingsRig::build(egui::Context::default(), size, compact, false)
     }
 
     /// The Settings panel as a phone draws it: the touch style, compact layout.
     fn phone(size: egui::Vec2) -> SettingsRig {
-        SettingsRig::build(phone_ctx(), size, Some(true))
+        SettingsRig::build(phone_ctx(), size, Some(true), true)
     }
 
-    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>) -> SettingsRig {
+    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>, touch_controls: bool) -> SettingsRig {
         if let Some(on) = compact {
             force_compact(&ctx, on);
         }
-        let mut rig = SettingsRig { ctx, size, state: SettingsPanelState::default(), gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default() };
+        let mut rig = SettingsRig { ctx, size, touch_controls, state: SettingsPanelState::default(), gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default() };
         for _ in 0..6 {
             rig.frame(vec![]);
         }
@@ -96,7 +97,7 @@ impl SettingsRig {
         let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
         let (state, gfx, action) = (&mut self.state, &mut self.gfx, &mut self.action);
         self.output = self.ctx.run(input, |ctx| {
-            *action = draw_settings_panel(ctx, state, gfx);
+            *action = draw_settings_panel(ctx, state, gfx, self.touch_controls);
         });
         if self.action == SettingsPanelAction::Changed {
             self.changed_seen = true;
@@ -141,6 +142,25 @@ impl SettingsRig {
             self.frame(events);
         }
         self.frame(vec![]);
+    }
+}
+
+#[test]
+fn left_handed_controls_are_touch_only_and_reachable_without_scrolling() {
+    let label = "Left-handed controls";
+    for size in [SMALL_PORTRAIT, egui::vec2(580.0, 320.0), ONEPLUS_LANDSCAPE, egui::vec2(768.0, 576.0)] {
+        assert!(!SettingsRig::new(size, Some(true)).on_screen(label));
+        let mut rig = SettingsRig::phone(size);
+        let original = rig.gfx.clone();
+        for enabled in [true, false] {
+            assert!(rig.on_screen(label) && rig.on_screen("Back"), "{size:?}");
+            rig.changed_seen = false;
+            let point = placed(&rig.output, label).unwrap().0.center();
+            rig.play(touch_events::tap(point));
+            assert!(rig.changed_seen, "no persistence action at {size:?}");
+            assert_eq!(rig.gfx.left_handed_touch, enabled);
+        }
+        assert_eq!(rig.gfx, original);
     }
 }
 
@@ -1289,10 +1309,10 @@ fn controls_field_guide_scrolls_with_the_table_and_got_it_stays_tappable() {
         });
         let button = rig.centre("Got it");
         assert!(button.y < size.y * 0.25);
-        rig.centre("Left thumb stick");
+        rig.centre("Thumb stick");
         rig.tap("Survival field guide");
         rig.centre("Gather wood, make a crafting table and tools, then find stone and food.");
-        rig.reach_bottom("Chat button (top left)", "Got it");
+        rig.reach_bottom("Chat button", "Got it");
         rig.tap("Got it");
         assert!(dismissed, "the pinned button did not dismiss Controls at {size:?}");
     }

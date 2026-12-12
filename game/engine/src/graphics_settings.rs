@@ -453,6 +453,8 @@ pub struct GraphicsSettings {
     /// default (it never surprises: it only refills a slot you just emptied, with
     /// the same item). Synced to each player's `Inventory::auto_refill`.
     pub auto_refill: bool,
+    /// Local touch preference. Move with the right thumb and act with the left.
+    pub left_handed_touch: bool,
     /// Brightness control (graphics-menu slider). 1.0 = neutral; >1 brightens,
     /// <1 darkens. Fed into the camera uniform (`params.x`) and applied in the
     /// shader as `pow(colour, 1/brightness)`. Personal pref — excluded from
@@ -693,6 +695,7 @@ impl GraphicsSettings {
             // #45 — auto-refill on by default (only ever refills a just-emptied
             // slot with the same item, so it can't surprise the player).
             auto_refill: true,
+            left_handed_touch: false,
             // Neutral brightness — the look is unchanged until the player slides it.
             brightness: DEFAULT_BRIGHTNESS,
             // Chat text a size and a half up from egui's 13 pt unless the player changes it.
@@ -985,6 +988,20 @@ mod tests {
         assert_eq!(s.mouse_sensitivity, 0.002);
         assert_eq!(s.frame_limit, FrameLimit::VSync);
         assert!(s.fog);
+    }
+
+    #[test]
+    fn left_handed_touch_is_opt_in_and_survives_presets_and_reload() {
+        let mut old: GraphicsSettings = serde_json::from_str(r#"{"auto_refill":false,"fov_y":81}"#).unwrap();
+        assert!(!old.left_handed_touch);
+        old.left_handed_touch = true;
+        for preset in GraphicsPreset::ALL {
+            old.apply_preset(preset);
+            assert!(old.left_handed_touch && !old.auto_refill);
+            assert_eq!(old.fov_y, 81.0);
+            assert_eq!(old.preset(), preset);
+            assert_eq!(parse_persisted(&serde_json::to_string(&old).unwrap()), Some(old.clone()));
+        }
     }
 
     #[test]

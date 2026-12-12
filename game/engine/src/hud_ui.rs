@@ -136,14 +136,14 @@ pub fn plan_hint_text(aiming_at_wall: bool) -> &'static str {
     }
 }
 
-fn touch_hint(vp: ViewportPts) -> (egui::Pos2, f32) {
-    let (anchor, width) = crate::touch_input::message_space(vp.width, vp.height);
+fn touch_hint(ctx: &egui::Context, vp: ViewportPts) -> (egui::Pos2, f32) {
+    let (anchor, width) = crate::touch_input::TouchLayout::for_hud(ctx).hint(vp.width, vp.height);
     (anchor + egui::vec2(vp.x, vp.y), (width - 34.0).max(64.0))
 }
 
-fn hint_position(vp: ViewportPts) -> (egui::Pos2, egui::Align2, f32) {
+fn hint_position(ctx: &egui::Context, vp: ViewportPts) -> (egui::Pos2, egui::Align2, f32) {
     if crate::touch_input::is_touch_device() {
-        let (anchor, width) = touch_hint(vp);
+        let (anchor, width) = touch_hint(ctx, vp);
         (anchor, egui::Align2::CENTER_TOP, width)
     } else {
         let (anchor, width) = hotbar_hint_place(vp);
@@ -166,7 +166,7 @@ fn held_plan_hint(aiming_at_wall: bool, touch: bool) -> &'static str {
 /// time a kid experimented; this stays up while the plan is in hand.)
 pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
         .fixed_pos(anchor)
         .pivot(pivot)
@@ -240,7 +240,7 @@ pub fn draw_ghost_controls(
     notice: Option<&str>,
 ) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
         .fixed_pos(anchor)
         .pivot(pivot)
@@ -364,6 +364,7 @@ pub fn draw_minimap(
     let vp = ViewportPts::usable(ctx, viewport);
     let (x, y, size) = if crate::touch_input::is_touch_device() {
         let rect = crate::touch_input::minimap_rect(vp.width, vp.height);
+        let rect = crate::touch_input::TouchLayout::for_hud(ctx).place_rect(vp.width, rect);
         (vp.x + rect.left(), vp.y + rect.top(), rect.width())
     } else {
         let side = crate::minimap::MINIMAP_DISPLAY_PTS;
@@ -939,9 +940,8 @@ pub(crate) struct HotbarGeom {
 }
 
 impl HotbarGeom {
-    /// The off-hand box's rect (`x`, `y`, side): one slot left of the hotbar
-    /// with a double gap between, as in Minecraft. The single source for
-    /// drawing it ([`draw_hotbar`]) and tapping it (`touch_input::classify_zone`).
+    /// Default off-hand box (`x`, `y`, side), one slot left of the hotbar
+    /// with a double gap. Both painting and tapping place it via TouchLayout.
     ///
     /// On a viewport too narrow to leave room beside the hotbar it sits above
     /// the first slot instead, so the box is always on screen.
@@ -1020,7 +1020,7 @@ pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
     let screen = ctx.content_rect();
     let vp = ViewportPts { x: screen.left(), y: screen.top(), width: screen.width(), height: screen.height() };
     let (anchor, pivot, wrap_w) = if crate::touch_input::is_touch_device() {
-        hint_position(vp)
+        hint_position(ctx, vp)
     } else {
         let lift = toast_lift(screen.width(), screen.height());
         (screen.center_bottom() - egui::vec2(0.0, lift), egui::Align2::CENTER_BOTTOM, (screen.width() - 64.0).clamp(240.0, 560.0))
@@ -1171,7 +1171,7 @@ pub struct DebugReadout {
     pub wind: crate::wind::WindSample,
 }
 
-/// What the HUD shows in the off-hand box left of the hotbar.
+/// What the HUD shows in the off-hand box beside the hotbar.
 #[derive(Clone, Copy)]
 pub enum OffhandBox<'a> {
     /// No box: a draw with no off-hand to show (previews and tests).
@@ -1247,13 +1247,17 @@ fn draw_armour_readout(
     }
     let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
-    // The hearts can grow to twelve icons. Keep armour to their left and
-    // the free slot count to their right, even on a 4:3 tablet.
+    // Keep armour opposite the free slot count even with twelve hearts.
+    // Move the whole group, preserving the order of its icon and number.
     let y = hud_stack(vp, scale).hearts_y;
-    let x = vp.x + vp.width / 2.0 - 206.0 * scale;
-    let origin = egui::pos2(x, y);
+    let centre = vp.x + vp.width / 2.0;
+    let (x, pivot) = match crate::touch_input::TouchLayout::for_hud(ctx) {
+        crate::touch_input::TouchLayout::Standard => (centre - 206.0 * scale, egui::Align2::LEFT_TOP),
+        crate::touch_input::TouchLayout::LeftHanded => (centre + 206.0 * scale, egui::Align2::RIGHT_TOP),
+    };
     egui::Area::new(egui::Id::new(("armour_readout", player_index)))
-        .fixed_pos(origin)
+        .pivot(pivot)
+        .fixed_pos(egui::pos2(x, y))
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -1353,10 +1357,10 @@ fn draw_hotbar(
             });
         });
 
-    // The off-hand box, one slot left of the hotbar. A tap on it swaps hands
+    // The off-hand box beside the hotbar. A tap on it swaps hands
     // (`touch_input::TouchZone::Offhand`); the F key does the same.
     if !matches!(offhand, OffhandBox::Hidden) {
-        let (ox, oy, side) = g.offhand_box();
+        let (ox, oy, side) = crate::touch_input::TouchLayout::for_hud(ctx).offhand(&g);
         egui::Area::new(egui::Id::new(("offhand_box", player_index)))
             .fixed_pos(egui::pos2(ox, oy))
             .interactable(false)
@@ -1612,7 +1616,7 @@ fn draw_hunger(
 /// The first free placement note for one viewport (T §11.4).
 pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, seat: usize, note: &str) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("free_placement_note", seat)))
         .pivot(pivot)
         .fixed_pos(anchor)
@@ -1650,17 +1654,14 @@ pub fn draw_fed_leaf(ctx: &egui::Context, viewport: &ViewportRect, player_index:
         });
 }
 
-/// #44 P2 — compact free-slot + arrow counts, anchored bottom-right just above
+/// #44 P2 — compact free-slot + arrow counts, anchored just above
 /// the hotbar line. Free slots are always shown (handy while mining); the arrow
 /// line only appears when the player actually carries arrows, so it stays out of
 /// the way otherwise.
 /// Top-left of the "NN free" / arrows label, in points, for a viewport of
 /// `vp_w`×`vp_h` points anchored at (`vp_x`,`vp_y`) and a label `width`×`height`.
-/// It sits just above the hotbar, right-aligned. On desktop its right edge is
-/// the viewport's, 12 points in. On a touch device the bottom-right corner
-/// belongs to the Break/Place buttons, so the label ends at the hotbar's right
-/// edge instead (never under a button at any phone size). One source for the
-/// draw and the phone-layout tests.
+/// On desktop its right edge is the viewport's, 12 points in. On touch the
+/// label sits at the action end of the hotbar, clear of the floating stick.
 pub(crate) fn vital_counts_origin(
     vp_x: f32,
     vp_y: f32,
@@ -1668,11 +1669,15 @@ pub(crate) fn vital_counts_origin(
     vp_h: f32,
     width: f32,
     height: f32,
-    touch: bool,
+    touch: Option<crate::touch_input::TouchLayout>,
 ) -> egui::Pos2 {
     let g = hotbar_geom(vp_x, vp_y, vp_w, vp_h);
-    let right = if touch { g.x + g.total_w } else { vp_x + vp_w - 12.0 };
-    egui::pos2(right - width, g.y - 6.0 - height)
+    let x = match touch {
+        None => vp_x + vp_w - 12.0 - width,
+        Some(crate::touch_input::TouchLayout::Standard) => g.x + g.total_w - width,
+        Some(crate::touch_input::TouchLayout::LeftHanded) => g.x,
+    };
+    egui::pos2(x, g.y - 6.0 - height)
 }
 
 fn draw_vital_counts(
@@ -1714,7 +1719,7 @@ fn draw_vital_counts(
         vp.height,
         width,
         height,
-        crate::touch_input::is_touch_device(),
+        crate::touch_input::is_touch_device().then(|| crate::touch_input::TouchLayout::for_hud(ctx)),
     );
     egui::Area::new(egui::Id::new(("vital_counts", player_index)))
         .fixed_pos(origin)
