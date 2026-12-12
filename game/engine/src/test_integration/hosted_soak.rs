@@ -1,0 +1,338 @@
+//! Offline load on a dedicated authority. See docs/testing/hosted-soak.md.
+//! The client fixtures use ordered channels and real world intake. They send
+//! movement inputs and acknowledgements but have no renderer or identity.
+use super::push_joiner::Joiner;
+use crate::chest::ChestData;
+use crate::furnace::FurnaceData;
+use crate::hosted_server::{HostedServer, RemoteTransport};
+use crate::item::{ItemStack, MaterialId};
+use crate::world::World;
+use crate::{block, save};
+use glam::Vec3;
+use std::time::Instant;
+
+mod measure;
+use measure::{Config, MINUTE, Run};
+
+const NAME: &str = "hosted-soak";
+const SEED: u32 = 4242;
+const SIM: i32 = 8;
+const VIEW: u8 = 3;
+const Y: i32 = 114;
+const MACHINES: std::ops::Range<i32> = 0..16;
+
+fn open() -> HostedServer {
+    // As in push_joiner::start_dedicated, zero listener slots means no accept
+    // thread or socket. Guest sessions attach via attach_test_remote instead.
+    let mut hs = HostedServer::start(
+        0,
+        NAME.into(),
+        SEED,
+        0,
+        RemoteTransport::WebSocket { port: 0 },
+    )
+    .expect("open isolated dedicated world");
+    hs.server.set_sim_distance(SIM);
+    hs.set_chunk_sync(crate::chunk_push::ChunkSync::All);
+    assert!(hs.server.simulates_block_machines);
+    hs
+}
+
+fn town(world: &mut World) {
+    // The raised walk keeps the route independent of hills, water and buildings.
+    for x in -44..=44 {
+        for z in 0..=15 {
+            world.place_player_block(x, Y, z, block::STONE);
+        }
+    }
+    for x in MACHINES {
+        world.set_block(x, Y + 1, 13, block::FURNACE);
+        world.insert_furnace((x, Y + 1, 13), FurnaceData::default());
+        for y in [Y + 1, Y + 3] {
+            world.set_block(x, y, 14, block::CHEST);
+            world.insert_chest((x, y, 14), ChestData::new());
+        }
+        world.set_block(x, Y + 2, 14, block::HOPPER);
+    }
+    restock(world);
+}
+
+fn check_activity(world: &World) {
+    for x in MACHINES {
+        let kiln = world.furnace_at((x, Y + 1, 13)).unwrap();
+        assert!(
+            kiln.lit && (kiln.smelt_progress > 0 || kiln.output.is_some()),
+            "furnace stopped"
+        );
+        assert!(
+            world.chest_at((x, Y + 1, 14)).unwrap().occupied() > 0,
+            "hopper stopped"
+        );
+    }
+}
+
+/// The fixture collects outputs and supplies fresh raw materials. Leave
+/// furnace timers alone. Even an eight-hour run has a fixed number of stacks.
+fn restock(world: &mut World) {
+    for x in MACHINES {
+        let kiln = world.furnace_at_mut((x, Y + 1, 13)).unwrap();
+        kiln.input = Some(ItemStack::new_material(MaterialId::Copper, 32));
+        kiln.fuel = Some(ItemStack::new_material(MaterialId::Coal, 32));
+        kiln.output = None;
+        world.chest_at_mut((x, Y + 3, 14)).unwrap().slots[0] =
+            Some(ItemStack::new_block(block::COBBLESTONE, 64));
+        world.chest_at_mut((x, Y + 1, 14)).unwrap().slots.fill(None);
+    }
+}
+
+/// Compare both ends of each hopper and the furnace's work in progress. This
+/// also catches a save whose clock survived but whose chunks did not.
+fn machines(world: &World) -> Vec<u8> {
+    let mut state = Vec::new();
+    for x in MACHINES {
+        assert_eq!(world.get_block(x, Y + 2, 14), block::HOPPER);
+        assert!(matches!(
+            world.get_block(x, Y + 1, 13),
+            block::FURNACE | block::FURNACE_LIT
+        ));
+        let kiln = world.furnace_at((x, Y + 1, 13)).unwrap();
+        let from = &world.chest_at((x, Y + 3, 14)).unwrap().slots;
+        let to = &world.chest_at((x, Y + 1, 14)).unwrap().slots;
+        let total: u32 = from
+            .iter()
+            .chain(to)
+            .flatten()
+            .map(|s| u32::from(s.count))
+            .sum();
+        assert_eq!(total, 64, "a hopper must conserve stock");
+        bincode::serialize_into(&mut state, &(kiln, from, to)).unwrap();
+    }
+    state
+}
+
+struct Walker {
+    client: Joiner,
+    lane: usize,
+    direction: f32,
+    previous: (i32, i32),
+}
+
+impl Walker {
+    fn enter(hs: &mut HostedServer, lane: usize, tick: impl FnMut(&mut HostedServer)) -> Self {
+        let client = Joiner::join_with(hs, VIEW, false, tick);
+        let body = &mut hs.server.players[client.slot];
+        assert!(body.server_simulated && body.is_in_world() && body.verified_pubkey.is_none());
+        // Place a new guest once. Thereafter every step is server physics.
+        body.player.pos = Vec3::new(lane as f32 * 4.0 - 18.5, (Y + 1) as f32, 1.5 + lane as f32);
+        body.player.velocity = Vec3::ZERO;
+        Self {
+            previous: client.column(hs),
+            client,
+            lane,
+            direction: if lane.is_multiple_of(2) { 1.0 } else { -1.0 },
+        }
+    }
+
+    fn drive(&mut self, hs: &HostedServer, traffic: &mut Traffic) {
+        let j = &mut self.client;
+        let before = j.stream_bytes;
+        j.take_in();
+        traffic.bytes += (j.stream_bytes - before) as u64;
+        let col = j.column(hs);
+        traffic.crossings += u64::from(col != self.previous);
+        self.previous = col;
+        traffic.drops += j.unload_round(col, i32::from(VIEW), true) as u64;
+        // The short integration fixtures retain a history for assertions.
+        // This driver keeps only current client state.
+        j.generated.clear();
+        j.changes_seen.clear();
+        j.views_seen.clear();
+        j.rc.pending_entity_batches.clear();
+        j.rc.pending_kills.clear();
+        j.rc.pending_chat.clear();
+        assert!(
+            j.rc.pending_life_events.is_empty() && j.rc.pending_grants.is_empty(),
+            "an unexpected life or inventory change needs a client response"
+        );
+        assert!(j.loaded.len() <= 256, "unbounded client columns");
+        let sp = &hs.server.players[j.slot];
+        let pos = sp.player.pos;
+        assert!(sp.connected && !sp.combat.dead && pos.is_finite());
+        assert!(
+            pos.x.abs() < 43.0 && pos.y >= Y as f32,
+            "left the walk at {pos:?}"
+        );
+        if pos.x.abs() >= 38.0 {
+            self.direction = -pos.x.signum();
+        }
+        let mut input = j.input();
+        input.move_right = self.direction;
+        input.sprint = true;
+        input.jump = (hs.server.tick_counter + self.lane as u64 * 7).is_multiple_of(67);
+        j.rc.send_input(&input).expect("connected guest");
+    }
+}
+
+#[derive(Default)]
+struct Traffic {
+    bytes: u64,
+    crossings: u64,
+    drops: u64,
+}
+
+fn step(
+    hs: &mut HostedServer,
+    walkers: &mut [Walker],
+    traffic: &mut Traffic,
+    run: Option<&mut Run>,
+) {
+    for walker in walkers {
+        walker.drive(hs, traffic);
+    }
+    let before = hs.server.tick_counter;
+    if before > 0 && before.is_multiple_of(400) {
+        check_activity(&hs.server.world);
+        restock(&mut hs.server.world);
+    }
+    let at = Instant::now();
+    hs.tick();
+    let elapsed = at.elapsed();
+    assert_eq!(hs.server.tick_counter, before + 1);
+    if let Some(run) = run {
+        run.record(hs, elapsed);
+        if run.save_due() {
+            save_and_check(hs, run);
+        }
+        run.pace();
+    }
+}
+
+fn save_and_check(hs: &HostedServer, run: &mut Run) {
+    let at = Instant::now();
+    hs.server.try_save().expect("dedicated autosave");
+    let write = at.elapsed();
+    let at = Instant::now();
+    let dir = save::world_dir(NAME);
+    let bytes = std::fs::metadata(dir.join("world.dat")).unwrap().len();
+    let (dat, partial) =
+        save::read_world_save_reporting(&std::fs::read(dir.join("world.dat")).unwrap()).unwrap();
+    assert!(!partial, "dedicated save decoded only in part");
+    assert_eq!(dat.seed, SEED);
+    assert_eq!(dat.authority_clock, Some(hs.server.saved_clock()));
+    // Avoid doubling the live world every minute. Check the complete first
+    // and hourly generations through the read-only opener, then boot the last.
+    let reopen = run.save_count() == 0 || (run.save_count() + 1).is_multiple_of(60);
+    if reopen {
+        let mut loaded = World::new();
+        let (_, chunks) = save::load_world_writing_nothing(NAME, &mut loaded).unwrap();
+        assert!(chunks > 0);
+        assert_eq!(machines(&loaded), machines(&hs.server.world));
+    }
+    let total = measure::dir_bytes(&dir);
+    run.saved(write, bytes, total, reopen, at.elapsed());
+}
+
+fn exercise(players: usize) {
+    let config = Config::read();
+    let _worlds =
+        save::WorldsRootGuard::new(&format!("hosted-soak-{}-{players}", std::process::id()));
+    let _guest = save::signed_in_as(None);
+    let mut meta = save::WorldMeta::new(NAME);
+    meta.seed = SEED;
+    meta.difficulty = "peaceful".into();
+    save::save_world_meta(NAME, &meta).unwrap();
+    let boot = Instant::now();
+    let mut hs = open();
+    // Keep lightning off this exposed route throughout the longest run.
+    hs.server.write_weather(crate::weather::command_window(
+        crate::weather::Sky::Clear,
+        29_000,
+        0,
+    ));
+    town(&mut hs.server.world);
+    let mut walkers = Vec::with_capacity(players);
+    let mut warm = Traffic::default();
+    for lane in 0..players {
+        let walker = Walker::enter(&mut hs, lane, |hs| step(hs, &mut walkers, &mut warm, None));
+        warm.bytes += walker.client.stream_bytes as u64;
+        walkers.push(walker);
+    }
+    for _ in 0..48 {
+        step(&mut hs, &mut walkers, &mut warm, None);
+    }
+    check_activity(&hs.server.world);
+    assert_eq!(hs.remote_connections(), players);
+    eprintln!(
+        "hosted_soak build={} debug={} seed={SEED} sim={SIM} view={VIEW} sync=all guests={players} boot_warm_s={:.3} warm_ticks={} warm_stream_B={} target={config:?}",
+        env!("CARGO_PKG_VERSION"),
+        cfg!(debug_assertions),
+        boot.elapsed().as_secs_f64(),
+        hs.server.tick_counter,
+        warm.bytes
+    );
+
+    let mut traffic = Traffic::default();
+    let mut reconnects = 0;
+    let mut next_drop = 50;
+    let mut run = Run::start(config, &hs);
+    while run.running() {
+        if run.count() == next_drop {
+            let walker = walkers.remove(reconnects % players);
+            let (slot, lane) = (walker.client.slot, walker.lane);
+            drop(walker);
+            for _ in 0..3 {
+                step(&mut hs, &mut walkers, &mut traffic, Some(&mut run));
+            }
+            assert!(hs.slot_is_free(slot));
+            let returned = Walker::enter(&mut hs, lane, |hs| {
+                step(hs, &mut walkers, &mut traffic, Some(&mut run));
+            });
+            assert_eq!(returned.client.slot, slot);
+            traffic.bytes += returned.client.stream_bytes as u64;
+            walkers.push(returned);
+            assert_eq!(hs.remote_connections(), players);
+            assert_eq!(hs.server.players.len(), players);
+            reconnects += 1;
+            next_drop += MINUTE;
+        } else {
+            step(&mut hs, &mut walkers, &mut traffic, Some(&mut run));
+        }
+    }
+    run.report();
+    eprintln!(
+        "hosted_soak reconnects={reconnects} column_crossings={} client_unloads={} received_stream_B={}",
+        traffic.crossings, traffic.drops, traffic.bytes
+    );
+    // Take the final recovery point outside the measured interval.
+    save_and_check(&hs, &mut run);
+    let clock = hs.server.saved_clock();
+    let expected = machines(&hs.server.world);
+    drop((walkers, hs));
+    let at = Instant::now();
+    let mut restored = open();
+    assert_eq!(restored.server.saved_clock(), clock);
+    assert_eq!(machines(&restored.server.world), expected);
+    restored.tick();
+    assert_eq!(restored.server.tick_counter, clock.tick_counter + 1);
+    eprintln!(
+        "hosted_soak cold_reopen_and_tick_ms={:.3} process_peak_RSS_KiB={}",
+        at.elapsed().as_secs_f64() * 1000.0,
+        measure::peak_rss()
+    );
+    assert!(
+        reconnects > 0 && traffic.crossings > 0 && traffic.bytes > 0 && run.save_count() >= 2,
+        "too little workload for a result"
+    );
+}
+
+#[test]
+#[ignore = "offline hosted load, run separately with --test-threads=1"]
+fn hosted_soak_five_guests() {
+    exercise(5);
+}
+
+#[test]
+#[ignore = "offline hosted load, run separately with --test-threads=1"]
+fn hosted_soak_ten_guests() {
+    exercise(10);
+}
