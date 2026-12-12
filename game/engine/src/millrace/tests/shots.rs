@@ -118,6 +118,16 @@ fn game_harness_millrace_shots() {
     assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
     snap(&mut hg, out, "06-mill", Some(((8, 2, 14), WHEEL)));
     snap(&mut hg, out, "07-output", Some(((12, 0, 16), OUTPUT)));
+    // Same standing views before any repair. The way home should read by
+    // the existing lights alone, even with the middle of the bridge gone.
+    let bay = Some(((11, 2, 12), (13, 2, 8)));
+    let bend = Some(((13, 1, 9), (11, 1, 4)));
+    snap(&mut hg, out, "07a-quarry-walk", bay);
+    snap(&mut hg, out, "07b-bothy-bend", bend);
+    hg.state.write_clock(22400, 0);
+    snap(&mut hg, out, "07c-quarry-walk-night", bay);
+    snap(&mut hg, out, "07d-bothy-bend-night", bend);
+    hg.state.write_clock(12000, 0);
     for n in 4..=6 {
         edit(&mut hg, (0, 0, n), block::OAK_PLANKS);
     }

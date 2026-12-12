@@ -50,6 +50,7 @@ fn the_first_view_frames_both_deck_edges_open_water_and_three_landmarks() {
         (-7, 2, 11),
         WHEEL,
         LIGHT,
+        (12, 2, 13), // the box at the loading bay, clear of the quarry walk
         (7, 10, 16),
         (1, 0, 6),
         (1, 0, 9),
@@ -92,6 +93,25 @@ fn the_first_view_frames_both_deck_edges_open_water_and_three_landmarks() {
         water[0] >= 5 && water[1] >= 18,
         "river samples by side {water:?}"
     );
+}
+
+#[test]
+fn the_quarry_walk_reveals_the_bothy_light_before_the_last_stone_pair() {
+    let h = start();
+    visible(&h, (11, 2, 12), (11, 2, 9), 0.5);
+    visible(&h, (11, 2, 12), (13, 0, 9), 0.99);
+    // Match the review shot looking down the road. The closer pair of
+    // broken uprights and the distant light must all fit a tablet view.
+    let from = (13, 1, 9);
+    let mut camera = Camera::new(eye(&h, from), 4.0 / 3.0);
+    let towards = (feet((11, 1, 4)) + 0.5 * Vec3::Y - camera.position).normalize();
+    camera.yaw = (-towards.x).atan2(-towards.z);
+    camera.pitch = towards.y.asin();
+    for at in [(11, 1, 6), (14, 2, 6), (-2, 3, 1)] {
+        let point = visible(&h, from, at, 0.5);
+        let clip = camera.view_projection_matrix() * point.extend(1.0);
+        assert!(clip.x.abs().max(clip.y.abs()) < clip.w, "{at:?} outside 4:3 view");
+    }
 }
 
 #[test]

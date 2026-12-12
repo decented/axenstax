@@ -427,4 +427,52 @@ impl Site<'_> {
             self.post(x, 18, 3, 6, SPRUCE_LOG);
         }
     }
+
+    /// An older way out of the cutting, tucked against the east face.
+    /// One bay still sheds rain. Beyond the broken pillars the same
+    /// slate lines the bend back towards the orange light at home.
+    pub(super) fn quarry_walk(&mut self) {
+        // Step down once from the loading bay. Two abreast past the
+        // reeds, then level all the way to the bothy. Leave grass
+        // between the stones for the paths that people actually take.
+        for (n, lo, hi) in [
+            (10, 13, 14),
+            (9, 11, 14),
+            (8, 13, 14),
+            (7, 13, 14),
+            (6, 11, 14),
+            (5, 11, 13),
+            (4, 10, 12),
+            (3, 8, 11),
+            (2, 4, 9),
+        ] {
+            for x in lo..=hi {
+                self.grade(x, n, 0, GRASS);
+            }
+        }
+        // The last step out of the pool turns north onto the ledge.
+        // The two lower steps and all the water sources stay put.
+        self.put((12, -1, 8), LIMESTONE);
+        for (x, n) in [(12, 11), (13, 10), (12, 9), (13, 9), (13, 7), (13, 6), (9, 3), (7, 2), (4, 2)] {
+            self.put((x, 0, n), LIMESTONE);
+        }
+        for (x, n) in [(11, 9), (14, 9), (14, 10)] {
+            self.post(x, n, 0, 2, LIMESTONE);
+            self.put((x, 3, n), SLATE);
+        }
+        let slate = id_for_base(SLATE, VShape::Stairs).expect("slate stairs");
+        for x in 11..=14 {
+            self.put((x, 4, 9), SLATE);
+            if x > 11 {
+                let lip = (x, 4, 10);
+                self.put(lip, slate);
+                self.0.set_meta(cell(lip), meta::with_facing(0, Facing::South));
+            }
+        }
+        self.post(11, 6, 0, 1, LIMESTONE);
+        self.post(14, 6, 0, 2, LIMESTONE);
+        for (x, n) in [(12, 6), (12, 5), (11, 5), (10, 4)] {
+            self.put((x, 0, n), SLATE);
+        }
+    }
 }

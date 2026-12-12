@@ -20,6 +20,12 @@ Climb the right bank to the wheel under the steep slate roof. Look down into the
 
 Take the steps down. The chest **on top of the Stone Mill** gets one cobblestone about every five seconds while it runs. Leave the natural rock under the mill in place. You could build a stone bridge, or use eight cobblestones around a campfire to make a [Hearth](the-hearth.md).
 
+## Home from the quarry
+
+On a new Crossing you can leave both gaps open. Climb out of the cutting and cross the end of the track by the orange loading bay. Keep the pool on your right. One stretch of slate roof still stands against the rock. There’s room for two out of the rain.
+
+Look past the broken pillars for the orange light under the bothy roof. The path curves round the reeds and comes out by the waiting cart.
+
 ## Where should the cart go?
 
 Stand at the far end of the bridge with the fire behind you. There’s a pale board on either side of the last rail.
