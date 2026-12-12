@@ -3873,10 +3873,9 @@ pub fn pause_world_line(world_name: &str, joined: bool) -> String {
 
 /// Draw the pause menu overlay. Returns the button index clicked, or -1.
 /// `confirm_quit` tracks whether the "are you sure?" prompt is showing.
-/// `is_trial` collapses the menu to just Resume / Try Again / Leave — a Trial
-/// (coverage Challenge or Race) is an ephemeral, retryable run, so Save,
-/// difficulty and creative-switch don't apply. `kept_autosave` is the age of
-/// the crash-recovery autosave "Quit Without Saving" would keep (after a failed
+/// A Trial keeps Resume / Try Again / Leave and the controls, performance
+/// and comfort panels. Save, difficulty and the Creative switch stay out.
+/// `kept_autosave` is the age of the crash-recovery autosave "Quit Without Saving" would keep (after a failed
 /// save, or in a session opened from it — `world_exit::SessionSaves`); the
 /// button and its warning then say so rather than promise a discard.
 /// `hosting` draws the hosting panel (`lan_ui::draw_host_panel` or `draw_online_host_panel`) while this
@@ -3917,7 +3916,16 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 // pause menu (`Leave`), pinned above, and the rest (`Rest`: difficulty, Stash,
                 // Controls, Graphics, Your look, split-screen, creative), which scrolls under
                 // them. A tall window draws both parts, in the order they always had (`All`).
-                let button_width = 260.0;
+                let button_width = PAUSE_BUTTON_WIDTH;
+                let settings_button = |ui: &mut egui::Ui| {
+                    ui.add(egui::Button::new(egui::RichText::new("Settings").size(16.0)
+                        .color(egui::Color32::from_rgb(150, 200, 160)))
+                        .min_size(egui::vec2(button_width, 44.0))
+                        .fill(PANEL_BG)
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 60, 52))))
+                        .clicked()
+                };
                 let performance_button = |ui: &mut egui::Ui| {
                     ui.add(egui::Button::new(egui::RichText::new("Performance").size(16.0).color(TEXT_COLOR))
                         .min_size(egui::vec2(button_width, 44.0))
@@ -4047,8 +4055,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     }
                 } else if is_trial {
                     if leave {
-                    // A Trial is an ephemeral, retryable run — there's nothing to
-                    // save. Collapse the menu to Resume / Try Again / Leave.
+                    // A Trial has no save. Keep the run actions and Controls pinned.
                     let resume_btn = egui::Button::new(
                         egui::RichText::new("Resume")
                             .size(16.0)
@@ -4104,8 +4111,14 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         clicked = PAUSE_OPEN_CONTROLS;
                     }
                     }
-                    if rest && performance_button(ui) {
-                        clicked = PAUSE_OPEN_PERFORMANCE;
+                    if rest {
+                        if performance_button(ui) {
+                            clicked = PAUSE_OPEN_PERFORMANCE;
+                        }
+                        ui.add_space(4.0);
+                        if settings_button(ui) {
+                            clicked = PAUSE_OPEN_SETTINGS;
+                        }
                     }
                 } else {
                     // Normal pause menu buttons. Save / Save and Quit reflect the
@@ -4161,23 +4174,10 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         ui.add_space(4.0);
                     }
 
-                    // Graphics settings (Spec 39) — cross-platform. Opens the
-                    // quality-dials panel in place of the pause buttons.
-                    {
-                        let gfx_btn = egui::Button::new(
-                            egui::RichText::new("Settings")
-                                .size(16.0)
-                                .color(egui::Color32::from_rgb(150, 200, 160)),
-                        )
-                        .min_size(egui::vec2(button_width, 42.0))
-                        .fill(PANEL_BG)
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 60, 52)));
-                        if ui.add(gfx_btn).clicked() {
-                            clicked = PAUSE_OPEN_SETTINGS;
-                        }
-                        ui.add_space(4.0);
+                    if settings_button(ui) {
+                        clicked = PAUSE_OPEN_SETTINGS;
                     }
+                    ui.add_space(4.0);
 
                     // "Your look" — skin customisation. Cross-platform: WASM
                     // uploads + Stashes (PWA); native uploads via an OS PNG picker
@@ -4320,24 +4320,29 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
 /// rest scrolling under them). `free` is what is left of the screen under the title; the
 /// columns are centred in it and take all its height.
 fn pause_columns(free: egui::Rect, screen_height: f32) -> Option<(egui::Rect, egui::Rect)> {
-    let least = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + PAUSE_REST_COLUMN_WIDTH;
-    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || free.width() < least {
+    // On the shortest landscape phones trim the left column margins
+    // and the gap before giving up the space to scroll beside Resume.
+    let spare = free.width() - PAUSE_REST_COLUMN_WIDTH;
+    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || spare < PAUSE_BUTTON_WIDTH + 6.0 {
         return None;
     }
+    let gap = (spare - PAUSE_BUTTON_WIDTH).min(PAUSE_COLUMN_GAP);
+    let leave_w = (spare - gap).min(PAUSE_LEAVE_COLUMN_WIDTH);
     // The scrolling column takes what the screen has spare, up to the hosting panel's width, so the panel
     // (the last thing in it) is not squeezed.
-    let rest_w = (free.width() - PAUSE_LEAVE_COLUMN_WIDTH - PAUSE_COLUMN_GAP - 16.0).clamp(PAUSE_REST_COLUMN_WIDTH, PAUSE_REST_COLUMN_WIDEST);
-    let total = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + rest_w;
+    let rest_w = (free.width() - leave_w - gap - 16.0).clamp(PAUSE_REST_COLUMN_WIDTH, PAUSE_REST_COLUMN_WIDEST);
+    let total = leave_w + gap + rest_w;
     let height = (free.height() - 8.0).max(60.0);
-    let left = egui::Rect::from_min_size(egui::pos2(free.center().x - total / 2.0, free.top()), egui::vec2(PAUSE_LEAVE_COLUMN_WIDTH, height));
-    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(PAUSE_COLUMN_GAP, 0.0), egui::vec2(rest_w, height));
+    let left = egui::Rect::from_min_size(egui::pos2(free.center().x - total / 2.0, free.top()), egui::vec2(leave_w, height));
+    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(gap, 0.0), egui::vec2(rest_w, height));
     Some((left, right))
 }
 
 /// Screens shorter than this (in points) get the pause menu's two columns, if they are wide enough.
 const PAUSE_TWO_COLUMNS_BELOW: f32 = 540.0;
-/// The column of buttons that leave (a 260-wide button and its margins).
-const PAUSE_LEAVE_COLUMN_WIDTH: f32 = 280.0;
+const PAUSE_BUTTON_WIDTH: f32 = 260.0;
+/// The column of buttons that leave, with room for a margin on each side.
+const PAUSE_LEAVE_COLUMN_WIDTH: f32 = PAUSE_BUTTON_WIDTH + 20.0;
 /// The scrolling column: the difficulty row, a scroll bar and their margins.
 const PAUSE_REST_COLUMN_WIDTH: f32 = PAUSE_DIFFICULTY_ROW_WIDTH + 24.0;
 /// The widest the scrolling column grows on a wider screen: a hosting panel (420) and a scroll bar.
@@ -5077,7 +5082,7 @@ pub(crate) fn dialog_scroll_cap(available: f32, floor: f32) -> f32 {
     (available - 8.0).max(floor)
 }
 
-/// Draw the Settings panel (graphics, chat, sound, camera). Mutates `gfx` in place and returns
+/// Draw Settings, limited to comfort controls in a Trial. Mutates `gfx` in place and returns
 /// `Changed` when any dial/preset moved (caller applies live + persists), or
 /// `Back` when the player closes it. Pure egui, mirrors `draw_skin_panel`.
 pub fn draw_settings_panel(
@@ -5085,6 +5090,7 @@ pub fn draw_settings_panel(
     state: &mut SettingsPanelState,
     gfx: &mut crate::graphics_settings::GraphicsSettings,
     touch_controls: bool,
+    trial: bool,
 ) -> SettingsPanelAction {
     use crate::graphics_settings::{
         FrameLimit, GraphicsPreset, ParticleLevel, AUTO_CENTRE_DELAY_MAX, AUTO_CENTRE_DELAY_MIN,
@@ -5097,7 +5103,7 @@ pub fn draw_settings_panel(
     };
     // The grown-ups page takes the panel's place while it is open (Tier 3 S10a G4a).
     #[cfg(not(target_arch = "wasm32"))]
-    if state.admin_open {
+    if !trial && state.admin_open {
         let now = crate::keeps::unix_now();
         if !crate::admin_ui::draw_window(ctx, &mut state.admin, &state.known, &gfx.online_relays, now) {
             state.admin_open = false;
@@ -5105,8 +5111,6 @@ pub fn draw_settings_panel(
         return SettingsPanelAction::None;
     }
     let mut action = SettingsPanelAction::None;
-    // The slider labels below name the zoom and free-look keys as bound.
-    let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
     let mut changed = false;
     let mut pack_changed = false;
 
@@ -5162,12 +5166,31 @@ pub fn draw_settings_panel(
             }
 
             let mut settings_body = |ui: &mut egui::Ui| {
+            // Personal choices first. Keep both thumb targets on the first screen
+            // and share a row in landscape so the presets remain in reach.
             if touch_controls {
-                changed |= ui.add_sized(
-                    egui::vec2(ui.available_width(), 44.0),
-                    egui::Checkbox::new(&mut gfx.left_handed_touch, "Left-handed controls"),
-                ).changed();
+                let width = ui.available_width();
+                let gap = ui.spacing().item_spacing.x;
+                let side = if width >= 440.0 { (width - gap) * 0.5 } else { width };
+                ui.horizontal_wrapped(|ui| {
+                    let size = egui::vec2(side, 44.0);
+                    let controls = egui::Checkbox::new(&mut gfx.left_handed_touch, "Left-handed controls");
+                    changed |= ui.add_sized(size, controls).changed();
+                    let motion = egui::Checkbox::new(&mut gfx.reduce_motion, "Reduce motion");
+                    changed |= ui.add_sized(size, motion).changed();
+                });
+            } else {
+                changed |= ui.checkbox(&mut gfx.reduce_motion, "Reduce motion").changed();
             }
+            // A Trial has the same comfort controls but no route into the
+            // rest of Settings (including the machine's admin page).
+            if trial {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new("More settings are on the home screen.").wrap());
+                return;
+            }
+            // The slider labels below name the zoom and free-look keys as bound.
+            let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
             // Preset row — highlight the derived current preset.
             let current = gfx.preset();
             ui.label(
@@ -5664,6 +5687,7 @@ pub fn draw_settings_panel(
             }
         });
 
+    crate::ui_safe_area::paint_focus_ring(ctx);
     if changed {
         gfx.clamp();
     }

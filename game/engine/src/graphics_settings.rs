@@ -380,6 +380,9 @@ pub struct GraphicsSettings {
     pub render_scale: f32,
     /// Vertical field of view in degrees (60..=100). Personal pref.
     pub fov_y: f32,
+    /// Steady the hands, surroundings and decorative UI for every local
+    /// viewport. Independent of the particle budget and quality preset.
+    pub reduce_motion: bool,
     /// Mouse-look sensitivity multiplier. Personal pref.
     pub mouse_sensitivity: f32,
     /// Frame-rate limiter (vsync / uncapped / capped).
@@ -669,6 +672,7 @@ impl GraphicsSettings {
             render_distance,
             render_scale,
             fov_y: DEFAULT_FOV,
+            reduce_motion: false,
             mouse_sensitivity: DEFAULT_SENSITIVITY,
             frame_limit,
             fog,
@@ -988,6 +992,24 @@ mod tests {
         assert_eq!(s.mouse_sensitivity, 0.002);
         assert_eq!(s.frame_limit, FrameLimit::VSync);
         assert!(s.fog);
+    }
+
+    #[test]
+    fn reduce_motion_is_opt_in_and_survives_presets_and_reload() {
+        let mut g = load_json(r#"{"fov_y":84,"zoom_fov":29,"third_person_freelook":true}"#);
+        assert!(!g.reduce_motion);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).reduce_motion);
+            g.reduce_motion = true;
+            g.apply_preset(preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.reduce_motion && g.third_person_freelook);
+            assert_eq!((g.fov_y, g.zoom_fov), (84.0, 29.0));
+            assert_eq!(g.preset(), preset);
+            g.reduce_motion = false;
+            assert_eq!(g.preset(), preset);
+            assert_eq!(load_json(&serde_json::to_string(&g).unwrap()), g);
+        }
     }
 
     #[test]

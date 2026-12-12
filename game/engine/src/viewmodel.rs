@@ -66,6 +66,16 @@ pub const LEFT_ARM_INDEX: usize = 2;
 /// not a seasick lurch. Visual feel unverified — tune in playtest.
 pub const BOB_AMP: f32 = 0.03;
 
+/// The same offset for both hands and the fishing line's origin. The
+/// velocity is per tick. Deliberate actions have their own swing timers.
+pub(crate) fn walk_bob(velocity: Vec3, tick: u32, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        return 0.0;
+    }
+    let speed = (velocity.x.powi(2) + velocity.z.powi(2)).sqrt();
+    (tick as f32 * 0.45).sin() * BOB_AMP * (speed * 10.0).min(1.0)
+}
+
 /// Kill-switch for the whole viewmodel draw. Flip to `false` to disable.
 pub const SHOW_VIEWMODEL: bool = true;
 
@@ -529,6 +539,23 @@ mod tests {
         let held_moved = rest_held.iter().zip(&swung_held).any(|(a, b)| a.position != b.position);
         assert!(arm_moved, "a non-zero swing must move the arm geometry");
         assert!(held_moved, "a non-zero swing must move the held-item geometry");
+    }
+
+    #[test]
+    fn reduce_motion_steadies_both_hands_without_losing_the_action() {
+        let velocity = Vec3::new(0.03, 0.5, -0.04);
+        for tick in [1, 3, 8, 20, 31] {
+            let expected = (tick as f32 * 0.45).sin() * BOB_AMP * 0.5;
+            assert!((walk_bob(velocity, tick, false) - expected).abs() < 1e-6);
+            assert_eq!(walk_bob(Vec3::ZERO, tick, false), 0.0);
+            let bob = walk_bob(velocity, tick, true);
+            assert_eq!(bob, 0.0);
+            for side in [HandSide::Left, HandSide::Right] {
+                let rest = arm_transform(4.0 / 3.0, side, 0.0, 0.0);
+                assert_eq!(arm_transform(4.0 / 3.0, side, bob, 0.0), rest);
+                assert_ne!(arm_transform(4.0 / 3.0, side, bob, 0.6), rest);
+            }
+        }
     }
 
     #[test]

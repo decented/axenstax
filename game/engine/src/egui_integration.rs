@@ -674,6 +674,16 @@ mod tests {
     }
 }
 
+/// The lobby and loading panels can read this frame's device preference
+/// without sharing a global setting or touching the player's file.
+pub(crate) fn set_reduce_motion(ctx: &egui::Context, enabled: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("reduce_motion"), enabled));
+}
+
+pub(crate) fn reduce_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::new("reduce_motion")).unwrap_or(false))
+}
+
 const BLOCK_TEXTURES_KEY: &str = "axenstax_block_texture_ids";
 
 /// The block-icon texture ids published by [`EguiIntegration::upload_block_textures`],

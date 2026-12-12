@@ -128,3 +128,35 @@ fn progress_paints_only_the_completed_share_even_without_a_card() {
         assert!(surface(&output, brand::SURFACE).is_none());
     }
 }
+
+#[test]
+fn reduce_motion_steadies_the_loading_mark_but_leaves_progress_live() {
+    let ctx = Context::default();
+    let state = LoadingState::new("test".into());
+    let render = |time, progress, still| {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(766.0, 336.0))),
+            time: Some(time),
+            ..Default::default()
+        };
+        ctx.begin_pass(input);
+        crate::egui_integration::set_reduce_motion(&ctx, still);
+        draw_loading_screen(&ctx, &state, progress, None);
+        let out = ctx.end_pass();
+        let mark = out
+            .shapes
+            .iter()
+            .find(|s| matches!(s.shape, Shape::Mesh(_)))
+            .unwrap();
+        (
+            mark.shape.visual_bounding_rect(),
+            surface(&out, brand::COPPER).unwrap(),
+        )
+    };
+    let (rest, bar) = render(0.0, 0.25, true);
+    let (same, more) = render(0.9, 0.75, true);
+    assert_eq!(rest, same);
+    assert!(more.width() > bar.width());
+    let (moving, _) = render(2.5, 0.75, false);
+    assert!((moving.center().y - rest.center().y).abs() > 1.0);
+}

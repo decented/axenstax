@@ -247,7 +247,11 @@ fn paint_loading(ui: &mut egui::Ui, card: Option<&LoadingCard>, progress: f32, s
 fn paint_brand(ui: &mut egui::Ui, area: egui::Rect, compact: bool) {
     use egui::{Align, Layout, Rect, UiBuilder, pos2, vec2};
     let scale = area.height() / if compact { 54.0 } else { 200.0 };
-    let bob = (ui.input(|i| i.time) as f32 * 1.8).sin() * 3.0 * scale;
+    let bob = if crate::egui_integration::reduce_motion(ui.ctx()) {
+        0.0
+    } else {
+        (ui.input(|i| i.time) as f32 * 1.8).sin() * 3.0 * scale
+    };
     let mark = (if compact { 62.0 } else { 132.0 } * scale).min(area.width() * if compact { 0.28 } else { 0.45 });
     let word = (if compact { 198.0 } else { 250.0 } * scale).min(area.width() * if compact { 0.66 } else { 0.9 });
     let spacing = (12.0 * scale).min(area.width() * 0.04);

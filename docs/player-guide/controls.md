@@ -21,6 +21,14 @@ Open **Settings** (from the home screen, or **Esc** then **Settings** in a world
 - A panel opened with a side button (**Mouse 4** or **Mouse 5**) closes with the same button, wherever the pointer is. A toggle on the left, right or middle button closes its panel from empty space only (not from a button or slot). **Esc** always works.
 - Gamepad and touch controls aren't changed by this screen.
 
+## Reduce motion
+
+Open **Settings** on the home screen or choose **Pause → Settings** in a world or Trial. Tick **Reduce motion**. On a keyboard, use **Tab** to move to the box and **Space** to switch it. **Back** returns to the previous screen. This choice stays on the device for everyone sharing its screen, even when you change the graphics preset.
+
+Your hands and held items stay steady as you walk. Grass stops swaying. Snowflakes, drifting pollen and fireflies disappear. In rain you get a small, still **Rain** label outdoors and a brief **Under cover** message as you step inside. The loading logo stays still. A border marks the selected Trial card.
+
+You still see the journey from a moving cart. Looking around, zooming, aiming and using a tool work as usual. Lightning and damage flashes remain visible.
+
 ## Movement
 
 | Input | Action |

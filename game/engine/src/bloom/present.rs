@@ -191,9 +191,10 @@ impl BloomPresent {
         *self = Self::default();
     }
 
-    /// The shader clock in seconds.
-    pub fn clock(&self) -> f32 {
-        self.clock
+    /// Hold the plant sway at one phase without pausing the clock,
+    /// birdsong, the levels in the grid or the colour of a place.
+    pub fn sway_clock(&self, reduce_motion: bool) -> f32 {
+        if reduce_motion { 0.0 } else { self.clock }
     }
 
     /// Advance the shader clock (per frame; clamp `dt` upstream).
@@ -604,9 +605,13 @@ mod tests {
         let mut p = BloomPresent::default();
         p.advance_clock(0.5);
         p.advance_clock(0.25);
-        assert!(close(p.clock(), 0.75));
+        assert!(close(p.sway_clock(false), 0.75));
+        assert_eq!(p.sway_clock(true), 0.0);
+        p.advance_clock(0.25);
+        assert_eq!(p.sway_clock(true), 0.0);
+        assert!(close(p.sway_clock(false), 1.0));
         p.reset();
-        assert_eq!(p.clock(), 0.0);
+        assert_eq!(p.sway_clock(false), 0.0);
     }
 
     #[test]

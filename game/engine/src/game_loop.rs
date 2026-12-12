@@ -10879,6 +10879,7 @@ impl super::GameState {
                     .is_some_and(crate::remote_client::RemoteClient::awaiting_signer),
             );
             if let GameMode::Loading(ref st) = self.mode {
+                crate::egui_integration::set_reduce_motion(&self.renderer.egui.ctx, self.graphics.reduce_motion);
                 crate::loading_screen::draw_loading_screen(
                     &self.renderer.egui.ctx,
                     st,
@@ -11217,6 +11218,7 @@ impl super::GameState {
             // the lobby is up lists its world without leaving the lobby.
             #[cfg(not(target_arch = "wasm32"))]
             menu_state.poll_handovers();
+            crate::egui_integration::set_reduce_motion(&self.renderer.egui.ctx, self.graphics.reduce_motion);
             #[allow(unused_mut)]
             let mut action = crate::menu::draw_main_menu(&self.renderer.egui.ctx, menu_state);
             // Tier 3 S12a (D9) — the Travelling screen, over the world list while a crossing stands; its press
@@ -11338,6 +11340,7 @@ impl super::GameState {
                     &mut self.settings_panel,
                     &mut self.graphics,
                     crate::touch_input::is_touch_device(),
+                    false,
                 );
                 #[cfg(not(target_arch = "wasm32"))]
                 let relays_changed = self.graphics.online_relays != relays_before;
@@ -12735,21 +12738,30 @@ impl super::GameState {
                 return;
             }
 
+            // Use the same Trial decision for the menu and its shorter Settings panel.
+            let is_trial = self.active_trial.is_some()
+                || self
+                    .scenario
+                    .as_ref()
+                    .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             // Graphics settings panel takes over the pause overlay while open —
             // mirrors the "Your look" panel above (Spec 39). Apply-on-change.
             if self.settings_panel.open {
                 let ctx = self.renderer.egui.ctx.clone();
-                self.settings_panel.governor_note = self.governor_note();
-                self.settings_panel.grownup_locked = !self.grownup_panel_allowed(0);
-                #[cfg(not(target_arch = "wasm32"))]
-                {
-                    self.settings_panel.known = self.known_names.get().clone();
+                if !is_trial {
+                    self.settings_panel.governor_note = self.governor_note();
+                    self.settings_panel.grownup_locked = !self.grownup_panel_allowed(0);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        self.settings_panel.known = self.known_names.get().clone();
+                    }
                 }
                 match crate::menu::draw_settings_panel(
                     &ctx,
                     &mut self.settings_panel,
                     &mut self.graphics,
                     crate::touch_input::is_touch_device(),
+                    is_trial,
                 ) {
                     crate::menu::SettingsPanelAction::Changed => {
                         self.apply_graphics_settings();
@@ -12797,13 +12809,6 @@ impl super::GameState {
                 self.remote_client.is_some(),
                 self.players.iter().any(|p| p.combat.dead),
             );
-            // A Trial (coverage Challenge or Race) is an ephemeral, retryable run —
-            // the pause menu collapses to Resume / Try Again / Leave (no Save).
-            let is_trial = self.active_trial.is_some()
-                || self
-                    .scenario
-                    .as_ref()
-                    .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
             let mut difficulty = self.difficulty.clone();
             let performance = self.play_timing.route.panel(&self.renderer.egui.ctx);
             // T2-10: while this machine hosts a game, the pause menu shows its room code. Tier 3 S10a (G4b-1): both
@@ -19870,6 +19875,7 @@ impl super::GameState {
         // its own eye in vs_particle). Gated by the graphics setting; dt is
         // clamped so a hitch or tab-switch can't teleport particles.
         {
+            self.particles.set_reduce_motion(self.graphics.reduce_motion);
             self.particles.set_cap(self.effective_quality().particles);
             let now = Instant::now();
             // The particle step is clamped (a hitch must not teleport particles);
@@ -20135,7 +20141,8 @@ impl super::GameState {
             // live each frame, so moving the slider updates instantly.
             camera_uniform.params[0] = self.graphics.brightness;
             // Living world: this viewport's bloom grid, centred on its camera.
-            crate::bloom::present::fill_uniform(&mut camera_uniform, &self.bloom, self.bloom_present.clock());
+            let sway = self.bloom_present.sway_clock(self.graphics.reduce_motion);
+            crate::bloom::present::fill_uniform(&mut camera_uniform, &self.bloom, sway);
             // Carried light (off-hand plan slice 4, Spec 03 §4.7a): the nearest eight
             // lights held in any visible player's hands, in this viewport's own
             // uniform. Presentation only; the world's light arrays are untouched.
@@ -20602,14 +20609,9 @@ impl super::GameState {
                     Some(crate::viewmodel::HandSide::Left) => (held, off_held.map(|h| h.with_line_out(true))),
                     None => (held, off_held),
                 };
-                // Bob: horizontal speed drives a walk-phase sine. velocity is
-                // per-tick displacement; scale by ~10 so a normal walk gives a
-                // visible-but-gentle sway. Phase advances with the tick counter.
-                let horiz_speed =
-                    (slot.player.velocity.x.powi(2) + slot.player.velocity.z.powi(2)).sqrt();
-                let walk_amt = (horiz_speed * 10.0).min(1.0);
-                let phase = self.falling_tick_counter as f32 * 0.45;
-                let bob = phase.sin() * crate::viewmodel::BOB_AMP * walk_amt;
+                let bob = crate::viewmodel::walk_bob(
+                    slot.player.velocity, self.falling_tick_counter, self.graphics.reduce_motion,
+                );
                 // Swing: map the local swing window across 0..=1 like the avatar.
                 // Each hand has its own window: the right swings on mining and
                 // main-hand uses, the left only on an off-hand use.
@@ -23899,7 +23901,7 @@ impl super::GameState {
                         &screen.viewport,
                         self.tick_counter,
                         rain,
-                        self.effective_quality().particles == crate::graphics_settings::ParticleLevel::Off,
+                        crate::rain::Effect::for_view(self.effective_quality().particles, self.graphics.reduce_motion),
                     );
                 }
                 } // end hud_suppressed guard (Cinematic Director hide-HUD)
