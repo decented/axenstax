@@ -3650,8 +3650,13 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   and closes when the feet leave its plinth. The card is the gallery's hero
   view (`trials_gallery_ui::draw_hero`, Play not focused, so the movement
   keys still move) in a panel on the right; the cursor is freed for Play
-  (`cursor_must_be_free`); Enter also plays. Opening a card clears its New
-  mark.
+  (`cursor_must_be_free`). Enter also plays. Opening a card clears its New
+  mark. On touch, entry releases held actions and movement. Only Pause and
+  the stick remain active beside the card, or above and below it on a narrow
+  phone. Start a fresh drag on the stick to step away. It continues as the
+  card closes. A finger reading the brief or tapping Play cannot also move,
+  look, select a slot or use an item, even if another finger walks out.
+  A modal or world handover takes priority over the card.
 - **Launch and return.** Play stands the player on the doorway's return spot
   (just in front of the arch, facing it), leaves the island with a save, and
   queues the trial's `PlayScenario` (not `launch_scenario_from_world`, which

@@ -9726,6 +9726,7 @@ impl super::GameState {
             let suspended = self.touch_suspended();
             self.touch.set_suspended(suspended);
             self.touch.set_pause_only(self.handover_holds_play());
+            self.touch.set_doorway_card(self.island_card_open());
             self.touch.chat_enabled = self.chat_enabled() && !self.handover_holds_play();
             let zoom = self.skin_paint.is_some() || self.players.first().is_some_and(|p| {
                 let (main, off) = p.hands_items();
@@ -20880,7 +20881,9 @@ impl super::GameState {
             }
 
             // Trials island — the doorway card, beside the doorway.
-            if pidx == 0 && !critical && self.island_card_open() {
+            if pidx == 0 && !critical && self.island_card_open()
+                && !self.p0_ui_modal_open() && !self.handover_holds_play()
+            {
                 self.draw_island_card();
             }
             if pidx == 0 && self.trial_outcome.is_some() {
