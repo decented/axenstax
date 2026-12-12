@@ -420,6 +420,11 @@ pub struct GraphicsSettings {
     /// the loaded world.
     #[serde(default)]
     pub leaves_fast: bool,
+    /// Spec 03 §4.4. Shade inside corners of opaque terrain. Preserve the
+    /// cost and appearance of existing profiles until the owner opts in
+    /// or selects a preset that enables it.
+    #[serde(default)]
+    pub contact_shading: bool,
     /// Auto quality (Spec 03 §10.3): a runtime governor may hold render
     /// distance, render scale and particles temporarily BELOW the values above
     /// when frames run long. It never raises past them and never writes its
@@ -684,6 +689,7 @@ impl GraphicsSettings {
             particles,
             pixel_budget,
             leaves_fast,
+            contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
             avatar_fade: true,
@@ -729,9 +735,9 @@ impl GraphicsSettings {
         }
     }
 
-    /// Apply a preset to live settings. Only the quality dials compared by
-    /// `quality_eq` change; everything else (FOV, sensitivity, relays, port,
-    /// the tester unlock, accessibility toggles) is the player's own and stays.
+    /// Apply a preset to live settings. The quality dials change, including
+    /// the budget, fast leaves and contact shading. Personal preferences,
+    /// accessibility settings, relays, port and tester unlock stay in place.
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {
         let p = Self::from_preset(preset);
         self.render_distance = p.render_distance;
@@ -742,6 +748,7 @@ impl GraphicsSettings {
         self.particles = p.particles;
         self.pixel_budget = p.pixel_budget;
         self.leaves_fast = p.leaves_fast;
+        self.contact_shading = p.contact_shading;
     }
 
     /// Choose how the window is shown. A windowed choice is also remembered as
@@ -766,7 +773,7 @@ impl GraphicsSettings {
     }
 
     /// Compare only the quality-load fields (everything except FOV + sensitivity).
-    /// `pixel_budget` and `leaves_fast` are deliberately NOT among them: they are
+    /// Pixel budget, fast leaves and contact shading are omitted. They are
     /// set when a preset is applied (first run, or the player picking it in
     /// settings) but are not what makes a profile that preset. So a file written
     /// before they existed keeps its label, and toggling Leaves: Fast on Low
@@ -1725,7 +1732,7 @@ mod tests {
         assert_eq!(b(GraphicsPreset::Medium), Some(2_100_000));
         assert_eq!(b(GraphicsPreset::High), None);
         assert_eq!(b(GraphicsPreset::Ultra), None);
-        // The default is still the High preset with nothing new switched on.
+        // High keeps its uncapped budget and cutout leaves.
         let d = GraphicsSettings::default();
         assert_eq!(d.pixel_budget, None);
         assert!(!d.auto_quality);
@@ -1807,6 +1814,27 @@ mod tests {
             assert_eq!(s.pixel_budget, want.pixel_budget, "{p:?}");
             assert_eq!(s.leaves_fast, want.leaves_fast, "{p:?}");
         }
+    }
+
+    #[test]
+    fn contact_shading_is_local_and_older_profiles_keep_their_cost() {
+        for p in GraphicsPreset::ALL {
+            let mut s = GraphicsSettings::from_preset(p);
+            let enabled = !matches!(p, GraphicsPreset::Low | GraphicsPreset::Potato);
+            assert_eq!(s.contact_shading, enabled, "{p:?}");
+            let mut old = serde_json::to_value(&s).unwrap();
+            old.as_object_mut().unwrap().remove("contact_shading");
+            assert!(!load_json(&old.to_string()).contact_shading);
+            s.contact_shading = !enabled;
+            s.auto_quality = true;
+            let mut restored = load_json(&serde_json::to_string(&s).unwrap());
+            assert_eq!(restored.preset(), p);
+            assert_eq!(restored.contact_shading, !enabled);
+            restored.apply_preset(p);
+            assert_eq!(restored.contact_shading, enabled);
+            assert!(restored.auto_quality);
+        }
+        assert!(!load_json(r#"{"render_scale":0.6}"#).contact_shading);
     }
 
     #[test]

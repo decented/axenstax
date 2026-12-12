@@ -9,6 +9,9 @@ use crate::block::{self, BlockId, BlockRegistry, AIR, WATER};
 use crate::chunk::{Chunk, CHUNK_SIZE};
 use crate::world::World;
 
+mod occlusion;
+use occlusion::{Corners, Neighbourhood};
+
 /// Vertex format for chunk meshes: position, normal, texture array
 /// layer, UV, and **per-vertex light** (Spec 30, 0.0–1.0; 1.0 = fully
 /// bright). The light value is sampled at mesh-build time from the
@@ -20,6 +23,7 @@ use crate::world::World;
 pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
+    /// Low 16 bits select the layer. Bits 24..25 are the occlusion count.
     pub tex_layer: u32,
     pub uv: [f32; 2],
     /// Block-light channel (torch/lava/lamp), 0..=1 (+ the >1.5 emissive
@@ -496,9 +500,11 @@ pub fn build_chunk_meshes(
     let origin_y = cy * CHUNK_SIZE as i32;
     let origin_z = cz * CHUNK_SIZE as i32;
 
+    let neighbours = Neighbourhood::new(cx, cy, cz, world, registry);
     for face in [Face::Top, Face::Bottom, Face::North, Face::South, Face::East, Face::West] {
         greedy_face(
             chunk,
+            &neighbours,
             face,
             origin_x,
             origin_y,
@@ -1856,7 +1862,7 @@ fn greedy_water_face(
                 emit_quad_frac(
                     face, layer, u, v, w, h,
                     origin_x as f32, origin_y as f32, origin_z as f32,
-                    tex_layer, normal, bl_f, sl_f, surface_frac, vertices, indices,
+                    tex_layer, normal, bl_f, sl_f, surface_frac, Corners::default(), vertices, indices,
                 );
             }
         }
@@ -1979,7 +1985,7 @@ fn greedy_transparent_face(
                 emit_quad(
                     face, layer, u, v, w, h,
                     origin_x as f32, origin_y as f32, origin_z as f32,
-                    tex_layer, normal, bl_f, sl_f, vertices, indices,
+                    tex_layer, normal, bl_f, sl_f, Corners::default(), vertices, indices,
                 );
             }
         }
@@ -1989,6 +1995,7 @@ fn greedy_transparent_face(
 /// Greedy meshing for one face direction across the entire chunk.
 fn greedy_face(
     chunk: &Chunk,
+    neighbours: &Neighbourhood,
     face: Face,
     origin_x: i32,
     origin_y: i32,
@@ -2003,62 +2010,29 @@ fn greedy_face(
     let cs = CHUNK_SIZE;
 
     for layer in 0..cs {
-        // Spec 30 — mask stores (block_id, packed_light) so the greedy
-        // merge respects light boundaries; two adjacent cells with
-        // different light levels become separate quads. Light is read
-        // from the air-side adjacent block (where the face is visible),
-        // packed as max(block_light, sky_light) in 0..=15.
-        let mut mask: [[Option<(u16, u8, u8)>; CHUNK_SIZE]; CHUNK_SIZE] = [[None; CHUNK_SIZE]; CHUNK_SIZE];
-
+        // Preserve the two independent light channels and the full corner
+        // pattern in the merge key. Only the outward layer needs a light
+        // lookup across a section boundary (including the open-sky fallback).
+        let at_seam = match face {
+            Face::Top | Face::South | Face::East => layer + 1 == cs,
+            Face::Bottom | Face::North | Face::West => layer == 0,
+        };
+        let mut mask = [[None; CHUNK_SIZE]; CHUNK_SIZE];
         for (v, row) in mask.iter_mut().enumerate() {
             for (u, cell) in row.iter_mut().enumerate() {
                 let (lx, ly, lz) = face_local_to_xyz(face, layer, u, v);
-                let block = chunk.get(lx, ly, lz);
-
-                // World coords of THIS cell (the neighbour offset dx/dy/dz is
-                // added separately below for the adjacent cell).
-                let cwx = origin_x + lx as i32;
-                let cwy = origin_y + ly as i32;
-                let cwz = origin_z + lz as i32;
-
-                // Spec 40 Phase 4 / "Phase G" — a block with a registered
-                // micro-model renders its baked shell via emit_non_solid_blocks
-                // (even when solid), so the greedy pass must skip it here.
-                // Spec 40 §5 — a render-hidden cell (a block currently blown up
-                // in the Workshop) meshes as if it were AIR, so its original
-                // texture doesn't show through / z-fight the inflated copy.
-                // F1 — shaped blocks (slabs/stairs) render their sub-cuboids in
-                // emit_non_solid_blocks, so the greedy pass skips them too (same
-                // as micro-models). They're also `transparent` today, but key
-                // off the shape so the binding doesn't depend on that flag.
-                if block == AIR
-                    || registry.renders_transparent(block)
-                    || crate::block_shape::is_shaped(block)
-                    || world.micro_registry.contains(block)
-                    || world.is_render_hidden(cwx, cwy, cwz)
-                {
+                let Some(corners) = neighbours.face(lx, ly, lz, face) else {
                     continue;
-                }
-
-                let wx = origin_x + lx as i32 + dx;
-                let wy = origin_y + ly as i32 + dy;
-                let wz = origin_z + lz as i32 + dz;
-
-                let adj = world.get_block(wx, wy, wz);
-
-                // A neighbour that's a micro-model block doesn't fully occlude
-                // (its sculpt may have gaps), so keep our face toward it. A
-                // render-hidden neighbour (§5) is treated as AIR too, so the
-                // faces around a blown-up block stay visible.
-                if adj == AIR
-                    || registry.renders_transparent(adj)
-                    || world.micro_registry.contains(adj)
-                    || world.is_render_hidden(wx, wy, wz)
-                {
-                    let bl = world.block_light_at(wx, wy, wz);
-                    let sl = world.sky_light_at(wx, wy, wz);
-                    *cell = Some((block, bl, sl));
-                }
+                };
+                let (x, y, z) = (lx as i32 + dx, ly as i32 + dy, lz as i32 + dz);
+                let (bl, sl) = if at_seam {
+                    let (wx, wy, wz) = (origin_x + x, origin_y + y, origin_z + z);
+                    (world.block_light_at(wx, wy, wz), world.sky_light_at(wx, wy, wz))
+                } else {
+                    let (x, y, z) = (x as usize, y as usize, z as usize);
+                    (chunk.block_light_at(x, y, z), chunk.sky_light_at(x, y, z))
+                };
+                *cell = Some((chunk.get(lx, ly, lz), bl, sl, corners));
             }
         }
 
@@ -2066,12 +2040,13 @@ fn greedy_face(
 
         for v in 0..cs {
             for u in 0..cs {
-                if visited[v][u] || mask[v][u].is_none() {
+                if visited[v][u] {
                     continue;
                 }
-
-                let (block, bl, sl) = mask[v][u].unwrap();
-                let entry = Some((block, bl, sl));
+                let entry = mask[v][u];
+                let Some((block, bl, sl, corners)) = entry else {
+                    continue;
+                };
 
                 let mut w = 1;
                 while u + w < cs && !visited[v][u + w] && mask[v][u + w] == entry {
@@ -2123,7 +2098,7 @@ fn greedy_face(
                 emit_quad(
                     face, layer, u, v, w, h,
                     origin_x as f32, origin_y as f32, origin_z as f32,
-                    tex_layer, normal, bl_f, sl_f, vertices, indices,
+                    tex_layer, normal, bl_f, sl_f, corners, vertices, indices,
                 );
             }
         }
@@ -2154,11 +2129,12 @@ fn emit_quad(
     normal: [f32; 3],
     block_light: f32,
     sky_light: f32,
+    shading: Corners,
     vertices: &mut Vec<Vertex>,
     indices: &mut Vec<u32>,
 ) {
     emit_quad_frac(
-        face, layer, u, v, w, h, ox, oy, oz, tex_layer, normal, block_light, sky_light, 1.0,
+        face, layer, u, v, w, h, ox, oy, oz, tex_layer, normal, block_light, sky_light, 1.0, shading,
         vertices, indices,
     );
 }
@@ -2186,6 +2162,7 @@ fn emit_quad_frac(
     block_light: f32,
     sky_light: f32,
     surface_frac: f32,
+    shading: Corners,
     vertices: &mut Vec<Vertex>,
     indices: &mut Vec<u32>,
 ) {
@@ -2264,19 +2241,20 @@ fn emit_quad_frac(
         vertices.push(Vertex {
             position: corners[i],
             normal,
-            tex_layer,
+            tex_layer: tex_layer | shading.layer_bits(i),
             uv: uvs[i],
             light: block_light,
             sky_light,
         });
     }
 
-    indices.push(base_idx);
-    indices.push(base_idx + 1);
-    indices.push(base_idx + 2);
-    indices.push(base_idx);
-    indices.push(base_idx + 2);
-    indices.push(base_idx + 3);
+    // Preserve vertex order (and therefore the face's UV orientation).
+    let [a, b, c, d] = [base_idx, base_idx + 1, base_idx + 2, base_idx + 3];
+    if shading.flip_diagonal() {
+        indices.extend_from_slice(&[a, b, d, b, c, d]);
+    } else {
+        indices.extend_from_slice(&[a, b, c, a, c, d]);
+    }
 }
 
 /// Emit a 1-cell-wide vertical strip on a side face (North/South/East/West

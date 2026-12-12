@@ -5252,8 +5252,8 @@ pub fn draw_settings_panel(
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(stroke);
                     // Clicking the preset already shown still applies it: the
-                    // pixel budget and Leaves: Fast are set by a pick but are
-                    // not part of the label, so an old Low file picks them up here.
+                    // budget, Leaves: Fast and Contact shading follow a pick
+                    // without changing the preset label.
                     if ui.add(btn).clicked() {
                         gfx.apply_preset(p);
                         changed = true;
@@ -5443,6 +5443,16 @@ pub fn draw_settings_panel(
                     "Draws leaves as solid blocks with no see-through gaps. \
                      Treetops look flatter but the game runs faster, most on \
                      slower machines. The Low and Potato presets turn it on.",
+                )
+                .changed()
+            {
+                changed = true;
+            }
+            if ui
+                .checkbox(&mut gfx.contact_shading, "Contact shading")
+                .on_hover_text(
+                    "Darkens inside corners where solid blocks meet. Turn it off to help slower devices. \
+                     Medium, High and Ultra turn it on.",
                 )
                 .changed()
             {

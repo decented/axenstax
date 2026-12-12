@@ -1882,6 +1882,9 @@ pub struct BlockRegistry {
     /// occlusion and gameplay still read `transparent` as authored. Set per
     /// client from the graphics settings; false on a server.
     leaves_fast: bool,
+    /// Local mesh preference only (Spec 03 §4.4). Servers and unconfigured
+    /// renderers keep the inexpensive, unshaded path.
+    contact_shading: bool,
 }
 
 impl BlockRegistry {
@@ -3741,7 +3744,7 @@ impl BlockRegistry {
             tex_top: TEX_BANNER_RED, tex_bottom: TEX_BANNER_RED, tex_side: TEX_BANNER_RED,
         });
 
-        Self { blocks, leaves_fast: false }
+        Self { blocks, leaves_fast: false, contact_shading: false }
     }
 
     /// What an item-stack is dropped when this block is mined. Most blocks
@@ -4020,6 +4023,15 @@ impl BlockRegistry {
     /// Is "Leaves: Fast" on?
     pub fn leaves_fast(&self) -> bool {
         self.leaves_fast
+    }
+
+    /// Changing these corner values requires a remesh, like Leaves: Fast.
+    pub fn set_contact_shading(&mut self, on: bool) {
+        self.contact_shading = on;
+    }
+
+    pub fn contact_shading(&self) -> bool {
+        self.contact_shading
     }
 
     /// Does this block take the transparent mesh pass? `transparent`, except

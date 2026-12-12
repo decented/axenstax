@@ -154,3 +154,5 @@ fn game_harness_millrace_shots() {
     hg.state.write_clock(22400, 0);
     snap(&mut hg, out, "11-lamps", Some(((0, 1, 0), (1, 1, 12))));
 }
+
+mod contact_shading;

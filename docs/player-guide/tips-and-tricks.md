@@ -113,6 +113,7 @@ remembered on this device.
 | **Fog** | Distance haze. |
 | **Particles** | Off / Reduced / Full. |
 | **Mipmaps** | Smooths *distant* textures so far-off ground and walls stop shimmering as you walk. Blocks right next to you stay pixel-sharp. **Off by default** — turn it on, look at the horizon, and keep whichever you prefer. |
+| **Contact shading** | Adds shade where solid blocks meet. Open **Settings** from the home screen or pause an ordinary world and choose **Settings**. Tick **Contact shading** just below **Leaves: Fast**. Try it at a doorway by lamplight. Existing settings keep it off until you tick it or pick Medium, High or Ultra. Potato and Low switch it off. |
 
 ## Have fun
 

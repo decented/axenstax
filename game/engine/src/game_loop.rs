@@ -60,26 +60,15 @@ pub(crate) struct LentTickReport {
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 fn lent_remesh_chunks(
     cells: impl IntoIterator<Item = (i32, i32, i32)>,
+    corners: bool,
 ) -> (ahash::AHashSet<(i32, i32, i32)>, ahash::AHashSet<(i32, i32, i32)>) {
-    let cs = crate::chunk::CHUNK_SIZE as i32;
     let mut primary = ahash::AHashSet::new();
     let mut seams = ahash::AHashSet::new();
     for (x, y, z) in cells {
-        let (cx, cy, cz) = World::block_to_chunk(x, y, z);
-        primary.insert((cx, cy, cz));
-        let (lx, ly, lz) = (x.rem_euclid(cs), y.rem_euclid(cs), z.rem_euclid(cs));
-        for (on_face, n) in [
-            (lx == 0, (cx - 1, cy, cz)),
-            (lx == cs - 1, (cx + 1, cy, cz)),
-            (ly == 0, (cx, cy - 1, cz)),
-            (ly == cs - 1, (cx, cy + 1, cz)),
-            (lz == 0, (cx, cy, cz - 1)),
-            (lz == cs - 1, (cx, cy, cz + 1)),
-        ] {
-            if on_face {
-                seams.insert(n);
-            }
-        }
+        primary.insert(World::block_to_chunk(x, y, z));
+        crate::block_interact::mesh_seams((x, y, z), corners, |pos| {
+            seams.insert(pos);
+        });
     }
     (primary, seams)
 }
@@ -2721,30 +2710,28 @@ impl super::GameState {
             self.graphics.mipmaps,
             self.world.override_registry.appended_layers(),
         );
-        // "Leaves: Fast" (Perf B2) — a registry-level render flag; flipping it
-        // remeshes the loaded world.
-        self.sync_leaves_fast();
+        // Apply both mesh settings in one pass, including on a preset switch.
+        self.sync_mesh_settings();
         // Render scale, micro-model LOD and draw range follow the EFFECTIVE
         // quality (the governor's offset below the player's values).
         self.sync_effective_quality();
     }
 
-    /// Make the render registry's "Leaves: Fast" flag follow the setting. A
-    /// change re-queues every loaded section for meshing (sections holding only
-    /// leaves have no opaque mesh in one mode and no transparent one in the
-    /// other, so both buckets are consulted); the dirty queue spreads the
-    /// rebuilds over the next frames. Idempotent.
-    pub(crate) fn sync_leaves_fast(&mut self) {
-        let want = self.graphics.leaves_fast;
-        if self.registry.leaves_fast() == want {
+    /// Apply Leaves: Fast and Contact shading to the render registry.
+    /// Queue each affected section once. Changing the leaf mode can move
+    /// a section between buckets, so include transparent sections then.
+    pub(crate) fn sync_mesh_settings(&mut self) {
+        let leaves = self.graphics.leaves_fast;
+        let shade = self.graphics.contact_shading;
+        let leaves_changed = self.registry.leaves_fast() != leaves;
+        if !leaves_changed && self.registry.contact_shading() == shade {
             return;
         }
-        self.registry.set_leaves_fast(want);
-        let mut loaded: ahash::AHashSet<(i32, i32, i32)> =
-            self.renderer.chunk_meshes.keys().copied().collect();
-        loaded.extend(self.renderer.transparent_meshes.keys().copied());
-        for pos in loaded {
-            self.mark_chunk_dirty(pos);
+        self.registry.set_leaves_fast(leaves);
+        self.registry.set_contact_shading(shade);
+        self.dirty_mesh_chunks.extend(self.renderer.chunk_meshes.keys().copied());
+        if leaves_changed {
+            self.dirty_mesh_chunks.extend(self.renderer.transparent_meshes.keys().copied());
         }
     }
 
@@ -3830,7 +3817,7 @@ impl super::GameState {
             was_loaded,
             &void[..void.len().min(8)],
         );
-        for (cx, cz) in void {
+        for &(cx, cz) in &void {
             // Spec 02 §7.5 — never regenerate over an evicted (edited) column.
             crate::chunk_stream::load_column_blocks(&mut self.world, cx, cz, &self.biome_gen, true);
             // Parity with the normal stream path — a repaired column should also
@@ -3841,17 +3828,11 @@ impl super::GameState {
             self.water.register_column_sources(cx, cz, &self.world);
             self.lava.register_column_sources(cx, cz, &self.world);
             self.fire.register_column_fires(cx, cz, &self.world, self.tick_counter);
-            for cy in 0..=crate::world::MAX_CHUNK_Y {
-                if self.world.has_chunk(cx, cy, cz) {
-                    let meshes =
-                        crate::mesh::build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
-                    self.renderer.upload_chunk((cx, cy, cz), &meshes);
-                }
-            }
             self.loaded_columns.insert((cx, cz));
             // B2b — a joiner's column noted local has its check queued.
             self.chunk_intake.column_held((cx, cz));
         }
+        self.mesh_stream_batch(&void, crate::stream_mesh::MeshPolicy::LOADING);
     }
 
     /// Fire a challenge/coverage event: the ONE seam every gameplay fire site
@@ -6787,7 +6768,14 @@ impl super::GameState {
                 crate::commands::CommandResult::RebuildRegion { min, max, changed } => {
                     // #7 — a /we edit changed blocks in a cuboid; re-mesh
                     // every chunk it touched so the world updates visually.
-                    for cc in crate::worldedit::affected_chunks(min, max) {
+                    // Only the mesh sees the halo. The broadcast below is
+                    // still precisely the edited region.
+                    let (lo, hi) = if self.registry.contact_shading() {
+                        (min.map(|v| v.saturating_sub(1)), max.map(|v| v.saturating_add(1)))
+                    } else {
+                        (min, max)
+                    };
+                    for cc in crate::worldedit::affected_chunks(lo, hi) {
                         self.mark_chunk_dirty(cc);
                     }
                     // Hosting: queue the region for broadcast (and, with
@@ -7549,7 +7537,7 @@ impl super::GameState {
         &mut self,
         cells: impl IntoIterator<Item = (i32, i32, i32)>,
     ) -> ahash::AHashSet<(i32, i32, i32)> {
-        let (primary, seams) = lent_remesh_chunks(cells);
+        let (primary, seams) = lent_remesh_chunks(cells, self.registry.contact_shading());
         for &(cx, cy, cz) in &primary {
             let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
             self.renderer.upload_chunk((cx, cy, cz), &meshes);
@@ -8802,6 +8790,17 @@ impl super::GameState {
         if self.falling_tick_counter.is_multiple_of(4) {
             let mut dirty_chunks: ahash::AHashSet<(i32, i32, i32)> = ahash::AHashSet::new();
 
+            let mut seams = ahash::AHashSet::new();
+            let shade = self.registry.contact_shading();
+            let mut changed = |(x, y, z)| {
+                dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                if shade {
+                    crate::block_interact::mesh_seams((x, y, z), true, |pos| {
+                        seams.insert(pos);
+                    });
+                }
+            };
+
             // Falling blocks — pure sim, decoupled from renderer (Task 1c).
             //
             // BRIDGE: single-player runs sim on the client because it runs no
@@ -8821,7 +8820,7 @@ impl super::GameState {
                     super::MAX_CHUNK_Y,
                 );
                 for bc in &falling_changes {
-                    dirty_chunks.insert(World::block_to_chunk(bc.x, bc.y, bc.z));
+                    changed((bc.x, bc.y, bc.z));
                 }
                 // pt1124 — torches and lanterns whose support went drop as
                 // items (`support.rs`). A joined client never runs it: its
@@ -8851,7 +8850,7 @@ impl super::GameState {
                 );
                 let retract_dirty = self.water.tick_retract(&mut self.world);
                 for &(x, y, z) in water_dirty.iter().chain(retract_dirty.iter()) {
-                    dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                    changed((x, y, z));
                 }
 
                 // Campaign B — lava flow (slower + shorter range than water;
@@ -8859,7 +8858,7 @@ impl super::GameState {
                 let lava_dirty = self.lava.tick_spread(&mut self.world);
                 let lava_retract = self.lava.tick_retract(&mut self.world);
                 for &(x, y, z) in lava_dirty.iter().chain(lava_retract.iter()) {
-                    dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                    changed((x, y, z));
                 }
 
                 // Fire (2026-07-04 gap-fill wave) — lava starts fires on exposed
@@ -8887,7 +8886,7 @@ impl super::GameState {
                         self.fire_spread_enabled,
                     );
                     for &(x, y, z) in fire_lit.iter().chain(fire_dirty.iter()) {
-                        dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                        changed((x, y, z));
                     }
                 }
             }
@@ -8903,7 +8902,7 @@ impl super::GameState {
                 // Leaf decay
                 let leaf_dirty = self.leaf_decay.tick(&mut self.world);
                 for &(x, y, z) in leaf_dirty.iter() {
-                    dirty_chunks.insert(World::block_to_chunk(x, y, z));
+                    changed((x, y, z));
                 }
                 // Saplings (2026-07-04) — decayed leaves sometimes drop one.
                 crate::leaf_decay::spawn_sapling_drops(
@@ -8915,7 +8914,9 @@ impl super::GameState {
             // D4 slice5 — one shared phase, owned by the authority when lent.
             self.tick_machines();
 
-            // Batch rebuild dirty chunks
+            // Batch rebuild dirty chunks, deferring any other section
+            // whose corner values can depend on the changed cells.
+            self.dirty_mesh_chunks.extend(seams.difference(&dirty_chunks).copied());
             for (cx, cy, cz) in dirty_chunks {
                 let meshes = build_chunk_meshes(cx, cy, cz, &self.world, &self.registry);
                 self.renderer.upload_chunk((cx, cy, cz), &meshes);

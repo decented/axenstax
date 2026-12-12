@@ -421,6 +421,7 @@ struct VertexOutput {
     @location(3) uv: vec2<f32>,
     @location(4) light: f32,
     @location(5) sky_light: f32,
+    @location(6) contact: f32,
 };
 
 @vertex
@@ -429,7 +430,10 @@ fn vs_main(in: VertexInput) -> VertexOutput {
     out.clip_position = camera.view_proj * vec4<f32>(in.position, 1.0);
     out.normal = in.normal;
     out.world_pos = in.position;
-    out.tex_layer = in.tex_layer;
+    // Opaque terrain only (Spec 03 §4.4). Strip the corner count before
+    // flat interpolation, including for passes that sample an unmasked layer.
+    out.contact = 1.0 - 0.1 * f32((in.tex_layer >> 24u) & 3u);
+    out.tex_layer = in.tex_layer & ~0x03000000u;
     out.uv = in.uv;
     out.light = in.light;
     out.sky_light = in.sky_light;
@@ -473,6 +477,7 @@ fn vs_plant(in: PlantVertexInput) -> VertexOutput {
     out.uv = in.uv;
     out.light = in.light;
     // Campaign N — sky rides its own channel so plants dim at night.
+    out.contact = 1.0;
     out.sky_light = in.sky;
     return out;
 }
@@ -510,6 +515,7 @@ fn vs_micro(in: MicroVertexInput) -> VertexOutput {
     out.uv = in.uv;
     out.light = in.inst_light;     // placement light (baked vertex light is FULL_BRIGHT)
     // Campaign N — placement sky light rides its own channel (night dimming).
+    out.contact = 1.0;
     out.sky_light = in.inst_sky;
     return out;
 }
@@ -644,7 +650,7 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     // channel. Sky light dims with the day (sun.w) and is shaded by the sun;
     // block light keeps its warm colour and a fixed per-face shade at any hour.
     // A sealed cave with neither drops to the LIGHT_FLOOR, not to black.
-    let lit_normal = tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light);
+    let lit_normal = tex_color.rgb * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light) * in.contact;
     // Emissive sentinel: a vertex `light` > 1.5 marks a self-glowing part (a
     // torch's own faces, Satoshi's amulet, the GlowSquid; `Vertex::EMISSIVE`).
     // Render it mostly unlit so it glows even in a dim hut. All other geometry

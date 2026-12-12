@@ -230,6 +230,8 @@ impl super::GameState {
     /// world couldn't be opened: <why>. Nothing was changed.", the world was never
     /// marked live, and nothing was written (Spec 02 §8.4, `world_open`).
     pub(crate) fn begin_load(&mut self) -> bool {
+        // Direct loads also need the device's mesh settings before the first batch.
+        self.sync_mesh_settings();
         // Owner-inbox #18 — upload one shared baked shell per registered
         // micro-model type before chunks stream in (idempotent + cheap; empty
         // until a block is bound in Phase C). Per-chunk instance buffers are then
@@ -1112,8 +1114,11 @@ impl super::GameState {
         // the micro-model instance buffers and far billboards: else they leak
         // GPU buffers and render stale until the column reloads.
         for cy in 0..=MAX_CHUNK_Y {
-            self.renderer.drop_section((col.0, cy, col.1));
+            let key = (col.0, cy, col.1);
+            self.renderer.drop_section(key);
+            self.dirty_mesh_chunks.remove(&key);
         }
+        self.refresh_dropped_contacts(col);
     }
 
     /// B2a — the light pass, fluid/fire rescan and meshing of up to `budget`

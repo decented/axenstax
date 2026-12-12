@@ -4,7 +4,8 @@
 **Date**: 2026-03-03
 **Depends on**: ADR-002 (Tech Stack), Platform Overview (Visual Strategy)
 
-> **AS-BUILT (audit 2026-10-04).** The following sections are **design targets, not shipped**: §4.3 smooth lighting, §4.4 ambient occlusion, and §9 post-processing and the HDR glow ("bloom" in the older text; no HDR `Rgba16Float` target). The `smooth_lighting` graphics setting was **removed** (Perf B1, 2026-10-24): nothing ever read it, and the mesher has no smooth-light or AO path to switch (light is per quad). An old settings file that still carries the key loads fine (unknown keys are ignored). Light is per-face block/sky light (`shader.wgsl`).
+> **As built, 12 December 2026.** Smooth lighting (§4.3), post-processing and HDR glow (§9) remain design targets. There is no HDR `Rgba16Float` target. Light is per-face block and sky light (`shader.wgsl`). The `contact_shading` switch controls the corner shading in §4.4. The renderer draws the sky described in §6. The unused `smooth_lighting` setting was removed in October 2026. Old settings files still load because unknown keys are ignored.
+
 
 ---
 
@@ -43,7 +44,7 @@ Feature detection drives capability tiers:
 | Tier | Required Features | Effect |
 |------|-------------------|--------|
 | Base | (none beyond core) | No post-processing, no shadow maps, 2D texture atlas |
-| Mid | `TEXTURE_BINDING_ARRAY` | Texture arrays for atlas, smooth AO |
+| Mid | `TEXTURE_BINDING_ARRAY` | Texture arrays for atlas |
 | High | `TEXTURE_BINDING_ARRAY`, `MULTI_DRAW_INDIRECT` | Indirect draws, HDR glow, shadows |
 
 The renderer queries features at startup and selects the highest available tier. All tiers share the same shader entry points; tier-dependent code paths are controlled via pipeline constants (WGSL `override` declarations) and bind group layouts.
@@ -212,7 +213,7 @@ For each block that has a visible model (air and invisible blocks are skipped), 
 > off, then replaces a texel with alpha < 0.5 by 0.6x the texture's smallest
 > mip (the alpha-weighted average leaf colour when mipmaps are on, else the
 > texel's own colour; a near-black result falls back to a dark green). No new
-> texture layers. Toggling (`GameState::sync_leaves_fast`) flips the flag and
+> texture layers. Toggling (`GameState::sync_mesh_settings`) flips the flag and
 > queues every loaded section (opaque and transparent meshes both) on the
 > dirty-mesh queue, so the rebuild spreads over the next frames.
 
@@ -223,7 +224,7 @@ After determining which faces to emit, greedy meshing reduces quad count:
 ```text
 For each face direction (e.g., +Y top faces):
   1. Build a 16x16 grid of "face descriptors" for this slice.
-     Each cell is either empty or contains: (block_texture_id, ao_values, light_value).
+     Each occupied cell holds (block_id, block_light, sky_light, four_corner_counts).
   2. Greedily merge adjacent cells with identical descriptors into rectangular quads.
      Scan left-to-right, then extend downward.
   3. Emit one quad per merged rectangle.
@@ -231,13 +232,15 @@ For each face direction (e.g., +Y top faces):
 
 Greedy merging typically reduces quad count by 60--80% compared to naive per-block-face emission for natural terrain.
 
-Greedy merging is only performed when all attributes match: texture ID, AO corner values, and light level. If any differ, the cells are not merged. This preserves smooth lighting gradients without introducing visual artefacts.
+The opaque pass merges cells only when their block ID, both light channels and all four
+corner values match. Face direction fixes the texture for a given block ID, including
+appearance overrides. The water and transparent passes keep their own merge keys.
 
 ### 2.3.1 Quad Winding Order (CRITICAL)
 
 The render pipeline uses **CCW front-face** with **back-face culling**. All emitted quads MUST have their 4 vertices wound so that the cross product of edge01 × edge02 points in the face's outward normal direction.
 
-**Correct winding for each face direction** (vertices 0-1-2-3, triangles 0-1-2 and 0-2-3):
+**Correct winding for each face direction** (vertices 0-1-2-3, default triangles 0-1-2 and 0-2-3, alternate split in §4.4)
 
 ```text
 Face    Normal  Vertex order (relative to quad origin at u,v with size w×h)
@@ -256,57 +259,37 @@ Face    Normal  Vertex order (relative to quad origin at u,v with size w×h)
 
 ### 2.4 Vertex Format
 
-Each vertex is 24 bytes:
+The shared `mesh::Vertex` layout takes 44 bytes on native and web. Corner shading
+uses two spare bits in the existing layer word. The renderer needs no additional
+vertex buffer, texture or bind group.
 
-```text
-Offset  Size  Type        Field           Description
-------  ----  ----------  -----------     ----------------------------------
- 0       12   [f32; 3]    position        World-space position (chunk_origin + local)
-12        4   u32         packed_normal   Normal as 3x snorm8 + 1 byte padding
-                                          (bits [7:0]=nx, [15:8]=ny, [23:16]=nz, [31:24]=0)
-16        4   [f16; 2]    uv              Texture coordinates within atlas layer (0.0--1.0)
-20        1   u8          texture_layer   Index into texture array (or atlas tile index)
-21        1   u8          ao              Ambient occlusion (0--3 per vertex, packed)
-22        2   [u8; 2]     light           [sky_light, block_light] each 0--15
-------  ----
-Total:  24 bytes per vertex
-```
+| Byte offset | Location | Format | Field |
+|---|---|---|---|
+| 0 | 0 | Float32x3 | World position |
+| 12 | 1 | Float32x3 | Normal |
+| 24 | 2 | Uint32 | `tex_layer`, with the texture in bits 0–15 and terrain occlusion in bits 24–25 |
+| 28 | 3 | Float32x2 | Tiled UV |
+| 36 | 4 | Float32 | Block light or emissive sentinel |
+| 40 | 5 | Float32 | Sky light |
 
-The vertex buffer layout as a `wgpu::VertexBufferLayout`:
-
-```rust
-wgpu::VertexBufferLayout {
-    array_stride: 24,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &[
-        // position: float32x3
-        wgpu::VertexAttribute { format: Float32x3, offset: 0,  shader_location: 0 },
-        // packed_normal: uint32
-        wgpu::VertexAttribute { format: Uint32,    offset: 12, shader_location: 1 },
-        // uv: float16x2
-        wgpu::VertexAttribute { format: Float16x2, offset: 16, shader_location: 2 },
-        // texture_layer: uint8 (passed as uint32, shader reads low byte)
-        wgpu::VertexAttribute { format: Uint32,    offset: 20, shader_location: 3 },
-        // Note: ao (offset 21) and light (offset 22) are packed into the same u32
-        // read at shader_location 3; the shader unpacks via bit shifts.
-    ],
-}
-```
-
-**Alternative packing (compact vertex, 16 bytes):**
-
-For memory-constrained targets (WASM), a compact vertex format encodes position as 3x u8 relative to chunk origin (0--15 per axis for block, plus 0 or 1 for the far edge, so 5 bits each, packed into a u16), with normal encoded as face index (3 bits), AO in 2 bits, UV derived from position. This format is a future optimisation and is not the initial implementation.
+Bits 16–19 carry material flags. The avatar uses bits 20–23 for light (§4.2).
+The vertex shader strips the corner count before sending the flat layer to
+the fragment shader. Other producers start with zero occlusion.
 
 ### 2.5 Index Buffer
 
-Chunk meshes use 16-bit index buffers (`u16`). A 16x16x16 chunk can produce at most 16x16x16x6x4 = 98,304 vertices (before greedy merging), which exceeds u16 range. In practice, greedy meshing keeps vertex count well under 65,536. If a chunk exceeds 65,535 vertices (pathological worst case), it is split into two draw calls with separate vertex buffers. The index buffer uses the standard quad pattern: `[0, 1, 2, 2, 3, 0]` repeated, stored in a shared global index buffer (not per-chunk).
+Each chunk mesh carries its own `u32` indices. A merged opaque quad always uses
+four vertices and six indices. §4.4 chooses the diagonal without moving a vertex
+or changing the UVs.
 
 ### 2.6 Dirty Flags and Rebuild Triggers
 
 Each sub-chunk maintains a `mesh_dirty: bool` flag. The flag is set when:
 
 - A block within the sub-chunk is placed or broken.
-- A block in an adjacent sub-chunk on the boundary is placed or broken (affects face culling).
+- A boundary edit affects a face neighbour. With Contact shading on, the one-cell
+  neighbourhood also includes sections touching the edit along an edge or at a corner.
+  At most seven other sections can sample a single edited cell for shading.
 - Light values within the sub-chunk change.
 - The resource pack changes (all chunks marked dirty).
 
@@ -346,8 +329,9 @@ lit first, then meshed once through `stream_mesh::mesh_stream_batch`
 - in play (`MeshPolicy::STREAMING`) at most 18 of the batch's own sections are
   built in the frame it loads; the rest, and the already-loaded neighbours'
   seam sections, go onto `dirty_mesh_chunks` and drain nearest first under the
-  existing `MESH_REBUILD_BUDGET`. The seam on a neighbour that has not caught
-  up is a face now buried in terrain, so the lag is invisible. Behind the
+  existing `MESH_REBUILD_BUDGET`. When Contact shading is on, include diagonal
+  columns. A discarded column also queues neighbouring opaque meshes. A corner
+  can briefly retain its previous shading while the queue drains. Behind the
   loading screen (`MeshPolicy::LOADING`) everything is built inline.
 
 The 4-columns-per-frame load budget (`STREAM_BUDGET`) is unchanged and remains
@@ -582,22 +566,15 @@ Each block position stores two light values, each 0--15 (4 bits):
 - **Sky light**: propagated downward from the sky. Full value (15) for blocks with unobstructed vertical path to the sky; attenuates by 1 per block of horizontal spread, and is reduced by opaque blocks.
 - **Block light**: emitted by light-emitting blocks (torches, lava, glowstone). Propagates omnidirectionally, attenuating by 1 per block.
 
-Light propagation is computed by the world simulation (not the renderer). The renderer receives final light values per block and interpolates them per vertex for smooth lighting.
+World simulation propagates the two levels. The terrain mesher samples both at the
+cell just outside each visible face. The levels are constant across a merged quad.
 
 ### 4.2 Light Value Packing in Vertices
 
-Each vertex carries `[sky_light, block_light]` as two `u8` values (each 0--15, stored in the low nibble). In the vertex shader:
-
-```wgsl
-// Unpack light from the packed u32 at shader_location 3
-let sky_light  = f32((packed >> 16u) & 0xFu) / 15.0;
-let block_light = f32((packed >> 20u) & 0xFu) / 15.0;
-```
-
-**As built.** `mesh::Vertex` carries the two channels as separate `f32` attributes:
-`light` (block light, location 4) and `sky_light` (location 5), each `level / 15`. A
-`light` above 1.5 is the emissive sentinel (`Vertex::EMISSIVE`, 2.0). There is no packed
-nibble and no AO. The fragment rule that turns them into colour is §4.7.
+`mesh::Vertex` carries the two channels as separate `f32` attributes,
+`light` (block light, location 4) and `sky_light` (location 5), each `level / 15`.
+A `light` above 1.5 is the emissive sentinel (`Vertex::EMISSIVE`, 2.0).
+Corner shading is a separate multiplier in §4.4. §4.7 gives the fragment rule.
 
 **Non-terrain light consumers (2026-07-05, deferred-lists wave):** the sky/block split is
 consumed by every visible surface, not just chunk meshes —
@@ -643,32 +620,53 @@ The fragment shader then interpolates between the 4 vertex light values across t
 
 ### 4.4 Ambient Occlusion (AO)
 
-AO is computed per vertex during meshing, using the standard voxel AO algorithm:
+**Contact shading** softens inside corners where opaque terrain meets. It is local
+to the display (§9.2). Nothing is written to world data or sent to another player.
+
+`mesh/occlusion.rs` classifies a section and a one-cell shell into a temporary
+18³ array shared by all six face passes. The centre and six adjacent slabs suffice
+with shading off. Enabling shading adds the edges and corners, for at most 27
+section lookups for occupancy. Missing sections are open. Evicted blocks follow
+the ordinary read-through rule without restoring a column. Interior light samples
+come straight from the current section. Seam samples keep the existing world light
+fallbacks. An empty section returns before the cache is filled.
+
+Only full opaque cubes cast and receive contact shading. Water, transparent blocks,
+shaped pieces, micro-models and Workshop-hidden cells leave the samples open.
+Fast leaves and light-emitting cubes can still hide an adjacent face but neither
+cast nor receive contact shading. Disabled shading skips the corner samples.
+
+For each visible face, take the eight neighbours around the centre of the outward
+plane. For each corner, read its two sides and the diagonal in that plane.
 
 ```text
-For a vertex at the corner of a face, examine the 3 adjacent blocks
-that share that corner (two edge neighbours and one corner neighbour):
-
-  side1 = is_opaque(edge_block_1)  // 0 or 1
-  side2 = is_opaque(edge_block_2)  // 0 or 1
-  corner = is_opaque(corner_block) // 0 or 1
-
-  if side1 AND side2:
-      ao = 0   (fully occluded -- both edges block the corner)
-  else:
-      ao = 3 - (side1 + side2 + corner)
-
-  // ao is 0 (dark), 1, 2, or 3 (bright)
+side_a, side_b, diagonal = 1 for a shading cube, 0 otherwise
+count = 3 if both sides are occupied, else side_a + side_b + diagonal
+contact = 1.0 - 0.1 * count
 ```
 
-The AO value (0--3) is stored in the vertex as 2 bits. In the shader, it is converted to a multiplier:
+Counts 0, 1, 2 and 3 produce multipliers 1.0, 0.9, 0.8 and 0.7. The gentler curve
+limits the loss of contrast in dim doorways. The vertex shader passes
+`contact` for perspective-correct interpolation at output location 6. Plants
+and micro-models explicitly supply 1.0. The fragment shader applies it after
+the existing light calculation and before the emissive mix (§4.7).
 
-```wgsl
-let ao_table = array<f32, 4>(0.4, 0.6, 0.8, 1.0);
-let ao_factor = ao_table[ao_value];
-```
+Counts follow emitted vertex order on every face. Split along the brighter pair.
+If `count[0] + count[2] > count[1] + count[3]`, emit `[0,1,3, 1,2,3]`.
+Otherwise keep `[0,1,2, 0,2,3]`. Both splits preserve winding and UV orientation.
+The four counts in the merge key keep a straight wall's shaded strip as one quad
+when the block and lighting match.
 
-**AO and quad orientation.** When the two diagonal vertices of a quad have different AO values, the quad must be split along the correct diagonal to avoid visible interpolation artefacts (the "anisotropy fix"). During meshing, if `ao[0] + ao[2] < ao[1] + ao[3]`, the quad's index order is rotated to flip the triangle split diagonal.
+**Review.** The `mesh::occlusion` tests cover winding, lighting, edit and eviction
+seams and merge counts. Run the ignored `millrace_contact_shading_mesh_cost` test
+alone in release mode. It compares the same lit 3×3 Millrace site with a loaded
+border, reports medians of nine alternating CPU measurements and counts opaque
+triangles and deferred stream builds. Review increases above 25% CPU per section
+or 50% opaque triangles on this fixture. Timing varies by device and should be checked alongside
+frame pacing on the route. The inline streaming budget stays fixed. For visual review
+set `AXENSTAX_VALLEY_SHOTS` to a private output directory and run the ignored
+`game_harness_millrace_contact_shading` test. Compare both views at the steps,
+the bothy doorway and the fire after dark, including the legibility of the floor.
 
 ### 4.5 Day/Night Cycle
 
@@ -690,8 +688,8 @@ At midnight, `sky_brightness` drops to approximately 0.15 (moonlight), making to
 > **As built (2026-11-12).** `sky_brightness` is `sun.w` from `camera::compute_sun`: 1.0 at
 > noon, about 0.15 at sunset, 0.05 at midnight (its clamp), and up to 1.15 during a
 > lightning flash. It scales the **sky channel only**; block light has no time input. There
-> is no `pow` light curve and no AO factor, and the max is taken per colour channel after
-> each channel has been coloured and shaded, not on the raw levels. The formula is in
+> is no `pow` light curve. The maximum is taken per colour channel after each channel
+> has been coloured and shaded, before contact shading. The formula is in
 > §4.7, with the fix that made block light time-independent (Fixed 2026-11-12).
 
 ### 4.6 Dynamic Shadows (Tier High, Optional)
@@ -706,49 +704,6 @@ On Tier High, a single cascaded shadow map is rendered from the sun's direction:
 Shadow mapping is off by default and enabled via a settings toggle. It is never available on Base tier or WASM targets (due to GPU memory and fill-rate constraints).
 
 ### 4.7 Light Blending in the Fragment Shader
-
-The full fragment lighting calculation:
-
-```wgsl
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_colour = textureSample(t_atlas, s_atlas, in.uv, in.texture_layer);
-
-    // Discard fully transparent fragments (cutout alpha for leaves, etc.)
-    if tex_colour.a < 0.5 {
-        discard;
-    }
-
-    // Light calculation
-    let sky = f32(in.sky_light) / 15.0 * u_lighting.sky_brightness;
-    let block = f32(in.block_light) / 15.0;
-    let base_light = max(sky, block);
-
-    // AO
-    let ao = ao_curve(in.ao);
-
-    // Shadow (Tier High only; otherwise shadow_factor = 1.0)
-    let shadow = sample_shadow_map(in.world_pos);
-
-    // Combine
-    let light = max(base_light * shadow * ao, u_lighting.ambient_minimum);
-
-    // Apply light colour tint (warm for block light, cool for sky light)
-    let light_colour = mix(
-        vec3<f32>(1.0, 0.9, 0.7),   // warm (block light dominant)
-        u_lighting.sun_colour,       // sky colour (varies with time of day)
-        step(block, sky)              // choose based on which is dominant
-    );
-
-    var final_colour = tex_colour.rgb * light * light_colour;
-
-    // Fog
-    let fog_factor = fog(in.view_distance, u_lighting.fog_start, u_lighting.fog_end);
-    final_colour = mix(final_colour, u_lighting.fog_colour, fog_factor);
-
-    return vec4<f32>(final_colour, tex_colour.a);
-}
-```
 
 As built, the terrain's `fs_main` never discards (a cut-out leaf texel in the opaque pass is
 filled instead, §2.2; item sprites cut out in `fs_main_cutout`, §7.5a).
@@ -768,12 +723,14 @@ block_term   = (1.0, 0.9, 0.7) · min(block, 1) · face(n)
 face(n)      = top 1.0, bottom 0.5, north/south 0.8, east/west 0.6 (Minecraft's fixed shade);
                other normals mix these by the squares of their components; a zero normal is 1.0
 light        = max(sky_term, block_term), per colour channel, branch-free
-colour       = texture · light → emissive mix → bloom grade → fog → user brightness
+colour       = texture · light · contact → emissive mix → bloom grade → fog → user brightness
 ```
 
+- **Contact.** `shade_block` multiplies by the interpolated corner factor (§4.4).
+  The factor is 1 on all other surfaces and when the option is off.
 - **Emissive.** A vertex with `light > 1.5` (`Vertex::EMISSIVE` = 2.0: a torch's own faces,
   Satoshi's amulet, the GlowSquid) draws `mix(lit, texture, 0.85)` in `fs_main`.
-- **Sky-only and unlit surfaces are unchanged** from the rule before 2026-11-12 (equal within
+- **Sky-only and unlit terms before contact shading are unchanged** from the rule before 2026-11-12 (equal within
   float rounding). A `world_light` test pins this at times 12000, 19000 and 0.
 - **`fs_avatar`** takes `sky_light` as already scaled by `b` and the block level from
   `tex_layer` bits 20..23 (§4.2).
@@ -3304,6 +3261,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `render_scale` | `f32`, 0.25–1.0 | offscreen render target + blit (Phase 5). Floor lowered from 0.5 in Perf B1 |
 | `pixel_budget` | `Option<u32>` (serde default `None` = uncapped) | caps the world's physical pixel count: effective scale = `min(render_scale, sqrt(budget / (w*h)))`, applied on native and web (§9.4d); set by a preset, not part of preset equality (§9.2) |
 | `leaves_fast` | `bool` (serde default `false`) | "Leaves: Fast": leaves render as opaque cubes with a shader cutout fill (§2.2); set by a preset, not part of preset equality (§9.2) |
+| `contact_shading` | `bool` (missing key defaults to `false`) | Contact shading (§4.4), set when applying a preset (§9.2) |
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
 | `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
@@ -3323,13 +3281,21 @@ quality dial that no longer matches a named preset reports `Custom`. **FOV and
 mouse sensitivity are personal preferences excluded from preset detection** —
 changing them never knocks you off a preset, and `apply_preset` preserves them.
 
-| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast |
-|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:|
-| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on |
-| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on |
-| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off |
-| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** |
-| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off |
+| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading |
+|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: |
+| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | off |
+| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | off |
+| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on |
+| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** |
+| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on |
+
+**Settings → Contact shading** appears below **Leaves: Fast** on the home screen
+and in ordinary Pause settings. A missing key keeps the previous unshaded look
+even for a High profile. A fresh preset or selecting one again sets the value
+in the table. Toggling it leaves the preset label unchanged. The automatic
+quality governor leaves it alone. Switching the setting queues a single budgeted
+rebuild for each loaded opaque mesh. A change to the leaf mode includes transparent
+meshes too. The next world uses the selected setting from its first batch.
 
 `pixel_budget` and `leaves_fast` are set when a preset is APPLIED (first run, or
 the player picking it in settings; clicking the preset already shown applies it
