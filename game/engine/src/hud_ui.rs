@@ -360,7 +360,7 @@ fn rain_overlay(
     }
     // The touch objective and the campfire reading share this spot. The
     // moving drops already show that it is raining.
-    if touch {
+    if !effect.names_rain(touch) {
         return;
     }
     // Indicator (plain text — the egui font may lack weather glyphs).

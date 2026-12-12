@@ -3405,9 +3405,10 @@ a dark backing. The painter clips to the seat’s usable area and takes no
 input. On touch it clears the map, both lines of Trial text, the Steps
 button and weather cues on either handed layout. On desktop it leaves
 room for the middle of the screen and the corner map. On a split view
-too narrow for a caption beside the Trial clock, the clock wins. Existing
-Rain labels on low detail or with Reduce motion replace the outdoor rain
-caption. “Under cover” remains a separate visual cue. Notices, Steps,
+too narrow for a caption beside the Trial clock, the clock wins. A still
+Rain badge or the desktop low-detail label takes the place of the outdoor
+rain caption. On touch the moving streaks keep their short caption below
+the first row of controls. “Under cover” remains a separate cue. Notices, Steps,
 modals, held Plan instructions, mill and placement readings take priority.
 Hidden captions still expire. See Spec 05 §11.6 for the listening rules.
 

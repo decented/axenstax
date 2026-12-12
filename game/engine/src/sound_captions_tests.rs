@@ -67,30 +67,32 @@ fn standing_still_does_not_repeat_and_no_old_line_survives_its_source() {
     let mut seat = Seat::default();
     let now = Instant::now();
     seat.listen(Some(Sound::Wash), true, now);
-    assert_eq!(seat.line(now, Effect::Drops), Some("Wheel and rain"));
+    assert_eq!(seat.line(now, Effect::Drops, false), Some("Wheel and rain"));
     for effect in [Effect::Still, Effect::Streaks] {
         // A still Rain badge or low-detail label already names the wash.
-        assert_eq!(seat.line(now, effect), Some("Wheel clacks"));
+        assert_eq!(seat.line(now, effect, false), Some("Wheel clacks"));
     }
+    assert_eq!(seat.line(now, Effect::Streaks, true), Some("Wheel and rain"));
+    assert_eq!(seat.line(now, Effect::Still, true), Some("Wheel clacks"));
     let later = now + ONSET;
     seat.listen(Some(Sound::Wash), true, later);
-    assert_eq!(seat.line(later, Effect::Drops), None);
+    assert_eq!(seat.line(later, Effect::Drops, false), None);
     seat.listen(Some(Sound::Patter), true, later);
-    assert_eq!(seat.line(later, Effect::Drops), Some("Rain taps above"));
-    assert_eq!(seat.line(later, Effect::Still), Some("Rain taps above"));
+    assert_eq!(seat.line(later, Effect::Drops, false), Some("Rain taps above"));
+    assert_eq!(seat.line(later, Effect::Still, false), Some("Rain taps above"));
     seat.listen(None, true, later);
     assert_eq!(
-        seat.line(later, Effect::Drops),
+        seat.line(later, Effect::Drops, false),
         None,
         "quiet wheel after the caption expired"
     );
     seat.listen(None, false, later);
     seat.listen(None, true, later);
-    assert_eq!(seat.line(later, Effect::Drops), Some("Wheel clacks"));
+    assert_eq!(seat.line(later, Effect::Drops, false), Some("Wheel clacks"));
     seat.listen(Some(Sound::Patter), true, later);
-    assert_eq!(seat.line(later, Effect::Drops), Some("Wheel · soft rain"));
+    assert_eq!(seat.line(later, Effect::Drops, false), Some("Wheel · soft rain"));
     seat.listen(None, false, later);
-    assert_eq!(seat.line(later, Effect::Drops), None);
+    assert_eq!(seat.line(later, Effect::Drops, false), None);
 }
 
 #[test]
@@ -149,6 +151,7 @@ fn captions_clear_the_two_line_trial_map_rain_reticle_and_both_touch_layouts() {
         (320, 580, 2),
         (387, 866, 3),
         (1024, 768, 1),
+        (1366, 1024, 2),
     ] {
         let ctx = egui::Context::default();
         crate::egui_integration::configure_style_for(&ctx, true);

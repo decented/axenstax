@@ -218,11 +218,14 @@ pub(crate) fn objective_rect(w: f32, h: f32) -> egui::Rect {
     egui::Rect::from_min_size(egui::pos2((w - width) * 0.5, gutter), egui::vec2(width, height))
 }
 
-/// Start captions beside the Steps button and the still rain badge.
-/// Mirror the measured line with the other HUD elements afterwards.
-pub(crate) fn caption_inset(w: f32, h: f32) -> f32 {
+/// Start captions beside Steps and below both the first button row and
+/// two lines of Trial text. A tall tablet has 56-point corner buttons.
+pub(crate) fn caption_start(w: f32, h: f32) -> egui::Pos2 {
     let l = ControlLayout::new(w, h);
-    l.inset + l.corner.max(42.0) + 8.0
+    egui::pos2(
+        l.inset + l.corner.max(42.0) + 8.0,
+        (message_space(w, h).0.y + 56.0).max(l.inset + l.corner + 6.0),
+    )
 }
 
 /// A transient line between the corner controls. In portrait there is no

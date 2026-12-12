@@ -31,11 +31,10 @@ impl Seat {
         }
     }
 
-    fn line(self, now: Instant, effect: Effect) -> Option<&'static str> {
-        // Both alternatives to world-space drops already say “Rain”.
+    fn line(self, now: Instant, effect: Effect, touch: bool) -> Option<&'static str> {
         let rain = self
             .rain
-            .filter(|&(sound, until)| now < until && (sound == Sound::Patter || effect == Effect::Drops))
+            .filter(|&(sound, until)| now < until && (sound == Sound::Patter || !effect.names_rain(touch)))
             .map(|(sound, _)| sound);
         let wheel = self.wheel.is_some_and(|until| now < until);
         match (rain, wheel) {
@@ -85,7 +84,7 @@ impl Captions {
         if self.thunder_until.is_some_and(|until| now < until) {
             return Some("Thunder rolls");
         }
-        listener.line(now, effect)
+        listener.line(now, effect, touch_input::is_touch_device())
     }
 }
 
@@ -135,8 +134,7 @@ fn paint(
     let rect = if let Some(layout) = touch {
         // Alongside Steps, beneath both lines of the Trial strip. On
         // narrow screens also clear the centred 'Under cover' cue.
-        let x = touch_input::caption_inset(w, h);
-        let mut y = touch_input::message_space(w, h).0.y + 56.0;
+        let egui::Pos2 { x, mut y } = touch_input::caption_start(w, h);
         if x + size.x > w * 0.5 - 64.0 {
             y = y.max(h * 0.26 + 20.0);
         }

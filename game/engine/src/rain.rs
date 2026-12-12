@@ -72,6 +72,12 @@ pub(crate) enum Effect {
 }
 
 impl Effect {
+    /// Only the stationary badge and desktop streaks name the rain.
+    /// Touch leaves the top of the screen clear for the active task.
+    pub(crate) fn names_rain(self, touch: bool) -> bool {
+        self == Self::Still || (self == Self::Streaks && !touch)
+    }
+
     pub(crate) fn for_view(
         particles: crate::graphics_settings::ParticleLevel,
         reduce_motion: bool,
