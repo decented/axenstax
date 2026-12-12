@@ -395,6 +395,9 @@ pub struct PlayerGpuResources {
     pub gate_lamp_buffer: Option<wgpu::Buffer>,
     pub gate_lamp_vertex_count: u32,
     pub gate_lamps: Vec<(crate::gates::Cell, crate::gate_lamp::Look)>,
+    /// A separate dynamic batch in the same lamp pass. Keep both buffers for reuse.
+    lighthouse_buffer: Option<wgpu::Buffer>,
+    pub(crate) lighthouse_vertices: Vec<WireVertex>,
     /// Skin-painter precision aids (2026-09-06) — the texel GRID on the blown-up
     /// Workshop mannequin plus the hover FOOTPRINT box showing where the next
     /// click lands. Geometry comes from `skin_grid`; both sets share one buffer
@@ -1695,6 +1698,8 @@ impl Renderer {
                 gate_lamp_buffer: None,
                 gate_lamp_vertex_count: 0,
                 gate_lamps: Vec::new(),
+                lighthouse_buffer: None,
+                lighthouse_vertices: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -2019,6 +2024,8 @@ impl Renderer {
             gate_lamp_buffer: None,
             gate_lamp_vertex_count: 0,
             gate_lamps: Vec::new(),
+            lighthouse_buffer: None,
+            lighthouse_vertices: Vec::new(),
             paint_aid_buffer: None,
             paint_aid_vertex_count: 0,
             viewmodel_buffer: None,
@@ -2218,6 +2225,9 @@ impl Renderer {
     /// micro shell geometry is not per-section; see [`Self::clear_micro_geo`].
     pub fn clear_world_meshes(&mut self) {
         per_section_mesh_maps!(self, |m| m.clear());
+        for gpu in &mut self.player_gpu {
+            gpu.lighthouse_vertices.clear();
+        }
         self.chunk_mesh_epoch += 1;
     }
 
@@ -2770,6 +2780,32 @@ impl Renderer {
                 bytemuck::cast_slice(&verts),
             );
             gpu.spawn_marker_vertex_count = verts.len() as u32;
+        }
+    }
+
+    pub(crate) fn update_lighthouses(
+        &mut self,
+        player_index: usize,
+        view: &CameraUniform,
+        sky: f32,
+        scene: crate::lighthouse_light::Scene<'_>,
+    ) {
+        let Some(gpu) = self.player_gpu.get_mut(player_index) else { return };
+        scene.paint(
+            view,
+            sky,
+            self.chunk_draw_columns,
+            |key| self.transparent_meshes.contains_key(&key),
+            &mut gpu.lighthouse_vertices,
+        );
+        if !gpu.lighthouse_vertices.is_empty() {
+            write_dynamic_vbuf(
+                &self.device,
+                &self.queue,
+                &mut gpu.lighthouse_buffer,
+                "lighthouse_buffer",
+                bytemuck::cast_slice(&gpu.lighthouse_vertices),
+            );
         }
     }
 
@@ -4180,6 +4216,8 @@ impl Renderer {
                 gate_lamp_buffer: None,
                 gate_lamp_vertex_count: 0,
                 gate_lamps: Vec::new(),
+                lighthouse_buffer: None,
+                lighthouse_vertices: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -5427,8 +5465,8 @@ fn render_world_viewport(
         pass.draw(0..gpu.build_guide_vertex_count, 0..1);
     }
 
-    // --- Tier 3 S12a (D5): the Signal Lamps' glass, per viewer ---
-    if let Some(lamp_buf) = gpu.gate_lamp_buffer.as_ref() {
+    // Signal Lamps and the Lighthouse glass share one depth-tested pass per viewer.
+    if gpu.gate_lamp_buffer.is_some() || !gpu.lighthouse_vertices.is_empty() {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("gate_lamp_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -5455,8 +5493,14 @@ fn render_world_viewport(
         pass.set_scissor_rect(viewport.x, viewport.y, viewport.width, viewport.height);
         pass.set_pipeline(wire_pipeline);
         pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
-        pass.set_vertex_buffer(0, lamp_buf.slice(..));
-        pass.draw(0..gpu.gate_lamp_vertex_count, 0..1);
+        if let Some(lamp_buf) = gpu.gate_lamp_buffer.as_ref() {
+            pass.set_vertex_buffer(0, lamp_buf.slice(..));
+            pass.draw(0..gpu.gate_lamp_vertex_count, 0..1);
+        }
+        if !gpu.lighthouse_vertices.is_empty() && let Some(buffer) = gpu.lighthouse_buffer.as_ref() {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..gpu.lighthouse_vertices.len() as u32, 0..1);
+        }
     }
 
     // --- Spec 48 Phase 2: visible IR beams (Beam Sensor) ---

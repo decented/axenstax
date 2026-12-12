@@ -3548,4 +3548,5 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   connection). Spec W §7.
 - **A raised Work's halo is the authority's for joiners too (S9-9).** A joiner's death in a halo keeps everything and
   returns at the Hearth (`hearth_return::death_place`, every body), and the joiner is told so by
-  `DiedOf.kept_at_hearth`. The Lighthouse's beam is not drawn.
+  `DiedOf.kept_at_hearth`. The later Lighthouse signal lights the glass on the way home (Spec 03 §4.7c).
+  The projected beam remains deferred.

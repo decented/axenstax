@@ -70,7 +70,11 @@ is the **full** Work and gets `gift_full`. Villager hands come one per living da
 step needs.
 
 **The gift.** `extra_chunks` is how far past the place's edge quiet nights reach (full 6: 21 x 21 chunk columns with
-the 9 x 9 place; lesser 3: 15 x 15). `beam_blocks` is read by nothing yet: **the Lighthouse beam is not drawn.**
+the 9 x 9 place; lesser 3: 15 x 15). `beam_blocks` caps the night signal in the Lighthouse glass (full 256 blocks,
+lesser 128), subject to ordinary fog, draw distance and sight lines. The signal draws on the exposed outer
+faces of the lamp room Plan around `lamp`. If you change the glazing or move the lamp, check the four
+approaches in `lighthouse_light::tests` and adjust the panes in `lighthouse_light.rs` to match. Other Works
+do not get a light by setting this field.
 
 ## 2. The places to touch, in order
 

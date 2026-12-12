@@ -19761,6 +19761,7 @@ impl super::GameState {
         // correct sky (pinned noon for "day", pinned midnight for "night").
         let eff_world_time_render = self.world.effective_world_time(self.world_time);
         let (sun_dir, mut sky_brightness) = crate::camera::compute_sun(eff_world_time_render);
+        let natural_sky = sky_brightness; // Lightning never blinks a Lighthouse out.
         // Lightning flash (2026-07-05): a decaying white blink layered on the
         // sky brightness — the P1 light split means it also relights terrain.
         if self.lightning_flash > 0.0 {
@@ -20099,6 +20100,17 @@ impl super::GameState {
                 lights
             };
             self.renderer.update_camera(pidx, &camera_uniform);
+            self.renderer.update_lighthouses(
+                pidx,
+                &camera_uniform,
+                natural_sky,
+                crate::lighthouse_light::Scene {
+                    world: &self.world,
+                    registry: &self.registry,
+                    joined: self.remote_client.as_ref().map(|c| c.remote_places()),
+                    loaded: &self.loaded_columns,
+                },
+            );
 
             // Block highlight (already set in per-player frame loop above)
 

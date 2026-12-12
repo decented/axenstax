@@ -919,6 +919,30 @@ its tests are `water_look.rs`, which checks those lines word for word:
   under it), surface reflections, waves, the post-process waviness of §9.4, and biome water
   colours (one colour everywhere).
 
+### 4.7c Lighthouse glass at night
+
+`lighthouse_light::Scene` draws a steady warm band on the exposed outer glass faces of a raised
+Lighthouse (Spec 05 §16.13). The projecting gallery can hide the Lantern itself from the road.
+The light is brightest on the glass facing the viewer and falls away towards the roof and sill.
+A missing pane has no light. An opaque shutter between lamp and pane cuts that pane's light.
+
+- Use the viewport's render eye, frustum, current chunk draw range and terrain fog. Skip submerged eyes.
+  A clear line from the eye to the front of the lamp room must stay in loaded columns. The glass must
+  be present in a section with a transparent mesh. The existing depth-tested Signal Lamp pass occludes
+  the faces against terrain. No HUD projection, particle setting, additional world light or terrain edits.
+- Use the natural sky brightness for the effective world time, before lightning. The signal fades in
+  from brightness 0.22 to 0.10 and holds steady through the night. Its strength fades from full at 17
+  blocks to zero at 7 on approach, and falls to zero over the last 8 blocks of the Work's range.
+  Multiply by the clear fraction of the view's ordinary terrain fog.
+- Consider at most the four nearest candidate rooms per viewport for sight lines and glass, breaking
+  ties by lamp cell. At most two sides face the eye, each seven panes across and four high. Reuse
+  the per-viewport CPU and GPU buffers and draw all these faces in one batch. Clear the vertex list
+  every frame, including by day, when joining and when changing worlds.
+- `lighthouse_light::tests` checks the bundled Plans from the four roads, obstruction, loading, fog,
+  the two sizes, daylight, live views and a native save round trip. The ignored
+  `game_harness_lighthouse_shots` uses `AXENSTAX_LIGHTHOUSE_SHOTS` as an opt-in directory for a
+  4:3 night and day comparison, including a pixel check in fog with particles off.
+
 ## 5. View Distance & LOD
 
 ### 5.1 Render Distance
