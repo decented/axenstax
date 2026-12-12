@@ -265,6 +265,7 @@ pub(crate) fn draw_site_board_ui_measured(
 }
 
 /// The scrolling body: the help line, the ask rows, the jobs and the picker.
+#[allow(clippy::too_many_arguments)]
 fn draw_body(
     ui: &mut egui::Ui,
     player_index: usize,

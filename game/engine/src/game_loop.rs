@@ -13687,8 +13687,7 @@ impl super::GameState {
             // C2b — a joiner's drop is the server's (`send_drop_request`).
             // C3c-3r — a Plan has no wire form: a joiner keeps it (toast).
             let world_hands = intent.cursor_captured
-                && !self.seat_modal_open(pidx)
-                && !(pidx == 0 && self.p0_ui_modal_open());
+                && !(self.seat_modal_open(pidx) || (pidx == 0 && self.p0_ui_modal_open()));
             if intent.drop_item && world_hands {
                 let slot_idx = self.players[pidx].hotbar_slot;
                 let plan = matches!(
