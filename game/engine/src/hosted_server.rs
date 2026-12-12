@@ -6079,6 +6079,14 @@ impl HostedServer {
                             let _ = self.release_slot(i, Some(&refusal.reason()));
                             break;
                         }
+                        // Even a read that failed before the version byte
+                        // must not admit a replacement kit. That seat could
+                        // never safely save its departure in this session.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if self.server.players[i].verified_pubkey.is_some_and(|pk| self.server.failed_joiner_reads.contains(&pk)) {
+                            let _ = self.release_slot(i, Some("This player's record couldn't be read. Ask the host to check the file and reopen the world."));
+                            break;
+                        }
                         let mut restored_at = None;
                         if let Some(saved) = &saved_joiner {
                             // Stand the body on clear ground, as the world

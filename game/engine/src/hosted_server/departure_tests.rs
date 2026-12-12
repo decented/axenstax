@@ -180,6 +180,98 @@ fn failed_save_reused_seat_and_refused_return_keep_the_verified_players_record()
 }
 
 #[test]
+fn a_temporary_record_read_failure_does_not_poison_a_captured_departure() {
+    let _root = WorldsRootGuard::new("departure-record-read");
+    let (mut hs, i, client) = fixture("record-read");
+    let pk = hs.server.players[i].verified_pubkey.unwrap();
+    let path = hs.server.joiner_path(pk);
+    let (j, _other) = join(&mut hs, OTHER, 25);
+    hs.server.try_save().unwrap();
+    let foreign = fs::read(hs.server.joiner_path(hs.server.players[j].verified_pubkey.unwrap())).unwrap();
+    let safe = path.with_extension("aside");
+    let baseline = fs::read(&path).unwrap();
+    take_stock(&mut hs, i);
+    leave(&mut hs, i, client);
+
+    let refused = |hs: &mut HostedServer, binding: u8| {
+        let binding = Some([binding; 32]);
+        let denied = hs.attach_test_remote_with_binding(binding);
+        tests::send_signed_join(&denied, FIRST, binding);
+        hs.tick();
+        assert_eq!(hear(&denied).rejects.len(), 1);
+        assert!(hs.server.departures.waiting(pk));
+        assert!(hs.server.try_save().is_err(), "never overwrite a refused record");
+        assert!(hs.server.departures.waiting(pk));
+    };
+
+    // The first read fails even as root. Put the exact bytes back and let
+    // the player rejoin before any further save. Their newer bag must win.
+    fs::rename(&path, &safe).unwrap();
+    fs::create_dir(&path).unwrap();
+    refused(&mut hs, 26);
+    fs::remove_dir(&path).unwrap();
+    fs::rename(&safe, &path).unwrap();
+    let (slot, client) = join(&mut hs, FIRST, 27);
+    assert_stock(&hs, slot, STOCK);
+    assert!(!hs.server.departures.waiting(pk));
+    leave(&mut hs, slot, client);
+
+    // A perfectly readable record for another player is not authority.
+    fs::write(&path, &foreign).unwrap();
+    refused(&mut hs, 30);
+    assert_eq!(fs::read(&path).unwrap(), foreign);
+
+    // A damaged record must also stop a save. After repair the host can
+    // save without asking the departed player to reconnect first.
+    fs::write(&path, &baseline[..4]).unwrap();
+    refused(&mut hs, 28);
+    assert_eq!(fs::read(&path).unwrap(), &baseline[..4]);
+    fs::write(&path, &baseline).unwrap();
+    hs.server.try_save().expect("retry after the original record is readable again");
+    assert!(!hs.server.departures.pending());
+    drop(hs);
+    let mut back = tests::start_room_test_server("record-read", 0);
+    let (slot, _client) = join(&mut back, FIRST, 29);
+    assert_stock(&back, slot, STOCK);
+}
+
+#[test]
+fn a_failed_initial_read_cannot_admit_a_blank_player_or_block_the_host_save() {
+    let _root = WorldsRootGuard::new("departure-first-read");
+    let (mut hs, i, client) = fixture("first-read");
+    let pk = hs.server.players[i].verified_pubkey.unwrap();
+    let path = hs.server.joiner_path(pk);
+    leave(&mut hs, i, client);
+    hs.server.try_save().unwrap();
+    drop(hs);
+    let mut hs = tests::start_room_test_server("first-read", 0);
+    let baseline = fs::read(&path).unwrap();
+    fs::remove_file(&path).unwrap();
+    fs::create_dir(&path).unwrap();
+    for attempt in [31, 32] {
+        let binding = Some([attempt; 32]);
+        let client = hs.attach_test_remote_with_binding(binding);
+        tests::send_signed_join(&client, FIRST, binding);
+        hs.tick();
+        let heard = hear(&client);
+        assert!(heard.accepts.is_empty());
+        assert_eq!(heard.rejects.len(), 1);
+        assert!(hs.server.failed_joiner_reads.contains(&pk));
+        assert!(!hs.server.departures.pending());
+        if attempt == 31 {
+            fs::remove_dir(&path).unwrap();
+            fs::write(&path, &baseline).unwrap();
+        }
+    }
+    hs.server.try_save().expect("the refused seat cannot hold up other players");
+    assert_eq!(fs::read(&path).unwrap(), baseline);
+    drop(hs);
+    let mut back = tests::start_room_test_server("first-read", 0);
+    let (slot, _client) = join(&mut back, FIRST, 33);
+    assert_stock(&back, slot, 0);
+}
+
+#[test]
 fn a_refused_departure_capture_holds_its_original_seat_until_repaired() {
     let _root = WorldsRootGuard::new("departure-held");
     let (mut hs, i, client) = fixture("held");

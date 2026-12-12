@@ -892,11 +892,10 @@ impl crate::server::GameServer {
             self.players[i].obligations.mark(IncompleteCause::Unreadable);
             return None;
         }
-        let disk = self.read_joiner(i, true);
         if !self.departures.waiting(pk) {
-            return disk;
+            return self.read_joiner(i, true);
         }
-        match self.returning_joiner(pk, disk.as_ref()) {
+        match self.returning_joiner(pk) {
             Ok(saved) => Some(saved),
             Err(why) => {
                 log::warn!("Returning player could not be restored. {why}");

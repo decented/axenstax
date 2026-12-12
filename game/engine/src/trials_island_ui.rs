@@ -9,14 +9,20 @@ use crate::menu::MenuAction;
 use crate::trials_gallery::Card;
 
 /// Draw the card for one frame. Returns true when Play (or Enter) was pressed.
-pub(crate) fn draw_card(ctx: &egui::Context, card: &Card, postcard: Option<egui::TextureId>) -> bool {
+pub(crate) fn draw_card(
+    ctx: &egui::Context,
+    card: &Card,
+    postcard: Option<egui::TextureId>,
+    touch: bool,
+) -> bool {
     // Inside the TV-safe area (home page overhaul spec §2), never larger than it.
     let safe = crate::ui_safe_area::rect(ctx);
+    let area = if touch { crate::touch_input::doorway_area(ctx.content_rect()) } else { safe };
     const MARGIN: f32 = 16.0;
     // The frame's stroke also takes a point on each edge.
     let border = 2.0 * (MARGIN + 1.0);
-    let w = (safe.width() * 0.45).clamp(300.0, 520.0).min(safe.width() - border).max(0.0);
-    let h = (safe.height() - border).clamp(0.0, 720.0);
+    let w = (safe.width() * 0.45).clamp(300.0, 520.0).min(area.width() - border).max(0.0);
+    let h = (area.height() - border).clamp(0.0, 720.0);
     let icons = crate::egui_integration::block_texture_handles(ctx);
     let mut play = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let fill = egui::Color32::from_rgba_unmultiplied(
@@ -27,8 +33,8 @@ pub(crate) fn draw_card(ctx: &egui::Context, card: &Card, postcard: Option<egui:
     );
     egui::Area::new(egui::Id::new("trials_island_card"))
         .pivot(egui::Align2::RIGHT_CENTER)
-        .fixed_pos(egui::pos2(safe.max.x, safe.center().y))
-        .constrain_to(safe)
+        .fixed_pos(egui::pos2(area.max.x, area.center().y))
+        .constrain_to(area)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -39,8 +45,13 @@ pub(crate) fn draw_card(ctx: &egui::Context, card: &Card, postcard: Option<egui:
                 .show(ui, |ui| {
                     ui.set_width(w);
                     ui.set_height(h);
+                    let close = if touch {
+                        "Use the stick to step back out and close this."
+                    } else {
+                        "Step back out of the doorway to close this."
+                    };
                     ui.label(
-                        egui::RichText::new("Step back out of the doorway to close this.")
+                        egui::RichText::new(close)
                             .size(12.5)
                             .color(brand::MUTED_TEXT),
                     );

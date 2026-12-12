@@ -222,6 +222,8 @@ impl crate::GameState {
         if let Some(visit) = self.island.as_mut() {
             visit.card = Some(IslandCard { token, card, postcard });
         }
+        // The doorway opens before this same tick samples movement.
+        self.sync_touch_gate();
         // The card has a button to press (native frees it every frame too,
         // `cursor_must_be_free`; the web has only this).
         self.release_cursor();
@@ -231,7 +233,12 @@ impl crate::GameState {
     pub(crate) fn draw_island_card(&mut self) {
         let Some(open) = self.island.as_ref().and_then(|v| v.card.as_ref()) else { return };
         let ctx = self.renderer.egui.ctx.clone();
-        let play = crate::trials_island_ui::draw_card(&ctx, &open.card, open.postcard.as_ref().map(|t| t.id()));
+        let play = crate::trials_island_ui::draw_card(
+            &ctx,
+            &open.card,
+            open.postcard.as_ref().map(|t| t.id()),
+            self.touch.controls_visible(),
+        );
         if play {
             let token = open.token;
             self.island_play(token);

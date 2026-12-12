@@ -3994,6 +3994,15 @@ Dedicated `world.dat` saves exclude server-simulated player rows and derive lega
 
 #### Obligation carrier (OC, protocol v88, joiner save v2)
 
+Since 0.5.5, failure to read a verified player's initial record
+refuses admission in Mirror as well as Strict, even before the version
+byte. No replacement kit enters play and no seat is held for this
+refusal. Repair the file and reopen the world. A previously admitted
+player whose departure is still pending has an independent trusted
+capture. If rereading their earlier record fails, keep the capture
+and refuse the return or save until a fresh check succeeds
+([Spec 02 §8.2.1](02-world-format.md#821-joiner-sidecars-commit-with-worlddat)).
+
 A joiner's correction debt (`container_window::CorrectionDebt`: what a correction's take couldn't pay, owed against the next correction give of that item) used to be erased at reconnect: the v1 file held only the window, and the join's replacement reset both copies' debt, so a later give that should have paid it landed as a free item. Since v88 it is carried. Contract as built: `docs/architecture/2026-10-09-sidecar-obligation-carrier.md`.
 
 - **Capture from one fold.** `window_events::effective_window_and_debt` folds the waiting events into the window AND the debt by the same rule (`effective_window` delegates to it). `JoinerSave::capture` takes both from that one fold, never the effective window with the raw debt (a waiting give that pays the debt would be counted twice).

@@ -2394,6 +2394,24 @@ Most blocks don't change at all between saves.
 - Explicit `/save` command triggers an immediate full save.
 - Snapshot requests (Section 8.3) trigger a full save first.
 
+**A local save between crafting clicks.** Each local seat without a saved
+personal window resumes with its loose items in its own bag. The common
+snapshot builder for manual saves, autosaves and browser saves applies Close
+to a copy, returning all nine grid cells in row order and then the held stack.
+The recipe preview gives nothing. Saving leaves the live screen, bag and
+cursor alone. A private Plan keeps its body in the existing saved slot.
+If any stack cannot fit, the whole save fails before commit, names the
+player who needs space and keeps the previous recovery copy. Make room and
+save again. Player 1’s bound `local_personal` record already restores a
+complete window, so its bag stays as held. Additional local seats still
+return their own loose items. Joined players keep the server’s window rules
+(§8.2.1). No field or format revision changes.
+
+The native `save::crafting_tests` fixture exits a private writer process
+after both kinds of save with two crafting screens open. The reader checks
+both bags, a private Plan, the off-hand and the unclaimed recipe output.
+Separate tests cover a partial fit, retry and a bound host with a split seat.
+
 **Emptied chunks must delete their stale file (no resurrection).** Manual
 and dedicated saves delete a mined-out section's old file
 (`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`) so its blocks cannot return on
@@ -2630,6 +2648,16 @@ reuse or publication of a stale bag. Conflicting identities refuse a save.
 If a departure itself violates the reservation or collides with an existing
 departure, the session cannot save or admit another verified player. Reopen
 the last complete save in that case.
+
+Every attempted return or disk save of a pending player rechecks the
+previous record and its authority. A visitor may have left before
+their first sidecar existed. A present file must be a bounded regular
+record and any existing binding must agree. Imported participants still
+need their proof and durable record, including the original seed where
+applicable. A read error, damaged record or conflicting binding refuses
+that attempt. The host can retry after restoring the original file. A
+failed **initial** read has no such trusted record in memory. Refuse
+admission for that player until the host reopens the world (§04, OC).
 
 The ordinary identity, authority and admission checks still apply. Only
 `JoinAccept` transfers the pending record to a new live seat. A refused join
