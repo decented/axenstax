@@ -33,29 +33,23 @@ pub enum RecipeBookAction {
 ///
 /// Precedence: a `uses_filter` ("what can I make with X", #46) constrains the
 /// set first; within it (or, without it, across the whole catalogue) a non-empty
-/// `search` name-filters, else the active category tab applies. `game_loop`'s
+/// `search` filters by name or material, else the active category tab applies. `game_loop`'s
 /// pad handler calls this with the same args so `book_focus` lines up with what's
 /// drawn.
 pub fn visible_indices(category_idx: usize, search: &str, uses_filter: Option<&[usize]>) -> Vec<usize> {
     let q = search.trim().to_lowercase();
-    let name_matches = |i: usize| crafting_catalogue::all_cards()[i].name.to_lowercase().contains(&q);
+    let cards = crafting_catalogue::all_cards();
+    let matches = |&i: &usize| {
+        let card = &cards[i];
+        crafting_catalogue::matches_search(&card.name, &card.output.item, &q)
+    };
 
-    // #46 — uses filter wins: show exactly those cards (name-narrowed if searching).
+    // Search only narrows a "show uses" list. Otherwise it spans tabs.
     if let Some(uses) = uses_filter {
-        return uses
-            .iter()
-            .copied()
-            .filter(|&i| q.is_empty() || name_matches(i))
-            .collect();
+        return uses.iter().copied().filter(matches).collect();
     }
-
     if !q.is_empty() {
-        return crafting_catalogue::all_cards()
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.name.to_lowercase().contains(&q))
-            .map(|(i, _)| i)
-            .collect();
+        return (0..cards.len()).filter(matches).collect();
     }
     let cat = RecipeCategory::ALL[category_idx.min(RecipeCategory::ALL.len() - 1)];
     crafting_catalogue::all_cards()
@@ -119,9 +113,9 @@ pub fn draw_recipe_book(
                 }
             });
             if panel::touch(ctx) {
-                ui.label("Tap a recipe for its guide. Green means you have the materials.");
+                ui.label("Tap a recipe for its guide.");
             } else {
-                ui.label("Choose a recipe for its guide. Green means you have the materials. D-pad to move, A to choose, LB/RB to change tabs.");
+                ui.label("Choose a recipe for its guide. D-pad to move, A to choose, LB/RB to change tabs.");
             }
             if ["seed", "wheat", "corn", "carrot", "potato", "crop", "farm"].iter().any(|word| query.contains(word)) {
                 ui.label("Forage in tall grass for wheat seeds, corn seeds, carrots and potatoes. Sow them on tilled soil. Harvest ripe plants and sow again in the same soil.");
@@ -164,7 +158,10 @@ fn recipe_row(
     let title = line(card.name.clone(), 15.0, if afford { AFFORD } else { UNAFFORD });
     let hint = line(ingredient_hint(card, registry), 13.0, egui::Color32::LIGHT_GRAY);
     let usage = card.usage.map(|s| line(s.to_owned(), 13.0, USAGE_COLOR));
-    let height = 16.0 + title.size().y + hint.size().y + usage.as_ref().map_or(0.0, |g| g.size().y);
+    // Stock is independent of grid size and space for the result.
+    let stock = afford.then(|| line("Ingredients in bag".to_owned(), 13.0, AFFORD));
+    let lines = [Some(title), Some(hint), stock, usage];
+    let height = 12.0 + lines.iter().flatten().map(|g| g.size().y + 2.0).sum::<f32>();
     let (rect, response) = ui.allocate_exact_size(egui::vec2(width, height.max(44.0)), egui::Sense::click());
     if ui.is_rect_visible(rect) {
         let bg = if response.hovered() || focused {
@@ -182,7 +179,7 @@ fn recipe_row(
             );
         }
         let mut pos = rect.min + egui::vec2(10.0, 6.0);
-        for galley in [Some(title), Some(hint), usage].into_iter().flatten() {
+        for galley in lines.into_iter().flatten() {
             let dy = galley.size().y + 2.0;
             ui.painter().galley(pos, galley, egui::Color32::WHITE);
             pos.y += dy;
@@ -197,6 +194,9 @@ fn ingredient_hint(card: &crafting_catalogue::RecipeCard, registry: &BlockRegist
         .iter()
         .map(|ing| {
             let label = match &ing.fuzzy {
+                Some(crafting_catalogue::FuzzyKind::Log) if crate::crafting::species_dependent_output(&card.output.item) => {
+                    format!("{}, Green Log, Seasoned Log or Kiln-Dried Log", ing.item.name(registry))
+                }
                 Some(crafting_catalogue::FuzzyKind::Log) => "Any Log".to_string(),
                 Some(crafting_catalogue::FuzzyKind::Plank) => "Any Plank".to_string(),
                 Some(crafting_catalogue::FuzzyKind::Paper) => "Any Paper".to_string(),
@@ -209,4 +209,27 @@ fn ingredient_hint(card: &crafting_catalogue::RecipeCard, registry: &BlockRegist
         })
         .collect::<Vec<_>>()
         .join(" · ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wood_search_spans_tabs_and_only_narrows_show_uses() {
+        let cards = crafting_catalogue::all_cards();
+        let index = |name: &str| cards.iter().position(|c| c.name == name).unwrap();
+        let oak = index("Oak Planks");
+        let birch = index("Birch Planks");
+        let sticks = index("Sticks");
+        let hits = visible_indices(0, " Wood ", None);
+        assert!(hits.contains(&oak) && hits.contains(&birch) && hits.contains(&index("Oak Door")));
+        assert!(!hits.contains(&sticks), "recipes consuming wood belong in Show uses");
+        assert_eq!(hits.iter().map(|&i| &cards[i].name).collect::<Vec<_>>(),
+            crafting_catalogue::search("wood").iter().map(|c| &c.name).collect::<Vec<_>>());
+        let uses = [birch, sticks];
+        assert_eq!(visible_indices(0, "wood", Some(&uses)), [birch]);
+        assert_eq!(visible_indices(0, "", Some(&uses)), uses);
+        assert!(!visible_indices(0, "", None).contains(&oak));
+    }
 }

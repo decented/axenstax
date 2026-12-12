@@ -2,7 +2,7 @@
 //!
 //! Full-screen pane separate from the hotbar + crafting inventory that
 //! enumerates every block, tool, and material registered in the engine.
-//! Filter by text (case-insensitive substring on the display name) +
+//! Filter by text (display name or the material word "wood") +
 //! by category (All / Blocks / Tools / Materials). In creative, click an
 //! entry to drop one onto the hotbar.
 //!
@@ -458,8 +458,7 @@ pub fn enumerate_all_items(registry: &BlockRegistry) -> Vec<ExplorerEntry> {
 // §3 — Filter
 // ============================================================================
 
-/// Apply search + category filter. Pure; `query` is matched
-/// case-insensitively as a substring of the display label. `category =
+/// Apply the same name and material search as the Recipe Book. `category =
 /// None` and `category = Some(All)` both mean "no category filter".
 pub fn filter_entries<'a>(
     entries: &'a [ExplorerEntry],
@@ -473,7 +472,7 @@ pub fn filter_entries<'a>(
             None | Some(ExplorerCategory::All) => true,
             Some(c) => e.category == c,
         })
-        .filter(|e| needle.is_empty() || e.label.to_lowercase().contains(&needle))
+        .filter(|e| crate::crafting_catalogue::matches_search(&e.label, &e.item, &needle))
         .collect()
 }
 
@@ -811,6 +810,27 @@ mod tests {
         assert_eq!(lo.len(), up.len());
         assert_eq!(lo.len(), mixed.len());
         assert!(lo.iter().any(|e| e.label.contains("Iron")));
+    }
+
+    #[test]
+    fn wood_finds_species_and_log_materials_within_the_selected_tab() {
+        use crate::block;
+        let entries = enumerate_all_items(&BlockRegistry::new());
+        let blocks = filter_entries(&entries, "  WoOd ", Some(ExplorerCategory::Blocks));
+        let found = |id| blocks.iter().any(|e| e.item == Item::Block(id));
+        for &s in block::ALL_WOOD_SPECIES {
+            assert!(found(block::log_block_for(s)) && found(block::planks_block_for(s)), "{s:?}");
+            assert!(found(block::fence_post_for_species(s)));
+            assert!(!found(block::leaves_block_for(s)));
+        }
+        assert!(found(block::OAK_DOOR) && found(block::OAK_SIGN) && found(block::RUBBER_LOG_TAPPED));
+        assert!(!found(block::STONE_SLAB));
+        assert!(blocks.iter().all(|e| e.category == ExplorerCategory::Blocks));
+        let materials = filter_entries(&entries, "wood", Some(ExplorerCategory::Materials));
+        assert!(materials.iter().any(|e| e.item == Item::Material(MaterialId::SeasonedLog)));
+        let tools = filter_entries(&entries, "wood", Some(ExplorerCategory::Tools));
+        assert!(!tools.is_empty() && tools.iter().all(|e| e.label.to_lowercase().contains("wood")));
+        assert!(!filter_entries(&entries, "woo", None).iter().any(|e| e.item == Item::Block(block::OAK_LOG)));
     }
 
     #[test]

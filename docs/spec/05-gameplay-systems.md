@@ -1818,7 +1818,8 @@ The furnace is a block entity with three slots: input, fuel, and output. **Spec 
 
 - Recipes unlock when the player picks up any ingredient for that recipe (matching Minecraft's advancement triggers).
 - Unlocked recipes can be clicked to auto-fill the crafting grid (if the player has the ingredients).
-- The recipe book is searchable by item name.
+- Explore and the Recipe Book match names by case-insensitive substring. A search for the whole word `wood` used to miss Oak Log and Oak Planks. It now also matches all species’ logs, planks, fence posts and wooden building variants, Oak Sign and the three log materials. Recipe search uses the output and keeps the existing catalogue order. It spans tabs and narrows any active “show uses” list. Explore keeps its category filter and remains read-only in Survival.
+- A green recipe now also says **Ingredients in bag**. The label checks the ingredients for that output. For example, a birch log supplies Birch Planks and does not light up Oak Planks. Choosing the row opens the guide. Grid size and room for the result are separate checks.
 - Server authoritative: the unlock state is stored per-player in the server's player data.
 
 **Divergence from Minecraft**: Axe'n'Stax shows **all recipes** by default (togglable). New players should not feel lost. The "unlocked" state controls a "new!" indicator, not visibility. This is a deliberate accessibility improvement — Genesis (the 12-year-old) already knows most recipes from Minecraft, but new players should not need a wiki open in another tab.
