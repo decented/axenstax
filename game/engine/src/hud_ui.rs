@@ -16,6 +16,8 @@ use crate::remote_client::RemoteIdentity;
 use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
+pub(crate) mod touch_trial;
+
 /// Theme colours for the HUD.
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(13, 27, 30, 220);
 const SLOT_BORDER: egui::Color32 = crate::brand::BORDER;
@@ -525,6 +527,16 @@ pub fn draw_trial_clock(
     blocks_done: u32,
     blocks_total: u32,
 ) {
+    if crate::touch_input::is_touch_device() {
+        let time = crate::trials::format_time(elapsed_ticks);
+        let label = if blocks_total > 0 {
+            format!("{time}   ·   {blocks_done}/{blocks_total} blocks")
+        } else {
+            time
+        };
+        touch_trial::draw(ctx, viewport, label);
+        return;
+    }
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
     egui::Area::new(egui::Id::new("trial_clock"))
@@ -580,135 +592,9 @@ pub fn draw_trial_clock(
         });
 }
 
-/// A finished trial's postcard on its completion card: the picture in a white
-/// border, or a held slot while it is being taken.
-fn draw_postcard_slot(ui: &mut egui::Ui, slot: crate::postcard_flow::PostcardSlot, size: egui::Vec2) {
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let painter = ui.painter();
-    let border = egui::CornerRadius::same(6);
-    painter.rect_filled(rect.translate(egui::vec2(0.0, 3.0)), border, egui::Color32::from_black_alpha(90));
-    painter.rect_filled(rect, border, egui::Color32::from_rgb(245, 240, 228));
-    let inner = rect.shrink(5.0);
-    match slot {
-        crate::postcard_flow::PostcardSlot::Ready(tex) => {
-            painter.add(egui::Shape::Rect(
-                egui::epaint::RectShape::filled(inner, egui::CornerRadius::same(3), egui::Color32::WHITE)
-                    .with_texture(tex, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))),
-            ));
-        }
-        _ => {
-            painter.rect_filled(inner, egui::CornerRadius::same(3), egui::Color32::from_rgb(58, 66, 74));
-            painter.text(
-                inner.center(),
-                egui::Align2::CENTER_CENTER,
-                "Developing\u{2026}",
-                egui::FontId::proportional(14.0),
-                egui::Color32::from_rgb(190, 196, 200),
-            );
-        }
-    }
-}
-
-/// Trials — the "Well done!" completion panel for a finished Race. Celebrate the
-/// result, then head back to the Trials lobby (the trial's done) or re-run it.
-/// No "live here" option — a trial arena is throwaway, not one of your worlds.
-pub fn draw_trial_complete(
-    ctx: &egui::Context,
-    viewport: &ViewportRect,
-    name: &str,
-    headline: &str,
-    is_best: bool,
-    postcard: crate::postcard_flow::PostcardSlot,
-) -> crate::trials::TrialDoneAction {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    use crate::trials::TrialDoneAction;
-    let card_size = egui::vec2(288.0, 162.0);
-    let has_card = postcard != crate::postcard_flow::PostcardSlot::None;
-    let overlay = egui::Rect::from_min_size(
-        egui::pos2(vp.x, vp.y),
-        egui::vec2(vp.width, vp.height),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new("trial_done_overlay"),
-    ))
-    .rect_filled(overlay, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 185));
-
-    let panel_w = 380.0;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - panel_w / 2.0,
-        vp.y + vp.height / 2.0
-            - 120.0
-            - if has_card { (card_size.y + 12.0) / 2.0 } else { 0.0 },
-    );
-    let mut action = TrialDoneAction::None;
-    egui::Area::new(egui::Id::new("trial_done"))
-        .fixed_pos(origin)
-        .order(egui::Order::Middle)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                if has_card {
-                    draw_postcard_slot(ui, postcard, card_size);
-                    ui.add_space(12.0);
-                }
-                ui.label(
-                    egui::RichText::new("Well done!")
-                        .size(26.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(255, 220, 130)),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(name)
-                        .size(15.0)
-                        .color(egui::Color32::from_rgb(180, 200, 255)),
-                );
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(headline)
-                        .size(22.0)
-                        .strong()
-                        .color(if is_best {
-                            egui::Color32::from_rgb(150, 255, 160)
-                        } else {
-                            egui::Color32::WHITE
-                        }),
-                );
-                ui.add_space(18.0);
-                if ui
-                    .add_sized(
-                        [280.0, 36.0],
-                        egui::Button::new(
-                            egui::RichText::new("← Back to Trials").size(16.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(50, 110, 70)),
-                    )
-                    .clicked()
-                {
-                    action = TrialDoneAction::BackToTrials;
-                }
-                ui.add_space(8.0);
-                if ui
-                    .add_sized(
-                        [280.0, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new("↻ Try again").size(15.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(60, 80, 140)),
-                    )
-                    .clicked()
-                {
-                    action = TrialDoneAction::TryAgain;
-                }
-                ui.add_space(14.0);
-            });
-        });
-    action
-}
+#[path = "hud_ui_results.rs"]
+mod results;
+pub use results::{draw_scenario_end_screen, draw_trial_complete};
 
 /// Test Lab — a small top-centre banner keeping the active mission's "what to
 /// test" visible after the player closes Satoshi's dialogue. `title` is the
@@ -2590,10 +2476,10 @@ fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &
             ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
-                    .id_salt("objective_text")
+                    .id_salt(("objective_text", title))
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(title).strong().size(17.0).color(crate::brand::LANTERN));
+                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
                         if !progress.is_empty() {
                             ui.label(egui::RichText::new(progress).strong().size(14.0).color(crate::brand::STONE));
                         }
@@ -2727,6 +2613,12 @@ pub fn draw_scenario_hud(
     player_index: usize,
     scenario: &crate::scenario::ScenarioState,
 ) {
+    if crate::touch_input::is_touch_device() {
+        if let Some(label) = touch_trial::status(scenario) {
+            touch_trial::draw(ctx, viewport, label);
+        }
+        return;
+    }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     // The badge content depends on objective + state. Timed runs count DOWN and
     // hand off to a blocking modal on end; the Satori speedrun counts UP and ends
@@ -2878,122 +2770,6 @@ fn scenario_result_text(scenario: &crate::scenario::ScenarioState) -> (String, S
             scenario.display_name().to_string(),
         ),
     }
-}
-
-/// Goal 1 — scenario end-card overlay (centred modal). Shows the result + a
-/// Back-to-Menu button; returns true if it was clicked. Modelled on
-/// `draw_death_screen` (`interactable(true)` → captures clicks; the caller
-/// gates gameplay input while a scenario is ended).
-pub fn draw_scenario_end_screen(
-    ctx: &egui::Context,
-    viewport: &ViewportRect,
-    player_index: usize,
-    scenario: &crate::scenario::ScenarioState,
-    postcard: crate::postcard_flow::PostcardSlot,
-) -> ScenarioEndAction {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let mut action = ScenarioEndAction::None;
-    let (headline, detail) = scenario_result_text(scenario);
-    let card_size = egui::vec2(300.0, 169.0);
-    let has_card = postcard != crate::postcard_flow::PostcardSlot::None;
-    // Coverage challenges are Trials (return to the Trials column + can retry);
-    // the official games/experiences keep the plain "Back to Menu".
-    let is_trial = scenario.def().kind == crate::scenario::ScenarioKind::Challenge;
-
-    let panel_w = 360.0_f32;
-    let panel_h = 200.0_f32
-        + if has_card { card_size.y + 14.0 } else { 0.0 }
-        + if scenario.place_recovery().is_some() { 230.0 } else { 0.0 };
-    let x = vp.x + vp.width / 2.0 - panel_w / 2.0;
-    let y = vp.y + vp.height / 2.0 - panel_h / 2.0;
-
-    egui::Area::new(egui::Id::new(("scenario_end", player_index)))
-        .fixed_pos(egui::pos2(x, y))
-        .interactable(true)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgba_premultiplied(20, 25, 45, 220))
-                .inner_margin(egui::Margin::same(30))
-                .corner_radius(egui::CornerRadius::same(8))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        if has_card {
-                            draw_postcard_slot(ui, postcard, card_size);
-                            ui.add_space(14.0);
-                        }
-                        ui.label(
-                            egui::RichText::new(scenario.display_name())
-                                .size(20.0)
-                                .color(egui::Color32::from_rgb(180, 200, 255)),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(headline)
-                                .size(30.0)
-                                .color(egui::Color32::from_rgb(255, 210, 130))
-                                .strong(),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(detail)
-                                .size(18.0)
-                                .color(egui::Color32::WHITE),
-                        );
-                        // A Place trial shows how the place came back: the flower, one
-                        // sentence, and Satoshi's end line.
-                        if let Some(rec) = scenario.place_recovery() {
-                            ui.add_space(10.0);
-                            let (_, _, end_line) = crate::scenario::trial_satoshi_lines_for_display(scenario.display_name());
-                            crate::place_trial_ui::draw_recovery(ui, &rec, end_line);
-                        }
-                        // An AnyOf trial names the way it was done.
-                        if let Some(route) = scenario.completed_route() {
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(format!("You did it by: {route}"))
-                                    .size(18.0)
-                                    .color(egui::Color32::from_rgb(170, 230, 170)),
-                            );
-                        }
-                        ui.add_space(18.0);
-                        if is_trial {
-                            if ui
-                                .button(
-                                    egui::RichText::new("← Back to Trials")
-                                        .size(18.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .clicked()
-                            {
-                                action = ScenarioEndAction::BackToTrials;
-                            }
-                            ui.add_space(8.0);
-                            if ui
-                                .button(
-                                    egui::RichText::new("↻ Try again")
-                                        .size(16.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .clicked()
-                            {
-                                action = ScenarioEndAction::TryAgain;
-                            }
-                        } else if ui
-                            .button(
-                                egui::RichText::new("Back to Menu")
-                                    .size(18.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .clicked()
-                        {
-                            action = ScenarioEndAction::BackToMenu;
-                        }
-                    });
-                });
-        });
-
-    action
 }
 
 /// What the player picked on the scenario end-card (Trials reuse this card for

@@ -627,8 +627,13 @@ fn the_switch_to_creative_prompt_is_on_screen_on_every_phone_size() {
 fn a_trials_pause_menu_is_on_screen_on_every_phone_size() {
     for size in PHONES {
         let rig = PauseRig::new(size, true);
-        for label in ["Resume", "\u{21bb} Try Again", "\u{2190} Leave", "Controls"] {
+        for label in ["Resume", "Try Again", "Leave", "Controls"] {
             assert!(rig.on_screen(label), "{label:?} is not on the {size:?} screen: {:?}", texts(&rig.output));
+        }
+        for (label, outcome) in [("Try Again", PAUSE_TRY_AGAIN), ("Leave", PAUSE_LEAVE_TRIAL)] {
+            let mut touch = PauseRig::phone(size, true);
+            touch.touch_tap(label);
+            assert_eq!(touch.clicked, outcome, "tap {label} at {size:?}");
         }
     }
 }

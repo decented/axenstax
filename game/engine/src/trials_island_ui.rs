@@ -13,8 +13,10 @@ pub(crate) fn draw_card(ctx: &egui::Context, card: &Card, postcard: Option<egui:
     // Inside the TV-safe area (home page overhaul spec §2), never larger than it.
     let safe = crate::ui_safe_area::rect(ctx);
     const MARGIN: f32 = 16.0;
-    let w = (safe.width() * 0.45).clamp(300.0, 520.0).min(safe.width() - 2.0 * MARGIN).max(0.0);
-    let h = (safe.height() - 2.0 * MARGIN).clamp(0.0, 720.0);
+    // The frame's stroke also takes a point on each edge.
+    let border = 2.0 * (MARGIN + 1.0);
+    let w = (safe.width() * 0.45).clamp(300.0, 520.0).min(safe.width() - border).max(0.0);
+    let h = (safe.height() - border).clamp(0.0, 720.0);
     let icons = crate::egui_integration::block_texture_handles(ctx);
     let mut play = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Enter));
     let fill = egui::Color32::from_rgba_unmultiplied(

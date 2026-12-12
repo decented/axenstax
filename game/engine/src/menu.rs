@@ -1743,10 +1743,6 @@ fn draw_my_keeps(
     action
 }
 
-/// Trials — the "What to do?" (ⓘ) pop-up: a centred modal with the detailed
-/// how-to for one trial + Cancel / Play. Returns a `PlayScenario` action when
-/// Play is pressed (and clears the modal); Cancel or clicking the dimmed
-/// backdrop clears it. No-op when no info modal is open.
 /// Resolve a crafting trial's recipe hints to their catalogue card display
 /// names ("Crafting Table", "Wooden Pickaxe", …) for the "What to do" footer.
 fn trial_recipe_card_names(token: &str) -> Vec<String> {
@@ -1760,8 +1756,10 @@ fn trial_recipe_card_names(token: &str) -> Vec<String> {
         .collect()
 }
 
-fn draw_trial_info_modal(ctx: &egui::Context, state: &mut MenuState) -> MenuAction {
-    let Some(key) = state.trial_info.clone() else {
+/// The same "How it works" modal over the gallery or the lobby. Keep the
+/// actions outside its scroll area so even the longest route can be closed.
+pub(crate) fn draw_trial_info_modal(ctx: &egui::Context, info: &mut Option<String>) -> MenuAction {
+    let Some(key) = info.clone() else {
         return MenuAction::None;
     };
     let ttype = crate::trials::type_for_key(&key);
@@ -1796,7 +1794,7 @@ fn draw_trial_info_modal(ctx: &egui::Context, state: &mut MenuState) -> MenuActi
             None
         };
     let Some((title, tasks, recipes, def)) = resolved else {
-        state.trial_info = None;
+        *info = None;
         return MenuAction::None;
     };
     let icon_color = ttype.map(|t| {
@@ -1807,85 +1805,96 @@ fn draw_trial_info_modal(ctx: &egui::Context, state: &mut MenuState) -> MenuActi
     let mut action = MenuAction::None;
     let mut close = false;
     let resp = egui::Modal::new(egui::Id::new("trial_info_modal")).show(ctx, |ui| {
-        ui.set_max_width(440.0);
-        ui.vertical_centered(|ui| {
-            ui.add_space(4.0);
-            // Large, colour-tinted type icon.
-            if let (Some(t), Some(c)) = (ttype, icon_color) {
-                ui.label(egui::RichText::new(t.icon()).size(40.0).color(c));
-                ui.add_space(2.0);
-            }
-            ui.label(egui::RichText::new(&title).size(20.0).color(TITLE_COLOR).strong());
-            if let Some(t) = ttype {
-                ui.label(
-                    egui::RichText::new(format!("{} trial", t.label()))
-                        .size(12.0)
-                        .color(icon_color.unwrap_or(SUBTITLE_COLOR)),
-                );
-            }
-        });
-        ui.add_space(12.0);
-        // Task list: numbered when the steps are ordered, bullets otherwise;
-        // a trial with several ways reads "Pick a way:" then each route.
-        let groups = tasks.groups();
-        if groups.iter().any(|g| g.name.is_some()) {
-            ui.label(egui::RichText::new("Pick a way:").size(15.0).strong().color(TEXT_COLOR));
-            ui.add_space(3.0);
-        }
-        for group in &groups {
-            if let Some(name) = group.name {
-                ui.label(
-                    egui::RichText::new(name).size(15.0).strong().color(icon_color.unwrap_or(TEXT_COLOR)),
-                );
-            }
-            for (k, (_, line)) in group.lines.iter().enumerate() {
-                let prefix = if group.ordered { format!("{}.", k + 1) } else { "•".to_string() };
-                ui.horizontal(|ui| {
+        let safe = crate::ui_safe_area::rect(ctx);
+        let short = safe.height() < 420.0;
+        let width = (safe.width() - 32.0).clamp(1.0, 440.0);
+        ui.set_width(width);
+        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+        let height = (safe.height() - 32.0 - crate::ui_safe_area::HIT - 10.0).max(1.0);
+        egui::ScrollArea::vertical()
+            .id_salt(("trial_info_body", &key))
+            .max_height(height)
+            .min_scrolled_height(1.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.vertical_centered(|ui| {
+                    ui.add_space(4.0);
+                    // Large, colour-tinted type icon.
+                    if let (Some(t), Some(c)) = (ttype, icon_color) {
+                        ui.label(egui::RichText::new(t.icon()).size(if short { 22.0 } else { 40.0 }).color(c));
+                        ui.add_space(2.0);
+                    }
+                    ui.label(egui::RichText::new(&title).size(20.0).color(TITLE_COLOR).strong());
+                    if let Some(t) = ttype {
+                        ui.label(
+                            egui::RichText::new(format!("{} trial", t.label()))
+                                .size(15.0)
+                                .color(icon_color.unwrap_or(SUBTITLE_COLOR)),
+                        );
+                    }
+                });
+                ui.add_space(8.0);
+                // Task list: numbered when the steps are ordered, bullets otherwise;
+                // a trial with several ways reads "Pick a way:" then each route.
+                let groups = tasks.groups();
+                if groups.iter().any(|g| g.name.is_some()) {
+                    ui.label(egui::RichText::new("Pick a way:").size(15.0).strong().color(TEXT_COLOR));
+                    ui.add_space(3.0);
+                }
+                for group in &groups {
+                    if let Some(name) = group.name {
+                        ui.label(
+                            egui::RichText::new(name).size(15.0).strong().color(icon_color.unwrap_or(TEXT_COLOR)),
+                        );
+                    }
+                    for (k, (_, line)) in group.lines.iter().enumerate() {
+                        let prefix = if group.ordered { format!("{}.", k + 1) } else { "•".to_string() };
+                        ui.horizontal_top(|ui| {
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new(prefix)
+                                    .size(15.0)
+                                    .strong()
+                                    .color(icon_color.unwrap_or(TEXT_COLOR)),
+                            );
+                            ui.add_space(6.0);
+                            ui.add(egui::Label::new(egui::RichText::new(*line).size(15.0).color(TEXT_COLOR)).wrap());
+                        });
+                        ui.add_space(3.0);
+                    }
+                }
+                if !recipes.is_empty() {
                     ui.add_space(8.0);
                     ui.label(
-                        egui::RichText::new(prefix)
-                            .size(15.0)
-                            .strong()
-                            .color(icon_color.unwrap_or(TEXT_COLOR)),
+                        egui::RichText::new(format!(
+                            "\u{1F528} You'll craft: {} — the recipes show in your inventory.",
+                            recipes.join(", ")
+                        ))
+                        .size(15.0)
+                        .color(SUBTITLE_COLOR),
                     );
-                    ui.add_space(6.0);
-                    ui.label(egui::RichText::new(*line).size(15.0).color(TEXT_COLOR));
-                });
-                ui.add_space(3.0);
-            }
-        }
-        if !recipes.is_empty() {
-            ui.add_space(8.0);
-            ui.label(
-                egui::RichText::new(format!(
-                    "\u{1F528} You'll craft: {} — the recipes show in your inventory.",
-                    recipes.join(", ")
-                ))
-                .size(12.0)
-                .color(SUBTITLE_COLOR),
-            );
-        }
-        ui.add_space(14.0);
-        ui.separator();
-        ui.add_space(8.0);
+                }
+            });
         ui.horizontal(|ui| {
-            if ui.button(egui::RichText::new("Cancel").size(15.0)).clicked() {
+            let size = egui::vec2(((width - 8.0) * 0.5).max(1.0), crate::ui_safe_area::HIT);
+            if ui.add_sized(size, egui::Button::new(egui::RichText::new("Cancel").size(15.0))).clicked() {
                 close = true;
             }
-            ui.add_space(10.0);
-            if ui.button(egui::RichText::new("Play").size(15.0).strong()).clicked() {
+            if ui.add_sized(size, egui::Button::new(egui::RichText::new("Play").size(15.0).strong())).clicked() {
                 action = MenuAction::PlayScenario { def: Box::new(def.clone()) };
                 close = true;
             }
         });
-        ui.add_space(4.0);
     });
     // Clicking the dimmed backdrop (or Esc) dismisses — treat it as Cancel.
     if resp.should_close() {
         close = true;
     }
     if close {
-        state.trial_info = None;
+        *info = None;
     }
     action
 }
@@ -2689,7 +2698,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
         if let Some(key) = g.how_it_works {
             state.trial_info = Some(key);
         }
-        let info_action = draw_trial_info_modal(ctx, state);
+        let info_action = draw_trial_info_modal(ctx, &mut state.trial_info);
         if !matches!(info_action, MenuAction::None) {
             action = info_action;
         }
@@ -2709,7 +2718,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
 
     // Trials "What to do?" pop-up — a centred modal over the whole lobby. Drawn
     // last so it sits on top; its Play takes precedence over the lobby behind it.
-    let info_action = draw_trial_info_modal(ctx, state);
+    let info_action = draw_trial_info_modal(ctx, &mut state.trial_info);
     if !matches!(info_action, MenuAction::None) {
         action = info_action;
     }
@@ -4055,7 +4064,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     ui.add_space(4.0);
 
                     let retry_btn = egui::Button::new(
-                        egui::RichText::new("\u{21bb} Try Again")
+                        egui::RichText::new(if compact { "Try Again" } else { "\u{21bb} Try Again" })
                             .size(16.0)
                             .color(egui::Color32::from_rgb(120, 180, 255)),
                     )
@@ -4069,7 +4078,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     ui.add_space(4.0);
 
                     let leave_btn = egui::Button::new(
-                        egui::RichText::new("\u{2190} Leave")
+                        egui::RichText::new(if compact { "Leave" } else { "\u{2190} Leave" })
                             .size(16.0)
                             .color(egui::Color32::from_rgb(220, 170, 70)),
                     )
