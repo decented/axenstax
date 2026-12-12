@@ -858,7 +858,10 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   left out; a refresh under the same opening keeps its page. A refused joined plaque op says "The plaque changed.
   Open it again." even when the plaque has gone by the time the refusal arrives (the toast follows the op sent).
   Leaving the world closes a joined Work window with the connection.
-- **Not drawn.** The Lighthouse's beam (`beam_blocks` is read by nothing; no beam renderer exists). Garlands are a
+- **After S9, the route home.** The Lantern lights the outward glass at night, with the §3.7 `beam_blocks`
+  values as sight limits, subject to loaded terrain, actual glass, fog and the viewer's draw distance.
+  See Spec 03 §4.7c and Spec 05 §16.13. Projecting a beam beyond the lamp room remains deferred.
+- **Not drawn.** Garlands are a
   line in the plaque window only, never drawn in the world, and `PlaceView.works`' garland and hand-ready flags have
   no drawing yet, for joiners or local seats.
 - **Not built in S9.** "Raise it again together" (§3.5; the wire's `RaiseAgain` is answered `NotAgain`, "This Work

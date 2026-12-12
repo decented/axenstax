@@ -62,6 +62,19 @@ If it waits, the window says why: **"Clear the lamp's place."**, **"Clear the pl
 The gift holds while the Cornerstone stands and the place is lively. Inside it, a death keeps everything you
 carried and you wake at the place's Hearth, as in the place itself (see [Quiet nights](quiet-nights.md)).
 
+## Finding the way home at night
+
+Walk out along the road until you can see the glass room above the tower. Turn back after dusk and look
+for a **steady band of warm light** in the glass. Guests can see it too. You can leave particles off.
+
+A bend in the road can hide the light behind a hill. Try a gap in the trees or a lookout on higher ground.
+If the tower is in clear view but stays dark, check that the place is lively, the Cornerstone and Lantern
+still stand and the lamp room has clear glass facing the road. Close to the Lantern you see its ordinary light.
+
+The lesser Lighthouse can signal out to 128 blocks and the full one to 256. Fog and your view distance
+can bring it out of sight sooner. Seeing it tells you where the tower is. Check [Quiet nights](quiet-nights.md)
+to tell where you are safe.
+
 ## The Work Plaque
 
 Use the plaque to read it, like the credits of a film: the Work's name, the day it was raised, and who did what
@@ -108,9 +121,8 @@ A dedicated server cannot start a Great Work: it has no host's screen.
 
 ## Good to know
 
-- The Lighthouse's beam is not drawn yet.
 - A world hosted with `--no-lend` raises no Great Work: the Cornerstone says "Great Works can't be raised while this
-  world is hosted this way.", and a raised Lighthouse's quiet nights do not reach further there.
+  world is hosted this way." A raised Lighthouse gives no signal or extra reach for quiet nights there.
 - When you export a world or make a copy of it, the Lighthouse stays but the names, thanks and Ribbons are left out:
   the plaque reads "Raised by the people of this place."
 
