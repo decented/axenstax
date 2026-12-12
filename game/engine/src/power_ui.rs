@@ -61,15 +61,6 @@ impl Default for WindmillView {
 ///
 /// One or two short, UK-English lines, no money/earning words — a kid
 /// looking at a device sees what it's doing without opening anything.
-pub fn power_hover_text(
-    device: &PowerDeviceData,
-    block: BlockId,
-    fed: bool,
-    windmill: WindmillView,
-) -> String {
-    power_hover_for(device, block, fed, windmill, crate::touch_input::is_touch_device())
-}
-
 fn power_hover_for(
     device: &PowerDeviceData,
     block: BlockId,
@@ -263,7 +254,7 @@ pub fn draw_power_hover_label(
     windmill: WindmillView,
     registry: &BlockRegistry,
 ) {
-    let text = power_hover_text(device, block, fed, windmill);
+    let text = power_hover_for(device, block, fed, windmill, crate::touch_input::is_touch_device());
     let _ = registry; // reserved for future item-name display (unused today)
     draw_hover_lines(ctx, viewport, player_index, &text);
 }
@@ -319,6 +310,11 @@ mod tests {
     use super::*;
     use crate::meta::Facing;
 
+    // These assertions exercise desktop wording irrespective of any
+    // concurrent test changing the device's touch flag.
+    fn power_hover_text(device: &PowerDeviceData, block: BlockId, fed: bool, windmill: WindmillView) -> String {
+        power_hover_for(device, block, fed, windmill, false)
+    }
     fn dev(kind: PowerDeviceKind) -> PowerDeviceData {
         PowerDeviceData::new(kind, Facing::North)
     }
