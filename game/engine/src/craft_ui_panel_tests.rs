@@ -94,8 +94,11 @@ impl<T, F: FnMut(&egui::Context, &ViewportRect) -> T> Screen<F> {
                 return at;
             }
             let centre = self.bounds.center();
-            let from = centre + egui::vec2(0.0, self.bounds.height() * 0.24);
-            let to = centre - egui::vec2(0.0, self.bounds.height() * 0.16);
+            // On a tablet the capped Plan panel can be much shorter than
+            // the screen. Start inside its body, away from the lower margin.
+            let drag_height = self.bounds.height().min(520.0);
+            let from = centre + egui::vec2(0.0, drag_height * 0.24);
+            let to = centre - egui::vec2(0.0, drag_height * 0.16);
             for events in touch_events::drag(from, to, 9) {
                 assert!(idle(&self.frame(events)), "drag triggered a row");
             }

@@ -117,6 +117,7 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 ### What changed in 0.5.5
 
 - A recovered native autosave remembers which previously saved sections the player mined out. The next manual save can clear the old blocks while saving the contents of the bag.
+- A verified visitor's departure now waits for the next world save to publish their bag. A successful return before then uses the current bag. A handover waits until the host saves.
 - A phone or 4:3 tablet can reach the ninth slot without crouching, and the movement stick stays clear of the other hand. A short Jump press reaches the next simulation tick.
 - Trial steps and Plan rotation have touch controls. A player can search for a recipe, reach the last row in a chest and type a book page with the Android keyboard.
 - Commands off closes the touch route to commands. Back returns through the inventory one layer at a time. The [phone and tablet sheet](test-sheets/2026-12-12-mobile.md) follows the journey from a new world to a return visit.
