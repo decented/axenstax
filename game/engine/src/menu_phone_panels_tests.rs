@@ -711,7 +711,7 @@ fn the_create_dialog_claims_no_online_saving() {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen_of(egui::vec2(1280.0, 2400.0))), ..Default::default() };
             output = ctx.run(input, |ctx| {
-                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace);
+                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace, false);
             });
         }
         let seen = texts(&output);
@@ -1270,7 +1270,7 @@ fn create_actions_are_reachable_above_the_normal_and_blank_canvas_forms() {
             let mut rig = CardRig::new(size, |ctx| {
                 match draw_create_dialog(
                     ctx, "Orchard", "4321", &mut creative, &mut commands, &mut kind,
-                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace, false,
                 ) {
                     DialogResult::Confirm(name, seed) => {
                         assert_eq!((name.as_str(), seed.as_str()), ("Orchard", "4321"));
@@ -1311,7 +1311,7 @@ fn millrace_can_be_selected_with_a_finger_without_replacing_a_typed_seed() {
             let mut rig = CardRig::new(size, |ctx| {
                 if let DialogResult::Confirm(name, seed) = draw_create_dialog(
                     ctx, "Valley", "4321", &mut creative, &mut commands, &mut kind,
-                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace, false,
                 ) {
                     assert_eq!((name.as_str(), seed.as_str()), ("Valley", "4321"));
                     confirmed = true;

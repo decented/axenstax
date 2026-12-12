@@ -3419,6 +3419,19 @@ against the slice before allocating.
     `write_world_folder` run the newer/unreadable check AND the damaged-meta check
     (`meta_write_blocked`) first — before the stale-chunk deletes, chunk writes and
     `world.dat`.
+  - **Native lobby changes.** A card records its exact folder and file details
+    for that folder, the autosave folder and both copies of `world.dat` and
+    `world_meta.json`. Edit and Delete check these when opened and again under
+    the journal's non-blocking lock at confirmation. A moved card, a detected
+    replacement or a busy lock stops the action. Edit checks the current
+    metadata and changes only the two labels, preserving the PoP secret and
+    other fields. Only genuine legacy saves get defaults. Delete can still
+    remove an unchanged damaged or newer world by explicit confirmation.
+    These checks run at listing and on demand. They use file types, lengths,
+    timestamps and, on Unix, device and inode numbers. They do not hash chunks
+    or exclude external writers that ignore the lock. Identical file details
+    on a coarse filesystem or a replacement after the last check can escape
+    detection. No new record is stored in the world.
   - **The save guard: a world too big to reopen is never written** (As built,
     2026-12-10). A dedicated server, a host and a handover read `world.dat` whole
     under one bound, `handover::checkpoint::WORLD_DATA_BYTES` (64 MiB, inclusive),

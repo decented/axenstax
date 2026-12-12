@@ -3776,10 +3776,12 @@ Modal overlay with:
 
 Folder name: lowercased, spaces to underscores, non-alphanumeric stripped, truncated to 32 chars. Collision appends `_2`, `_3`, etc.
 
+Native Create reserves the folder exclusively and enters the world only after its metadata is written. On failure the form keeps all choices, including a seed hidden by Millrace Crossing, and offers a retry. Cleanup only attempts to remove an empty reservation.
+
 ##### World Actions (from main menu)
 
 - **Play** — load and enter the world.
-- **Edit** — modal dialog with name (pre-filled) and description (pre-filled) fields. Changes `world_meta.json` only. Folder name unchanged.
+- **Edit** — modal dialog with name (pre-filled) and description (pre-filled) fields. Changes only those fields in the current `world_meta.json`. Folder name unchanged. Native Edit and Delete check the selected card and save again at confirmation (Spec 02 §8.4). A detected change prompts the player to review the refreshed list.
 - **Fork** — duplicates entire world directory to a new folder. New world gets display name `"<original> (fork)"`, description `"Forked from <original>"`, fresh `created_at`. Brief "Forking..." status on card.
 - **Delete** — a two-button confirm (changed 2026-11-15: it used to ask for the world's name typed exactly, which on a phone meant a keyboard that does not capitalise against a case-sensitive match):
   1. Title "Delete this world?"; body "Are you sure you want to delete <name>? This can't be undone."
