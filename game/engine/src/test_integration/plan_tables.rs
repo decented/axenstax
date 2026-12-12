@@ -539,6 +539,13 @@ fn a_capture_into_a_full_bag_makes_no_mark() {
     let mut pending = lay(&mut w, 0, 2, block::STONE);
     let r = plan_tables::commit_capture(&mut w, &mut inv, &mut pending, None, true, &dir, Owner::Persona(persona()));
     assert!(!r.plan_inserted);
+    assert!(r.tile_positions.is_empty());
+    for &pos in &pending.candidate.tile_positions {
+        assert!(matches!(
+            w.face_attachment_at(pos, crate::mesh::Face::Top.index()),
+            Some(FaceAttachment::BlueprintBlank)
+        ));
+    }
     assert_eq!(r.committed_plan.mark, None);
     assert!(w.plan_tables.marks.is_empty() && w.plan_tables.makers.is_empty());
     assert_eq!(files_under(&dir), 0);

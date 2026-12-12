@@ -219,6 +219,42 @@ fn paper_capture(hg: &mut HeadlessGame, name: &str) -> crate::plan::PendingCaptu
     crate::plan::PendingCapture { candidate, parent_match: Some((3, crate::plan::ParentMatchKind::ContentHash)), mark_as_derivative: true }
 }
 
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_full_bag_refuses_a_stamp_and_leaves_one_capture_for_later() {
+    let mut hg = boot("full-stamp", LocalRouting::Standalone);
+    let mut pending = paper_capture(&mut hg, "Roof");
+    pending.parent_match = None;
+    pending.mark_as_derivative = false;
+    let pos = pending.candidate.tile_positions[0];
+    let top = crate::mesh::Face::Top.index();
+    for i in 0..36 {
+        hg.state.players[0].inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
+    }
+    hg.state.players[0].pending_capture = Some(pending);
+    hg.state.confirm_capture(0);
+    assert!(hg.state.players[0].pending_capture.is_none());
+    assert_eq!(hg.state.toast.as_ref().unwrap().0, crate::plan_mint::MAKE_ROOM_TOAST);
+    assert!(copies(&hg, 0).is_empty());
+    assert!(matches!(
+        hg.state.world.face_attachment_at(pos, top),
+        Some(crate::world::FaceAttachment::BlueprintBlank)
+    ));
+
+    hg.state.players[0].inventory.set_slot(35, None);
+    let candidate = crate::plan::capture(&hg.state.world, pos, "survival").expect("the old paper survives");
+    hg.state.players[0].pending_capture = Some(crate::plan::PendingCapture {
+        candidate,
+        parent_match: None,
+        mark_as_derivative: false,
+    });
+    hg.state.confirm_capture(0);
+    hg.state.confirm_capture(0);
+    assert_eq!(copies(&hg, 0).len(), 1);
+    assert_eq!(hg.state.world.face_attachment_at(pos, top), None);
+    assert_eq!(hg.state.world.get_block(pos.0, pos.1, pos.2), block::DIRT);
+}
+
 fn committed(hg: &HeadlessGame, name: &str) -> PlanData {
     copies(hg, 0).into_iter().find(|p| p.name == name).unwrap_or_else(|| panic!("the capture «{name}» is in the bag"))
 }

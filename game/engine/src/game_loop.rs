@@ -18796,11 +18796,9 @@ impl super::GameState {
                                 face,
                                 mode,
                             ) {
-                                // C3c-3a — a joined client mints only what its
-                                // bag can hold, refused BEFORE anything happens
-                                // (single-player falls through below, as ever).
+                                // A full bag cannot accept a Plan. Leave the sheet in hand.
                                 let joined = self.joined();
-                                if joined && !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
+                                if !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
                                     if pidx == 0 {
                                         self.toast = Some((
                                             crate::plan_mint::MAKE_ROOM_TOAST.to_string(),
@@ -18816,22 +18814,17 @@ impl super::GameState {
                                 #[cfg(not(target_arch = "wasm32"))]
                                 let mut candidate = candidate;
                                 #[cfg(not(target_arch = "wasm32"))]
-                                let prepared = crate::plan_mint::plan_fits(&self.players[pidx].inventory)
-                                    .then(|| crate::plan_tables::prepare_capture(
-                                        &self.world,
-                                        &mut candidate.data,
-                                        None,
-                                        &crate::data_dir::data_root(),
-                                        crate::plan_tables::seat_owner(pidx),
-                                    ))
-                                    .flatten();
+                                let prepared = crate::plan_tables::prepare_capture(
+                                    &self.world,
+                                    &mut candidate.data,
+                                    None,
+                                    &crate::data_dir::data_root(),
+                                    crate::plan_tables::seat_owner(pidx),
+                                );
                                 // The Plan the server is told of (by marker).
                                 let minted = joined.then(|| crate::inventory::plan_to_wire(&candidate.data));
-                                crate::plan_store::remember(&candidate.data);
-                                #[cfg(not(target_arch = "wasm32"))]
-                                let folio_copy = candidate.data.clone();
                                 let plan_stack = crate::item::ItemStack {
-                                    item: crate::item::Item::Plan(candidate.data),
+                                    item: crate::item::Item::Plan(candidate.data.clone()),
                                     count: 1,
                                 };
                                 // C3c-3a — a paper a request in flight claims
@@ -18841,6 +18834,7 @@ impl super::GameState {
                                 }
                                 if self.players[pidx].inventory.add_item(plan_stack).is_none() {
                                     let paper = self.players[pidx].take_one_for(hand);
+                                    crate::plan_store::remember(&candidate.data);
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if let Some(prepared) = prepared {
                                         self.world.plan_tables.record(prepared);
@@ -18848,7 +18842,7 @@ impl super::GameState {
                                     // Decision 8 — the art capture enters the seat's folio.
                                     #[cfg(not(target_arch = "wasm32"))]
                                     if !self.joined() {
-                                        let entry = crate::folio::entry_for(&folio_copy, folio_copy.mark, &self.world.plan_tables);
+                                        let entry = crate::folio::entry_for(&candidate.data, candidate.data.mark, &self.world.plan_tables);
                                         crate::folio::record(&crate::data_dir::data_root(), crate::plan_tables::seat_owner(pidx), entry);
                                     }
                                     // C3c-3a — the server mirrors the mint on its
@@ -18865,9 +18859,8 @@ impl super::GameState {
                                     continue;
                                 }
                             }
-                            // capture_art refused, or (single-player) the bag
-                            // is full → fall through to the blank-paper arm
-                            // below, a no-op on a wall face.
+                            // capture_art refused: the blank-paper arm below
+                            // does nothing on a wall face.
                         }
 
                         // Spec 38 R2 — lay blank cream draughting paper. Holding
@@ -26035,13 +26028,13 @@ impl super::GameState {
     /// the Plan first"; the tiles stay, nothing is minted on either side),
     /// and a minted one is reported to the server
     /// ([`Self::send_plan_minted`], `MintSource::CaptureCommit`), which lands
-    /// its marker placeholder in its copy of our window. Single-player keeps
-    /// its full-bag rule (the Plan is lost, the paper still spent).
+    /// its marker placeholder in its copy of our window. Local seats use the
+    /// same refusal so the build can still be stamped later.
     pub(crate) fn confirm_capture(&mut self, pidx: usize) {
         if self.players[pidx].pending_capture.is_none() {
             return;
         }
-        if self.joined() && !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
+        if !crate::plan_mint::plan_fits(&self.players[pidx].inventory) {
             self.players[pidx].pending_capture = None;
             if pidx == 0 { self.capture_cursor(); }
             self.toast = Some((
@@ -26137,7 +26130,7 @@ impl super::GameState {
         }
         if result.plan_inserted {
             self.toast = Some((
-                format!("Captured «{}» — saved", crate::display_text::plan_name(&result.committed_plan.name)),
+                format!("Captured «{}» into your bag", crate::display_text::plan_name(&result.committed_plan.name)),
                 Instant::now() + Duration::from_secs(3),
             ));
             // UX polish sweep Task 1 — capture-commit burst
@@ -26158,7 +26151,7 @@ impl super::GameState {
             self.autosave_counter = 6000;
         } else {
             self.toast = Some((
-                "Inventory full — plan dropped (paper still spent)".to_string(),
+                crate::plan_mint::MAKE_ROOM_TOAST.to_string(),
                 Instant::now() + Duration::from_secs(5),
             ));
         }
