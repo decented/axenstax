@@ -31,7 +31,8 @@ pub(crate) const OPTION: &str = "millrace";
 /// Pinned site on ordinary v4 terrain. The mill cuts into the existing seam here.
 const SEED: u32 = 5;
 const ORIGIN: Cell = (200, 67, -200);
-const START: Cell = (1, 1, -2);
+// Two one-block terraces above the timber deck, over the same natural column.
+const START: Cell = (1, 3, -2);
 
 /// Local addresses are (east, up, north) relative to the home platform. The first camera looks
 /// north from START, two blocks back from the waiting cart. All edits fit the usual spawn pregen.
@@ -40,6 +41,7 @@ fn cell((x, y, n): Cell) -> Cell {
 }
 
 const STORE: Cell = (-3, 1, 2);
+const BOTHY_SIGN: Cell = (-2, 1, 3);
 const FIRE: Cell = (-5, 1, 1);
 const HOME: Cell = (2, 1, 0);
 const JETTY: Cell = (-9, 0, 13);

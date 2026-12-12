@@ -1,0 +1,109 @@
+//! Test the player's view on the installed terrain. These rays see blocks and the
+//! river surface, independently of draw distance, lighting and the art review shots.
+
+use super::*;
+use crate::camera::Camera;
+use crate::raycast::{RayHit, cast_ray_fluid};
+
+// Checked against the real load in shots::game_harness_millrace_shots.
+pub(super) const PITCH: f32 = -0.23;
+
+fn eye(h: &TestHost, from: Cell) -> Vec3 {
+    assert!(
+        spawn_safety::can_stand_exactly(h.world(), &h.server.registry, feet(from)),
+        "no footing at {from:?}"
+    );
+    crate::physics::Player::new(feet(from)).eye_pos()
+}
+
+fn first(h: &TestHost, origin: Vec3, direction: Vec3) -> Option<RayHit> {
+    cast_ray_fluid(
+        origin,
+        direction,
+        32.0,
+        h.world(),
+        &h.server.registry,
+        |_, _| true,
+    )
+}
+
+fn visible(h: &TestHost, from: Cell, at: Cell, height: f32) -> Vec3 {
+    let origin = eye(h, from);
+    let point = feet(at) + height * Vec3::Y;
+    let hit = first(h, origin, point - origin);
+    let (x, y, z) = cell(at);
+    assert_eq!(
+        hit.map(|v| v.block_pos),
+        Some([x, y, z]),
+        "from {from:?} towards {at:?}"
+    );
+    point
+}
+
+#[test]
+fn the_first_view_frames_both_deck_edges_open_water_and_three_landmarks() {
+    let h = start();
+    let mut camera = Camera::new(eye(&h, START), 4.0 / 3.0);
+    camera.pitch = PITCH;
+    for at in [
+        STORE,
+        (-7, 2, 11),
+        WHEEL,
+        LIGHT,
+        (7, 10, 16),
+        (1, 0, 6),
+        (1, 0, 9),
+    ] {
+        // On the two cut ends look at the actual walking surface.
+        let point = visible(&h, START, at, if at.1 == 0 { 0.99 } else { 0.5 });
+        let clip = camera.view_projection_matrix() * point.extend(1.0);
+        assert!(
+            clip.x.abs().max(clip.y.abs()) < clip.w,
+            "{at:?} outside 4:3 view"
+        );
+    }
+
+    // Sample a 32 by 24 grid at default FOV. Require water on both sides of
+    // the broken deck, with more than a sliver showing on the open east bank.
+    let mut water = [0; 2];
+    let forward = camera.forward();
+    let right = camera.right();
+    let up = right.cross(forward);
+    let step = (camera.effective_fov_y().to_radians() * 0.5).tan() / 12.0;
+    for row in 0..24 {
+        for col in 0..32 {
+            let dir = forward + step * ((col as f32 - 15.5) * right + (11.5 - row as f32) * up);
+            if first(&h, camera.position, dir).is_some_and(|hit| {
+                hit.block == block::WATER && hit.block_pos[1] == cell((0, -3, 0)).1
+            }) {
+                water[usize::from(col >= 16)] += 1;
+            }
+        }
+    }
+    assert!(
+        water[0] >= 5 && water[1] >= 18,
+        "river samples by side {water:?}"
+    );
+}
+
+#[test]
+fn the_approach_reveals_the_breach_the_west_door_and_both_freight_boxes() {
+    let h = start();
+    for n in -2i32..=6 {
+        eye(&h, (1, 1 - n.min(0), n));
+    }
+    visible(&h, (1, 1, 6), (1, -3, 8), 0.5);
+    visible(&h, (1, 1, 6), (1, 0, 9), 0.5);
+
+    // Through the stone wall beside the fire, out to the west bank.
+    visible(&h, (-3, 1, 0), (-9, 0, 0), 0.99);
+    for x in -9..=0 {
+        eye(&h, (x, 1, 0));
+    }
+    for (x, n) in [(-8, 1), (-9, 1), (-9, 2), (-10, 2), (-11, 2), (-12, 2)] {
+        eye(&h, (x, 1, n));
+    }
+    visible(&h, (-2, 0, 12), (-10, 0, 13), 0.5);
+    visible(&h, (6, 2, 12), (12, 2, 13), 0.5);
+    visible(&h, (6, 2, 12), WHEEL, 0.5);
+}

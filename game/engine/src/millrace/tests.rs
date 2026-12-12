@@ -12,6 +12,7 @@ use crate::test_integration::places::{FOUNDER, place_hearth};
 use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
 use glam::Vec3;
 
+mod sightlines;
 mod town;
 
 fn new_world() -> (WorldMeta, SpawnPref) {
@@ -128,7 +129,7 @@ fn shelter_and_both_banks_are_reachable_without_a_bridge_or_an_item() {
     assert!(crate::support::settle(&mut h.server.world, registry).is_empty());
     assert!(h.world().campfire_at(cell(FIRE)).unwrap().is_lit());
     assert_eq!(read(h.world(), (-4, 6, 1)), block::SPRUCE_PLANKS);
-    can_aim(&h, (0, 1, 0), (-1, 1, 3));
+    can_aim(&h, (0, 1, 0), BOTHY_SIGN);
     can_aim(&h, (-2, 1, 1), STORE);
     can_aim(&h, (-4, 1, 1), FIRE);
     can_aim(&h, (6, 3, 19), STOPPER);
@@ -281,7 +282,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     let mut joined = World::new();
     let mut loaded = ahash::AHashSet::new();
     let mut columns = std::collections::BTreeSet::new();
-    let marks = [WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, (-1, 1, 3), JETTY, RIM];
+    let marks = [WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, BOTHY_SIGN, JETTY, RIM];
     for at in marks {
         let (x, y, z) = cell(at);
         let (cx, cy, cz) = World::block_to_chunk(x, y, z);
@@ -301,7 +302,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     for at in marks {
         assert_eq!(read(&joined, at), read(host, at), "joined site {at:?}");
     }
-    let sign = joined.sign_at(cell((-1, 1, 3))).unwrap();
+    let sign = joined.sign_at(cell(BOTHY_SIGN)).unwrap();
     assert_eq!(sign.writer, Some(crate::writing::Writer::Game));
     assert!(sign.text.contains(NAME));
     assert!(joined.places.machines.is_empty(), "the owner runs the machine");
