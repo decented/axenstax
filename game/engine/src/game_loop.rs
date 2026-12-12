@@ -7622,6 +7622,9 @@ impl super::GameState {
                 self.scenario_fresh_arena = true;
                 if let Some(a) = &arena {
                     self.apply_arena_setup(a);
+                    if crate::touch_input::is_touch_device() && let Some(seat) = self.players.first_mut() {
+                        crate::scenario::face_touch_focus(a, seat);
+                    }
                 }
             } else {
                 // Defensive: the world already restored a (resumed) run from its
@@ -24212,6 +24215,7 @@ impl super::GameState {
                             (crate::scenario::Objective::Timed { .. } | crate::scenario::Objective::FirstSatori, _, _) if touch => {
                                 crate::hud_ui::touch_trial::status(s).unwrap_or_default()
                             }
+                            (crate::scenario::Objective::Action { .. }, _, Some((d, t))) => format!("Progress:  {d} / {t}"),
                             (_, _, Some((d, t))) => format!("Steps done:  {d} / {t}"),
                             _ => String::new(),
                         };

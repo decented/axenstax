@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use crate::item::MaterialId;
 
 mod touch;
-pub(crate) use touch::{trial_satoshi_touch, trial_satoshi_touch_for_display};
+pub(crate) use touch::{face_touch_focus, trial_satoshi_touch, trial_satoshi_touch_for_display};
 
 /// Which built-in challenge a def describes. Defs are *data*, but the kind tags
 /// the family so menus / official-content can label them. Open in spirit.
@@ -570,6 +570,10 @@ pub struct ScenarioDef {
 /// community challenge can describe its arena without engine changes.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ArenaSetup {
+    /// Optional first touch view. Aim at this authored block once on fresh
+    /// entry. A missing target has no effect on the normal camera.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub touch_focus: Option<[i32; 3]>,
     /// Blocks to place: `at` is a `[dx, dy, dz]` offset from spawn, `block` a
     /// `/give`-style block name (resolved via the same registry as kits).
     #[serde(default)]
@@ -904,6 +908,10 @@ impl ScenarioState {
     /// one; for an `AnyOf`, the first unfinished step of the leading route.
     pub fn current_step(&self) -> Option<usize> {
         crate::objective_progress::current_step(&self.def.objective, &self.progress)
+    }
+
+    pub(crate) fn current_step_status(&self) -> Option<(usize, u32, u32)> {
+        crate::objective_progress::current_step_status(&self.def.objective, &self.progress)
     }
 
     /// Remaining ticks for a timed objective (`0` for untimed or ended).
@@ -1437,8 +1445,13 @@ fn challenge_text(display: &str) -> Option<&'static ChallengeText> {
 /// The authored [`TaskList`] for the active scenario, looked up by display name
 /// (the runtime holds a [`ScenarioDef`], not its token).
 pub fn trial_tasks_for_display(display: &str) -> Option<TaskList> {
+    cached_trial_tasks(display).cloned()
+}
+
+/// A single badge can borrow its current line without copying every task and route.
+pub(crate) fn cached_trial_tasks(display: &str) -> Option<&'static TaskList> {
     let entry = challenge_text(display)?;
-    entry.tasks.get_or_init(|| trial_tasks_for_token(entry.token)).clone()
+    entry.tasks.get_or_init(|| trial_tasks_for_token(entry.token)).as_ref()
 }
 
 /// Items a crafting trial wants you to make — their recipes auto-appear in the

@@ -71,6 +71,7 @@
   "time_lock": "day",
   "mobs_enabled": false,
   "arena": {
+    "touch_focus": [2, 1, 0],
     "blocks": [
       {
         "at": [
