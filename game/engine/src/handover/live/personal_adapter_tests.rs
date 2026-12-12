@@ -225,12 +225,21 @@ fn a_pending_imported_departure_still_needs_its_manifest_and_record_on_each_retr
     server.retain_departure(0).unwrap();
     server.players[0].connected = false;
 
+    // Set up only the candidate for the read. A real handshake has
+    // not entered the world and does not count as a second live owner.
+    let candidate = |server: &mut crate::server::GameServer| {
+        let mut seat = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
+        seat.verified_pubkey = Some(f.key);
+        seat.server_simulated = true;
+        seat.awaiting_join = true;
+        server.players[1] = seat;
+    };
+    candidate(&mut server);
     for file in [&manifest, &sidecar] {
         let bytes = fs::read(file).unwrap();
         fs::remove_file(file).unwrap();
         assert!(server.joiner_rows().is_err());
-        server.players[1] = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
-        server.players[1].verified_pubkey = Some(f.key);
+        candidate(&mut server);
         assert!(server.load_joiner(1).is_none());
         assert!(server.players[1].personal_read_failed);
         assert!(server.departures.waiting(f.key));
@@ -238,8 +247,7 @@ fn a_pending_imported_departure_still_needs_its_manifest_and_record_on_each_retr
         assert!(!file.exists());
         fs::write(file, bytes).unwrap();
     }
-    server.players[1] = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
-    server.players[1].verified_pubkey = Some(f.key);
+    candidate(&mut server);
     let returning = server.load_joiner(1).unwrap();
     assert_eq!(returning.window().unwrap().inv.slot(4).unwrap().count, 6);
     assert_eq!(returning.personal.unwrap().binding.imported(), Some(&f.proof.binding(f.key)));
