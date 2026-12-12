@@ -138,7 +138,17 @@ Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`
 Android destroys the native window whenever the activity is backgrounded, so the
 wgpu surface built on it becomes invalid. Desktop and web never revoke a window.
 
-- `App::suspended` (Android only) sets `Renderer.surface = None`.
+- `App::suspended` (Android only) sets `Renderer.surface = None`. Focus loss,
+  suspension and Android touch cancellation clear held gestures, pending taps,
+  flight timing and look deltas. While there is no drawable surface the shell
+  waits between the existing 250 ms destroy checks. A returning window or focus
+  event restarts redraws.
+- `AxenstaxActivity.gameWindowEdges` supplies an immutable snapshot of the window
+  dimensions and four visible obstructions in physical pixels. Use the remaining
+  insets after any surface cropping. `ui_safe_area::usable_surface` supplies both
+  the touch dispatcher and egui. Only egui divides those insets by the display
+  scale. A left cut-out moves the content origin. A right cut-out reduces width.
+  The camera, weather and view effects still use the full drawing surface.
 - `Renderer` retains the `wgpu::Instance` it was built from, and
   `Renderer::ensure_surface` rebuilds the surface **lazily at render time** at the
   top of both frame-acquire paths (`render()` and `render_menu_only()`), reusing
@@ -2072,7 +2082,7 @@ and survival status colours retain their existing rules.
 
 ### 8.3.3 Menus on a phone: touch scrolling, sliders, and the inventory fit (2026-11-14)
 
-The 0.2.37 device test (OnePlus 8T, 2400 x 1080 at 3.0 points per pixel, so an **800 x 360 point**
+The 0.2.37 device test (OnePlus 8T, 2400 x 1080 at 3.0 pixels per point, so an **800 x 360 point**
 screen) could not use the inventory, the pause menu or Settings. The headless tests had said they
 fitted, for three reasons, and the rules below close each: they drew in egui's stock mouse-sized
 style (a phone's rows are 44 points tall with 8 points between them, so what fitted on screen did
@@ -2099,22 +2109,38 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   split-screen, Switch to Creative) in a scroll area on the right that takes the screen's whole
   height, so a thumb can drag it from anywhere. A portrait phone keeps one column: the leave
   buttons pinned and the rest scrolling under them.
-- **The inventory window fits without scrolling** (a scroll area would fight the taps that move
-  items). `craft_ui` passes the viewport in physical pixels; the window works in points
-  (`viewport / pixels_per_point`). Where the desktop panel (600 x 650 of 48-point slots) fits, nothing
-  changes. Otherwise `craft_ui_compact::compact_plan` picks the largest slot, from 48 down to a
-  **28-point minimum**, at which the whole window fits (4 armour slots, the off-hand, the crafting grid
-  and its output, the 27-slot bag, the hotbar, and Sort, Trash and Recipe Book) in one of two
-  arrangements: crafting above the bag (a portrait phone) or crafting beside it (a landscape phone,
-  which gets 47-point slots at 800 x 360 and full 48-point ones at 914 x 411). On touch the slots sense taps, not the
-  mouse's drag paint. The carried item is drawn in points too, so it is on the screen with no finger down.
-- **Close and HUD placement.** The touch Close chip (`hud_ui::touch_close_chip_rect`, 88 x 40 points, 12 in and 8 down from the top-right) is checked by test to clear every slot and button of the inventory window at 800 x 360, 914 x 411, a portrait phone and 1280 x 800 / 1024 x 768 tablets, so the phone inventory needs no Close of its own; and every HUD panel and the item-search Explorer place in points (`ViewportPts::from_physical`, applied to the viewport's own origin too), never from the physical-pixel viewport.
+- **The inventory grid fits without scrolling.** `craft_ui::viewport_points` intersects
+  the seat’s view with egui’s usable area. `craft_ui_compact::plan_for_input` fits
+  28 to 48 point slots with the crafting area above or beside the bag. Touch
+  uses this layout even on large tablets. Tap to move a stack, hold for the
+  secondary action. Mouse drag painting stays on the mouse path. The carried
+  item stays inside its seat. Explore and Recipe Book each keep Back and
+  search above scrolling results. Back returns to the grid. Only the grid
+  shows the separate touch Close button.
+- **Phone and tablet HUD in 0.5.5.** Start with the nine slots and the hand-swap
+  box. The stick moves up if it cannot fit beside the box. Fit two action
+  columns in the space to the right of slot nine. If 44 point buttons would
+  cover the bar, move the group above the slots and counts. Inventory uses the
+  top row when it will not fit beside the hotbar. Keep the minimap clear of
+  View, Zoom and Grapple. The map disappears behind a dialogue or guide.
+  Touch targets and paint share the same rectangles and safe origin. Health,
+  hunger, breath and armour use their actual icon heights even under a 44 point
+  minimum button style. An empty hand leaves the view clear.
+- **Getting started.** Controls keeps Got it beside the title and shares its
+  scroll area with the field guide. Narrow rows stack the action below its
+  control. World creation and editing keep the main action and Cancel visible
+  while their settings scroll. Your look keeps Back visible while actions,
+  colours and skins scroll together. Back cancels a pending import first.
+- **Containers and conversations.** Chests, packs, dispensers and furnaces fit
+  nine columns within the seat. The contents scroll. Close remains reachable
+  when the last row is visible. Villagers and Satoshi show a scrolling story
+  and a separate row or column of actions. A late response respects Pause.
 - "stays on this computer" and its neighbours now say "device" (the Stash hints, the pause
   menu's Stash line, the create-world dialog, the skin and port notes).
 
 ### 8.3.4 Device check fixes: toast, Plan window, pause menu (2026-12-11)
 
-- **The toast sits over the HUD's name row** (`hud_ui::draw_toast_box`, `toast_lift`: the name row's top from
+- **The desktop toast sits over the HUD's name row** (`hud_ui::draw_toast_box`, `toast_lift`: the name row's top from
   `hud_stack` plus 8 points), never on it. It was 134 points up, across the held item's name, so a Plan's refusal
   read "Foundation isn't! Railway Station : fill underneath". Test: `the_toast_never_covers_the_held_items_name`.
 - **The Plan window fits its view** (`plan_ui::show_inspect_dialog`): placed in points (a phone draws 2 to 3
@@ -2126,11 +2152,16 @@ egui-winit's `on_touch` emits), per context, with no global flag.
 - **The pause menu's difficulty row is centred under its label** on every window (laid out at its measured
   width, `menu::difficulty_row_width`); on a desktop it started at the window's left edge. Test:
   `the_difficulty_buttons_are_centred_under_their_label`.
-- **Hint boxes over the hotbar grow upward** (`hud_ui::hotbar_hint_place`, used by `draw_plan_hint` and
-  `draw_ghost_controls`): pinned by their bottom edge 6 points over the hotbar's top, centred, pivot
-  `CENTER_BOTTOM`, wrapping at the view's width less 32 points (160 to 520). The held-Plan wall warning was placed
-  by its top edge (96 points up, 210 left of centre), and wrapped to two lines its second line covered the hotbar.
-  Test: `hud_ui::plan_hint_tests::hotbar_hint_sits_over_the_hotbar_and_grows_upward`.
+- **Plan and placement messages in 0.5.5.** A refusal takes priority over the
+  first free placement note and then the held Plan hint. In a build preview
+  the warning shares a card with the live quote. A long touch quote shows
+  the block count. The choice panel lists all materials before the Auto
+  button and keeps Cancel visible while scrolling. On
+  desktop a Plan hint grows upwards from 6 points above the held name. On
+  touch, messages use the gap between the controls and minimap, or start
+  below the map on a narrow screen. The touch preview labels the three
+  actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
+  scrollable objective. A drag on that card leaves the camera still.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it

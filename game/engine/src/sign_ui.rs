@@ -25,26 +25,32 @@ pub fn show_sign_dialog(
     let mut result = SignUiResult::default();
     let mut window_open = true;
 
-    egui::Window::new(format!("Sign ({}, {}, {})", pos.0, pos.1, pos.2))
+    crate::text_prompt::editor_window(ctx, format!("Sign ({}, {}, {})", pos.0, pos.1, pos.2))
         .open(&mut window_open)
-        .resizable(false)
-        .collapsible(false)
         .show(ctx, |ui| {
             ui.label(RichText::new("Edit sign text").size(16.0).strong());
             ui.add_space(4.0);
-            ui.label("Type your message. Enter for a new line.");
+            ui.label(if cfg!(target_os = "android") {
+                "Edit your draft, then choose Done to put it on the sign."
+            } else {
+                "Type your message. Enter for a new line."
+            });
             ui.add_space(8.0);
 
             // Edit a local buffer, then commit through `set_text` so the cap is
             // enforced no matter how the text arrived (typing or paste).
             let mut buf = sign.text.clone();
-            let resp = ui.add(
-                egui::TextEdit::multiline(&mut buf)
-                    .desired_rows(4)
-                    .desired_width(220.0)
-                    .char_limit(SIGN_MAX_CHARS),
-            );
-            if resp.changed() {
+            let changed = if cfg!(target_os = "android") {
+                crate::text_prompt::DraftField::Sign(pos).edit(ui, &mut buf)
+            } else {
+                ui.add(
+                    egui::TextEdit::multiline(&mut buf)
+                        .desired_rows(4)
+                        .desired_width(220.0)
+                        .char_limit(SIGN_MAX_CHARS),
+                ).changed()
+            };
+            if changed {
                 sign.set_text(&buf);
             }
 

@@ -16,6 +16,7 @@ mod stop;
 use egui::RichText;
 
 use crate::chest::ChestData;
+use crate::craft_ui::panel;
 use crate::container_window::ContainerClick;
 use crate::inventory::Inventory;
 use crate::item::ItemStack;
@@ -59,7 +60,7 @@ pub fn show_chest_dialog(
 ) -> ChestUiResult {
     let title = chest.tier.display_name();
     let caption = format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2);
-    let controls = (!stops.is_empty()).then_some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
+    let controls = Some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
     let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, egui::Id::new(("block-container", pidx, pos)), false, true, controls);
     if pad.is_some_and(|p| p.b_pressed) {
         result.close_requested = true;
@@ -120,117 +121,132 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
     let tier_name = title;
     let tier_rows = chest.slots.len().div_ceil(9);
 
-    let mut window = egui::Window::new(window_title)
+    // A Stop offer only adds controls. Ordinary chests, dispensers and
+    // packs need the same bounds and scrolling even without an offer.
+    let bounds = stops.as_ref().map_or(ctx.content_rect(), |c| c.bounds(ctx).intersect(ctx.content_rect()));
+    let width = (bounds.width() - 32.0).clamp(96.0, 460.0);
+    let touch = panel::touch(ctx);
+    let height = (bounds.height() - if touch { 80.0 } else { 66.0 }).max(60.0);
+    let whole_id = id.with("whole-stacks");
+    egui::Window::new(window_title)
         .id(id)
         .open(&mut window_open)
         .resizable(false)
-        .collapsible(false);
-    if let Some(controls) = &stops {
-        let bounds = controls.bounds(ctx);
-        window = window.pivot(egui::Align2::CENTER_CENTER).fixed_pos(bounds.center()).constrain_to(bounds)
-            .max_size((bounds.size() - egui::vec2(24.0, 54.0)).max(egui::vec2(120.0, 80.0)))
-            .scroll([true, true]);
-    }
-    window.show(ctx, |ui| {
-            if let Some(controls) = &stops {
-                let width = (controls.bounds(ctx).width() - 32.0).clamp(100.0, 430.0);
-                ui.scope(|ui| {
-                    ui.set_max_width(width);
-                    result.stop = controls.show(ui, id);
-                });
-            }
-            if !enabled { ui.label("Waiting for the host…"); }
-            ui.add_enabled_ui(enabled, |ui| {
-            ui.label("Click an item to move one, or Shift-click for its whole stack.");
-            ui.add_space(8.0);
-
-            ui.label(RichText::new(format!("{tier_name} — take from here ({} slots)", chest.slots.len())).strong());
-            for row in 0..tier_rows {
-                ui.horizontal(|ui| {
-                    for col in 0..9 {
-                        let idx = row * 9 + col;
-                        if idx >= chest.slots.len() { continue; }
-                        let stack = &chest.slots[idx];
-                        let shift = ui.input(|i| i.modifiers.shift);
-                        let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, SLOT_SIZE, false, false, false);
-                        if resp.clicked() {
-                            result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
-                        }
-                        // #45 P3 — scroll over a chest slot pulls one item out to
-                        // the inventory per tick (shift = whole stack).
-                        if resp.hovered() {
-                            for _ in 0..scroll_ticks(ui) {
-                                result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
-                            }
-                        }
-                    }
-                });
-            }
-
-            ui.add_space(8.0);
-            ui.label(RichText::new("Your inventory — put items in from here").strong());
-            for row in 0..4 {
-                ui.horizontal(|ui| {
-                    for col in 0..9 {
-                        let idx = row * 9 + col;
-                        if idx >= 36 { continue; }
-                        let stack = &inventory.raw_slots()[idx];
-                        let shift = ui.input(|i| i.modifiers.shift);
-                        let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, SLOT_SIZE, false, false, false);
-                        if resp.clicked() {
-                            result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
-                        }
-                        // #45 P3 — scroll over an inventory slot stashes one item
-                        // into the chest per tick (shift = whole stack).
-                        if resp.hovered() {
-                            for _ in 0..scroll_ticks(ui) {
-                                result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
-                            }
-                        }
-                    }
-                });
-            }
-
-            // #45 P1/P2 — container shortcuts for the mouse and touch.
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if ui.button("Sort").clicked() {
-                    result.clicks.push(ContainerClick::Sort);
+        .collapsible(false)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(bounds.center())
+        .constrain_to(bounds)
+        // Resize the body to the available space every frame. A max
+        // height alone leaves egui's 420-point default on a tall tablet
+        // and remembers a phone's short height after rotation.
+        .fixed_size(egui::vec2(width, height))
+        .show(ctx, |ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            let mut whole = ui.data(|d| d.get_temp::<bool>(whole_id)).unwrap_or(false);
+            ui.horizontal_wrapped(|ui| {
+                if ui.add_enabled(enabled, egui::Checkbox::new(&mut whole, "Move whole stacks")).changed() {
+                    ui.data_mut(|d| d.insert_temp(whole_id, whole));
                 }
-                if ui.button("Dump matching").clicked() {
-                    result.clicks.push(ContainerClick::DumpMatching);
-                }
-                if ui.button("Restock").clicked() {
-                    result.clicks.push(ContainerClick::Restock);
-                }
-                if ui.button("Take all").clicked() {
-                    result.clicks.push(ContainerClick::TakeAll);
-                }
-            });
-
-            // Task 20 (2026-07-07) — donkey/mule pack only. Discoverable
-            // in-dialog unequip: enabled only when the pack is empty (so
-            // filling still works — the old sneak-gesture idea unequipped a
-            // freshly-equipped, empty-by-construction pack on the first
-            // click). Disabled + hover-hinted otherwise so the player learns
-            // to empty it first.
-            if show_remove_pack {
-                ui.add_space(4.0);
-                let enabled = pack_removal_enabled(chest);
-                let btn = ui.add_enabled(enabled, egui::Button::new("Remove pack"));
-                let btn = btn.on_disabled_hover_text("Empty the pack first.");
-                if btn.clicked() {
-                    result.remove_pack_requested = true;
-                    result.close_requested = true;
-                }
-            }
-
-            });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
                 if ui.button("Close").clicked() {
                     result.close_requested = true;
                 }
+            });
+            let shift = whole || ui.input(|i| i.modifiers.shift);
+            // Short chests shrink to fit. The switch and Close stay in
+            // reach even at the last inventory row of a Satori chest.
+            panel::scroll(ui, false).auto_shrink([false, true]).show(ui, |ui| {
+                if let Some(controls) = &stops && !controls.choices.is_empty() {
+                    result.stop = controls.show(ui, id);
+                }
+                if !enabled { ui.label("Waiting for the host…"); }
+                ui.add_enabled_ui(enabled, |ui| {
+                    let slot = panel::nine_columns(ui, if touch { 44.0 } else { SLOT_SIZE });
+                    // A finger scrolling past a slot must never generate an item move.
+                    let wheel_moves = !touch && height >= (tier_rows as f32 + 4.0) * (slot + ui.spacing().item_spacing.y) + 180.0;
+                    if !touch {
+                        ui.label("Click an item to move one, or Shift-click for its whole stack.");
+                    }
+                    ui.add_space(8.0);
+
+                    ui.label(RichText::new(format!("{tier_name} — take from here ({} slots)", chest.slots.len())).strong());
+                    for row in 0..tier_rows {
+                        ui.horizontal(|ui| {
+                            for col in 0..9 {
+                                let idx = row * 9 + col;
+                                if idx >= chest.slots.len() { continue; }
+                                let stack = &chest.slots[idx];
+                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, false, false);
+                                if resp.clicked() {
+                                    result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
+                                }
+                                // #45 P3 — scroll over a chest slot pulls one item out to
+                                // the inventory per tick (shift = whole stack).
+                                if wheel_moves && resp.hovered() {
+                                    for _ in 0..scroll_ticks(ui) {
+                                        result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    ui.add_space(8.0);
+                    ui.label(RichText::new("Your inventory — put items in from here").strong());
+                    for row in 0..4 {
+                        ui.horizontal(|ui| {
+                            for col in 0..9 {
+                                let idx = row * 9 + col;
+                                if idx >= 36 { continue; }
+                                let stack = &inventory.raw_slots()[idx];
+                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, false, false);
+                                if resp.clicked() {
+                                    result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
+                                }
+                                // #45 P3 — scroll over an inventory slot stashes one item
+                                // into the chest per tick (shift = whole stack).
+                                if wheel_moves && resp.hovered() {
+                                    for _ in 0..scroll_ticks(ui) {
+                                        result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    // #45 P1/P2 — container shortcuts for the mouse and touch.
+                    ui.add_space(8.0);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui.button("Sort").clicked() {
+                            result.clicks.push(ContainerClick::Sort);
+                        }
+                        if ui.button("Dump matching").clicked() {
+                            result.clicks.push(ContainerClick::DumpMatching);
+                        }
+                        if ui.button("Restock").clicked() {
+                            result.clicks.push(ContainerClick::Restock);
+                        }
+                        if ui.button("Take all").clicked() {
+                            result.clicks.push(ContainerClick::TakeAll);
+                        }
+                    });
+
+                    // Task 20 (2026-07-07) — donkey/mule pack only. Discoverable
+                    // in-dialog unequip: enabled only when the pack is empty (so
+                    // filling still works — the old sneak-gesture idea unequipped a
+                    // freshly-equipped, empty-by-construction pack on the first
+                    // click). Disabled + hover-hinted otherwise so the player learns
+                    // to empty it first.
+                    if show_remove_pack {
+                        ui.add_space(4.0);
+                        let enabled = pack_removal_enabled(chest);
+                        let btn = ui.add_enabled(enabled, egui::Button::new("Remove pack"));
+                        let btn = btn.on_disabled_hover_text("Empty the pack first.");
+                        if btn.clicked() {
+                            result.remove_pack_requested = true;
+                            result.close_requested = true;
+                        }
+                    }
+                });
             });
         });
 

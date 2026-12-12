@@ -317,6 +317,9 @@ pub(crate) fn prompt_screen(state: &MenuState) -> u64 {
         screen_id("lobby settings")
     } else if matches!(state.dialog, MenuDialog::None) {
         screen_id(("lobby page", state.page as u8))
+    } else if let MenuDialog::Edit { world_idx, .. } = &state.dialog {
+        // A late answer to Edit description belongs to the world that asked.
+        screen_id(("edit world", world_idx, crate::text_prompt::dialog_epoch()))
     } else {
         screen_id((
             "lobby dialog",
@@ -3045,13 +3048,14 @@ pub(crate) fn menu_text_field_tall(
 ) -> egui::Response {
     if crate::touch_input::is_touch_device() && crate::touch_input::OS_KEYBOARD_PROMPT {
         let (text, color) = if buf.is_empty() {
-            (placeholder.to_string(), egui::Color32::from_rgb(120, 120, 136))
+            (placeholder.to_string(), DIM_TEXT)
         } else {
             (buf.clone(), egui::Color32::from_rgb(224, 224, 232))
         };
         let resp = ui.add_sized(
             egui::vec2(width, (font_size + 16.0).max(min_height)),
             egui::Button::new(egui::RichText::new(text).size(font_size).color(color))
+                .truncate()
                 .fill(egui::Color32::from_rgb(28, 30, 40)),
         );
         // The OS text prompt is async (`text_prompt.rs`): ask on the tap, then
@@ -3067,7 +3071,7 @@ pub(crate) fn menu_text_field_tall(
                 .desired_width(width)
                 .hint_text(if min_height > 0.0 {
                     // A lobby page's field: its hint is body size too, not egui's small default.
-                    egui::RichText::new(placeholder).size(font_size)
+                    egui::RichText::new(placeholder).size(font_size).color(DIM_TEXT)
                 } else {
                     egui::RichText::new(placeholder)
                 })
@@ -3189,10 +3193,7 @@ pub(crate) fn touch_slider<N: egui::emath::Numeric>(
     changed
 }
 
-fn draw_dialog_frame(ctx: &egui::Context, title: &str, title_color: egui::Color32, border_color: egui::Color32, inner: impl FnOnce(&mut egui::Ui) -> DialogResult) -> DialogResult {
-    let mut result = DialogResult::Update(String::new(), String::new());
-
-    // Overlay
+fn draw_dialog_overlay(ctx: &egui::Context) {
     egui::Area::new(egui::Id::new("dialog_overlay"))
         .anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 0.0))
         .interactable(true)
@@ -3201,6 +3202,90 @@ fn draw_dialog_frame(ctx: &egui::Context, title: &str, title_color: egui::Color3
             let screen = ui.max_rect();
             ui.painter().rect_filled(screen, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 200));
         });
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PanelAction {
+    None,
+    Dismiss,
+    Confirm,
+}
+
+/// One scroll surface with its title and actions always in reach. Measure the
+/// header after layout, including a second row on a narrow portrait screen.
+pub(crate) fn scrolling_panel(
+    ctx: &egui::Context,
+    title: &str,
+    dismiss: &str,
+    confirm: Option<&str>,
+    body: impl FnOnce(&mut egui::Ui),
+) -> PanelAction {
+    let safe = crate::ui_safe_area::rect(ctx);
+    let size = safe.size().min(egui::vec2(760.0, 780.0));
+    let frame = egui::Frame::new()
+        .fill(brand::DEEP_FRONTIER)
+        .stroke(egui::Stroke::new(1.0_f32, CARD_BORDER))
+        .corner_radius(egui::CornerRadius::same(10))
+        .inner_margin(egui::Margin::same(12));
+    let inner = size - frame.total_margin().sum();
+    let mut action = PanelAction::None;
+    egui::Area::new(egui::Id::new(("scrolling_panel", title)))
+        .order(egui::Order::Foreground)
+        .pivot(egui::Align2::CENTER_CENTER)
+        .fixed_pos(safe.center())
+        .default_size(size)
+        .show(ctx, |ui| {
+            frame.show(ui, |ui| {
+                ui.set_width(inner.x.max(1.0));
+                ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                ui.spacing_mut().interact_size.y = crate::ui_safe_area::HIT;
+                let top = ui.cursor().top();
+                let stacked = inner.x < if confirm.is_some() { 480.0 } else { 260.0 };
+                let heading = egui::RichText::new(title).size(20.0).strong().color(brand::LANTERN);
+                if stacked {
+                    ui.label(heading.clone());
+                }
+                ui.horizontal(|ui| {
+                    if !stacked {
+                        ui.label(heading);
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let width = if stacked { ui.available_width().min(96.0) } else { 112.0 };
+                        let close = egui::Button::new(egui::RichText::new(dismiss).size(16.0).color(TEXT_COLOR))
+                            .min_size(egui::vec2(width, crate::ui_safe_area::HIT))
+                            .fill(if confirm.is_some() { brand::SURFACE_HOVER } else { brand::FOREST });
+                        if ui.add(close).clicked() {
+                            action = PanelAction::Dismiss;
+                        }
+                        if let Some(label) = confirm {
+                            let create = egui::Button::new(egui::RichText::new(label).size(16.0).color(TEXT_COLOR))
+                                .min_size(egui::vec2(ui.available_width().min(180.0), crate::ui_safe_area::HIT))
+                                .fill(brand::FOREST);
+                            if ui.add(create).clicked() {
+                                action = PanelAction::Confirm;
+                            }
+                        }
+                    });
+                });
+                ui.separator();
+                let height = (inner.y - (ui.cursor().top() - top) - 2.0).max(1.0);
+                egui::ScrollArea::vertical()
+                    .id_salt(("panel_body", title))
+                    .max_height(height)
+                    .min_scrolled_height(height)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                        body(ui);
+                    });
+            });
+        });
+    action
+}
+
+fn draw_dialog_frame(ctx: &egui::Context, title: &str, title_color: egui::Color32, border_color: egui::Color32, inner: impl FnOnce(&mut egui::Ui) -> DialogResult) -> DialogResult {
+    let mut result = DialogResult::Update(String::new(), String::new());
+    draw_dialog_overlay(ctx);
 
     // A phone in landscape gives egui a SHORT viewport: a Pixel 8 is 2400x1080
     // physical at scale factor 2.625, i.e. ~914x411 *points*. Desktop windows
@@ -3291,6 +3376,43 @@ fn draw_dialog_frame(ctx: &egui::Context, title: &str, title_color: egui::Color3
     result
 }
 
+/// Fit as many equal-width choices as the row allows, including on a
+/// narrow portrait screen with the scroll bar taking up part of the width.
+fn create_choices<T: Copy + PartialEq>(
+    ui: &mut egui::Ui,
+    label: &str,
+    current: T,
+    choices: &[(T, &str)],
+    min_width: f32,
+) -> Option<T> {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(label).size(15.0).strong().color(TEXT_COLOR));
+    let gap = ui.spacing().item_spacing.x;
+    let width = ui.available_width();
+    let columns = (((width + gap) / (min_width + gap)) as usize).clamp(1, choices.len());
+    let side = ((width + gap) / columns as f32 - gap).floor().max(1.0);
+    let mut picked = None;
+    for row in choices.chunks(columns) {
+        ui.horizontal(|ui| {
+            for &(value, text) in row {
+                let selected = current == value;
+                let button = egui::Button::new(egui::RichText::new(text).size(15.0).color(TEXT_COLOR))
+                    .fill(if selected { brand::FOREST } else { brand::SURFACE })
+                    .stroke(if selected {
+                        egui::Stroke::new(2.0_f32, brand::LANTERN)
+                    } else {
+                        egui::Stroke::new(1.0_f32, brand::BORDER)
+                    })
+                    .corner_radius(egui::CornerRadius::same(6));
+                if ui.add_sized(egui::vec2(side, crate::ui_safe_area::HIT), button).clicked() {
+                    picked = Some(value);
+                }
+            }
+        });
+    }
+    picked
+}
+
 fn draw_create_dialog(
     ctx: &egui::Context,
     name: &str,
@@ -3307,362 +3429,123 @@ fn draw_create_dialog(
 ) -> DialogResult {
     let mut name_buf = name.to_string();
     let mut seed_buf = seed.to_string();
-    let mut confirmed = false;
-    let mut cancelled = false;
-    let mut creative_buf = *creative;
-    let mut commands_buf = *commands_enabled;
-    let mut world_type_buf = world_type.clone();
-    let mut ground_buf = ground.clone();
-    let mut water_depth_buf = *water_depth;
-    let mut time_lock_buf = time_lock.clone();
-    let mut mobs_buf = *mobs_enabled;
-    let mut pace_buf = *pace;
+    draw_dialog_overlay(ctx);
+    let action = scrolling_panel(ctx, "Create New World", "Cancel", Some("Create & Play"), |ui| {
+        ui.label(egui::RichText::new("Begin a new world in the Age of Diamonds.").size(15.0).color(DIM_TEXT));
+        let autofocus = name_buf.is_empty() && seed_buf.is_empty()
+            && !(crate::touch_input::is_touch_device() && crate::touch_input::OS_KEYBOARD_PROMPT)
+            && ui.memory(|m| m.focused().is_none());
+        let fields = [
+            ("World name (blank for auto-name)", "World name", "My New World", &mut name_buf),
+            ("Seed (blank for random)", "Seed (optional)", "e.g. 12345", &mut seed_buf),
+        ];
+        let columns = if ui.available_width() >= 520.0 { 2 } else { 1 };
+        ui.columns(columns, |cols| {
+            for (i, (label, prompt, placeholder, buf)) in fields.into_iter().enumerate() {
+                let col = &mut cols[i % columns];
+                col.label(egui::RichText::new(label).size(15.0).strong());
+                let width = col.available_width();
+                let response = menu_text_field_tall(
+                    col, buf, prompt, placeholder, width, 16.0, crate::ui_safe_area::HIT,
+                );
+                if i == 0 && autofocus {
+                    response.request_focus();
+                }
+            }
+        });
 
-    let _result = draw_dialog_frame(ctx, "Create New World", TITLE_COLOR, CARD_BORDER, |ui| {
-        // Moonshot Phase A — one muted flavour line seeding the founding-myth
-        // setting. Copy only; the form behaves identically.
-        ui.label(
-            egui::RichText::new("Begin a new world in the Age of Diamonds.")
-                .size(12.0)
-                .italics()
-                .color(egui::Color32::from_rgb(120, 120, 140)),
-        );
-        ui.add_space(10.0);
-
-        // Name field
-        ui.label(egui::RichText::new("WORLD NAME").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        let name_response =
-            menu_text_field(ui, &mut name_buf, "World name", "My New World", 360.0, 15.0);
-        // Auto-focus name field (desktop only — a touch field is a tap-to-type button)
-        if name_buf.is_empty() && seed_buf.is_empty() {
-            name_response.request_focus();
+        if let Some(value) = create_choices(ui, "Game mode", *creative, &[
+            (false, "Survival"), (true, "Creative"),
+        ], 110.0) {
+            *creative = value;
         }
-
-        ui.add_space(14.0);
-
-        // Seed field
-        ui.label(egui::RichText::new("SEED").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("(optional — leave blank for random)").size(11.0).color(egui::Color32::from_rgb(85, 85, 102)));
-        });
-        ui.add_space(4.0);
-        menu_text_field(ui, &mut seed_buf, "Seed (optional)", "e.g. 12345", 360.0, 15.0);
-
-        // Game mode selector
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("GAME MODE").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let surv_color = if !creative_buf { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-            let crea_color = if creative_buf { egui::Color32::from_rgb(106, 176, 199) } else { egui::Color32::from_rgb(100, 100, 100) };
-            if ui.add(egui::Button::new(egui::RichText::new("Survival").size(14.0).color(surv_color))
-                .min_size(egui::vec2(175.0, 36.0))
-                .fill(if !creative_buf { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                creative_buf = false;
-            }
-            if ui.add(egui::Button::new(egui::RichText::new("Creative").size(14.0).color(crea_color))
-                .min_size(egui::vec2(175.0, 36.0))
-                .fill(if creative_buf { egui::Color32::from_rgb(25, 45, 65) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                creative_buf = true;
-            }
-        });
-
-        // ── World Type selector (Task B3) ─────────────────────────────────────
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("WORLD TYPE").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        ui.horizontal_wrapped(|ui| {
-            let norm_color = if world_type_buf == "normal" { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-            let flat_color = if world_type_buf == "flat"   { egui::Color32::from_rgb(255, 213, 120) } else { egui::Color32::from_rgb(100, 100, 100) };
+        let worlds = [
+            ("normal", "Normal"),
+            ("flat", "Blank Canvas"),
+            // The browser taster has no Test Lab.
             #[cfg(not(target_arch = "wasm32"))]
-            let lab_color  = if world_type_buf == "testlab" { egui::Color32::from_rgb(120, 200, 255) } else { egui::Color32::from_rgb(100, 100, 100) };
-            if ui.add(egui::Button::new(egui::RichText::new("Normal").size(14.0).color(norm_color))
-                .min_size(egui::vec2(170.0, 36.0))
-                .fill(if world_type_buf == "normal" { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                world_type_buf = "normal".to_string();
+            ("testlab", "Test Lab"),
+        ];
+        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), &worlds, 128.0) {
+            if value == "flat" {
+                *mobs_enabled = false;
             }
-            if ui.add(egui::Button::new(egui::RichText::new("Blank Canvas").size(14.0).color(flat_color))
-                .min_size(egui::vec2(170.0, 36.0))
-                .fill(if world_type_buf == "flat" { egui::Color32::from_rgb(60, 50, 20) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                world_type_buf = "flat".to_string();
-                // Default blank-canvas to mobs OFF — build undisturbed.
-                mobs_buf = false;
+            *world_type = value.to_owned();
+        }
+        if world_type == "testlab" {
+            ui.label(egui::RichText::new(
+                "Try Satoshi’s missions with a starter kit on normal terrain.",
+            ).size(15.0).color(DIM_TEXT));
+        }
+        if world_type == "flat" {
+            let materials = [
+                ("none", "None"), ("grass", "Grass"), ("sand", "Sand"), ("stone", "Stone"),
+                ("dirt", "Dirt"), ("snow", "Snow"), ("water", "Water"),
+            ];
+            if let Some(value) = create_choices(ui, "Ground", ground.as_str(), &materials, 80.0) {
+                *ground = value.to_owned();
             }
-            // Test Lab — Satoshi hands out playtest missions; normal terrain.
-            // Not offered on web: its verdicts had no transport but the browser
-            // lobby mailbox, removed 2026-10-01 (the game has no feedback channel).
-            #[cfg(not(target_arch = "wasm32"))]
-            if ui.add(egui::Button::new(egui::RichText::new("🧪 Test Lab").size(14.0).color(lab_color))
-                .min_size(egui::vec2(170.0, 36.0))
-                .fill(if world_type_buf == "testlab" { egui::Color32::from_rgb(20, 45, 65) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                world_type_buf = "testlab".to_string();
+            if ground == "water" {
+                ui.label(egui::RichText::new("Water depth (blocks)").size(15.0).strong());
+                touch_slider(ui, water_depth, |v| egui::Slider::new(v, 1..=8));
             }
-        });
-        if world_type_buf == "testlab" {
-            ui.add_space(6.0);
-            ui.label(
-                egui::RichText::new("Satoshi will ask you to try new features and tap whether they work. Normal terrain + a starter kit.")
-                    .size(11.0)
-                    .color(egui::Color32::from_rgb(120, 200, 255)),
-            );
+            if let Some(value) = create_choices(ui, "Time", time_lock.as_str(), &[
+                ("cycle", "Cycle"), ("day", "Day"), ("night", "Night"),
+            ], 78.0) {
+                *time_lock = value.to_owned();
+            }
+            if let Some(value) = create_choices(ui, "Mobs", *mobs_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+                *mobs_enabled = value;
+            }
         }
 
-        // ── Flat-world options (only shown when Blank Canvas is selected) ─────
-        if world_type_buf == "flat" {
-            // Ground block
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("GROUND").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-            ui.add_space(4.0);
-            ui.horizontal_wrapped(|ui| {
-                for (label, value) in &[
-                    ("None",  "none"),
-                    ("Grass", "grass"),
-                    ("Sand",  "sand"),
-                    ("Stone", "stone"),
-                    ("Dirt",  "dirt"),
-                    ("Snow",  "snow"),
-                    ("Water", "water"),
-                ] {
-                    let selected = ground_buf == *value;
-                    let fg = if selected { egui::Color32::from_rgb(255, 213, 120) } else { egui::Color32::from_rgb(160, 160, 160) };
-                    if ui.add(
-                        egui::Button::new(egui::RichText::new(*label).size(13.0).color(fg))
-                            .min_size(egui::vec2(72.0, 30.0))
-                            .fill(if selected { egui::Color32::from_rgb(60, 50, 20) } else { egui::Color32::from_rgb(30, 33, 40) })
-                            .corner_radius(egui::CornerRadius::same(5))
-                    ).clicked() {
-                        ground_buf = value.to_string();
-                    }
-                }
-            });
-
-            // Water depth — only when ground == "water"
-            if ground_buf == "water" {
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new("WATER DEPTH (blocks)").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-                ui.add_space(4.0);
-                touch_slider(ui, &mut water_depth_buf, |v| egui::Slider::new(v, 1..=8));
+        if create_has_a_turn(*creative, world_type) {
+            let choices = PACE_CHOICES.map(|(value, name, _)| (value, name));
+            if let Some(value) = create_choices(ui, "Pace", *pace, &choices, 82.0) {
+                *pace = value;
             }
-
-            // Time of day
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("TIME").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                for (label, value) in &[("Cycle", "cycle"), ("Day", "day"), ("Night", "night")] {
-                    let selected = time_lock_buf == *value;
-                    let fg = if selected { egui::Color32::from_rgb(255, 213, 120) } else { egui::Color32::from_rgb(160, 160, 160) };
-                    if ui.add(
-                        egui::Button::new(egui::RichText::new(*label).size(13.0).color(fg))
-                            .min_size(egui::vec2(112.0, 30.0))
-                            .fill(if selected { egui::Color32::from_rgb(60, 50, 20) } else { egui::Color32::from_rgb(30, 33, 40) })
-                            .corner_radius(egui::CornerRadius::same(5))
-                    ).clicked() {
-                        time_lock_buf = value.to_string();
-                    }
-                }
-            });
-
-            // Mobs on/off
-            ui.add_space(14.0);
-            ui.label(egui::RichText::new("MOBS").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                let on_color  = if mobs_buf  { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-                let off_color = if !mobs_buf { egui::Color32::from_rgb(199, 143, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-                if ui.add(egui::Button::new(egui::RichText::new("ON").size(14.0).color(on_color))
-                    .min_size(egui::vec2(175.0, 36.0))
-                    .fill(if mobs_buf { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                    .corner_radius(egui::CornerRadius::same(6))
-                ).clicked() {
-                    mobs_buf = true;
-                }
-                if ui.add(egui::Button::new(egui::RichText::new("OFF").size(14.0).color(off_color))
-                    .min_size(egui::vec2(175.0, 36.0))
-                    .fill(if !mobs_buf { egui::Color32::from_rgb(60, 35, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                    .corner_radius(egui::CornerRadius::same(6))
-                ).clicked() {
-                    mobs_buf = false;
-                }
-            });
-        }
-
-        // ── Pace (Tier 3, T §2.1): the one setting, fixed when the world is made ──
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("PACE").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        if create_has_a_turn(creative_buf, &world_type_buf) {
-            ui.horizontal(|ui| {
-                for (value, name, _) in PACE_CHOICES {
-                    let selected = pace_buf == value;
-                    let fg = if selected { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-                    if ui.add(egui::Button::new(egui::RichText::new(name).size(14.0).color(fg))
-                        .min_size(egui::vec2(114.0, 36.0))
-                        .fill(if selected { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                        .corner_radius(egui::CornerRadius::same(6))
-                    ).clicked() {
-                        pace_buf = value;
-                    }
-                }
-            });
-            if let Some((_, _, line)) = PACE_CHOICES.iter().find(|c| c.0 == pace_buf) {
-                ui.add_space(4.0);
-                ui.label(egui::RichText::new(*line).size(12.0).color(egui::Color32::from_rgb(160, 160, 175)));
+            if let Some((_, _, line)) = PACE_CHOICES.iter().find(|c| c.0 == *pace) {
+                ui.label(egui::RichText::new(*line).size(15.0).color(DIM_TEXT));
             }
-            ui.label(egui::RichText::new("Chosen now; it cannot be changed later.").size(11.0).color(egui::Color32::from_rgb(120, 120, 140)));
+            ui.label(egui::RichText::new("You cannot change the pace after creating this world.").size(15.0).color(DIM_TEXT));
         } else {
-            ui.label(egui::RichText::new("This kind of world has no turn.").size(12.0).color(egui::Color32::from_rgb(120, 120, 140)));
+            ui.label(egui::RichText::new("This kind of world has no turn.").size(15.0).color(DIM_TEXT));
         }
-
-        // Commands toggle (T / `/` chat overlay enables /give /time /gamemode
-        // /tp /seed /clear /help when ON). Default: ON. Per-world setting,
-        // stored in WorldMeta.commands_enabled.
-        ui.add_space(14.0);
-        ui.label(egui::RichText::new("COMMANDS").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        ui.horizontal(|ui| {
-            let on_color = if commands_buf { egui::Color32::from_rgb(143, 199, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-            let off_color = if !commands_buf { egui::Color32::from_rgb(199, 143, 106) } else { egui::Color32::from_rgb(100, 100, 100) };
-            if ui.add(egui::Button::new(egui::RichText::new("ON").size(14.0).color(on_color))
-                .min_size(egui::vec2(175.0, 36.0))
-                .fill(if commands_buf { egui::Color32::from_rgb(35, 60, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                commands_buf = true;
-            }
-            if ui.add(egui::Button::new(egui::RichText::new("OFF").size(14.0).color(off_color))
-                .min_size(egui::vec2(175.0, 36.0))
-                .fill(if !commands_buf { egui::Color32::from_rgb(60, 35, 25) } else { egui::Color32::from_rgb(30, 33, 40) })
-                .corner_radius(egui::CornerRadius::same(6))
-            ).clicked() {
-                commands_buf = false;
-            }
-        });
-
-        ui.add_space(20.0);
-
-        // Buttons
-        ui.horizontal(|ui| {
-            let label = if name_buf.trim().is_empty() { "Create & Play (auto-name)" } else { "Create & Play" };
-            let create_btn = egui::Button::new(
-                egui::RichText::new(label)
-                    .size(15.0)
-                    .color(egui::Color32::from_rgb(184, 232, 184))
-                    .strong(),
-            )
-            .min_size(egui::vec2(200.0, 42.0))
-            .fill(egui::Color32::from_rgb(45, 107, 45))
-            .corner_radius(egui::CornerRadius::same(6));
-            if ui.add(create_btn).clicked() {
-                confirmed = true;
-            }
-
-            if ui.add(
-                egui::Button::new(egui::RichText::new("Cancel").size(14.0).color(TEXT_COLOR))
-                    .min_size(egui::vec2(0.0, 42.0))
-                    .fill(brand::SURFACE)
-                    .stroke(egui::Stroke::new(1.0_f32, brand::BORDER))
-                    .corner_radius(egui::CornerRadius::same(6)),
-            ).clicked() {
-                cancelled = true;
-            }
-        });
-
-        // This return is overridden below
-        DialogResult::Update(name_buf.clone(), seed_buf.clone())
+        if let Some(value) = create_choices(ui, "Commands", *commands_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+            *commands_enabled = value;
+        }
     });
-
-    // Write back toggles so the caller can persist them in MenuDialog state
-    *creative = creative_buf;
-    *commands_enabled = commands_buf;
-    *world_type = world_type_buf;
-    *ground = ground_buf;
-    *water_depth = water_depth_buf;
-    *time_lock = time_lock_buf;
-    *mobs_enabled = mobs_buf;
-    *pace = pace_buf;
-
-    if confirmed {
-        DialogResult::Confirm(name_buf, seed_buf)
-    } else if cancelled {
-        DialogResult::Cancel
-    } else {
-        DialogResult::Update(name_buf, seed_buf)
+    match action {
+        PanelAction::Confirm => DialogResult::Confirm(name_buf, seed_buf),
+        PanelAction::Dismiss => DialogResult::Cancel,
+        PanelAction::None => DialogResult::Update(name_buf, seed_buf),
     }
 }
 
 fn draw_edit_dialog(ctx: &egui::Context, name: &str, description: &str) -> DialogResult {
     let mut name_buf = name.to_string();
     let mut desc_buf = description.to_string();
-    let mut confirmed = false;
-    let mut cancelled = false;
-
-    draw_dialog_frame(ctx, "Edit World", TITLE_COLOR, CARD_BORDER, |ui| {
-        // Name
-        ui.label(egui::RichText::new("NAME").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.add_space(4.0);
-        menu_text_field(ui, &mut name_buf, "World name", "", 360.0, 15.0);
-
-        ui.add_space(14.0);
-
-        // Description
-        ui.label(egui::RichText::new("DESCRIPTION").size(11.0).color(egui::Color32::from_rgb(136, 136, 153)).strong());
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("(optional)").size(11.0).color(egui::Color32::from_rgb(85, 85, 102)));
-        });
-        ui.add_space(4.0);
-        ui.add(
-            egui::TextEdit::multiline(&mut desc_buf)
-                .desired_width(360.0)
-                .desired_rows(3)
-                .font(egui::FontId::proportional(14.0)),
-        );
-
-        ui.add_space(20.0);
-
-        // Buttons
-        ui.horizontal(|ui| {
-            let save_btn = egui::Button::new(
-                egui::RichText::new("Save").size(15.0).color(egui::Color32::from_rgb(168, 200, 232)).strong(),
-            )
-            .min_size(egui::vec2(200.0, 42.0))
-            .fill(egui::Color32::from_rgb(45, 74, 107))
-            .corner_radius(egui::CornerRadius::same(6));
-            if ui.add(save_btn).clicked() {
-                confirmed = true;
-            }
-
-            if ui.add(
-                egui::Button::new(egui::RichText::new("Cancel").size(14.0).color(TEXT_COLOR))
-                    .min_size(egui::vec2(0.0, 42.0))
-                    .fill(brand::SURFACE)
-                    .stroke(egui::Stroke::new(1.0_f32, brand::BORDER))
-                    .corner_radius(egui::CornerRadius::same(6)),
-            ).clicked() {
-                cancelled = true;
-            }
-        });
-
-        DialogResult::Update(name_buf.clone(), desc_buf.clone())
+    draw_dialog_overlay(ctx);
+    let action = scrolling_panel(ctx, "Edit World", "Cancel", Some("Save"), |ui| {
+        ui.label(egui::RichText::new("World name").size(15.0).strong());
+        let width = ui.available_width();
+        menu_text_field_tall(ui, &mut name_buf, "World name", "", width, 16.0, crate::ui_safe_area::HIT);
+        ui.label(egui::RichText::new("Description (optional)").size(15.0).strong());
+        if cfg!(target_os = "android") {
+            crate::text_prompt::DraftField::WorldDescription.edit(ui, &mut desc_buf);
+        } else {
+            ui.add(
+                egui::TextEdit::multiline(&mut desc_buf)
+                    .desired_width(width)
+                    .desired_rows(3)
+                    .font(egui::FontId::proportional(15.0)),
+            );
+        }
     });
-
-    if confirmed {
-        DialogResult::Confirm(name_buf, desc_buf)
-    } else if cancelled {
-        DialogResult::Cancel
-    } else {
-        DialogResult::Update(name_buf, desc_buf)
+    match action {
+        PanelAction::Confirm => DialogResult::Confirm(name_buf, desc_buf),
+        PanelAction::Dismiss => DialogResult::Cancel,
+        PanelAction::None => DialogResult::Update(name_buf, desc_buf),
     }
 }
 
@@ -4584,7 +4467,7 @@ pub struct WardrobeCell {
 
 /// The "Your look" wardrobe: a grid of 3D mini-avatar thumbnails (one per skin)
 /// with per-selection actions (Wear / Edit / Duplicate / Rename / Delete) and
-/// bottom-row global actions (New / colour presets / Upload PNG / Back).
+/// global actions (New / colour presets / Upload PNG) and a pinned Back button.
 /// Pure egui — returns the action the game performs this frame.
 pub fn draw_skin_panel(
     ctx: &egui::Context,
@@ -4596,13 +4479,9 @@ pub fn draw_skin_panel(
     let selected_is_equipped = cells.iter().any(|c| Some(c.id) == selected && c.equipped);
     let can_delete = cells.len() > 1 && !selected_is_equipped;
 
-    egui::Window::new("Your look")
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_max_width(420.0);
-
+    let back = ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.key_pressed(egui::Key::BrowserBack));
+    if !state.mc_import_open {
+        let header = scrolling_panel(ctx, "Your look", "Back", None, |ui| {
             // Transient "imported / refreshed" toast, above the grid.
             if let Some(t) = &state.mc_toast {
                 ui.colored_label(egui::Color32::from_rgb(120, 200, 120), t.clone());
@@ -4610,7 +4489,7 @@ pub fn draw_skin_panel(
             }
 
             // --- Grid of skins ---
-            egui::ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+            ui.scope(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     for cell in cells {
                         let is_sel = selected == Some(cell.id);
@@ -4633,9 +4512,9 @@ pub fn draw_skin_panel(
                                 }
                                 // Name (or inline rename field when renaming this one).
                                 if state.renaming == Some(cell.id) {
-                                    ui.horizontal(|ui| {
+                                    ui.vertical_centered(|ui| {
                                         let r = menu_text_field(
-                                            ui, &mut state.rename_buf, "Rename skin", "name", 64.0, 12.0,
+                                            ui, &mut state.rename_buf, "Rename skin", "name", 78.0, 14.0,
                                         );
                                         // Desktop: Enter while the field has focus commits.
                                         if r.lost_focus()
@@ -4645,10 +4524,9 @@ pub fn draw_skin_panel(
                                                 cell.id, state.rename_buf.clone(),
                                             );
                                         }
-                                        // Touch: the OS prompt returns immediately with no
-                                        // focus to lose, so an explicit ✓ always commits.
+                                        // A touch prompt returns asynchronously, so keep Save visible.
                                         if ui
-                                            .button(egui::RichText::new("✓").size(12.0).color(ACTION_BLUE))
+                                            .button(egui::RichText::new("Save").size(14.0).color(ACTION_BLUE))
                                             .clicked()
                                         {
                                             action = SkinPanelAction::CommitRename(
@@ -4666,8 +4544,7 @@ pub fn draw_skin_panel(
                                         if cell.equipped { ACTION_BLUE } else { DIM_TEXT },
                                     ));
                                 }
-                                if let Some(handle) = &cell.minecraft_handle {
-                                    let _ = handle;
+                                if cell.minecraft_handle.is_some() {
                                     ui.label(
                                         egui::RichText::new("from Minecraft")
                                             .size(10.0)
@@ -4675,7 +4552,7 @@ pub fn draw_skin_panel(
                                             .color(DIM_TEXT),
                                     );
                                     if ui
-                                        .button(egui::RichText::new("🔄").size(12.0))
+                                        .button(egui::RichText::new("Refresh").size(14.0))
                                         .on_hover_text(format!("Re-pull {}'s latest skin", cell.name))
                                         .clicked()
                                     {
@@ -4701,7 +4578,7 @@ pub fn draw_skin_panel(
                             ui.painter().text(
                                 rect.center(),
                                 egui::Align2::CENTER_CENTER,
-                                "⬇",
+                                "+",
                                 egui::FontId::proportional(28.0),
                                 ACTION_BLUE,
                             );
@@ -4720,27 +4597,30 @@ pub fn draw_skin_panel(
 
             ui.add_space(8.0);
 
+            // Keep each button whole and wrap the row between buttons.
+            // Descriptive text still wraps inside the card.
             // --- Actions on the selected entry ---
             if let Some(sel) = selected {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                     if ui.button(egui::RichText::new("Wear").size(14.0)).clicked() {
                         action = SkinPanelAction::Wear(sel);
                     }
-                    if ui.button(egui::RichText::new("Edit ✎").size(14.0)).clicked() {
+                    if ui.button(egui::RichText::new("Edit").size(14.0)).clicked() {
                         action = SkinPanelAction::Edit(sel);
                     }
-                    if ui.button(egui::RichText::new("Duplicate ⧉").size(14.0)).clicked() {
+                    if ui.button(egui::RichText::new("Duplicate").size(14.0)).clicked() {
                         action = SkinPanelAction::Duplicate(sel);
                     }
                     if ui.button(egui::RichText::new("Rename").size(14.0)).clicked() {
                         action = SkinPanelAction::BeginRename(sel);
                     }
-                    if ui.button(egui::RichText::new("Export ⬇").size(14.0)).clicked() {
+                    if ui.button(egui::RichText::new("Export").size(14.0)).clicked() {
                         action = SkinPanelAction::ExportPng(sel);
                     }
                     if ui
                         .add_enabled(can_delete, egui::Button::new(
-                            egui::RichText::new("Delete ✕").size(14.0).color(
+                            egui::RichText::new("Delete").size(14.0).color(
                                 egui::Color32::from_rgb(220, 120, 120),
                             ),
                         ))
@@ -4758,7 +4638,7 @@ pub fn draw_skin_panel(
                     .map(|c| c.arm_model)
                     .unwrap_or_default();
                 ui.add_space(4.0);
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(egui::RichText::new("Arms").size(14.0));
                     if ui
                         .selectable_label(
@@ -4807,7 +4687,8 @@ pub fn draw_skin_panel(
             ui.add_space(6.0);
 
             // --- New skins ---
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 if ui.button(egui::RichText::new("+ New (blank)").size(14.0).color(ACTION_BLUE)).clicked() {
                     action = SkinPanelAction::NewBlank;
                 }
@@ -4815,7 +4696,7 @@ pub fn draw_skin_panel(
                     .add_enabled(
                         !state.picking,
                         egui::Button::new(
-                            egui::RichText::new("⬆ Upload PNG").size(14.0).color(ACTION_BLUE),
+                            egui::RichText::new("Upload PNG").size(14.0).color(ACTION_BLUE),
                         ),
                     )
                     .clicked()
@@ -4833,6 +4714,7 @@ pub fn draw_skin_panel(
                 (5, "Pink", egui::Color32::from_rgb(220, 140, 220)),
             ];
             ui.horizontal_wrapped(|ui| {
+                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Extend);
                 for (variant, label, colour) in PRESETS {
                     if ui
                         .add(
@@ -4849,7 +4731,7 @@ pub fn draw_skin_panel(
 
             ui.add_space(6.0);
 
-            // --- Status + Back ---
+            // --- Status ---
             match &state.status {
                 SkinStatus::Idle => {}
                 SkinStatus::Picking => { ui.label("Choose a 64×64 PNG…"); }
@@ -4869,102 +4751,88 @@ pub fn draw_skin_panel(
                     ui.colored_label(egui::Color32::from_rgb(220, 120, 120), m.clone());
                 }
             }
-            ui.add_space(8.0);
-            if ui.button(egui::RichText::new("Back").size(15.0).color(DIM_TEXT)).clicked() {
-                action = SkinPanelAction::Back;
+        });
+        if back || header == PanelAction::Dismiss {
+            return SkinPanelAction::Back;
+        }
+    } else {
+        // The import takes over the card. Its Cancel action invalidates any
+        // request in flight before the wardrobe becomes interactive again.
+        let header = scrolling_panel(ctx, "Import skin", "Cancel", None, |ui| {
+            if let Some(err) = state.mc_import_error {
+                // Error state: friendly copy + "Try again"/"OK".
+                ui.label(egui::RichText::new(err.user_message()).size(13.0));
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    let label = if matches!(err, crate::mc_import::McImportError::RateLimited) {
+                        "OK"
+                    } else {
+                        "Try again"
+                    };
+                    if ui
+                        .button(egui::RichText::new(label).color(ACTION_BLUE))
+                        .clicked()
+                    {
+                        action = SkinPanelAction::DismissMcError;
+                    }
+                });
+            } else if state.mc_import_busy {
+                ui.label(
+                    egui::RichText::new(format!("⟳  Looking up {}…", state.mc_import_buf))
+                        .size(14.0),
+                );
+            } else {
+                ui.label(
+                    egui::RichText::new(
+                        "Type a Minecraft Java Edition username and we'll grab that player's skin for your wardrobe.",
+                    )
+                    .size(13.0),
+                );
+                ui.add_space(6.0);
+                let width = ui.available_width().min(320.0);
+                let r = menu_text_field(
+                    ui,
+                    &mut state.mc_import_buf,
+                    "Minecraft username",
+                    "e.g. Notch",
+                    width,
+                    14.0,
+                );
+                let submit =
+                    r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                ui.label(
+                    egui::RichText::new("Java Edition only (not Xbox / Bedrock names)")
+                        .size(14.0)
+                        .color(DIM_TEXT),
+                );
+                ui.add_space(4.0);
+                // T0-5 — just-in-time notice: say where the name goes
+                // before the player presses the button.
+                ui.label(
+                    egui::RichText::new(crate::mc_import::LOOKUP_NOTICE)
+                        .size(15.0)
+                        .color(DIM_TEXT),
+                );
+                ui.add_space(8.0);
+                let has_text = !state.mc_import_buf.trim().is_empty();
+                ui.horizontal(|ui| {
+                    let go = ui.add_enabled(
+                        has_text,
+                        egui::Button::new(
+                            egui::RichText::new("Grab their skin!").color(ACTION_BLUE),
+                        ),
+                    );
+                    if (go.clicked() || submit) && has_text {
+                        action = SkinPanelAction::CommitMcImport(
+                            state.mc_import_buf.trim().to_string(),
+                        );
+                    }
+                });
             }
         });
-
-    // --- Bring in a Minecraft skin: a second window over the wardrobe ---
-    if state.mc_import_open {
-        egui::Window::new("Bring in a Minecraft skin")
-            .collapsible(false)
-            .resizable(false)
-            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-            .show(ctx, |ui| {
-                ui.set_max_width(380.0);
-                if let Some(err) = state.mc_import_error {
-                    // Error state: friendly copy + "Try again"/"OK".
-                    ui.label(egui::RichText::new(err.user_message()).size(13.0));
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            action = SkinPanelAction::CancelMcImport;
-                        }
-                        let label = if matches!(err, crate::mc_import::McImportError::RateLimited) {
-                            "OK"
-                        } else {
-                            "Try again"
-                        };
-                        if ui
-                            .button(egui::RichText::new(label).color(ACTION_BLUE))
-                            .clicked()
-                        {
-                            action = SkinPanelAction::DismissMcError;
-                        }
-                    });
-                } else if state.mc_import_busy {
-                    ui.label(
-                        egui::RichText::new(format!("⟳  Looking up {}…", state.mc_import_buf))
-                            .size(14.0),
-                    );
-                    ui.add_space(8.0);
-                    // Always escapable: if the worker dies/hangs, Cancel clears
-                    // the busy state and closes the dialog (kid-UX — no dead end).
-                    if ui.button("Cancel").clicked() {
-                        action = SkinPanelAction::CancelMcImport;
-                    }
-                } else {
-                    ui.label(
-                        egui::RichText::new(
-                            "🎮 Type a Java Edition username and we'll grab that player's skin for your wardrobe.",
-                        )
-                        .size(13.0),
-                    );
-                    ui.add_space(6.0);
-                    let r = menu_text_field(
-                        ui,
-                        &mut state.mc_import_buf,
-                        "Minecraft username",
-                        "e.g. Notch",
-                        240.0,
-                        14.0,
-                    );
-                    let submit =
-                        r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    ui.label(
-                        egui::RichText::new("Java Edition only (not Xbox / Bedrock names)")
-                            .size(10.0)
-                            .color(DIM_TEXT),
-                    );
-                    ui.add_space(4.0);
-                    // T0-5 — just-in-time notice: say where the name goes
-                    // before the player presses the button.
-                    ui.label(
-                        egui::RichText::new(crate::mc_import::LOOKUP_NOTICE)
-                            .size(11.0)
-                            .color(DIM_TEXT),
-                    );
-                    ui.add_space(8.0);
-                    let has_text = !state.mc_import_buf.trim().is_empty();
-                    ui.horizontal(|ui| {
-                        if ui.button("Cancel").clicked() {
-                            action = SkinPanelAction::CancelMcImport;
-                        }
-                        let go = ui.add_enabled(
-                            has_text,
-                            egui::Button::new(
-                                egui::RichText::new("Grab their skin!").color(ACTION_BLUE),
-                            ),
-                        );
-                        if (go.clicked() || submit) && has_text {
-                            action = SkinPanelAction::CommitMcImport(
-                                state.mc_import_buf.trim().to_string(),
-                            );
-                        }
-                    });
-                }
-            });
+        if back || header == PanelAction::Dismiss {
+            return SkinPanelAction::CancelMcImport;
+        }
     }
 
     action

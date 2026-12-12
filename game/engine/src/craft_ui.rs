@@ -50,6 +50,9 @@ impl IconSource for NoIcons {
 #[path = "craft_ui_compact.rs"]
 mod compact;
 
+#[path = "craft_ui_panel.rs"]
+pub(crate) mod panel;
+
 /// Theme colours for crafting UI.
 const OVERLAY_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 210);
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(24, 24, 32, 255);
@@ -730,6 +733,7 @@ impl ClickTarget {
             ClickTarget::TrashCursor => WindowClick::Trash,
             ClickTarget::OffhandSlot(right) => WindowClick::Offhand { right },
             ClickTarget::None
+            | ClickTarget::OpenExplorer
             | ClickTarget::OpenBook
             | ClickTarget::FillPinned
             | ClickTarget::DismissPinned
@@ -763,6 +767,8 @@ pub enum ClickTarget {
     /// Recipe book (2026-06-12) — the "📖 Recipes" button was clicked; open
     /// the book panel.
     OpenBook,
+    /// Show the item catalogue over the grid. This has no window cost.
+    OpenExplorer,
     /// Placement guide (2026-06-12) — "Fill from bag" on the pinned recipe
     /// card; auto-fill the grid from inventory for the pinned recipe.
     FillPinned,
@@ -992,24 +998,16 @@ pub fn draw_crafting_ui(
     // `Sense::hover` Area with no widgets has zero layout size, which
     // clips ui.painter() to zero and silently swallows large `rect_filled`
     // calls (the original symptom — overlay invisible).
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
+    let screen_pts = viewport_points(ctx, viewport);
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new(("craft_overlay", player_index)),
     ))
-    .rect_filled(overlay_rect, 0.0, OVERLAY_BG);
+    .rect_filled(screen_pts, 0.0, OVERLAY_BG);
 
-
-    // The viewport is in physical pixels (it doubles as the wgpu scissor rect); egui draws in
-    // points. On a phone (3.0 points per pixel on a OnePlus 8T) the difference is the whole
-    // window: the 2400-pixel viewport used as 2400 points put the panel's origin off the screen.
-    let screen_pts = viewport_points(ctx, viewport);
-    let touch = ctx.input(|i| i.has_touch_screen());
+    let touch = panel::touch(ctx);
     let show_offhand = !matches!(offhand, crate::hud_ui::OffhandBox::Hidden);
-    if let Some(plan) = compact::compact_plan(screen_pts.size(), grid_size, show_offhand) {
+    if let Some(plan) = compact::plan_for_input(screen_pts.size(), grid_size, show_offhand, touch) {
         // A small screen: the whole window, laid out to fit (a touch screen cannot scroll it).
         let out = compact::draw_compact(ctx, screen_pts, plan, player_index, ui_state, inventory, armour_slots, offhand, registry, icons, touch);
         click_target = out.click;
@@ -1018,8 +1016,8 @@ pub fn draw_crafting_ui(
     } else {
     // Crafting panel centred within the viewport.
     let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 300.0,
-        viewport.y as f32 + 30.0,
+        screen_pts.center().x - 300.0,
+        screen_pts.top() + 30.0,
     );
     egui::Area::new(egui::Id::new(("craft_panel", player_index)))
         .fixed_pos(panel_origin)
@@ -1231,7 +1229,10 @@ pub fn draw_crafting_ui(
                 // gamepad cursor. Sort tidies the main 27-slot region; Trash bins
                 // whatever is on the cursor; Alt+click a slot to lock it.
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
+                    ui.add_space((ui.available_width() - 346.0).max(0.0) / 2.0);
+                    if ui.add(qol_button("Explore")).clicked() {
+                        click_target = ClickTarget::OpenExplorer;
+                    }
                     if ui.add(qol_button("↕ Sort")).clicked() {
                         click_target = ClickTarget::SortInventory;
                     }
@@ -1296,8 +1297,21 @@ pub fn draw_crafting_ui(
     if let (Some(gidx), Some(anchor)) = (ui_state.pinned_recipe(), result_rect)
         && let Some(card) = crate::crafting_catalogue::all_cards().get(gidx) {
             let has_parent = ui_state.pinned_recipe_stack.len() > 1;
+            let mut guide_bounds = screen_pts;
+            if touch {
+                let close = crate::hud_ui::touch_close_chip_rect(ctx.content_rect());
+                if guide_bounds.intersects(close) {
+                    // On short phones, keep Hide to the left of the floating
+                    // Close. A tall view has space below it instead.
+                    if close.left() - guide_bounds.left() >= 280.0 && guide_bounds.height() < 380.0 {
+                        guide_bounds.max.x = close.left() - 4.0;
+                    } else {
+                        guide_bounds.min.y = close.bottom() + 4.0;
+                    }
+                }
+            }
             if let Some(guide_action) = draw_placement_guide(
-                ctx, player_index, anchor, card, has_parent, registry, icons,
+                ctx, player_index, (anchor, guide_bounds), card, has_parent, registry, icons,
             ) {
                 click_target = guide_action;
             }
@@ -1323,7 +1337,7 @@ pub fn draw_crafting_ui(
 /// A viewport (physical pixels, as the game passes it) in egui points, clipped to the content
 /// area, so layout and hit-tests are in the units egui draws in.
 pub(crate) fn viewport_points(ctx: &egui::Context, viewport: &crate::screen::ViewportRect) -> egui::Rect {
-    let ppp = ctx.pixels_per_point().max(1.0);
+    let ppp = ctx.pixels_per_point().max(0.5);
     egui::Rect::from_min_size(
         egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
         egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
@@ -1485,7 +1499,7 @@ fn draw_armour_slot(
 fn draw_placement_guide(
     ctx: &egui::Context,
     player_index: usize,
-    anchor: egui::Rect,
+    (anchor, bounds): (egui::Rect, egui::Rect),
     card: &crate::crafting_catalogue::RecipeCard,
     has_parent: bool,
     registry: &BlockRegistry,
@@ -1498,7 +1512,9 @@ fn draw_placement_guide(
     let origin = anchor.right_top() + egui::vec2(20.0, -28.0);
     let mut result = None;
 
+    let touch = panel::touch(ctx);
     egui::Area::new(egui::Id::new(("placement_guide", player_index)))
+        .constrain_to(bounds)
         .fixed_pos(origin)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -1508,7 +1524,7 @@ fn draw_placement_guide(
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_max_width(3.0 * (cell + gap) + 150.0);
+                    ui.set_max_width((3.0 * (cell + gap) + 150.0).min((bounds.width() - 24.0).max(1.0)));
                     // Header: [← Back] title … [✕]
                     ui.horizontal(|ui| {
                         if has_parent
@@ -1526,7 +1542,7 @@ fn draw_placement_guide(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(egui::Button::new(egui::RichText::new("✕").size(13.0))
+                                .add(egui::Button::new(egui::RichText::new(if touch { "Hide" } else { "✕" }).size(13.0))
                                     .fill(egui::Color32::from_rgb(46, 31, 31))
                                     .corner_radius(egui::CornerRadius::same(4)))
                                 .on_hover_text("Hide this guide")
@@ -2824,6 +2840,10 @@ mod tests {
 #[cfg(test)]
 #[path = "craft_ui_phone_tests.rs"]
 mod phone_tests;
+
+#[cfg(test)]
+#[path = "craft_ui_panel_tests.rs"]
+mod panel_tests;
 
 #[cfg(test)]
 mod icon_tests {

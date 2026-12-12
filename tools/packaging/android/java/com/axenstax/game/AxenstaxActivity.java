@@ -4,37 +4,43 @@ import android.app.AlertDialog;
 import android.app.NativeActivity;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
-import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * The game's NativeActivity. Three jobs, all called from the native side over JNI
+ * The game's NativeActivity. Four jobs, all called from the native side over JNI
  * as instance methods (game/engine/src/android_intent.rs and android_jni.rs):
  *
  * 1. It keeps the newest intent. Stock NativeActivity drops onNewIntent, so a link
  *    opened while the game runs (singleTask) would leave getIntent() on the launch
  *    intent. The native side reads getIntent() and consumes the link with setData(null).
  * 2. The text prompt. NativeActivity has no text-editor view, so Android ignores a
- *    soft-keyboard request; showTextPrompt opens a dark AlertDialog with a one-line
+ *    soft-keyboard request, so showTextPrompt opens a dark AlertDialog with an
  *    EditText instead. The native thread never waits for it: it polls
  *    textPromptState() while the prompt is open (game/engine/src/text_prompt.rs).
  * 3. The destroy flag. The game's event loop can be built once per process, so a
  *    second android_main in a cached process could never start: the game ends the
  *    process itself once it has ended and saved (game/engine/src/android_lifecycle.rs).
  *    onDestroy only tells it the activity is going.
+ * 4. The current window dimensions and obstructions, read by the HUD and touch
+ *    code. The renderer continues to draw the world behind transparent bars.
  */
 public class AxenstaxActivity extends NativeActivity {
-    // Text prompt kinds (text_prompt.rs PromptKind::code): 0 name, 1 chat, 2 plain.
+    // Text prompt kinds (text_prompt.rs PromptKind::code).
     private static final int KIND_NAME = 0;
+    private static final int KIND_MULTILINE = 3;
 
     // textPromptState() values (android_jni.rs PROMPT_*).
     private static final int PROMPT_NONE = 0;
@@ -48,6 +54,8 @@ public class AxenstaxActivity extends NativeActivity {
     private AlertDialog promptDialog; // UI thread only
 
     private volatile boolean destroying;
+    // Each update publishes a fresh immutable snapshot to the game thread.
+    private volatile int[] safeEdges = new int[6];
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -62,6 +70,44 @@ public class AxenstaxActivity extends NativeActivity {
             intent.setData(null);
         }
         super.onCreate(savedInstanceState);
+        final View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().addOnGlobalLayoutListener(() -> refreshEdges(decor));
+    }
+
+    /** The window size followed by its obstructed left, top, right and bottom in pixels. */
+    public int[] gameWindowEdges() {
+        return safeEdges;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void refreshEdges(View decor) {
+        WindowInsets insets = decor.getRootWindowInsets();
+        if (insets == null) {
+            return;
+        }
+        int l, t, r, b;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.graphics.Insets visible = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            l = visible.left;
+            t = visible.top;
+            r = visible.right;
+            b = visible.bottom;
+        } else {
+            l = insets.getSystemWindowInsetLeft();
+            t = insets.getSystemWindowInsetTop();
+            r = insets.getSystemWindowInsetRight();
+            // A dialog owns the keyboard. Only reserve the navigation bar beneath it.
+            b = Math.min(insets.getSystemWindowInsetBottom(), insets.getStableInsetBottom());
+            if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
+                android.view.DisplayCutout cutout = insets.getDisplayCutout();
+                l = Math.max(l, cutout.getSafeInsetLeft());
+                t = Math.max(t, cutout.getSafeInsetTop());
+                r = Math.max(r, cutout.getSafeInsetRight());
+                b = Math.max(b, cutout.getSafeInsetBottom());
+            }
+        }
+        safeEdges = new int[] {decor.getWidth(), decor.getHeight(), l, t, r, b};
     }
 
     @Override
@@ -129,6 +175,9 @@ public class AxenstaxActivity extends NativeActivity {
         if (kind == KIND_NAME) {
             return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_WORDS;
         }
+        if (kind == KIND_MULTILINE) {
+            return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE;
+        }
         // Chat and plain text: no suggestions or autocorrect, no capitals, so a
         // "/command", a seed or a room code arrives exactly as typed.
         return InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
@@ -143,9 +192,14 @@ public class AxenstaxActivity extends NativeActivity {
         }
         try {
             final EditText field = new EditText(this);
-            field.setSingleLine(true);
+            final boolean multiline = kind == KIND_MULTILINE;
+            field.setSingleLine(!multiline);
+            if (multiline) {
+                field.setMaxLines(4);
+                field.setHorizontallyScrolling(false);
+            }
             field.setInputType(inputTypeFor(kind));
-            field.setImeOptions(EditorInfo.IME_ACTION_DONE
+            field.setImeOptions((multiline ? EditorInfo.IME_ACTION_NONE : EditorInfo.IME_ACTION_DONE)
                     | EditorInfo.IME_FLAG_NO_EXTRACT_UI
                     | EditorInfo.IME_FLAG_NO_FULLSCREEN);
             field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(Math.max(1, maxLen))});
@@ -153,14 +207,28 @@ public class AxenstaxActivity extends NativeActivity {
             field.setSelection(field.getText().length());
 
             int pad = Math.round(20 * getResources().getDisplayMetrics().density);
-            FrameLayout box = new FrameLayout(this);
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
             box.setPadding(pad, pad / 2, pad, 0);
+            // A Material dialog can truncate a multi-line title. Put every
+            // disclosure in the body, above the entry, with room to wrap.
+            int lineBreak = label.indexOf('\n');
+            boolean notices = lineBreak >= 0;
+            if (notices) {
+                TextView notice = new TextView(this);
+                notice.setText(label.substring(lineBreak + 1));
+                notice.setTextSize(14);
+                notice.setTextColor(0xfff4e9ce);
+                notice.setSingleLine(false);
+                box.addView(notice);
+                field.setHint(label.substring(0, lineBreak));
+            }
             box.addView(field);
 
             // Set by OK or Done/Enter just before the dismiss; still null at the dismiss = cancelled.
             final String[] typed = {null};
             final AlertDialog dialog = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                    .setTitle(label)
+                    .setTitle(notices ? null : label)
                     .setView(box)
                     .setPositiveButton(android.R.string.ok, new DialogInterface.OnClickListener() {
                         @Override
@@ -183,6 +251,9 @@ public class AxenstaxActivity extends NativeActivity {
             field.setOnEditorActionListener(new TextView.OnEditorActionListener() {
                 @Override
                 public boolean onEditorAction(TextView v, int actionId, KeyEvent event) {
+                    if (multiline) {
+                        return false; // Enter starts a line. OK commits the whole draft.
+                    }
                     if (event == null) {
                         // The soft keyboard's Done key.
                         if (actionId != EditorInfo.IME_ACTION_DONE) {

@@ -133,13 +133,14 @@ Place it on a solid block. It starts idle (dark front).
 
 ### Opening + loading
 
-**Right-click** the Furnace to open its UI. Then click the slots:
+Aim at the Furnace and tap **Place** or right-click. Your bag and hotbar appear below the three furnace slots.
 
-- Click **Input** while holding ore (raw iron / copper / tin) → 1 unit moves into Input. **Shift-click** moves the whole stack.
-- Click **Fuel** while holding coal / planks / logs / sticks → 1 unit moves into Fuel. Shift-click moves the stack.
-- Click **Output** to take the smelted ingot back into your inventory.
+- Choose raw iron, copper or tin in your bag to put one piece in **Input**.
+- Choose fuel such as coal, planks, logs or sticks to put one in **Fuel**.
+- Tick **Move whole stacks** or hold Shift to load a stack at a time.
+- Choose **Output** to collect your ingots. You can also select **Input** or **Fuel** to take back anything left there.
 
-**Press 'E' (or Esc)** to close the Furnace UI — same key that closes the inventory.
+Use **Close**, your inventory key or Esc to leave the furnace.
 
 The fuel ladder matches the campfire: a stick is 2 s of burn; coal is 240 s. The Furnace smelts one item per **10 s** — so a piece of coal smelts 24 items if you keep the input slot stocked.
 

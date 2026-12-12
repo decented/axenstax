@@ -14,6 +14,84 @@
 
 use crate::brand;
 
+/// Usable part of the drawing surface in physical pixels. Android may have
+/// cropped the surface already, or may draw under a camera or navigation bar.
+/// Keep the same origin for the touch dispatcher and egui.
+pub(crate) fn usable_surface(width: u32, height: u32) -> egui::Rect {
+    let size = egui::vec2(width as f32, height as f32);
+    #[cfg(target_os = "android")]
+    let edges = crate::android_jni::window_edges();
+    #[cfg(not(target_os = "android"))]
+    let edges = [0; 6];
+    surface_rect(size, edges)
+}
+
+fn surface_rect(size: egui::Vec2, [w, h, l, t, r, b]: [i32; 6]) -> egui::Rect {
+    fn remaining(surface: f32, window: i32, before: i32, after: i32) -> (f32, f32) {
+        // An unrelated dimension belongs to the preceding orientation. Reject
+        // invalid snapshots instead of shrinking the new window to nothing.
+        let (before, after) = (before.max(0) as f32, after.max(0) as f32);
+        let crop = window as f32 - surface;
+        if before + after >= window as f32 || crop < 0.0 || crop >= before + after {
+            (0.0, 0.0)
+        } else if crop == 0.0 {
+            (before, after)
+        } else if crop == before {
+            (0.0, after)
+        } else if crop == after {
+            (before, 0.0)
+        } else {
+            (0.0, 0.0)
+        }
+    }
+    let (left, right) = remaining(size.x, w, l, r);
+    let (top, bottom) = remaining(size.y, h, t, b);
+    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(size.x - right, size.y - bottom))
+}
+
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn egui_insets(size: egui::Vec2, usable: egui::Rect, ppp: f32) -> egui::SafeAreaInsets {
+    let scale = ppp.max(0.5);
+    egui::SafeAreaInsets(egui::epaint::MarginF32 {
+        left: usable.min.x / scale,
+        top: usable.min.y / scale,
+        right: (size.x - usable.max.x) / scale,
+        bottom: (size.y - usable.max.y) / scale,
+    })
+}
+
+#[test]
+fn mobile_surface_applies_a_cutout_once_in_both_orientations() {
+    let full = egui::vec2(2400.0, 1080.0);
+    let cropped = egui::vec2(2297.0, 1080.0);
+    for (l, r) in [(103, 0), (0, 103)] {
+        let edges = [2400, 1080, l, 0, r, 72];
+        let rect = surface_rect(full, edges);
+        assert_eq!(rect.min, egui::pos2(l as f32, 0.0));
+        assert_eq!(rect.size(), egui::vec2(2297.0, 1008.0));
+        let content = surface_rect(cropped, edges);
+        assert_eq!(content.min, egui::Pos2::ZERO);
+        assert_eq!(content.size(), rect.size());
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, full / 3.0)),
+            safe_area_insets: Some(egui_insets(full, rect, 3.0)),
+            ..Default::default()
+        };
+        let _ = ctx.run_ui(raw, |ui| {
+            let ctx = ui.ctx();
+            let input = ctx.input(|i| i.content_rect());
+            assert!(input.min.distance(rect.min / 3.0) < 0.01);
+            assert!(input.max.distance(rect.max / 3.0) < 0.01);
+            // The paint pass rounds logical coordinates to egui's grid.
+            assert!(ctx.content_rect().min.distance(input.min) * 3.0 < 0.5);
+            assert!(ctx.content_rect().max.distance(input.max) * 3.0 < 0.5);
+        });
+    }
+    let size = egui::vec2(1080.0, 2400.0);
+    assert_eq!(surface_rect(size, [2400, 1080, 103, 0, 0, 72]).size(), size);
+}
+
 /// Smallest inset on any side, in points.
 pub const MIN_INSET: f32 = 16.0;
 /// Inset as a share of the screen's width (left and right) or height (top and bottom).

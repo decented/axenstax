@@ -5,11 +5,11 @@
 //! (a drag on an inventory slot is a tap or a move, not a scroll), so nothing past the top row
 //! of the bag could be moved. This lays the same window out to fit the screen instead: every
 //! slot (armour, off-hand, the crafting grid and its output, the 27-slot bag, the hotbar) and
-//! the Sort, Trash and Recipe Book buttons at once, with slots as large as the screen allows
+//! Explore, Sort, Trash and Recipe Book at once, with slots as large as the screen allows
 //! (at most the desktop's 48 points, at least [`MIN_SLOT`]).
 //!
 //! The geometry is pure (sizes in, sizes out) so it is unit-tested. A screen the desktop panel
-//! fits on gets `None` from [`compact_plan`] and keeps the layout it always had.
+//! fits on keeps it for mouse input. Tablets keep tap-sized buttons and no drag-paint.
 use super::*;
 
 /// The smallest a slot is drawn, in points: a thumb-sized target.
@@ -20,15 +20,15 @@ const MAX_SLOT: f32 = 48.0;
 const MARGIN: f32 = 8.0;
 /// A screen at least this big (in points) keeps the desktop layout.
 const DESKTOP_SCREEN: egui::Vec2 = egui::vec2(640.0, 700.0);
-const TITLE_H: f32 = 22.0;
+const TITLE_H: f32 = 44.0;
 const ROW_GAP: f32 = 6.0;
 /// The space between the bag and the hotbar.
 const HOTBAR_GAP: f32 = 8.0;
 /// The space between the crafting block and the bag when they sit side by side.
 const SIDE_GAP: f32 = 16.0;
 const ARROW_W: f32 = 16.0;
-const BUTTONS_H: f32 = 40.0;
-const BUTTON_WIDTHS: [f32; 3] = [84.0, 92.0, 118.0];
+const BUTTONS_H: f32 = 44.0;
+const BUTTON_WIDTHS: [f32; 3] = [70.0, 74.0, 118.0];
 const BUTTON_GAP: f32 = 6.0;
 
 fn buttons_width() -> f32 {
@@ -85,8 +85,8 @@ fn plan_size(slot: f32, gap: f32, side_by_side: bool, grid: usize, offhand: bool
 /// (what the desktop does, and the only one a portrait phone has width for) or crafting
 /// beside it (what a landscape phone has room for, at a bigger slot). At equal size, above.
 /// If even [`MIN_SLOT`] does not fit, it is used anyway in the arrangement that overflows less.
-pub(super) fn compact_plan(screen: egui::Vec2, grid: usize, offhand: bool) -> Option<CompactPlan> {
-    if screen.x >= DESKTOP_SCREEN.x && screen.y >= DESKTOP_SCREEN.y {
+pub(super) fn plan_for_input(screen: egui::Vec2, grid: usize, offhand: bool, touch: bool) -> Option<CompactPlan> {
+    if !touch && screen.x >= DESKTOP_SCREEN.x && screen.y >= DESKTOP_SCREEN.y {
         return None;
     }
     let room = screen - egui::Vec2::splat(2.0 * MARGIN);
@@ -252,9 +252,14 @@ pub(super) fn draw_compact(
             // Title.
             let title = if ui_state.is_table() { "Workbench" } else { "Crafting" };
             at(ui, title_rect, |ui| {
-                let align = if plan.side_by_side { egui::Align::Min } else { egui::Align::Center };
-                ui.with_layout(egui::Layout::top_down(align), |ui| {
+                ui.horizontal_centered(|ui| {
                     ui.label(egui::RichText::new(title).size(16.0).color(TITLE_COLOR).strong());
+                    if ui.add(egui::Button::new("Explore").min_size(egui::vec2(86.0, TITLE_H))).clicked() {
+                        out.click = ClickTarget::OpenExplorer;
+                    }
+                    if touch && ui.available_width() > 204.0 {
+                        ui.label("Tap to move · Hold to split");
+                    }
                 });
             });
 
@@ -351,7 +356,8 @@ pub(super) fn draw_compact(
                 }
             }
 
-            // Sort, Trash, Recipe Book.
+            // A short label still needs to fit beside touch padding.
+            ui.spacing_mut().button_padding.x = 6.0;
             let mut x = buttons_rect.left();
             let button_rect = |i: usize, x: f32| egui::Rect::from_min_size(egui::pos2(x, buttons_rect.top()), egui::vec2(BUTTON_WIDTHS[i], BUTTONS_H));
             let sort = egui::Button::new(egui::RichText::new("\u{2195} Sort").size(13.0).color(egui::Color32::from_rgb(200, 210, 230)))
@@ -389,6 +395,10 @@ pub(super) fn draw_compact(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn compact_plan(screen: egui::Vec2, grid: usize, offhand: bool) -> Option<CompactPlan> {
+        plan_for_input(screen, grid, offhand, false)
+    }
 
     const ONEPLUS: egui::Vec2 = egui::vec2(800.0, 360.0);
     const PIXEL: egui::Vec2 = egui::vec2(914.0, 411.0);

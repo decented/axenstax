@@ -5,6 +5,20 @@
 
 use winit::window::Window;
 
+/// winit reports Android Back as BrowserBack. Give egui the same press and
+/// release that the game's Escape handler sees, including when a text field or
+/// an inner lobby page owns the key. Desktop and browser navigation stay native.
+#[cfg(any(target_os = "android", test))]
+fn android_back_as_escape(events: &mut [egui::Event]) {
+    for event in events {
+        if let egui::Event::Key { key, .. } = event
+            && *key == egui::Key::BrowserBack
+        {
+            *key = egui::Key::Escape;
+        }
+    }
+}
+
 /// Wraps egui state for the game.
 pub struct EguiIntegration {
     pub ctx: egui::Context,
@@ -195,6 +209,17 @@ impl EguiIntegration {
     /// [`Self::end_frame_discard`]).
     pub fn begin_frame(&mut self, window: Option<&Window>) -> egui::RawInput {
         if let (Some(state), Some(window)) = (&mut self.state, window) {
+            #[cfg(target_os = "android")]
+            {
+                let size = window.inner_size();
+                let usable = crate::ui_safe_area::usable_surface(size.width, size.height);
+                let scale = window.scale_factor() as f32 * self.ctx.zoom_factor();
+                let input = state.egui_input_mut();
+                android_back_as_escape(&mut input.events);
+                input.safe_area_insets = Some(crate::ui_safe_area::egui_insets(
+                    egui::vec2(size.width as f32, size.height as f32), usable, scale,
+                ));
+            }
             state.take_egui_input(window)
         } else {
             #[cfg(test)]
@@ -551,6 +576,59 @@ pub(crate) mod touch_events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn android_back() -> egui::RawInput {
+        let mut raw = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 360.0))),
+            ..Default::default()
+        };
+        for pressed in [true, false] {
+            raw.events.push(egui::Event::Key {
+                key: egui::Key::BrowserBack,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        android_back_as_escape(&mut raw.events);
+        raw
+    }
+
+    #[test]
+    fn android_back_closes_one_lobby_layer_per_press() {
+        use crate::menu::{LobbyEscape, LobbyPage, MenuDialog, MenuState, lobby_escape};
+        #[cfg(not(target_arch = "wasm32"))]
+        let _root = crate::save::WorldsRootGuard::new("android-back-lobby");
+        let mut menu = MenuState::new();
+        menu.go(LobbyPage::Worlds);
+        menu.dialog = MenuDialog::ResetWorkshop;
+        let ctx = egui::Context::default();
+        for (action, page) in [
+            (LobbyEscape::ClosedDialog, LobbyPage::Worlds),
+            (LobbyEscape::LeaveToPage, LobbyPage::Home),
+        ] {
+            assert_eq!(lobby_escape(&mut menu), action);
+            ctx.begin_pass(android_back());
+            assert!(ctx.input(|i| i.key_pressed(egui::Key::Escape) && i.key_released(egui::Key::Escape)));
+            let host = crate::lobby_pages_ui::HostOnline { enabled: false, note: None };
+            let _ = crate::lobby_pages_ui::draw(&ctx, &mut menu, host);
+            let _ = ctx.end_pass();
+            assert_eq!(menu.page, page);
+        }
+        assert_eq!(lobby_escape(&mut menu), LobbyEscape::Quit);
+    }
+
+    #[test]
+    fn android_back_leaves_the_trials_gallery() {
+        let mut gallery = crate::trials_gallery_ui::GalleryState::default();
+        gallery.open_with(Default::default(), Vec::new());
+        let ctx = egui::Context::default();
+        ctx.begin_pass(android_back());
+        let _ = crate::trials_gallery_ui::draw(&ctx, &mut gallery, &[], false);
+        let _ = ctx.end_pass();
+        assert!(!gallery.is_open());
+    }
 
     #[test]
     fn icon_upload_side_reads_32x32_pack_correctly() {

@@ -11,18 +11,33 @@ impl crate::GameState {
             .as_ref()
             .is_some_and(|remote| remote.quest_view.is_some())
     }
+    /// Back and the visible Close button both request an authoritative close.
+    /// If we cannot reserve it, keep the view and any pending action intact.
+    /// Pause gives the player a way to resume or disconnect while waiting.
+    pub(crate) fn close_joined_quest_from_ui(&mut self) -> bool {
+        let Some(view) = self.remote_client.as_ref().and_then(|remote| remote.quest_view.as_ref()) else {
+            return false;
+        };
+        if !self.request_quest(view.target, view.incarnation, QuestOperation::Close) {
+            self.pause_game();
+        }
+        true
+    }
+
+    /// True once the shared flight owns the request. Only the host's reply
+    /// can change the quest view or settle that flight.
     pub(crate) fn request_quest(
         &mut self,
         target: u32,
         incarnation: u64,
         operation: QuestOperation,
-    ) {
+    ) -> bool {
         if self.players.is_empty()
             || self.players[0].is_dead()
             || self.pack_window_frozen(0)
             || self.handover_blocks_world_action()
         {
-            return;
+            return false;
         }
         // A refill change held through an earlier flight goes first (note 22).
         self.settle_held_auto_refill();
@@ -31,7 +46,7 @@ impl crate::GameState {
             .as_ref()
             .filter(|remote| remote.is_connected())
         else {
-            return;
+            return false;
         };
         let actor_respawns = remote.applied_actor_respawns();
         let external = remote.pack_retained_usage();
@@ -50,7 +65,7 @@ impl crate::GameState {
             )
             .is_err()
         {
-            return;
+            return false;
         }
         let slot = &self.players[0];
         for stack in slot
@@ -69,12 +84,12 @@ impl crate::GameState {
                     "A local Plan could not be saved; try again.".into(),
                     web_time::Instant::now() + web_time::Duration::from_secs(3),
                 ));
-                return;
+                return false;
             }
         }
         for body in self.sent_uses.private_plans() {
             if crate::plan_store::remember_checked(body, 0).is_err() {
-                return;
+                return false;
             }
         }
         let Some(raw) = crate::staged_window::MarkerWindow::try_capture_parts(
@@ -84,7 +99,7 @@ impl crate::GameState {
             &slot.crafting_ui.grid,
             &self.registry,
         ) else {
-            return;
+            return false;
         };
         let request = QuestRequest {
             actor_respawns,
@@ -99,8 +114,14 @@ impl crate::GameState {
             .expect("connected client checked")
             .reserve_quest_request(request)
         {
-            Ok(action) => self.send_request(crate::remote_client::Request::Action(action)),
-            Err(error) => log::debug!("Quest request waits: {error}"),
+            Ok(action) => {
+                self.send_request(crate::remote_client::Request::Action(action));
+                true
+            }
+            Err(error) => {
+                log::debug!("Quest request waits: {error}");
+                false
+            }
         }
     }
     pub(crate) fn apply_quest_result(&mut self, packet: &QuestResult) -> Result<(), String> {
@@ -143,7 +164,7 @@ impl crate::GameState {
         remote.quest_note = Some(packet.note);
         if open {
             self.release_cursor();
-        } else {
+        } else if !self.touch_suspended() {
             self.capture_cursor();
         }
         let message = crate::pack_client::refusal_message(mode, installs, packet.note == crate::quest_wire::QuestNote::Updated, packet.note.message());
@@ -178,7 +199,7 @@ impl crate::GameState {
             }
         }
         remote.quest_view = packet.view.clone();
-        if remote.quest_view.is_none() {
+        if remote.quest_view.is_none() && !self.touch_suspended() {
             self.capture_cursor();
         }
         Ok(())
@@ -266,7 +287,10 @@ impl crate::GameState {
             (DialogueAction::TurnIn, Some(terms)) if !pending => {
                 Some(QuestOperation::TurnIn { id: terms.id })
             }
-            (DialogueAction::Close, _) if !pending => Some(QuestOperation::Close),
+            (DialogueAction::Close, _) => {
+                self.close_joined_quest_from_ui();
+                return;
+            }
             _ => None,
         };
         if let Some(operation) = operation {

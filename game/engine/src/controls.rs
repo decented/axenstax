@@ -206,23 +206,24 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         title: "Moving",
         in_help_sheet: true,
         rows: &[
-            row("Left thumb stick", "Walk: push it to the edge to sprint", "touch_input.rs joystick (sprint at mag > 0.92)"),
+            row("Left thumb stick", "Drag to walk. Push to the edge to sprint.", "touch_input.rs joystick (sprint at mag > 0.92)"),
             row("Drag anywhere else", "Look around", "touch_input.rs TouchZone::Look"),
-            row("Jump button", "Jump (swim up in water)", "touch_input.rs ButtonKind::Jump"),
-            row("Sneak button (hold)", "Sneak: creep to a ledge without falling", "touch_input.rs ButtonKind::Sneak"),
+            row("Jump button", "Tap to jump. Hold to swim up. In Creative, double-tap to start or stop flying and hold to rise.", "touch_input.rs ButtonKind::Jump"),
+            row("Sneak button (hold)", "Creep to a ledge without falling, or descend while flying.", "touch_input.rs ButtonKind::Sneak"),
             row("View button", "Third-person camera", "touch_input.rs ButtonKind::Perspective -> camera_cycle"),
-            row("Zoom button (hold)", "Look through a spyglass (one in either hand)", "touch_input.rs ButtonKind::Zoom"),
-            row("Grapple button (shown with a hook in your off-hand)", "Fire the grappling hook, tap again to let go. Jump reels in, Sneak reels out", "touch_input.rs ButtonKind::Grapple"),
+            row("Zoom button (hold)", "Look through a spyglass held in either hand.", "touch_input.rs ButtonKind::Zoom"),
+            row("Grapple button", "With a hook in your off-hand, tap to fire and tap again to let go. Jump reels in and Sneak reels out.", "touch_input.rs ButtonKind::Grapple"),
         ],
     },
     ControlSection {
         title: "Building and items",
         in_help_sheet: true,
         rows: &[
-            row("Break button (hold)", "Break blocks: hold until it breaks", "touch_input.rs ButtonKind::Break"),
+            row("Break button (hold)", "Hold until the block breaks.", "touch_input.rs ButtonKind::Break"),
             row("Place button", "Place a block, use what you hold, open things", "touch_input.rs ButtonKind::Place"),
             row("Number slots along the bottom", "Choose the item in your hand", "touch_input.rs TouchZone::Hotbar"),
             row("Inventory button", "Open your inventory and crafting", "touch_input.rs ButtonKind::Inventory"),
+            row("Plan preview", "Turn rotates the Plan. Build confirms the site. Cancel puts the Plan away.", "touch_input.rs positioning_plan"),
             row("Off-hand box (left of the number slots)", "Tap to swap it with the item in your hand", "touch_input.rs TouchZone::Offhand"),
         ],
     },
@@ -230,6 +231,7 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         title: "Menus",
         in_help_sheet: true,
         rows: &[
+            row("Steps / Hide", "Read the Trial objective or put it away.", "touch_input.rs ButtonKind::Objective"),
             row("Pause button (top left)", "Pause menu", "touch_input.rs ButtonKind::Pause"),
             row("Chat button (top left)", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
         ],
@@ -278,10 +280,10 @@ pub fn help_sheet_text(layout: ControlsLayout, bindings: &Bindings) -> String {
 fn intro(layout: ControlsLayout) -> &'static str {
     match layout {
         ControlsLayout::Keyboard => {
-            "Mouse and keyboard. You can open this again any time: Esc, then Controls."
+            "For this guide, press Esc and choose Controls."
         }
         ControlsLayout::Touch => {
-            "Touch controls. You can open this again any time: Pause button, then Controls."
+            "To open this guide again, tap Pause, then Controls."
         }
     }
 }
@@ -291,61 +293,54 @@ fn intro(layout: ControlsLayout) -> &'static str {
 /// panel-closing chain (`GameState::close_topmost_ui_panel`), which is why it
 /// is not read here.
 pub fn show_controls_card(ctx: &egui::Context, layout: ControlsLayout, bindings: &Bindings) -> bool {
-    let gold = egui::Color32::from_rgb(255, 210, 130);
-    let mut close = false;
-    // Keep the card inside small (phone) screens: scroll the table, pin the button.
-    let max_h = (ctx.content_rect().height() * 0.65).max(220.0);
-
-    egui::Window::new("Controls")
-        .id(egui::Id::new("controls_card"))
-        .collapsible(false)
-        .resizable(false)
-        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
-        .show(ctx, |ui| {
-            ui.set_min_width(380.0);
-            ui.label(RichText::new(intro(layout)).size(12.0).weak());
-            ui.add_space(4.0);
-            egui::ScrollArea::vertical()
-                .max_height(max_h)
-                .auto_shrink([false, true])
-                .show(ui, |ui| {
-                    egui::CollapsingHeader::new("Survival field guide").default_open(false).show(ui, |ui| {
-                        ui.label("Gather wood, make a crafting table and tools, then find stone and food.");
-                        ui.label("In a Survival world with a pace, craft a Hearth from a campfire surrounded by eight cobblestone. Place it away from other Hearths and villages. Use it to read what your place needs.");
-                        ui.label("Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.");
-                        ui.label("For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.");
-                        ui.label("Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.");
-                        ui.label("Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.");
-                    });
-                    for (si, section) in sections(layout).iter().enumerate() {
-                        ui.add_space(6.0);
-                        ui.label(RichText::new(section.title).size(14.0).strong().color(gold));
-                        egui::Grid::new(("controls_card_grid", si))
-                            .num_columns(2)
-                            .spacing([18.0, 4.0])
-                            .show(ui, |ui| {
-                                for r in section.rows.iter().filter(|r| row_visible(r)) {
-                                    ui.label(RichText::new(r.keys_text(bindings)).strong().monospace());
-                                    ui.label(r.action);
-                                    ui.end_row();
-                                }
-                            });
-                    }
-                });
-            ui.add_space(10.0);
-            ui.vertical_centered(|ui| {
-                let btn = egui::Button::new(RichText::new("Got it").size(16.0))
-                    .min_size(egui::vec2(160.0, 36.0));
-                if ui.add(btn).clicked() {
-                    close = true;
+    let action = crate::menu::scrolling_panel(ctx, "Controls", "Got it", None, |ui| {
+        ui.label(RichText::new(intro(layout)).size(15.0).color(crate::brand::MUTED_TEXT));
+        egui::CollapsingHeader::new(RichText::new("Survival field guide").size(16.0).strong())
+            .default_open(false)
+            .show(ui, |ui| {
+                for line in [
+                    "Gather wood, make a crafting table and tools, then find stone and food.",
+                    "In a Survival world with a pace, craft a Hearth from a campfire surrounded by eight cobblestone. Place it away from other Hearths and villages. Use it to read what your place needs.",
+                    "Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.",
+                    "For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.",
+                    "Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.",
+                    "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.",
+                ] {
+                    ui.label(RichText::new(line).size(15.0));
                 }
             });
-        });
-
-    if ctx.input(|i| i.key_pressed(egui::Key::Enter)) {
-        close = true;
-    }
-    close
+        for section in sections(layout) {
+            ui.add_space(4.0);
+            ui.label(RichText::new(section.title).size(17.0).strong().color(crate::brand::LANTERN));
+            for row in section.rows.iter().filter(|r| row_visible(r)) {
+                let key = RichText::new(row.keys_text(bindings)).size(15.0).strong().color(crate::brand::STONE);
+                let action = RichText::new(row.action).size(15.0).color(crate::brand::MUTED_TEXT);
+                let width = ui.available_width();
+                if width < 460.0 {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.label(key);
+                        ui.label(action);
+                    });
+                } else {
+                    // Limit each column so a long binding or explanation wraps
+                    // inside the card. A Grid expands to its widest entry.
+                    ui.horizontal_top(|ui| {
+                        let left = width * 0.34;
+                        ui.vertical(|ui| {
+                            ui.set_width(left);
+                            ui.label(key);
+                        });
+                        ui.vertical(|ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(action);
+                        });
+                    });
+                }
+            }
+        }
+    });
+    action == crate::menu::PanelAction::Dismiss || ctx.input(|i| i.key_pressed(egui::Key::Enter))
 }
 
 #[cfg(test)]

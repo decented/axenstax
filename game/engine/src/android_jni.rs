@@ -14,7 +14,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use jni::JNIEnv;
-use jni::objects::{JObject, JString, JValue};
+use jni::objects::{JIntArray, JObject, JString, JValue};
 
 use crate::text_prompt::{PromptBackend, PromptKind, PromptPoll};
 
@@ -75,8 +75,20 @@ fn with_activity<T>(
     })
 }
 
+/// Dimensions and insets from one UI-thread layout, in physical pixels.
+pub(crate) fn window_edges() -> [i32; 6] {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    with_activity(&WARNED, "reading window insets", |env, act| {
+        let edges = JIntArray::from(env.call_method(act, "gameWindowEdges", "()[I", &[])?.l()?);
+        let mut result = [0; 6];
+        env.get_int_array_region(&edges, 0, &mut result)?;
+        Ok(result)
+    })
+    .unwrap_or_default()
+}
+
 /// The Android text prompt: `AxenstaxActivity.showTextPrompt` opens a dark
-/// AlertDialog with a one-line EditText on the UI thread; its dismiss listener
+/// AlertDialog with an EditText on the UI thread. Its dismiss listener
 /// (OK, Done/Enter, Cancel, Back or a tap outside) is the one place that posts
 /// the answer, into a synchronized field polled here.
 pub(crate) struct ActivityPrompt;

@@ -98,6 +98,18 @@ pub fn ghost_price_line(quote: &[(BlockId, u32)], registry: &BlockRegistry) -> S
     format!("Locks at the start: {}.", list.join(", "))
 }
 
+/// Bound the passive preview on touch. A long itemisation would cover the
+/// anchor and the action buttons. The next screen shows the entire list
+/// above Auto, which still checks that exact quote when pressed.
+pub(crate) fn preview_price_line(quote: &[(BlockId, u32)], registry: &BlockRegistry, touch: bool) -> String {
+    let full = ghost_price_line(quote, registry);
+    if !touch || full.chars().count() <= 74 {
+        return full;
+    }
+    let count: u64 = quote.iter().map(|&(_, n)| u64::from(n)).sum();
+    format!("Locks {count} blocks. Review materials before Auto.")
+}
+
 // ─── Capture dialog (Phase 5) ─────────────────────────────────────────
 
 /// Returned by `show_capture_dialog` to indicate what the player did
@@ -126,176 +138,59 @@ pub fn show_capture_dialog(
     parent_name: Option<&str>,
     registry: &BlockRegistry,
 ) -> CaptureDialogOutcome {
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("plan_capture_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    let panel_w = 540.0;
-    let panel_h = 460.0;
-    let origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
-    );
-
-    let mut outcome = CaptureDialogOutcome::InProgress;
-    let summary = material_summary(&pending.candidate.data);
-    let footprint = (
-        pending.candidate.data.width,
-        pending.candidate.data.depth,
-        pending.candidate.data.height,
-    );
-
-    egui::Area::new(egui::Id::new(("plan_capture", player_index)))
-        .fixed_pos(origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            let bg = egui::Rect::from_min_size(origin, egui::vec2(panel_w, panel_h));
-            ui.painter().rect_filled(
-                bg,
-                6.0,
-                egui::Color32::from_rgb(28, 30, 40),
-            );
-            ui.painter().rect_stroke(
-                bg,
-                6.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)),
-                egui::StrokeKind::Inside,
-            );
+    use crate::craft_ui::panel;
+    let mut confirmed = false;
+    let cancelled = panel::show(
+        ctx,
+        viewport,
+        egui::Id::new(("plan_capture", player_index)),
+        "Plan captured",
+        "Cancel",
+        egui::vec2(540.0, 460.0),
+        |ui| {
+            // Keep both actions on screen even when a long name, parent or
+            // materials list has to wrap on a phone.
+            let body_h = (ui.available_height() - 44.0 - ui.spacing().item_spacing.y).max(1.0);
+            panel::scroll(ui, false).max_height(body_h).show(ui, |ui| {
+                let plan = &mut pending.candidate.data;
+                ui.label(format!(
+                    "Footprint {} × {} × {} · {} blocks",
+                    plan.width, plan.depth, plan.height, plan.cells.len()
+                ));
+                if cfg!(target_os = "android") {
+                    crate::text_prompt::DraftField::PlanCapture(player_index).edit(ui, &mut plan.name);
+                } else {
+                    ui.label(egui::RichText::new("Name").strong());
+                    ui.add(egui::TextEdit::singleline(&mut plan.name)
+                        .desired_width(ui.available_width().min(380.0))
+                        .char_limit(crate::plan_claim::PLAN_NAME_CHARS));
+                }
+                if pending.parent_match.is_some() {
+                    let parent = parent_name.map(crate::display_text::plan_name)
+                        .unwrap_or_else(|| "an existing plan".to_string());
+                    ui.checkbox(&mut pending.mark_as_derivative, format!("Mark as derivative of «{parent}»"));
+                }
+                ui.label(egui::RichText::new("Plan uses").strong());
+                for (id, n) in material_summary(plan) {
+                    ui.add(egui::Label::new(format!("{n} × {}", display_block_name(registry, id))).wrap());
+                }
+            });
             ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new("\u{1F4DC} Plan captured")
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(230, 200, 120)),
-                );
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "Footprint: {}\u{00D7}{}\u{00D7}{} \u{2022} {} blocks",
-                        footprint.0,
-                        footprint.1,
-                        footprint.2,
-                        pending.candidate.data.cells.len()
-                    ))
-                    .size(13.0)
-                    .italics()
-                    .color(egui::Color32::from_rgb(170, 170, 200)),
-                );
-                ui.add_space(14.0);
+                confirmed = ui.add(
+                    egui::Button::new(egui::RichText::new("Confirm").size(15.0).strong())
+                        .min_size(egui::vec2(130.0, 44.0))
+                        .fill(egui::Color32::from_rgb(56, 98, 56)),
+                ).clicked();
             });
-
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.label(egui::RichText::new("Name:").size(15.0).strong());
-                ui.add_sized(
-                    [380.0, 26.0],
-                    egui::TextEdit::singleline(&mut pending.candidate.data.name)
-                        .char_limit(64),
-                );
-            });
-            ui.add_space(10.0);
-
-            // Save-As checkbox — only renders when a parent was detected.
-            if pending.parent_match.is_some() {
-                let parent_label = parent_name
-                    .map(crate::display_text::plan_name)
-                    .unwrap_or_else(|| "an existing plan".to_string());
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    if ui
-                        .checkbox(
-                            &mut pending.mark_as_derivative,
-                            format!("Mark as derivative of «{parent_label}»"),
-                        )
-                        .changed()
-                    {
-                        // No-op — `pending.mark_as_derivative` mutates
-                        // in-place via the checkbox.
-                    }
-                });
-                ui.add_space(8.0);
-            }
-
-            // Material summary — informational only at capture time
-            // (the player already gathered these blocks since this is
-            // a captured building they built). Keeps the player
-            // oriented about what kind of plan they're saving.
-            ui.horizontal(|ui| {
-                ui.add_space(20.0);
-                ui.label(
-                    egui::RichText::new("Plan uses:")
-                        .size(13.0)
-                        .color(egui::Color32::from_rgb(200, 200, 200)),
-                );
-            });
-            let preview: Vec<String> = summary
-                .iter()
-                .take(4)
-                .map(|(id, n)| format!("{n}\u{00D7} {}", display_block_name(registry, *id)))
-                .collect();
-            let suffix = if summary.len() > 4 {
-                format!(" + {} more", summary.len() - 4)
-            } else {
-                String::new()
-            };
-            ui.horizontal(|ui| {
-                ui.add_space(34.0);
-                ui.label(
-                    egui::RichText::new(format!("{}{suffix}", preview.join(", ")))
-                        .size(12.0)
-                        .italics()
-                        .color(egui::Color32::from_rgb(180, 180, 180)),
-                );
-            });
-            ui.add_space(18.0);
-
-            ui.horizontal(|ui| {
-                let button_w = 130.0;
-                let gap = 16.0;
-                let centre_offset = (panel_w - (button_w * 2.0 + gap)) / 2.0;
-                ui.add_space(centre_offset);
-                if ui
-                    .add_sized(
-                        [button_w, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new("Cancel").size(15.0),
-                        ),
-                    )
-                    .clicked()
-                {
-                    outcome = CaptureDialogOutcome::Cancelled;
-                }
-                ui.add_space(gap);
-                if ui
-                    .add_sized(
-                        [button_w, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new("Confirm").size(15.0).strong(),
-                        )
-                        .fill(egui::Color32::from_rgb(80, 130, 80)),
-                    )
-                    .clicked()
-                {
-                    outcome = CaptureDialogOutcome::Confirmed;
-                }
-            });
-        });
-
-    outcome
+        },
+    );
+    if cancelled {
+        CaptureDialogOutcome::Cancelled
+    } else if confirmed {
+        CaptureDialogOutcome::Confirmed
+    } else {
+        CaptureDialogOutcome::InProgress
+    }
 }
 
 // ─── Inspect dialog (Phase 7) ─────────────────────────────────────────
@@ -340,6 +235,7 @@ impl NameDraft {
     pub fn for_window(held: &mut Option<NameDraft>, whom: crate::persona_bound::Stamp, slot: usize) -> &mut NameDraft {
         let for_whom = (whom, slot);
         if !matches!(held, Some(d) if d.for_whom == for_whom) {
+            crate::text_prompt::invalidate_draft();
             *held = Some(NameDraft { for_whom, seeded: None, buffer: String::new() });
         }
         held.as_mut().expect("just kept")
@@ -386,11 +282,7 @@ pub fn show_inspect_dialog(
     // never taller than it: what does not fit (the footprint and the contents list) scrolls, so Close and
     // Place in world stay inside the frame and on screen (device check 2026-12-11: the Railway Station's list
     // ran out of a 1,028-pixel window and took both buttons with it).
-    let ppp = ctx.pixels_per_point().max(1.0);
-    let view = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
-        egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
-    );
+    let view = crate::craft_ui::viewport_points(ctx, viewport);
     let panel_w = INSPECT_PANEL_W.min(view.width() - 2.0 * INSPECT_MARGIN);
     let panel_max_h = (view.height() - 2.0 * INSPECT_MARGIN).max(INSPECT_FOOTER_H + 80.0);
     ctx.layer_painter(egui::LayerId::new(
@@ -426,6 +318,7 @@ pub fn show_inspect_dialog(
             egui::ScrollArea::vertical()
                 .id_salt(("plan_inspect_body", player_index))
                 .max_height(body_h)
+                .min_scrolled_height(1.0)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
             ui.vertical_centered(|ui| {
@@ -481,20 +374,24 @@ pub fn show_inspect_dialog(
                 // pressed (seeded again whenever the Plan's own name changes). S11b (S11-05).
                 let id = egui::Id::new(("plan_name_copy", player_index));
                 if draft.seeded.as_deref() != Some(plan.name.as_str()) {
+                    crate::text_prompt::invalidate_draft();
                     draft.seeded = Some(plan.name.clone());
                     draft.buffer = plan.name.clone();
                     // The field keeps its own undo history in egui's memory, apart from the draft: a fresh
                     // draft starts with none, so undo cannot bring back text typed before it.
                     egui::text_edit::TextEditState::default().store(ui.ctx(), id);
                 }
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.add(
-                        egui::TextEdit::singleline(&mut draft.buffer)
-                            .id(id)
-                            .char_limit(crate::plan_claim::PLAN_NAME_CHARS)
-                            .desired_width(300.0),
-                    );
+                ui.vertical(|ui| {
+                    if cfg!(target_os = "android") {
+                        crate::text_prompt::DraftField::PlanCopy(player_index).edit(ui, &mut draft.buffer);
+                    } else {
+                        ui.add(
+                            egui::TextEdit::singleline(&mut draft.buffer)
+                                .id(id)
+                                .char_limit(crate::plan_claim::PLAN_NAME_CHARS)
+                                .desired_width(ui.available_width().min(300.0)),
+                        );
+                    }
                     if ui.button(egui::RichText::new(crate::plan_claim::NAME_YOUR_COPY).size(13.0)).clicked() {
                         outcome = InspectDialogOutcome::Rename(draft.buffer.clone());
                     }
@@ -503,7 +400,7 @@ pub fn show_inspect_dialog(
             }
             // Tier 3 S11 H3b-2 (B §3.3) — "Save to file": the file carries no name, no key and no world.
             if maker.save_to_file {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.add_space(20.0);
                     if ui.button(egui::RichText::new(SAVE_TO_FILE).size(13.0)).clicked() {
                         outcome = InspectDialogOutcome::SaveToFile;
@@ -561,33 +458,33 @@ pub fn show_inspect_dialog(
                 });
             let footer_top = ui.cursor().top();
             if !is_creative {
-                ui.horizontal(|ui| {
-                    ui.add_space(20.0);
-                    ui.label(
+                ui.vertical_centered(|ui| {
+                    ui.add(egui::Label::new(
                         egui::RichText::new("Where you place it decides how much of this you bring.")
                             .size(12.0)
                             .italics()
                             .color(egui::Color32::from_rgb(140, 140, 180)),
-                    );
+                    ).wrap());
                 });
             }
             ui.add_space(20.0);
 
             ui.horizontal(|ui| {
-                let button_w = 130.0;
-                let gap = 16.0;
-                let centre_offset = (panel_w - (button_w * 2.0 + gap)) / 2.0;
+                let gap = 12.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                let button_w = ((ui.available_width() - gap - 8.0) / 2.0).min(130.0);
+                let button_h = ui.spacing().interact_size.y.max(34.0);
+                let centre_offset = (ui.available_width() - (button_w * 2.0 + gap)) / 2.0;
                 ui.add_space(centre_offset);
                 if ui
                     .add_sized(
-                        [button_w, 34.0],
+                        [button_w, button_h],
                         egui::Button::new(egui::RichText::new("Close").size(15.0)),
                     )
                     .clicked()
                 {
                     outcome = InspectDialogOutcome::Closed;
                 }
-                ui.add_space(gap);
                 let place_button = egui::Button::new(
                     egui::RichText::new("Place in world")
                         .size(15.0)
@@ -604,7 +501,7 @@ pub fn show_inspect_dialog(
                     egui::Color32::from_rgb(60, 60, 70)
                 });
                 let resp = ui.add_enabled_ui(can_place, |ui| {
-                    ui.add_sized([button_w, 34.0], place_button)
+                    ui.add_sized([button_w, button_h], place_button)
                 });
                 if resp.inner.clicked() {
                     outcome = InspectDialogOutcome::PlaceClicked;
@@ -1207,6 +1104,9 @@ mod tests {
             (egui::vec2(1280.0, 720.0), 1.0, false),
             (egui::vec2(800.0, 360.0), 3.0, true),
             (egui::vec2(412.0, 915.0), 2.625, true),
+            (egui::vec2(320.0, 568.0), 2.0, true),
+            (egui::vec2(1024.0, 768.0), 2.0, true),
+            (egui::vec2(768.0, 1024.0), 2.0, true),
         ] {
             let ctx = egui::Context::default();
             crate::egui_integration::configure_style_for(&ctx, phone);
@@ -1426,6 +1326,10 @@ mod tests {
         let rows = [(block::STONE, 3u32), (block::DIRT, 1u32), (block::OAK_PLANKS, 0u32)];
         assert_eq!(ghost_price_line(&rows, &reg), "Locks at the start: 3\u{00D7} Stone, 1\u{00D7} Dirt.");
         assert!(block::STONE < block::DIRT, "the pinned order is block-id order");
+        assert_eq!(preview_price_line(&rows, &reg, true), ghost_price_line(&rows, &reg));
+        let many = [(block::OAK_PLANKS, 6); 9];
+        assert_eq!(preview_price_line(&many, &reg, true), "Locks 54 blocks. Review materials before Auto.");
+        assert_eq!(preview_price_line(&many, &reg, false), ghost_price_line(&many, &reg));
     }
 
     // ─── Tier 3 S6a decision 10: the plaque window ──────────────────────

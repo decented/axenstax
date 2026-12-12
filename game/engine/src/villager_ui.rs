@@ -10,8 +10,9 @@
 //! (Phase 6). The dialogue itself only needs a description string + a
 //! per-action callback flag.
 
-
+use crate::brand;
 use crate::villager::{Profession, VillagerComponent};
+use egui::{Color32, RichText};
 
 /// Maximum distance (blocks) at which a right-click can open the dialogue.
 pub const INTERACT_RANGE: f32 = 4.0;
@@ -42,6 +43,114 @@ pub enum DialogueMode {
     ReadyToTurnIn,
 }
 
+/// Every dialogue has a scrolling story and a fixed row or column of
+/// choices. The final choice always leaves without making a commitment.
+#[derive(Clone, Copy, Hash)]
+enum Panel {
+    Villager,
+    Welcome,
+    Mission,
+}
+
+/// A missing action keeps the choice visible but disabled.
+type Choice<A> = (&'static str, Option<A>, Color32);
+
+fn dialogue<A: Copy>(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player: usize,
+    kind: Panel,
+    page: impl std::hash::Hash,
+    buttons: &[Choice<A>],
+    story: impl FnOnce(&mut egui::Ui),
+) -> Option<A> {
+    let area = crate::craft_ui::viewport_points(ctx, viewport);
+    if area.width() <= 32.0 || area.height() <= 32.0 {
+        return None;
+    }
+    let (cap, button_width) = match kind {
+        Panel::Villager => (egui::vec2(480.0, 260.0), 100.0_f32),
+        Panel::Welcome => (egui::vec2(480.0, 300.0), 260.0),
+        Panel::Mission => (egui::vec2(520.0, 320.0), 300.0),
+    };
+    let panel = egui::Rect::from_center_size(area.center(), area.shrink(8.0).size().min(cap));
+    let inner = panel.shrink(8.0);
+    let id = egui::Id::new(("dialogue", kind, player));
+    ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Background,
+        id.with("shade"),
+    ))
+    .rect_filled(area, 0.0, Color32::from_black_alpha(180));
+
+    // Keep Satoshi's longer choices stacked unless a short, wide seat
+    // needs that second row for his words. Stack the villager choices
+    // on a narrow split screen where even "Decline" would wrap.
+    let stacked = match kind {
+        Panel::Villager => inner.width() < 240.0 && inner.height() >= 188.0,
+        _ => inner.width() < 368.0 || inner.height() >= 264.0,
+    };
+    let count = buttons.len() as f32;
+    let (cols, rows) = if stacked { (1.0, count) } else { (count, 1.0) };
+    let gap = 8.0;
+    let width = button_width
+        .min((inner.width() - gap * (cols - 1.0)) / cols)
+        .max(1.0);
+    let height = ((inner.height() - gap * (rows - 1.0)) / rows).clamp(1.0, 44.0);
+    let left = inner.center().x - (cols * width + gap * (cols - 1.0)) / 2.0;
+    let top = inner.bottom() - (rows * height + gap * (rows - 1.0));
+    let mut body = inner;
+    body.max.y = top - gap;
+
+    let mut picked = None;
+    egui::Area::new(id)
+        .fixed_pos(panel.min)
+        .default_size(panel.size())
+        .constrain(false)
+        .order(egui::Order::Middle)
+        .show(ctx, |ui| {
+            ui.set_min_size(panel.size());
+            ui.set_max_size(panel.size());
+            ui.set_clip_rect(panel);
+            ui.painter().rect_filled(panel, 8.0, brand::SURFACE);
+            ui.painter().rect_stroke(
+                panel,
+                8.0,
+                egui::Stroke::new(1.5_f32, brand::SKY),
+                egui::StrokeKind::Inside,
+            );
+            if body.is_positive() {
+                let mut content = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                content.set_clip_rect(body);
+                content.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                // Each new offer or mission starts at its heading.
+                crate::craft_ui::panel::scroll(&content, false)
+                    .id_salt(page)
+                    .show(&mut content, |ui| {
+                        ui.vertical_centered(story);
+                    });
+            }
+            for (n, &(label, action, colour)) in buttons.iter().enumerate() {
+                let step = if stacked {
+                    egui::vec2(0.0, height + gap)
+                } else {
+                    egui::vec2(width + gap, 0.0)
+                };
+                let origin = egui::pos2(left, top) + step * n as f32;
+                let rect = egui::Rect::from_min_size(origin, egui::vec2(width, height));
+                let mut slot = ui.new_child(egui::UiBuilder::new().id_salt(label).max_rect(rect));
+                slot.spacing_mut().button_padding.x = 6.0;
+                let choice =
+                    egui::Button::new(RichText::new(label).size(15.0).color(Color32::WHITE))
+                        .min_size(rect.size())
+                        .fill(colour);
+                if slot.add_enabled(action.is_some(), choice).clicked() {
+                    picked = action;
+                }
+            }
+        });
+    picked
+}
+
 /// Render the villager dialogue overlay for the given player. Returns the
 /// action the player picked this frame (if any). The caller is responsible
 /// for translating `Accept` / `Decline` into state changes; the UI is pure.
@@ -67,245 +176,78 @@ pub fn draw_villager_dialogue(
     raid_banner: Option<&str>,
     defender_leaderboard: Option<&str>,
 ) -> DialogueAction {
-    // Dim the world behind the dialogue with a Background-order layer
-    // (same pattern as the crafting UI overlay after the Spec 19 fix).
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("villager_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    // Centred dialogue panel: 480×220.
-    let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 240.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - 110.0,
-    );
-    let mut action = DialogueAction::None;
-    egui::Area::new(egui::Id::new(("villager_dialogue", player_index)))
-        .fixed_pos(panel_origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            // Pin both min + max width (Spec 5 §3.6 rendering pitfall — pin
-            // width before children layout, otherwise vertical_centered's
-            // children collapse).
-            ui.set_min_width(480.0);
-            ui.set_max_width(480.0);
-
-            // Panel background.
-            let bg_rect = egui::Rect::from_min_size(
-                panel_origin,
-                egui::vec2(480.0, 220.0),
+    let close = ("Close", Some(DialogueAction::Close), brand::DEEP_ROCK);
+    let choices: &[_] = match mode {
+        DialogueMode::Offer => &[
+            (
+                "Accept",
+                quest_summary.map(|_| DialogueAction::Accept),
+                brand::FOREST,
+            ),
+            (
+                "Decline",
+                quest_summary.map(|_| DialogueAction::Decline),
+                Color32::from_rgb(140, 80, 60),
+            ),
+            close,
+        ],
+        DialogueMode::InProgress => &[close],
+        DialogueMode::ReadyToTurnIn => &[
+            ("Turn in", Some(DialogueAction::TurnIn), brand::FOREST),
+            close,
+        ],
+    };
+    dialogue(
+        ctx,
+        viewport,
+        player_index,
+        Panel::Villager,
+        (villager_label, mode as u8, quest_summary),
+        choices,
+        |ui| {
+            ui.label(
+                RichText::new(villager_label)
+                    .size(22.0)
+                    .strong()
+                    .color(brand::LANTERN),
             );
-            ui.painter().rect_filled(
-                bg_rect,
-                6.0,
-                egui::Color32::from_rgb(28, 30, 40),
+            ui.label(
+                RichText::new(profession.name())
+                    .size(15.0)
+                    .italics()
+                    .color(brand::MUTED_TEXT),
             );
-            ui.painter().rect_stroke(
-                bg_rect,
-                6.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(120, 170, 255)),
-                egui::StrokeKind::Inside,
-            );
-
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                // Villager name (Phase 13 may swap in nicer names from
-                // the tester's playtest).
+            // The raid bounty takes precedence over the routine offer.
+            if let Some(banner) = raid_banner {
                 ui.label(
-                    egui::RichText::new(villager_label)
-                        .size(22.0)
+                    RichText::new(banner)
+                        .size(15.0)
                         .strong()
-                        .color(egui::Color32::from_rgb(220, 200, 120)),
+                        .color(Color32::from_rgb(245, 145, 100)),
                 );
-                ui.add_space(2.0);
+            }
+            ui.add_space(6.0);
+            let preview = quest_summary.unwrap_or(
+                "No quest right now. Come back when you've helped others in the village.",
+            );
+            ui.label(RichText::new(preview).size(15.0).color(brand::STONE));
+            if let Some(line) = gossip_line {
                 ui.label(
-                    egui::RichText::new(profession.name())
+                    RichText::new(format!("“{line}”"))
                         .size(15.0)
                         .italics()
-                        .color(egui::Color32::from_rgb(170, 170, 200)),
+                        .color(brand::MUTED_TEXT),
                 );
-                // Spec 22 Phase 9 — raid bounty banner sits at the
-                // top of the dialogue so the kid sees the offer
-                // before the routine quest summary. Red tint so it
-                // reads as urgent.
-                if let Some(banner) = raid_banner {
-                    ui.add_space(10.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(banner)
-                                .size(14.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(220, 110, 80)),
-                        )
-                        .wrap(),
-                    );
-                }
-                ui.add_space(18.0);
-
-                // Quest preview line. Wrapping protects against unusually long
-                // summaries (Phase 6 keeps them under ~340 px today but T1.5
-                // adds longer item names; the panel is 480 wide so wrap fits
-                // two lines comfortably).
-                let preview = quest_summary.unwrap_or(
-                    "No quest right now. Come back when you've helped others \
-                     in the village.",
-                );
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(preview)
-                            .size(15.0)
-                            .color(egui::Color32::from_rgb(220, 220, 220)),
-                    )
-                    .wrap(),
-                );
-
-                // Spec 19 gossip-extension line. Italicised + dimmer than the
-                // quest text so the player reads it as ambient flavour, not as
-                // a quest objective. Only render when set — a freshly-spawned
-                // villager has gossip_line=None for ~5 min of game time before
-                // the daily-tick refresh fires.
-                if let Some(line) = gossip_line {
-                    ui.add_space(10.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(format!("\u{201C}{line}\u{201D}"))
-                                .size(13.0)
-                                .italics()
-                                .color(egui::Color32::from_rgb(160, 160, 180)),
-                        )
-                        .wrap(),
-                    );
-                }
-
-                // Spec 22 Phase 18 — defender leaderboard line. Pure
-                // social signal; renders below the gossip line in a
-                // distinct warm-gold tint so the player reads it as
-                // an honour roll, not as ambient flavour. Only when
-                // the village has actually been defended at least
-                // once.
-                if let Some(roll) = defender_leaderboard {
-                    ui.add_space(6.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(roll)
-                                .size(13.0)
-                                .color(egui::Color32::from_rgb(220, 200, 120)),
-                        )
-                        .wrap(),
-                    );
-                }
-
-                ui.add_space(20.0);
-
-                ui.horizontal(|ui| {
-                    // Centre the buttons inside the 480-wide panel. Button
-                    // set depends on the dialogue mode.
-                    let button_w = 100.0;
-                    let gap = 10.0;
-                    let n_buttons: u32 = match mode {
-                        DialogueMode::Offer => 3,
-                        DialogueMode::InProgress => 1,
-                        DialogueMode::ReadyToTurnIn => 2,
-                    };
-                    let total = button_w * n_buttons as f32
-                        + gap * (n_buttons.saturating_sub(1) as f32);
-                    ui.add_space((ui.available_width() - total).max(0.0) / 2.0);
-
-                    match mode {
-                        DialogueMode::Offer => {
-                            let accept = egui::Button::new(
-                                egui::RichText::new("Accept")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(60, 140, 70));
-                            if ui.add_enabled(quest_summary.is_some(), accept).clicked() {
-                                action = DialogueAction::Accept;
-                            }
-                            ui.add_space(gap);
-
-                            let decline = egui::Button::new(
-                                egui::RichText::new("Decline")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(140, 80, 60));
-                            if ui.add_enabled(quest_summary.is_some(), decline).clicked() {
-                                action = DialogueAction::Decline;
-                            }
-                            ui.add_space(gap);
-
-                            let close = egui::Button::new(
-                                egui::RichText::new("Close")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(80, 80, 100));
-                            if ui.add(close).clicked() {
-                                action = DialogueAction::Close;
-                            }
-                        }
-                        DialogueMode::InProgress => {
-                            let close = egui::Button::new(
-                                egui::RichText::new("Close")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(80, 80, 100));
-                            if ui.add(close).clicked() {
-                                action = DialogueAction::Close;
-                            }
-                        }
-                        DialogueMode::ReadyToTurnIn => {
-                            let turn_in = egui::Button::new(
-                                egui::RichText::new("Turn in")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(70, 150, 90));
-                            if ui.add(turn_in).clicked() {
-                                action = DialogueAction::TurnIn;
-                            }
-                            ui.add_space(gap);
-                            let close = egui::Button::new(
-                                egui::RichText::new("Close")
-                                    .size(15.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .min_size(egui::vec2(button_w, 32.0))
-                            .fill(egui::Color32::from_rgb(80, 80, 100));
-                            if ui.add(close).clicked() {
-                                action = DialogueAction::Close;
-                            }
-                        }
-                    }
-                });
-            });
-        });
-
-    action
+            }
+            if let Some(roll) = defender_leaderboard {
+                ui.label(RichText::new(roll).size(15.0).color(brand::LANTERN));
+            }
+        },
+    )
+    .unwrap_or(DialogueAction::None)
 }
 
-/// Render Satoshi's warm, fully-scripted onboarding dialogue. Returns the
-/// action the player picked this frame. Pure UI — the caller applies state
-/// changes. `nudge_labels` are the play-nudge options (used only in the `Nudge`
-/// view; pass an empty slice otherwise). Never mentions sats/earning/money;
-/// always offers a single-input dismissal and never seizes the player's input.
+/// The caller applies the picked action. Satoshi always offers a single-input dismissal.
 pub fn draw_satoshi_dialogue(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -316,132 +258,81 @@ pub fn draw_satoshi_dialogue(
 ) -> crate::satoshi::SatoshiAction {
     use crate::satoshi::{self, SatoshiAction, SatoshiView};
 
-    // Dim the world behind the dialogue (same pattern as the villager overlay).
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
+    let dismiss = (
+        satoshi::SATOSHI_DISMISS_LABEL,
+        Some(SatoshiAction::Dismiss),
+        brand::DEEP_ROCK,
     );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("satoshi_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    // Primary line + an optional italic follow-up.
-    let (body, secondary): (&str, Option<&str>) = match view {
+    let choices: &[_] = match view {
+        SatoshiView::Greeting => &[
+            (
+                satoshi::SATOSHI_GIFT_LABEL,
+                Some(SatoshiAction::TakeGift),
+                brand::FOREST,
+            ),
+            dismiss,
+        ],
+        SatoshiView::SchematicOffer => &[
+            (
+                satoshi::SATOSHI_SCHEMATIC_LABEL,
+                Some(SatoshiAction::TakeSchematic),
+                brand::SURFACE_SELECTED,
+            ),
+            dismiss,
+        ],
+        SatoshiView::Idle => &[dismiss],
+    };
+    let (body, secondary) = match view {
         SatoshiView::Greeting => (satoshi::SATOSHI_GREETING, Some(satoshi::SATOSHI_GIFT_LINE)),
-        SatoshiView::SchematicOffer => {
-            if is_creative {
-                (satoshi::SATOSHI_CREATIVE_GREETING, Some(satoshi::SATOSHI_SCHEMATIC_LINE))
-            } else {
-                (satoshi::SATOSHI_SCHEMATIC_LINE, None)
-            }
-        }
+        SatoshiView::SchematicOffer if is_creative => (
+            satoshi::SATOSHI_CREATIVE_GREETING,
+            Some(satoshi::SATOSHI_SCHEMATIC_LINE),
+        ),
+        SatoshiView::SchematicOffer => (satoshi::SATOSHI_SCHEMATIC_LINE, None),
         SatoshiView::Idle => (satoshi::SATOSHI_RETURN_LINE, None),
     };
-
-    let panel_w = 480.0;
-    let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - 130.0,
-    );
-    let mut action = SatoshiAction::None;
-    egui::Area::new(egui::Id::new(("satoshi_dialogue", player_index)))
-        .fixed_pos(panel_origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
+    dialogue(
+        ctx,
+        viewport,
+        player_index,
+        Panel::Welcome,
+        (view as u8, is_creative),
+        choices,
+        |ui| {
+            satoshi_heading(ui);
+            ui.label(RichText::new(body).size(15.0).color(brand::STONE));
+            if let Some(line) = secondary {
                 ui.label(
-                    egui::RichText::new(satoshi::SATOSHI_NAME)
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(240, 210, 120)),
+                    RichText::new(line)
+                        .size(15.0)
+                        .italics()
+                        .color(Color32::from_rgb(180, 200, 170)),
                 );
-                ui.add_space(12.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(body)
-                            .size(15.0)
-                            .color(egui::Color32::from_rgb(225, 225, 225)),
-                    )
-                    .wrap(),
+            }
+            if let Some(line) = ambient {
+                ui.label(
+                    RichText::new(line)
+                        .size(15.0)
+                        .italics()
+                        .color(Color32::from_rgb(190, 215, 175)),
                 );
-                if let Some(line) = secondary {
-                    ui.add_space(8.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(line)
-                                .size(14.0)
-                                .italics()
-                                .color(egui::Color32::from_rgb(180, 200, 170)),
-                        )
-                        .wrap(),
-                    );
-                }
-                // The gardener's ambient line, when he stands in a grey or a
-                // blooming place (living world D17).
-                if let Some(line) = ambient {
-                    ui.add_space(8.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(line)
-                                .size(14.0)
-                                .italics()
-                                .color(egui::Color32::from_rgb(190, 215, 175)),
-                        )
-                        .wrap(),
-                    );
-                }
-                ui.add_space(16.0);
-
-                // One vertical button per choice — always a dismissal last.
-                let button = |ui: &mut egui::Ui, text: &str, fill: egui::Color32| -> bool {
-                    ui.add_sized(
-                        [260.0, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new(text).size(15.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(fill),
-                    )
-                    .clicked()
-                };
-
-                match view {
-                    SatoshiView::Greeting => {
-                        if button(ui, satoshi::SATOSHI_GIFT_LABEL, egui::Color32::from_rgb(60, 140, 70)) {
-                            action = SatoshiAction::TakeGift;
-                        }
-                        ui.add_space(8.0);
-                    }
-                    SatoshiView::SchematicOffer => {
-                        if button(ui, satoshi::SATOSHI_SCHEMATIC_LABEL, egui::Color32::from_rgb(70, 120, 160)) {
-                            action = SatoshiAction::TakeSchematic;
-                        }
-                        ui.add_space(8.0);
-                    }
-                    SatoshiView::Idle => {}
-                }
-                if button(ui, satoshi::SATOSHI_DISMISS_LABEL, egui::Color32::from_rgb(80, 80, 100)) {
-                    action = SatoshiAction::Dismiss;
-                }
-                ui.add_space(14.0);
-            });
-        });
-    action
+            }
+        },
+    )
+    .unwrap_or(SatoshiAction::None)
 }
 
-/// Test Lab — Satoshi hands the player one playtest mission at a time (from the
-/// ranked `test_board` registry) and takes a one-tap verdict back. `item` is the
-/// current mission, or `None` when the list is exhausted. `note` is the optional
-/// free-text bound to a "what happened?" field. Returns the player's pick.
+fn satoshi_heading(ui: &mut egui::Ui) {
+    ui.label(
+        RichText::new(crate::satoshi::SATOSHI_NAME)
+            .size(22.0)
+            .strong()
+            .color(brand::LANTERN),
+    );
+}
+
+/// Satoshi offers one playtest mission at a time. The player can skip it
+/// or leave. An exhausted board has only a dismissal.
 pub fn draw_satoshi_mission(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -452,111 +343,59 @@ pub fn draw_satoshi_mission(
 ) -> crate::satoshi::MissionAction {
     use crate::satoshi::{self, MissionAction};
 
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("satoshi_mission_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    let panel_w = 520.0;
-    let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - 160.0,
-    );
-    let mut action = MissionAction::None;
-    egui::Area::new(egui::Id::new(("satoshi_mission", player_index)))
-        .fixed_pos(panel_origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
+    let choices: &[_] = if item.is_some() {
+        &[
+            (
+                "Next one",
+                Some(MissionAction::Skip),
+                brand::SURFACE_SELECTED,
+            ),
+            (
+                "I'll come back",
+                Some(MissionAction::Close),
+                brand::DEEP_ROCK,
+            ),
+        ]
+    } else {
+        &[("Thanks, Satoshi", Some(MissionAction::Close), brand::FOREST)]
+    };
+    dialogue(
+        ctx,
+        viewport,
+        player_index,
+        Panel::Mission,
+        (idx, item.map(|it| &it.ref_id)),
+        choices,
+        |ui| {
+            satoshi_heading(ui);
+            if let Some(it) = item {
                 ui.label(
-                    egui::RichText::new(satoshi::SATOSHI_NAME)
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(240, 210, 120)),
+                    RichText::new(format!(
+                        "Could you try this for me?  ({} of {total})",
+                        idx + 1
+                    ))
+                    .size(15.0)
+                    .color(Color32::from_rgb(150, 200, 255)),
                 );
-                ui.add_space(10.0);
-
-                let button = |ui: &mut egui::Ui, text: &str, fill: egui::Color32| -> bool {
-                    ui.add_sized(
-                        [300.0, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new(text).size(15.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(fill),
-                    )
-                    .clicked()
-                };
-
-                match item {
-                    Some(it) => {
-                        ui.label(
-                            egui::RichText::new(format!("Could you try this for me?  ({} of {total})", idx + 1))
-                                .size(13.0)
-                                .color(egui::Color32::from_rgb(150, 200, 255)),
-                        );
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(&it.title)
-                                    .size(17.0)
-                                    .strong()
-                                    .color(egui::Color32::from_rgb(235, 235, 235)),
-                            )
-                            .wrap(),
-                        );
-                        if !it.summary.is_empty() {
-                            ui.add_space(6.0);
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(&it.summary)
-                                        .size(14.0)
-                                        .color(egui::Color32::from_rgb(200, 200, 200)),
-                                )
-                                .wrap(),
-                            );
-                        }
-                        ui.add_space(14.0);
-
-                        if button(ui, "Next one", egui::Color32::from_rgb(80, 80, 100)) {
-                            action = MissionAction::Skip;
-                        }
-                        ui.add_space(8.0);
-                        if button(ui, "I'll come back", egui::Color32::from_rgb(60, 60, 75)) {
-                            action = MissionAction::Close;
-                        }
-                    }
-                    None => {
-                        ui.add(
-                            egui::Label::new(
-                                egui::RichText::new(satoshi::SATOSHI_MISSIONS_DONE)
-                                    .size(15.0)
-                                    .color(egui::Color32::from_rgb(225, 225, 225)),
-                            )
-                            .wrap(),
-                        );
-                        ui.add_space(16.0);
-                        if button(ui, "Thanks, Satoshi", egui::Color32::from_rgb(60, 140, 70)) {
-                            action = MissionAction::Close;
-                        }
-                    }
+                ui.label(
+                    RichText::new(&it.title)
+                        .size(17.0)
+                        .strong()
+                        .color(brand::STONE),
+                );
+                if !it.summary.is_empty() {
+                    ui.label(RichText::new(&it.summary).size(15.0).color(brand::STONE));
                 }
-                ui.add_space(14.0);
-            });
-        });
-    action
+            } else {
+                ui.label(
+                    RichText::new(satoshi::SATOSHI_MISSIONS_DONE)
+                        .size(15.0)
+                        .color(brand::STONE),
+                );
+            }
+        },
+    )
+    .unwrap_or(MissionAction::None)
 }
 
 /// Format a villager's display label. For Phase 5 we use the entity's stable
@@ -578,6 +417,218 @@ pub fn villager_label(entity: hecs::Entity, vc: &VillagerComponent) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::egui_integration::{configure_style_for, touch_events};
+    use crate::satoshi::{self, MissionAction, SatoshiAction, SatoshiView};
+    use crate::screen::ViewportRect;
+
+    fn visible(out: &egui::FullOutput, seat: egui::Rect, label: &str) -> Option<egui::Pos2> {
+        out.shapes.iter().find_map(|shape| {
+            let egui::Shape::Text(text) = &shape.shape else {
+                return None;
+            };
+            let rect = text.galley.rect.translate(text.pos.to_vec2());
+            (text.galley.text() == label
+                && seat.contains_rect(rect)
+                && shape.clip_rect.contains_rect(rect))
+            .then_some(rect.center())
+        })
+    }
+
+    /// Tap the painted labels, including the disabled choices. With a long
+    /// story, first drag the heading out of sight and check the footer stays put.
+    fn exercise<A: Copy + Eq + std::fmt::Debug>(
+        draw: impl Fn(&egui::Context, &ViewportRect) -> A,
+        idle: A,
+        choices: &[(&str, A)],
+        scroll_heading: Option<&str>,
+    ) {
+        for (w, h, ppp, split) in [
+            (800, 360, 3, false),
+            (360, 640, 3, false),
+            (1024, 768, 2, false),
+            (768, 1024, 2, false),
+            (800, 300, 3, true),
+            (1280, 900, 1, false),
+        ] {
+            let ctx = egui::Context::default();
+            configure_style_for(&ctx, ppp > 1);
+            ctx.set_pixels_per_point(ppp as f32);
+            let mut vp = ViewportRect::full(w * ppp, h * ppp);
+            if split {
+                vp.width /= 2;
+                vp.x = vp.width;
+            }
+            let size = egui::vec2(w as f32, h as f32);
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            if ppp > 1 {
+                input.safe_area_insets = Some(egui::SafeAreaInsets(egui::epaint::MarginF32 {
+                    left: 34.0,
+                    right: 0.0,
+                    top: 0.0,
+                    bottom: 24.0,
+                }));
+            }
+            let frame = |events| {
+                let mut action = idle;
+                let out = ctx.run_ui(
+                    egui::RawInput {
+                        events,
+                        ..input.clone()
+                    },
+                    |ui| {
+                        action = draw(ui.ctx(), &vp);
+                    },
+                );
+                (action, out)
+            };
+            let (_, mut out) = frame(vec![]);
+            for _ in 0..5 {
+                (_, out) = frame(vec![]);
+            }
+            let seat = crate::craft_ui::viewport_points(&ctx, &vp);
+            let positions: Vec<_> = choices
+                .iter()
+                .map(|&(label, _)| {
+                    visible(&out, seat, label)
+                        .unwrap_or_else(|| panic!("{label:?} clipped at {seat:?}"))
+                })
+                .collect();
+            if let Some(heading) = scroll_heading.filter(|_| ppp > 1) {
+                let at = visible(&out, seat, heading).expect("starts at the heading");
+                for events in touch_events::drag(at + egui::vec2(0.0, 70.0), at, 8) {
+                    let (action, after) = frame(events);
+                    assert_eq!(action, idle);
+                    out = after;
+                }
+                assert!(
+                    visible(&out, seat, heading).is_none(),
+                    "story did not scroll at {seat:?}"
+                );
+            }
+            for (&(label, expected), at) in choices.iter().zip(positions) {
+                assert_eq!(visible(&out, seat, label), Some(at), "{label} moved");
+                let mut result = idle;
+                for events in touch_events::tap(at) {
+                    (result, out) = frame(events);
+                }
+                assert_eq!(result, expected, "{label} at {seat:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn villager_touch_choices_respect_offers_and_turn_in() {
+        use DialogueAction::{Accept, Close, Decline, TurnIn};
+        let idle = DialogueAction::None;
+        let long = "The village needs your help. ".repeat(32);
+        for (mode, summary, buttons) in [
+            (
+                DialogueMode::Offer,
+                Some("Gather wheat"),
+                vec![("Accept", Accept), ("Decline", Decline), ("Close", Close)],
+            ),
+            (
+                DialogueMode::Offer,
+                None,
+                vec![("Accept", idle), ("Decline", idle), ("Close", Close)],
+            ),
+            (
+                DialogueMode::InProgress,
+                Some("Gather wheat"),
+                vec![("Close", Close)],
+            ),
+            (
+                DialogueMode::ReadyToTurnIn,
+                Some("Done"),
+                vec![("Turn in", TurnIn), ("Close", Close)],
+            ),
+        ] {
+            exercise(
+                |ctx, vp| {
+                    draw_villager_dialogue(
+                        ctx,
+                        vp,
+                        0,
+                        "Ada",
+                        Profession::Farmer,
+                        summary,
+                        Some(&long),
+                        mode,
+                        Some("Raid incoming"),
+                        Some("Defenders"),
+                    )
+                },
+                idle,
+                &buttons,
+                Some("Ada"),
+            );
+        }
+    }
+
+    #[test]
+    fn satoshi_touch_dismissal_stays_available_in_every_view() {
+        let dismiss = (satoshi::SATOSHI_DISMISS_LABEL, SatoshiAction::Dismiss);
+        let long = "The garden is growing. ".repeat(32);
+        for (view, creative, buttons) in [
+            (
+                SatoshiView::Greeting,
+                false,
+                vec![
+                    (satoshi::SATOSHI_GIFT_LABEL, SatoshiAction::TakeGift),
+                    dismiss,
+                ],
+            ),
+            (
+                SatoshiView::SchematicOffer,
+                true,
+                vec![
+                    (
+                        satoshi::SATOSHI_SCHEMATIC_LABEL,
+                        SatoshiAction::TakeSchematic,
+                    ),
+                    dismiss,
+                ],
+            ),
+            (SatoshiView::Idle, false, vec![dismiss]),
+        ] {
+            exercise(
+                |ctx, vp| draw_satoshi_dialogue(ctx, vp, 0, view, creative, Some(&long)),
+                SatoshiAction::None,
+                &buttons,
+                Some(satoshi::SATOSHI_NAME),
+            );
+        }
+    }
+
+    #[test]
+    fn mission_touch_skip_and_close_stay_visible_through_scroll_and_exhaustion() {
+        let item = crate::test_board::TestItem {
+            ref_id: "test".into(),
+            title: "A long mission".into(),
+            summary: "Explore the village. ".repeat(40),
+            sheet: String::new(),
+            priority: 0,
+            blocks: vec![],
+        };
+        exercise(
+            |ctx, vp| draw_satoshi_mission(ctx, vp, 0, Some(&item), 0, 1),
+            MissionAction::None,
+            &[
+                ("Next one", MissionAction::Skip),
+                ("I'll come back", MissionAction::Close),
+            ],
+            Some(satoshi::SATOSHI_NAME),
+        );
+        exercise(
+            |ctx, vp| draw_satoshi_mission(ctx, vp, 0, None, 1, 1),
+            MissionAction::None,
+            &[("Thanks, Satoshi", MissionAction::Close)],
+            None,
+        );
+    }
 
     #[test]
     fn dialogue_action_default_is_none() {

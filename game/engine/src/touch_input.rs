@@ -1,4 +1,4 @@
-//! Touch input for WASM — converts touch events to `PlayerIntent` and draws the
+//! Touch input for Android and WASM — converts touch events to `PlayerIntent` and draws the
 //! on-screen control overlay.
 //!
 //! ## Layout (Minecraft Bedrock / Education parity)
@@ -42,6 +42,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::player_intent::PlayerIntent;
+use web_time::{Duration, Instant};
 
 /// Platforms whose primary input is a touchscreen: the web build (phones,
 /// tablets, touchscreen Chromebooks) and Android.
@@ -83,11 +84,27 @@ pub fn is_touch_device() -> bool {
     TOUCH_DEVICE.load(Ordering::Relaxed)
 }
 
-/// Joystick travel that saturates movement, as a fraction of screen height (in
-/// whatever unit the caller's height is). Scales the stick with the screen so
-/// it stays thumb-sized on small phones and comfortable on a 15" Chromebook.
-fn joy_radius(h: f32) -> f32 {
-    (h * 0.12).max(55.0)
+/// Travel from rest to full speed in egui points. Hit-testing multiplies this
+/// by the display scale exactly once, just as the painter does for the ring.
+pub(crate) fn joy_radius(h: f32) -> f32 {
+    (h * 0.12).clamp(44.0, 72.0)
+}
+
+/// Keep the idle stick clear of the swap box. On a squarer screen the box can
+/// sit almost against the left edge, so plant the stick further up instead.
+pub(crate) fn joystick_home(w: f32, h: f32) -> egui::Pos2 {
+    let hotbar = crate::hud_ui::hotbar_geom(0.0, 0.0, w, h);
+    let (left, top, _) = hotbar.offhand_box();
+    let r = joy_radius(h);
+    let inset = (h * 0.032).clamp(8.0, 18.0);
+    let x = (w * 0.13).max(r + inset).min(150.0);
+    let y = (h * 0.76).max(h - 2.0 * r - inset);
+    let last_x = left - r - 7.0;
+    if last_x >= r + inset {
+        egui::pos2(x.min(last_x), y)
+    } else {
+        egui::pos2(x, y.min(top - r - 9.0))
+    }
 }
 
 /// A button rectangle, in whatever coordinate space the caller passes —
@@ -130,78 +147,124 @@ pub enum ButtonKind {
     Pause,
     Chat,
     Perspective,
+    Objective,
     Zoom,
     /// Tier 3 S8g — fire the grappling hook, or let go. Shown and hit-tested only while a hook
     /// is in the off-hand ([`TouchInput::grapple_shown`]).
     Grapple,
 }
 
-/// Compute every button's rectangle for a `w`×`h` screen. Pure + proportional,
-/// so it gives a consistent layout in either physical px (hit-test) or points
-/// (draw). See the module docs for the layout.
-///
-/// `ppp` is how many units of THIS space make one egui point: `1.0` when `w`×`h`
-/// are points (drawing), the pixels-per-point when they are physical px
-/// (hit-testing). Every button but one is proportional to the screen and ignores
-/// it; the Inventory button sits beside the drawn hotbar, whose size is fixed in
-/// points (`hud_ui::hotbar_geom`), so it needs the scale to stay clear of it.
-pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 10] {
-    let u = h * 0.13; // primary action-button side
-    let r = u * 0.5;
-    let m = h * 0.035; // margin from screen edges
-    let gap = u * 0.16;
+/// Geometry in usable display points. Reserve the right side of the hotbar
+/// before sizing the two action columns. On narrow displays move them above
+/// the hotbar and its status labels so all nine slots stay selectable.
+struct ControlLayout {
+    inset: f32,
+    action: f32,
+    bottom: f32,
+    corner: f32,
+}
 
-    // Bottom-right 2×2 action cluster. Right column (most thumb-reachable) =
-    // Jump (lower) + Break (upper); left column = Sneak + Place.
-    let xr = w - m - r;
-    let xl = xr - (u + gap);
-    let yl = h - m - r; // lower row
-    let yu = yl - (u + gap); // upper row
+impl ControlLayout {
+    fn new(w: f32, h: f32) -> Self {
+        let bar = crate::hud_ui::hotbar_geom(0.0, 0.0, w, h);
+        let inset = (h * 0.032).clamp(8.0, 18.0);
+        let available = w - inset - (bar.x + bar.total_w) - 7.0;
+        let preferred = (h * 0.137).clamp(48.0, 82.0);
+        // Two buttons and a gap of 14% of a button. Only shrink them to 44pt.
+        let (action, bottom) = if available >= 2.14 * 44.0 {
+            (preferred.min(available / 2.14), h - inset)
+        } else {
+            let lift = if w < 490.0 { 104.0 } else { 52.0 };
+            (preferred.min((w * 0.16).max(44.0)), bar.y - lift)
+        };
+        // The three corner tools must fit above the main cluster even when
+        // both optional tools are present. The primary controls take priority.
+        let corner = (h * 0.092).clamp(44.0, 56.0)
+            .min(((bottom - action * 2.14 - inset - 18.0) / 3.0).max(24.0));
+        Self { inset, action, bottom, corner }
+    }
+}
 
-    // Smaller corner buttons.
-    let us = u * 0.74;
-    let rs = us * 0.5;
-    let ms = h * 0.028;
+/// The minimap sits to the left of View, leaving its own column for the
+/// spyglass and grapple. A phone has less sky to spare than a tablet.
+pub(crate) fn minimap_rect(w: f32, h: f32) -> egui::Rect {
+    let l = ControlLayout::new(w, h);
+    let right = w - l.inset - l.corner - 7.0;
+    let after_inventory = l.inset + 3.0 * (l.corner + 6.0);
+    let side = crate::minimap::MINIMAP_DISPLAY_PTS
+        .min(h * 0.268).min(w * 0.21).min((right - after_inventory).max(0.0));
+    egui::Rect::from_min_size(egui::pos2(right - side, l.inset), egui::Vec2::splat(side))
+}
 
-    let pause_c = (ms + rs, ms + rs);
-    let chat_c = (ms + rs + us + gap * 0.7, ms + rs);
-    let persp_c = (w - ms - rs, ms + rs);
-    let zoom_c = (w - m - rs, h * 0.40);
-    // Tier 3 S8g — the Grapple button sits just above Zoom, on the same right-hand edge.
-    let grapple_c = (zoom_c.0, zoom_c.1 - us - gap);
+/// Objective text can be scrolled without turning the camera. The toggle
+/// stays outside the card, even when the card has several pages of steps.
+pub(crate) fn objective_rect(w: f32, h: f32) -> egui::Rect {
+    let l = ControlLayout::new(w, h);
+    let gutter = l.inset + l.corner + 8.0;
+    let width = (w - 2.0 * gutter).clamp(1.0, 470.0);
+    let below = (joystick_home(w, h).y - joy_radius(h)).min(l.bottom - 2.14 * l.action);
+    let height = (below - gutter - 8.0).clamp(80.0, 236.0);
+    egui::Rect::from_min_size(egui::pos2((w - width) * 0.5, gutter), egui::vec2(width, height))
+}
 
-    // Inventory sits just right of the DRAWN hotbar (its exact right edge, from
-    // the one shared geometry), hugging the bottom. If that spot would run into
-    // the Sneak/Place column (a squarer screen) it moves to the top row beside
-    // Chat, which no hotbar can reach, so it never covers a slot.
-    let ppp = ppp.max(0.5);
-    let inv_side = u * 0.82;
-    let inv_r = inv_side * 0.5;
-    let hg = crate::hud_ui::hotbar_geom(0.0, 0.0, w / ppp, h / ppp);
-    let inv_pad = u * 0.15;
-    let inv_x0 = (hg.x + hg.total_w) * ppp + inv_pad;
-    let inv_c = if inv_x0 + inv_side + inv_pad <= xl - r {
-        (inv_x0 + inv_r, h - m * 0.9 - inv_r)
+/// A transient line between the corner controls. In portrait there is no
+/// useful gap, so start beneath the minimap. The width includes padding.
+pub(crate) fn message_space(w: f32, h: f32) -> (egui::Pos2, f32) {
+    let l = ControlLayout::new(w, h);
+    let left = l.inset + 3.0 * (l.corner + 6.0);
+    let map = minimap_rect(w, h);
+    let right = map.left() - 6.0;
+    if right - left >= 194.0 {
+        (egui::pos2((right + left) / 2.0, l.inset), (right - left).min(550.0))
     } else {
-        (chat_c.0 + rs + gap * 0.7 + inv_r, ms + inv_r)
-    };
+        let edge = l.inset + l.corner + 8.0;
+        (egui::pos2(w * 0.5, map.bottom() + 8.0), (w - 2.0 * edge).max(104.0))
+    }
+}
 
+/// Hit-testing passes physical pixels and painting passes points. Compute in
+/// points in both cases before converting the finished rectangles as a unit.
+pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 11] {
+    let ppp = ppp.max(0.5);
+    let (w, h) = (w / ppp, h / ppp);
+    let ControlLayout { inset, action, bottom, corner } = ControlLayout::new(w, h);
+    let button = |kind, x: f32, y: f32, side: f32| {
+        (kind, BtnRect::from_center((x + side / 2.0) * ppp, (y + side / 2.0) * ppp, side / 2.0 * ppp))
+    };
+    let right = w - inset - action;
+    let left = right - 1.14 * action;
+    let lower = bottom - action;
+    let upper = lower - 1.14 * action;
+    let step = corner + 6.0;
+    let edge = w - inset - corner;
+
+    // Keep Inventory next to the hotbar when the full button fits. A tablet
+    // with less room on the right gets it next to Chat, never over slot nine.
+    let bar = crate::hud_ui::hotbar_geom(0.0, 0.0, w, h);
+    let next_slot = bar.x + bar.total_w + 7.0;
+    let (inv_x, inv_y) = if next_slot + corner + 7.0 <= left {
+        (next_slot, bar.y + (bar.slot - corner) / 2.0)
+    } else {
+        (inset + 2.0 * step, inset)
+    };
     [
-        (ButtonKind::Jump, BtnRect::from_center(xr, yl, r)),
-        (ButtonKind::Break, BtnRect::from_center(xr, yu, r)),
-        (ButtonKind::Sneak, BtnRect::from_center(xl, yl, r)),
-        (ButtonKind::Place, BtnRect::from_center(xl, yu, r)),
-        (ButtonKind::Inventory, BtnRect::from_center(inv_c.0, inv_c.1, inv_r)),
-        (ButtonKind::Pause, BtnRect::from_center(pause_c.0, pause_c.1, rs)),
-        (ButtonKind::Chat, BtnRect::from_center(chat_c.0, chat_c.1, rs)),
-        (ButtonKind::Perspective, BtnRect::from_center(persp_c.0, persp_c.1, rs)),
-        (ButtonKind::Zoom, BtnRect::from_center(zoom_c.0, zoom_c.1, rs)),
-        (ButtonKind::Grapple, BtnRect::from_center(grapple_c.0, grapple_c.1, rs)),
+        button(ButtonKind::Jump, right, lower, action),
+        button(ButtonKind::Break, right, upper, action),
+        button(ButtonKind::Sneak, left, lower, action),
+        button(ButtonKind::Place, left, upper, action),
+        button(ButtonKind::Inventory, inv_x, inv_y, corner),
+        button(ButtonKind::Pause, inset, inset, corner),
+        button(ButtonKind::Chat, inset + step, inset, corner),
+        button(ButtonKind::Perspective, edge, inset, corner),
+        button(ButtonKind::Objective, inset, inset + step, corner),
+        button(ButtonKind::Zoom, edge, inset + 2.0 * step, corner),
+        button(ButtonKind::Grapple, edge, inset + step, corner),
     ]
 }
 
 /// Touch zone a press landed in.
 enum TouchZone {
+    Reading,
     Joystick,
     Look,
     Hotbar(usize),
@@ -232,6 +295,11 @@ pub struct TouchInput {
     zoom_id: Option<u64>,
     /// The finger holding the Jump button, so `jump_down` lasts as long as it does.
     jump_id: Option<u64>,
+    // Physics samples at 20 Hz. A tap can start and finish between two ticks,
+    // even with a render frame (and its end_frame) in between.
+    jump_pending: bool,
+    flight_pending: bool,
+    last_jump_press: Option<Instant>,
 
     // Per-frame edge presses (consumed at end_frame) + holds.
     pub jump_pressed: bool,
@@ -257,9 +325,21 @@ pub struct TouchInput {
     /// Tier 3 S8g — a grappling hook is in the off-hand, so the Grapple button is drawn and
     /// takes taps. Set by the game loop every frame.
     pub grapple_shown: bool,
+    /// The world allows the Chat button. Hidden buttons leave their area free to look.
+    pub chat_enabled: bool,
+    /// A spyglass is available, or zoom is a painting aid in the skin editor.
+    zoom_enabled: bool,
+    /// A Trial has a steps button. Some(true) means the sheet is on screen.
+    pub objective: Option<bool>,
+    objective_pressed: bool,
+    /// During a Plan preview three buttons take the preview's own actions.
+    positioning_plan: bool,
+    rotate_pressed: bool,
+    confirm_pressed: bool,
     pub hotbar_select: Option<usize>,
 
     // Screen size in PHYSICAL px (winit reports touch + size in physical px).
+    screen_origin: egui::Pos2,
     screen_w: f32,
     screen_h: f32,
     // devicePixelRatio (egui points → physical px). Used to place the hotbar
@@ -272,6 +352,7 @@ pub struct TouchInput {
     /// hidden and a new touch is ignored (the menu owns it). See
     /// [`Self::set_suspended`].
     suspended: bool,
+    pause_only: bool,
 
     /// Tripped on the first touch event. Latches the overlay on for the rest of
     /// the session.
@@ -303,6 +384,9 @@ impl TouchInput {
             sneak_id: None,
             zoom_id: None,
             jump_id: None,
+            jump_pending: false,
+            flight_pending: false,
+            last_jump_press: None,
             jump_pressed: false,
             jump_down: false,
             break_held: false,
@@ -317,17 +401,27 @@ impl TouchInput {
             swap_hands: false,
             grapple_pressed: false,
             grapple_shown: false,
+            chat_enabled: true,
+            zoom_enabled: true,
+            objective: None,
+            objective_pressed: false,
+            positioning_plan: false,
+            rotate_pressed: false,
+            confirm_pressed: false,
             hotbar_select: None,
+            screen_origin: egui::Pos2::ZERO,
             screen_w: 1280.0,
             screen_h: 720.0,
             pixels_per_point: 1.0,
             suspended: false,
+            pause_only: false,
             any_touch_seen: false,
             mouse_seen: false,
         }
     }
 
     pub fn set_screen_size(&mut self, w: f32, h: f32) {
+        self.screen_origin = egui::Pos2::ZERO;
         self.screen_w = w;
         self.screen_h = h;
     }
@@ -347,6 +441,18 @@ impl TouchInput {
         self.set_pixels_per_point(ppp);
     }
 
+    /// Current usable area in physical window coordinates, including an
+    /// asymmetric cut-out. Moving it invalidates any gestures in progress.
+    pub(crate) fn set_safe_rect(&mut self, rect: egui::Rect, ppp: f32) {
+        if self.screen_origin != rect.min || self.screen_w != rect.width()
+            || self.screen_h != rect.height() || self.pixels_per_point != ppp
+        {
+            self.release_all();
+        }
+        self.set_display(rect.width(), rect.height(), ppp);
+        self.screen_origin = rect.min;
+    }
+
     /// Hide the buttons and ignore new touches while the player is dead or a
     /// menu or panel is open, so a tap never reaches the world from behind it and
     /// nothing is drawn over the death screen. On either edge (open or close)
@@ -361,37 +467,44 @@ impl TouchInput {
         }
     }
 
-    /// Whether the buttons are hidden for a death screen, menu or panel.
-    pub fn is_suspended(&self) -> bool {
-        self.suspended
+    /// A host pause or handover stops gameplay. Keep the menu reachable so
+    /// a joining player can still leave. Edges cannot queue through a freeze.
+    pub(crate) fn set_pause_only(&mut self, held: bool) {
+        if self.pause_only != held {
+            self.release_all();
+            self.pause_only = held;
+        }
+    }
+
+    /// A finger already holding Break must never confirm a newly opened Plan.
+    /// Cancel and Turn likewise belong to the preview that showed them.
+    pub(crate) fn set_positioning_plan(&mut self, active: bool) {
+        if self.positioning_plan != active {
+            self.release_all();
+            self.positioning_plan = active;
+        }
     }
 
     /// Drop every finger, hold, edge and drag. Keeps the screen size, the scale
     /// and the "a touch was seen" latch.
-    fn release_all(&mut self) {
+    pub fn release_all(&mut self) {
+        self.end_frame();
         self.joystick_id = None;
         self.joystick_current = self.joystick_origin;
         self.look_id = None;
-        self.look_dx = 0.0;
-        self.look_dy = 0.0;
         self.break_id = None;
         self.place_id = None;
         self.sneak_id = None;
         self.zoom_id = None;
         self.jump_id = None;
-        self.jump_pressed = false;
+        self.jump_pending = false;
+        self.flight_pending = false;
+        self.last_jump_press = None;
         self.jump_down = false;
         self.break_held = false;
-        self.place_pressed = false;
         self.place_held = false;
         self.sneak_held = false;
         self.zoom_held = false;
-        self.pause_pressed = false;
-        self.chat_pressed = false;
-        self.inventory_pressed = false;
-        self.camera_cycle = false;
-        self.swap_hands = false;
-        self.hotbar_select = None;
     }
 
     /// Note a real mouse motion (so a desktop+touchscreen dev isn't shown the
@@ -408,7 +521,31 @@ impl TouchInput {
         !self.suspended && (self.any_touch_seen || (is_touch_device() && !self.mouse_seen))
     }
 
+    /// Putting the spyglass away ends the gesture. Re-equipping it needs a fresh press.
+    pub fn set_zoom_enabled(&mut self, enabled: bool) {
+        self.zoom_enabled = enabled;
+        if !enabled {
+            self.zoom_id = None;
+            self.zoom_held = false;
+        }
+    }
+
+    /// Painting and hit-testing use the same availability rules.
+    fn button_visible(&self, kind: ButtonKind) -> bool {
+        if self.pause_only {
+            return kind == ButtonKind::Pause;
+        }
+        match kind {
+            ButtonKind::Grapple => self.grapple_shown,
+            ButtonKind::Zoom => self.zoom_enabled,
+            ButtonKind::Chat => self.chat_enabled,
+            ButtonKind::Objective => self.objective.is_some(),
+            _ => true,
+        }
+    }
+
     fn classify_zone(&self, x: f32, y: f32) -> TouchZone {
+        let (x, y) = (x - self.screen_origin.x, y - self.screen_origin.y);
         let w = self.screen_w.max(1.0);
         let h = self.screen_h.max(1.0);
 
@@ -416,7 +553,7 @@ impl TouchInput {
 
         // 1. Explicit button rects win (checked first, in priority order).
         for (kind, rect) in layout_buttons(w, h, ppp) {
-            if kind == ButtonKind::Grapple && !self.grapple_shown {
+            if !self.button_visible(kind) {
                 continue;
             }
             if rect.contains(x, y) {
@@ -424,6 +561,9 @@ impl TouchInput {
             }
         }
 
+        if self.pause_only {
+            return TouchZone::Reading;
+        }
         // 2. Hotbar band (bottom-centre) — exact slot rects shared with the
         //    drawn hotbar via `hud_ui::hotbar_geom`, so the tapped slot is the
         //    one you see (the old hardcoded 0.31..0.69 fractions drifted off the
@@ -447,12 +587,19 @@ impl TouchInput {
             return TouchZone::Hotbar(slot.min(8));
         }
 
+        if self.objective == Some(true) && objective_rect(w / ppp, h / ppp).contains(egui::pos2(x / ppp, y / ppp)) {
+            return TouchZone::Reading;
+        }
+
         let rel_x = x / w;
         let rel_y = y / h;
 
         // 3. Joystick — bottom-left quadrant (leaves the top-left free for
         //    Pause/Chat and the centre free for look).
-        if rel_x < 0.30 && rel_y > 0.45 {
+        let home = joystick_home(w / ppp, h / ppp);
+        if (rel_x < 0.30 && rel_y > 0.45)
+            || home.distance(egui::pos2(x / ppp, y / ppp)) <= joy_radius(h / ppp)
+        {
             return TouchZone::Joystick;
         }
 
@@ -462,17 +609,30 @@ impl TouchInput {
 
     pub fn on_touch_start(&mut self, id: u64, x: f32, y: f32) {
         self.any_touch_seen = true;
+        let local = egui::pos2(x, y) - self.screen_origin;
+        if local.x < 0.0 || local.y < 0.0 || local.x >= self.screen_w || local.y >= self.screen_h {
+            return;
+        }
         if self.suspended {
             // A menu, panel or the death screen owns this finger.
             return;
         }
+        // A finger owns one gesture until it lifts. Repeated starts and a
+        // second finger landing on an occupied control cannot steal a hold.
+        let owners = [
+            self.joystick_id, self.look_id, self.jump_id, self.place_id,
+            self.break_id, self.sneak_id, self.zoom_id,
+        ];
+        if owners.contains(&Some(id)) {
+            return;
+        }
         match self.classify_zone(x, y) {
-            TouchZone::Joystick => {
+            TouchZone::Joystick if self.joystick_id.is_none() => {
                 self.joystick_id = Some(id);
                 self.joystick_origin = (x, y);
                 self.joystick_current = (x, y);
             }
-            TouchZone::Look => {
+            TouchZone::Look if self.look_id.is_none() => {
                 self.look_id = Some(id);
                 self.look_prev = (x, y);
             }
@@ -481,12 +641,12 @@ impl TouchInput {
             }
             TouchZone::Offhand => self.swap_hands = true,
             TouchZone::Button(kind) => match kind {
-                ButtonKind::Jump => {
-                    self.jump_pressed = true;
-                    self.jump_down = true;
-                    self.jump_id = Some(id);
-                }
-                ButtonKind::Place => {
+                ButtonKind::Jump if self.jump_id.is_none() => self.press_jump(id, Instant::now()),
+                ButtonKind::Objective => self.objective_pressed = true,
+                ButtonKind::Inventory if self.positioning_plan => self.rotate_pressed = true,
+                ButtonKind::Break if self.positioning_plan => self.confirm_pressed = true,
+                ButtonKind::Place if self.positioning_plan => self.place_pressed = true,
+                ButtonKind::Place if self.place_id.is_none() => {
                     self.place_pressed = true;
                     self.place_held = true;
                     self.place_id = Some(id);
@@ -495,20 +655,40 @@ impl TouchInput {
                 ButtonKind::Pause => self.pause_pressed = true,
                 ButtonKind::Chat => self.chat_pressed = true,
                 ButtonKind::Perspective => self.camera_cycle = true,
-                ButtonKind::Break => {
+                ButtonKind::Break if self.break_id.is_none() => {
                     self.break_held = true;
                     self.break_id = Some(id);
                 }
-                ButtonKind::Sneak => {
+                ButtonKind::Sneak if self.sneak_id.is_none() => {
                     self.sneak_held = true;
                     self.sneak_id = Some(id);
                 }
-                ButtonKind::Zoom => {
+                ButtonKind::Zoom if self.zoom_id.is_none() => {
                     self.zoom_held = true;
                     self.zoom_id = Some(id);
                 }
                 ButtonKind::Grapple => self.grapple_pressed = true,
+                ButtonKind::Jump | ButtonKind::Place | ButtonKind::Break
+                | ButtonKind::Sneak | ButtonKind::Zoom => {}
             },
+            TouchZone::Reading | TouchZone::Joystick | TouchZone::Look => {}
+        }
+    }
+
+    fn press_jump(&mut self, id: u64, now: Instant) {
+        self.jump_id = Some(id);
+        self.jump_down = true;
+        self.jump_pressed = true;
+        self.jump_pending = true;
+        // Match keyboard Jump's 450 ms window. Each pair toggles once.
+        // Player::tick applies the game mode's flight rules to every input source.
+        if self.last_jump_press.is_some_and(|last| {
+            now.saturating_duration_since(last) < Duration::from_millis(450)
+        }) {
+            self.flight_pending = true;
+            self.last_jump_press = None;
+        } else {
+            self.last_jump_press = Some(now);
         }
     }
 
@@ -560,18 +740,45 @@ impl TouchInput {
         }
     }
 
-    pub fn to_intent(&self) -> PlayerIntent {
-        let max_radius = joy_radius(self.screen_h);
+    /// Sample the movement buttons once per simulation tick. A tap that has
+    /// already ended supplies a single tick of Jump, including on the wire.
+    pub fn take_tick_intent(&mut self) -> PlayerIntent {
+        let mut intent = self.to_intent();
+        // The frame handler consumes these as Plan actions. They must never
+        // look like a break or a use to the simulation or a remote host.
+        if self.positioning_plan {
+            intent.break_block = false;
+            intent.place_block = false;
+            intent.use_held = false;
+        }
+        intent.jump_pressed = std::mem::take(&mut self.jump_pending);
+        intent.jump_held |= intent.jump_pressed;
+        intent.toggle_flight = std::mem::take(&mut self.flight_pending);
+        intent
+    }
+
+    /// Ignore thumb jitter in the inner 12% of the ring. Scale the remaining
+    /// travel radially so dragging past the rim preserves the bearing.
+    fn stick(&self) -> (f32, f32, bool) {
+        const DEAD_ZONE: f32 = 0.12;
+        let ppp = self.pixels_per_point;
+        let radius = joy_radius(self.screen_h / ppp) * ppp;
         let dx = self.joystick_current.0 - self.joystick_origin.0;
         let dy = self.joystick_current.1 - self.joystick_origin.1;
-        // Push the stick near the edge to sprint (Bedrock "sprint using the
-        // joystick" default).
-        let mag = (dx * dx + dy * dy).sqrt() / max_radius;
-        let sprint = self.joystick_id.is_some() && mag > 0.92;
+        let distance = dx.hypot(dy);
+        let travel = distance / radius;
+        if self.joystick_id.is_none() || travel <= DEAD_ZONE {
+            return (0.0, 0.0, false);
+        }
+        let strength = (travel.min(1.0) - DEAD_ZONE) / (1.0 - DEAD_ZONE);
+        (-dy / distance * strength, dx / distance * strength, travel > 0.92)
+    }
 
+    pub fn to_intent(&self) -> PlayerIntent {
+        let (move_forward, move_right, sprint) = self.stick();
         PlayerIntent {
-            move_forward: (-dy / max_radius).clamp(-1.0, 1.0),
-            move_right: (dx / max_radius).clamp(-1.0, 1.0),
+            move_forward,
+            move_right,
             look_dx: self.look_dx,
             look_dy: self.look_dy,
             sprint,
@@ -579,7 +786,11 @@ impl TouchInput {
             jump_held: self.jump_down,
             jump_pressed: self.jump_pressed,
             toggle_flight: false,
-            break_block: self.break_held,
+            break_block: if self.positioning_plan {
+                self.confirm_pressed && !self.place_pressed
+            } else {
+                self.break_held
+            },
             place_block: self.place_pressed,
             use_held: self.place_held,
             guarding: false,
@@ -591,9 +802,9 @@ impl TouchInput {
             scroll_delta: 0.0,
             toggle_debug: false,
             cursor_captured: true,
-            rotate_ghost_ccw: false, // BRIDGE: touch UI has no rotate buttons yet
-            rotate_ghost_cw: false,
-            toggle_explorer: false, // BRIDGE: touch UI has no explorer button yet
+            rotate_ghost_ccw: false,
+            rotate_ghost_cw: self.positioning_plan && self.rotate_pressed,
+            toggle_explorer: false, // Explore is inside the inventory.
             workshop_eyedropper: false, // BRIDGE: touch UI has no Workshop editor keys yet
             workshop_cycle_symmetry: false,
             workshop_pin: false, // BRIDGE: touch UI has no Workshop pin key yet
@@ -630,7 +841,11 @@ impl TouchInput {
     /// caller pops the OS keyboard and submits a command, so it must read this
     /// before `end_frame`.
     pub fn take_chat_pressed(&mut self) -> bool {
-        std::mem::take(&mut self.chat_pressed)
+        std::mem::take(&mut self.chat_pressed) && self.chat_enabled
+    }
+
+    pub(crate) fn take_objective_pressed(&mut self) -> bool {
+        std::mem::take(&mut self.objective_pressed) && self.objective.is_some()
     }
 
     /// Take the "pause button tapped this frame" edge (cleared on read).
@@ -648,6 +863,9 @@ impl TouchInput {
         self.pause_pressed = false;
         self.chat_pressed = false;
         self.hotbar_select = None;
+        self.objective_pressed = false;
+        self.rotate_pressed = false;
+        self.confirm_pressed = false;
         self.inventory_pressed = false;
         self.camera_cycle = false;
         self.swap_hands = false;
@@ -668,7 +886,7 @@ fn button_fill(active: bool) -> egui::Color32 {
 
 const ICON_COL: egui::Color32 = egui::Color32::from_rgba_premultiplied(238, 240, 248, 235);
 
-fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bool) {
+fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bool, plan: bool) {
     let radius = rect.height() * 0.22;
     p.rect_filled(rect, radius, button_fill(active));
     p.rect_stroke(
@@ -677,7 +895,20 @@ fn draw_button(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind, active: bo
         egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 50)),
         egui::StrokeKind::Inside,
     );
-    draw_icon(p, rect, kind);
+    let label = match kind {
+        ButtonKind::Inventory if plan => Some("Turn"),
+        ButtonKind::Break if plan => Some("Build"),
+        ButtonKind::Place if plan => Some("Cancel"),
+        ButtonKind::Objective if active => Some("Hide"),
+        ButtonKind::Objective => Some("Steps"),
+        _ => None,
+    };
+    if let Some(label) = label {
+        let font = egui::FontId::proportional((rect.width() * 0.28).min(16.0));
+        p.text(rect.center(), egui::Align2::CENTER_CENTER, label, font, crate::brand::STONE);
+    } else {
+        draw_icon(p, rect, kind);
+    }
 }
 
 fn draw_icon(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind) {
@@ -685,6 +916,7 @@ fn draw_icon(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind) {
     let i = rect.height() * 0.27; // icon half-extent
     let col = ICON_COL;
     match kind {
+        ButtonKind::Objective => {} // labelled in draw_button
         ButtonKind::Jump => {
             let pts = vec![
                 egui::pos2(c.x, c.y - i),
@@ -795,14 +1027,14 @@ fn draw_icon(p: &egui::Painter, rect: egui::Rect, kind: ButtonKind) {
 /// `devicePixelRatio`. The joystick origin is a physical-px touch coord, so it
 /// is divided by `pixels_per_point` to land in points.
 pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
-    let ppp = ctx.pixels_per_point().max(1.0);
+    let ppp = ctx.pixels_per_point().max(0.5);
     let to_pt = |p: (f32, f32)| egui::pos2(p.0 / ppp, p.1 / ppp);
     let screen = ctx.content_rect();
     let sw = screen.width();
     let sh = screen.height();
 
     egui::Area::new(egui::Id::new("touch_overlay"))
-        .fixed_pos(egui::pos2(0.0, 0.0))
+        .fixed_pos(screen.min)
         .interactable(false)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -828,10 +1060,10 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
                     off = off.normalized() * jr;
                 }
                 p.circle_filled(origin + off, jr * 0.46, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 210));
-            } else {
+            } else if !touch.pause_only {
                 // Idle "home" base — clearly visible so the player can see there
                 // IS a stick to drag (faint enough to stay see-through).
-                let anchor = egui::pos2(sw * 0.16, sh * 0.76);
+                let anchor = joystick_home(sw, sh) + screen.min.to_vec2();
                 p.circle_filled(anchor, jr, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 55));
                 p.circle_stroke(
                     anchor,
@@ -842,19 +1074,21 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             }
 
             for (kind, rect) in layout_buttons(sw, sh, 1.0) {
-                if kind == ButtonKind::Grapple && !touch.grapple_shown {
+                if !touch.button_visible(kind) {
                     continue;
                 }
-                let r = egui::Rect::from_min_max(egui::pos2(rect.x0, rect.y0), egui::pos2(rect.x1, rect.y1));
+                let r = egui::Rect::from_min_max(egui::pos2(rect.x0, rect.y0), egui::pos2(rect.x1, rect.y1))
+                    .translate(screen.min.to_vec2());
                 let active = match kind {
                     ButtonKind::Break => touch.break_held,
                     ButtonKind::Place => touch.place_held,
                     ButtonKind::Sneak => touch.sneak_held,
                     ButtonKind::Zoom => touch.zoom_held,
                     ButtonKind::Jump => touch.jump_down,
+                    ButtonKind::Objective => touch.objective == Some(true),
                     _ => false,
                 };
-                draw_button(p, r, kind, active);
+                draw_button(p, r, kind, active, touch.positioning_plan);
             }
         });
 }
@@ -886,6 +1120,7 @@ mod tests {
             let mut t = TouchInput::new();
             t.set_screen_size(w, h);
             // Tier 3 S8g — the Grapple button takes taps only while a hook is in the off-hand.
+            t.objective = Some(false);
             t.grapple_shown = true;
             for (kind, rect) in layout_buttons(w, h, 1.0) {
                 let cx = (rect.x0 + rect.x1) * 0.5;
@@ -1107,7 +1342,18 @@ mod tests {
     /// Also the window less the 103 px camera-hole inset (2297 wide: the Inventory
     /// button sits within a couple of points of the Sneak/Place column there, and at
     /// the narrower ratio it takes the top-row fallback).
-    const SIZES: [(f32, f32, f32); 7] = [
+    const SIZES: [(f32, f32, f32); 18] = [
+        (960.0, 1920.0, 3.0),
+        (2297.0, 1008.0, 3.0), // OnePlus after navigation insets
+        (2268.0, 1017.0, 2.625),
+        (1440.0, 1080.0, 2.0),
+        (1536.0, 1152.0, 2.0),
+        (1600.0, 1200.0, 2.0),
+        (2048.0, 1536.0, 2.0),
+        (1280.0, 960.0, 2.0),
+        (960.0, 1280.0, 2.0),
+        (1152.0, 1536.0, 2.0),
+        (1200.0, 1600.0, 2.0),
         (2400.0, 1080.0, 2.625),
         (2400.0, 1080.0, 3.0),
         (2297.0, 1080.0, 2.625),
@@ -1224,14 +1470,153 @@ mod tests {
     /// A tap on a drawn button's centre reaches that button at phone scale.
     #[test]
     fn every_button_centre_hits_its_own_zone_at_phone_scale() {
-        for (w, h, ppp) in PHONES {
+        for (w, h, ppp) in SIZES {
             let mut t = phone_touch(w, h, ppp);
+            t.objective = Some(false);
             t.grapple_shown = true; // Tier 3 S8g — drawn only with a hook in the off-hand.
             for (kind, rect) in drawn_hud(w, h, ppp).buttons {
                 let (cx, cy) = centre_of(&rect);
                 let got = matches!(t.classify_zone(cx * ppp, cy * ppp), TouchZone::Button(k) if k == kind);
                 assert!(got, "{kind:?} centre must classify as {kind:?} at {w}x{h} @{ppp}");
             }
+        }
+    }
+
+    #[test]
+    fn handover_releases_fingers_and_keeps_only_pause_available() {
+        let (w, h) = (768.0, 576.0);
+        let mut t = phone_touch(w, h, 1.0);
+        let (x, y) = centre_of(&rect_for(ButtonKind::Jump, w, h));
+        t.on_touch_start(1, x, y);
+        t.set_pause_only(true);
+        assert!(!t.jump_down);
+        t.on_touch_start(2, x, y);
+        t.on_touch_end(2);
+        t.on_touch_start(3, 300.0, 200.0);
+        t.on_touch_move(3, 480.0, 210.0);
+        assert!(!t.jump_pending && t.look_id.is_none());
+        let (x, y) = centre_of(&rect_for(ButtonKind::Pause, w, h));
+        t.on_touch_start(4, x, y);
+        assert!(t.take_pause_pressed());
+        t.set_pause_only(false);
+        assert!(!t.take_tick_intent().jump_held);
+        assert_eq!(t.to_intent().look_dx, 0.0);
+    }
+
+    #[test]
+    fn preview_buttons_and_steps_cannot_double_as_game_actions() {
+        let (w, h) = (768.0, 576.0);
+        let mut t = phone_touch(w, h, 1.0);
+        let tap = |touch: &mut TouchInput, kind| {
+            let (x, y) = centre_of(&rect_for(kind, w, h));
+            touch.on_touch_start(1, x, y);
+            touch.on_touch_end(1);
+        };
+        tap(&mut t, ButtonKind::Objective);
+        assert!(!t.take_objective_pressed());
+        t.objective = Some(false);
+        tap(&mut t, ButtonKind::Objective);
+        assert!(t.take_objective_pressed() && !t.take_objective_pressed());
+        t.objective = Some(true);
+        let p = objective_rect(w, h).center();
+        t.on_touch_start(2, p.x, p.y);
+        t.on_touch_move(2, p.x + 10.0, p.y - 70.0);
+        assert!(t.look_id.is_none() && t.joystick_id.is_none());
+        t.on_touch_end(2);
+        t.objective = None;
+        let (x, y) = centre_of(&rect_for(ButtonKind::Break, w, h));
+        t.on_touch_start(3, x, y);
+        assert!(t.to_intent().break_block);
+        t.set_positioning_plan(true);
+        assert!(!t.to_intent().break_block, "a held finger cannot accept a new preview");
+        t.on_touch_end(3);
+        tap(&mut t, ButtonKind::Inventory);
+        assert!(t.to_intent().rotate_ghost_cw && !t.to_intent().toggle_inventory);
+        t.end_frame();
+        tap(&mut t, ButtonKind::Break);
+        assert!(t.to_intent().break_block && !t.to_intent().rotate_ghost_cw);
+        assert!(!t.take_tick_intent().break_block);
+        tap(&mut t, ButtonKind::Place);
+        assert!(!t.to_intent().break_block, "Cancel wins a simultaneous press");
+        t.end_frame();
+        tap(&mut t, ButtonKind::Place);
+        assert!(t.to_intent().place_block && !t.place_held && !t.to_intent().break_block);
+        assert!(!t.take_tick_intent().place_block);
+        t.set_positioning_plan(false);
+        assert!(!t.to_intent().place_block, "the preview owns the tap");
+        tap(&mut t, ButtonKind::Inventory);
+        assert!(t.to_intent().toggle_inventory && !t.to_intent().rotate_ghost_cw);
+    }
+
+    #[test]
+    fn joystick_and_minimap_have_clear_space_on_phones_and_four_by_three_tablets() {
+        for (px_w, px_h, ppp) in SIZES {
+            let (w, h) = (px_w / ppp, px_h / ppp);
+            let hud = drawn_hud(px_w, px_h, ppp);
+            let map = minimap_rect(w, h);
+            let home = joystick_home(w, h);
+            let radius = joy_radius(h);
+            let ring = egui::Rect::from_center_size(home, egui::Vec2::splat(radius * 2.0));
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
+            assert!(screen.contains_rect(map) && screen.contains_rect(ring), "{w}x{h}");
+            let bounds = |r: &BtnRect| egui::Rect::from_min_max(egui::pos2(r.x0, r.y0), egui::pos2(r.x1, r.y1));
+            for (kind, rect) in &hud.buttons {
+                let button = bounds(rect);
+                assert!(!map.intersects(button), "{kind:?} covers map on {w}x{h}");
+                assert!(!ring.intersects(button), "{kind:?} covers stick on {w}x{h}");
+                assert!(button.width() >= 43.99, "{kind:?} tap target too small on {w}x{h}");
+            }
+            for rect in hud.slots.iter().chain([&hud.offhand, &hud.label]) {
+                assert!(!ring.intersects(bounds(rect)), "stick covers bar on {w}x{h}");
+            }
+            let t = phone_touch(px_w, px_h, ppp);
+            for i in 0..24 {
+                let p = home + egui::Vec2::angled(i as f32 * std::f32::consts::TAU / 24.0) * (radius - 0.01);
+                assert!(matches!(t.classify_zone(p.x * ppp, p.y * ppp), TouchZone::Joystick), "{p:?} on {w}x{h}");
+            }
+        }
+    }
+
+    #[test]
+    fn changing_the_safe_area_drops_holds_and_moves_every_hit_target_with_its_drawing() {
+        let mut t = TouchInput::new();
+        for (min, size, scale) in [
+            (egui::pos2(103.0, 0.0), egui::vec2(2297.0, 1008.0), 3.0),
+            (egui::pos2(0.0, 0.0), egui::vec2(2297.0, 1008.0), 3.0),
+            (egui::pos2(0.0, 50.0), egui::vec2(1536.0, 1054.0), 2.0),
+            (egui::pos2(80.0, 20.0), egui::vec2(1600.0, 1200.0), 2.0),
+        ] {
+            let rect = egui::Rect::from_min_size(min, size);
+            t.set_safe_rect(rect, scale);
+            assert!(!t.to_intent().break_block && !t.break_held);
+            t.objective = Some(false);
+            t.grapple_shown = true;
+            let hud = drawn_hud(size.x, size.y, scale);
+            let at = |b: &BtnRect| {
+                let (x, y) = centre_of(b);
+                min + egui::vec2(x * scale, y * scale)
+            };
+            for (i, slot) in hud.slots.iter().enumerate() {
+                let p = at(slot);
+                t.on_touch_start(4, p.x, p.y);
+                assert_eq!(t.hotbar_select, Some(i));
+                t.on_touch_end(4);
+                t.end_frame();
+            }
+            let off = at(&hud.offhand);
+            assert!(matches!(t.classify_zone(off.x, off.y), TouchZone::Offhand));
+            for (kind, button) in &hud.buttons {
+                let p = at(button);
+                assert!(matches!(t.classify_zone(p.x, p.y), TouchZone::Button(k) if k == *kind));
+                if *kind == ButtonKind::Break {
+                    t.on_touch_start(1, p.x, p.y);
+                }
+            }
+            t.set_safe_rect(rect, scale);
+            assert!(t.break_held);
+            t.on_touch_start(2, min.x - 1.0, min.y + size.y * 0.75);
+            t.on_touch_start(3, rect.center().x, rect.bottom() + 1.0);
+            assert!(t.joystick_id.is_none() && t.hotbar_select.is_none());
         }
     }
 
@@ -1392,5 +1777,126 @@ mod tests {
         let o = crate::hud_ui::vital_counts_origin(0.0, 0.0, 1280.0, 720.0, 60.0, 16.0, false);
         assert!((o.x - (1280.0 - 12.0 - 60.0)).abs() < 0.01);
         assert!((o.y - (720.0 - 16.0 - 48.0 - 6.0 - 16.0)).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_short_jump_survives_render_frames_and_reaches_exactly_one_physics_tick() {
+        let mut t = phone_touch(2400.0, 1080.0, 2.75);
+        let (x, y) = centre_of(&rect_for(ButtonKind::Jump, 2400.0 / 2.75, 1080.0 / 2.75));
+        t.on_touch_start(1, x * 2.75, y * 2.75);
+        t.on_touch_end(1);
+        assert!(t.to_intent().jump_pressed && !t.to_intent().jump_held);
+        t.end_frame();
+        t.end_frame();
+        assert!(!t.to_intent().jump_pressed);
+        let tick = t.take_tick_intent();
+        assert!(tick.jump_pressed && tick.jump_held && !tick.toggle_flight);
+        let next = t.take_tick_intent();
+        assert!(!next.jump_pressed && !next.jump_held && !next.toggle_flight);
+    }
+
+    #[test]
+    fn flight_uses_distinct_jump_presses_inside_the_keyboard_window() {
+        let start = Instant::now();
+        for (gap_ms, toggle) in [(449, true), (450, false)] {
+            let mut t = TouchInput::new();
+            t.press_jump(1, start);
+            t.on_touch_end(1);
+            assert!(!t.take_tick_intent().toggle_flight);
+            t.press_jump(2, start + Duration::from_millis(gap_ms));
+            t.end_frame();
+            assert_eq!(t.take_tick_intent().toggle_flight, toggle);
+            let held = t.take_tick_intent();
+            assert!(held.jump_held && !held.jump_pressed && !held.toggle_flight);
+            t.on_touch_end(2);
+            assert!(!t.take_tick_intent().jump_held);
+        }
+    }
+
+    #[test]
+    fn cancelling_discards_grapple_jump_flight_and_the_first_tap_of_a_pair() {
+        let mut t = TouchInput::new();
+        let start = Instant::now();
+        t.press_jump(1, start);
+        t.on_touch_end(1);
+        t.press_jump(2, start + Duration::from_millis(100));
+        t.grapple_shown = true;
+        let (x, y) = centre_of(&rect_for(ButtonKind::Grapple, 1280.0, 720.0));
+        t.on_touch_start(3, x, y);
+        assert!(t.flight_pending && t.to_intent().grapple);
+        t.release_all();
+        let cancelled = t.take_tick_intent();
+        assert!(!cancelled.jump_pressed && !cancelled.jump_held && !cancelled.toggle_flight);
+        assert!(!t.to_intent().grapple && !t.to_intent().jump_pressed);
+        t.press_jump(4, start + Duration::from_millis(200));
+        t.set_suspended(true);
+        t.set_suspended(false);
+        assert!(!t.take_tick_intent().jump_held);
+        t.press_jump(5, start + Duration::from_millis(300));
+        assert!(!t.take_tick_intent().toggle_flight);
+    }
+
+    #[test]
+    fn extra_fingers_cannot_steal_a_stick_drag_or_held_button() {
+        let mut t = TouchInput::new();
+        press_everything(&mut t, 1280.0, 720.0, 1.0);
+        let (x, y) = centre_of(&rect_for(ButtonKind::Zoom, 1280.0, 720.0));
+        t.on_touch_start(1, x, y);
+        assert!(!t.zoom_held, "the same id already owns the stick");
+        t.on_touch_start(7, x, y);
+        t.take_tick_intent();
+        t.end_frame();
+        t.on_touch_start(8, 140.0, 525.0);
+        t.on_touch_start(9, 640.0, 300.0);
+        for kind in [ButtonKind::Jump, ButtonKind::Place, ButtonKind::Sneak, ButtonKind::Break, ButtonKind::Zoom] {
+            let (x, y) = centre_of(&rect_for(kind, 1280.0, 720.0));
+            t.on_touch_start(10, x, y);
+            t.on_touch_end(10);
+        }
+        t.on_touch_end(8);
+        t.on_touch_end(9);
+        t.on_touch_move(2, 750.0, 216.0);
+        let held = t.take_tick_intent();
+        assert!(held.look_dx > 0.0 && held.move_forward > 0.9);
+        assert!(held.jump_held && held.use_held && held.sneak && held.break_block && t.zoom_held);
+        assert!(!held.jump_pressed && !held.toggle_flight && !held.place_block);
+    }
+
+    #[test]
+    fn stick_dead_zone_direction_and_sprint_match_the_painted_ring_at_each_density() {
+        for (w, h, ppp) in [(2400.0, 1080.0, 2.75), (1536.0, 1152.0, 2.0), (1024.0, 768.0, 1.0)] {
+            let mut t = phone_touch(w, h, ppp);
+            let (x, y) = (w * 0.1, h * 0.7);
+            let r = joy_radius(h / ppp) * ppp;
+            t.on_touch_start(1, x, y);
+            t.on_touch_move(1, x + 0.08 * r, y - 0.08 * r);
+            assert_eq!(t.stick(), (0.0, 0.0, false));
+            t.on_touch_move(1, x, y - 0.91 * r);
+            let walk = t.to_intent();
+            assert!(walk.move_forward > 0.8 && !walk.sprint);
+            t.on_touch_move(1, x, y - 0.93 * r);
+            assert!(t.to_intent().sprint);
+            t.on_touch_move(1, x + 1.2 * r, y - 1.6 * r);
+            let diagonal = t.to_intent();
+            assert!((diagonal.move_right - 0.6).abs() < 0.001);
+            assert!((diagonal.move_forward - 0.8).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn hidden_chat_and_zoom_buttons_give_their_space_back_to_look() {
+        let mut t = TouchInput::new();
+        let (x, y) = centre_of(&rect_for(ButtonKind::Zoom, 1280.0, 720.0));
+        t.on_touch_start(1, x, y);
+        assert!(t.zoom_held);
+        t.set_zoom_enabled(false);
+        t.chat_enabled = false;
+        for kind in [ButtonKind::Zoom, ButtonKind::Chat] {
+            let (x, y) = centre_of(&rect_for(kind, 1280.0, 720.0));
+            assert!(!t.button_visible(kind));
+            assert!(matches!(t.classify_zone(x, y), TouchZone::Look));
+        }
+        t.set_zoom_enabled(true);
+        assert!(!t.zoom_held && t.zoom_id.is_none());
     }
 }

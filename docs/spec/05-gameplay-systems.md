@@ -259,7 +259,7 @@ Same two call sites as fall damage (§1.5). Server-side the breath pass runs in 
 
 ### 1.7 Creative Flight
 
-- Toggle: double-tap jump to enter/exit flight.
+- Toggle flight in Creative with two distinct Jump presses less than 450 ms apart, including touch.
 - While flying, the player hovers at current Y. Pressing jump ascends; pressing sneak descends.
 - Holding sprint doubles flight speed.
 - No gravity while in flight mode.
@@ -1010,6 +1010,16 @@ also still exists for legacy cubes.
 ## 3. Inventory System
 
 ### 3.1 Inventory Layout
+
+In 0.5.5, touch players use **Explore** from the inventory on phones and tablets.
+Survival shows counts. In Creative a choice requests one item through the same
+path as the keyboard explorer. Selecting a recipe pins a guide. **Fill from bag**
+is a separate action. Search and Back stay visible. Back closes one layer.
+The grid’s Close button follows the same crafting reservation as Escape. A
+refused close keeps the grid open and its pointer free. A frozen session can
+still reach Pause. In a joined quest a refused Close also leaves Pause available,
+keeps the quest and any private Plan, and waits for the host’s reply.
+
 
 The player inventory is an ECS component (`Inventory`) on the player entity, containing:
 
@@ -1778,7 +1788,8 @@ The furnace is a block entity with three slots: input, fuel, and output. **Spec 
 3. The furnace burns fuel and smelts the input item over the defined `smelt_time`.
 4. Default smelt time: **10 seconds** (200 ticks at 20 TPS).
 5. The output item appears in the output slot. If the output slot is full or contains a different item, smelting pauses.
-6. Press **'E'** or **Esc** to close the UI (matches the inventory close-key idiom).
+6. Use **Close**, the inventory binding or **Esc**. On a short screen scroll to
+   the bottom row of the bag. The Close control stays above the scrolling body.
    **What the screen says and does (2026-11-25, `furnace_ui`, `furnace`).** The slots name the item as the inventory does ("Raw Iron", "Oak Planks"), never a Rust debug name or a registry id. **The whole inventory is the source** (pt1124; the old screen loaded only the item selected on the hotbar, said nothing when it refused, and a tester gave up the fuel test): a click on an inventory stack goes through `furnace::route_stack`, the one routing rule: only smeltable goes to Input, only fuel to Fuel, an item that is both goes to Input unless Input cannot take it (holds another material, or is full), then Fuel; an item that is neither is refused ("That can't be smelted or burned"). Smeltable stacks are tinted blue and fuel stacks orange. A click on Input or Fuel takes the contents back (`furnace::TAKE_BACK`); Output takes. The old "load from the selected hotbar item" path is gone, so there is one way. A click that moves nothing says why for three seconds and sends nothing: "That can't be smelted" (Input, not an ore), "That won't burn" (Fuel, not a fuel), "That slot is empty", "The Input/Fuel slot holds something else: take it out first", "The Input/Fuel slot is full", "There is nothing there to take", "Your inventory is full" (a take from Output, Input or Fuel when not even one unit fits: no free slot and no stack of it with room). `click_refusal` is pure and a test pins that it names a reason exactly when `apply_slot_click` returns `NoOp`. Taking from Output fires the Trials `SmeltItem` event only after the take really moved something (local and joined alike), so a full bag earns no smelting credit. Known gap (review 3 item 9, not fixed): a joined take is credited on its prediction, so when two joiners click Output for the last ingot before either sees the other's take, both are credited and the server's correction takes back the loser's ingot but not its credit (the fix: credit a joined take on the confirmed transfer, or reconcile the event when the prediction is reversed). The fuel bar reads "burning: N s left" (20 ticks a second). The panel is as tall as the window and scrolls on a short window (0.2.42 fix: an egui Area gives its content last frame's size, and 400 points on its first frame, so a scroll area that only filled the room it was given stayed 400 tall and cut the hotbar row off at y 420 of a 720 window; the panel now claims the window's height, and the layout test counts only slot rows painted whole inside their clip). No packet shape or save change: the click is still `ContainerClick::Furnace { kind, mode, from }`, whose last field was the held hotbar slot (0..9) and is now any inventory slot (0..36) or `TAKE_BACK` (255). The two builds would predict different moves from the same click, so the meaning change is protocol 102 and a 0.2.41 peer is refused at join (Spec 04 v102).
 7. **Mining the furnace spills its contents.** Breaking a furnace block spawns every
    item in its input, fuel, and output slots as item-drop entities and removes the
@@ -3876,18 +3887,24 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   prompt's cap is never below what its field already holds, so OK on an untouched
   prefill cannot cut it. Every lobby text field a phone can reach is this field (2026-12-11, after a phone playtest found Add a friend raised no keyboard): the sign-in window's bunker:// paste ("bunker:// link", 0.5.1), Add a friend ("Friend's address"), Your relays ("Relay address", in Settings and the sign-in window's Relays) and the Online port ("Port"); a field that reacts to edits compares its text before and after the draw, since the tap-to-type button reports no `changed()`. Chat is capped at `comms::MAX_CHAT_TEXT_LEN`. **Web:** `window.prompt()` at request time; the caller polls right after
   asking, so the answer lands on the tap's own frame, unchanged from before.
-  **Android:** `AxenstaxActivity.showTextPrompt` (JNI instance call, no
-  `FindClass`, no Java `native` methods) posts a dark AlertDialog with a one-line,
-  length-filtered EditText (Done key, keyboard shown at once) to the UI thread; its
-  dismiss listener is the one place that posts the answer (OK and Done/Enter the
-  text; Cancel, Back and a tap outside "cancelled"), into a synchronized field the
-  game polls only while a prompt is open. The game thread never waits on the UI
-  thread. The dialog takes window focus: the game only releases held keys on
-  `Focused(false)` (no pause), and touches already down stay with the game's
-  window until lifted, so no control sticks. A chat line that lands after the
-  world was left is dropped. Desktop keeps egui `TextEdit`s.
+  On **Android**, `AxenstaxActivity.showTextPrompt` opens an asynchronous
+  system dialogue. Search, names, book titles and chat use single-line input.
+  For signs, book pages and world descriptions, Enter adds a line and OK
+  returns the draft. The ordinary Done, Sign or Save action still commits the
+  change. Cancelling leaves the draft alone. The broker rejects stale answers
+  after switching screen, world, persona, catalogue, draft or page. Existing
+  writing and visibility permissions still apply. Losing focus clears active
+  touches. Desktop fields continue to use egui.
+- **Chat and commands.** Commands off hides the touch Chat button. Check again
+  when requesting text, accepting a reply and dispatching a command. A denied
+  reply leaves no command in history. Apply the ordinary sender checks. Where
+  applicable, the room-sharing notice and the guardian-copy notice occupy
+  separate lines above the Android text field. The closed touch log keeps
+  those notices after messages fade. It has no tap targets and sits above
+  the stick, clear of the controls and held item.
 - **Back = Escape.** Android's Back arrives as `PhysicalKey::Unidentified` +
-  `NamedKey::BrowserBack`; `lib.rs` maps it to `KeyCode::Escape`, so it runs the
+  `NamedKey::BrowserBack`. Map the raw key to Escape for egui as well as
+  mapping it to `KeyCode::Escape` in the engine. Drop repeats so it runs the
   same layered close (menu dialog → explorer → recipe book → inventory →
   villager → build choice → any open panel → pause; quit only from the lobby
   root). The manifest's `android:enableOnBackInvokedCallback="false"` is
@@ -3922,11 +3939,22 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   panel is centred in points (`hud_ui::death_panel_centre`). The inventory window
   gets a "Close" chip (top right) because the Inventory button, its only touch
   way out, is hidden then.
-- **Jump is a held level.** The Jump button tracks its own finger
-  (`TouchInput::jump_down`) and `to_intent` sends it as `jump_held`, so holding
-  it swims up in water and keeps jumping on land, as Space does;
-  `jump_pressed` stays the one-frame edge. (It was sent as an edge only, with
-  `jump_held` always false, and physics reads only `jump_held`.)
+- **Jump and movement in 0.5.5.** A short press survives until the next
+  simulation tick. Holding continues to swim or jump. Releasing ends the hold.
+  A second finger cannot steal a held control or replace a look drag.
+  The first 12% of stick travel is a dead zone. Movement increases radially
+  and sprint starts above 92% of the drawn radius. Display scale is applied
+  once. Cancel, focus loss and suspension clear holds, motion and queued edges.
+  A host pause or handover clears gestures and keeps only Pause available in
+  the gameplay overlay. Resuming requires fresh presses.
+- **Context controls.** The off-hand box swaps items. Zoom takes touches only
+  with a spyglass or during painting. A grapple needs the hook in the off-hand.
+  During a Plan preview Turn rotates clockwise, Build requests the normal
+  placement check and Cancel dismisses the preview. Changing into or out of
+  the preview releases held touches. Cancel wins simultaneous presses.
+  Neither preview press reaches the simulation as a block action. The inventory action
+  cannot also fire. In a Trial use Steps or Hide for the objective. Back
+  dismisses it after higher-priority panels. The clock continues to run.
 
 #### Day-Night Cycle + Mob Spawning (Step 13)
 

@@ -87,19 +87,40 @@ impl GameState {
         } else {
             let p = &mut self.players[pidx];
             let result = p.crafting_ui.close_joined(self.remote_client.as_mut().expect("strict connection"), &mut p.inventory, &mut p.armour_slots, &mut p.offhand, &self.registry);
-            match result { Ok(closed) => closed, Err(error) => { self.window_action_failed(error); false } }
+            match result {
+                Ok(closed) => closed,
+                Err(error) => {
+                    self.window_action_failed(error);
+                    return CraftClose::Refused;
+                }
+            }
         };
-        if closed { CraftClose::Closed } else { CraftClose::Refused }
+        if closed {
+            CraftClose::Closed
+        } else {
+            self.toast = Some((
+                "Inventory full — make room to close crafting".to_string(),
+                web_time::Instant::now() + web_time::Duration::from_secs(2),
+            ));
+            CraftClose::Refused
+        }
+    }
+
+    /// Back, Inventory and the touch Close chip share one pointer rule. A
+    /// refusal keeps the grid and its controls available for making space.
+    pub(crate) fn close_crafting_from_ui(&mut self, pidx: usize) -> CraftClose {
+        let outcome = self.close_crafting(pidx);
+        if pidx == 0 && outcome == CraftClose::Closed && !self.p0_ui_modal_open() {
+            self.capture_cursor();
+        }
+        outcome
     }
     /// Esc on an open crafting screen: it closes (a full bag leaves it open),
     /// or, while the window is frozen, the game pauses instead — never the
     /// generic panel close, which would reach the same `Close`.
     pub(crate) fn esc_crafting(&mut self) {
-        match self.close_crafting(0) {
-            CraftClose::Closed | CraftClose::Refused => self.capture_cursor(),
-            CraftClose::Frozen => {
-                self.pause_game();
-            }
+        if self.close_crafting_from_ui(0) == CraftClose::Frozen {
+            self.pause_game();
         }
     }
     pub(crate) fn force_close_crafting(&mut self, pidx: usize, new_tick: bool) -> bool {
@@ -199,6 +220,36 @@ impl GameState {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_back_and_close_keep_a_refused_crafting_grid_interactive() {
+        use crate::{block, item::ItemStack, test_game_harness::HeadlessGame};
+        let _root = crate::save::WorldsRootGuard::new("craft-close-refused");
+        let mut game = HeadlessGame::boot_into_world("craft-close-refused");
+        let state = &mut game.state;
+        state.open_crafting(0, None);
+        state.release_cursor();
+        let p = &mut state.players[0];
+        for i in 0..36 {
+            p.inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
+        }
+        p.crafting_ui.cursor_item = Some(ItemStack::new_block(block::DIRT, 1));
+        state.esc_crafting();
+        assert!(state.players[0].crafting_ui.open);
+        assert!(!state.input.cursor_captured);
+        assert_eq!(state.close_crafting_from_ui(0), super::CraftClose::Refused);
+        assert!(!state.input.cursor_captured);
+        assert!(state.players[0].crafting_ui.cursor_item.is_some());
+        assert!(state.toast.as_ref().is_some_and(|(line, _)| line.contains("make room")));
+        state.players[0].inventory.set_slot(0, None);
+        assert_eq!(state.close_crafting_from_ui(0), super::CraftClose::Closed);
+        assert!(!state.players[0].crafting_ui.open);
+        assert!(state.players[0].crafting_ui.cursor_item.is_none());
+        assert_eq!(state.players[0].inventory.hotbar_block_id(0), Some(block::DIRT));
+        assert!(state.input.cursor_captured);
+    }
+
     /// C3d review M1 — a crafting window mutation on the playing screen
     /// (click, close, Esc close, forced close) enters ONLY through the
     /// reserving entry points above, which allocate the Strict action
