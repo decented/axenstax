@@ -326,6 +326,13 @@ fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_p
         for action in ["Compare drawings", "Turn both", "Layers", "Up"] {
             let at = panel.reveal(action, |out| *out == InProgress);
             assert_eq!(panel.tap(at), InProgress, "{action} at {size:?}");
+            if action == "Compare drawings" {
+                // Keep the actions and the tops of both drawings in view.
+                // On a short screen a flick used to jump over this row.
+                for label in ["Turn both", "Layers", "Master", "New"] {
+                    panel.shown(label);
+                }
+            }
             panel.shown("Confirm");
             panel.shown("Cancel");
         }

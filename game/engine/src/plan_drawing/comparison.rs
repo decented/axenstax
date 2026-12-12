@@ -66,32 +66,41 @@ pub(crate) fn compare(
     if !comparable(old, new) {
         return;
     }
-    let mut open = ui.data(|d| d.get_temp::<bool>(id)).unwrap_or_default();
-    if ui
-        .button(if open {
-            "Hide comparison"
-        } else {
-            "Compare drawings"
-        })
-        .clicked()
-    {
-        open = !open;
-        ui.data_mut(|d| d.insert_temp(id, open));
-    }
-    if !open {
-        return;
-    }
-
+    // A dismissed capture can be followed by a different drawing on the
+    // same seat. Never bring a previous layer into a fresh comparison.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let last = ui
+        .data(|d| d.get_temp::<(u64, View)>(id))
+        .filter(|(seen, _)| *seen + 1 == pass);
+    let mut open = last.is_some();
+    let mut view = last.map(|(_, view)| view).unwrap_or_default();
     let size = [
         old.width.max(new.width),
         old.depth.max(new.depth),
         old.height.max(new.height),
     ];
     let height = size[2];
-    let view_id = id.with("angle");
-    let mut view = ui.data(|d| d.get_temp::<View>(view_id)).unwrap_or_default();
     view.layer = view.layer.filter(|&y| y < height);
-    ui.horizontal_wrapped(|ui| {
+    let controls = ui.horizontal_wrapped(|ui| {
+        let toggle = ui.button(if open {
+            "Hide comparison"
+        } else {
+            "Compare drawings"
+        });
+        if toggle.clicked() {
+            open = !open;
+            if open {
+                // The toggle can be the last visible row. Bring the two
+                // drawings into view together, without a fling past them.
+                toggle.scroll_to_me_animation(
+                    Some(egui::Align::Min),
+                    egui::style::ScrollAnimation::none(),
+                );
+            }
+        }
+        if !open {
+            return;
+        }
         if ui.button("Turn both").clicked() {
             view.turns = (view.turns + 1) % 4;
         }
@@ -115,18 +124,24 @@ pub(crate) fn compare(
             {
                 *y += 1;
             }
-            ui.label(format!("Layer {} of {height}", *y + 1));
         }
     });
-    ui.data_mut(|d| d.insert_temp(view_id, view));
+    if !open {
+        ui.data_mut(|d| d.remove::<(u64, View)>(id));
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(id, (pass, view)));
 
     let Some(diff) = difference(old, new, view.layer) else {
         ui.label("These drawings have overlapping blocks.");
         return;
     };
     let width = ui.available_width();
+    // Leave room for the counts on short phones. The enclosing scroll
+    // area owns the clip even when the content grows taller than the pane.
+    let room = (ui.clip_rect().height() - controls.response.rect.height() - 38.0).max(94.0);
     let (area, _) = ui.allocate_exact_size(
-        vec2(width, (width * 0.38).clamp(112.0, 176.0)),
+        vec2(width, (width * 0.38).clamp(112.0, 176.0).min(room)),
         egui::Sense::hover(),
     );
     if width > 64.0 && ui.is_rect_visible(area) {
@@ -170,10 +185,15 @@ pub(crate) fn compare(
             }
         }
     }
-    ui.label(format!(
-        "{} kept · {} changed · {} added · {} removed",
-        diff.kept, diff.changed, diff.added, diff.removed
-    ));
+    ui.horizontal_wrapped(|ui| {
+        ui.label(format!(
+            "{} kept · {} changed · {} added · {} removed",
+            diff.kept, diff.changed, diff.added, diff.removed
+        ));
+        if let Some(y) = view.layer {
+            ui.label(format!("Layer {} of {height}", y + 1));
+        }
+    });
     ui.weak("Compared from the same corner. Turning a block counts as a change.");
 }
 
