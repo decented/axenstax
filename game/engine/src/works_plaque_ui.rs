@@ -28,38 +28,25 @@ pub fn draw_plaque_ui(
     player_index: usize,
     body: &WorkBody,
     note: Option<&'static str>,
+    guide: Option<&crate::works_ui::station::Guide>,
 ) -> PlaqueOutcome {
     let mut outcome = PlaqueOutcome::InProgress;
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
-    let mut open = true;
-    egui::Window::new(TITLE)
-        .id(egui::Id::new(("work_plaque_window", player_index)))
-        .open(&mut open)
-        .resizable(false)
-        .collapsible(false)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(centre)
-        .constrain_to(bounds)
-        .max_width(bounds.width())
-        .max_height(bounds.height())
-        .show(ctx, |ui| {
-            ui.set_max_width((bounds.width() - 24.0).max(1.0));
-            egui::ScrollArea::vertical()
-                .id_salt(("work_plaque_body", player_index))
-                .max_height((bounds.height() - 96.0).max(16.0))
-                .show(ui, |ui| draw_body(ui, player_index, body, note, &mut outcome));
-            ui.add_space(6.0);
-            if ui.button("Done").clicked() {
-                outcome = PlaqueOutcome::Closed;
-            }
-        });
-    if !open {
+    if crate::works_ui::work_window(ctx, viewport, player_index, TITLE, ("work_plaque_window", "work_plaque_body"), |ui| {
+        draw_body(ui, player_index, body, note, guide, &mut outcome);
+    }) {
         outcome = PlaqueOutcome::Closed;
     }
     outcome
 }
 
-fn draw_body(ui: &mut egui::Ui, player_index: usize, body: &WorkBody, note: Option<&'static str>, outcome: &mut PlaqueOutcome) {
+fn draw_body(
+    ui: &mut egui::Ui,
+    player_index: usize,
+    body: &WorkBody,
+    note: Option<&'static str>,
+    guide: Option<&crate::works_ui::station::Guide>,
+    outcome: &mut PlaqueOutcome,
+) {
     ui.heading(&body.name);
     if let Some(day) = body.finished_day {
         ui.label(format!("Raised on day {day}. {}", body.size_line));
@@ -82,7 +69,11 @@ fn draw_body(ui: &mut egui::Ui, player_index: usize, body: &WorkBody, note: Opti
             });
         }
     }
-    ui.separator();
+    if let Some(guide) = guide {
+        guide.draw(ui);
+    } else {
+        ui.separator();
+    }
     for line in &body.lines {
         ui.label(line);
     }

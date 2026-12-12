@@ -98,40 +98,26 @@ pub fn title(target: WorkTarget) -> &'static str {
 pub const WAITING: &str = "Looking...";
 
 /// Draw the joined window's lines; true when it asked to close.
-pub fn draw_joined_work_ui(ctx: &egui::Context, viewport: &crate::screen::ViewportRect, player_index: usize, target: WorkTarget, lines: &[String]) -> bool {
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
-    let mut open = true;
-    let mut closed = false;
-    egui::Window::new(title(target))
-        .id(egui::Id::new(("joined_work_window", player_index)))
-        .open(&mut open)
-        .resizable(false)
-        .collapsible(false)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(centre)
-        .constrain_to(bounds)
-        .max_width(bounds.width())
-        .max_height(bounds.height())
-        .show(ctx, |ui| {
-            ui.set_max_width((bounds.width() - 24.0).max(1.0));
-            egui::ScrollArea::vertical()
-                .id_salt(("joined_work_body", player_index))
-                .max_height((bounds.height() - 96.0).max(16.0))
-                .show(ui, |ui| {
-                    for (i, l) in lines.iter().enumerate() {
-                        if i == 0 {
-                            ui.heading(l);
-                        } else {
-                            ui.label(l);
-                        }
-                    }
-                });
-            ui.add_space(6.0);
-            if ui.button("Done").clicked() {
-                closed = true;
+pub fn draw_joined_work_ui(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    target: WorkTarget,
+    lines: &[String],
+    guide: Option<&crate::works_ui::station::Guide>,
+) -> bool {
+    crate::works_ui::work_window(ctx, viewport, player_index, title(target), ("joined_work_window", "joined_work_body"), |ui| {
+        for (i, l) in lines.iter().enumerate() {
+            if i == 0 {
+                ui.heading(l);
+                if let Some(guide) = guide {
+                    guide.draw(ui);
+                }
+            } else {
+                ui.label(l);
             }
-        });
-    closed || !open
+        }
+    })
 }
 
 impl GameState {
@@ -259,11 +245,12 @@ impl GameState {
             self.close_joined_work(pidx);
             return;
         }
+        let guide = self.station_guide(pidx, target);
         if let WorkTarget::Plaque(plaque) = target
             && let Some(rc) = self.remote_client.as_ref()
             && let (Some(body), Some((opening, offer))) = (rc.work_body().and_then(plaque_body), rc.work_opening_offer())
         {
-            let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, None);
+            let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, None, guide.as_ref());
             if outcome == crate::works_plaque_ui::PlaqueOutcome::Closed {
                 self.close_joined_work(pidx);
                 return;
@@ -287,7 +274,7 @@ impl GameState {
             .as_ref()
             .and_then(|rc| rc.work_body())
             .map_or_else(|| vec![title(target).to_string(), WAITING.to_string()], crate::works_wire::WorkBody::texts);
-        if draw_joined_work_ui(&self.renderer.egui.ctx, viewport, pidx, target, &lines) {
+        if draw_joined_work_ui(&self.renderer.egui.ctx, viewport, pidx, target, &lines, guide.as_ref()) {
             self.close_joined_work(pidx);
         }
     }

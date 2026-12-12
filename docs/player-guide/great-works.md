@@ -135,6 +135,11 @@ world can run, the place may run **4 more** working arches inside it (a lesser S
 another friend's world (see [The railway between worlds](the-railway.md)). The extra arches work while
 the Station stands and the place is lively.
 
+**Visiting a finished Station?** Use its Cornerstone or Work Plaque and read
+**Boarding**. You can do this even if you took no part in the build. The clock
+tower marks the hall. To [catch a cart](the-railway.md#more-arches-the-station),
+look for the Signal Lamp beside the track.
+
 It is begun like the Lighthouse, with a Cornerstone in a Town, but it needs only dry ground (2 blocks above sea
 level) and stands 22 blocks tall on the same 13 x 13 square. A place can raise both, one at a time.
 

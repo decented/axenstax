@@ -14,6 +14,8 @@
 
 use crate::works::def::{StepDef, WorkDef};
 
+pub(crate) mod station;
+
 /// The window's title: the block's name to the player.
 pub const TITLE: &str = "Cornerstone";
 
@@ -160,13 +162,23 @@ pub fn build_label(def: &WorkDef, stage: u8) -> String {
     format!("Build the {}", name.to_lowercase())
 }
 
-/// Draw the window for seat `player_index` in its `viewport` (physical pixels).
-pub fn draw_stone_ui(ctx: &egui::Context, viewport: &crate::screen::ViewportRect, player_index: usize, view: &StoneView) -> StoneOutcome {
-    let mut outcome = StoneOutcome::InProgress;
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+/// The shared scrolling body keeps Done below the content and inside the safe part
+/// of this seat, even with phone-sized controls. Keep the existing window and scroll ids.
+pub(crate) fn work_window(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    title: &'static str,
+    ids: (&'static str, &'static str),
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let bounds = seat.intersect(ctx.content_rect());
+    let (width, height) = crate::hearth_ui::content_limits(ctx, &bounds, "");
     let mut open = true;
-    egui::Window::new(TITLE)
-        .id(egui::Id::new(("work_stone_window", player_index)))
+    let mut closed = false;
+    egui::Window::new(title)
+        .id(egui::Id::new((ids.0, player_index)))
         .open(&mut open)
         .resizable(false)
         .collapsible(false)
@@ -176,23 +188,36 @@ pub fn draw_stone_ui(ctx: &egui::Context, viewport: &crate::screen::ViewportRect
         .max_width(bounds.width())
         .max_height(bounds.height())
         .show(ctx, |ui| {
-            ui.set_max_width((bounds.width() - 24.0).max(1.0));
+            ui.set_max_width(width);
             egui::ScrollArea::vertical()
-                .id_salt(("work_stone_body", player_index))
-                .max_height((bounds.height() - 96.0).max(16.0))
-                .show(ui, |ui| draw_body(ui, view, &mut outcome));
+                .id_salt((ids.1, player_index))
+                .max_height(height)
+                .min_scrolled_height(16.0)
+                .show(ui, body);
             ui.add_space(6.0);
-            if ui.button("Done").clicked() {
-                outcome = StoneOutcome::Closed;
-            }
+            closed = ui.button("Done").clicked();
         });
-    if !open {
+    closed || !open
+}
+
+/// Draw the window for seat `player_index` in its `viewport` (physical pixels).
+pub fn draw_stone_ui(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    view: &StoneView,
+    guide: Option<&station::Guide>,
+) -> StoneOutcome {
+    let mut outcome = StoneOutcome::InProgress;
+    if work_window(ctx, viewport, player_index, TITLE, ("work_stone_window", "work_stone_body"), |ui| {
+        draw_body(ui, view, guide, &mut outcome);
+    }) {
         outcome = StoneOutcome::Closed;
     }
     outcome
 }
 
-fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
+fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&station::Guide>, outcome: &mut StoneOutcome) {
     match view {
         StoneView::Asleep => {
             ui.label(crate::works::pick::ASLEEP_LINE);
@@ -225,6 +250,9 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, outcome: &mut StoneOutcome) {
         }
         StoneView::Chosen { id, name, chosen_day, stage, raised, build, keystones, garden, raise, note } => {
             ui.heading(name.as_str());
+            if let Some(guide) = guide {
+                guide.draw(ui);
+            }
             ui.label(format!("Chosen on day {chosen_day}."));
             if let Some(def) = crate::works::def::work(*id) {
                 for (i, line) in stage_lines(def).into_iter().enumerate() {

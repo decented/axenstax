@@ -318,7 +318,7 @@ fn chrome_height(ctx: &egui::Context, content_w: f32, hint_text: &str) -> f32 {
 /// The widest the content may be and the tallest the scrolling body may be inside `bounds`, the
 /// seat's viewport in points: what is left after the window's own frame, title, hint and button
 /// (measured by [`chrome_height`] at that width).
-fn content_limits(ctx: &egui::Context, bounds: &egui::Rect, hint_text: &str) -> (f32, f32) {
+pub(crate) fn content_limits(ctx: &egui::Context, bounds: &egui::Rect, hint_text: &str) -> (f32, f32) {
     // Keep the full scroll width within a comfortable reading measure on
     // larger displays. Measure the footer at the same width as the body.
     let content_w = (bounds.width() - WINDOW_MARGIN_W).clamp(1.0, 480.0);

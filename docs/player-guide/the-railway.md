@@ -157,6 +157,17 @@ arches work while the Station stands and the place is lively; in a quiet place o
 world's first arch runs. Give each arch its own Signal Lamp: two arches sharing one lamp
 show only the first arch's colour.
 
+At the finished Station, use the **Cornerstone** or **Work Plaque**. Under
+**Boarding**, look for a distance and direction such as “12 blocks to your
+right”. That's your right as you face the stone or plaque. Close with **Done**.
+At the lamp, face along the track towards the arch and use a parked cart with
+an empty hand. On a phone, select an empty slot, aim at the cart and tap
+**Place** (the block button). **Jump** gets you out.
+
+You get directions when the game can pick out a nearby green signal for you
+at a clear end of track. Shared lamps and lines that carry on past the lamp
+can still work even if the guide gives only the general instructions.
+
 ## Letters
 
 A **letter** lets someone ride into your world, or join it from their friends list, for

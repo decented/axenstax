@@ -1206,6 +1206,20 @@ world keeps its one line. An arch outside the Station's place is never one of it
   drawn once, for the first arch that claims it (line order on the host's machine, keystone order on a joined client),
   so it never shows two looks; the second arch's rider reads the first arch's colour there (a known limit; give each arch
   its own lamp).
+- *Finding the platform.* A visitor using a finished Station's Cornerstone or Work Plaque can read **Boarding**.
+  It explains the full or lesser allowance and whether the town is quiet. It gives the boarding gesture, including
+  Place on touch. The web taster explains that travel needs the native game. The windows scroll inside the seat's
+  safe area with Done kept in reach. Waiting, refused and unfinished views have no boarding guide. A joined guide
+  needs the server's open Work body and a current Place view with the raised Station at the matching stone.
+  A plaque still shows any waiting thanks first.
+- *A direction without relying on colour.* In native single-seat play, a non-spectator may also read the distance and
+  direction to a green Signal Lamp relative to their facing. The guide takes the nearest green candidate in the first
+  64 lamps already painted for this seat, within render distance and 48 blocks, at most two blocks up or down.
+  It checks the loaded lamp, the one adjoining track cell and its single flat link along the track, then follows
+  at most 64 cells to a terminus. The lamp, track and arch must be in this Place and the ordinary D11 validator
+  must put the first run-up cell there. A shared lamp, through track, missing block or uncertain route gets the
+  general instructions only. A direction is no promise of a cart, a successful crossing or a friend being there.
+  No map marker, contact lookup, destination, visitor list, journey record or change to authority, wire or save.
 - *An older build opening a world with a Station* (review known limit): a pre-S12b build does not know Work id 2, refuses
   the whole field 69 at load and saves the world with no Works, the Lighthouse included. Open a Station world only in
   S12b or later.

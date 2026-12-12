@@ -391,7 +391,7 @@ pub struct PlayerGpuResources {
     pub beam_vertex_count: u32,
     /// Tier 3 S12a (D5, R-J3b2-3, J4) — the Signal Lamps this player sees lit: a coloured glass over each
     /// lamp block (`gate_lamp::colour` of its `Look`), per viewer, drawn on the wire pipeline. The lamps last
-    /// set (to skip an unchanged upload, and for tests); a dark lamp is never in the list.
+    /// set to skip an unchanged upload and guide Station visitors. Dark lamps are absent.
     pub gate_lamp_buffer: Option<wgpu::Buffer>,
     pub gate_lamp_vertex_count: u32,
     pub gate_lamps: Vec<(crate::gates::Cell, crate::gate_lamp::Look)>,
@@ -2834,8 +2834,7 @@ impl Renderer {
     }
 
     /// The Signal Lamps last set lit for player `player_index` ([`Self::set_gate_lamps`]).
-    #[cfg(test)]
-    pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gate_lamp::Look)] {
+    pub(crate) fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gate_lamp::Look)] {
         self.player_gpu.get(player_index).map_or(&[], |gpu| gpu.gate_lamps.as_slice())
     }
 

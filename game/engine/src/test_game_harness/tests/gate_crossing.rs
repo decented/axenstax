@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 
 #[path = "gate_custody.rs"]
 mod custody;
+#[path = "gate_station.rs"]
+mod station;
 
 /// The joiner's end of a channel that reports the connection's channel binding, as a QUIC connection does
 /// (the join is signed over it).
