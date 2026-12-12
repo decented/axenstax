@@ -231,3 +231,7 @@ fn the_aqueduct_plans_match_their_generator() {
     }
     assert_eq!(height, i16::from(work.height));
 }
+
+mod routes;
+#[cfg(not(target_arch = "wasm32"))]
+mod shots;
