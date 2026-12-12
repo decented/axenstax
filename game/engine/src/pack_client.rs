@@ -5,8 +5,8 @@ mod tests;
 
 /// A dropped reply can leave only the host's marker at the next join.
 /// Keep actual holdings before sending, never a proposed copy or use history.
-/// Close moves no goods and can be retried by the tick, so keep its existing
-/// lightweight check. The browser has no native store or joined play.
+/// Close moves no goods and can be retried by the tick. Defer its check
+/// until we know which bodies the actual reply would replace.
 pub(crate) fn retain_pack_holdings<'a>(
     held: impl Iterator<Item = &'a ItemStack>,
     operation: &PackOperation,
@@ -14,12 +14,18 @@ pub(crate) fn retain_pack_holdings<'a>(
     #[cfg(target_arch = "wasm32")]
     let _ = operation;
     #[cfg(not(target_arch = "wasm32"))]
+    if matches!(operation, PackOperation::Close { .. }) { return Ok(()); }
+    keep_pack_plans(held)
+}
+
+fn keep_pack_plans<'a>(held: impl Iterator<Item = &'a ItemStack>) -> Result<(), String> {
+    #[cfg(not(target_arch = "wasm32"))]
     let mut covered = std::collections::BTreeSet::new();
     for stack in held {
         let Item::Plan(body) = &stack.item else { continue };
         if body.marker.is_some() { continue; }
         #[cfg(not(target_arch = "wasm32"))]
-        if !matches!(operation, PackOperation::Close { .. }) {
+        {
             // Bundled bodies need no file. Check each other body once per
             // press, even after a successful earlier write in this process.
             if covered.is_empty() {
@@ -28,19 +34,31 @@ pub(crate) fn retain_pack_holdings<'a>(
             if covered.insert(crate::plan::marker(body)) {
                 crate::plan_store::keep_held(body)?;
             }
-            continue;
         }
+        #[cfg(target_arch = "wasm32")]
         crate::plan_store::remember_checked(body, 0)?;
     }
     Ok(())
 }
 
-fn remember_window(view: &WindowMut, uses: &crate::use_edits::SentUses) -> Result<(), String> {
-    for stack in view.inv.slots_iter().flatten().chain(view.offhand.iter()).chain(view.cursor.iter()).chain(view.grid.iter().flatten().flatten()) {
-        if let Item::Plan(body) = &stack.item { crate::plan_store::remember_checked(body, 0)?; }
+type PlanKey = ([u8; 32], bool, u8);
+
+fn holdings<'a>(view: &'a WindowMut<'_>) -> impl Iterator<Item = &'a ItemStack> + 'a {
+    view.inv.slots_iter().flatten().chain(view.offhand.iter()).chain(view.cursor.iter()).chain(view.grid.iter().flatten().flatten())
+}
+
+/// Each complete Plan needs its own matching marker destination. In
+/// particular, two copies cannot both move into the same returned slot.
+fn can_move_all(held: &[PlanKey], window: &crate::window_events::EffectiveWindow) -> bool {
+    let mut missing = held.to_vec();
+    for stack in window.inv.slots_iter().flatten().chain(window.offhand.iter()).chain(window.cursor.iter()).chain(window.grid.iter().flatten().flatten()) {
+        if let Item::Plan(body) = &stack.item && let Some(marker) = body.marker
+            && let Some(at) = missing.iter().position(|key| *key == (marker, body.develop_state.is_developed(), stack.count))
+        {
+            missing.swap_remove(at);
+        }
     }
-    for body in uses.private_plans() { crate::plan_store::remember_checked(body, 0)?; }
-    Ok(())
+    missing.is_empty()
 }
 
 /// Carrier narrow fix (notes 19, 20a) — does a current-life pack or quest
@@ -65,40 +83,52 @@ pub(crate) fn refusal_message(mode: crate::action_identity::InventoryMode, insta
     }
 }
 
-/// The one client step for a current-life pack or quest result's window:
-/// install it when [`installs_canonical`] says so, else only check that it
-/// decodes (a malformed carrier fails the same either way). Returns whether
-/// it installed. The game's result paths and the two-sided test rigs all go
-/// through here, so the rule is tested where it runs.
+/// Ordinary canonical carrier, without a local pack flight.
 pub(crate) fn install_result_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, fate: crate::action_identity::ActionFate, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<bool, String> {
-    if installs_canonical(mode, fate) {
-        apply_canonical_window(view, packet, registry, uses, debt, mode)?;
-        Ok(true)
-    } else {
-        packet.decode_window(registry)?;
-        Ok(false)
-    }
+    install_window(view, packet, fate, registry, uses, debt, mode, Carrier::NoPackFlight)
 }
 
-/// Validate and retain every private body before replacing one physical place.
-/// Real bodies already held are moved, not cloned. SentUses/history is untouched.
+#[cfg(test)]
 pub(crate) fn apply_canonical_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode) -> Result<(), String> {
+    install_result_window(view, packet, crate::action_identity::ActionFate::Accepted, registry, uses, debt, mode).map(drop)
+}
+
+enum Carrier { NoPackFlight, Pack, PackClose }
+
+/// One install decision for pack and quest carriers. Validate the whole
+/// packet even on refusal. Retain private bodies before replacing any place,
+/// except on Close when every real body is moved intact. History always stays.
+fn install_window(view: &mut WindowMut, packet: &crate::pack_wire::PackWindow, fate: crate::action_identity::ActionFate, registry: &crate::block::BlockRegistry, uses: &crate::use_edits::SentUses, debt: &mut crate::container_window::CorrectionDebt, mode: crate::action_identity::InventoryMode, carrier: Carrier) -> Result<bool, String> {
     let mut decoded = packet.decode_window(registry)?;
-    remember_window(view, uses)?;
+    if !installs_canonical(mode, fate) { return Ok(false); }
     let refill = view.inv.auto_refill;
     let locks = view.inv.locked_indices();
-    let held_keys: Vec<_> = view.inv.slots_iter().flatten().chain(view.offhand.iter()).chain(view.cursor.iter()).chain(view.grid.iter().flatten().flatten()).filter_map(|stack| match &stack.item {
-        Item::Plan(body) if body.marker.is_none() => Some((crate::plan::marker(body), body.develop_state.is_developed())),
+    let held_keys: Vec<_> = holdings(view).filter_map(|stack| match &stack.item {
+        Item::Plan(body) if body.marker.is_none() => Some((crate::plan::marker(body), body.develop_state.is_developed(), stack.count)),
         _ => None,
     }).collect();
+    if !held_keys.is_empty() {
+        match carrier {
+            // An Accepted digest does not prove that Plan markers match.
+            // Before losing a body, check the actual file even on a cache hit.
+            Carrier::Pack | Carrier::PackClose if !can_move_all(&held_keys, &decoded.window) => keep_pack_plans(holdings(view))?,
+            Carrier::PackClose => (),
+            Carrier::Pack | Carrier::NoPackFlight => {
+                for stack in holdings(view) {
+                    if let Item::Plan(body) = &stack.item { crate::plan_store::remember_checked(body, 0)?; }
+                }
+            }
+        }
+    }
+    for body in uses.private_plans() { crate::plan_store::remember_checked(body, 0)?; }
     // Resolve only genuinely new local bodies, with a bounded additional
     // allocation. Existing Mirror bodies are moved without a new Strict cap.
     let mut additional = 0usize;
-    fn resolve(stack: &mut Option<ItemStack>, held: &[([u8; 32], bool)], additional: &mut usize) {
-        let Some(ItemStack { item: Item::Plan(stub), .. }) = stack else { return };
+    fn resolve(stack: &mut Option<ItemStack>, held: &[PlanKey], additional: &mut usize) {
+        let Some(ItemStack { item: Item::Plan(stub), count }) = stack else { return };
         let marker = crate::plan::marker(stub);
         let developed = stub.develop_state.is_developed();
-        if held.contains(&(marker, developed)) { return; }
+        if held.contains(&(marker, developed, *count)) { return; }
         if let Some(body) = crate::plan_store::resolve(marker)
             && body.develop_state.is_developed() == developed
             && let Ok(bytes) = crate::body_residency::allocated_body_bytes(&body)
@@ -127,14 +157,14 @@ pub(crate) fn apply_canonical_window(view: &mut WindowMut, packet: &crate::pack_
     *view.armour = decoded.window.armour;
     let mut bodies = Vec::with_capacity(held_keys.len());
     for stack in (0..36).filter_map(|at| old_inv.take_slot(at)).chain(old_offhand).chain(old_cursor).chain(old_grid.into_iter().flatten().flatten()) {
-        if let Item::Plan(body) = stack.item && body.marker.is_none() { bodies.push(((crate::plan::marker(&body), body.develop_state.is_developed()), body)); }
+        if let Item::Plan(body) = stack.item && body.marker.is_none() { bodies.push(((crate::plan::marker(&body), body.develop_state.is_developed(), stack.count), body)); }
     }
-    fn move_body(stack: &mut Option<ItemStack>, bodies: &mut Vec<(([u8; 32], bool), crate::plan::PlanData)>) {
-        let Some(ItemStack { item: Item::Plan(stub), .. }) = stack else { return };
+    fn move_body(stack: &mut Option<ItemStack>, bodies: &mut Vec<(PlanKey, crate::plan::PlanData)>) {
+        let Some(ItemStack { item: Item::Plan(stub), count }) = stack else { return };
         if stub.marker.is_none() { return; }
         let marker = crate::plan::marker(stub);
         let developed = stub.develop_state.is_developed();
-        if let Some(at) = bodies.iter().position(|(key, _)| *key == (marker, developed)) {
+        if let Some(at) = bodies.iter().position(|(key, _)| *key == (marker, developed, *count)) {
             *stub = bodies.swap_remove(at).1;
         }
     }
@@ -148,7 +178,7 @@ pub(crate) fn apply_canonical_window(view: &mut WindowMut, packet: &crate::pack_
     for stack in view.grid.iter_mut().flatten() { move_body(stack, &mut bodies); }
     // Unused old bodies were retained successfully before the marker fence.
     *debt = decoded.debt;
-    Ok(())
+    Ok(true)
 }
 
 impl crate::GameState {
@@ -210,7 +240,14 @@ impl crate::GameState {
         if let Some(view) = &packet.view { view.decode_contents(&self.registry)?; }
         let mode = remote.inventory_mode;
         let p = &mut self.players[0];
-        let installs = install_result_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, packet.fate, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode)?;
+        let carrier = if cfg!(target_arch = "wasm32") {
+            Carrier::NoPackFlight
+        } else if remote.closes_pack(packet.action) {
+            Carrier::PackClose
+        } else {
+            Carrier::Pack
+        };
+        let installs = install_window(&mut WindowMut { inv: &mut p.inventory, armour: &mut p.armour_slots, offhand: &mut p.offhand, cursor: &mut p.crafting_ui.cursor_item, grid: &mut p.crafting_ui.grid, container: None }, &packet.window, packet.fate, &self.registry, &self.sent_uses, &mut self.window_inbox.debt, mode, carrier)?;
         if installs { p.crafting_ui.update_result(); self.window_inbox.note_canonical(packet.window_event); }
         self.install_pack_view(packet.view.clone(), packet.actor_respawns)?;
         let message = refusal_message(mode, installs, packet.note == PackNote::Updated, packet.note.message());

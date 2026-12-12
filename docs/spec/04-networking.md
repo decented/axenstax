@@ -3946,8 +3946,22 @@ and crafting grid once per press under the existing store lock (Spec 02
 held flag prevents another refused take from sweeping it, even if this press
 is later refused. The checks run sequentially with the existing 16 MiB
 encoded limit per body. A storage failure stops the request before sending.
-Close can run from a tick and moves no goods, so retains its previous check.
 Markers, ungranted offers and use history alone gain no held flag.
+
+Close can run from a tick and moves no goods. It defers the held Plan check
+until the reply. The client recognises its own in-flight Close by the exact
+action header. A hidden panel, a requested Close behind a pending click or
+a reply without a view is insufficient. After decoding the whole window,
+a Close that installs can move held bodies without disk access if every
+body has a distinct destination matching its marker, development state and
+stack count. Use history still requires its usual check. If any installing
+pack result would lose a body, even on a marker swap after a successful
+write, the client first checks its real files again. Failure stops installation
+before changing the bag and follows the existing connection failure path.
+This preserves the normal way out while storage is blocked. It cannot recover
+a missing file on a later rejoin unless the player successfully saves the
+body first. It does not solve marker-blind authority or pending history
+that cannot be stored.
 
 `hosted_server::pack_tests::custody` exercises a Mirror visitor’s deposit,
 a second viewer’s stale take, a lost withdrawal reply and verified return

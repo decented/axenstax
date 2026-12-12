@@ -150,3 +150,69 @@ fn carrier_install_decision_matrix() {
         assert_eq!(installs_canonical(InventoryMode::Mirror, fate), fate == Accepted, "Mirror and {fate:?}");
     }
 }
+
+/// A failed repair evicts the warm cache entry. The real Close must still
+/// finish while the path stays blocked, without losing any private body.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn d2c2_blocked_close_requires_a_matching_destination_for_each_held_plan() {
+    use crate::{action_identity::ActionFate, plan::PlanData, plan_store};
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        let _root = crate::save::WorldsRootGuard::new(&format!("d2c2-blocked-close-{mode:?}"));
+        let registry = crate::block::BlockRegistry::new();
+        let mut held = PlanData::debug_3x3_stone();
+        held.name = format!("Private byre {mode:?}");
+        let id = crate::plan::marker(&held);
+        let stack = |body| ItemStack { item: Item::Plan(body), count: 1 };
+        let mut bag = empty();
+        bag.inv.set_slot(8, Some(stack(held.clone())));
+        bag.offhand = Some(stack(held.clone()));
+        let original = plan(bag.inv.slot(8).unwrap()).cells.as_ptr();
+        let answer = |second| {
+            let mut canonical = empty();
+            canonical.cursor = Some(stack(PlanData::marker_placeholder(id, true)));
+            canonical.grid[0][1] = second;
+            PackWindow::capture(&canonical, &CorrectionDebt::default(), &registry).unwrap()
+        };
+        let install = |w: &mut EffectiveWindow, packet: &PackWindow, fate, carrier, history: &crate::use_edits::SentUses| {
+            install_window(&mut WindowMut { inv: &mut w.inv, armour: &mut w.armour, offhand: &mut w.offhand, cursor: &mut w.cursor, grid: &mut w.grid, container: None },
+                packet, fate, &registry, history, &mut Default::default(), mode, carrier)
+        };
+
+        plan_store::remember_checked(&held, 0).unwrap();
+        let path = plan_store::root_for_test().join(hex::encode(id));
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        let swapped = answer(Some(stack(PlanData::marker_placeholder([35; 32], true))));
+        // Even an ordinary Accepted carrier must recheck before releasing a
+        // body. This stale cache hit would otherwise accept a swapped marker.
+        assert!(install(&mut bag, &swapped, ActionFate::Accepted, Carrier::Pack, &Default::default()).is_err());
+        assert!(retain_pack_holdings(bag.inv.slots_iter().flatten(), &PackOperation::Open).is_err());
+        retain_pack_holdings(bag.inv.slots_iter().flatten(), &PackOperation::Close { incarnation: 1 }).unwrap();
+        let refused = install(&mut bag, &swapped, ActionFate::Refused, Carrier::PackClose, &Default::default());
+        if mode == InventoryMode::Mirror { assert!(!refused.unwrap()); } else { assert!(refused.is_err()); }
+        for invalid in [swapped, answer(None), answer(Some(stack(PlanData::marker_placeholder(id, false))))] {
+            assert!(install(&mut bag, &invalid, ActionFate::Accepted, Carrier::PackClose, &Default::default()).is_err());
+            assert_eq!(plan(bag.inv.slot(8).unwrap()).cells.as_ptr(), original);
+            assert_eq!(plan(bag.offhand.as_ref().unwrap()), &held);
+        }
+
+        let both = answer(Some(stack(PlanData::marker_placeholder(id, true))));
+        assert!(!can_move_all(&[(id, true, 2)], &both.decode_window(&registry).unwrap().window),
+            "two single destinations cannot receive one stack of two");
+        let mut history = crate::use_edits::SentUses::default();
+        history.record(crate::use_edits::UseRecord { cell: [1, 2, 3], kind: 0, slot: 0, cost: Some(Item::Plan(held.clone())), landed: None, made_at: 1, hand: crate::hands::Hand::Main });
+        assert!(install(&mut bag, &both, ActionFate::Accepted, Carrier::PackClose, &history).is_err());
+        assert_eq!(history.private_plans().next(), Some(&held));
+        assert!(install(&mut bag, &both, ActionFate::Accepted, Carrier::PackClose, &Default::default()).unwrap());
+        assert!(bag.inv.slot(8).is_none() && bag.offhand.is_none());
+        assert_eq!(plan(bag.cursor.as_ref().unwrap()).cells.as_ptr(), original);
+        assert_eq!(plan(bag.grid[0][1].as_ref().unwrap()), &held);
+        assert!(path.is_dir());
+        std::fs::remove_dir(&path).unwrap();
+        // Once a disappearing body can be retained, normal installation resumes.
+        assert!(install(&mut bag, &answer(None), ActionFate::Accepted, Carrier::PackClose, &Default::default()).unwrap());
+        assert_eq!(plan_store::resolve(id), Some(held));
+        assert!(plan_store::is_held(id));
+    }
+}

@@ -59,6 +59,7 @@ impl RemoteClient {
             received: None,
             world_ready: false,
             requires_personal: true,
+            closes_pack: false,
         });
         Ok(action)
     }
