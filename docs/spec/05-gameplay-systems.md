@@ -5044,7 +5044,9 @@ full master volume to `wheel.wav`.
 Trial Pause, defaults to off (Spec 03 §9.4a). Captions use the sources
 before master volume, mute and the Thunder slider. A silent device with
 captions on still runs the same bounded wheel probe. It starts no audio
-loop. With neither sound nor captions it skips the probe.
+loop. With sound and captions off the same probe can still drive the
+stock wheel face (Spec 03 §3.4). If none of the three cues is active it
+skips the probe. The turning block remains the authority's power decision.
 
 - Each seat reads its own rain target before the shared mix and fade.
   “Rain falls” changes to “Rain taps above” under audible cover. Submerged

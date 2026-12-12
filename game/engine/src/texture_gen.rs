@@ -734,7 +734,7 @@ fn gen_water_wheel() -> Vec<u8> {
 /// Water Wheel turning (507) — the same wheel mid-spin: the paddles sit half a
 /// segment round and smear toward a ghosted trailing position, with a few
 /// thrown water flecks, so the face reads as motion rather than a second wheel.
-fn gen_water_wheel_turning() -> Vec<u8> {
+pub(crate) fn gen_water_wheel_turning() -> Vec<u8> {
     water_wheel_face(4821, std::f32::consts::FRAC_PI_8, true)
 }
 

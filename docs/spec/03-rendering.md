@@ -562,8 +562,22 @@ Maximum animated textures: 32 (to bound per-frame upload cost). Each update at 1
 > clock is the world `tick_counter` (set per frame via `set_anim_clock`), so
 > animation advances with simulation and **freezes when the game is paused**, as
 > required above. WASM packs feed the same `AnimatedTexture`s via the P4 fetch
-> path. A pack with no `.anim` sidecars yields zero animated textures — the
-> default game pays nothing.
+> path. A pack with no `.anim` sidecars supplies no animations.
+
+**Working water wheels.** When any local eye comes within 28 blocks of a
+turning Water Wheel, the stock 16×16 face at layer 507 animates. The same
+live-block probe serves sound and captions (Spec 05). One paddle crosses
+the face every 17 simulation ticks. Eight strokes take 6.8 s at 20 Hz,
+matching the average pace of the audio loop. Starting audio later need
+not align its first tap with a particular frame. The hub and rim stay fixed.
+
+The renderer precomputes 17 positions and keeps the stock still face
+(18 KiB altogether). A step changes one layer and its mip chain once,
+shared across all views, including more distant turning blocks. A paused
+clock holds the picture. Leaving range, stopping the last nearby wheel
+or selecting Reduce motion restores the still cue. The idle block (506)
+never changes. A different turning face, an animated replacement, a larger
+atlas tile or all 32 pack animation slots in use leaves the pack in control.
 
 ### 3.5 Mip-Mapping Strategy
 
@@ -3456,6 +3470,7 @@ Hidden captions still expire. See Spec 05 §11.6 for the listening rules.
 
 **Reduce motion** affects the following animations.
 
+- A working Water Wheel keeps its stationary spray and trailing paddles (§3.4).
 - `viewmodel::walk_bob` returns zero. Deliberate swings, shielding, eating
   and casting keep their animation. A cart already pins the rider’s eye and
   clears velocity. Neither walking nor riding adds a camera shake to remove.

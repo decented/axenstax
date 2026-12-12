@@ -10,6 +10,7 @@ mod canopy;
 mod coast;
 mod paths;
 mod sky;
+mod wheel;
 
 fn boot() -> HeadlessGame {
     let (meta, pref) = new_world();
@@ -159,6 +160,7 @@ fn game_harness_millrace_shots() {
     assert_eq!(read(&hg.state.world, LIGHT), block::ELECTRIC_LAMP_LIT);
     assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
     snap(&mut hg, out, "06-mill", Some(((8, 2, 14), WHEEL)));
+    wheel::compare(&mut hg, out);
     snap(&mut hg, out, "07-output", Some(((12, 0, 16), OUTPUT)));
     // Same standing views before any repair. The way home should read by
     // the existing lights alone, even with the middle of the bridge gone.

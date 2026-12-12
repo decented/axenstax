@@ -40,8 +40,14 @@ fn game_harness_sound_captions_in_silence_and_after_focus_changes() {
     let (x, y, z) = (eye.x, eye.y + 4, eye.z);
     let original = state.world.get_block(x, y, z);
     state.world.set_block(x, y, z, block::WATER_WHEEL_TURNING);
+    state.graphics.reduce_motion = true;
     state.present_ambience(0.25);
     assert!(!state.wheel_sound.heard_by(state.players[0].player.eye_pos()));
+    state.graphics.reduce_motion = false;
+    state.present_ambience(0.25);
+    assert!(state.wheel_sound.heard_by(state.players[0].player.eye_pos()));
+    assert_eq!(caption(state), None);
+    assert!(!state.audio.ambience_enabled());
     state.graphics.sound_captions = true;
     state.present_ambience(0.25);
     assert_eq!(caption(state), Some("Wheel clacks"));

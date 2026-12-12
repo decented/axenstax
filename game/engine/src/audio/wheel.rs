@@ -87,6 +87,11 @@ pub(crate) struct WheelSound {
 }
 
 impl WheelSound {
+    /// The live block found by the shared probe, before any audio fade.
+    pub(crate) fn nearby(&self) -> bool {
+        self.source.is_some()
+    }
+
     /// The selected voice, heard from one eye. Call after `advance` has
     /// checked the live face this frame. No second search for captions.
     pub(crate) fn heard_by(&self, eye: Vec3) -> bool {
@@ -137,6 +142,10 @@ fn ring(samples: &mut [f32], hz: f32, amplitude: f32, decay: f32) {
     }
 }
 
+/// One eighth of a turn at 20 Hz. The picture and the sound keep the
+/// same average pace even when the sound starts partway through a turn.
+pub(crate) const PADDLE_TICKS: usize = 17;
+
 // Eight paddles as on the turning face. Slightly different boards and
 // water loads, one loose board tapping twice each turn. Times in ms.
 const PADDLES: [(usize, f32, f32); 8] = [
@@ -152,7 +161,7 @@ const PADDLES: [(usize, f32, f32); 8] = [
 
 pub(super) fn render() -> Vec<f32> {
     let ms = RATE as usize / 1000;
-    let mut pcm = vec![0.0; 6800 * ms];
+    let mut pcm = vec![0.0; PADDLES.len() * PADDLE_TICKS * 50 * ms];
     let mut seed = 0x5748_4545_u32;
     for (index, (start, load, hz)) in PADDLES.into_iter().enumerate() {
         let stroke = &mut pcm[start * ms..(start + 400) * ms];

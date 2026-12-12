@@ -11,6 +11,7 @@ use crate::texture_gen;
 use crate::egui_integration::EguiIntegration;
 
 mod postcard_capture;
+mod wheel;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod view_shot;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -621,6 +622,7 @@ pub struct Renderer {
     block_tex_size: u32,
     /// Decide which leaf layers are stock once per atlas, including pack swaps.
     pub(crate) canopy: crate::canopy::Stock,
+    wheel: wheel::Paddles,
     /// Spec 39 A6 — whether `block_texture` carries a mip chain and
     /// `block_sampler` filters with it. Driven by the Graphics "Mipmaps" dial
     /// via [`Renderer::set_mipmaps`]; false (today's look) until turned on.
@@ -1629,6 +1631,7 @@ impl Renderer {
             block_sampler,
             texture_bind_group_layout,
             canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,
@@ -3591,6 +3594,7 @@ impl Renderer {
         self.block_tex_size = tex_size;
         self.animated_textures = Self::load_active_animations(tex_size);
         self.canopy = crate::canopy::Stock::from_atlas(&base_textures, &self.animated_textures);
+        self.wheel = wheel::Paddles::from_atlas(&base_textures, &self.animated_textures);
         self.animated_last_frame = vec![u32::MAX; self.animated_textures.len()];
         true
     }
@@ -4158,6 +4162,7 @@ impl Renderer {
             block_sampler,
             texture_bind_group_layout,
             canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,

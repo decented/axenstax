@@ -231,7 +231,11 @@ impl crate::GameState {
         );
         let output = self.audio.ambience_enabled();
         let captions = self.graphics.sound_captions;
-        if !(output || captions)
+        let paddles = !self.graphics.reduce_motion && self.renderer.has_stock_wheel();
+        if !paddles {
+            self.renderer.show_paddles(None);
+        }
+        if !(output || captions || paddles)
             || !matches!(self.mode, crate::GameMode::Playing)
             || !self.window.has_focus()
             || self.handover_holds_play()
@@ -244,6 +248,9 @@ impl crate::GameState {
                 self.players.iter().map(|p| p.player.eye_pos()),
                 dt,
             );
+            if paddles {
+                self.renderer.show_paddles(self.wheel_sound.nearby().then_some(self.tick_counter));
+            }
             if captions {
                 self.sound_captions.listen(
                     self.players.iter().map(|p| p.player.eye_pos()),
@@ -254,7 +261,7 @@ impl crate::GameState {
             } else {
                 self.sound_captions.clear();
             }
-            // A caption-only listener still stops the actual sources.
+            // Visual cues work with the audio off.
             let mix = if output { [levels[0], levels[1], wheel] } else { [0.0; 3] };
             self.audio.set_ambience(mix);
         }

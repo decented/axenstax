@@ -34,6 +34,13 @@ These are matching 16:9 views with the mill running. The 4:3 checks use
 camera projection and rays. The shots leave actual controls, rain transitions
 and unprompted navigation to the walk above.
 
+At the running mill compare `06a-stroke` with `06b-stroke`. Watch the oak
+paddles inside the dark rim. `06c-next` is the next paddle in the position
+of the first. The two reduced-motion views must match with the same
+camera. In play, mute the sound, turn off captions and check that the
+wheel still moves. Replace the stopper and wait for the water to settle.
+The idle wheel should stop and the lamp go dark. Repeat as a guest.
+
 ## Sky from the quarry
 
 From `game/engine` with a GPU and a fresh output directory name, run the
