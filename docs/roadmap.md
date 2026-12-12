@@ -114,6 +114,10 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
 
+### In development after 0.5.5
+
+The [Millrace review](reviews/2026-12-12-valley.md) tracks the next build separately. Its starting world, access settings and tests are in development. The proof is a return visit where the players can use what others made and still see a reason to make something different.
+
 ### What changed in 0.5.5
 
 - A recovered native autosave remembers which previously saved sections the player mined out. The next manual save can clear the old blocks while saving the contents of the bag.
