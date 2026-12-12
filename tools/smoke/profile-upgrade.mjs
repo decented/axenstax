@@ -77,6 +77,7 @@ try {
   await page.goto(base.href);
   await button.click();
   await page.waitForFunction(() => document.querySelector("#upgrade-result").textContent.includes("Backup failed"));
+  assert.match(await page.locator("#upgrade-result").textContent(), /No file downloaded\. Could not read 1 /);
   assert.equal(downloads.length, 0);
   assert.deepEqual(await original(old, 1), ["broken", "valley"]);
   // This tab represents the previous writer. Remove only our deliberate
