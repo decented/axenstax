@@ -1938,10 +1938,10 @@ world). A world read from a folder or an archive is all `persist`, so an
 *Column granularity, never per section.* Every loader leaves a column with any
 saved section ungenerated (`step_load` passes `regen_present = false`), so a
 column written in part would load with holes, the bug §8.4's staged first save
-fixed. A column with one edited section is written whole: all its non-empty
-sections. Example: a section mined out to air plus its pristine siblings is
-written as the siblings, the empty section has no file, and on reload the
-column is not generated, so the section stays air.
+fixed. A column with one edited section retains all its non-empty sections.
+For example, if the player mines a section out to air, a manual save keeps
+its pristine siblings. Their presence prevents generation on reload, so the
+section stays air. A native autosave also records known removals (§8.2).
 
 *A column with only empty chunks is ungenerated (review fix 2026-11-09).* A
 loader generates a column unless it holds a NON-EMPTY chunk
@@ -1953,13 +1953,11 @@ its turn, and light writes conjure empty sections there (as do
 `set_block(AIR)` and `set_placed`). The loader used to read any chunk as "read
 from disk": that neighbour was never generated, and in a flat world or the
 Workshop (which `is_void_column` never heals) it had no floor; once the player
-built there, its save made the hole permanent. A saved column always holds a
-real block: the break handler refuses bedrock, blasts leave it and pistons
-cannot push it. The one exception is a column a creative `/we set air`
-emptied entirely, bedrock included: no writer writes an empty chunk (none did
-before this change either), so it has no file and regenerates on
-load, as it always did (no way to tell it from an unsaved column without a
-format change). Test:
+built there, its save made the hole permanent. A saved column normally holds
+at least one real block. The break handler refuses bedrock, blasts leave it
+and pistons cannot push it. A Creative `/we set air` can empty a whole column,
+bedrock included. That column still regenerates on load, even if a native
+autosave records its emptied sections. Test:
 `save_pristine_columns::a_lit_edit_at_a_column_edge_never_stops_the_untouched_neighbour_generating`.
 A web resume (the IndexedDB record unpacked before `begin_load`) marks every
 unpacked column loaded, as the folder load does: one outside the first load
@@ -2298,19 +2296,19 @@ Most blocks don't change at all between saves.
 - Explicit `/save` command triggers an immediate full save.
 - Snapshot requests (Section 8.3) trigger a full save first.
 
-**Emptied chunks must delete their stale file (no resurrection).** In the
-per-file native store (`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`), a chunk
-that becomes all-air (e.g. fully mined out) is *not written* — but its
-previously-saved file must be **deleted**, or the mined-out area reloads from
-the stale file and resurrects (engine audit 2026-06-04, A#4). The native writers delete a section only if the world knows the file and
-the section was persisted or genuinely edited, including after eviction
-(`save::deleted_chunks`). A missing file is already gone. Any other deletion
+**Emptied chunks must delete their stale file (no resurrection).** Manual
+and dedicated saves delete a mined-out section's old file
+(`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`) so its blocks cannot return on
+reload. Only sections whose coordinates the world has read or written and
+which were persisted or genuinely edited qualify, including after eviction
+(`save::known_empty_chunks`). Native autosaves carry these removals separately
+(§8.2). A missing file is already gone. Any other deletion
 failure stops the save and restores the previous generation (§8.4).
 Regression tests cover both a blocked removal and a successful retry.
 
-**Only changed columns are written (2026-11-09).** The write-set is the non-empty
-chunks of the columns that differ from generation (`World::saved_chunks`,
-§7.5.1), whole; a pristine column has no file and regenerates on load. A world
+**Only changed columns are written (2026-11-09).** A client save includes all
+non-empty chunks of each column that differs from generation (`World::saved_chunks`,
+§7.5.1). A pristine column has no file and regenerates on load. A world
 nobody has changed saves a `world.dat` and no chunk file, and is a saved world
 all the same (`world_open::is_new_world` reads `world.dat`). Each native target compares the full encoded record with its own
 file, including free-cell bits and authorship. Identical files stay in place.
@@ -2335,6 +2333,17 @@ still writes a whole archive.
   EOFs against the bounded slice rather than over-allocating.
 
 ### 8.2 Crash Recovery
+
+**A mined block stays in one place.** For each known removal (§8.1) the native
+autosave writes an ordinary all-air chunk to `autosave/chunks/`. The manual
+save remains intact. On reopening the autosave, the normal loader marks the
+section as persisted and records its coordinates. The next manual save can
+then delete the old file in the same transaction that saves the player's
+inventory. If the player rebuilt there, the new blocks replace the empty
+record. A missing file alone never implies a removal, including in older
+autosaves that omitted the evidence. No format change is needed.
+Covered by `recovered_mined_section_keeps_one_plank_in_the_bag_even_after_interrupted_supersession`
+and `a_refilled_autosave_section_survives_and_unknown_manual_files_stay_untouched`.
 
 Without a WAL, a crash loses unsaved modifications (up to 60 seconds of changes). This
 is acceptable for a game -- players are accustomed to periodic save loss.
@@ -3308,9 +3317,9 @@ against the slice before allocating.
     recover it").
   - **A save never deletes a chunk file it didn't read or write.** `World` tracks the
     coordinates whose `.chunk` file this session read in (`chunks/` or
-    `autosave/chunks/`) or wrote (`note_disk_chunk`); `partition_chunks_for_save`
-    queues an all-air chunk's file for deletion (the mined-out case, engine audit
-    2026-06-04 A) only for those. A file the session never read is unknown data and
+    `autosave/chunks/`) or wrote (`note_disk_chunk`). Only these coordinates can
+    enter `save::known_empty_chunks` for deletion or recovery (§8.2).
+    A file the session never read or wrote is unknown data and
     is left alone. The set survives a Workshop reset (same folder) and is forgotten
     on a world change. The delete is further gated on the chunk being `persist`
     (read from disk, or really edited): `World::set_block` creates an empty chunk

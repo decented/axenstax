@@ -2111,18 +2111,18 @@ pub(crate) fn partition_chunks_for_save(
         .filter(|(_, chunk)| !chunk.is_empty())
         .map(|(key, _)| key)
         .collect();
-    (write, deleted_chunks(world))
+    (write, known_empty_chunks(world).map(|(key, _)| key).collect())
 }
 
+/// A manual or dedicated save deletes these files. An autosave needs the
+/// sections themselves so a fresh session can still identify the removals.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn deleted_chunks(world: &World) -> Vec<(i32, i32, i32)> {
+pub(crate) fn known_empty_chunks(world: &World) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
     // A `persist` chunk is always in a column `saved_chunks` keeps, so this is
     // the same set it would name.
     world
         .persistable_chunks()
         .filter(|(key, chunk)| chunk.is_empty() && chunk.persist() && world.knows_disk_chunk(*key))
-        .map(|(key, _)| key)
-        .collect()
 }
 
 /// Which chunks a world-folder save writes (Spec 02 §7.5.1).

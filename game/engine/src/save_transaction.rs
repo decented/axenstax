@@ -352,10 +352,23 @@ pub(crate) fn write(
             save::quarantine_corrupt(&copies)?;
         }
     }
+    // An absent autosave file cannot tell a fresh session which manual
+    // sections were mined out. Keep those as ordinary all-air records until
+    // the next manual save can safely delete the old files (Spec 02 §8.2).
+    let mut deletes = Vec::new();
+    let mut keep_air = Vec::new();
+    for (key, chunk) in save::known_empty_chunks(world) {
+        if target == Target::Autosave {
+            keep_air.push((key, chunk));
+        } else {
+            deletes.push(key);
+        }
+    }
     // Avoid syncing thousands of identical chunks on each autosave. Compare
     // the complete record, including the free-cell and authorship data.
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
+        .chain(keep_air)
         .map(|(key, chunk)| {
             let path = Entry::Chunk(key).path(root, target);
             let bytes = world.chunk_record_bytes(key, chunk);
@@ -364,7 +377,6 @@ pub(crate) fn write(
             (key, chunk, !same)
         })
         .collect();
-    let deletes = save::deleted_chunks(world);
     let keys = writes
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))

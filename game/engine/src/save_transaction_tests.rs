@@ -96,8 +96,98 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
 }
 
 #[test]
+fn recovered_mined_section_keeps_one_plank_in_the_bag_even_after_interrupted_supersession() {
+    use crate::item::ItemStack;
+
+    fn reopen(target: Target) -> (World, PlayerSlot) {
+        let mut w = World::new();
+        let (saved, _) = if target == Target::Autosave {
+            save::load_autosave("w", &mut w).unwrap()
+        } else {
+            save::load_world("w", &mut w).unwrap()
+        };
+        let mut player = slot();
+        save::restore_inventory(&mut player.inventory, &saved.players[0].inventory);
+        assert_eq!(w.get_block(1, 65, 1), block::STONE);
+        (w, player)
+    }
+
+    let plank = ItemStack::new_block(block::OAK_PLANKS, 1);
+    for evicted in [false, true] {
+        let _guard = save::WorldsRootGuard::new("undo-plank");
+        let root = save::world_dir("w");
+        let old = root.join("chunks/0_5_0.chunk");
+        {
+            let mut w = World::new();
+            // The sibling keeps the column present when the upper section is mined out.
+            w.set_block(1, 65, 1, block::STONE);
+            w.set_block(1, 81, 1, block::OAK_PLANKS);
+            w.set_placed(1, 81, 1, true);
+            write_as("w", &w, Target::Manual).unwrap();
+            let mut player = slot();
+            let mined = w.get_block(1, 81, 1);
+            w.set_block(1, 81, 1, block::AIR);
+            assert!(player.inventory.add_block(mined));
+            if evicted {
+                assert!(w.evict_column(0, 0));
+            }
+            save::autosave_world("w", &w, &[player], 51, &[], &[], None, None).unwrap();
+        }
+
+        // A fresh reader must still see both generations after each simulated crash.
+        for cut in [Some(Cut::Deleted), Some(Cut::Meta), None] {
+            let (manual, empty) = reopen(Target::Manual);
+            assert_eq!(manual.get_block(1, 81, 1), block::OAK_PLANKS);
+            assert_eq!(empty.inventory.slots_iter().flatten().count(), 0);
+            let (recovered, player) = reopen(Target::Autosave);
+            assert_eq!(recovered.get_block(1, 81, 1), block::AIR);
+            assert_eq!(player.inventory.slots_iter().flatten().collect::<Vec<_>>(), [&plank]);
+            CUT.set(cut);
+            let result = save::save_world_superseding_autosave("w", &recovered, &[player], 51, &[], &[], None, None);
+            CUT.set(None);
+            if cut.is_some() {
+                assert!(result.unwrap_err().contains("interrupted"));
+                assert!(pending(&root).unwrap());
+            } else {
+                result.unwrap();
+            }
+            assert!(!old.exists());
+        }
+
+        assert!(!save::has_autosave("w"));
+        let (back, player) = reopen(Target::Manual);
+        assert_eq!(back.get_block(1, 81, 1), block::AIR);
+        assert_eq!(player.inventory.slots_iter().flatten().collect::<Vec<_>>(), [&plank]);
+    }
+}
+
+#[test]
+fn a_refilled_autosave_section_survives_and_unknown_manual_files_stay_untouched() {
+    let _guard = save::WorldsRootGuard::new("undo-refill");
+    let root = save::world_dir("w");
+    let mut w = previous("w");
+    let other = root.join("chunks/0_3_0.chunk");
+    let original = fs::read(root.join("chunks/2_4_0.chunk")).unwrap();
+    fs::write(&other, &original).unwrap();
+    // Air written over air cannot entitle recovery to delete an unseen file.
+    w.set_block(1, 49, 1, block::AIR);
+    w.set_block(1, 65, 1, block::AIR);
+    write_as("w", &w, Target::Autosave).unwrap();
+    assert!(!root.join("autosave/chunks/0_3_0.chunk").exists());
+    let mut back = loaded("w", Target::Autosave);
+    assert!(back.get_chunk(0, 4, 0).is_some_and(|chunk| chunk.is_empty()));
+    back.set_block(1, 65, 1, block::DIRT);
+    write_as("w", &back, Target::Autosave).unwrap();
+    let latest = loaded("w", Target::Autosave);
+    assert_eq!(latest.get_block(1, 65, 1), block::DIRT);
+    write_as("w", &latest, Target::Supersede).unwrap();
+    assert_eq!(fs::read(&other).unwrap(), original);
+    assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::DIRT);
+}
+
+#[test]
 fn a_blocked_deletion_fails_without_touching_other_files_and_missing_is_fine() {
-    for target in [Target::Manual, Target::Autosave, Target::Dedicated] {
+    for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
         let _guard = save::WorldsRootGuard::new("undo-deletes");
         let root = save::world_dir("w");
         let mut w = previous("w");
@@ -116,7 +206,12 @@ fn a_blocked_deletion_fails_without_touching_other_files_and_missing_is_fine() {
         fs::remove_dir(&gone).unwrap();
         fs::write(&gone, bytes).unwrap();
         write_as("w", &w, target).unwrap();
-        assert!(!gone.exists());
+        if target == Target::Autosave {
+            assert!(loaded("w", target).get_chunk(0, 4, 0).is_some_and(|chunk| chunk.is_empty()));
+            assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::STONE);
+        } else {
+            assert!(!gone.exists());
+        }
         write_as("w", &w, target).unwrap();
         assert_eq!(loaded("w", target).get_block(1, 65, 1), block::AIR);
     }
