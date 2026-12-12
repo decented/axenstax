@@ -78,6 +78,57 @@ on the next write each time. Compare the complete directory with the
 original, reopen in a new process, retry with room and count the items
 as above. The parent's temporary mount point should remain empty.
 
-Both native runs use one local seat in an existing world. Power loss,
-other filesystems and the client's autosave and recovery screens need
-separate checks.
+## Losing a process during a save or recovery
+
+Opt in on Linux from `game/engine`, using the checkout’s build wrapper
+where present. Use a writable temporary filesystem with ordinary file
+locking. No Python, mount or elevated privileges are needed.
+
+```sh
+cargo test --lib millrace::tests::town::pressure::crash::town_survives_process_loss -- --exact --ignored --nocapture --test-threads=1
+```
+
+Expect **one test**, with eight abrupt stops in the manual run and seven
+in the automatic run. Each run creates a separate private Millrace Return
+world. Only a freshly launched copy of the disposable worker can arm the
+test hook. It calls Linux `_exit(86)` inside the transaction, skipping
+destructors, exit handlers and error handling. The runner requires that
+exact status and checks the live files before launching the next worker.
+It never accepts a PID, sends a signal or opens a player’s world.
+
+Start with two paid planks in separate high sections. The newer autosave
+has already lifted one into the bag. The older manual save still has both.
+Only the fixture sets the older file’s timestamp, before any interruptions.
+Each attempt moves the other plank to a new section, changes the player’s
+position and selected slot, and repeats the chest transfers and two Millrace
+repairs above. These are fixture edits without travel or reach checks.
+
+| Stop inside the writer | Expected on the next two fresh opens |
+| --- | --- |
+| Backups synced, before publication of the undo journal | Previous autosave |
+| Undo journal ready, before section changes | Previous autosave |
+| Empty sections deleted, manual save only | Previous autosave |
+| First actual section replacement | Previous autosave |
+| New `world.dat` in place | Previous autosave |
+| Metadata replaced, including retirement of the old autosave record on manual save | Previous autosave, even after a second interruption during recovery |
+| Commit directory synced, before backup cleanup | New manual save or new autosave, according to the writer |
+
+For the metadata case the next worker stops after restoring just
+`world.dat`. The runner checks that the metadata and repairs are still
+new and the undo journal still exists. The next two workers must each
+open the original autosave. After every rollback compare all paths and
+file digests with the original tree. Before journal publication and
+after a commit compare them with the tree seen at the stop. In both
+cases inert `.save-preparing` backups can remain until the next save.
+Finish with a clean manual save and reopen. Both emptied sections,
+the autosave and both journal directories must be gone.
+
+Each reader checks which copy opened, the Town and its mill, the player
+and chest, the single marked Plan and its signature, and every moved plank.
+On the new generation it also lifts the repairs in memory and checks the
+paid and free returns. A second reader must see the same stock and repairs.
+
+These Linux rehearsals use one local seat in an existing world. The process
+test exercises the client save functions and copy selection with a test
+seat. The kernel and storage device keep running. Physical power failure,
+other filesystems and the client’s recovery screens need separate checks.

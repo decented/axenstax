@@ -197,6 +197,8 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
     let bytes = journal.encode().map_err(|e| err(&prep, e))?;
     save::write_atomic(&prep.join("manifest"), &bytes)?;
     sync(&prep)?;
+    #[cfg(test)]
+    interrupt(Cut::Pinned)?;
     save_fence::commit(&pending, || fs::rename(&prep, &pending).map_err(|e| err(&pending, e)))?;
     sync(root)?;
     Ok(journal)
@@ -209,6 +211,8 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
     on_visible();
     sync(root)?;
+    #[cfg(test)]
+    interrupt(Cut::Committed)?;
     if let Err(e) = fs::remove_dir_all(&prep) {
         log::warn!("save transaction cleanup {}: {e}", prep.display());
     }
@@ -297,21 +301,33 @@ pub(crate) fn recover(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Cut {
+    Pinned,
     Prepared,
     Deleted,
     Chunk(usize),
+    Replaced,
     Data,
     Meta,
+    Committed,
     Restored(usize),
 }
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static CUT: std::cell::Cell<Option<Cut>> = const { std::cell::Cell::new(None) };
+    // Only the isolated Linux worker arms this. Stop with the transaction and lock still live.
+    #[cfg(target_os = "linux")]
+    pub(crate) static PROCESS_LOSS: std::cell::Cell<Option<(Cut, fn() -> !)>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
 fn interrupt(step: Cut) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some((at, stop)) = PROCESS_LOSS.get()
+        && step == at
+    {
+        stop();
+    }
     if CUT.get() == Some(step) {
         Err(format!("interrupted at {step:?}"))
     } else {
@@ -420,6 +436,9 @@ pub(crate) fn write(
             if *changed {
                 let path = Entry::Chunk(*key).path(root, target);
                 save::write_atomic(&path, &world.chunk_record_bytes(*key, chunk))?;
+                // Chunk(n) also counts records the comparison left untouched.
+                #[cfg(test)]
+                interrupt(Cut::Replaced)?;
             }
             #[cfg(test)]
             {

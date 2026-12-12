@@ -1,6 +1,8 @@
 //! Opt-in Linux filesystem rehearsal. See docs/testing/storage-pressure.md.
-//! Only the disposable child ever opens a world. No save fault hooks.
+//! Only the disposable child ever opens a world. The two pressure tests use
+//! real kernel errors. Only the separate process loss rehearsal arms cuts.
 use super::*;
+mod crash;
 mod volume;
 use crate::{
     chunk_record::{FREE_LEN, WIRE_LEN},
@@ -59,16 +61,16 @@ impl Drop for Sandbox {
     }
 }
 
-fn run(root: &Path, key: &str, step: &str) {
+fn launch(root: &Path, key: &str, step: &str, limit: Option<usize>) -> std::process::Output {
     let exe = env::current_exe().unwrap();
-    let mut command = if let Some(limit) = cap(step) {
+    let mut command = if let Some(limit) = limit {
         let mut child = Command::new("python3");
         child.args(["-I", "-S", "-B", "-c", LIMITER]).arg(limit.to_string()).arg(exe);
         child
     } else {
         Command::new(exe)
     };
-    let out = command
+    command
         .current_dir(root)
         .env_clear()
         .env("TMPDIR", root)
@@ -77,7 +79,11 @@ fn run(root: &Path, key: &str, step: &str) {
         .env(STEP, step)
         .args(ARGS)
         .output()
-        .expect("launch the isolated test child");
+        .expect("launch the isolated test child")
+}
+
+fn run(root: &Path, key: &str, step: &str) {
+    let out = launch(root, key, step, cap(step));
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success() && stdout.contains(&format!("{DONE} {step}")),
@@ -126,7 +132,7 @@ fn town_save_under_file_pressure() {
     rehearse(&["manifest", "section", "record"]);
 }
 
-fn rehearse(steps: &[&str]) {
+fn sandbox() -> (Sandbox, String) {
     let mut random = [0; 16];
     getrandom::fill(&mut random).unwrap();
     let key = hex::encode(random);
@@ -135,6 +141,11 @@ fn rehearse(steps: &[&str]) {
     fs::DirBuilder::new().mode(0o700).create(&path).unwrap();
     let root = Sandbox(path);
     fs::create_dir(root.0.join("disposable")).unwrap();
+    (root, key)
+}
+
+fn rehearse(steps: &[&str]) {
+    let (root, key) = sandbox();
     let world = root.0.join("disposable").join(FOLDER);
     run(&root.0, &key, "prepare");
     let before = files(&world);
@@ -186,7 +197,7 @@ fn drawing() -> PlanData {
     body
 }
 
-fn seed() {
+fn seed() -> TestHost {
     drop(prepare());
     let mut h = local();
     h.tick(40);
@@ -202,10 +213,7 @@ fn seed() {
     fs::write("sample-plan", plan::marker(&body)).unwrap();
     store.slots[6] = Some(ItemStack { item: Item::Plan(body), count: 1 });
     h.server.world.plan_tables.record(row);
-    h.server.try_save().unwrap();
-    // Without links the journal may hit the limit copying its backups first.
-    fs::hard_link(save::world_dir(FOLDER).join("world.dat"), "link-probe").expect("requires hard links");
-    fs::remove_file("link-probe").unwrap();
+    h
 }
 
 fn check(h: &TestHost, repaired: bool, count: u8) {
@@ -248,10 +256,34 @@ fn check(h: &TestHost, repaired: bool, count: u8) {
     assert_eq!(world.plan_tables.makers[&row.design_hash].drew, Some(plan_tables::Drew::Anonymous));
 }
 
+fn take_and_repair(h: &mut TestHost, count: u8) {
+    for (slot, source) in [(0, 5), (1, 2), (2, 6)] {
+        let stack = h.server.world.chest_at_mut(cell(STORE)).unwrap().slots[source].take();
+        h.server.players[0].inventory.set_slot(slot, stack);
+    }
+    for (at, free) in [(INSIDE, true), (OUTSIDE, false)] {
+        assert_eq!(h.place_held(Hand::Main, cell(at), &AuthorKey::Local(0)), Some((block::COBBLESTONE, free)));
+    }
+    check(h, true, count);
+}
+
+fn lift_repairs(h: &mut TestHost, count: u8) {
+    h.server.players[0].hotbar_slot = 1;
+    assert!(h.break_held(cell(INSIDE)).drops.is_empty());
+    assert_eq!(cobble(&h.server.players[0].inventory), count - 1);
+    assert!(!h.break_held(cell(OUTSIDE)).drops.is_empty());
+    assert_eq!(cobble(&h.server.players[0].inventory), count);
+}
+
 fn exercise(step: &str) {
+    if let Some(action) = step.strip_prefix("loss-") {
+        return crash::exercise(action);
+    }
     if step == "prepare" {
-        assert!(fs::read_dir(save::worlds_root()).unwrap().next().is_none());
-        seed();
+        seed().server.try_save().unwrap();
+        // Without links the journal may hit the limit copying its backups first.
+        fs::hard_link(save::world_dir(FOLDER).join("world.dat"), "link-probe").expect("requires hard links");
+        fs::remove_file("link-probe").unwrap();
         return;
     }
     let count = fs::read("sample-count").unwrap()[0];
@@ -262,21 +294,9 @@ fn exercise(step: &str) {
         return;
     }
     if step == "reopen" {
-        h.server.players[0].hotbar_slot = 1;
-        assert!(h.break_held(cell(INSIDE)).drops.is_empty());
-        assert_eq!(cobble(&h.server.players[0].inventory), count - 1);
-        assert!(!h.break_held(cell(OUTSIDE)).drops.is_empty());
-        assert_eq!(cobble(&h.server.players[0].inventory), count);
-        return;
+        return lift_repairs(&mut h, count);
     }
-    for (slot, source) in [(0, 5), (1, 2), (2, 6)] {
-        let stack = h.server.world.chest_at_mut(cell(STORE)).unwrap().slots[source].take();
-        h.server.players[0].inventory.set_slot(slot, stack);
-    }
-    for (at, free) in [(INSIDE, true), (OUTSIDE, false)] {
-        assert_eq!(h.place_held(Hand::Main, cell(at), &AuthorKey::Local(0)), Some((block::COBBLESTONE, free)));
-    }
-    check(&h, true, count);
+    take_and_repair(&mut h, count);
     if step.starts_with("full-") {
         volume::fail_save(&h, step);
         check(&h, true, count);
@@ -306,7 +326,7 @@ fn exercise(step: &str) {
 }
 
 #[test]
-#[ignore = "private worker for town_save_under_file_pressure"]
+#[ignore = "private worker for the Linux Millrace storage rehearsals"]
 fn disposable_storage_child() {
     // A direct or broad --ignored invocation has no work to do.
     let Ok(key) = env::var(KEY) else { return };
@@ -322,9 +342,14 @@ fn disposable_storage_child() {
     assert!(fs::symlink_metadata(&worlds).unwrap().is_dir());
     assert!(env::var_os("AXENSTAX_WORLDS_DIR").is_none());
     let step = env::var(STEP).unwrap();
-    if step != "prepare" {
+    if matches!(step.as_str(), "prepare" | "loss-seed") {
+        assert!(fs::read_dir(&worlds).unwrap().next().is_none());
+    } else {
         assert!(fs::symlink_metadata(worlds.join(FOLDER)).unwrap().is_dir());
     }
-    save::with_worlds_root(&worlds, || save::with_signed_in_persona(None, || exercise(&step)));
+    save::with_worlds_root(&worlds, || {
+        assert_eq!(save::worlds_root(), worlds);
+        save::with_signed_in_persona(None, || exercise(&step));
+    });
     println!("{DONE} {step}");
 }
