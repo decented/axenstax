@@ -24,6 +24,11 @@ use serde::{Deserialize, Serialize};
 use crate::personal_value::PersonalContext;
 use crate::personal_value::LocalPersonalSave;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod departures;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use departures::Departures;
+
 /// The layout the writer writes (OC). v6 (off-hand plan, slice 2): v5's
 /// fields, then the off-hand.
 const VERSION: u8 = 6;
@@ -878,12 +883,28 @@ impl crate::server::GameServer {
         // The load settled any stage; this is for one a failed publish left since.
         if let Err(error) = self.settle_joiner_stage() {
             log::warn!("Joiner records staged for a save can't be settled: {error}");
-            self.failed_joiner_reads.insert(pk);
+            // A transient failure publishing an older save must not poison
+            // the detached record. This attempt is refused either way.
+            if !self.departures.waiting(pk) {
+                self.failed_joiner_reads.insert(pk);
+            }
             self.players[i].personal_read_failed = true;
             self.players[i].obligations.mark(IncompleteCause::Unreadable);
             return None;
         }
-        self.read_joiner(i, true)
+        let disk = self.read_joiner(i, true);
+        if !self.departures.waiting(pk) {
+            return disk;
+        }
+        match self.returning_joiner(pk, disk.as_ref()) {
+            Ok(saved) => Some(saved),
+            Err(why) => {
+                log::warn!("Returning player could not be restored. {why}");
+                self.players[i].personal_read_failed = true;
+                self.players[i].obligations.mark(IncompleteCause::Unreadable);
+                None
+            }
+        }
     }
 
     /// [`Self::load_joiner`], reading the record as it lies, settling no stage and
@@ -1009,10 +1030,13 @@ impl crate::server::GameServer {
 
     /// What slot `i` (which [`Self::joiner_slot`] named) would write: its capture. Reads no file.
     fn joiner_capture(&self, i: usize) -> Result<JoinerSave, String> {
+        if self.players[i].progression_tracked && self.players[i].personal.is_none() {
+            return Err("A verified player's progress is missing. The previous save has been kept.".into());
+        }
         JoinerSave::capture_projected(&self.players[i], self.calendar_id)
     }
 
-    /// Every connected joiner's record as a save would stage it, from memory: the same
+    /// Every live or departed joiner's record as a save would stage it, from memory: the same
     /// bytes as [`Self::joiner_rows`], without the checks of the disk it makes first (a
     /// retired world, the `handover/` guard, the record's directory). The authority's
     /// record set uses it.
@@ -1024,15 +1048,16 @@ impl crate::server::GameServer {
                 rows.push(crate::joiner_stage::Row { name: Self::joiner_file_name(&pk), bytes });
             }
         }
+        self.append_departures(&mut rows, false)?;
         Ok(rows)
     }
 
     fn joiner_file_name(pk: &[u8; 32]) -> String {
         format!("{}.dat", crate::hosted_server::pubkey_to_npub(pk))
     }
-    /// Write slot `i`'s record now, outside any world save (a joiner leaving; see
-    /// Spec 02 §8.2.1 for what that leaves open). A stage a failed publish left
-    /// goes first, so its older record can't land on this one later.
+    /// Test-only standalone sidecar writer for historical fixtures. A real
+    /// disconnect keeps the record with the world until the next commit.
+    #[cfg(test)]
     pub(crate) fn save_joiner(&self, i: usize) -> Result<(), String> {
         let Some((pk, saved)) = self.joiner_record(i)? else {
             return Ok(());
@@ -1044,33 +1069,27 @@ impl crate::server::GameServer {
         self.players[i].lock_unsaved.set(false);
         Ok(())
     }
-    /// Every connected joiner's record for a world save to stage, and why any
-    /// can't be saved.
-    pub(crate) fn joiner_rows(&self) -> (Vec<crate::joiner_stage::Row>, Vec<String>) {
-        let (rows, refused) = self.joiner_rows_by_seat();
-        (rows.into_iter().map(|(_, row)| row).collect(), refused.into_iter().map(|(_, why)| why).collect())
-    }
-    /// [`Self::joiner_rows`], each row and refusal with its seat.
-    fn joiner_rows_by_seat(&self) -> (Vec<(usize, crate::joiner_stage::Row)>, Vec<(usize, String)>) {
+    /// Every verified player's record for this commit. A missed build
+    /// debit would duplicate the lock when its anchor reopened (§R.2 b).
+    pub(crate) fn joiner_rows(&self) -> Result<Vec<crate::joiner_stage::Row>, String> {
         let world = crate::save::world_dir(&self.world_name);
         let mut rows = Vec::new();
-        let mut refused = Vec::new();
-        for (i, _) in self.players.iter().enumerate().filter(|(_, sp)| sp.connected) {
+        for (i, sp) in self.players.iter().enumerate().filter(|(_, sp)| sp.connected) {
             let row = self.joiner_record(i).and_then(|record| {
-                record
-                    .map(|(pk, saved)| {
-                        let bytes = crate::handover::live::personal_adapter::checked_record(&world, pk, &saved)?;
-                        Ok(crate::joiner_stage::Row { name: Self::joiner_file_name(&pk), bytes })
-                    })
-                    .transpose()
+                record.map(|(pk, saved)| {
+                    let bytes = crate::handover::live::personal_adapter::checked_record(&world, pk, &saved)?;
+                    Ok(crate::joiner_stage::Row { name: Self::joiner_file_name(&pk), bytes })
+                }).transpose()
             });
             match row {
-                Ok(Some(row)) => rows.push((i, row)),
+                Ok(Some(row)) => rows.push(row),
                 Ok(None) => {}
-                Err(why) => refused.push((i, why)),
+                Err(why) if sp.lock_unsaved.get() => return Err(format!("A joiner's record after a build could not be saved: {why}")),
+                Err(why) => return Err(why),
             }
         }
-        (rows, refused)
+        self.append_departures(&mut rows, true)?;
+        Ok(rows)
     }
     /// Finish or drop any stage beside this world's sidecars, telling the
     /// checkpoint's records what lands.
@@ -1096,28 +1115,13 @@ impl crate::server::GameServer {
         preflight()?;
         self.settle_joiner_stage()?;
         let world = crate::save::world_dir(&self.world_name);
-        let (rows, refused) = self.joiner_rows_by_seat();
-        // Tier 3 S6b-2 (§R.2 b) — a seat whose build lock is not yet in any published record and whose record
-        // cannot be captured now stops the save before its commit: committing the anchor past the old, undebited
-        // record on disk would duplicate the lock on a restart. The world stays at its last save.
-        if let Some((i, why)) = refused.iter().find(|(i, _)| self.players[*i].lock_unsaved.get()) {
-            log::error!("joined build: slot {i}'s record cannot be saved after its build's debit; the save stops: {why}");
-            return Err(format!("A joiner's record after a build could not be saved: {why}"));
-        }
-        if !refused.is_empty() {
-            let reasons: Vec<_> = refused.into_iter().map(|(_, why)| why).collect();
-            return Err(reasons.join("; "));
-        }
-        let seats: Vec<usize> = rows.iter().map(|(i, _)| *i).collect();
-        let rows: Vec<_> = rows.into_iter().map(|(_, row)| row).collect();
+        let rows = self.joiner_rows()?;
         let committed = save(&mut |encoded| {
             if rows.is_empty() { Ok(()) } else { crate::joiner_stage::stage(&world, &rows, encoded) }
         });
         let published = self.settle_joiner_stage();
         committed.and(published)?;
-        for i in seats {
-            self.players[i].lock_unsaved.set(false);
-        }
+        self.joiners_published();
         Ok(())
     }
     /// Write every connected joiner's record now, outside any commit. The game
@@ -1143,9 +1147,6 @@ impl crate::server::GameServer {
 impl crate::server::GameServer {
     pub(crate) fn load_joiner(&mut self, _: usize) -> Option<JoinerSave> {
         None
-    }
-    pub(crate) fn save_joiner(&self, _: usize) -> Result<(), String> {
-        Ok(())
     }
 }
 

@@ -1301,8 +1301,9 @@ Built on branch `tier3-s6b2`, awaiting merge. Wire and order of checks: Spec 04 
 - **`lock_unsaved`.** A seat whose lock was debited but whose record has not been published since carries
   `lock_unsaved` (memory only). A lent world save that meets a refused joiner row for such a seat stops **before its
   commit**, so the world never saves an anchor beside an undebited record (a duplicate on restart). A `PlanBuild` is
-  also `NotNow` when the seat's record cannot be saved at all. Crash after a leave and before the next world save:
-  the lock is lost, never duplicated (O-B20).
+  also `NotNow` when the seat's record cannot be saved at all. A disconnect keeps the debit pending with the
+  world until the next save. A crash before that save restores both sides of the last committed exchange (Spec 02
+  §8.2.1, closing O-B20).
 - **Auto Stop (v120).** Only the starter sees an offer for an unfinished ordinary job. A Mirror request
   echoes a single-use ticket from the current chest opening. The authority rechecks the connection, life,
   verified starter key, job generation, open chest, edit rights, reach and available room at the press.

@@ -146,8 +146,8 @@ pub(crate) fn mark_autosave(root: &Path, encoded: &[u8]) -> Result<(), String> {
         }
         write_private(&stage.join(AUTO_MARKER), b"1")?;
     }
-    // A player may have left between saves, with the leaving record
-    // already on disk. Bring that record into this new generation too.
+    // A player published by an earlier autosave may still be away.
+    // Carry the published record into this generation too.
     for (key, row) in &mut copies.rows {
         if !staged_keys.contains(key) {
             let actual = read(&personal::path(root, *key), MAX_JOINER_SAVE_BYTES)?
@@ -212,7 +212,7 @@ fn validate(
 }
 
 /// Called only when selecting a generation to open, or explicitly discarding
-/// an autosave. Routine joins and disconnect writes must never rewind a player.
+/// an autosave. Routine joins and departures must never rewind a player.
 pub(crate) fn select(root: &Path, commit: Commit) -> Result<(), String> {
     let auto = root.join("autosave");
     let Some(copies) = load(&auto)? else {

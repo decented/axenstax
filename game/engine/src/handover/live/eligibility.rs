@@ -74,6 +74,9 @@ pub fn source_identity(captured: [u8; 32], now: Option<[u8; 32]>) -> Result<(), 
 
 /// Live seats and server-wide deliveries.
 pub fn seats(server: &GameServer, recipient: Seat) -> Result<(), Refusal> {
+    if server.departures.pending() {
+        return Err(Refusal("Save this world with the players who left before handing it over."));
+    }
     if server.gameplay_preparation.is_some() {
         return Err(Refusal("Resolve the current selected scope preparation before handing over."));
     }

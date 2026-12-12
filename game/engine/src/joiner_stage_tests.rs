@@ -367,8 +367,8 @@ fn a_refused_joiner_stops_the_whole_host_save_until_retry() {
     assert_pair(load(AutosavePolicy::Prefer), 20, "the retry, whole");
 }
 
-/// A publish that failed with the session still running is finished before a
-/// joiner's own leave write: the older staged record can't land on the newer.
+/// A failed publish settles before a pending departure can land. Its older
+/// record can never replace the newer record at the following world save.
 #[test]
 fn a_leave_after_a_failed_publish_keeps_the_newer_record() {
     let _root = WorldsRootGuard::new("stage-leave");
@@ -377,11 +377,15 @@ fn a_leave_after_a_failed_publish_keeps_the_newer_record() {
     hold(&mut s, 20);
     cut_short(Cut::AfterCommit, || s.try_save());
     s.players[0].inventory.set_slot(0, stack(7));
-    s.save_joiner(0).unwrap();
-    assert_eq!(saved_stone(KEYS[0]), 7, "the leave's record");
-    assert!(!staging().exists(), "the stage went first");
+    s.world.chest_at_mut(CHEST).unwrap().slots[0] = stack(STONE - 27);
+    s.retain_departure(0).unwrap();
+    s.players[0].connected = false;
+    assert!(staging().exists(), "a departure publishes nothing");
     s.settle_joiner_stage().unwrap();
-    assert_eq!(saved_stone(KEYS[0]), 7, "and nothing landed on it");
+    assert_eq!(saved_stone(KEYS[0]), 20, "the previous commit publishes first");
+    s.try_save().unwrap();
+    assert_eq!(saved_stone(KEYS[0]), 7, "the next complete save holds the departure");
+    assert!(!staging().exists());
     assert_eq!(saved_stone(KEYS[1]), 20, "the other joiner's record was published");
 }
 
@@ -600,3 +604,34 @@ fn a_host_save_too_big_to_save_leaves_a_pending_stage_untouched() {
 
 #[path = "joiner_stage/copy_tests.rs"]
 mod copy_tests;
+
+#[test]
+fn disconnected_rows_survive_refusal_and_retry_in_every_world_writer() {
+    for route in [Route::Server, Route::HostSave, Route::HostAutosave] {
+        let _root = WorldsRootGuard::new("stage-departure");
+        let mut s = rig();
+        hold(&mut s, 3);
+        save_by(Route::HostSave, &s).unwrap();
+        // Order the generations even on a filesystem with coarse timestamps.
+        fs::OpenOptions::new().write(true).open(world_dir(NAME).join("world.dat")).unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000)).unwrap();
+        hold(&mut s, 20);
+        s.retain_departure(0).unwrap();
+        s.players[0].connected = false;
+        // Reuse the released slot for a guest, who has no persistent row.
+        s.players[0] = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
+        s.players[0].server_simulated = true;
+        s.players[0].enter_world();
+        assert_eq!(s.joiner_rows_in_memory().unwrap().len(), 2);
+        cut_short(Cut::BeforeCommit, || save_by(route, &s));
+        assert_pair(load(AutosavePolicy::Prefer), 3, "the failed commit published neither change");
+        assert!(s.departures.pending());
+        save_by(route, &s).unwrap();
+        assert!(!s.departures.pending());
+        drop(s);
+        assert_pair(load(AutosavePolicy::Prefer), 20, "the retry saved both records");
+        if route == Route::HostAutosave {
+            assert_pair(load(AutosavePolicy::Ignore), 3, "the manual baseline still owns both previous rows");
+        }
+    }
+}

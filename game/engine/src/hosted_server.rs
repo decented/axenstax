@@ -93,6 +93,8 @@ mod strict_item;
 mod strict_drop;
 #[cfg(test)]
 mod c3d_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod departure_tests;
 #[cfg(test)]
 mod c3d_strict_tests;
 #[cfg(test)]
@@ -2866,8 +2868,8 @@ impl HostedServer {
     /// dropped, and the real transport is replaced by a `ClosedTransport` —
     /// dropping it is what closes the socket, after flushing that last packet.
     /// The `ServerPlayer` stays (marked `connected = false`) until the slot is
-    /// reused. Its effective window and vitals are saved per verified npub,
-    /// after settling a pending death on the authoritative world.
+    /// reused. After settling a pending death, keep its effective window and
+    /// vitals for the same verified player or the next complete world save.
     ///
     /// Returns the `Left` event to fan out if the slot had completed its join.
     fn release_slot(&mut self, i: usize, tell_client: Option<&str>) -> Option<Vec<u8>> {
@@ -2881,12 +2883,15 @@ impl HostedServer {
         // Tier 3 S1 (T §11.2, "Lifetime"): the slot's open Hearth view goes with it (the reset
         // below, where the transport is replaced; a new connection starts again from 1).
         // The wear this seat's blocks owe is queued before ANY snapshot of its window
-        // (the death settlement below, the leave save): it may leave in the inbound
+        // (the death settlement below, the departure record): it may leave in the inbound
         // pass after the tick it blocked in, before the end-of-tick queue ran.
         if self.handshake_done[i] { self.queue_joiner_shield_wear_for(i); }
         if self.handshake_done[i] && (!self.lends_host_world() || self.server.lent) { self.settle_leaving_life(i); }
         if self.handshake_done[i] { self.note_strict_departure(i); }
-        if self.handshake_done[i] && let Err(e) = self.server.save_joiner(i) { log::error!("Joiner leave save failed: {e}"); }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.handshake_done[i] && let Err(e) = self.server.retain_departure(i) {
+            log::error!("Could not capture a departing player. {e}");
+        }
         let was_joined = self.handshake_done[i];
         self.disconnected[i] = true;
         // FU1 — whatever it sent and the server had not yet read goes with the
@@ -5362,7 +5367,18 @@ impl HostedServer {
         // Reuse the lowest freed remote slot before growing the vectors, so
         // they stay bounded by peak concurrency however many connections come
         // and go (audit 2026-09-27).
-        let reuse = (self.num_local_players..self.transports.len()).find(|&j| self.disconnected[j]);
+        let reuse = (self.num_local_players..self.transports.len())
+            .find(|&j| self.disconnected[j] && !self.server.departures.holds_slot(j));
+        // A held seat cannot force an index beyond the one-byte player
+        // identifiers used by the simulation (including thrown items).
+        if reuse.is_none() && self.transports.len() > usize::from(u8::MAX) && self.server.departures.holds_any_slot() {
+            let reject = protocol::JoinRejectPacket {
+                reason: "Player seats are waiting for a successful save. Ask the host to save and try again.".into(),
+            };
+            transport.send_to_client(&protocol::serialize_packet(protocol::PacketType::JoinReject, &reject));
+            crate::admission::release_seat(&self.current_remote);
+            return;
+        }
         let slot = match reuse {
             Some(j) => {
                 self.server.players[j] = remote;
@@ -5913,6 +5929,12 @@ impl HostedServer {
                                         );
                                         break;
                                     }
+                                    if let Some(key) = id.pubkey
+                                        && let Err(reason) = self.server.reserve_departure(key)
+                                    {
+                                        let _ = self.release_slot(i, Some(reason));
+                                        break;
+                                    }
                                     if let Some(sp) = self.server.players.get_mut(i) {
                                         sp.verified_pubkey = id.pubkey;
                                         sp.progression_tracked = id.pubkey.is_some();
@@ -6217,6 +6239,12 @@ impl HostedServer {
                         let pkt = protocol::serialize_packet(protocol::PacketType::JoinAccept, &accept);
                         self.transports[i].send_to_client(&pkt);
                         self.handshake_done[i] = true;
+                        // Every refusal before JoinAccept must leave the player's
+                        // previous window available to a later verified attempt.
+                        #[cfg(not(target_arch = "wasm32"))]
+                        if let Some(key) = self.server.players[i].verified_pubkey {
+                            self.server.departures.admitted(key);
+                        }
                         // The body enters the world now, at full health,
                         // hunger and breath, whatever happened to the copy
                         // while the handshake dragged on.
@@ -6227,8 +6255,8 @@ impl HostedServer {
                             let (calendar, tonight) = (self.server.calendar_id, self.server.night_calendar.tonight());
                             let sp = &mut self.server.players[i];
                             saved.restore_vitals(sp, calendar);
-                            // A record can be newer than the world it sits by
-                            // (a crash after a leave's save): a night the
+                            // An older build could save a joiner ahead of
+                            // the world on departure. A night the
                             // calendar has not reached yet is not one it can
                             // hold against this body when it gets there.
                             sp.slept_night = sp.slept_night.filter(|night| *night <= tonight);
@@ -11921,7 +11949,7 @@ pub(crate) mod tests {
         hs.server.players[i].inventory.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::STONE, 3)));
         let expected = crate::inventory_sync::packet(&crate::window_events::effective_window(&hs.server.players[i]),&Default::default(),1);
         assert!(expected.slots.iter().any(|(slot, stack)| *slot == protocol::WireWindowSlot::Offhand && stack.is_some()), "the sync names the off-hand");
-        // It leaves; the sidecar written on leave holds the off-hand.
+        // The pending departure holds the off-hand until admission or save.
         hs.release_slot(i, None);
         assert_eq!(hs.server.load_joiner(i).unwrap().window().unwrap().offhand, Some(torch.clone()));
         let second = hs.attach_test_remote_with_binding(Some([34;32]));
@@ -12201,6 +12229,7 @@ pub(crate) mod tests {
         assert!(hs.disconnected[i], "an exhausted physical life still admitted gameplay");
         assert_eq!(hs.server.players[i].respawns, u32::MAX, "physical life wrapped and reused an old generation");
         assert!(hs.server.players[i].combat.dead, "the body respawned before the counter reservation");
+        hs.server.try_save().expect("publish the departed life with the world");
         let bytes = std::fs::read(crate::handover::live::personal_adapter::path(&crate::save::world_dir(&hs.server.world_name), key)).unwrap();
         let saved = crate::joiner_save::JoinerSave::decode(&bytes).unwrap();
         assert_eq!(saved.health, 0.0);
