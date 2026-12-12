@@ -1953,14 +1953,27 @@ for (id, delta) in &full_output.textures_delta.set {
     egui_renderer.update_texture(&device, &queue, *id, delta);
 }
 
-// Render into the existing HUD render pass
+// Prepare buffers before opening the HUD render pass.
+let callbacks = egui_renderer.update_buffers(
+    &device, &queue, &mut encoder, &paint_jobs, &screen_descriptor,
+);
+let mut render_pass = encoder.begin_render_pass(&hud_pass).forget_lifetime();
 egui_renderer.render(&mut render_pass, &paint_jobs, &screen_descriptor);
+drop(render_pass);
 
-// Free textures no longer needed
+// Submit before destroying any image used by the recorded draws.
+queue.submit(callbacks.into_iter().chain([encoder.finish()]));
 for id in &full_output.textures_delta.free {
     egui_renderer.free_texture(id);
 }
 ```
+
+Gameplay, menus and offscreen UI share `EguiIntegration::paint_and_submit`.
+The final frame of a Trial may still draw the postcard when its last handle is
+released by **Try again** or **Back to Trials**. Recording the pass alone is
+insufficient. Submit the draws before freeing those textures. The GPU check
+`a_postcard_released_on_its_last_draw_is_painted_then_freed` reads back both a
+cached image and an image created and released in one frame.
 
 The `egui-wgpu` renderer handles font atlas management internally. Inventory and HUD artwork is registered as mipmapped native egui textures (§5.10).
 
@@ -2172,7 +2185,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   it. With the card closed, the next task or race time occupies at most two
   lines in the same space as a touch hint. A notice, placement cost or held
   Plan takes precedence. The objective card itself carries the running clock
-  when open. The view button and the minimap stay clear.
+  when open. The view button and the minimap stay clear. Beside a counted
+  task the fraction follows that task, including part-way through an ordered
+  step. A single action in a sequence shows its step number. The Steps card
+  distinguishes whole steps completed from progress within one action.
+  A fresh touch launch of the bundled First Light or Quarry Run faces
+  the first grass or stone block. Other arenas, resumed games and in-world
+  overlays keep their own view. The player and terrain do not move.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it

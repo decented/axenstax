@@ -2,6 +2,22 @@
 //! Trial token so a changed desktop binding or a translated name cannot alter
 //! the meaning of a gesture. The numbered objectives are shared by all inputs.
 
+/// A short landscape display can miss the entire build beside spawn.
+/// Only aim at a nearby block the arena actually supplies, once on entry.
+pub(crate) fn face_touch_focus(arena: &super::ArenaSetup, seat: &mut crate::player_slot::PlayerSlot) {
+    let Some(at) = arena.touch_focus else { return };
+    if !at.iter().all(|n| (-32..=32).contains(n)) || !arena.blocks.iter().any(|b| b.at == at) {
+        return;
+    }
+    let target = seat.player.pos.floor() + glam::IVec3::from_array(at).as_vec3() + glam::Vec3::splat(0.5);
+    let d = target - seat.player.eye_pos();
+    if d.x.hypot(d.z) < 0.01 {
+        return;
+    }
+    seat.camera.yaw = (-d.x).atan2(-d.z);
+    seat.camera.pitch = d.y.atan2(d.x.hypot(d.z));
+}
+
 /// Challenges use their bundled token. Ghost races use their race id.
 pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
     match token {
@@ -152,6 +168,30 @@ pub(crate) fn trial_satoshi_touch_for_display(display: &str) -> (&'static str, &
 mod tests {
     use super::*;
     use crate::scenario;
+
+    #[test]
+    fn the_first_dig_faces_the_authored_block_only_when_requested() {
+        for (token, name, dx) in [("mine", "stone", 3), ("onboarding", "grass", 2)] {
+            let mut def = scenario::named_builtin_def(token).unwrap();
+            let spawn = glam::vec3(-3.5, 75.0, 8.5);
+            let mut seat = crate::player_slot::PlayerSlot::new(0, spawn, 4.0 / 3.0);
+            let arena = def.arena.as_mut().unwrap();
+            face_touch_focus(arena, &mut seat);
+            let cell = arena.blocks.iter()
+                .find(|b| b.at == [dx, 1, 0] && b.block == name).unwrap();
+            let target = spawn.floor() + glam::IVec3::from_array(cell.at).as_vec3() + glam::Vec3::splat(0.5);
+            let aim = (target - seat.player.eye_pos()).normalize();
+            assert!(seat.camera.forward().dot(aim) > 0.999);
+            assert_eq!(seat.player.pos, spawn);
+            for focus in [None, Some([1, 18, 0]), Some([i32::MIN, 1, 0])] {
+                arena.touch_focus = focus;
+                seat.camera.yaw = 0.3;
+                seat.camera.pitch = 0.4;
+                face_touch_focus(arena, &mut seat);
+                assert_eq!((seat.camera.yaw, seat.camera.pitch), (0.3, 0.4));
+            }
+        }
+    }
 
     fn check_touch_text(token: &str, text: &str) {
         let mut desktop = vec![

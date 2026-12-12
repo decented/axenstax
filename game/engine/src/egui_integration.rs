@@ -248,61 +248,22 @@ impl EguiIntegration {
         let _ = output;
     }
 
-    /// End the egui pass: tessellate, upload textures, render.
+    /// End the egui pass: paint and submit the whole frame, including earlier world passes.
     /// Call after all UI building is done (after begin_pass + UI code).
     pub fn end_frame(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         screen_descriptor: egui_wgpu::ScreenDescriptor,
         window: &Window,
     ) {
-        let full_output = self.ctx.end_pass();
-
-        // Handle platform output (cursor icon, clipboard, etc.)
+        let mut output = self.ctx.end_pass();
         if let Some(state) = &mut self.state {
-            state.handle_platform_output(window, full_output.platform_output);
+            state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
-
-        let paint_jobs = self.ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
-
-        // Upload texture deltas
-        for (id, delta) in &full_output.textures_delta.set {
-            self.renderer.update_texture(device, queue, *id, delta);
-        }
-
-        // Upload vertex/index buffers (must happen before render)
-        self.renderer.update_buffers(device, queue, encoder, &paint_jobs, &screen_descriptor);
-
-        // Render egui
-        {
-            let render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui_pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            depth_slice: None,
-                    view,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load, // Render on top of existing content
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                ..Default::default()
-            });
-            // forget_lifetime decouples the render pass from the encoder borrow,
-            // trading compile-time safety for the 'static lifetime egui-wgpu requires.
-            let mut render_pass = render_pass.forget_lifetime();
-
-            self.renderer.render(&mut render_pass, &paint_jobs, &screen_descriptor);
-        }
-
-        // Free textures
-        for id in &full_output.textures_delta.free {
-            self.renderer.free_texture(id);
-        }
+        self.paint_and_submit(device, queue, encoder, view, screen_descriptor, output);
     }
 
     /// Headless one-shot egui paint (no window / winit state). Builds a frame at
@@ -314,7 +275,7 @@ impl EguiIntegration {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
+        encoder: wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         screen_descriptor: egui_wgpu::ScreenDescriptor,
         run_ui: impl FnOnce(&egui::Context, &Self),
@@ -330,38 +291,55 @@ impl EguiIntegration {
         };
         self.ctx.begin_pass(raw_input);
         run_ui(&self.ctx, self);
-        let full_output = self.ctx.end_pass();
-        let paint_jobs = self.ctx.tessellate(full_output.shapes, full_output.pixels_per_point);
+        let output = self.ctx.end_pass();
+        self.paint_and_submit(device, queue, encoder, view, screen_descriptor, output);
+    }
+
+    /// An image can be drawn and lose its last handle in the same UI pass
+    /// (e.g. tapping Try again on a postcard). Recording the draw still leaves
+    /// the texture in use. Keep ownership of the encoder through submission so
+    /// every painted path releases the texture only after its last draw.
+    fn paint_and_submit(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        mut encoder: wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        screen: egui_wgpu::ScreenDescriptor,
+        output: egui::FullOutput,
+    ) {
+        let jobs = self.ctx.tessellate(output.shapes, output.pixels_per_point);
         #[cfg(test)]
-        {
-            let held = std::mem::take(&mut self.held_textures);
-            for (id, delta) in &held.set {
-                self.renderer.update_texture(device, queue, *id, delta);
-            }
-            for id in &held.free {
-                self.renderer.free_texture(id);
-            }
-        }
-        for (id, delta) in &full_output.textures_delta.set {
+        let textures = {
+            let mut held = std::mem::take(&mut self.held_textures);
+            held.append(output.textures_delta);
+            held
+        };
+        #[cfg(not(test))]
+        let textures = output.textures_delta;
+        for (id, delta) in &textures.set {
             self.renderer.update_texture(device, queue, *id, delta);
         }
-        self.renderer.update_buffers(device, queue, encoder, &paint_jobs, &screen_descriptor);
+        let callbacks = self.renderer.update_buffers(device, queue, &mut encoder, &jobs, &screen);
         {
-            let render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui_headless_pass"),
+            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("egui_pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            depth_slice: None,
+                    depth_slice: None,
                     view,
                     resolve_target: None,
-                    ops: wgpu::Operations { load: wgpu::LoadOp::Load, store: wgpu::StoreOp::Store },
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Load,
+                        store: wgpu::StoreOp::Store,
+                    },
                 })],
                 depth_stencil_attachment: None,
                 ..Default::default()
             });
-            let mut render_pass = render_pass.forget_lifetime();
-            self.renderer.render(&mut render_pass, &paint_jobs, &screen_descriptor);
+            self.renderer.render(&mut pass.forget_lifetime(), &jobs, &screen);
         }
-        for id in &full_output.textures_delta.free {
+        queue.submit(callbacks.into_iter().chain([encoder.finish()]));
+        for id in &textures.free {
             self.renderer.free_texture(id);
         }
     }
@@ -576,6 +554,44 @@ pub(crate) mod touch_events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Leaving a Trial on the frame its postcard is visible used to destroy
+    /// the image while the recorded draw was still waiting to be submitted.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn a_postcard_released_on_its_last_draw_is_painted_then_freed() {
+        let textures = crate::texture_gen::generate_textures();
+        let mut renderer = pollster::block_on(crate::renderer::Renderer::new_headless(128, 128, &textures));
+        let path = std::env::temp_dir().join(format!("axenstax-postcard-{}.png", std::process::id()));
+        let mut card = None;
+        for (frame, release) in [false, true, true].into_iter().enumerate() {
+            let mut painted = None;
+            renderer.render_menu_to_png(path.to_str().unwrap(), |ctx| {
+                let handle = card.get_or_insert_with(|| {
+                    ctx.load_texture(
+                        "last postcard",
+                        egui::ColorImage::filled([4, 4], egui::Color32::from_rgb(12, 240, 43)),
+                        egui::TextureOptions::NEAREST,
+                    )
+                });
+                let id = handle.id();
+                painted = Some(id);
+                ctx.layer_painter(egui::LayerId::background()).image(
+                    id, ctx.content_rect(), egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                if release {
+                    // Both a cached postcard and one first uploaded this frame.
+                    drop(card.take());
+                }
+            });
+            let pixel = image::open(&path).expect("read back the postcard").to_rgba8().get_pixel(64, 64).0;
+            std::fs::remove_file(&path).unwrap();
+            assert!(pixel[1] > 180 && pixel[0] < 75 && pixel[2] < 100, "frame {frame}: {pixel:?}");
+            assert_eq!(renderer.egui.renderer.texture(&painted.unwrap()).is_none(), release);
+        }
+    }
 
     fn android_back() -> egui::RawInput {
         let mut raw = egui::RawInput {

@@ -3389,13 +3389,11 @@ impl Renderer {
         self.egui.end_frame(
             &self.device,
             &self.queue,
-            &mut encoder,
+            encoder,
             &view,
             screen_descriptor,
             window,
         );
-
-        self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
 
         Ok(())
@@ -4508,9 +4506,8 @@ impl Renderer {
             pixels_per_point: 1.0,
         };
         self.egui.run_and_paint_headless(
-            &self.device, &self.queue, &mut encoder, &view, screen_descriptor, run_ui,
+            &self.device, &self.queue, encoder, &view, screen_descriptor, run_ui,
         );
-        self.queue.submit(std::iter::once(encoder.finish()));
         self.save_color_target_png(path);
     }
 
@@ -4614,13 +4611,11 @@ impl Renderer {
         self.egui.end_frame(
             &self.device,
             &self.queue,
-            &mut encoder,
+            encoder,
             &view,
             screen_descriptor,
             window,
         );
-
-        self.queue.submit(std::iter::once(encoder.finish()));
         output.present();
         Ok(())
     }

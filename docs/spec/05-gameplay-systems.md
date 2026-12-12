@@ -3539,6 +3539,13 @@ restoration).
   player's own world.
 - **`ArenaSetup.fills`** (box fills) and **`ArenaSetup.drained`** (grey starts,
   fresh-world launch only). One re-mesh per touched chunk, not per cell.
+- **`ArenaSetup.touch_focus`** is an optional spawn-relative cell in the
+  scenario JSON. At a fresh touch launch, face the centre of this cell once
+  after installing the arena. The offset must appear in `blocks`, stay within
+  32 blocks of spawn on every axis and give a horizontal direction. Ignore
+  other targets. Missing values keep the original camera. First Light aims
+  at the grass and Quarry Run at the stone. Natural terrain may still stand
+  between the player and the block. No terrain is cleared for the view.
 - **Unlock** `{ on: [PlaceWentGrey], after: ["generator"] }`: `on` and `after`
   were already either-or (`trials_unlock::rule_met` is `after || on`), so no
   any-of form was needed. A pin test records it.

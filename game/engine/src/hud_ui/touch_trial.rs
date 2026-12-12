@@ -36,17 +36,22 @@ pub(crate) fn status(run: &ScenarioState) -> Option<String> {
         _ if run.is_ended() => Some(format!("{name} complete!")),
         Objective::Place { .. } => Some(run.place_stage_phrase().unwrap_or(name).to_string()),
         _ => {
+            let (index, done, total) = run.current_step_status()?;
+            if let Some(tasks) = crate::scenario::cached_trial_tasks(run.display_name())
+                && let Some(step) = tasks.lines.get(index)
+            {
+                // "Dig up 4 blocks" should advance on every dig. Only the
+                // full Steps card counts how many whole tasks are complete.
+                return Some(if total > 1 {
+                    format!("{done}/{total} · {step}")
+                } else if tasks.ordered && tasks.lines.len() > 1 {
+                    format!("Step {} · {step}", index + 1)
+                } else {
+                    step.clone()
+                });
+            }
             let (done, total) = run.objective_progress()?;
-            let step = run.current_step().and_then(|i| {
-                crate::scenario::trial_tasks_for_display(run.display_name())?
-                    .lines
-                    .get(i)
-                    .cloned()
-            });
-            Some(format!(
-                "{done}/{total} · {}",
-                step.as_deref().unwrap_or(name)
-            ))
+            Some(format!("{done}/{total} · {name}"))
         }
     }
 }
@@ -84,12 +89,15 @@ mod tests {
         let mut run = ScenarioState::new(named_builtin_def("onboarding").unwrap());
         assert_eq!(short_name(run.display_name()), "First Light");
         assert_eq!(status(&run).as_deref(), Some("0/4 · Dig up 4 blocks"));
-        for _ in 0..4 {
+        for count in 1..=4 {
             run.on_event(ChallengeEvent::BreakBlock {
                 block: Some(crate::block::STONE),
             });
+            if count < 4 {
+                assert_eq!(status(&run).unwrap(), format!("{count}/4 · Dig up 4 blocks"));
+            }
         }
-        assert_eq!(status(&run).as_deref(), Some("1/4 · Craft your first item"));
+        assert_eq!(status(&run).as_deref(), Some("Step 2 · Craft your first item"));
         let tasks = crate::scenario::trial_tasks_for_display(run.display_name()).unwrap();
         let text = crate::objective_progress::task_text_for_controls(
             &tasks,
@@ -103,6 +111,20 @@ mod tests {
             "{text}"
         );
         assert!(!text.contains('\u{279C}'));
+        run.on_event(ChallengeEvent::CraftItem { item: None });
+        for count in 0..6 {
+            assert_eq!(
+                status(&run).unwrap(),
+                format!("{count}/6 · Place 6 blocks to build a shelter")
+            );
+            run.on_event(ChallengeEvent::PlaceBlock {
+                block: Some(crate::block::DIRT),
+            });
+        }
+        assert_eq!(status(&run).as_deref(), Some("Step 4 · Cook a meal on the campfire"));
+        run.on_event(ChallengeEvent::CookAtCampfire);
+        assert!(run.is_ended() && run.shows_blocking_end_card());
+        assert_eq!(status(&run), None, "the result card now owns the screen");
     }
 
     #[test]
