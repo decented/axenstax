@@ -1295,6 +1295,47 @@ fn create_actions_are_reachable_above_the_normal_and_blank_canvas_forms() {
 }
 
 #[test]
+fn millrace_can_be_selected_with_a_finger_without_replacing_a_typed_seed() {
+    for size in CARD_SIZES {
+        let mut kind = String::from("normal");
+        let (mut ground, mut time) = ("grass".to_owned(), "cycle".to_owned());
+        let (mut creative, mut commands, mut mobs, mut depth, mut pace) = (false, false, true, 3, 2);
+        for (choice, expected) in [
+            (crate::millrace::NAME, crate::millrace::OPTION),
+            ("Normal", "normal"),
+            (crate::millrace::NAME, crate::millrace::OPTION),
+            ("Creative", "normal"),
+        ] {
+            let mut confirmed = false;
+            let fixed_seed = kind == crate::millrace::OPTION;
+            let mut rig = CardRig::new(size, |ctx| {
+                if let DialogResult::Confirm(name, seed) = draw_create_dialog(
+                    ctx, "Valley", "4321", &mut creative, &mut commands, &mut kind,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace,
+                ) {
+                    assert_eq!((name.as_str(), seed.as_str()), ("Valley", "4321"));
+                    confirmed = true;
+                }
+            });
+            if fixed_seed {
+                rig.centre("Fixed for Millrace Crossing");
+                assert!(!rig.visible("4321"));
+            } else {
+                rig.centre("4321");
+            }
+            rig.reach_bottom(choice, "Create & Play");
+            rig.tap(choice);
+            rig.tap("Create & Play");
+            assert!(confirmed);
+            assert_eq!(kind, expected, "{size:?} {choice}");
+            assert_eq!(creative, choice == "Creative");
+            assert!(!commands);
+            assert_eq!(pace, 2);
+        }
+    }
+}
+
+#[test]
 fn wardrobe_actions_scroll_under_back_and_a_tap_returns_to_pause() {
     let cells: Vec<_> = (1..=8).map(|id| WardrobeCell {
         id,

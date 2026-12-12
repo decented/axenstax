@@ -191,7 +191,7 @@ fn store_err(e: JsValue) -> String {
         .or_else(|| e.as_string());
     log::warn!("Browser world store: {e:?}");
     match reason.as_deref() {
-        Some("quota") => "Browser storage is full. Free some space and try again".to_string(),
+        Some("quota") => "Browser storage is full. Keep this tab open and free space without clearing this site's data".to_owned(),
         Some("World no longer exists.") => "This world is no longer here. Refresh your world list".to_owned(),
         Some("World changed.") => "Another tab changed this world. Check its new card before trying again.".to_owned(),
         Some("Save this world first.") => "Open and save this older world before changing its card.".to_owned(),
