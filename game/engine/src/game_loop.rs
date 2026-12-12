@@ -12357,6 +12357,7 @@ impl super::GameState {
             #[cfg(target_arch = "wasm32")]
             let display_name = self.world_name.clone();
             let display_name = crate::menu::pause_world_line(&display_name, joined_seat);
+            let size_notice = self.session_saves.size_notice.map(|notice| notice.pause_message(&self.players));
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
             inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
             self.renderer.egui.ctx.begin_pass(raw_input);
@@ -12771,7 +12772,7 @@ impl super::GameState {
                     };
                 };
                 let hosting: Option<&mut dyn FnMut(&mut egui::Ui)> = if panel.is_some() { Some(&mut draw_panel) } else { None };
-                let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, &mut confirm_quit, &mut confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), hosting);
+                let clicked = crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, &mut confirm_quit, &mut confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), size_notice.as_deref(), hosting);
                 if let GameMode::Paused { confirm_quit: q, confirm_creative: c } = &mut self.mode {
                     (*q, *c) = (confirm_quit, confirm_creative);
                 }
@@ -12783,7 +12784,7 @@ impl super::GameState {
                 clicked
             };
             #[cfg(target_arch = "wasm32")]
-            let clicked = performance.unwrap_or_else(|| crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), None));
+            let clicked = performance.unwrap_or_else(|| crate::menu::draw_pause_menu(&self.renderer.egui.ctx, &display_name, confirm_quit, confirm_creative, &mut difficulty, self.is_creative, lock_creative, self.players.len(), is_trial, kept_autosave.as_deref(), size_notice.as_deref(), None));
             // World handover (M-A): world settings wait while play is held.
             #[cfg(not(target_arch = "wasm32"))]
             let clicked = self.handover_gate_pause_click(clicked);

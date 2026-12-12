@@ -399,12 +399,12 @@ pub(crate) fn check_world_dat_size(encoded: &[u8]) -> Result<(), String> {
     if encoded.len() <= cap {
         return Ok(());
     }
-    let mib = |n: usize| n as f64 / (1024.0 * 1024.0);
+    // A single byte over must never read as "64.0 MiB over 64.0 MiB".
+    let over = encoded.len() - cap;
+    let unit = if over == 1 { "byte" } else { "bytes" };
     Err(format!(
-        "{TOO_BIG_TO_SAVE}: its world.dat would be {:.1} MiB, over the {:.1} MiB a world can open with. \
-         Nothing was written",
-        mib(encoded.len()),
-        mib(cap)
+        "{TOO_BIG_TO_SAVE}. World data is {over} {unit} over the {} limit. Nothing was written",
+        crate::save_headroom::amount(cap as u64)
     ))
 }
 

@@ -3848,7 +3848,7 @@ pub fn pause_world_line(world_name: &str, joined: bool) -> String {
 /// machine hosts: it is the last thing in the menu's scrolling part, under every button and never over
 /// one (Spec B §7.7).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>, mut hosting: Option<&mut dyn FnMut(&mut egui::Ui)>) -> i32 {
+pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>, size_notice: Option<&str>, mut hosting: Option<&mut dyn FnMut(&mut egui::Ui)>) -> i32 {
     let mut clicked = -1i32;
     // On a phone (the card rule of the dialogs) the leave buttons stay pinned at the top and
     // the other controls scroll under them, so nothing that leaves the menu is off screen.
@@ -3903,6 +3903,14 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 let mut body = |ui: &mut egui::Ui, part: PausePart| {
                 let leave = part != PausePart::Rest;
                 let rest = part != PausePart::Leave;
+
+                // Keep the warning in the scrolling part on phones. It can
+                // wrap without displacing Resume or the save buttons.
+                if rest && !confirming && let Some(message) = size_notice {
+                    let text = egui::RichText::new(message).size(14.0).color(egui::Color32::from_rgb(255, 203, 120));
+                    ui.add(egui::Label::new(text).wrap());
+                    ui.add_space(6.0);
+                }
 
                 // Difficulty selector — hidden during a Trial (the scenario fixes it).
                 if !is_trial && rest {

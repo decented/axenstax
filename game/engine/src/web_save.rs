@@ -20,6 +20,8 @@ pub(crate) struct CommittedWorld {
     name: String,
     meta: Box<WorldMeta>,
     revision: String,
+    /// Uncompressed archive length for this particular committed write.
+    length: u64,
 }
 
 impl CommittedWorld {
@@ -71,7 +73,7 @@ impl<T> WebSave<T> {
                 Step::Start(reply)
             }
             Self::Writing(name, action, reply, began) if name == current => match reply.take() {
-                Some(Ok(meta)) => Step::Committed(meta, action),
+                Some(Ok(saved)) => Step::Committed(saved, action),
                 Some(Err(why)) => Step::Failed(why),
                 None => {
                     *self = Self::Writing(name, action, reply, began);
@@ -105,7 +107,7 @@ impl crate::GameState {
         meta.claim_owner(crate::save::current_owner_pubkey().as_deref());
         meta.total_work = self.world.total_work;
         meta.total_ticks = self.world.total_ticks;
-        let blob = crate::world_archive::pack_world(
+        let (blob, length) = crate::world_archive::pack_world_and_size(
             &meta, &snapshot, &self.world, &self.pending_exhibit_images,
         )?;
         let json = serde_json::to_string(&meta).map_err(|e| format!("meta serialise: {e}"))?;
@@ -115,7 +117,7 @@ impl crate::GameState {
             let written = crate::wasm_save::save_world_wasm(&namespace, &name, blob, json, base).await;
             reply.set(Some(written.map(|receipt| {
                 receipt.card.apply(&mut meta);
-                CommittedWorld { name: receipt.name, meta, revision: receipt.revision }
+                CommittedWorld { name: receipt.name, meta, revision: receipt.revision, length }
             })));
         });
         Ok(())
@@ -151,7 +153,8 @@ impl crate::GameState {
                 crate::save::WASM_META_CACHE.with(|cache| {
                     cache.borrow_mut().insert(self.world_name.clone(), *saved.meta);
                 });
-                self.session_saves.note_save(true);
+                // A periodic web save replaces the main record too.
+                self.saved_size(saved.length, matches!(action, Request::Background));
                 match action {
                     Request::Leave(to, after) => {
                         // The save has landed. Run only the common teardown.
@@ -159,18 +162,21 @@ impl crate::GameState {
                             after(self);
                         }
                     }
-                    Request::InPlace => {
+                    Request::InPlace if self.session_saves.size_notice.is_none() => {
                         self.toast = Some((
                             "World saved in this browser.".into(),
                             web_time::Instant::now() + std::time::Duration::from_secs(3),
                         ));
                     }
-                    Request::Background => {}
+                    Request::Background | Request::InPlace => {}
                 }
                 if recovered {
                     let message = "Another tab changed this world. Your visit is saved as a separate recovered copy.";
                     if let crate::GameMode::Menu(menu) = &mut self.mode {
-                        menu.notice.get_or_insert_with(|| message.to_owned());
+                        menu.notice = Some(match menu.notice.take() {
+                            Some(also) => format!("{message} {also}"),
+                            None => message.to_owned(),
+                        });
                     } else {
                         self.toast = Some((message.into(), web_time::Instant::now() + std::time::Duration::from_secs(7)));
                     }
@@ -216,6 +222,7 @@ mod tests {
             name: name.into(),
             meta: Box::new(WorldMeta::new(name)),
             revision: "ours".into(),
+            length: 1234,
         }
     }
 
@@ -248,6 +255,7 @@ mod tests {
             panic!("resume exactly the requested hop")
         };
         assert_eq!(saved.meta.display_name, "valley");
+        assert_eq!(saved.length, 1234);
         assert!(matches!(save.step("valley"), Step::Idle));
     }
 
@@ -264,7 +272,7 @@ mod tests {
         reply.set(Some(Ok(committed("late"))));
         assert!(matches!(save.step("quarry"), Step::Waiting | Step::Slow));
         retry.set(Some(Ok(committed("retried"))));
-        assert!(matches!(save.step("quarry"), Step::Committed(saved, Request::InPlace) if saved.meta.display_name == "retried"));
+        assert!(matches!(save.step("quarry"), Step::Committed(saved, Request::InPlace) if saved.length == 1234 && saved.meta.display_name == "retried"));
     }
 
     #[test]

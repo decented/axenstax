@@ -144,6 +144,8 @@ pub(crate) struct SessionSaves {
     /// (`GameState::autosave_failed`), so the toast comes once every
     /// `server::TOO_BIG_LOG_EVERY`. Cleared by a committed main save.
     pub(crate) too_big_told: Option<web_time::Instant>,
+    /// The pause panel retains the last size warning after the toast fades.
+    pub(crate) size_notice: Option<crate::save_headroom::Notice>,
 }
 
 impl SessionSaves {
@@ -160,6 +162,30 @@ impl SessionSaves {
         } else {
             self.save_failed = true;
         }
+    }
+
+    /// Record a completed save. Only a main save may release the autosave
+    /// guard. A periodic save updates the figures quietly within the same
+    /// warning band, unless this is the first exact fit.
+    pub(crate) fn committed_size(&mut self, bytes: u64, background: bool) -> Option<String> {
+        use crate::save_headroom::{Notice, limit};
+        let previous = self.size_notice;
+        if !background || cfg!(target_arch = "wasm32") {
+            self.note_save(true);
+        }
+        self.too_big_told = None;
+        self.size_notice = Notice::committed(bytes, limit());
+        if background
+            && let (Some(Notice::Near { left: old, .. }), Some(Notice::Near { left, .. })) = (previous, self.size_notice)
+            && (left > 0 || old == 0)
+        {
+            return None;
+        }
+        if self.size_notice.is_none() && matches!(previous, Some(Notice::Full { .. })) {
+            let text = if background { "Autosaved. The world fits again." } else { "Saved. The world fits again." };
+            return Some(text.into());
+        }
+        self.size_notice.map(Notice::message)
     }
 
     /// Must "Quit without saving" keep the autosave? Yes after a failed save
@@ -232,13 +258,11 @@ pub(crate) fn close_again_hint(kept: Option<&str>) -> String {
 /// that copy is safe; the session itself is still in memory, and a failed Save &
 /// Quit keeps the player in it to retry (review 2026-10-06: it used to only log).
 pub(crate) fn save_failed_toast(why: &str) -> String {
+    if crate::save_headroom::size_refusal(why) {
+        return format!("{}.", why.trim_end_matches('.'));
+    }
     if cfg!(target_arch = "wasm32") {
         return format!("Couldn't save: {}. Your world is still open. Use Save to retry.", why.trim_end_matches('.'));
-    }
-    // The save guard's refusal already says what happened (Spec 02 §8.4, the save guard).
-    #[cfg(not(target_arch = "wasm32"))]
-    if why.starts_with(crate::save_format::TOO_BIG_TO_SAVE) {
-        return format!("{why}. Your last save is safe.");
     }
     format!("Couldn't save: {why}. Your last save is safe.")
 }
@@ -461,16 +485,20 @@ impl crate::GameState {
     /// encoding can leave the autosave as this session's only recovery copy.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_live_world(&mut self) -> Result<(), String> {
-        let result = self.write_native_save(NativeSave::Manual);
-        self.session_saves.note_save(result.is_ok());
-        result.inspect_err(|e| log::error!("Save failed: {e}"))
+        self.write_native_save(NativeSave::Manual)
+            .map(|bytes| self.saved_size(bytes, false))
+            .inspect_err(|e| {
+                self.session_saves.note_save(false);
+                log::error!("Save failed: {e}");
+            })
     }
 
     /// Background saves never clear a failed manual save's recovery guard.
     pub(crate) fn autosave_live_world(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        if let Err(why) = self.write_native_save(NativeSave::Autosave) {
-            self.autosave_failed(&why);
+        match self.write_native_save(NativeSave::Autosave) {
+            Ok(bytes) => self.saved_size(bytes, true),
+            Err(why) => self.autosave_failed(&why),
         }
         #[cfg(target_arch = "wasm32")]
         self.request_web_save(crate::web_save::Request::Background);
@@ -478,7 +506,7 @@ impl crate::GameState {
 
     /// One preflight, capture and host commit path for both native writers.
     #[cfg(not(target_arch = "wasm32"))]
-    fn write_native_save(&self, kind: NativeSave) -> Result<(), String> {
+    fn write_native_save(&self, kind: NativeSave) -> Result<u64, String> {
         if self.handover_freezes_world() {
             return Err(crate::handover::live::copy::SAVE_PAUSED.to_string());
         }
@@ -493,9 +521,15 @@ impl crate::GameState {
             NativeSave::Manual => crate::save::save_world_superseding_autosave_with,
             NativeSave::Autosave => crate::save::autosave_world_with,
         };
-        let save = |before_commit: &mut crate::save::BeforeCommit<'_>| writer(
+        // Both native writers pass the actual world.dat to this hook.
+        // Keep the count private until the entire commit (joiners too) lands.
+        let mut bytes = 0;
+        let mut save = |before_commit: &mut crate::save::BeforeCommit<'_>| writer(
             &self.world_name, &self.world, &self.players, self.biome_gen.seed,
-            &carts, &pets, quest_world.as_ref(), Some(&clock), before_commit,
+            &carts, &pets, quest_world.as_ref(), Some(&clock), &mut |encoded| {
+                bytes = encoded.len() as u64;
+                before_commit(encoded)
+            },
         );
         match &self.hosted_server {
             // The save guard must run before settling the joiner stage (Spec 02 §8.4).
@@ -507,6 +541,18 @@ impl crate::GameState {
                 save,
             ),
             None => save(&mut |_| Ok(())),
+        }?;
+        Ok(bytes)
+    }
+
+    /// A size measurement belongs to a committed local save. It tells us
+    /// nothing about available disk space or the browser's storage quota.
+    pub(crate) fn saved_size(&mut self, bytes: u64, background: bool) {
+        if let Some(message) = self.session_saves.committed_size(bytes, background) {
+            self.toast = Some((
+                message,
+                web_time::Instant::now() + std::time::Duration::from_secs(SAVE_FAILED_TOAST_SECS),
+            ));
         }
     }
 
@@ -548,8 +594,19 @@ impl crate::GameState {
 
     /// Tell the player a save failed (see [`save_failed_toast`]).
     pub(crate) fn show_save_failed(&mut self, why: &str) {
+        let mut message = save_failed_toast(why);
+        if crate::save_headroom::size_refusal(why) {
+            let notice = crate::save_headroom::Notice::refused(&self.players);
+            self.session_saves.size_notice = Some(notice);
+            message.push(' ');
+            message.push_str(&notice.advice());
+        } else {
+            // A different problem now blocks the retry. Do not leave the
+            // previous size advice beside the new error.
+            self.session_saves.size_notice = None;
+        }
         self.toast = Some((
-            save_failed_toast(why),
+            message,
             web_time::Instant::now() + std::time::Duration::from_secs(SAVE_FAILED_TOAST_SECS),
         ));
     }
@@ -667,6 +724,10 @@ impl crate::GameState {
         if should_clear_autosave(save, saved, live, joined, self.session_saves.keeps_autosave()) {
             crate::save::clear_autosave(&self.world_name);
         }
+        let size_notice = self.session_saves.size_notice.filter(|notice| {
+            matches!(notice, crate::save_headroom::Notice::Near { .. })
+                && (saved || cfg!(target_arch = "wasm32") && save == SaveChoice::Abandon)
+        });
         self.session_saves = SessionSaves::default();
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -771,7 +832,7 @@ impl crate::GameState {
             let mut menu = crate::menu::MenuState::new();
             // A handover this leave cancelled is said in the lobby, where it
             // is drawn (a toast set in the world never reaches it).
-            menu.notice = handover_notice;
+            menu.notice = handover_notice.or_else(|| size_notice.map(crate::save_headroom::Notice::message));
             self.mode = crate::GameMode::Menu(Box::new(menu));
         }
         after(self);
@@ -952,7 +1013,7 @@ mod tests {
             (false, true, true),
             (true, true, true),
         ] {
-            let s = SessionSaves { save_failed, opened_from_autosave, close_save_failed: false, too_big_told: None };
+            let s = SessionSaves { save_failed, opened_from_autosave, close_save_failed: false, ..SessionSaves::default() };
             assert_eq!(s.keeps_autosave(), keeps, "{s:?}");
             assert_eq!(
                 should_clear_autosave(SaveChoice::Discard, false, local, false, s.keeps_autosave()),

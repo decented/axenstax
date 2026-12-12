@@ -3452,19 +3452,61 @@ against the slice before allocating.
     entry no longer clears an autosave older than `world.dat` at the open
     (`AutosavePolicy::PreferKeepStale`): `chunk_stream` clears it
     (`world_open::clear_stale_autosave`) only after its selected-player writes land,
-    so an entry the guard refuses there keeps it. The refusal starts *"This world is
-    too big to save: its world.dat would be N MiB, over the 64.0 MiB a world can open
-    with. Nothing was written"* (`save_format::TOO_BIG_TO_SAVE`). On native the toast
-    shows it as it is, ending *"Your last save is safe."*, and the session keeps
-    running (a failed Save & Quit stays in the world, as for any failed save, and
-    "Quit without saving" then keeps the autosave); the five-minute background
-    autosave shows the same toast once every 10 minutes while the world stays too big
-    (`GameState::autosave_failed`, `SessionSaves::too_big_told`) and tries again each
-    time. The dedicated server keeps running and every autosave tries again (the
-    first that fits lands); its log line is rate-limited to once every 10 minutes
-    (`server::TOO_BIG_LOG_EVERY`, `GameServer::too_big_logged`), it logs "Autosaved"
-    only when the save landed, and a save that lands after a refusal says so once. No
-    save format or protocol change.
+    so an entry the guard refuses there keeps it.
+
+    **Warning and recovery.** A successful local save at 90% or more of
+    the reader's limit shows the remaining space and recommends saving
+    after small changes. It shows bytes below one MiB and rounds larger
+    amounts down to tenths of a MiB. An exact fit saves with zero bytes
+    left. The figure describes the last completed save. A single large
+    change can cross the limit before any warning.
+
+    - On desktop and Android the native writer counts the exact encoded
+      `world.dat`, including its footer, at the existing pre-commit hook.
+      Only a successful commit, including hosted player records, publishes
+      the count. The dedicated server reads the same length after publishing
+      and warns the operator once on entering the last tenth. A successful
+      smaller save below 90% re-arms the warning.
+    - In the browser the opener limits the **uncompressed archive** to
+      `MAX_IMPORT_DECOMPRESSED_BYTES` (512 MiB). The packer's existing
+      counter includes headers, chunks, images, padding and the trailer.
+      The count travels with the pending save until IndexedDB commits.
+      The archive writer stops at the limit, so its refusal names the cap
+      without estimating the unbuilt remainder. Browser quota and free
+      disk space are separate limits. Neither warning measures them.
+    - The pause menu keeps the warning in its scrolling section on phones
+      and tablets so the save buttons stay in reach. A periodic save updates
+      the figure quietly within the warning range. The first exact fit also
+      gets a toast. A manual save repeats the warning, including on a return
+      to the lobby if no higher priority notice needs that space. Every
+      visit starts with no size estimate. Measurement requires no extra
+      snapshot, file or network request.
+
+    A native size refusal says how many **bytes over** the limit the
+    record would be. A failed Save and Quit stays in the world. Keep it
+    open while retrying. Player one's pack is saved in both the legacy
+    inventory and the players table. Its off-hand uses a single entry
+    in `player_offhands`. If that hand is empty, the game can point to
+    the largest unlocked Plan or book in the pack and suggest moving it
+    there before retrying. On refusal only, it measures the candidate
+    payloads and allows for the off-hand table and web tar padding.
+    The player makes the move with the usual inventory controls. The game
+    never discards or moves anything to make a save fit. This can recover
+    a small overrun without sacrificing the item. It cannot guarantee that
+    the next save will fit. With no candidate, the guidance warns about
+    losing unsaved changes and suggests reversing a recent addition only
+    where safe. Quitting after refusal keeps the last committed native
+    autosave if present. A first save may have no earlier copy to return to.
+
+    Native autosaves retry at each interval. The size refusal toast
+    repeats at most once every 10 minutes until a save fits again
+    (`GameState::autosave_failed`, `SessionSaves::too_big_told`). The
+    dedicated server keeps running and retries at every autosave. It
+    rate-limits the refusal log to once every 10 minutes
+    (`server::TOO_BIG_LOG_EVERY`, `GameServer::too_big_logged`), logs
+    "Autosaved" only when the save lands and reports a successful retry.
+    Keep a private backup of the complete world. A shared export can omit
+    private records. No save format or protocol change.
 
     Tests: `test_integration/save_guard.rs` lowers the bound per thread
     (`save_format::with_world_dat_cap`) and checks each writer refuses one byte over
@@ -3476,6 +3518,11 @@ against the slice before allocating.
     runs the guard before its first destructive step.
     `joiner_stage_tests::a_host_save_too_big_to_save_leaves_a_pending_stage_untouched`
     runs the real hosted save and autosave over a stage cut short after its commit.
+    `save_headroom` and `save_guard` check the threshold and retries, including
+    a marked Plan, a paid stack and the unchanged earlier saves.
+    `world_archive` checks the measured tar against decompression and reopens
+    a book after an off-hand retry. `menu_phone_panels_tests` checks the
+    warning and Save on phones and a 4:3 tablet.
 
     **Known limits:** opening a world with a selected player
     (`personal_adapter::load_or_bootstrap`) may replace a frozen joiner seed sidecar
@@ -3483,15 +3530,13 @@ against the slice before allocating.
     near-limit `world.dat` past the bound (the entry then fails; the autosave is
     kept); a retained handover copy refused the same way reports uncertain durability
     rather than the guard's words. The order lint reads fixed function bodies and
-    spellings, so it catches a moved step, not every bypass. The web save (IndexedDB,
-    `wasm_save::pack_world`) is not guarded, as no web opener reads with this bound;
-    the guard counts `world.dat` only (chunk files, sidecars and `exhibits.json` are
-    separate files with their own reads); `.axeworld` export
-    (`world_archive::pack_world`) is not refused, but importing such an archive is
-    (`write_world_folder`); and a world that has grown past the bound cannot be saved
-    until something in it is removed, so play since the last save is lost if the
-    player then quits without saving (the autosave is guarded too, so it holds only
-    what fitted).
+    spellings, so it catches a moved step, not every bypass. The native
+    guard counts `world.dat` only. Chunk files, sidecars and `exhibits.json`
+    have separate reads. A browser save or export may fit its archive
+    limit and still exceed the native limit on import (`write_world_folder`).
+    Every native save, including the autosave, must fit the same record
+    bound. There is no general way to shrink every oversized world. Leaving
+    without another successful save loses any changes since the last one.
   - **A world's first save stages its chunks, commits with `world.dat`, then
     publishes** (`save::write_first_save`; `save::is_first_save`: no `world.dat` and
     no `chunks/*.chunk` yet; used by `write_world_folder`, so `save_world` and the

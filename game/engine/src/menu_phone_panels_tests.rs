@@ -278,6 +278,7 @@ struct PauseRig {
     confirm_creative: bool,
     difficulty: String,
     is_trial: bool,
+    size_notice: Option<String>,
     clicked: i32,
     output: egui::FullOutput,
 }
@@ -298,7 +299,7 @@ impl PauseRig {
 
     fn build(ctx: egui::Context, size: egui::Vec2, is_trial: bool, compact: bool) -> PauseRig {
         force_compact(&ctx, compact);
-        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), is_trial, clicked: -1, output: Default::default() };
+        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), is_trial, size_notice: None, clicked: -1, output: Default::default() };
         for _ in 0..4 {
             rig.frame(vec![]);
         }
@@ -310,7 +311,7 @@ impl PauseRig {
         let mut clicked = -1;
         let (cq, cc, diff, trial) = (&mut self.confirm_quit, &mut self.confirm_creative, &mut self.difficulty, self.is_trial);
         self.output = self.ctx.run(input, |ctx| {
-            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None, None);
+            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None, self.size_notice.as_deref(), None);
         });
         if clicked != -1 {
             self.clicked = clicked;
@@ -410,6 +411,24 @@ impl PauseRig {
 
 fn leave_labels() -> [String; 4] {
     ["Resume".to_string(), "Save".to_string(), "Save and Quit".to_string(), crate::world_exit::quit_no_save_label(None)]
+}
+
+#[test]
+fn save_limit_guidance_wraps_without_displacing_retry_on_phones_and_tablets() {
+    for size in [SMALL_LANDSCAPE, SMALL_PORTRAIT, egui::vec2(1024.0, 768.0)] {
+        let mut rig = PauseRig::phone(size, false);
+        let warning = crate::save_headroom::Notice::refused(&[]).message();
+        rig.size_notice = Some(warning.clone());
+        for _ in 0..4 {
+            rig.frame(vec![]);
+        }
+        assert!(rig.on_screen(&warning), "warning clipped at {size:?}");
+        for label in leave_labels() {
+            assert!(rig.on_screen(&label), "{label:?} displaced at {size:?}");
+        }
+        rig.touch_tap("Save");
+        assert_eq!(rig.clicked, PAUSE_SAVE);
+    }
 }
 
 #[test]
@@ -1029,7 +1048,7 @@ impl HostingRig {
                 let seen = drawn.intersect(ui.clip_rect());
                 panel = (seen.is_positive()).then_some(seen);
             };
-            let c = draw_pause_menu(ctx, "The Workshop", &mut cq, &mut cc, &mut diff, false, false, 1, false, None, Some(&mut draw));
+            let c = draw_pause_menu(ctx, "The Workshop", &mut cq, &mut cc, &mut diff, false, false, 1, false, None, None, Some(&mut draw));
             if c != -1 {
                 clicked = c;
             }

@@ -107,6 +107,7 @@ pub fn pack_world_for_export(
     // Tier 3 S9-2 (owner call 4) — a Ribbon is a person's thanks: an export carries none, its block nor its meta.
     save.block_meta.retain(|&(x, y, z, _)| world.get_block(x, y, z) != crate::block::RIBBON);
     pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::WithoutRibbons)
+        .map(|(blob, _)| blob)
 }
 
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
@@ -236,6 +237,17 @@ pub fn pack_world(
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
+    pack_world_and_size(meta, save, world, exhibit_images).map(|(blob, _)| blob)
+}
+
+/// Return the uncompressed tar length counted by the archive guard alongside
+/// the compressed blob. IndexedDB quota is a separate, browser-owned limit.
+pub(crate) fn pack_world_and_size(
+    meta: &WorldMeta,
+    save: &WorldSave,
+    world: &World,
+    exhibit_images: &[ExhibitImage],
+) -> Result<(Vec<u8>, u64), String> {
     pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
 }
 
@@ -281,7 +293,7 @@ fn pack_world_within(
     exhibit_images: &[ExhibitImage],
     limit: u64,
     blocks: Blocks,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, u64), String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
     }
@@ -367,11 +379,14 @@ fn pack_world_within(
     })();
     if counted.exceeded {
         return Err(format!(
-            "{PACK_SIZE_REFUSAL_LEAD} (over {limit} bytes before compression); nothing was changed."
+            "{PACK_SIZE_REFUSAL_LEAD}. It exceeds {} before compression, so nothing was changed.",
+            crate::save_headroom::amount(limit)
         ));
     }
     built?;
-    gz.finish().map_err(|e| format!("gzip finish: {e}"))
+    let length = counted.written;
+    let blob = gz.finish().map_err(|e| format!("gzip finish: {e}"))?;
+    Ok((blob, length))
 }
 
 /// Unpack a tar+gzip archive into world state.
@@ -1205,14 +1220,17 @@ pub(crate) mod tests {
         let meta = WorldMeta::new("big");
         let save = minimal_world_save(3);
 
-        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
+        let (open, measured) = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
         let tar_len = tar_of(&open).len() as u64;
+        assert_eq!(measured, tar_len);
+        assert_ne!(measured, open.len() as u64, "the limit applies before gzip");
         // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
         assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
 
         // Exactly at the limit packs (to the same bytes); one byte under is refused.
         let at = pack_world_within(&meta, &save, &world, &[], tar_len, Blocks::AsTheyAre).expect("a tar at the limit packs");
-        assert_eq!(at, open);
+        assert_eq!(at.0, open);
+        assert_eq!(at.1, tar_len);
         let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1, Blocks::AsTheyAre).err().expect("one byte over is refused");
         assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
         // The bytes before the trailer alone are under the limit, so the trailer is counted too.
@@ -1223,6 +1241,40 @@ pub(crate) mod tests {
 
         // The public funnel packs a world this size under the real limit.
         assert_eq!(pack_world(&meta, &save, &world, &[]).expect("packs"), open);
+    }
+
+    #[test]
+    fn a_browser_retry_with_the_book_in_the_offhand_keeps_every_page() {
+        use crate::item::{Item, ItemStack};
+        use crate::save_headroom::Notice;
+
+        let world = World::new();
+        let meta = WorldMeta::new("book");
+        let mut seat = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        let item = ItemStack {
+            item: Item::Book(crate::book::BookData {
+                pages: vec!["a".repeat(crate::book::PAGE_MAX_CHARS); 4],
+                ..Default::default()
+            }),
+            count: 1,
+        };
+        seat.inventory.set_slot(9, Some(item.clone()));
+        let pack = |seat: &crate::player_slot::PlayerSlot, limit| {
+            let save = crate::save::try_build_world_save(&world, std::slice::from_ref(seat), 1, &[], &[], None, None)?;
+            pack_world_within(&meta, &save, &world, &[], limit, Blocks::AsTheyAre)
+        };
+        let limit = pack(&seat, MAX_IMPORT_DECOMPRESSED_BYTES).unwrap().1 - 1;
+        assert!(pack(&seat, limit).unwrap_err().starts_with(PACK_SIZE_REFUSAL_LEAD));
+        let advice = Notice::refused(std::slice::from_ref(&seat)).message();
+        assert!(advice.contains("book from bag row 1, slot 1"));
+        let mut cursor = seat.inventory.take_slot(9);
+        crate::hands::click_offhand(&mut seat.offhand, &mut cursor, false);
+        assert!(cursor.is_none());
+        let (blob, length) = pack(&seat, limit).expect("fits the very same archive cap");
+        assert!(length <= limit);
+        let (_, saved, _) = unpack_world_to_play(&blob, &mut World::new()).expect("ordinary local open");
+        assert!(matches!(saved.players[0].inventory[9], crate::save::SavedSlot::Empty));
+        assert_eq!(crate::save::restore_offhand(saved.player_offhands.as_ref(), 0), Some(item));
     }
 
     /// [D] (S3, review of C3r, 2026-11-19): a size refusal of any listed world refuses the whole profile
