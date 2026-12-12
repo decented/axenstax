@@ -635,3 +635,6 @@ fn disconnected_rows_survive_refusal_and_retry_in_every_world_writer() {
         }
     }
 }
+
+#[path = "joiner_stage/custody_tests.rs"]
+mod custody_tests;
