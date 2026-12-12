@@ -1,8 +1,8 @@
 # Axe'n'Stax Roadmap
 
-*12 December 2026 · Version 0.5.4 · Protocol 120 · Save format 89*
+*12 December 2026 · Version 0.5.5 · Protocol 120 · Save format 89*
 
-The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Use 0.5.4 on every device and host. Neither 0.5.1 nor the 0.5.2 and 0.5.3 tester builds can join. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
+The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Builds 0.5.4 and 0.5.5 share protocol 120. Keep every player and host on this protocol. Neither 0.5.1 nor the 0.5.2 and 0.5.3 tester builds can join. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
 ## The AAA destination
 
@@ -28,7 +28,7 @@ These are proposed milestones in dependency order, with no release dates. Start 
 
 **Current evidence.** [The review register](reviews/README.md) describes the save, recovery and import changes. The next test is a return journey after a host restart with a paid stack and a marked Plan. Compare both inventories, the build site, the return chest and the home world after leaving, failing to connect and trying again. A single lost or duplicated item keeps this milestone open.
 
-**First proof** — make a world, change it together, stop halfway through a build and come back. Use the [0.5.4 missions](missions/latest.md) for the railway, letter and signed Plan checks. Repeat the supported paths alone, in split-screen, with a lending host and on a dedicated server. Use the web taster for local save, restore and transfer only.
+**First proof** — make a world, change it together, stop halfway through a build and come back. Use the [0.5.5 missions](missions/latest.md) for the railway, letter and signed Plan checks. Repeat the supported paths alone, in split-screen, with a lending host and on a dedicated server. Use the web taster for local save, restore and transfer only.
 
 - Make web Save and Quit wait for storage. Reserve import names without overwriting another world. Keep the recovery copy after every refused native save. Show why a save failed and what the player can still do.
 - Make one recoverable save cover the blocks, chests, player records and Plans that belong together. Check lost power, failed deletion, a full disk, browser quota, an oversized save and a fallback to an older autosave. Give large worlds a way to see trouble coming and recover without guessing what to remove.
@@ -113,6 +113,13 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Web** at play.axenstax.com is an anonymous local taster. Worlds live in the browser and can be transferred to desktop. No login, multiplayer, cloud save or feedback channel.
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
+
+### What changed in 0.5.5
+
+- A recovered native autosave remembers which previously saved sections the player mined out. The next manual save can clear the old blocks while saving the contents of the bag.
+- A phone or 4:3 tablet can reach the ninth slot without crouching, and the movement stick stays clear of the other hand. A short Jump press reaches the next simulation tick.
+- Trial steps and Plan rotation have touch controls. A player can search for a recipe, reach the last row in a chest and type a book page with the Android keyboard.
+- Commands off closes the touch route to commands. Back returns through the inventory one layer at a time. The [phone and tablet sheet](test-sheets/2026-12-12-mobile.md) follows the journey from a new world to a return visit.
 
 ### What changed in 0.5.4
 
@@ -217,7 +224,7 @@ Keep the release checklist separate from the design milestones. Record the exact
 
 **Live tests**
 
-- `docs/missions/latest.md` for the 0.5.4 journey. Try both directions between two hosts, restart away, try an unavailable destination, and check a Station, a letter and a named Plan. Use `docs/testing/scripted-rider.md` for repeatability. An unconfirmed arrival needs investigation.
+- `docs/missions/latest.md` for the 0.5.5 journey. Try both directions between two hosts, restart away, try an unavailable destination, and check a Station, a letter and a named Plan. Use `docs/testing/scripted-rider.md` for repeatability. An unconfirmed arrival needs investigation.
 - The 2026-11-02 hardening and Keep sheet (`docs/test-sheets/2026-11-02-hardening.md`): Host Game removals, dedicated-server access rules, `docker stop`, a world's clock and a joiner's return across a restart, and lava in newly loaded land.
 - Two-machine LAN play with a real remote signer: native to native, and native to dedicated server. (The web build has no sign-in, so there is no browser-plus-phone leg.)
 - Online play by contact across two real houses (UPnP/STUN punch, invite, persona attestation).
@@ -243,7 +250,7 @@ Keep the release checklist separate from the design milestones. Record the exact
 
 ## Bugs and gaps
 
-The [December review register](reviews/README.md) pairs each finding with its change, tests and remaining work. These changes are in 0.5.4. The [playtest sheet](test-sheets/2026-12-12-protocol-120.md) covers outstanding device and multiplayer checks.
+The [December review register](reviews/README.md) pairs each finding with its change, tests and remaining work. The [playtest sheet](test-sheets/2026-12-12-protocol-120.md) covers outstanding device and multiplayer checks.
 
 - Browser Save and Quit waits for storage. Browser and native imports reserve a fresh name. A refused save keeps the native recovery copy. A later native save can roll back the affected files together, including a mined-out section. Rehearse recovery on real storage before release.
 - A mill that has produced before can still count when it has power, the right inputs and a store full of its own output. The Hearth can explain when time is the missing ingredient. Test whether a group can leave a stocked mill alone for an evening and still benefit from it.

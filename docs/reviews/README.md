@@ -1,8 +1,42 @@
 # Bugs and gaps
 
-**12 December 2026 · Review of v0.5.1 (`74080d47`) and changes in 0.5.4**
+**12 December 2026 · Review of v0.5.1 (`74080d47`) and changes through 0.5.5**
 
 The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The merged release uses protocol **120** and save format **89**. Use matching clients and hosts. The two earlier builds that used protocol 119 had different packet layouts. Both are refused at join.
+
+## Phone and tablet review for 0.5.5
+
+The [device sheet](../test-sheets/2026-12-12-mobile.md) covers a new world,
+an upgrade and a second visit. The [rendering](../spec/03-rendering.md) and
+[gameplay](../spec/05-gameplay-systems.md) specs describe the shared layout
+and input rules.
+
+| ID | Evidence on 0.5.4 | Change and checks |
+|---|---|---|
+| M1 · High | On a 1536 × 1152 Android 14 emulator at 2× density, Sneak covered the ninth slot. Tapping the slot centre at (1184, 1072) left slot two selected. | Size the hotbar and action group together. Test the painted slots at their centres and edges in both orientations. |
+| M2 · High | On a Pixel 8 and OnePlus 8T the stick covered the other hand. View and Zoom sat over the map. Empty hands showed an extra label. The phones handled the left cut-out differently. | Apply the window edges once to drawing and input, move the stick clear of the swap control, place the map beside the corner controls and show Zoom only when usable. |
+| M3 · High | Commands off still allowed a touch prompt in a local test world. The first shortcut skipped a permission check. No message was sent. | Check at entry, reply and dispatch. Exercise the pending reply and direct command paths with a live game state. Keep applicable room and guardian notices visible. |
+| M4 · Medium | Reading the code showed a short Jump could fall between two simulation ticks. A second finger could replace a held action. | Exercise the gesture and tick paths separately, including an interrupted double-tap, focus loss and handover. |
+| M5 · Medium | Items below a short window and actions bound only to keys made parts of crafting, building and Trials difficult to reach. | Drive the panels with touch press, drag and lift. Check the ninth column, searches, cancelled prompts, scrollable Plan costs, Steps and the route back through each layer. |
+
+World play on the devices uses an isolated offline package with its own data.
+Its native library and Java bytecode come from the APK under test. The package
+name, manifest and test certificate differ. Use the original signed APK to
+check updates. An emulator can verify layout and input. Measure frame times
+on hardware.
+
+## Published 0.5.4
+
+The [release at `ea2df8a1`](https://github.com/decented/axenstax/releases/tag/v0.5.4)
+includes the tester branch. All 14 checks passed. Rust reported 11,308 passed,
+0 failed and 500 ignored. Five graphics cases and 30 Signet tests passed
+separately. The downloaded files matched the local packages and GitHub
+digests. Android used the existing signing certificate. The Windows files
+were checked by extraction on Linux. The extracted browser package passed
+offline, smoke, save refusal, retry and concurrent restore checks. Its Brotli
+size was 5.67 MiB, 690 KiB above target. Apt stayed unchanged.
+The [website job](https://github.com/decented/axenstax/actions/runs/48977776663)
+built the browser client and failed to authenticate before synchronisation.
 
 ## Verification before integration on 12 December
 
@@ -47,6 +81,7 @@ The following checks were also run during development.
 
 - [Spec 02 §§8.2.1 and 8.4](../spec/02-world-format.md) describe the commit points. When an undo directory exists, use the writing build to recover before downgrading. Keep a separate private backup. A journal cannot reconstruct a mixed save or absent manual joiner baseline left by a previous version.
 - A joiner leaving can write a personal record independently of a world save. The game refuses an unsafe rewind when it detects a conflicting record. Test disconnects and independent transfers separately. The review does not establish general item conservation across every route.
+- **R13 · High.** On 0.5.4 an autosave can forget that a section was mined out. Recovering in a new session and saving over the manual copy can return a block already in the player's bag. In 0.5.5 native autosaves retain known removals as ordinary empty sections. Test live and evicted sections, a rebuild in the same space and an interruption while replacing the manual copy. Old autosaves with missing evidence cannot identify the removed blocks.
 - The tests interrupt actual file operations at controlled points. Real power loss, storage exhaustion, filesystems without hard links, large worlds and end-to-end recovery on another machine still require rehearsal. Measure disk headroom and save time, particularly when many sections change at once.
 
 ## Design and guide decisions
