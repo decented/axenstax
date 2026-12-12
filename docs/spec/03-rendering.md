@@ -2136,6 +2136,15 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   `touch_back_dismisses_one_station_or_board_and_keeps_the_other_seat_free`,
   `game_harness_touch_back_releases_a_shared_dispenser_and_dropper` and
   `game_harness_a_joiner_cannot_open_an_economy_block`.
+- **Repair Bench and Village Bell (0.5.5).** Use the same centred,
+  seat-bounded panel as the inventory. Convert the physical viewport to
+  points once and intersect it with the content area. Close stays in the
+  header while the repair quote and action, or the list of houses and
+  permitted tip actions, scroll. A blocked repair still has no action.
+  House names and credits wrap inside the list. The existing tip visibility,
+  eligibility and signed-author checks still apply. The touch tests
+  `touch_repair_bench` and `touch_village_bell` cover short landscape,
+  portrait and 4:3 screens.
 - **The inventory grid fits without scrolling.** `craft_ui::viewport_points` intersects
   the seat’s view with egui’s usable area. `craft_ui_compact::plan_for_input` fits
   28 to 48 point slots with the crafting area above or beside the bag. Touch

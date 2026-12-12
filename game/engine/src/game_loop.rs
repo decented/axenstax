@@ -16395,7 +16395,7 @@ impl super::GameState {
                     mounted = true;
                     if pidx == 0 {
                         self.toast = Some((
-                            crate::riding::mount_toast(kind).to_string(),
+                            crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                             Instant::now() + Duration::from_secs(4),
                         ));
                     }
@@ -26792,7 +26792,7 @@ impl super::GameState {
                 && let Some(kind) = request.mob
             {
                 self.toast = Some((
-                    crate::riding::mount_toast(kind).to_string(),
+                    crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                     Instant::now() + Duration::from_secs(4),
                 ));
                 return;

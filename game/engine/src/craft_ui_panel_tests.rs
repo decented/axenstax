@@ -330,3 +330,83 @@ fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
         }
     }
 }
+
+#[test]
+fn touch_repair_bench_keeps_close_and_reaches_the_quote_and_repair() {
+    use crate::repair_ui::{RepairUiOutcome as Action, RepairView, draw_repair_ui};
+    let quote = RepairView {
+        tool_name: Some("Iron pickaxe"),
+        current: 14,
+        max: 150,
+        material_name: "Iron Ingot",
+        material_have: 3,
+        durability_restored: 44,
+        material_consumed: 1,
+        sats_tax: 8,
+        sats_chargeable: false,
+        blocked_reason: None,
+    };
+    for (size, ppp) in SCREENS.into_iter().chain([(egui::vec2(320.0, 650.0), 3.0)]) {
+        let mut panel = Screen::new(size, ppp, |ctx, vp| draw_repair_ui(ctx, vp, 0, &quote));
+        let close = panel.shown("Close");
+        let repair = panel.reveal("Repair", |r| *r == Action::InProgress);
+        panel.shown("Restore 44 durability for 1 × Iron Ingot");
+        assert_eq!(panel.shown("Close"), close);
+        assert_eq!(panel.tap(repair), Action::Repair);
+        assert_eq!(panel.tap(close), Action::Closed);
+    }
+
+    let charged = RepairView { sats_chargeable: true, ..quote };
+    let mut panel = Screen::new(egui::vec2(765.0, 344.0), 3.0, |ctx, vp| draw_repair_ui(ctx, vp, 0, &charged));
+    panel.reveal("Restore 44 durability for 1 × Iron Ingot and 8 sats", |r| *r == Action::InProgress);
+
+    let blocked = RepairView { blocked_reason: Some("Already at full durability."), ..quote };
+    let mut panel = Screen::new(egui::vec2(768.0, 344.0), 3.0, |ctx, vp| {
+        let seat = ViewportRect { x: vp.width / 2, width: vp.width / 2, ..*vp };
+        draw_repair_ui(ctx, &seat, 1, &blocked)
+    });
+    assert!(panel.shown("Repair Bench").x > 384.0);
+    assert!(panel.shown("Already at full durability.").x > 384.0);
+    assert!(panel.text("Repair").is_none());
+    assert_eq!(panel.tap(panel.shown("Close")), Action::Closed);
+}
+
+#[test]
+fn touch_village_bell_scrolls_past_long_names_with_close_pinned() {
+    use crate::village_bell_ui::{BellDialogOutcome as Action, HouseEntry, show_bell_dialog};
+    let houses: Vec<_> = (0..12)
+        .map(|i| HouseEntry {
+            plaque_pos: (i, 64, 0),
+            plan_name: "The house on the quiet bank beyond the footbridge".to_owned(),
+            architect_npub: format!("npub1{i:07}"),
+        })
+        .collect();
+    for (size, ppp) in SCREENS.into_iter().chain([(egui::vec2(320.0, 650.0), 3.0)]) {
+        let mut panel = Screen::new(size, ppp, |ctx, vp| show_bell_dialog(ctx, vp, 0, &houses, false, false));
+        let close = panel.shown("Close");
+        assert!(panel.text("Tip 1 sat").is_none());
+        panel.reveal("by npub10000011…", |r| *r == Action::InProgress);
+        assert!(panel.text("Tip all architects").is_none());
+        assert_eq!(panel.shown("Close"), close);
+        assert_eq!(panel.tap(close), Action::Closed);
+    }
+}
+
+#[test]
+fn touch_village_bell_keeps_the_tip_gates_and_the_right_house() {
+    use crate::village_bell_ui::{BellDialogOutcome as Action, HouseEntry, show_bell_dialog};
+    for (signed, eligible) in [(false, true), (true, false), (true, true)] {
+        let houses = [HouseEntry {
+            plaque_pos: (1, 64, 3),
+            plan_name: "Cottage".into(),
+            architect_npub: if signed { "npub1abcdefg".into() } else { String::new() },
+        }];
+        let mut panel = Screen::new(egui::vec2(320.0, 650.0), 3.0, |ctx, vp| {
+            show_bell_dialog(ctx, vp, 0, &houses, eligible, true)
+        });
+        let one = panel.tap(panel.shown("Tip 1 sat"));
+        assert_eq!(one, if signed && eligible { Action::TipHouse(0) } else { Action::InProgress });
+        let all = panel.reveal("Tip all architects", |r| *r == Action::InProgress);
+        assert_eq!(panel.tap(all), if signed && eligible { Action::TipAll } else { Action::InProgress });
+    }
+}

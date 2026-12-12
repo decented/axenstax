@@ -3194,6 +3194,14 @@ The **Rail Rider** touch tip asks for an empty slot after placing the first cart
 
 **Shared riding ticks (D2c-1, 2026-10-09).** Horses, donkeys, mules, Nostriches and carts share tick-based steering and seat follow across single-player, local host seats and joiners. Joiners mount by server request; the server moves and pins their bodies, ends rides on death or respawn, and broadcasts occupied seats (Spec 04 §4.2h). Horse-family steering is 0.3 blocks per tick along camera axes, with ground-only jumps and sneak dismount. Nostrich acceleration and turning run once per 20 TPS tick, using the existing constants: base-to-maximum acceleration now takes 2 seconds rather than approximately three times faster at 60 FPS. This intentional feel correction is not retuned. Nostrich sneak below the dismount speed and insufficient speed over water end the ride. Cart jump or arrival ends it. All seats release on a missing/dead mount or dead rider; dismount settles the body without accumulated fall damage. Joiner steed packs and villager quests remain unavailable.
 
+**Mount hints on touch.** Both a local mount and a joined mount confirmed
+by its host use `riding::mount_toast` with the rider's input layout. The
+stick steers. On a horse, donkey or mule, Jump leaps and holding Sneak
+dismounts. On a Nostrich, Sneak drifts at speed and dismounts below the
+dismount speed. On a blimp, Jump rises when there is enough gas and Sneak
+descends, then dismounts on the ground. Carts retain their separate Jump
+gesture. See `touch_mount_hints_use_the_riders_controls_and_the_right_way_off`.
+
 **Ride-along** — right-click a parked cart with an empty hand to mount. Camera follows
 the cart for the real transit duration. Rider cannot act at distance while in transit.
 Dismount on arrival or jump. `PlayerSlot.riding` is transient (not persisted).
