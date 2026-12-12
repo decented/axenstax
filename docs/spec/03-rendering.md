@@ -3271,6 +3271,7 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
 | `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
 | `sound_captions` | `bool`, default `false` | Local captions for rain, the water wheel and delayed thunder (§9.4a and Spec 05 §11.6) |
+| `large_guide_text` | `bool`, default `false` | Larger instructions in Controls, its Survival field guide and Steps (§9.4a and Spec 05 §11.10) |
 | `mouse_sensitivity` | `f32` | mouse-look multiplier (personal pref) |
 | `frame_limit` | `VSync` / `Uncapped` / `Cap(n)` | `PresentMode` + frame pacer (Phase 6) |
 | `fog` | `bool` | fog uniform derived from render distance (Phase 6) |
@@ -3380,13 +3381,24 @@ the camera build (covers dynamically-added split-screen players). The hardcoded
 mouse-look `0.003` is replaced by `graphics.mouse_sensitivity`. Render scale
 (offscreen target) is Phase 5; software FPS cap + fog uniform are Phase 6.
 
-**Comfort controls.** Settings starts with Reduce motion and Sound captions.
+**Comfort controls.** Settings starts with Reduce motion, Sound captions and Large guide text.
 Touch devices also have Left-handed controls. Trial Pause appends Settings
 after Performance and offers only these controls. Back or Escape returns to
 the same Pause. A change applies on the next draw. Presets, the governor
 and loading another world leave these per-device preferences alone. Each
 defaults to off on a new device or a file missing the key. The settings
 apply to all local viewports, including when joined.
+
+**Large guide text** scales the reading text in Controls, the Survival
+field guide and Steps by 1.4, rounded to whole points. The usual
+15-point instructions become 21 points. Controls stacks the key and its
+action on narrower screens and scrolls under a fixed dismiss button.
+Steps uses the intersection of the first player's viewport and the
+platform safe area in egui points. The touch card keeps its existing
+rectangle, gesture region and editor buttons. The keyboard and pad card
+fits complete rows of shaped text on each page, leaving its footer visible.
+The page position stays in memory. The setting leaves the camera, render
+scale, global UI scale, touch targets and chat's own text size alone.
 
 **Sound captions** use a single stationary line of 15-point white text on
 a dark backing. The painter clips to the seat’s usable area and takes no

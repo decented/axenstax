@@ -181,7 +181,41 @@ fn controller_pause_seeds_resume_and_protects_both_confirmations() {
 }
 
 #[test]
+fn controller_can_enable_large_guide_text_in_trial_settings() {
+    let ctx = egui::Context::default();
+    let mut pads = GamepadSystem::offline_for_test();
+    let mut settings = menu::SettingsPanelState { open: true, ..Default::default() };
+    let mut gfx = crate::graphics_settings::GraphicsSettings::default();
+    let mut expected = gfx.clone();
+    expected.large_guide_text = true;
+    let mut frame = |button| {
+        poll(&mut pads, button);
+        let mut input = raw(vec![]);
+        pause_nav(&ctx, &mut input, &pads, true);
+        ctx.begin_pass(input);
+        let action = menu::draw_settings_panel(&ctx, &mut settings, &mut gfx, false, true);
+        let _ = ctx.end_pass();
+        action
+    };
+    for _ in 0..5 {
+        let _ = frame(None);
+    }
+    for direction in [Button::DPadDown, Button::DPadRight, Button::DPadRight] {
+        let _ = frame(Some(direction));
+        let _ = frame(None);
+    }
+    assert!(matches!(frame(Some(Button::South)), menu::SettingsPanelAction::Changed));
+    assert_eq!(gfx, expected);
+}
+
+#[test]
 fn controller_controls_card_scrolls_and_both_face_buttons_can_dismiss() {
+    for large in [false, true] {
+        exercise_controls_card(large);
+    }
+}
+
+fn exercise_controls_card(large: bool) {
     use crate::controls::{ControlsLayout, show_controls_card};
     let ctx = egui::Context::default();
     let mut pads = GamepadSystem::offline_for_test();
@@ -195,26 +229,33 @@ fn controller_controls_card_scrolls_and_both_face_buttons_can_dismiss() {
             ControlsLayout::Pad,
             &crate::keybindings::Bindings::defaults(),
             pads.gamepads().first(),
+            large,
         );
         let output = ctx.end_pass();
-        let visible = output.shapes.iter().any(|shape| {
+        let visible = |prefix: &str| output.shapes.iter().any(|shape| {
             let egui::Shape::Text(t) = &shape.shape else {
                 return false;
             };
-            t.galley.text() == "A / B" && shape.clip_rect.contains(t.pos)
+            t.galley.text().starts_with(prefix) && shape.clip_rect.expand(1.0).contains_rect(t.galley.rect.translate(t.pos.to_vec2()))
         });
-        (closed, visible)
+        (closed, visible("A / B"), visible("Check the Hearth"), visible("Moving and building"))
     };
     for _ in 0..4 {
         assert!(!frame(None).0);
     }
-    let mut read = false;
-    for _ in 0..14 {
-        let (closed, visible) = frame(Some(Button::DPadDown));
+    let (mut read, mut guide) = (false, false);
+    for _ in 0..24 {
+        let (closed, visible, last, _) = frame(Some(Button::DPadDown));
         assert!(!closed);
         read |= visible;
+        guide |= last;
     }
     assert!(read, "last mapping must be reachable on a short screen");
+    assert!(guide, "the pad must reach the last field guide line");
+    for _ in 0..24 {
+        assert!(!frame(Some(Button::DPadUp)).0);
+    }
+    assert!(frame(None).3, "the first section must be reachable again");
     assert!(frame(Some(Button::East)).0);
     assert!(frame(Some(Button::South)).0);
 }

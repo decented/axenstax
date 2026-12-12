@@ -1,5 +1,5 @@
 //! Share the guide's verification and shopping list across the desktop panel
-//! and the touch Steps card. With Steps closed the phone only reads the
+//! and the Steps card. With Steps closed the phone only reads the
 //! cursor already driving the ghosts, without scanning the plan every frame.
 
 use crate::block::{BlockId, BlockRegistry};
@@ -79,9 +79,9 @@ pub(crate) fn draw_badge(ctx: &egui::Context, viewport: &ViewportRect, guide: &B
     super::touch_trial::draw(ctx, viewport, badge(guide, registry));
 }
 
-/// The existing Steps card can scroll, so keep every material and put
+/// The Steps card can scroll or page, so keep every material and put
 /// the immediate task before the shopping list and the whole plan.
-pub(crate) fn touch_steps(
+pub(crate) fn steps_text(
     guide: &BuildGuide,
     world: &World,
     registry: &BlockRegistry,
@@ -162,7 +162,7 @@ mod tests {
         let guide = hut(StepMode::Layers);
         world.set_block(2, 61, 3, OAK_PLANKS);
         world.set_block(2, 61, 4, DIRT);
-        let text = touch_steps(&guide, &world, &registry, Some(&bag));
+        let text = steps_text(&guide, &world, &registry, Some(&bag));
         let planks = display_block_name(&registry, OAK_PLANKS);
         let glass = display_block_name(&registry, GLASS);
         assert!(text.contains("Built 1/23 · Missing 21 · Wrong 1"), "{text}");
@@ -176,7 +176,7 @@ mod tests {
             text.contains(&format!("Still needed\n20 × {planks}\n2 × {glass}")),
             "{text}"
         );
-        let creative = touch_steps(&guide, &world, &registry, None);
+        let creative = steps_text(&guide, &world, &registry, None);
         assert!(!creative.contains("gather") && !creative.contains("/buildguide"));
         assert!(creative.contains(&format!("Still needed\n20 × {planks}\n2 × {glass}")));
     }
@@ -185,8 +185,9 @@ mod tests {
     fn follow_the_plan_steps_scroll_to_the_last_material_between_the_controls() {
         let registry = BlockRegistry::new();
         let guide = hut(StepMode::Layers);
-        let details = touch_steps(&guide, &World::new(), &registry, Some(&Inventory::new()));
-        for (w, h, scale) in [(765.0, 344.0, 3.0), (768.0, 576.0, 2.0), (320.0, 650.0, 3.0)] {
+        let details = steps_text(&guide, &World::new(), &registry, Some(&Inventory::new()));
+        let sizes = [(765.0, 344.0, 3.0), (768.0, 576.0, 2.0), (320.0, 650.0, 3.0), (580.0, 320.0, 2.0)];
+        for ((w, h, scale), large) in sizes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, h));
             let panel = crate::touch_input::objective_rect(w, h);
             for (kind, r) in crate::touch_input::layout_buttons(w, h, 1.0) {
@@ -203,14 +204,16 @@ mod tests {
                     ..Default::default()
                 };
                 let out = ctx.run_ui(raw, |ui| {
-                    super::super::draw_touch_steps(ui.ctx(), panel, "Follow the Plan", &details, "Steps done: 0 / 1", None);
+                    super::super::draw_touch_steps(ui.ctx(), panel, "Follow the Plan", &details, "Steps done: 0 / 1", None, large);
                 });
                 out.shapes.iter().find_map(|s| {
                     let egui::Shape::Text(t) = &s.shape else { return None };
                     if !t.galley.text().contains("Still needed") {
                         return None;
                     }
+                    assert_eq!(t.galley.job.sections[0].format.font_id.size, if large { 21.0 } else { 15.0 });
                     let text = t.galley.rect.translate(t.pos.to_vec2());
+                    assert!(text.width() <= s.clip_rect.width() + 1.0);
                     assert!(panel.expand(1.0).contains_rect(s.clip_rect), "{:?}", s.clip_rect);
                     Some(text.bottom() <= s.clip_rect.bottom() + 1.0 && !t.galley.elided)
                 })
@@ -225,7 +228,7 @@ mod tests {
             // The whole card must scroll, even through the blank column.
             let start = panel.center() + egui::vec2(panel.width() * 0.26, 0.0);
             let dy = egui::vec2(0.0, panel.height() * 0.32);
-            for _ in 0..8 {
+            for _ in 0..24 {
                 if frame(vec![]) == Some(true) {
                     break;
                 }

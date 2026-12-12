@@ -26,9 +26,27 @@ the keyboard and mouse alone until the last step.
    type a world name with the pad connected. Cancel the draft.
 
 The library tests matching `controller_` include ordinary input and egui
-checks. The ignored `game_harness_controller_` pair needs the block atlas
-on a real GPU. One case drives Home through world entry and Pause. The
-other supplies 30, 60 and 120 frame timestamps per second over half-second
+checks. The ignored `game_harness_controller_` cases need the block atlas
+on a real GPU. One drives Home through world entry and Pause. Another checks
+Steps ownership and paging. The third supplies 30, 60 and 120 frame timestamps per second over half-second
 walks, checking ten real simulation ticks and each seat's pitch, yaw and
 travel. These are deterministic input checks. They do not measure how many
 frames the device can render or the latency of a physical stick.
+
+## Large guide text
+
+1. At 1080p and in a short desktop window, open **Pause → Settings** and
+   tick **Large guide text**. Check **Back** stays visible. In **Controls**,
+   read the last Survival field guide line and scroll back to the first.
+2. Start a Trial. Read its opening Steps for at least 15 seconds. Check the
+   words stay put, the clock continues and the map does not cover the text.
+   Open and close inventory. Use D-pad right to advance and wrap, including a
+   held press. D-pad left closes and opens on page one. Check the second pad
+   cannot advance it. Try each seat in split-screen and check the boundary.
+3. Bind Page Down to Help. Check it now opens and closes Steps and **F2**
+   advances one page per press. Restore the binding. Check the wheel still
+   changes slots in play. Start another world with the preference on.
+4. On a cut-out phone and a 4:3 tablet, scroll Steps to the last hint and
+   back. Try both orientations and the left-handed layout. Check **Hide**,
+   **Got it**, **Rig Studio** in Bouncer and **Paint** in Fresh Coat remain
+   reachable. Dragging the text must leave the editor closed and camera still.

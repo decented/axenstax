@@ -1507,11 +1507,14 @@ pub(crate) struct GameState {
     /// NON-blocking overlay (the game + any race clock keep running behind it),
     /// so you can glance at "what to do + progress" and dismiss with H.
     pub(crate) show_objective: bool,
+    /// A solo player can alternate keyboard and pad. Remember which opened
+    /// Steps so its help table and dismiss hint follow that choice.
+    pub(crate) steps_with_pad: bool,
     /// Trials — Satoshi's spoken intro card for the trial that just started:
     /// `(title, intro, expiry)`. Shown as a non-blocking Satoshi speech card at
     /// the top of the screen for a few seconds on trial start (his `intro` from
-    /// `scenario::trial_satoshi`), then auto-clears at `expiry`. Pressing H (the
-    /// objective pop-up) or starting a new trial clears it early. `None` = no card.
+    /// `scenario::trial_satoshi`). The opening Steps card keeps the line
+    /// until dismissed. Standalone notices auto-clear at `expiry`.
     pub(crate) satoshi_brief: Option<(String, String, Instant)>,
     /// #19 Rig Studio authoring state (selected skeleton + per-part block assignments).
     pub(crate) rig_studio: rig_studio_ui::RigStudioState,
@@ -2583,6 +2586,7 @@ impl GameState {
             challenge_board_open: false,
             controls_card_open: false,
             show_objective: false,
+            steps_with_pad: false,
             satoshi_brief: None,
             rig_studio_open: false,
             rig_studio: rig_studio_ui::RigStudioState::default(),
@@ -2898,6 +2902,7 @@ impl GameState {
         self.input.key_pressed(key);
         if self.touch_suspended() {
             self.input.grapple = false;
+            self.input.help_panel = false;
         }
     }
 
@@ -3561,6 +3566,13 @@ impl ApplicationHandler for App {
                 // voice-feedback modal) has focus. feedback.js handles F6,
                 // Space, and Escape itself while open.
                 if crate::input::dom_overlay_blocks_input() {
+                    return;
+                }
+                // The modal Controls card owns Page Up and Page Down for
+                // scrolling. Preserve releases for held, rebound actions.
+                if state.controls_card_open && key_state == ElementState::Pressed
+                    && matches!(key, KeyCode::PageUp | KeyCode::PageDown)
+                {
                     return;
                 }
                 // Chat overlay swallows keyboard while open. egui (via

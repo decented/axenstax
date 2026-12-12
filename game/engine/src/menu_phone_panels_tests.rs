@@ -269,6 +269,7 @@ fn settings_scrolls_and_keeps_back_reachable_on_a_desktop_window_of_every_size()
     for size in DESKTOP_SIZES {
         let mut rig = SettingsRig::new(size, None);
         assert!(screen_of(size).contains_rect(rig.window()), "the Settings window {:?} runs off the {size:?} screen", rig.window());
+        assert!(rig.on_screen("Large guide text"), "comfort options must be visible at {size:?}");
         assert!(rig.on_screen("Back"), "Back is not on the {size:?} screen: {:?}", texts(&rig.output));
         rig.scroll_to_end();
         assert!(rig.on_screen(&last), "the last line did not scroll into view at {size:?}: {:?}", texts(&rig.output));
@@ -1314,20 +1315,58 @@ impl<F: FnMut(&egui::Context)> CardRig<F> {
 #[test]
 fn controls_field_guide_scrolls_with_the_table_and_got_it_stays_tappable() {
     let bindings = crate::keybindings::Bindings::defaults();
-    for size in CARD_SIZES {
+    for (size, large) in CARD_SIZES.into_iter().flat_map(|size| [(size, false), (size, true)]) {
         let mut dismissed = false;
         let mut rig = CardRig::new(size, |ctx| {
-            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings, None);
+            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings, None, large);
         });
         let button = rig.centre("Got it");
         assert!(button.y < size.y * 0.25);
         rig.centre("Thumb stick");
         rig.tap("Survival field guide");
-        rig.centre("Gather wood, make a crafting table and tools, then find stone and food.");
+        let first = "Gather wood, make a crafting table and tools, then find stone and food.";
+        rig.centre(first);
+        let font = rig.output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == first => Some(t.galley.job.sections[0].format.font_id.size),
+            _ => None,
+        });
+        assert_eq!(font, Some(if large { 21.0 } else { 15.0 }));
         rig.reach_bottom("Chat button", "Got it");
         rig.tap("Got it");
         assert!(dismissed, "the pinned button did not dismiss Controls at {size:?}");
     }
+}
+
+#[test]
+fn large_controls_card_pages_in_both_directions_with_the_keyboard() {
+    let keys = crate::keybindings::Bindings::defaults();
+    let ctx = egui::Context::default();
+    crate::egui_integration::configure_style_for(&ctx, false);
+    let size = egui::vec2(580.0, 320.0);
+    let frame = |key: Option<egui::Key>| {
+        let events = key.into_iter().flat_map(|key| [true, false].map(|pressed| egui::Event::Key {
+            key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+        })).collect();
+        ctx.begin_pass(egui::RawInput { events, screen_rect: Some(screen_of(size)), ..Default::default() });
+        let dismissed = crate::controls::show_controls_card(&ctx, crate::controls::ControlsLayout::Keyboard, &keys, None, true);
+        let out = ctx.end_pass();
+        (dismissed, out)
+    };
+    for _ in 0..5 {
+        assert!(!frame(None).0);
+    }
+    let first = "Survival field guide";
+    assert!(on_screen(&frame(None).1, size, first));
+    for _ in 0..6 {
+        let (closed, out) = frame(Some(egui::Key::PageDown));
+        assert!(!closed && on_screen(&out, size, "Got it"));
+    }
+    assert!(!on_screen(&frame(None).1, size, first));
+    for _ in 0..8 {
+        assert!(!frame(Some(egui::Key::PageUp)).0);
+    }
+    assert!(on_screen(&frame(None).1, size, first));
+    assert!(frame(Some(egui::Key::Enter)).0);
 }
 
 #[test]

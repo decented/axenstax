@@ -37,6 +37,18 @@ Try it at Millrace Crossing. Let water reach the wheel, then approach it along t
 
 These short captions cover the water wheel, rain and thunder. They appear as the sound starts or changes and make room for important notices. If a **Rain** label is already visible outdoors, it does the same job.
 
+## Large guide text
+
+Tick **Large guide text** in **Settings** from home or Pause, even during a Trial. This device remembers your choice. Instructions grow in **Controls**, its **Survival field guide** and **Steps**. The view and touch buttons stay put. Chat has its own text size.
+
+Open **Pause → Controls** to read the guide. Choose **Survival field guide** for tips on starting a settlement. Scroll by dragging, using the wheel, pressing **Page Up** or **Page Down**, or using the D-pad up and down. **Got it** stays at the top.
+
+**Steps** lets you read while play continues. A Trial clock keeps running. If you're following a Plan, you can read the full materials list here in large text.
+
+- **Keyboard** — press **H** to open or close Steps. Use **Page Down** to read on and **Page Up** to go back. If you've assigned **Page Down** to another action, use **F2**. If you've assigned **Page Up**, keep advancing to return to the first page.
+- **Desktop pad** — press **D-pad left** to open or close Steps. Press **D-pad right** to read on. After the last page you’re back at the first. You can also close and reopen Steps to start again. Only the first player's pad turns these pages.
+- **Touch** — tap **Steps** when available. Drag the words to scroll either way and tap **Hide** to close.
+
 ## Movement
 
 | Input | Action |
@@ -81,7 +93,7 @@ Mining/placing reach is about 5 blocks; attack reach (melee on mobs) is shorter,
 | **Y** | Open the **Rig Studio** — author animated rigs in-game. Pick a skeleton (biped / quadruped / bird / fish / swaying plant), pick a **motion** (Walk, Idle, or Bounce), assign a block to each named part with the block in your hand, then **Spawn**. The rig stands in front of you and plays the motion; it saves with your world. If a part's block has a **micro-model** (a built-and-baked mini sculpture), the part is drawn as that sculpture, scaled to fit the limb, instead of a plain box. |
 | **F** | **Swap hands** — your main-hand item and your off-hand item trade places (see **[Off-hand, Shield & Lantern](off-hand-shield-lantern.md)**). On touch, tap the off-hand box left of the hotbar. |
 | **F5** | Cycle the **camera** — first-person → over-shoulder → orbit third-person → back. |
-| **H** | Toggle the objective/help panel. If no Trial is active, this shows a controls cheat-sheet instead (T/chat, F5, J, N, the empty-hand pet-follow gesture, sneak-for-breeding). |
+| **H** | Open or close [Steps](#large-guide-text) for your Trial objective or a reminder of the controls. |
 | **N** | Summon / dismiss Satoshi, the in-game guide. |
 | **M** | Open the full-screen map (see **[Maps & Coordinates](maps-and-coords.md)**). |
 
@@ -164,6 +176,8 @@ On the Controls card, scroll with the D-pad and close with **A** or **B** (circl
 | **RB / R1** | Hotbar next |
 | **D-pad Up** | Fire the hook or let go |
 | **D-pad Down** | Drop one item |
+| **D-pad Left** | Show or hide Steps in play (desktop, first player) |
+| **D-pad Right** | Read the next page of Steps (wraps to the first) |
 | **Left stick click (L3)** | Toggle sprint |
 | **Right stick click (R3)** | Toggle sneak |
 | **Start** | Pause |

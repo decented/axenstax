@@ -1,0 +1,209 @@
+//! Exercise the real viewport conversion, text shaping and clipping. A
+//! galley can contain the last line even when only the first is painted.
+
+use super::*;
+use crate::screen::ViewportRect;
+use egui::{Event, Pos2, RawInput, Shape, Vec2, pos2};
+
+fn key_event(key: Key, pressed: bool, repeat: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: Some(key),
+        pressed,
+        repeat,
+        modifiers: egui::Modifiers::NONE,
+    }
+}
+
+fn tap(key: Key) -> Vec<Event> {
+    vec![key_event(key, true, false), key_event(key, false, false)]
+}
+
+struct Reader {
+    ctx: Context,
+    raw: RawInput,
+    seat: ViewportRect,
+    steps: String,
+    keys: Bindings,
+    controls: Controls,
+}
+
+struct Page {
+    hint: String,
+    rows: Vec<usize>,
+    total_rows: usize,
+}
+
+impl Reader {
+    fn new(size: Vec2, scale: f32, safe: Rect, seat: ViewportRect, large: bool) -> Self {
+        let ctx = Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let mut raw = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size / scale)),
+            safe_area_insets: Some(crate::ui_safe_area::egui_insets(size, safe, scale)),
+            ..Default::default()
+        };
+        raw.viewports.get_mut(&raw.viewport_id).unwrap().native_pixels_per_point = Some(scale);
+        let steps = format!(
+            "{}{}\nSatoshi's tip: Keep going until the mill comes into view.",
+            "Follow the towpath and turn at the bridge.\n".repeat(34),
+            "Unbroken".repeat(14)
+        );
+        Self {
+            ctx,
+            raw,
+            seat,
+            steps,
+            keys: Bindings::defaults(),
+            controls: Controls {
+                large,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn draw(&self, events: Vec<Event>, progress: &str) -> egui::FullOutput {
+        self.ctx.begin_pass(RawInput {
+            events,
+            ..self.raw.clone()
+        });
+        let safe = crate::craft_ui::viewport_points(&self.ctx, &self.seat);
+        paint(
+            &self.ctx,
+            safe,
+            "Millrace Crossing",
+            &self.steps,
+            progress,
+            &self.keys,
+            self.controls,
+        );
+        self.ctx.end_pass()
+    }
+
+    fn settle(&self) {
+        for _ in 0..3 {
+            let _ = self.draw(vec![], "1 / 9");
+        }
+    }
+
+    fn read(&self, events: Vec<Event>, progress: &str) -> Page {
+        let output = self.draw(events, progress);
+        let safe = crate::craft_ui::viewport_points(&self.ctx, &self.seat);
+        let rect = self.ctx.memory(|m| m.area_rect(Id::new("objective_panel"))).unwrap();
+        assert!(safe.contains_rect(rect), "{rect:?} outside {safe:?}");
+        let mut rows = Vec::new();
+        let mut total_rows = 0;
+        let mut hint = None;
+        for s in output.shapes {
+            let Shape::Text(t) = s.shape else { continue };
+            let text = t.galley.text();
+            if text.ends_with(" close") {
+                let bounds = t.galley.rect.translate(t.pos.to_vec2());
+                assert!(
+                    s.clip_rect.expand(1.0).contains_rect(bounds),
+                    "footer {text} clipped at {rect:?}"
+                );
+                hint = Some(text.to_owned());
+            } else if text.starts_with("Millrace Crossing") {
+                assert!(text.contains(progress) && text.contains(self.steps.as_str()));
+                assert_eq!(
+                    t.galley.job.sections.last().unwrap().format.font_id.size,
+                    if self.controls.large { 21.0 } else { 15.0 }
+                );
+                assert!(!t.galley.elided);
+                total_rows = t.galley.rows.len();
+                for (i, row) in t.galley.rows.iter().enumerate() {
+                    let line = row.rect().translate(t.pos.to_vec2());
+                    if line.intersect(s.clip_rect).height() > 1.0 {
+                        assert!(
+                            s.clip_rect.expand(1.0).contains_rect(line),
+                            "row {i} clipped in {rect:?}: {line:?} vs {:?}",
+                            s.clip_rect
+                        );
+                        rows.push(i);
+                    }
+                }
+            }
+        }
+        assert!(!rows.is_empty());
+        Page {
+            hint: hint.expect("missing page controls"),
+            rows,
+            total_rows,
+        }
+    }
+}
+
+#[test]
+fn every_wrapped_line_is_reachable_in_safe_insets_and_small_split_seats() {
+    for (w, h, scale, insets, split) in [
+        (2400, 1080, 3.0, [103.0, 0.0, 0.0, 72.0], false),
+        (1536, 1152, 2.0, [0.0, 0.0, 0.0, 48.0], false),
+        (960, 2080, 3.0, [0.0, 85.0, 0.0, 75.0], false),
+        (1280, 720, 2.0, [0.0, 0.0, 0.0, 0.0], true),
+    ] {
+        let [l, t, r, b] = insets;
+        let size = vec2(w as f32, h as f32);
+        let safe = Rect::from_min_max(pos2(l, t), (size - vec2(r, b)).to_pos2());
+        let seat = if split {
+            ViewportRect {
+                x: w / 2,
+                y: h / 2,
+                width: w / 2,
+                height: h / 2,
+            }
+        } else {
+            ViewportRect::full(w, h)
+        };
+        for large in [false, true] {
+            let reader = Reader::new(size, scale, safe, seat, large);
+            reader.settle();
+            let mut page = reader.read(vec![], "1 / 9");
+            assert!(page.hint.starts_with("1/") && page.hint.contains("PgDn"));
+            let mut seen = Vec::new();
+            for _ in 0..page.total_rows {
+                seen.extend(page.rows);
+                page = reader.read(tap(Key::PageDown), "2 / 9");
+                if page.hint.starts_with("1/") {
+                    break;
+                }
+            }
+            assert_eq!(seen, (0..page.total_rows).collect::<Vec<_>>());
+            let last = reader.read(tap(Key::PageUp), "2 / 9");
+            assert_eq!(last.rows.last().copied(), Some(page.total_rows - 1));
+            // Hide for one game pass then reopen. No page or click lingers.
+            reader.ctx.begin_pass(reader.raw.clone());
+            let _ = reader.ctx.end_pass();
+            assert!(reader.read(vec![], "2 / 9").hint.starts_with("1/"));
+        }
+    }
+}
+
+#[test]
+fn steps_respect_remaps_repeat_release_and_single_page_updates() {
+    let size = vec2(580.0, 320.0);
+    let mut reader = Reader::new(
+        size,
+        1.0,
+        Rect::from_min_size(Pos2::ZERO, size),
+        ViewportRect::full(580, 320),
+        true,
+    );
+    reader.keys.rebind(Action::Help, Binding::Key(KeyCode::PageDown));
+    reader.keys.rebind(Action::Drop, Binding::Key(KeyCode::PageUp));
+    let f2 = Binding::Key(KeyCode::F2);
+    assert!(f2.is_fixed() && reader.keys.actions_for(f2).next().is_none());
+    reader.settle();
+    let first = reader.read(tap(Key::PageDown), "1 / 9");
+    assert!(first.hint.starts_with("1/") && first.hint.ends_with("F2 next    Page Down close"));
+    assert_eq!(reader.read(tap(Key::PageUp), "1 / 9").rows, first.rows);
+    let next = reader.read(vec![key_event(Key::F2, true, false)], "1 / 9");
+    assert!(next.hint.starts_with("2/"));
+    for event in [key_event(Key::F2, true, true), key_event(Key::F2, false, false)] {
+        assert_eq!(reader.read(vec![event], "1 / 9").rows, next.rows);
+    }
+    reader.steps = "Go to the mill.".to_owned();
+    let short = reader.read(vec![], "3 / 9");
+    assert_eq!(short.hint, "Page Down close");
+    assert_eq!(short.rows, (0..short.total_rows).collect::<Vec<_>>());
+}

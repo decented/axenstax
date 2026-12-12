@@ -5190,18 +5190,31 @@ pub fn draw_settings_panel(
                 });
                 ui.add_space(4.0);
             } else {
-                ui.set_min_width(340.0);
+                // Leave room for the three desktop comfort controls in one
+                // row where possible. Narrow windows can still wrap them.
+                ui.set_min_width((crate::ui_safe_area::rect(ctx).width() - 24.0).clamp(340.0, 440.0));
             }
 
+            // Desktop already has a gutter around each rule. Keep the
+            // extra space on compact screens for dragging with a thumb.
+            let section_break = |ui: &mut egui::Ui| {
+                let gap = if compact { 6.0 } else { 2.0 };
+                ui.add_space(gap);
+                ui.separator();
+                ui.add_space(gap);
+            };
             let mut settings_body = |ui: &mut egui::Ui| {
-            // Leave the longer label more room in landscape. A narrow
-            // phone gets three full-width thumb targets instead.
+            // One, two or four columns of thumb targets. Leave a little
+            // extra width for the longest label in landscape.
             if touch_controls {
                 let width = ui.available_width();
                 let gap = ui.spacing().item_spacing.x;
-                let (long, short) = if width >= 500.0 {
-                    let row = width - 2.0 * gap - 2.0;
-                    (row * 0.4, row * 0.3)
+                let (long, short) = if width >= 600.0 {
+                    let row = width - 3.0 * gap - 2.0;
+                    (row * 0.31, row * 0.23)
+                } else if width >= 360.0 {
+                    let half = (width - gap - 2.0) * 0.5;
+                    (half, half)
                 } else {
                     (width, width)
                 };
@@ -5212,11 +5225,16 @@ pub fn draw_settings_panel(
                     changed |= ui.add_sized(egui::vec2(short, 44.0), motion).changed();
                     let captions = egui::Checkbox::new(&mut gfx.sound_captions, "Sound captions");
                     changed |= ui.add_sized(egui::vec2(short, 44.0), captions).changed();
+                    let reading = egui::Checkbox::new(&mut gfx.large_guide_text, "Large guide text");
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), reading).changed();
                 });
             } else {
                 ui.horizontal_wrapped(|ui| {
                     changed |= ui.checkbox(&mut gfx.reduce_motion, "Reduce motion").changed();
                     changed |= ui.checkbox(&mut gfx.sound_captions, "Sound captions").changed();
+                    changed |= ui.checkbox(&mut gfx.large_guide_text, "Large guide text")
+                        .on_hover_text("Larger instructions in Controls, the Survival field guide and Steps.")
+                        .changed();
                 });
             }
             // A Trial has the same comfort controls but no route into the
@@ -5262,9 +5280,7 @@ pub fn draw_settings_panel(
                     }
                 }
             });
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
 
             // --- Texture pack picker (P3c) — native; web pack-swap is P4. ---
             #[cfg(not(target_arch = "wasm32"))]
@@ -5288,9 +5304,7 @@ pub fn draw_settings_panel(
                     crate::texture_registry::select_pack(&sel);
                     pack_changed = true;
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                section_break(ui);
             }
 
             // --- Texture pack picker (P4d) — web: packs are fetched from the game
@@ -5317,9 +5331,7 @@ pub fn draw_settings_panel(
                 if sel != before {
                     crate::texture_packs_web::select(&sel);
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                section_break(ui);
             }
 
             // Individual dials. Touching any flips the preset to Custom.
@@ -5530,9 +5542,7 @@ pub fn draw_settings_panel(
             // monospace, shown as a percentage (100% to 300% in quarter steps).
             // Applies live (the next chat frame reads it) and persists like
             // Brightness. The preview line is drawn at the chosen size.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Chat")
                     .size(14.0 * ts)
@@ -5557,9 +5567,7 @@ pub fn draw_settings_panel(
             // Sound — master volume + mute. Persisted per-device on both targets
             // and applied live (`AudioEngine::set_master`). The slider is shown
             // as a percentage; the audio engine squares it for a usable curve.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Sound")
                     .size(14.0 * ts)
@@ -5592,9 +5600,7 @@ pub fn draw_settings_panel(
 
             // Phase 6 — third-person camera section. Defaults preserve the
             // approved feel; these are the live dials the playtest tunes.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Third-person camera")
                     .size(14.0 * ts)
@@ -5640,9 +5646,7 @@ pub fn draw_settings_panel(
             }
 
             // Controls (Spec 05 §1.9): every key and mouse button, rebindable.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            section_break(ui);
             if crate::keybindings_ui::draw(ui, &mut state.controls, gfx, ts) {
                 changed = true;
             }

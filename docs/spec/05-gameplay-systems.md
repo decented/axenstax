@@ -5193,10 +5193,18 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 - **First-spawn controls card** — shown once per device when the first world finishes loading (`GraphicsSettings::controls_card_seen`, persisted like `has_seen_license_onboarding`, so it survives a web reload). A player-0 modal (`GameState.controls_card_open`): frees the cursor, freezes movement, closes with "Got it", Enter or Esc, then re-captures the cursor.
 - **Pause menu "Controls" button** (normal and Trial pause menus) — reopens the same card any time.
-- **Pause → Settings** includes Reduce motion, Sound captions and, on touch, Left-handed controls. These are the only options in Trial Settings. Leaving the panel returns to Pause. The Trial still controls the difficulty, Save and Creative restrictions (Spec 03 §9.4a).
+- **Pause → Settings** includes Reduce motion, Sound captions, Large guide text and, on touch, Left-handed controls. These are the only options in Trial Settings. Leaving the panel returns to Pause. The Trial still controls the difficulty, Save and Creative restrictions (Spec 03 §9.4a).
 - **Free-play H help sheet** — built from the same tables (`controls::help_sheet_text`), replacing the hand-written cheat-sheet.
 
 **Platform.** A touch device uses the touch table (`touch_input::is_touch_device()`, from `navigator.maxTouchPoints` on the web and always true on Android). For other devices, the Controls card shows pad bindings if player one used a pad to enter the world and it is still connected. The default is keyboard and mouse. H continues to show the keyboard guide on desktop. On the pad card the Survival field guide starts expanded below the bindings. D-pad up and down scroll, A and B dismiss. The card takes its own seat's input and blocks joining, so a dismissal cannot seat another player or toggle inventory. A keyboard player alone may also dismiss the card with the unassigned first pad.
+
+**Reading.** Large guide text uses the same preference in Controls, the Survival field guide and Steps. The Controls card owns Page Up and Page Down while open. A key assigned elsewhere remains available during play. The header and Got it button stay in view.
+
+**Steps in play.** Handle the Help binding, Steps button and the first seat's pad once per rendered frame, including frames without a simulation tick. The panel lets play and any Trial timer continue. Hide it behind inventory, notices that block play, other modal panels, the Director and the island doorway. The clock, objective and map give way while Steps shows its own live progress. On desktop the opening Trial introduction stays in the reader until dismissed. Changing worlds clears it.
+
+- On touch the player scrolls the instructions between the controls and dismisses with Hide or Back. Editor shortcuts stay outside the scrolling text.
+- On desktop, H (as bound) opens the keyboard sheet. D-pad left opens the pad sheet. Either toggles Steps. Page Down or D-pad right advances a page and wraps to the first. Page Up moves back. A rebound Page Down leaves F2 available to advance. A rebound Page Up keeps its assigned action. Only a fresh press turns a page. Reopening begins on the first page. Keep the wheel on the hotbar.
+- Only player one's connected UI pad can operate Steps. This includes the spare first pad in solo keyboard play until another player takes it. The inventory, chest and menu retain their own D-pad navigation.
 
 **Loading tips** (`assets/loading_tips.json`, shared by the engine and the web loader) no longer contain "New — tell us how it feels" cards or gamepad mentions: the game has no feedback channel (the native one was removed 2026-11-01), so no tip may ask for feedback (a unit test in `loading_screen.rs` enforces it). A card may supply `touch` wording. Android and browsers with touch points use it in place of the keyboard instructions, both while the browser downloads the game and when a world opens. A card without that field uses the same wording on every device.
 
@@ -5269,7 +5277,9 @@ the implementation:
 | Left bumper (LB) | Scroll hotbar left |
 | L3 (left stick click) | Toggle sprint |
 | R3 (right stick click) | Toggle sneak (2026-06-12) |
+| D-pad up | Grapple or release |
 | D-pad down | Drop one held item (in-game, Bedrock standard, 2026-06-12) |
+| D-pad left / right | Show or hide Steps / Advance to the next page in play (desktop, first seat) |
 | D-pad | Move crafting slot-cursor (inventory open) / navigate menus |
 | Start | Pause menu |
 
@@ -5535,7 +5545,7 @@ The step sequencer is a new pure module **`build_steps.rs`**: `StepMode::{Whole,
 
 Render (`game_loop::refresh_build_guide`): the live step's missing cells are **bright**, later steps **faint**, wrong cells **red**, and correct cells draw nothing (the placed block *is* the done state). HUD: **"Step N of M"** plus the per-step material line. Mode picker = the lay dialog, or `/buildguide mode <block|layer|whole>` on an active guide (`CommandResult::SetBuildGuideMode`); `/buildguide <plan> [mode]` takes a trailing mode word. Satoshi's gifted starter hut (`satoshi::starter_hut_plan`) runs this exact flow — the gift teaches building rather than handing over a house. Deferred (P4): smarter logical grouping (connected wall sections, roof as a unit), back-a-step, pacing tuning. Spec: `docs/superpowers/specs/2026-06-23-guided-build-along-schematics-spec.md`.
 
-On touch, **Follow the Plan** goes through **Place** on flat ground, **Place in world**, then **Build** and either **Guide me** choice. Turn rotates the preview. Selecting a material leaves the guide in view. A short block or layer cue uses the Trial status strip only when free. **Steps** opens the scrollable report in Trials and free play. It includes the plan name, mode, verified counts, current step, Survival shortfall and remaining materials, followed by the usual objectives or controls. The desktop panel and touch report share the same calculations. Closing Steps leaves the guide active. The closed card uses the ghost cursor without scanning the plan. Tests in `hud_ui::guide` cover the little hut and scrolling to the last material.
+On touch, **Follow the Plan** goes through **Place** on flat ground, **Place in world**, then **Build** and either **Guide me** choice. Turn rotates the preview. Selecting a material leaves the guide in view. A short block or layer cue uses the Trial status strip only when free. **Steps** opens the scrollable report in Trials and free play. It includes the plan name, mode, verified counts, current step, Survival shortfall and remaining materials, followed by the usual objectives or controls. The desktop panel and touch report share the same calculations. With Large guide text on, desktop Steps includes the same report in place of the smaller materials panel while reading. Closing Steps leaves the guide active. The closed card uses the ghost cursor without scanning the plan. Tests in `hud_ui::guide` cover the little hut and scrolling to the last material.
 
 ## 12.10 Blueprint build-guide (#9)
 

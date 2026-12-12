@@ -17,6 +17,7 @@ use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
 pub(crate) mod guide;
+pub(crate) mod steps;
 pub(crate) mod touch_trial;
 
 /// Theme colours for the HUD.
@@ -2441,55 +2442,14 @@ pub fn draw_objective_panel(
     how_to: &str,
     progress: &str,
     keys: &Bindings,
-    tool: Option<&str>,
+    controls: steps::Controls,
 ) -> bool {
-    let vp = ViewportPts::usable(ctx, viewport);
+    let safe = crate::craft_ui::viewport_points(ctx, viewport);
     if crate::touch_input::is_touch_device() {
-        let panel = crate::touch_input::objective_rect(vp.width, vp.height)
-            .translate(egui::vec2(vp.x, vp.y));
-        return draw_touch_steps(ctx, panel, title, how_to, progress, tool);
+        let panel = crate::touch_input::objective_rect(safe.width(), safe.height()).translate(safe.min.to_vec2());
+        return draw_touch_steps(ctx, panel, title, how_to, progress, controls.tool, controls.large);
     }
-    let w = 460.0_f32;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - w / 2.0,
-        vp.y + vp.height * 0.16,
-    );
-    egui::Area::new(egui::Id::new("objective_panel"))
-        .fixed_pos(origin)
-        .order(egui::Order::Foreground)
-        // Task 16 — display-only: don't hit-test (see sign_readout).
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(18, 22, 40, 242))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_max_width(w);
-                    ui.label(
-                        egui::RichText::new(title)
-                            .size(20.0)
-                            .strong()
-                            .color(egui::Color32::from_rgb(255, 210, 130)),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new(how_to).size(15.0).color(egui::Color32::WHITE));
-                    if !progress.is_empty() {
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new(progress)
-                                .size(15.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(150, 220, 150)),
-                        );
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new(format!("Press {} to close", keys.hint(Action::Help)))
-                            .size(12.0)
-                            .color(egui::Color32::from_gray(170)),
-                    );
-                });
-        });
+    steps::paint(ctx, safe, title, how_to, progress, keys, controls);
     false
 }
 
@@ -2503,7 +2463,9 @@ pub(crate) fn draw_touch_steps(
     steps: &str,
     progress: &str,
     tool: Option<&str>,
+    large: bool,
 ) -> bool {
+    let size = |points| crate::controls::guide_size(large, points);
     let mut pressed = false;
     egui::Area::new(egui::Id::new("objective_panel"))
         .fixed_pos(rect.min)
@@ -2537,18 +2499,19 @@ pub(crate) fn draw_touch_steps(
                 ui.set_clip_rect(reading);
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
-                    .id_salt(("objective_text", title))
+                    .id_salt(("objective_text", title, large))
                     // Short material names occupy less than half the panel.
                     // A thumb can still scroll from the blank space beside them.
                     .min_scrolled_height(1.0)
                     .auto_shrink([false, false])
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(size(17.0)).color(crate::brand::LANTERN));
                         if !progress.is_empty() {
-                            ui.label(egui::RichText::new(progress).strong().size(14.0).color(crate::brand::STONE));
+                            ui.label(egui::RichText::new(progress).strong().size(size(14.0)).color(crate::brand::STONE));
                         }
-                        ui.label(egui::RichText::new(steps).size(15.0).color(crate::brand::STONE));
+                        ui.label(egui::RichText::new(steps).size(size(15.0)).color(crate::brand::STONE));
                     });
             });
         });
@@ -3599,7 +3562,7 @@ mod phone_placement_tests {
     #[test]
     fn the_objective_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), None);
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), Default::default());
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the objective panel");
         assert!(rect.top() >= 0.0 && rect.bottom() <= SCREEN.y, "the objective panel {rect:?} is off the screen");
@@ -3646,7 +3609,7 @@ mod phone_placement_tests {
         // points 600..1200.
         let right_half = ViewportRect { x: 1800, y: 0, width: 1800, height: 1080 };
         let rect = placed_on(egui::vec2(1200.0, 360.0), right_half, egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), None);
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), Default::default());
         });
         assert_centred_across(rect, egui::Rangef::new(600.0, 1200.0), 460.0, "the objective panel");
     }

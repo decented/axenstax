@@ -183,7 +183,7 @@ pub const KEYBOARD_SECTIONS: &[ControlSection] = &[
         in_help_sheet: true,
         rows: &[
             row("Esc", "Pause menu (also closes an open panel)", "lib.rs KeyCode::Escape"),
-            bound("H", "This help / your current objective", "input.rs press_action Help -> help_panel", &[Action::Help], first),
+            bound("H", "Show or hide Steps (your objective or this help)", "input.rs press_action Help -> help_panel", &[Action::Help], first),
             bound("M", "Full-screen map", "input.rs press_action Map -> map_toggle", &[Action::Map], first),
             bound("J", "Challenges (Trials)", "input.rs press_action Challenges -> challenge_board_toggle", &[Action::Challenges], first),
             bound("N", "Call Satoshi over (press again to send him home)", "input.rs press_action Satoshi -> satoshi_summon", &[Action::Satoshi], first),
@@ -252,6 +252,7 @@ const PAD_SECTIONS: &[ControlSection] = &[
             row("RT / LT", "Break or attack / Place or use", "gamepad.rs state_to_intent"),
             row("LB / RB", "Previous / next hotbar slot", "gamepad.rs state_to_intent"),
             row("D-pad up / down", "Grapple or release / Drop one item", "gamepad.rs state_to_intent"),
+            row("D-pad left / right", "Show or hide Steps / Next page (wraps to the first)", "game_loop/pad.rs pad_steps"),
             row("X / Y", "Change view / Toggle debug display", "gamepad.rs state_to_intent"),
         ],
     },
@@ -311,7 +312,7 @@ pub fn help_sheet_text(layout: ControlsLayout, bindings: &Bindings) -> String {
 fn intro(layout: ControlsLayout) -> &'static str {
     match layout {
         ControlsLayout::Keyboard => {
-            "For this guide, press Esc and choose Controls."
+            "Scroll with the wheel or Page Up and Page Down. To return, press Esc and choose Controls."
         }
         ControlsLayout::Touch => {
             "To open this guide again, tap Pause, then Controls."
@@ -320,6 +321,12 @@ fn intro(layout: ControlsLayout) -> &'static str {
             "Scroll with the D-pad. Press A or B to close. To return, press Start and choose Controls."
         }
     }
+}
+
+/// Only the reading surfaces use this scale. Keep the surrounding controls,
+/// pointer coordinates and viewports at their usual sizes.
+pub(crate) fn guide_size(large: bool, points: f32) -> f32 {
+    if large { (points * 1.4).round() } else { points }
 }
 
 /// Draw the controls card, its keys as bound. Returns `true` on the frame the
@@ -331,15 +338,20 @@ pub fn show_controls_card(
     layout: ControlsLayout,
     bindings: &Bindings,
     pad: Option<&crate::gamepad::GamepadState>,
+    large: bool,
 ) -> bool {
+    let size = |points| guide_size(large, points);
     let action = crate::menu::scrolling_panel(ctx, "Controls", "Got it", None, |ui| {
-        if let Some(pad) = pad && pad.dpad_down != pad.dpad_up {
-            let step = if pad.dpad_down { -116.0 } else { 116.0 };
-            ui.scroll_with_delta_animation(egui::vec2(0.0, step), egui::style::ScrollAnimation::none());
+        let up = pad.is_some_and(|p| p.dpad_up) || ctx.input(|i| i.key_pressed(egui::Key::PageUp));
+        let down = pad.is_some_and(|p| p.dpad_down) || ctx.input(|i| i.key_pressed(egui::Key::PageDown));
+        if down != up {
+            let step = size(116.0).min(ui.clip_rect().height() * 0.75);
+            let delta = egui::vec2(0.0, if down { -step } else { step });
+            ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
         }
-        ui.label(RichText::new(intro(layout)).size(15.0).color(crate::brand::MUTED_TEXT));
+        ui.label(RichText::new(intro(layout)).size(size(15.0)).color(crate::brand::MUTED_TEXT));
         let guide = |ui: &mut egui::Ui| {
-            egui::CollapsingHeader::new(RichText::new("Survival field guide").size(16.0).strong())
+            egui::CollapsingHeader::new(RichText::new("Survival field guide").size(size(16.0)).strong())
                 .id_salt(("field_guide", layout == ControlsLayout::Pad))
                 .default_open(layout == ControlsLayout::Pad)
                 .show(ui, |ui| {
@@ -351,7 +363,7 @@ pub fn show_controls_card(
                         "Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.",
                         "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.",
                     ] {
-                        ui.label(RichText::new(line).size(15.0));
+                        ui.label(RichText::new(line).size(size(15.0)));
                     }
                 });
         };
@@ -360,12 +372,12 @@ pub fn show_controls_card(
         }
         for section in sections(layout) {
             ui.add_space(4.0);
-            ui.label(RichText::new(section.title).size(17.0).strong().color(crate::brand::LANTERN));
+            ui.label(RichText::new(section.title).size(size(17.0)).strong().color(crate::brand::LANTERN));
             for row in section.rows.iter().filter(|r| row_visible(r)) {
-                let key = RichText::new(row.keys_text(bindings)).size(15.0).strong().color(crate::brand::STONE);
-                let action = RichText::new(row.action).size(15.0).color(crate::brand::MUTED_TEXT);
+                let key = RichText::new(row.keys_text(bindings)).size(size(15.0)).strong().color(crate::brand::STONE);
+                let action = RichText::new(row.action).size(size(15.0)).color(crate::brand::MUTED_TEXT);
                 let width = ui.available_width();
-                if width < 460.0 {
+                if width < size(460.0) {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(key);

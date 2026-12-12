@@ -50,6 +50,32 @@ pub(super) fn pause_nav(
 }
 
 impl GameState {
+    pub(super) fn controls_pad(&self) -> Option<&crate::gamepad::GamepadState> {
+        crate::local_join::ui_pad_index(0, self.p1_gamepad, self.players.len())
+            .and_then(|idx| self.gamepad.gamepads().get(idx))
+            .filter(|pad| pad.connected)
+    }
+
+    /// Poll once per frame, before menus can close or another seat can
+    /// join. Never take up/down from the grapple and drop actions.
+    pub(super) fn pad_steps(&mut self) -> bool {
+        let Some(pad) = self.controls_pad() else {
+            return false;
+        };
+        if pad.dpad_left == pad.dpad_right
+            || pad.b_pressed
+            || crate::touch_input::is_touch_device()
+            || !self.steps_allowed()
+        {
+            return false;
+        }
+        if pad.dpad_left {
+            self.toggle_steps(true);
+            return false;
+        }
+        self.show_objective
+    }
+
     /// Called after the controller poll, even on a frame with no fixed tick.
     /// A tap in one player's inventory must not cancel another player's jump.
     pub(super) fn guard_pad_jumps(&mut self) {

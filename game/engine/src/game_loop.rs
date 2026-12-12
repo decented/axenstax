@@ -4018,6 +4018,7 @@ impl super::GameState {
         });
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
+        self.steps_with_pad = self.p1_gamepad.is_some();
         // Touch starts on the live Steps card. A second message here
         // would cover the clock and point the player at a keyboard.
         if crate::touch_input::is_touch_device() {
@@ -4029,7 +4030,7 @@ impl super::GameState {
             None => " Set the first time!".to_string(),
         };
         self.toast = Some((
-            format!("⚡ {} — go! Reach the yellow beacon.{tail} (H for help)", def.name),
+            format!("⚡ {} — go! Reach the yellow beacon.{tail} ({} for Steps)", def.name, self.steps_hint()),
             Instant::now() + std::time::Duration::from_secs(5),
         ));
         // Satoshi's spoken send-off for a ⚡ Race (keyed by race id).
@@ -4127,6 +4128,8 @@ impl super::GameState {
         // Trials: cancel any active run on world change (bests persist across worlds).
         self.active_trial = None;
         self.trial_outcome = None;
+        self.show_objective = false;
+        self.satoshi_brief = None;
         self.reset_postcard();
         // Drop queued rebuilds from the previous world (Spec 39 A4).
         self.dirty_mesh_chunks.clear();
@@ -4463,6 +4466,7 @@ impl super::GameState {
         // Auto-show the in-game objective panel (the detailed, control-specific
         // "how") the moment a trial starts; H still toggles it.
         self.show_objective = true;
+        self.steps_with_pad = self.p1_gamepad.is_some();
         let resumable = self
             .scenario
             .as_ref()
@@ -4501,8 +4505,8 @@ impl super::GameState {
             .is_some_and(|s| s.def().kind == crate::scenario::ScenarioKind::Challenge);
         let toast_msg = if is_challenge {
             format!(
-                "🎯 Trial: {name} — press {} for what to do",
-                self.input.bindings().hint(crate::keybindings::Action::Help)
+                "🎯 Trial: {name} — press {} for Steps",
+                self.steps_hint()
             )
         } else {
             format!("Experience started: {name}")
@@ -8489,15 +8493,6 @@ impl super::GameState {
             self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(3)));
         }
 
-        // H toggles the in-game objective / help pop-up — "what do I do + how far
-        // am I?". Most useful in a Trial (Satoshi can't be there); in a free-play
-        // world it points you at N for Satoshi. Gated outside chat text entry.
-        if self.input.help_panel && !self.chat.open && !self.director_active() {
-            self.show_objective = !self.show_objective;
-            // Opening the steps dismisses Satoshi's intro card (he's said his bit).
-            self.satoshi_brief = None;
-        }
-
         // #19 — Y toggles the Rig Studio (outside chat text entry).
         if self.input.rig_studio_toggle && !self.chat.open && !self.director_active() {
             self.toggle_rig_studio(false);
@@ -9701,6 +9696,29 @@ impl super::GameState {
             || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
     }
 
+    fn steps_allowed(&self) -> bool {
+        !self.touch_suspended()
+            && !self.director_active()
+            && !self.hud_suppressed()
+            && !self.handover_holds_play()
+            && !self.island_card_open()
+            && !crate::input::dom_overlay_blocks_input()
+    }
+
+    fn toggle_steps(&mut self, pad: bool) {
+        self.show_objective = !self.show_objective;
+        self.steps_with_pad = pad;
+        self.satoshi_brief = None;
+    }
+
+    fn steps_hint(&self) -> String {
+        if self.steps_with_pad && self.controls_pad().is_some() {
+            "D-pad left".to_owned()
+        } else {
+            self.input.bindings().hint(crate::keybindings::Action::Help)
+        }
+    }
+
     /// World-level gate shared by Chat and slash commands. A line going to
     /// another player still has to pass the household and seat checks at send.
     fn chat_enabled(&self) -> bool {
@@ -9802,8 +9820,8 @@ impl super::GameState {
             self.touch.set_zoom_enabled(zoom);
             self.touch.set_positioning_plan(self.players.first().is_some_and(|p| p.ghost_state.is_some()));
             self.touch.set_workshop_controls(self.touch_workshop_controls());
-            self.touch.objective = (self.show_objective || self.active_trial.is_some()
-                || self.scenario.is_some() || self.build_guide.is_some())
+            self.touch.objective = (self.steps_allowed() && (self.show_objective || self.active_trial.is_some()
+                || self.scenario.is_some() || self.build_guide.is_some()))
                 .then_some(self.show_objective);
         }
     }
@@ -10720,9 +10738,10 @@ impl super::GameState {
                 log::info!("Controller disconnected — pausing");
             }
         // Check ALL gamepads for Start press (any player can pause)
-        {
+        let next_steps_page = {
             let mut any_pause = self.gamepad.gamepads().iter().any(|gp| gp.connected && gp.start_pressed);
             any_pause |= self.pad_back_to_play();
+            let touch_steps = crate::touch_input::TOUCH_PLATFORM && self.touch.take_objective_pressed();
             // Touch Pause/Chat buttons (web + Android overlay). Consumed here at
             // frame rate, *before* the tick loop's `end_frame` clears the edges.
             // Pause shares the gamepad/Esc toggle below; Chat has no
@@ -10742,10 +10761,6 @@ impl super::GameState {
                 }
                 if self.touch.take_paint_pressed() && !any_pause {
                     self.open_touch_paint_panel();
-                }
-                if self.touch.take_objective_pressed() && !any_pause && !self.touch_suspended() && !self.director_active() {
-                    self.show_objective = !self.show_objective;
-                    self.satoshi_brief = None;
                 }
                 let can_chat = self.chat_enabled()
                     && !any_pause
@@ -10768,6 +10783,18 @@ impl super::GameState {
                     || crate::text_prompt::take_text_prompt_result(crate::text_prompt::CHAT_KEY),
                 );
             }
+            // All three inputs produce a frame edge. A frame may have
+            // zero or several simulation ticks, but only one Steps action.
+            let next = if any_pause {
+                false
+            } else if touch_steps || self.input.help_panel {
+                if self.steps_allowed() {
+                    self.toggle_steps(false);
+                }
+                false
+            } else {
+                self.pad_steps()
+            };
             if any_pause {
                 match &self.mode {
                     GameMode::Playing => {
@@ -10801,7 +10828,8 @@ impl super::GameState {
                     _ => {}
                 }
             }
-        }
+            next
+        };
 
         // Splash screen: show title + tagline, auto-transition to menu.
         // On WASM, auth is already complete by the time the engine starts
@@ -23765,10 +23793,10 @@ impl super::GameState {
             } else {
                 // The map's own layer can cover modal controls, even the
                 // first-run guide. Skip the texture work while it is hidden.
-                let show_steps = pidx == 0 && self.show_objective
-                    && !(crate::touch_input::is_touch_device() && (critical || self.p0_ui_modal_open()));
+                let show_steps = pidx == 0 && self.show_objective && self.steps_allowed();
+                let steps_intro = self.show_objective && (self.scenario.is_some() || self.active_trial.is_some());
                 let show_minimap = pidx == 0
-                    && !(show_steps && crate::touch_input::is_touch_device())
+                    && !show_steps
                     && !critical
                     && !self.p0_ui_modal_open()
                     && !self.hud_suppressed()
@@ -23863,10 +23891,10 @@ impl super::GameState {
                 // A phone shares its only message strip. The map and the
                 // corner controls stay put. Plan instructions and temporary
                 // notices take the strip ahead of the persistent Trial line.
-                show_trial_line = !crate::touch_input::is_touch_device()
+                show_trial_line = !show_steps && (!crate::touch_input::is_touch_device()
                     || (pidx == 0 && !critical && message_free && free_note.is_none()
                         && !slot.inventory.hotbar_slot(slot.hotbar_slot)
-                            .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));
+                            .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_)))));
                 // Read the aimed fire or machine in the same safe strip.
                 // Looking away restores the task without a duplicate panel.
                 if show_trial_line && crate::touch_input::is_touch_device()
@@ -23960,7 +23988,9 @@ impl super::GameState {
                             );
                             show_trial_line = false;
                         }
-                    } else {
+                    } else if !(show_steps && self.graphics.large_guide_text) {
+                        // Large Steps already includes the full materials
+                        // report. Verify the Plan only once per frame.
                         crate::hud_ui::draw_build_guide_panel(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
@@ -24167,6 +24197,7 @@ impl super::GameState {
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
                     // "Pick a way:" then each route).
                     let touch = crate::touch_input::is_touch_device();
+                    let pad = !touch && self.steps_with_pad && self.controls_pad().is_some();
                     let (title, mut how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
                         let (_, hint) = if touch {
                             crate::scenario::trial_satoshi_touch(&at.id)
@@ -24179,12 +24210,10 @@ impl super::GameState {
                         } else {
                             "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost"
                         };
-                        let mut progress = format!("{done} / {total} blocks run");
-                        if touch {
-                            progress = format!("{} · {progress}", crate::trials::format_time(at.run.elapsed_ticks));
-                            if let Some(best) = self.trial_bests.best(&at.id) {
-                                progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
-                            }
+                        let time = crate::trials::format_time(at.run.elapsed_ticks);
+                        let mut progress = format!("{time} · {done} / {total} blocks run");
+                        if let Some(best) = self.trial_bests.best(&at.id) {
+                            progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
                         }
                         (
                             at.name.clone(),
@@ -24216,7 +24245,7 @@ impl super::GameState {
                             (crate::scenario::Objective::Place { .. }, phrase, _) => {
                                 phrase.unwrap_or_default().to_string()
                             }
-                            (crate::scenario::Objective::Timed { .. } | crate::scenario::Objective::FirstSatori, _, _) if touch => {
+                            (crate::scenario::Objective::Timed { .. } | crate::scenario::Objective::FirstSatori, _, _) => {
                                 crate::hud_ui::touch_trial::status(s).unwrap_or_default()
                             }
                             (crate::scenario::Objective::Action { .. }, _, Some((d, t))) => format!("Progress:  {d} / {t}"),
@@ -24232,14 +24261,21 @@ impl super::GameState {
                         (
                             "Free play \u{2014} controls".to_string(),
                             crate::controls::help_sheet_text(
-                                crate::controls::ControlsLayout::current(),
+                                if pad { crate::controls::ControlsLayout::Pad } else { crate::controls::ControlsLayout::current() },
                                 self.input.bindings(),
                             ),
                             String::new(),
                         )
                     };
-                    if touch && let Some(guide) = self.build_guide.as_ref() {
-                        let details = crate::hud_ui::guide::touch_steps(
+                    // When Steps opens with a Trial, give Satoshi's introduction
+                    // its own lines inside the reader instead of covering it.
+                    if !touch && let Some((_, intro, until)) = self.satoshi_brief.as_ref()
+                        && (steps_intro || Instant::now() < *until)
+                    {
+                        how_to = format!("Satoshi: {intro}\n\n{how_to}");
+                    }
+                    if (touch || self.graphics.large_guide_text) && let Some(guide) = self.build_guide.as_ref() {
+                        let details = crate::hud_ui::guide::steps_text(
                             guide, &self.world, &self.registry,
                             (!self.is_creative).then_some(&self.players[pidx].inventory),
                         );
@@ -24253,25 +24289,30 @@ impl super::GameState {
                         &how_to,
                         &progress,
                         self.input.bindings(),
-                        tool.map(steps_tools::Tool::label),
+                        crate::hud_ui::steps::Controls {
+                            large: self.graphics.large_guide_text,
+                            tool: tool.map(steps_tools::Tool::label),
+                            pad,
+                            next: next_steps_page,
+                        },
                     ) {
                         steps_press = tool;
                     }
                 }
-                // Satoshi's spoken intro card — non-blocking, self-dismissing a few
-                // seconds after a trial starts (player 0 only). Cleared early when
-                // the player opens the H objective pop-up.
+                // Keep the Trial's opening lines in place while a player
+                // reads. Other brief notices still have their usual expiry.
                 if pidx == 0 {
                     let expired = self
                         .satoshi_brief
                         .as_ref()
                         .map(|(_, _, exp)| Instant::now() >= *exp)
                         .unwrap_or(false);
-                    if expired {
+                    if expired && !steps_intro {
                         self.satoshi_brief = None;
                     }
                     if let Some((title, intro, _)) = self.satoshi_brief.as_ref()
-                        && !(show_steps && crate::touch_input::is_touch_device())
+                        && !show_steps
+                        && self.steps_allowed()
                     {
                         crate::hud_ui::draw_satoshi_brief(
                             &self.renderer.egui.ctx,
@@ -24563,15 +24604,15 @@ impl super::GameState {
         // Controls card (`controls.rs`): first spawn + the pause menu's "Controls"
         // button. One table feeds this card and the H help sheet.
         if self.controls_card_open {
-            let pad = crate::local_join::ui_pad_index(0, self.p1_gamepad, self.players.len())
-                .and_then(|idx| self.gamepad.gamepads().get(idx))
-                .filter(|p| p.connected);
+            let pad = self.controls_pad();
             let layout = if self.p1_gamepad.is_some() && pad.is_some() && !crate::touch_input::is_touch_device() {
                 crate::controls::ControlsLayout::Pad
             } else {
                 crate::controls::ControlsLayout::current()
             };
-            if crate::controls::show_controls_card(&self.renderer.egui.ctx, layout, self.input.bindings(), pad) {
+            if crate::controls::show_controls_card(
+                &self.renderer.egui.ctx, layout, self.input.bindings(), pad, self.graphics.large_guide_text,
+            ) {
                 self.dismiss_controls_card();
                 if !self.p0_ui_modal_open() {
                     self.capture_cursor();
@@ -28358,12 +28399,14 @@ mod touch_policy_tests {
         game.state.scenario = Some(ScenarioState::new(named_builtin_def("mine").unwrap()));
         game.state.show_objective = true;
         assert!(!game.state.touch_suspended());
+        assert!(game.state.steps_allowed());
         let run = game.state.scenario.as_mut().unwrap();
         for _ in 0..20 {
             run.on_event(ChallengeEvent::BreakBlock { block: Some(crate::block::STONE) });
         }
         assert!(run.shows_blocking_end_card());
         assert!(game.state.touch_suspended());
+        assert!(!game.state.steps_allowed());
         game.state.scenario = None;
         assert!(!game.state.touch_suspended());
     }

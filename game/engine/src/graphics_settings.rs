@@ -386,6 +386,9 @@ pub struct GraphicsSettings {
     /// Brief local captions for the rain, water wheel and thunder.
     /// Independent of output hardware, volume and mute.
     pub sound_captions: bool,
+    /// Enlarge the text of Controls, its field guide and Steps on this
+    /// device. The camera and the positions of controls stay the same.
+    pub large_guide_text: bool,
     /// Mouse-look sensitivity multiplier. Personal pref.
     pub mouse_sensitivity: f32,
     /// Frame-rate limiter (vsync / uncapped / capped).
@@ -682,6 +685,7 @@ impl GraphicsSettings {
             fov_y: DEFAULT_FOV,
             reduce_motion: false,
             sound_captions: false,
+            large_guide_text: false,
             mouse_sensitivity: DEFAULT_SENSITIVITY,
             frame_limit,
             fog,
@@ -1003,6 +1007,24 @@ mod tests {
         assert_eq!(s.mouse_sensitivity, 0.002);
         assert_eq!(s.frame_limit, FrameLimit::VSync);
         assert!(s.fog);
+    }
+
+    #[test]
+    fn large_guide_text_is_opt_in_and_survives_presets_and_reload() {
+        let mut g = load_json(r#"{"fov_y":84,"reduce_motion":true,"chat_text_scale":2.0}"#);
+        assert!(!g.large_guide_text);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).large_guide_text);
+            g.apply_preset(preset);
+            let original = g.clone();
+            g.large_guide_text = true;
+            g.apply_preset(preset);
+            assert_eq!(g.preset(), preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.large_guide_text);
+            g.large_guide_text = false;
+            assert_eq!(g, original);
+        }
     }
 
     #[test]

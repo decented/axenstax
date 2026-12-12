@@ -238,3 +238,94 @@ fn game_harness_controller_solo_and_couch_sticks_at_30_60_120_fps() {
     assert!(game.state.players[1].player.velocity.y > 0.0);
     assert!(!game.state.players[1].player.flying);
 }
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_controller_steps_only_use_the_playing_first_seat() {
+    use winit::keyboard::KeyCode;
+    let _root = crate::save::WorldsRootGuard::new("controller-steps");
+    let mut game = HeadlessGame::boot_into_world_sized(
+        "controller-steps", 640, 360, crate::local_routing::LocalRouting::Standalone,
+    );
+    game.state.gamepad = GamepadSystem::offline_for_test();
+    game.state.graphics.large_guide_text = true;
+    game.state.graphics.key_bindings.clear();
+    game.state.input.set_bindings(crate::keybindings::Bindings::defaults().into());
+    game.state.p1_gamepad = None;
+    let footer = |game: &HeadlessGame| {
+        game.state.renderer.egui.last_shapes.iter().find_map(|s| {
+            let egui::Shape::Text(t) = &s.shape else { return None };
+            let text = t.galley.text();
+            (text.ends_with(" close") && text.contains(" next ")).then(|| text.to_owned())
+        })
+    };
+
+    // H is a UI edge, including frames without a simulation tick.
+    let help = |game: &mut HeadlessGame| {
+        game.state.press_key(KeyCode::KeyH);
+        game.state.input.key_released(KeyCode::KeyH);
+        game.tickless_frames(3);
+    };
+    help(&mut game);
+    assert!(footer(&game).unwrap().ends_with("H close"));
+    help(&mut game);
+    assert!(!game.state.show_objective);
+    // A solo keyboard player can also use the spare pad.
+    press(&mut game, 0, Button::DPadLeft);
+    game.tickless_frames(3);
+    let first = footer(&game).unwrap();
+    assert!(first.starts_with("1/") && first.contains("D-pad right"));
+    game.state.gamepad.button_for_test(0, Button::DPadRight, true);
+    game.tickless_frames(1);
+    let second = footer(&game).unwrap();
+    assert!(second.starts_with("2/"));
+    game.state.gamepad.button_for_test(0, Button::DPadRight, false);
+    game.tickless_frames(3);
+    assert_eq!(footer(&game).as_ref(), Some(&second));
+
+    press(&mut game, 0, Button::East);
+    assert!(game.state.players[0].crafting_ui.open && footer(&game).is_none());
+    press(&mut game, 0, Button::DPadLeft);
+    assert!(game.state.show_objective && game.state.players[0].crafting_ui.pad_focus.is_some());
+    press(&mut game, 0, Button::East);
+    game.tickless_frames(3);
+    assert_eq!(footer(&game).as_ref(), Some(&first));
+    press(&mut game, 0, Button::DPadLeft);
+    assert!(!game.state.show_objective);
+    for btn in [Button::Start, Button::DPadLeft, Button::Start] {
+        press(&mut game, 0, btn);
+        assert!(!game.state.show_objective);
+    }
+    assert!(matches!(game.state.mode, GameMode::Playing));
+
+    // In couch play the keyboard player's former bonus pad belongs to
+    // the second seat. It cannot open, dismiss or page the first's help.
+    press(&mut game, 0, Button::South);
+    assert_eq!(game.state.players.len(), 2);
+    press(&mut game, 0, Button::DPadLeft);
+    assert!(!game.state.show_objective);
+    help(&mut game);
+    let keyboard = footer(&game).unwrap();
+    for button in [Button::DPadRight, Button::DPadLeft] {
+        press(&mut game, 0, button);
+        assert_eq!(footer(&game).as_ref(), Some(&keyboard));
+    }
+
+    // Now give each seat its own pad, with the same first-seat rule.
+    game.state.p1_gamepad = Some(0);
+    press(&mut game, 1, Button::DPadLeft);
+    assert!(game.state.show_objective);
+    press(&mut game, 0, Button::DPadLeft);
+    assert!(!game.state.show_objective);
+    game.state.controls_card_open = true;
+    press(&mut game, 0, Button::DPadLeft);
+    assert!(!game.state.show_objective);
+    press(&mut game, 0, Button::East);
+    assert!(!game.state.controls_card_open);
+    press(&mut game, 0, Button::DPadLeft);
+    game.tickless_frames(3);
+    let assigned = footer(&game).unwrap();
+    assert!(assigned.starts_with("1/") && assigned.contains("D-pad right"));
+    press(&mut game, 1, Button::DPadRight);
+    assert_eq!(footer(&game).as_ref(), Some(&assigned));
+}

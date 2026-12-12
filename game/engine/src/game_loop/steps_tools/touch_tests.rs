@@ -90,7 +90,7 @@ impl Screen {
         rect.center()
     }
 
-    fn steps(&mut self, events: Vec<Event>, tool: Tool) -> bool {
+    fn steps(&mut self, events: Vec<Event>, tool: Tool, large: bool) -> bool {
         self.frame(events, |ctx| {
             let safe = ctx.content_rect();
             let panel = objective_rect(safe.width(), safe.height()).translate(safe.min.to_vec2());
@@ -101,6 +101,7 @@ impl Screen {
                 &"Read the next step.\n".repeat(20),
                 "0 / 1",
                 Some(tool.label()),
+                large,
             )
         })
     }
@@ -158,10 +159,10 @@ impl Screen {
 
 #[test]
 fn touch_steps_scroll_never_opens_an_editor_or_moves_the_player() {
-    for tool in [Tool::Studio, Tool::Paint] {
+    for (tool, large) in [Tool::Studio, Tool::Paint].into_iter().flat_map(|t| [(t, false), (t, true)]) {
         for mut screen in screens() {
             for _ in 0..6 {
-                assert!(!screen.steps(vec![], tool));
+                assert!(!screen.steps(vec![], tool, large));
             }
             let button = screen.centre(tool.label());
             let from = screen.centre("Trial");
@@ -179,12 +180,12 @@ fn touch_steps_scroll_never_opens_an_editor_or_moves_the_player() {
             input.on_touch_end(1);
             for (a, b) in [(from, button), (button, from)] {
                 for frame in drag(a, b, 8) {
-                    assert!(!screen.steps(frame, tool));
+                    assert!(!screen.steps(frame, tool, large));
                 }
             }
             let low = from + vec2(0.0, 42.0);
             for frame in drag(low, from - vec2(0.0, 18.0), 10) {
-                assert!(!screen.steps(frame, tool));
+                assert!(!screen.steps(frame, tool, large));
             }
             assert!(
                 visible(&screen.shapes, "Trial").is_none(),
@@ -193,10 +194,43 @@ fn touch_steps_scroll_never_opens_an_editor_or_moves_the_player() {
             assert_eq!(button, screen.centre(tool.label()));
             let presses: Vec<_> = tap(button)
                 .into_iter()
-                .map(|frame| screen.steps(frame, tool))
+                .map(|frame| screen.steps(frame, tool, large))
                 .collect();
             assert_eq!(presses, [false, false, true]);
         }
+    }
+}
+
+#[test]
+fn large_guide_text_keeps_controls_and_editor_shortcuts_inside_the_safe_area() {
+    use crate::controls::{ControlsLayout, show_controls_card};
+    let keys = crate::keybindings::Bindings::defaults();
+    for mut screen in screens() {
+        for _ in 0..6 {
+            assert!(!screen.steps(vec![], Tool::Studio, false));
+        }
+        let before = screen.centre("Rig Studio");
+        for _ in 0..6 {
+            assert!(!screen.steps(vec![], Tool::Studio, true));
+        }
+        assert_eq!(before, screen.centre("Rig Studio"));
+        screen.centre("Trial");
+        let card = |ctx: &egui::Context| show_controls_card(ctx, ControlsLayout::Touch, &keys, None, true);
+        for _ in 0..6 {
+            assert!(!screen.frame(vec![], card));
+        }
+        let close = screen.centre("Got it");
+        let guide = screen.centre("Survival field guide");
+        for events in tap(guide) {
+            assert!(!screen.frame(events, card));
+        }
+        for _ in 0..25 {
+            assert!(!screen.frame(vec![], card));
+        }
+        screen.centre("Gather wood, make a crafting table and tools, then find stone and food.");
+        assert_eq!(close, screen.centre("Got it"));
+        let presses: Vec<_> = tap(close).into_iter().map(|events| screen.frame(events, card)).collect();
+        assert_eq!(presses, [false, false, true]);
     }
 }
 
@@ -314,10 +348,10 @@ fn game_harness_bouncer_steps_and_keyboard_share_the_rig_studio() {
         let tool = game.state.steps_tool().unwrap();
         assert_eq!(tool, Tool::Studio);
         for _ in 0..6 {
-            assert!(!screen.steps(vec![], tool));
+            assert!(!screen.steps(vec![], tool, game.state.graphics.large_guide_text));
         }
         for events in tap(screen.centre(tool.label())) {
-            if screen.steps(events, tool) {
+            if screen.steps(events, tool, game.state.graphics.large_guide_text) {
                 game.state.open_steps_tool(tool);
             }
         }
