@@ -4963,6 +4963,8 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 **Loading tips** (`assets/loading_tips.json`, shared by the engine and the web loader) no longer contain "New — tell us how it feels" cards or gamepad mentions: the game has no feedback channel (the native one was removed 2026-11-01), so no tip may ask for feedback (a unit test in `loading_screen.rs` enforces it).
 
+The in-game loading screen measures the wrapped title, body and optional signer message inside the usable display before sizing the header. On short phones the mountain mark and wordmark share a row. This keeps the entire tip clear of the navigation bar, where the previous fixed stack cut off its body. The plain **TIP** label works without an emoji font. The bar still shows completed column work and the signer message sits below it. Card rotation and the minimum reading time are unchanged.
+
 ---
 
 ## 12. Local Co-op and Split-Screen Systems
