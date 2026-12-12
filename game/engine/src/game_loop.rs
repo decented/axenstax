@@ -1,5 +1,7 @@
 //! Game loop: per-tick simulation and per-frame update+render.
 
+mod target_readout;
+
 use web_time::{Duration, Instant};
 
 use crate::block;
@@ -5533,11 +5535,15 @@ impl super::GameState {
         ));
         if pidx == 0 {
             self.toast = Some((
-                format!(
-                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                    crate::display_text::plan_name(&plan.name),
-                    mode.label()
-                ),
+                if crate::touch_input::is_touch_device() {
+                    "Select a block and tap Place to fill its glowing space. Tap Steps for materials.".to_owned()
+                } else {
+                    format!(
+                        "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
+                        crate::display_text::plan_name(&plan.name),
+                        mode.label()
+                    )
+                },
                 Instant::now() + std::time::Duration::from_secs(4),
             ));
         }
@@ -9795,7 +9801,8 @@ impl super::GameState {
             self.touch.set_zoom_enabled(zoom);
             self.touch.set_positioning_plan(self.players.first().is_some_and(|p| p.ghost_state.is_some()));
             self.touch.set_workshop_controls(self.touch_workshop_controls());
-            self.touch.objective = (self.show_objective || self.active_trial.is_some() || self.scenario.is_some())
+            self.touch.objective = (self.show_objective || self.active_trial.is_some()
+                || self.scenario.is_some() || self.build_guide.is_some())
                 .then_some(self.show_objective);
         }
     }
@@ -9871,28 +9878,7 @@ impl super::GameState {
             return true;
         }
         self.players.first().is_some_and(|p| {
-            p.crafting_ui.open
-                || p.dialogue_villager.is_some()
-                || p.dialogue_satoshi.is_some()
-                || p.pending_build_choice.is_some()
-                || p.pending_capture.is_some()
-                || p.pending_inspect.is_some()
-                || p.drafting_open()
-                || p.pending_plaque.is_some()
-                || p.open_furnace.is_some()
-                || p.open_vendor.is_some()
-                || p.open_chest.is_some()
-                || p.open_pack.is_some()
-                || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
-                || p.open_sign.is_some()
-                || p.open_book.is_some()
-                || p.open_site_board.is_some()
-                || p.open_work_stone.is_some()
-                || p.open_work_plaque.is_some()
-                || p.open_joined_work.is_some()
-                || p.open_arch.is_some()
-                || p.open_hearth.is_some()
-                || p.explorer_state.is_some()
+            p.own_panel_open() || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
         })
     }
 
@@ -10024,6 +10010,9 @@ impl super::GameState {
         }
         if p.open_chest.is_some() {
             p.open_chest = None;
+            return true;
+        }
+        if p.close_station_or_board() {
             return true;
         }
         if p.open_sign.is_some() {
@@ -14059,10 +14048,14 @@ impl super::GameState {
                             ));
                             if pidx == 0 {
                                 self.toast = Some((
-                                    format!(
-                                        "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        crate::display_text::plan_name(&plan.name)
-                                    ),
+                                    if crate::touch_input::is_touch_device() {
+                                        "Build guide ready. Tap Steps to see what to gather.".to_owned()
+                                    } else {
+                                        format!(
+                                            "Build guide for «{}» laid — gather the blocks shown, then build along.",
+                                            crate::display_text::plan_name(&plan.name)
+                                        )
+                                    },
                                     Instant::now() + Duration::from_secs(4),
                                 ));
                             }
@@ -16549,7 +16542,7 @@ impl super::GameState {
                     mounted = true;
                     if pidx == 0 {
                         self.toast = Some((
-                            crate::riding::mount_toast(kind).to_string(),
+                            crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                             Instant::now() + Duration::from_secs(4),
                         ));
                     }
@@ -16772,16 +16765,11 @@ impl super::GameState {
                 && intent.cursor_captured
                 && self.players[pidx].place_cooldown == 0
             {
-                // Living world S3 (review M1) — food held at a Feast Table or
-                // a Feast Marker is for the feast (or for reading the marker),
-                // never eaten: the click falls through to the use chain below.
-                let at_feast = self.players[pidx].target_block.is_some_and(|b| {
-                    crate::feast::is_feast_block(self.world.get_block(b[0], b[1], b[2]))
-                });
-                let is_food = !at_feast
-                    && self.players[pidx].held_for_use(hand)
-                        .map(|s| s.item.is_food())
-                        .unwrap_or(false);
+                // Leave cooking and feasting to their normal use arms below,
+                // even when a bite would be due or would swallow this press.
+                let target = self.players[pidx].target_block.map(|[x, y, z]| self.world.get_block(x, y, z));
+                let is_food = self.players[pidx].held_for_use(hand)
+                    .is_some_and(|s| crate::block_use::food_for_eating(target, &s.item));
                 // A joiner reads these from the server's copy: its hunger
                 // (`own_hunger`) and its health (`health_sync`).
                 // Eating is paced in fixed ticks on every path (C2a verify
@@ -21001,6 +20989,7 @@ impl super::GameState {
                 self.handover_holds_play() && (painter_open || self.players[pidx].hud_dialog_open());
 
             let mut show_world_hint = false;
+            let mut target_reading = false;
             let critical = is_dead || self.controls_card_open || (pidx == 0 && self.trial_outcome.is_some())
                 || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card());
             if !critical && !painter_open && self.players[pidx].explorer_state.is_none()
@@ -21740,9 +21729,8 @@ impl super::GameState {
                         }
                     }
                 }
-            } else if self.players[pidx].open_commission_villager.is_some() {
+            } else if let Some(villager) = self.players[pidx].commission_dialog_target() {
                 // Spec 26 Phase 5 — Commission dialog.
-                let villager = self.players[pidx].open_commission_villager.unwrap();
                 let still_alive = self.ecs.contains(villager);
                 if !still_alive {
                     self.players[pidx].open_commission_villager = None;
@@ -23619,10 +23607,13 @@ impl super::GameState {
                             });
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }
-                            self.toast = Some((
-                                "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
-                                Instant::now() + Duration::from_secs(4),
-                            ));
+                            // The touch preview already labels Turn, Build and Cancel.
+                            if !crate::touch_input::is_touch_device() {
+                                self.toast = Some((
+                                    "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
+                                    Instant::now() + Duration::from_secs(4),
+                                ));
+                            }
                             // Suppress an unused-variable warning on
                             // `plan` in this branch (the ghost handler
                             // re-fetches the plan each frame from the
@@ -23873,6 +23864,14 @@ impl super::GameState {
                     || (pidx == 0 && !critical && message_free && free_note.is_none()
                         && !slot.inventory.hotbar_slot(slot.hotbar_slot)
                             .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));
+                // Read the aimed fire or machine in the same safe strip.
+                // Looking away restores the task without a duplicate panel.
+                if show_trial_line && crate::touch_input::is_touch_device()
+                    && self.draw_target_readout(pidx, &screen.viewport)
+                {
+                    target_reading = true;
+                    show_trial_line = false;
+                }
                 if message_free && let Some(note) = free_note {
                     crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
                 }
@@ -23949,22 +23948,26 @@ impl super::GameState {
                     );
                 }
                 // #9 — build-guide material list + progress panel (local player).
-                if pidx == 0
-                    && let Some(guide) = self.build_guide.as_ref() {
-                        // Survival only: hand the panel the inventory so it can
-                        // call out what you're still short of. In Creative the
-                        // blocks are free, so there's nothing to gather.
-                        let inv = (!self.is_creative)
-                            .then(|| &self.players[pidx].inventory);
+                if pidx == 0 && let Some(guide) = self.build_guide.as_ref() {
+                    if crate::touch_input::is_touch_device() {
+                        // Steps has the full report. Only borrow an unused Trial strip.
+                        if show_trial_line {
+                            crate::hud_ui::guide::draw_badge(
+                                &self.renderer.egui.ctx, &screen.viewport, guide, &self.registry,
+                            );
+                            show_trial_line = false;
+                        }
+                    } else {
                         crate::hud_ui::draw_build_guide_panel(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
                             guide,
                             &self.world,
                             &self.registry,
-                            inv,
+                            (!self.is_creative).then_some(&slot.inventory),
                         );
                     }
+                }
                 // Trials — the live race clock while a trial is running.
                 if pidx == 0 && show_trial_line
                     && let Some(at) = self.active_trial.as_ref() {
@@ -24161,7 +24164,7 @@ impl super::GameState {
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
                     // "Pick a way:" then each route).
                     let touch = crate::touch_input::is_touch_device();
-                    let (title, how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
+                    let (title, mut how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
                         let (_, hint) = if touch {
                             crate::scenario::trial_satoshi_touch(&at.id)
                         } else {
@@ -24232,6 +24235,13 @@ impl super::GameState {
                             String::new(),
                         )
                     };
+                    if touch && let Some(guide) = self.build_guide.as_ref() {
+                        let details = crate::hud_ui::guide::touch_steps(
+                            guide, &self.world, &self.registry,
+                            (!self.is_creative).then_some(&self.players[pidx].inventory),
+                        );
+                        how_to = format!("{details}\n\n{how_to}");
+                    }
                     let tool = if touch { self.steps_tool() } else { None };
                     if crate::hud_ui::draw_objective_panel(
                         &self.renderer.egui.ctx,
@@ -24340,12 +24350,7 @@ impl super::GameState {
             // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
             self.draw_plaque_lights(pidx, &screen.viewport);
 
-            // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
-            // when the player's crosshair targets a campfire block within
-            // strike distance. The raycast that drives `target_block` is
-            // already bounded by the player's effective reach (see
-            // `effective_reach`), so simply checking the targeted block is
-            // sufficient.
+            // On desktop, device readings sit outside the Trial line.
             let no_dialog = !self.players[pidx].is_dead()
                 && !self.players[pidx].crafting_ui.open
                 && self.players[pidx].dialogue_villager.is_none()
@@ -24360,98 +24365,12 @@ impl super::GameState {
                 && self.players[pidx].open_chest.is_none()
                 && self.players[pidx].explorer_state.is_none();
             if no_dialog {
-                let mut aimed_mill = None;
-                if let Some([tx, ty, tz]) = self.players[pidx].target_block {
-                    let blk = self.world.get_block(tx, ty, tz);
-                    if blk == block::CAMPFIRE || blk == block::CAMPFIRE_UNLIT {
-                        // Spec 30 bugfix — freshly-placed campfires
-                        // don't auto-create a CampfireData entry until
-                        // the first right-click. Fall back to a
-                        // default-data render so the hover label still
-                        // shows ("Cold — Friction or flint and steel
-                        // to light") on an untouched campfire.
-                        let owned;
-                        let cf: &crate::campfire::CampfireData = match self.world.campfire_at((tx, ty, tz)) {
-                            Some(c) => c,
-                            None => {
-                                owned = crate::campfire::CampfireData::default();
-                                &owned
-                                // (We use `owned` outside the match by
-                                // having the binding live in this scope.)
-                            }
-                        };
-                        crate::campfire_ui::draw_campfire_hover_label(
-                            &self.renderer.egui.ctx,
-                            &screen.viewport,
-                            pidx,
-                            cf,
-                            blk == block::CAMPFIRE,
-                            &self.registry,
-                        );
-                    } else if blk == block::GATE_ARCH {
-                        // Tier 3 S12a (D5, J4) — a visitor reads that the arch has a line, never to whom.
-                        if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
-                            crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
-                        }
-                    } else if matches!(blk, block::STONE_MILL | block::SAWMILL) {
-                        // Read the block itself even on a joined seat without
-                        // a power device. Defer to the ordinary hint priority.
-                        aimed_mill = Some((tx, ty, tz));
-                    } else if blk == block::BLOOMERY {
-                        // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
-                        // its powered reading, a joined seat (no power sweep, no Works records) not.
-                        let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if blk == block::GAS_WORKS {
-                        // Tier 3 S8a — the Gas Works's fixed line, the Bloomery's way: power only for a local seat.
-                        let text = crate::power_ui::gas_works_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if block::is_power_block(blk) {
-                        // Spec 48 polish — generalised crosshair hover label
-                        // for every Electricity device (the deferred
-                        // "generator fuel-gauge panel"). Mirrors the campfire
-                        // hover label above; no-op if the block has no
-                        // PowerDevice entity yet (freshly placed, pre-tick).
-                        if let Some(device) = self.world.power_device_at((tx, ty, tz)) {
-                            // A Battery satisfies `is_block_powered` off its own
-                            // output, so it would read "charging" while it was in
-                            // fact running flat. Ask the rule the device sweep
-                            // uses (`battery_is_fed`) for that one kind.
-                            let fed = if device.kind == crate::power::PowerDeviceKind::Battery {
-                                crate::power::battery_is_fed(&self.world, (tx, ty, tz))
-                            } else {
-                                crate::power::is_block_powered(&self.world, (tx, ty, tz))
-                            };
-                            // Wind wave §2.2 — the Windmill's label needs the
-                            // breeze at ITS height plus its sky check; every
-                            // other kind ignores the field, so only pay for the
-                            // world queries when a mill is actually targeted.
-                            let windmill = if device.kind
-                                == crate::power::PowerDeviceKind::Windmill
-                            {
-                                crate::power_ui::WindmillView {
-                                    speed: crate::wind::with_altitude(self.wind, ty).speed,
-                                    exposed: crate::power::windmill_is_exposed(
-                                        &self.world,
-                                        (tx, ty, tz),
-                                        &self.registry,
-                                    ),
-                                }
-                            } else {
-                                crate::power_ui::WindmillView::default()
-                            };
-                            crate::power_ui::draw_power_hover_label(
-                                &self.renderer.egui.ctx,
-                                &screen.viewport,
-                                pidx,
-                                device,
-                                blk,
-                                fed,
-                                windmill,
-                                &self.registry,
-                            );
-                        }
-                    }
+                let aimed_mill = self.players[pidx].target_block.and_then(|[x, y, z]| {
+                    matches!(self.world.get_block(x, y, z), block::STONE_MILL | block::SAWMILL)
+                        .then_some((x, y, z))
+                });
+                if aimed_mill.is_none() && !crate::touch_input::is_touch_device() {
+                    target_reading = self.draw_target_readout(pidx, &screen.viewport);
                 }
 
                 // TB-10 ("i dont get it") — persistent guidance while a Plan
@@ -24474,8 +24393,9 @@ impl super::GameState {
                             &screen.viewport,
                             pidx,
                             aiming_wall,
+                            pidx == 0 && self.build_guide.is_some(),
                         );
-                    } else if !self.handover_holds_play() && !self.players[pidx].hud_dialog_open()
+                    } else if !target_reading && !self.handover_holds_play() && !self.players[pidx].hud_dialog_open()
                         && (pidx != 0 || !self.island_card_open())
                     {
                         let joined = self.joined();
@@ -26994,7 +26914,7 @@ impl super::GameState {
                 && let Some(kind) = request.mob
             {
                 self.toast = Some((
-                    crate::riding::mount_toast(kind).to_string(),
+                    crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                     Instant::now() + Duration::from_secs(4),
                 ));
                 return;

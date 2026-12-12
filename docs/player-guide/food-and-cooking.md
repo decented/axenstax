@@ -14,9 +14,9 @@ The hunger bar is on screen all the time so you can spot the slow drift downward
 
 ## Eating
 
-Put food in your hotbar. Select that slot. **Right-click** with nothing pointed at. The character eats one item — hunger ticks up by the food's value, and (if you needed it) some health comes back too.
+Select food in your hotbar and look into open space. Tap **Place** or right-click to eat one item. It restores hunger and can help you recover health.
 
-Right-click only triggers eating if hunger is below max OR health is below max. Otherwise nothing happens — you don't waste food.
+You only eat when hungry or hurt. Aim at a campfire instead to put raw food on it, even when you're hungry.
 
 ## Food values (raw → cooked)
 
@@ -46,7 +46,7 @@ This table covers the common staples — there are more food items in the full c
 
 ## Campfires
 
-The campfire is the alpha's cooking workstation. Place one, fuel it, light it, drop raw food on it. It cooks while you do other things.
+In **First Light**, save one plank for the campfire. Aim at the fire and tap **Place** or right-click once with the plank, once with a raw porkchop and once with flint and steel. Watch for **Ready**, then select an **empty hotbar slot** and use the fire again. Taking the cooked porkchop finishes the last step.
 
 ### Placing + crafting
 
@@ -56,20 +56,19 @@ Place it on a solid block. It starts **unlit**.
 
 ### Adding fuel
 
-**Right-click** the campfire while holding a fuel item:
+Hold fuel, aim at the campfire and tap **Place** or right-click.
 
 | Fuel | Burn time |
 |---|---|
-| **Oak Leaves** | 1 second |
-| **Stick** | 2 seconds |
-| **Oak Planks** | 12 seconds |
-| **Green Log** | 30 seconds |
-| **Oak Log** | 60 seconds |
-| **Seasoned Log** | 60 seconds |
-| **Kiln-Dried Log** | 120 seconds |
-| **Coal** | 240 seconds (4 minutes!) |
+| **Leaves** | 4 seconds |
+| **Stick** (on a lit fire) | 8 seconds |
+| **Planks** | 48 seconds |
+| **Fresh log** (any tree) or **Green Log** | 2 minutes |
+| **Seasoned Log** | 4 minutes |
+| **Kiln-Dried Log** | 8 minutes |
+| **Coal** | 16 minutes |
 
-Adding fuel **does not light the fire**. It just puts fuel in.
+A cold fire needs lighting after you add fuel. A smouldering fire relights as soon as you add wood or coal. On an unlit fire, a stick is for striking a spark.
 
 ### Lighting the fire
 
@@ -85,15 +84,11 @@ Once lit, the campfire shows the **lit texture** (with flames + glow) and starts
 
 ### Cooking
 
-With a lit campfire, **right-click** while holding a raw meat or a plantable vegetable:
+Hold raw meat, raw fish, a carrot, a potato or corn. Aim at the campfire and tap **Place** or right-click. Each press puts one item on the fire. You can load the food before lighting it or while it burns.
 
-- It enters one of the campfire's 4 cooking slots.
-- After about 10 seconds it converts to its cooked variant.
-- The cooked item stays in the slot until you collect it.
+The fire cooks **four items at once**. Each needs about **40 seconds** of burning time. If you lit the fire first and fuel is running low, add another plank. Food stays on the fire until collected. If all four slots are occupied, you keep the food in your hand.
 
-**Right-click without holding food** to collect cooked outputs. You get whatever's ready, one slot at a time.
-
-A campfire can cook **4 items at once**. Cooked outputs don't expire — they wait for you.
+Select an **empty hotbar slot** and use the campfire to take one ready item. To eat it, look away from the fire and use the food.
 
 ### Burning leaves and the smoke pillar
 
@@ -104,9 +99,9 @@ When the campfire is lit AND a leaf is in the fuel pipeline, a **CAMPFIRE_SMOKE 
 
 ### Cooling down (Spec 30 update)
 
-When the fuel runs out the campfire enters a **smoulder window** — about **30 seconds** where it's visually unlit (no light, no heat) but **easy to relight**. Drop more fuel in during smoulder and it lights instantly — no friction or flint and steel needed. The fire "remembers" it was just hot.
+When the fuel runs out, the fire **smoulders** for about **two minutes**. Add a plank during that time to relight it instantly.
 
-After 30 seconds of smouldering with no fuel added, the campfire goes **fully cold** and needs the regular friction-stick or flint-and-steel ignition. Half-cooked items remain in their slots during smoulder + cold; you don't lose them, they just stop progressing.
+Once the campfire goes **cold**, fuel and light it again. Half-cooked food stays in place and carries on cooking when the fire is lit.
 
 ### Hover label
 
@@ -142,7 +137,7 @@ Aim at the Furnace and tap **Place** or right-click. Your bag and hotbar appear 
 
 Use **Close**, your inventory key or Esc to leave the furnace.
 
-The fuel ladder matches the campfire: a stick is 2 s of burn; coal is 240 s. The Furnace smelts one item per **10 s** — so a piece of coal smelts 24 items if you keep the input slot stocked.
+The furnace accepts the same fuels as the campfire. One piece of coal smelts 24 items if you keep the input slot stocked.
 
 When fuel + input + output room are all present, the Furnace **lights** (front glows orange) and the smelt progresses.
 

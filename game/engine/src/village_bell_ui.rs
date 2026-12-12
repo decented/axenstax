@@ -1,4 +1,4 @@
-//! Spec 27 Phase 9 — Village Bell right-click dialog with "Houses"
+//! Spec 27 Phase 9 — Village Bell dialog with "Houses"
 //! tab. Lists each house in the village with its plan name, the
 //! architect credit (first link in the derivation chain), a per-
 //! architect tip button, and a "Tip all" pool button that fans out
@@ -7,7 +7,7 @@
 //! Pure render — the caller drives state mutation (tipping, dialog
 //! dismissal) from the outcome enum.
 
-
+use crate::craft_ui::panel;
 use crate::plan::ArchitectPlaqueData;
 
 /// One row in the "Houses" tab — a house found within the village's
@@ -56,171 +56,71 @@ pub fn show_bell_dialog(
     tip_eligible: bool,
     tips_visible: bool,
 ) -> BellDialogOutcome {
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("bell_overlay", player_index)),
-    ))
-    .rect_filled(
-        overlay_rect,
-        0.0,
-        egui::Color32::from_rgba_premultiplied(0, 0, 0, 180),
-    );
-
-    let panel_w = 540.0;
-    let panel_h = (200.0 + (houses.len() as f32 * 36.0)).min(600.0);
-    let origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - panel_w / 2.0,
-        viewport.y as f32 + viewport.height as f32 / 2.0 - panel_h / 2.0,
-    );
-
     let mut outcome = BellDialogOutcome::InProgress;
-
-    egui::Area::new(egui::Id::new(("bell_dialog", player_index)))
-        .fixed_pos(origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            let bg = egui::Rect::from_min_size(origin, egui::vec2(panel_w, panel_h));
-            ui.painter().rect_filled(
-                bg,
-                6.0,
-                egui::Color32::from_rgb(28, 30, 40),
-            );
-            ui.painter().rect_stroke(
-                bg,
-                6.0,
-                egui::Stroke::new(2.0_f32, egui::Color32::from_rgb(180, 150, 80)),
-                egui::StrokeKind::Inside,
-            );
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new("\u{1F514} Village Bell")
-                        .size(22.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(230, 200, 120)),
-                );
-                ui.add_space(2.0);
-                ui.label(
-                    egui::RichText::new("Houses")
-                        .size(15.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(200, 200, 220)),
-                );
-                ui.add_space(8.0);
-            });
-            if houses.is_empty() {
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new("No attributable houses near this bell yet.")
-                            .size(13.0)
-                            .italics()
-                            .color(egui::Color32::from_rgb(160, 160, 180)),
-                    );
-                    ui.add_space(10.0);
-                });
-            } else {
-                egui::ScrollArea::vertical()
-                    .max_height(panel_h - 130.0)
-                    .show(ui, |ui| {
-                        for (i, house) in houses.iter().enumerate() {
-                            ui.horizontal(|ui| {
-                                ui.add_space(16.0);
-                                ui.label(
-                                    egui::RichText::new(crate::display_text::plan_name(&house.plan_name))
-                                        .size(14.0)
-                                        .strong()
-                                        .color(egui::Color32::from_rgb(220, 220, 220)),
-                                );
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        ui.add_space(16.0);
-                                        let architect_known = !house.architect_npub.is_empty();
-                                        let can_tip = tip_eligible && architect_known;
-                                        if tips_visible {
-                                        let btn = egui::Button::new(
-                                            egui::RichText::new("Tip 1 sat").size(11.0),
-                                        );
-                                        let resp = ui.add_enabled(can_tip, btn);
-                                        if resp.clicked() {
-                                            outcome = BellDialogOutcome::TipHouse(i);
-                                        }
-                                        if !can_tip {
-                                            let reason = if !architect_known {
-                                                "Architect is unsigned — no tip target."
-                                            } else {
-                                                "Bitcoin disabled for this account / server."
-                                            };
-                                            resp.on_hover_text(reason);
-                                        }
-                                        }
-                                        let credit = if architect_known {
-                                            format!(
-                                                "by {}…",
-                                                crate::display_text::short_author(&house.architect_npub, 12),
-                                            )
-                                        } else {
-                                            "(unsigned)".to_string()
-                                        };
-                                        ui.label(
-                                            egui::RichText::new(credit)
-                                                .size(12.0)
-                                                .italics()
-                                                .color(egui::Color32::from_rgb(160, 160, 180)),
-                                        );
-                                    },
-                                );
-                            });
-                            ui.add_space(4.0);
-                        }
-                    });
-            }
-            ui.add_space(10.0);
-            ui.vertical_centered(|ui| {
-                ui.horizontal(|ui| {
-                    ui.add_space((panel_w - 280.0) / 2.0);
-                    // Tip-all is enabled only when at least one house has
-                    // a signed architect AND the player can send sats.
-                    let any_signed = houses.iter().any(|h| !h.architect_npub.is_empty());
-                    let can_tip_all = tip_eligible && any_signed;
-                    if tips_visible {
-                    let tip_all_btn = egui::Button::new(
-                        egui::RichText::new("Tip all architects").size(13.0).strong(),
-                    );
-                    let resp = ui.add_sized([160.0, 30.0], tip_all_btn);
-                    let resp = if !can_tip_all {
-                        if !any_signed {
-                            resp.on_hover_text("No signed architects to tip.")
+    let close = panel::show(
+        ctx,
+        viewport,
+        egui::Id::new(("bell_dialog", player_index)),
+        "Village Bell",
+        "Close",
+        egui::vec2(520.0, (204.0 + houses.len() as f32 * 100.0).min(560.0)),
+        |ui| {
+            panel::scroll(ui, false).id_salt("bell_houses").show(ui, |ui| {
+                ui.strong("Houses");
+                if houses.is_empty() {
+                    ui.label("No attributable houses near this bell yet.");
+                }
+                for (i, house) in houses.iter().enumerate() {
+                    // Keep a press with its house if another row disappears mid-gesture.
+                    ui.push_id((house.plaque_pos, &house.architect_npub), |ui| {
+                        ui.separator();
+                        ui.label(egui::RichText::new(crate::display_text::plan_name(&house.plan_name)).strong());
+                        let signed = !house.architect_npub.is_empty();
+                        let credit = if signed {
+                            format!("by {}…", crate::display_text::short_author(&house.architect_npub, 12))
                         } else {
-                            resp.on_hover_text("Bitcoin disabled for this account / server.")
-                        }
-                    } else {
-                        resp
-                    };
-                    if can_tip_all && resp.clicked() {
+                            "(unsigned)".to_string()
+                        };
+                        // A portrait seat can put the action below a long credit.
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(credit).italics());
+                            if tips_visible {
+                                let enabled = tip_eligible && signed;
+                                let button = egui::Button::new("Tip 1 sat").min_size(egui::vec2(98.0, 44.0));
+                                let response = ui.add_enabled(enabled, button);
+                                if !enabled {
+                                    response.on_disabled_hover_text(if signed {
+                                        "Tipping is unavailable here."
+                                    } else {
+                                        "Architect is unsigned."
+                                    });
+                                } else if response.clicked() {
+                                    outcome = BellDialogOutcome::TipHouse(i);
+                                }
+                            }
+                        });
+                    });
+                }
+                if tips_visible {
+                    ui.separator();
+                    let signed = houses.iter().any(|house| !house.architect_npub.is_empty());
+                    let enabled = tip_eligible && signed;
+                    let button = egui::Button::new("Tip all architects").min_size(egui::vec2(160.0, 44.0));
+                    let response = ui.add_enabled(enabled, button);
+                    if !enabled {
+                        response.on_disabled_hover_text(if signed {
+                            "Tipping is unavailable here."
+                        } else {
+                            "No signed architects to tip."
+                        });
+                    } else if response.clicked() {
                         outcome = BellDialogOutcome::TipAll;
                     }
-                    }
-                    if ui
-                        .add_sized(
-                            [110.0, 30.0],
-                            egui::Button::new(egui::RichText::new("Close").size(13.0)),
-                        )
-                        .clicked()
-                    {
-                        outcome = BellDialogOutcome::Closed;
-                    }
-                });
+                }
             });
-        });
-    outcome
+        },
+    );
+    if close { BellDialogOutcome::Closed } else { outcome }
 }
 
 /// Spec 27 Phase 9 — pure helper that builds the "Houses" tab rows

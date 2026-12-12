@@ -2185,6 +2185,28 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   In a Trial it pins Resume, Try Again, Leave and Controls. The remaining
   controls, including Settings, scroll in the right column. A portrait
   phone pins the same actions above the scrolling area.
+- **Touch and Back while a window is open (0.5.5).** A dispenser or
+  dropper, repair bench, village bell, bounty board, tip jar, market hub,
+  auction, bazaar or builder commission takes its seat out of world input.
+  The touch controls stay hidden. Android Back and Escape dismiss one
+  window and leave play running. For a joined dispenser or dropper the
+  usual container tick closes the mirror and tells the host. A builder
+  picking a site keeps the commission draft and uses the world controls.
+  Back in the commission window discards that draft. A pack awaiting a
+  close acknowledgement stays hidden. Handover still accounts for it
+  and for a commission during site selection. Tests include
+  `touch_back_dismisses_one_station_or_board_and_keeps_the_other_seat_free`,
+  `game_harness_touch_back_releases_a_shared_dispenser_and_dropper` and
+  `game_harness_a_joiner_cannot_open_an_economy_block`.
+- **Repair Bench and Village Bell (0.5.5).** Use the same centred,
+  seat-bounded panel as the inventory. Convert the physical viewport to
+  points once and intersect it with the content area. Close stays in the
+  header while the repair quote and action, or the list of houses and
+  permitted tip actions, scroll. A blocked repair still has no action.
+  House names and credits wrap inside the list. The existing tip visibility,
+  eligibility and signed-author checks still apply. The touch tests
+  `touch_repair_bench` and `touch_village_bell` cover short landscape,
+  portrait and 4:3 screens.
 - **The inventory grid fits without scrolling.** `craft_ui::viewport_points` intersects
   the seat’s view with egui’s usable area. `craft_ui_compact::plan_for_input` fits
   28 to 48 point slots with the crafting area above or beside the bag. Touch
@@ -2242,7 +2264,8 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   touch, messages use the gap between the controls and minimap, or start
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
-  scrollable objective. A drag on that card leaves the camera still. The touch
+  scrollable objective. A drag across its full width, even beside a short
+  list of materials, scrolls the text and leaves the camera still. The touch
   Trial shows its full instructions in this card and its name without a repeated
   subtitle. There is no separate keyboard prompt or second introduction over
   it. With the card closed, the next task or race time occupies at most two
@@ -2254,6 +2277,14 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   distinguishes whole steps completed from progress within one action.
   The four-second "Step done!" message names the next task in words so it
   stays legible when a device cannot draw a tick.
+  Aiming at a fire, machine or Gate Arch with a reading temporarily replaces
+  the compact task in this space. Looking away restores the task. An open
+  card, active Plan or urgent message keeps priority. A fire shows what to
+  use with Place, the most advanced portion and an estimate of fuel left.
+  A ready portion takes precedence even in a cold fire. Visitors waiting for
+  the first fire record see only the control. Machine labels keep the same
+  limits on what visitors can see. Desktop panels use the player's viewport
+  in interface points at every display scale.
   A fresh touch launch of the bundled First Light or Quarry Run faces
   the first grass or stone block. Other arenas, resumed games and in-world
   overlays keep their own view. The player and terrain do not move.

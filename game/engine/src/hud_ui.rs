@@ -16,6 +16,7 @@ use crate::remote_client::RemoteIdentity;
 use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
+pub(crate) mod guide;
 pub(crate) mod touch_trial;
 
 /// Theme colours for the HUD.
@@ -149,11 +150,13 @@ fn hint_position(ctx: &egui::Context, vp: ViewportPts) -> (egui::Pos2, egui::Ali
     }
 }
 
-fn held_plan_hint(aiming_at_wall: bool, touch: bool) -> &'static str {
+fn held_plan_hint(aiming_at_wall: bool, touch: bool, guiding: bool) -> &'static str {
     if !touch {
         plan_hint_text(aiming_at_wall)
     } else if aiming_at_wall {
         "Place on a wall hangs the Plan as a picture. Aim at the ground to build."
+    } else if guiding {
+        "Select a block to build. Tap Steps for materials."
     } else {
         "Aim at the ground and tap Place to open the Plan."
     }
@@ -162,7 +165,7 @@ fn held_plan_hint(aiming_at_wall: bool, touch: bool) -> &'static str {
 /// TB-10 — persistent hint while a Plan is the held item.
 /// (The old guidance was a single 4-second toast at gift time — gone by the
 /// time a kid experimented; this stays up while the plan is in hand.)
-pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool) {
+pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool, guiding: bool) {
     let vp = ViewportPts::usable(ctx, viewport);
     let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
@@ -177,7 +180,7 @@ pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index
                     ui.set_max_width(wrap_w);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(held_plan_hint(aiming_at_wall, crate::touch_input::is_touch_device()))
+                            egui::RichText::new(held_plan_hint(aiming_at_wall, crate::touch_input::is_touch_device(), guiding))
                                 .size(14.0)
                                 .color(egui::Color32::from_rgb(255, 220, 140)),
                         )
@@ -646,27 +649,8 @@ pub fn draw_build_guide_panel(
     inventory: Option<&crate::inventory::Inventory>,
 ) {
     let name = crate::display_text::plan_name(&guide.name);
-    let cells = guide.cells.as_slice();
-    let origin = guide.origin;
-    let statuses = guide.verify(|x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
-    let (correct, missing, wrong) = crate::build_guide::summarize(&statuses);
-    let total = cells.len() as u32;
-    let remaining =
-        crate::build_guide::remaining_materials(cells, origin, |x, y, z| world.get_block(x, y, z));
-    // What this step alone still wants (stepped modes only). Empty in `Whole` mode.
-    let step_needs: Vec<(crate::block::BlockId, u32)> = guide
-        .steps
-        .get(guide.current_step)
-        .filter(|_| guide.mode.is_stepped())
-        .map(|step| crate::build_steps::step_materials(step, cells, &statuses))
-        .unwrap_or_default();
-    // [D] (S3, review of C3c, 2026-11-19) — the "go and gather" list counts only what the destinations COST
-    // (a cell in a Place that gives its material asks for none), plus one of a kind a free cell needs in hand.
-    let short = match inventory {
-        Some(inv) => crate::build_guide::gather_list(guide, world, |b| crate::plan::inventory_block_count(inv, b)),
-        None => Vec::new(),
-    };
-
+    let guide::Report { correct, missing, wrong, total, step_needs, layer, short, remaining } =
+        guide::report(guide, world, inventory);
     let vp = ViewportPts::usable(ctx, viewport);
     egui::Area::new(egui::Id::new("build_guide_panel"))
         .order(egui::Order::Foreground)
@@ -711,9 +695,7 @@ pub fn draw_build_guide_panel(
                                 .color(egui::Color32::from_rgb(200, 215, 240)),
                         );
                     }
-                } else if let Some((idx, total_layers)) =
-                    crate::build_guide::layer_progress(&statuses)
-                {
+                } else if let Some((idx, total_layers)) = layer {
                     ui.label(
                         egui::RichText::new(format!(
                             "Layer {idx} of {total_layers} — place the glowing blocks"
@@ -2520,6 +2502,8 @@ pub(crate) fn draw_touch_steps(
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
                     .id_salt(("objective_text", title))
+                    // Short material names occupy less than half the panel.
+                    // A thumb can still scroll from the blank space beside them.
                     .min_scrolled_height(1.0)
                     .auto_shrink([false, false])
                     .max_height(ui.available_height())
@@ -3459,8 +3443,11 @@ mod plan_hint_tests {
     fn plan_hint_warns_about_the_wall_overload() {
         assert!(plan_hint_text(true).contains("WALL"), "wall aim warns about hanging");
         assert!(plan_hint_text(false).contains("Right-click the ground"));
-        assert!(held_plan_hint(true, true).contains("wall"));
-        assert!(held_plan_hint(false, true).contains("tap Place"));
+        assert!(held_plan_hint(true, true, false).contains("wall"));
+        assert!(held_plan_hint(false, true, false).contains("tap Place"));
+        assert!(held_plan_hint(false, true, true).contains("Steps"));
+        assert!(held_plan_hint(true, true, true).contains("wall"));
+        assert_eq!(held_plan_hint(false, false, true), plan_hint_text(false));
     }
 }
 

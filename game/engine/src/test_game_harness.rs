@@ -283,6 +283,9 @@ mod tests {
     #[path = "feast.rs"]
     mod feast;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "campfire_meal.rs"]
+    mod campfire_meal;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "authorship.rs"]
     mod authorship;
     #[cfg(not(target_arch = "wasm32"))]
@@ -2534,6 +2537,46 @@ mod tests {
         assert_eq!(server.server.players[slot].open_container, None, "the close reached the server");
     }
 
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_touch_back_releases_a_shared_dispenser_and_dropper() {
+        use crate::{action_identity::InventoryMode, block, dispenser::DispenserData, item::ItemStack};
+
+        isolate_saves();
+        for (mode, block) in [(InventoryMode::Mirror, block::DISPENSER), (InventoryMode::Strict, block::DROPPER)] {
+            let (mut hg, mut host, slot) = joined_window_client_mode(&format!("back-{mode:?}"), mode);
+            hg.state.controls_card_open = false;
+            pack_wait(&mut host, &mut hg, |_, game| {
+                game.state.remote_client.as_ref().is_some_and(|r| r.personal_ready())
+            });
+            let body = host.server.players[slot].player.pos;
+            hg.state.players[0].player.pos = body;
+            let [x, y, z] = body.floor().as_ivec3().to_array();
+            let cell = [x + 1, y, z];
+            let key = (x + 1, y, z);
+            hg.state.world.set_block(key.0, y, z, block);
+            host.server.world.set_block(key.0, y, z, block);
+            let mut data = DispenserData::new();
+            let stack = ItemStack::new_block(block::STONE, 6);
+            data.chest.slots[8] = Some(stack.clone());
+            host.server.world.insert_dispenser(key, data);
+            hg.state.request_shared_open(0, cell);
+            pack_wait(&mut host, &mut hg, |_, game| game.state.players[0].shared_container.is_some());
+            assert_eq!(host.server.players[slot].open_container, Some(cell));
+            assert_eq!(hg.state.players[0].open_dispenser, Some(key));
+            assert!(hg.state.touch_suspended() && hg.state.p0_ui_modal_open());
+            assert!(hg.state.close_topmost_ui_panel(), "Back closes the panel in {mode:?}");
+            assert!(hg.state.players[0].open_dispenser.is_none());
+            assert!(hg.state.players[0].shared_container.is_some(), "the normal close still owns the mirror");
+            pack_wait(&mut host, &mut hg, |host, game| {
+                game.state.players[0].shared_container.is_none() && host.server.players[slot].open_container.is_none()
+            });
+            assert!(!hg.state.touch_suspended());
+            assert!(hg.state.world.dispenser_at(key).is_none(), "no private stock");
+            assert_eq!(host.server.world.dispenser_at(key).unwrap().chest.slots[8], Some(stack));
+        }
+    }
+
     /// C2a — a joiner's hunger, eating and sleep through its REAL client: the
     /// joined slot runs no metabolism of its own (its drain timer never
     /// moves), it shows the hunger the server sends (`own_hunger`), and a
@@ -4502,6 +4545,9 @@ mod tests {
                 solo.state.players[0].place_cooldown,
                 solo.state.players[0].target_face
             );
+            assert!(solo.state.touch_suspended() && solo.state.p0_ui_modal_open(), "{b}: no touch overlay");
+            assert!(solo.state.close_topmost_ui_panel(), "{b}: Back goes to the open panel");
+            assert!(!is_open(&solo.state.players[0]) && !solo.state.touch_suspended(), "{b}: play resumes");
         }
     }
 

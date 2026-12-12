@@ -116,6 +116,10 @@ the blocks as cubes. A larger Plan shows its footprint as text.
 Choose **Place in world** to enter a ghost preview. Turning the drawing
 leaves this starting orientation alone.
 
+**On a phone or tablet**, select the plan, aim at flat ground and tap
+**Place**, then **Place in world**. Tap **Turn** to rotate the preview.
+Tap **Build** to confirm the spot or **Cancel** to back out.
+
 | Control | What it does |
 |---|---|
 | Move / aim | Position the footprint where you want it. |
@@ -164,6 +168,11 @@ building, it does the remembering.
   wants. In Survival it also shows a **"Go and gather"** list of the bits
   you haven't got yet.
 - Get everything right and the guide clears itself with a well done.
+
+On touch, choose **Guide me**, then select a matching block in the
+hotbar and tap **Place** to fill the glowing space. Tap **Steps** to
+check the current layer, the materials still needed and what to gather
+in Survival. Scroll for the full list. Tap **Hide** to keep building.
 
 Want to switch between block-by-block and layer-by-layer part way
 through? Type `/buildguide mode block`, `/buildguide mode layer`, or
