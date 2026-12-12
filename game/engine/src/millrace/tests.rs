@@ -13,6 +13,7 @@ use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
 use glam::Vec3;
 
 mod grove;
+mod quarry_walk;
 mod sightlines;
 mod town;
 
@@ -203,11 +204,7 @@ fn run_mill(world: &mut World, registry: &BlockRegistry, from: u64, ticks: u64) 
     }
 }
 
-#[test]
-fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
-    let mut h = start();
-    let lip = (2, 1, 6);
-    roll(&mut h, HOME, Vec3::NEG_Z, lip);
+fn open_mill(h: &mut TestHost) {
     let (sx, sy, sz) = cell(SOURCE);
     assert!(h.server.water.is_source(sx, sy, sz));
     run_mill(&mut h.server.world, &h.server.registry, 0, 100);
@@ -230,6 +227,15 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
     assert_eq!(read(&s.world, WHEEL), block::WATER_WHEEL_TURNING);
     assert_eq!(read(&s.world, LIGHT), block::ELECTRIC_LAMP_LIT);
     assert_eq!(read(&s.world, (9, -2, 16)), block::CABLE_LIT);
+}
+
+#[test]
+fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
+    let mut h = start();
+    let lip = (2, 1, 6);
+    roll(&mut h, HOME, Vec3::NEG_Z, lip);
+    open_mill(&mut h);
+    let s = &mut h.server;
     assert_eq!(
         s.world.chest_at(cell(OUTPUT)).unwrap().slots[0],
         Some(ItemStack::new_block(block::COBBLESTONE, 1))
@@ -240,6 +246,12 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
     assert!(!places::free_here(&s.world, cell(MILL), block::COBBLESTONE));
     check_push(&s.world, &s.registry);
 
+    // An altered roof must stay altered on a return or a shared copy.
+    let roof = (13, 4, 9);
+    can_aim(&h, (13, 1, 9), roof);
+    assert_eq!(read(h.world(), roof), block::SLATE);
+    assert_eq!(h.break_held(cell(roof)).replacement, block::AIR);
+    let s = &mut h.server;
     let mut player = crate::player_slot::PlayerSlot::new(0, feet(START), 1.0);
     player.inventory.set_slot(0, s.players[0].inventory.take_slot(0));
     let carts = save::carts_to_saved(&s.ecs);
@@ -269,6 +281,12 @@ fn one_real_current_produces_cobble_and_survives_a_save_and_an_export() {
         );
         assert!(empty.is_empty());
         assert_eq!(read(&after, STOPPER), block::WATER);
+        assert_eq!(read(&after, roof), block::AIR);
+        assert_eq!(read(&after, (12, 4, 9)), block::SLATE);
+        for x in [12, 13] {
+            let eye = crate::physics::Player::new(feet((x, 1, 9))).eye_pos();
+            assert_eq!(crate::rain::exposed(&after, &s.registry, eye), x == roof.0);
+        }
         run_mill(&mut after, &s.registry, 212, 100);
         assert_eq!(
             after.chest_at(cell(OUTPUT)).unwrap().slots[0],
@@ -286,6 +304,7 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     let marks = [
         WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, BOTHY_SIGN, JETTY, RIM,
         (-9, -1, 6), (-8, -4, 8), (-9, 4, 6), (-11, 10, 8),
+        (12, 4, 9), (13, 4, 10), (11, 1, 6), (10, 0, 4),
     ];
     for at in marks {
         let (x, y, z) = cell(at);
@@ -306,6 +325,8 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     for at in marks {
         assert_eq!(read(&joined, at), read(host, at), "joined site {at:?}");
     }
+    let eave = cell((13, 4, 10));
+    assert_eq!(joined.meta_at(eave), host.meta_at(eave));
     let sign = joined.sign_at(cell(BOTHY_SIGN)).unwrap();
     assert_eq!(sign.writer, Some(crate::writing::Writer::Game));
     assert!(sign.text.contains(NAME));
