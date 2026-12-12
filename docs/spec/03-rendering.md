@@ -2020,7 +2020,8 @@ the HUD through its existing seams — no parallel HUD, no bridge code:
   changes. Menu, loading and pause time stays out of the samples. F3 retains
   stalls of a second or longer even when the quality governor ignores them.
   The tick ends after the hosted server step, using the same elapsed time as
-  the catch-up budget. Samples stay local and are summarised only for F3.
+  the catch-up budget. The rolling windows are summarised only for F3.
+  Pause can start a separate, local ten-minute measurement (§10.6).
 - **Vital counts (`hud_ui::draw_vital_counts`)** — free inventory-slot count
   (`Inventory::free_slot_count`) and total arrows (`Inventory::arrow_count`, plain +
   Nostrich), bottom-right above the hotbar, survival-only (mirrors the hearts/hunger
@@ -2496,12 +2497,44 @@ On Tier High with indirect draws, opaque chunk draw calls collapse to 1.
 
 ### 10.6 Profiling Infrastructure
 
-The renderer exposes frame timing data via:
+F3 shows rolling FPS, frame and tick times, draw calls and culled draws
+(§8.3.1). **Pause → Performance** offers a separate measurement on desktop,
+Android and web. The normal HUD stays unchanged. The page has pinned Back and
+Start controls, a scrolling summary and a separate list of slow frames.
+Android Back, Escape and controller B return one level.
 
-1. **GPU timestamps** (if `wgpu::Features::TIMESTAMP_QUERY` is available): per-pass GPU duration. Written to a query buffer, read back 2 frames later to avoid stalls.
-2. **CPU timers**: `std::time::Instant` around each phase (meshing, culling, draw list build, present).
-3. **Debug overlay (F3)**: displays FPS, frame time breakdown, draw call count, GPU memory usage, chunk mesh queue length, visible chunk count.
-4. **Tracy integration (native debug builds)**: spans emitted for all major phases. Tracy is disabled in release builds and WASM.
+**Start 10 min run** resumes play with a fresh clock. `play_timing::route`
+uses the same elapsed times as F3. Each frame interval runs between successive
+playing frames after pacing, including streaming and the intervening work.
+Controls clamp their input separately and the governor can ignore a hitch.
+The report keeps the entire interval. Each sample of a 20 Hz tick covers one
+complete iteration of the catch-up loop, through input send, the locally hosted
+simulation if present and the final reputation update. A joiner measures its
+own ticks. The host measures the server's work. These are elapsed times on
+the device. GPU timestamps, per-pass profiling and Tracy remain design goals.
+
+The first complete frame interval reaching 600 s ends the run. An earlier
+pause, focus loss, Android suspension, handover hold or timing reset leaves a
+partial result and excludes the gap. **Complete** describes duration only.
+The report shows elapsed seconds, counts of frames, ticks and ticks with a
+local server, plus ticks per second for a complete run. It shows the last
+physical screen and world target sizes, their width ratio and how often the
+dimensions changed. The target uses the same rounded pixels as the offscreen
+renderer, including the effects of pixel budgets and automatic quality.
+
+P95 and P99 use the sample at one-based rank `ceil(n × p / 100)`. The view
+rounds to 0.001 ms and shows the worst value too. Every interval **strictly
+over 100 ms** has a row showing its frame number, start time within the run
+and duration. The comparison precedes rounding. Clock precision depends on
+the device and browser. No samples means no percentile.
+
+Only Start allocates the two sample buffers, up to 240,000 frame intervals
+and 16,000 ticks at eight bytes each. Reaching either cap early marks the run
+partial. Opening the result in Pause collects at most 6,000 stalls, selects
+ranks in place and releases the sample buffers. Only visible stall rows are
+drawn. Starting again or leaving the world clears the result. No identifiers
+enter it, and nothing is saved, logged or sent by the measurement.
+See the [offline run card](../testing/performance-route.md).
 
 ### 10.7 WASM-Specific Performance Considerations
 

@@ -18,7 +18,7 @@ const ONEPLUS_LANDSCAPE: egui::Vec2 = egui::vec2(800.0, 360.0);
 /// Every phone size, with the one the device test failed on.
 const TOUCH_PHONES: [egui::Vec2; 5] = [PIXEL_PORTRAIT, SMALL_PORTRAIT, PIXEL_LANDSCAPE, SMALL_LANDSCAPE, ONEPLUS_LANDSCAPE];
 /// What the pause menu scrolls (everything but the buttons that leave it).
-const REST_LABELS: [&str; 6] = ["Peaceful", "Hard", "Controls", "Settings", "Your look", "Switch to Creative"];
+const REST_LABELS: [&str; 7] = ["Peaceful", "Hard", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"];
 
 /// The compact layout, forced on: on Android it is always on, whatever the height (a Pixel in
 /// portrait is 412 x 915 points), but a Linux test only gets it under 620 points tall.
@@ -472,6 +472,72 @@ fn a_phone_taps_save_and_quit_and_resume() {
 }
 
 #[test]
+fn phone_and_four_by_three_performance_controls_are_reachable_without_a_keyboard() {
+    use crate::play_timing::PlayTiming;
+    use web_time::{Duration, Instant};
+    for size in [egui::vec2(766.0, 336.0), SMALL_PORTRAIT, egui::vec2(640.0, 480.0), egui::vec2(480.0, 640.0)] {
+        let mut rig = PauseRig::phone(size, false);
+        rig.reveal_by_touch("Performance");
+        rig.touch_tap("Performance");
+        assert_eq!(rig.clicked, PAUSE_OPEN_PERFORMANCE);
+
+        let ctx = phone_ctx();
+        let frame = |timing: &mut PlayTiming, events| {
+            let input = egui::RawInput { screen_rect: Some(screen_of(size)), events, ..Default::default() };
+            let mut clicked = -1;
+            let output = ctx.run(input, |ctx| {
+                if let Some(action) = timing.route.panel(ctx).filter(|&action| action != -1) {
+                    clicked = action;
+                }
+            });
+            (output, clicked)
+        };
+        let tap = |timing: &mut PlayTiming, label: &str| {
+            let (out, _) = frame(timing, vec![]);
+            assert!(on_screen(&out, size, label), "{label} at {size:?} in {:?}", texts(&out));
+            let at = placed(&out, label).unwrap().0.center();
+            let mut clicked = -1;
+            for events in touch_events::tap(at) {
+                let (_, action) = frame(timing, events);
+                if action != -1 {
+                    clicked = action;
+                }
+            }
+            clicked
+        };
+        let mut timing = PlayTiming::default();
+        timing.route.inspect();
+        let (intro, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&intro, size, "Back"));
+        assert_eq!(tap(&mut timing, "Start 10 min run"), PAUSE_START_RUN);
+        timing.reset();
+        timing.route.start();
+        timing.route.display((2400, 1080), (1600, 720));
+        let now = Instant::now();
+        timing.frame(now);
+        timing.tick(Duration::from_millis(43), true);
+        timing.frame(now + Duration::from_millis(125));
+        timing.route.interrupt();
+        timing.route.inspect();
+        let (report, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&report, size, "New 10 min run"));
+        assert!(on_screen(&report, size, "Partial run · 0.125 s"));
+        assert_eq!(tap(&mut timing, "View 1 frame over 100 ms"), -1);
+        let (details, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&details, size, "Frames over 100 ms"));
+        assert!(on_screen(&details, size, "#1    0.000 s    125.000000 ms"));
+        // The controller's B button and Android Back also arrive here.
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default(),
+        };
+        frame(&mut timing, vec![escape]);
+        assert!(timing.route.open);
+        assert_eq!(tap(&mut timing, "Back"), -1);
+        assert!(!timing.route.open && !timing.route.running());
+    }
+}
+
+#[test]
 fn quit_without_saving_asks_first_and_the_prompt_is_on_screen_on_every_phone_size() {
     for size in PHONES {
         let mut rig = PauseRig::new(size, false);
@@ -549,7 +615,7 @@ fn a_tall_window_keeps_the_pause_menu_as_it_was() {
 #[test]
 fn every_control_of_the_pause_menu_is_reached_by_a_touch_drag_on_every_phone_size() {
     for size in TOUCH_PHONES {
-        for label in ["Peaceful", "Controls", "Settings", "Your look", "Switch to Creative"] {
+        for label in ["Peaceful", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"] {
             let mut rig = PauseRig::phone(size, false);
             for leave in leave_labels() {
                 assert!(rig.on_screen(&leave), "{leave:?} is not on the {size:?} screen before any scrolling: {:?}", texts(&rig.output));
@@ -984,7 +1050,7 @@ impl HostingRig {
     /// 260 x 42 button, the difficulty buttons in a 60 x 30 one), cut to what clips it.
     fn buttons(&self) -> Vec<(String, egui::Rect)> {
         let mut labels: Vec<String> = leave_labels().to_vec();
-        labels.extend(["Peaceful", "Easy", "Normal", "Hard", "Controls", "Settings", "Your look", "Switch to Creative"].map(String::from));
+        labels.extend(["Peaceful", "Easy", "Normal", "Hard", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"].map(String::from));
         labels
             .into_iter()
             .filter_map(|label| {

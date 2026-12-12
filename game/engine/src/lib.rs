@@ -2921,6 +2921,8 @@ impl GameState {
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
         self.silence_rain();
+        self.play_timing.route.interrupt();
+        self.play_timing.route.open = false;
         self.release_cursor();
         self.touch.set_suspended(true);
         self.skin_panel.open = false;
@@ -3636,8 +3638,8 @@ impl ApplicationHandler for App {
                                         crate::menu::LobbyEscape::Quit => EscAction::Quit,
                                     }
                                 }
-                                // Your look owns Back, including its nested import.
-                                GameMode::Paused { .. } if state.skin_panel.open => EscAction::Ignore,
+                                // These panels own Back, including their nested pages.
+                                GameMode::Paused { .. } if state.skin_panel.open || state.play_timing.route.open => EscAction::Ignore,
                                 GameMode::Paused { .. } => EscAction::Resume,
                                 GameMode::Playing => {
                                     // Layered close: Esc closes the item-search

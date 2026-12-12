@@ -1912,6 +1912,16 @@ impl Renderer {
         self.adapter_device_type
     }
 
+    /// Physical pixels drawn before the UI. Share the offscreen target's
+    /// rounding with the optional local performance report.
+    pub(crate) fn world_render_size(&self) -> (u32, u32) {
+        if self.render_scale >= 0.999 {
+            return (self.width, self.height);
+        }
+        let scaled = |n: u32| (n as f32 * self.render_scale).round().max(1.0) as u32;
+        (scaled(self.width), scaled(self.height))
+    }
+
     /// (Re)build the offscreen world target to match the current size + scale.
     /// At scale 1.0 the offscreen is dropped (direct-to-surface path). Called on
     /// scale change and on resize.
@@ -1922,8 +1932,7 @@ impl Renderer {
             self.offscreen_bind_group = None;
             return;
         }
-        let w = ((self.width as f32) * self.render_scale).round().max(1.0) as u32;
-        let h = ((self.height as f32) * self.render_scale).round().max(1.0) as u32;
+        let (w, h) = self.world_render_size();
         let (cv, dv, bg) = create_offscreen_target(
             &self.device,
             self.format,

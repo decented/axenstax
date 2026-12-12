@@ -3815,6 +3815,10 @@ pub const PAUSE_LEAVE_TRIAL: i32 = 10;
 /// Reopen the controls card (`controls.rs`) over the world. Every pause menu
 /// (normal and Trial). Cross-platform; the card picks the touch or keyboard table.
 pub const PAUSE_OPEN_CONTROLS: i32 = 11;
+/// A local, optional ten-minute measurement. Opening the report never
+/// starts the clock. Starting a run uses the usual Resume path.
+pub const PAUSE_OPEN_PERFORMANCE: i32 = 12;
+pub const PAUSE_START_RUN: i32 = 13;
 /// Player leave: value is 100 + player_index (100 = P1 leaves, 101 = P2 leaves)
 pub const PAUSE_PLAYER_LEAVE_BASE: i32 = 100;
 
@@ -3894,6 +3898,13 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 // Controls, Graphics, Your look, split-screen, creative), which scrolls under
                 // them. A tall window draws both parts, in the order they always had (`All`).
                 let button_width = 260.0;
+                let performance_button = |ui: &mut egui::Ui| {
+                    ui.add(egui::Button::new(egui::RichText::new("Performance").size(16.0).color(TEXT_COLOR))
+                        .min_size(egui::vec2(button_width, 44.0))
+                        .fill(PANEL_BG)
+                        .corner_radius(egui::CornerRadius::same(4)))
+                        .clicked()
+                };
                 let mut body = |ui: &mut egui::Ui, part: PausePart| {
                 let leave = part != PausePart::Rest;
                 let rest = part != PausePart::Leave;
@@ -4064,6 +4075,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         clicked = PAUSE_OPEN_CONTROLS;
                     }
                     }
+                    if rest && performance_button(ui) {
+                        clicked = PAUSE_OPEN_PERFORMANCE;
+                    }
                 } else {
                     // Normal pause menu buttons. Save / Save and Quit reflect the
                     // Stash state so the player sees exactly what will happen.
@@ -4154,6 +4168,10 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                             clicked = PAUSE_CUSTOMISE_SKIN;
                         }
                         ui.add_space(4.0);
+                    }
+
+                    if performance_button(ui) {
+                        clicked = PAUSE_OPEN_PERFORMANCE;
                     }
 
                     // Player leave buttons (only in split-screen)
