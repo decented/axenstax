@@ -5509,11 +5509,15 @@ impl super::GameState {
         ));
         if pidx == 0 {
             self.toast = Some((
-                format!(
-                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                    crate::display_text::plan_name(&plan.name),
-                    mode.label()
-                ),
+                if crate::touch_input::is_touch_device() {
+                    "Select a block and tap Place to fill its glowing space. Tap Steps for materials.".to_owned()
+                } else {
+                    format!(
+                        "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
+                        crate::display_text::plan_name(&plan.name),
+                        mode.label()
+                    )
+                },
                 Instant::now() + std::time::Duration::from_secs(4),
             ));
         }
@@ -9729,7 +9733,8 @@ impl super::GameState {
             });
             self.touch.set_zoom_enabled(zoom);
             self.touch.set_positioning_plan(self.players.first().is_some_and(|p| p.ghost_state.is_some()));
-            self.touch.objective = (self.show_objective || self.active_trial.is_some() || self.scenario.is_some())
+            self.touch.objective = (self.show_objective || self.active_trial.is_some()
+                || self.scenario.is_some() || self.build_guide.is_some())
                 .then_some(self.show_objective);
         }
     }
@@ -13916,10 +13921,14 @@ impl super::GameState {
                             ));
                             if pidx == 0 {
                                 self.toast = Some((
-                                    format!(
-                                        "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        crate::display_text::plan_name(&plan.name)
-                                    ),
+                                    if crate::touch_input::is_touch_device() {
+                                        "Build guide ready. Tap Steps to see what to gather.".to_owned()
+                                    } else {
+                                        format!(
+                                            "Build guide for «{}» laid — gather the blocks shown, then build along.",
+                                            crate::display_text::plan_name(&plan.name)
+                                        )
+                                    },
                                     Instant::now() + Duration::from_secs(4),
                                 ));
                             }
@@ -23495,10 +23504,13 @@ impl super::GameState {
                             });
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }
-                            self.toast = Some((
-                                "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
-                                Instant::now() + Duration::from_secs(4),
-                            ));
+                            // The touch preview already labels Turn, Build and Cancel.
+                            if !crate::touch_input::is_touch_device() {
+                                self.toast = Some((
+                                    "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
+                                    Instant::now() + Duration::from_secs(4),
+                                ));
+                            }
                             // Suppress an unused-variable warning on
                             // `plan` in this branch (the ghost handler
                             // re-fetches the plan each frame from the
@@ -23861,22 +23873,26 @@ impl super::GameState {
                     );
                 }
                 // #9 — build-guide material list + progress panel (local player).
-                if pidx == 0
-                    && let Some(guide) = self.build_guide.as_ref() {
-                        // Survival only: hand the panel the inventory so it can
-                        // call out what you're still short of. In Creative the
-                        // blocks are free, so there's nothing to gather.
-                        let inv = (!self.is_creative)
-                            .then(|| &self.players[pidx].inventory);
+                if pidx == 0 && let Some(guide) = self.build_guide.as_ref() {
+                    if crate::touch_input::is_touch_device() {
+                        // Steps has the full report. Only borrow an unused Trial strip.
+                        if show_trial_line {
+                            crate::hud_ui::guide::draw_badge(
+                                &self.renderer.egui.ctx, &screen.viewport, guide, &self.registry,
+                            );
+                            show_trial_line = false;
+                        }
+                    } else {
                         crate::hud_ui::draw_build_guide_panel(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
                             guide,
                             &self.world,
                             &self.registry,
-                            inv,
+                            (!self.is_creative).then_some(&slot.inventory),
                         );
                     }
+                }
                 // Trials — the live race clock while a trial is running.
                 if pidx == 0 && show_trial_line
                     && let Some(at) = self.active_trial.as_ref() {
@@ -24060,7 +24076,7 @@ impl super::GameState {
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
                     // "Pick a way:" then each route).
                     let touch = crate::touch_input::is_touch_device();
-                    let (title, how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
+                    let (title, mut how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
                         let (_, hint) = if touch {
                             crate::scenario::trial_satoshi_touch(&at.id)
                         } else {
@@ -24131,6 +24147,13 @@ impl super::GameState {
                             String::new(),
                         )
                     };
+                    if touch && let Some(guide) = self.build_guide.as_ref() {
+                        let details = crate::hud_ui::guide::touch_steps(
+                            guide, &self.world, &self.registry,
+                            (!self.is_creative).then_some(&self.players[pidx].inventory),
+                        );
+                        how_to = format!("{details}\n\n{how_to}");
+                    }
                     crate::hud_ui::draw_objective_panel(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -24274,6 +24297,7 @@ impl super::GameState {
                             &screen.viewport,
                             pidx,
                             aiming_wall,
+                            pidx == 0 && self.build_guide.is_some(),
                         );
                     }
                 } else if show_plan_hint && self.players[pidx].ghost_state.is_some() {

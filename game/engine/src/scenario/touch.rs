@@ -59,7 +59,7 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
         ),
         "rail-rider" => (
             "You can lay the railway and take its first ride.",
-            "Tap Place to lay connected rails. Select the cart and tap Place on a rail. Aim at the cart and tap Place to climb in.",
+            "Tap Place to lay connected rails. Select the cart and tap Place on a rail. Choose an empty slot, aim at the cart and tap Place to climb in.",
         ),
         "bucket" => (
             "There’s a dry trough waiting for water. Or would you like to build your own pool?",
@@ -127,7 +127,7 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
         ),
         "follow-the-plan" => (
             "Someone left you a Plan. Let’s turn that glowing outline into a hut, one block at a time.",
-            "Select the Plan and tap Place. Use Turn to rotate, then tap Build and choose Guide me. Fill each glowing space with the matching block.",
+            "Select the Plan, aim at flat ground and tap Place. Choose Place in world. Use Turn to rotate, then tap Build and choose Guide me. Select planks or glass and tap Place to fill each glowing space. Tap Steps for materials.",
         ),
         "fresh-coat" => (
             "Fresh Coat needs a keyboard to open the paint panel.",
@@ -284,13 +284,32 @@ mod tests {
             );
         }
         let (_, plan) = trial_satoshi_touch("follow-the-plan");
-        for action in ["Place", "Turn", "Build", "Guide me"] {
+        for action in ["tap Place", "Place in world", "Turn", "Build", "Guide me", "planks or glass", "Steps"] {
             assert!(plan.contains(action), "missing {action} from {plan}");
         }
         for editor in ["fresh-coat", "bouncer"] {
             let (intro, hint) = trial_satoshi_touch(editor);
             assert!(intro.contains("keyboard") && hint.contains("keyboard"));
         }
+    }
+
+    #[test]
+    fn rail_rider_switches_to_an_empty_slot_before_boarding() {
+        use crate::hands::Hand;
+        use crate::item::MaterialId;
+
+        let rail = scenario::named_builtin_def("rail-rider").unwrap();
+        let mut seat = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 4.0 / 3.0);
+        scenario::provision_all_players(std::slice::from_mut(&mut seat), &rail);
+        seat.hotbar_slot = 1;
+        assert!(seat.consume_one_material_for(Hand::Main, MaterialId::WoodCart));
+        assert!(seat.held_for_use(Hand::Main).is_some(), "the spare cart would dispatch freight");
+        seat.hotbar_slot = 2;
+        assert!(seat.held_for_use(Hand::Main).is_none());
+
+        let (_, hint) = trial_satoshi_touch_for_display(&rail.display_name);
+        assert!(hint.contains("tap Place on a rail. Choose an empty slot"), "{hint}");
+        assert!(hint.contains("tap Place to climb in"), "{hint}");
     }
 
     #[test]
