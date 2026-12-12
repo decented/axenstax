@@ -2533,6 +2533,16 @@ If a departure itself violates the reservation or collides with an existing
 departure, the session cannot save or admit another verified player. Reopen
 the last complete save in that case.
 
+Every attempted return or disk save of a pending player rechecks the
+previous record and its authority. A visitor may have left before
+their first sidecar existed. A present file must be a bounded regular
+record and any existing binding must agree. Imported participants still
+need their proof and durable record, including the original seed where
+applicable. A read error, damaged record or conflicting binding refuses
+that attempt. The host can retry after restoring the original file. A
+failed **initial** read has no such trusted record in memory. Refuse
+admission for that player until the host reopens the world (§04, OC).
+
 The ordinary identity, authority and admission checks still apply. Only
 `JoinAccept` transfers the pending record to a new live seat. A refused join
 keeps it pending. Manual saves, host autosaves, dedicated saves, the clean

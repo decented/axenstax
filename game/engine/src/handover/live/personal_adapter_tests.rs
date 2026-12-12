@@ -209,6 +209,45 @@ fn handover_personal_bootstrap_selects_one_identity_and_never_replays_current_v3
 }
 
 #[test]
+fn a_pending_imported_departure_still_needs_its_manifest_and_record_on_each_retry() {
+    let f = fixture("personal-departure");
+    let mut server = crate::server::GameServer::new(2, "personal".into(), 42);
+    let original = load_or_bootstrap(&f.world, f.key, &f.proof).unwrap().unwrap();
+    let sidecar = path(&f.world, f.key);
+    let record = fs::read(&sidecar).unwrap();
+    let manifest = f.world.join("handover/personal-manifest.dat");
+    let sp = &mut server.players[0];
+    sp.verified_pubkey = Some(f.key);
+    sp.server_simulated = true;
+    sp.enter_world();
+    sp.personal = original.personal;
+    sp.inventory.set_slot(4, Some(ItemStack::new_block(crate::block::GLASS, 6)));
+    server.retain_departure(0).unwrap();
+    server.players[0].connected = false;
+
+    for file in [&manifest, &sidecar] {
+        let bytes = fs::read(file).unwrap();
+        fs::remove_file(file).unwrap();
+        assert!(server.joiner_rows().is_err());
+        server.players[1] = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
+        server.players[1].verified_pubkey = Some(f.key);
+        assert!(server.load_joiner(1).is_none());
+        assert!(server.players[1].personal_read_failed);
+        assert!(server.departures.waiting(f.key));
+        assert!(!server.failed_joiner_reads.contains(&f.key));
+        assert!(!file.exists());
+        fs::write(file, bytes).unwrap();
+    }
+    server.players[1] = crate::server::ServerPlayer::new(glam::Vec3::ZERO);
+    server.players[1].verified_pubkey = Some(f.key);
+    let returning = server.load_joiner(1).unwrap();
+    assert_eq!(returning.window().unwrap().inv.slot(4).unwrap().count, 6);
+    assert_eq!(returning.personal.unwrap().binding.imported(), Some(&f.proof.binding(f.key)));
+    assert_eq!(server.joiner_rows().unwrap().len(), 1);
+    assert_eq!(fs::read(sidecar).unwrap(), record, "checking eligibility cannot publish");
+}
+
+#[test]
 fn handover_personal_missing_wrong_manifest_and_next_context_preflight_are_checked() {
     let f = fixture("personal-proof");
     let saved = load_or_bootstrap(&f.world, f.key, &f.proof)

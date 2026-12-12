@@ -136,23 +136,56 @@ impl GameServer {
         }
     }
 
-    // The ordinary read has checked the world's authority and any imported
-    // participant. Pending bytes cannot introduce a new imported binding.
-    pub(super) fn returning_joiner(&self, key: Key, disk: Option<&JoinerSave>) -> Result<JoinerSave, String> {
-        let rows = self.departures.rows.borrow();
-        let saved = self.departure(key, rows.get(&key).ok_or(CONFLICT)?)?;
-        let binding = |save: &JoinerSave| save.personal.as_ref().map(|p| p.binding.clone());
-        if let Some(old) = disk.and_then(binding) {
-            if binding(&saved) != Some(old) {
+    // This player already proved their history before entering the world.
+    // Recheck the previous generation on *each* return and save. An I/O
+    // failure here refuses this attempt without losing that earlier proof
+    // or lifting the session guard on a failed initial read.
+    fn check_departure(
+        &self,
+        dir: &std::path::Path,
+        proof: Option<&personal::Proof>,
+        key: Key,
+        saved: &JoinerSave,
+        admitting: bool,
+    ) -> Result<(), String> {
+        let binding = saved.personal.as_ref().map(|p| &p.binding);
+        let disk = if let Some(proof) = proof.filter(|p| p.has_participant(key)) {
+            proof.confirm_authority_durable(dir)?;
+            let prior = personal::load_or_bootstrap_unwritten(dir, key, proof)?.ok_or(CONFLICT)?;
+            if prior.personal.is_none() {
                 return Err(CONFLICT.into());
             }
-        } else if let Some(bound) = binding(&saved)
-            && !matches!(bound, crate::progression::GameplayBinding::WorldLocal {
-                scope, player: crate::progression::WorldPlayer::Npub(owner)
-            } if self.world.quest_scope == Some(scope) && owner == key)
+            Some(prior)
+        } else {
+            // A first departure can predate the first sidecar. During a
+            // lent-world save the server's own world can be an empty shell.
+            if let Some(bound) = binding
+                && !matches!(bound, crate::progression::GameplayBinding::WorldLocal {
+                    scope, player: crate::progression::WorldPlayer::Npub(owner)
+                } if *owner == key && (self.world.quest_scope == Some(*scope)
+                    || (!admitting && self.world.quest_scope.is_none())))
+            {
+                return Err(CONFLICT.into());
+            }
+            crate::bounded::read_regular_file(&self.joiner_path(key), super::MAX_JOINER_SAVE_BYTES)
+                .map_err(|_| "A saved player record could not be read. Check the file and retry.")?
+                .as_deref()
+                .map(JoinerSave::decode)
+                .transpose()?
+        };
+        if let Some(prior) = disk.as_ref().and_then(|s| s.personal.as_ref())
+            && binding != Some(&prior.binding)
         {
             return Err(CONFLICT.into());
         }
+        Ok(())
+    }
+
+    pub(super) fn returning_joiner(&self, key: Key) -> Result<JoinerSave, String> {
+        let rows = self.departures.rows.borrow();
+        let saved = self.departure(key, rows.get(&key).ok_or(CONFLICT)?)?;
+        let dir = crate::save::world_dir(&self.world_name);
+        self.check_departure(&dir, personal::proof(&dir)?.as_ref(), key, &saved, true)?;
         Ok(saved)
     }
 
@@ -192,10 +225,12 @@ impl GameServer {
         {
             return Err(CONFLICT.into());
         }
-        let dir = check_disk.then(|| crate::save::world_dir(&self.world_name));
+        let dir = (check_disk && !held.is_empty()).then(|| crate::save::world_dir(&self.world_name));
+        let proof = dir.as_deref().map(personal::proof).transpose()?.flatten();
         for (&key, row) in held.iter() {
             let saved = self.departure(key, row)?;
             let bytes = if let Some(dir) = &dir {
+                self.check_departure(dir, proof.as_ref(), key, &saved, false)?;
                 personal::checked_record(dir, key, &saved)?
             } else {
                 personal::encode_record(key, &saved)?
