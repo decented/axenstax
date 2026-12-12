@@ -1,4 +1,21 @@
-# Saving Millrace under file size pressure
+# Saving under storage pressure
+
+## Browser storage
+
+After installing the Playwright dependencies in `tools/smoke`, run
+`CHROME_BIN=/path/to/chrome npm --prefix tools/smoke run storage`.
+Leave out `CHROME_BIN` to use Playwright's Chromium. The test gives a
+temporary browser profile a 512 KiB origin quota and uses the game's
+IndexedDB code with two pages. All requests stay inside the test.
+
+Check that a 4 MiB replacement and import both fail with a quota error,
+the old bytes and card survive reloading, and the same visit can save
+after the limit is removed. Two tabs saving the same visit must keep
+both results. An old tab saving after deletion must get a recovered
+copy while the deleted name stays free. This checks the storage bridge.
+Also exercise the compiled game, its refusal message and Save and Quit.
+
+## Millrace under file size pressure
 
 Opt in on Linux with system Python 3, ordinary file size limits and a temporary
 filesystem that supports hard links. From `game/engine`, use the checkout’s

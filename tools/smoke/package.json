@@ -6,6 +6,7 @@
   "scripts": {
     "smoke": "node smoke.mjs",
     "loading": "node loading-screen.mjs",
+    "storage": "node world-store.mjs",
     "size": "node bundle-size.mjs"
   },
   "dependencies": {
