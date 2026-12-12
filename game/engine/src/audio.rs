@@ -1,8 +1,8 @@
 //! Audio engine — procedural sound effects for block interaction and movement.
 //!
-//! Eleven synthesised sounds (no audio files exist, anywhere): block break,
+//! Twelve synthesised one-shots and two rain loops. The one-shots are block break,
 //! block place, footstep, explosion, thunder, gem pickup, Genesis Block
-//! fanfare, and the living world's ambience (three birdsong chirps, a cricket
+//! fanfare, a bite of food and the living world's ambience (three birdsong chirps, a cricket
 //! trill). Each is a short recipe of tone / noise layers ([`layers`]) rendered
 //! to mono PCM by the pure [`render_mix`] — the SAME samples on every target.
 //!
@@ -22,7 +22,10 @@
 //!
 //! Spec 05 §11. Footsteps every 0.45 s walking, 0.35 s sprinting.
 
-/// Sample rate every sound is rendered at (mono).
+#[path = "rain_audio.rs"]
+mod rain_audio;
+
+/// Sample rate of the one-shots (mono). Rain caches its own shorter-band loops.
 pub(crate) const SAMPLE_RATE: u32 = 44_100;
 
 /// The sounds the game can request.
@@ -337,6 +340,8 @@ mod native {
     pub struct AudioEngine {
         _stream: Option<rodio::OutputStream>,
         stream_handle: Option<rodio::OutputStreamHandle>,
+        rain: super::rain_audio::Player,
+        rain_levels: [f32; 2],
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -350,19 +355,22 @@ mod native {
                     (None, None)
                 }
             };
-            Self { _stream: stream, stream_handle, gain: 1.0 }
+            Self { _stream: stream, stream_handle, ..Self::new_silent() }
         }
 
-        /// No caller — `new()` already falls back to silent internally on
-        /// init failure, so an explicit silent constructor is redundant today.
-        #[allow(dead_code)]
         pub fn new_silent() -> Self {
-            Self { _stream: None, stream_handle: None, gain: 1.0 }
+            Self { _stream: None, stream_handle: None, gain: 1.0, rain: Default::default(), rain_levels: [0.0; 2] }
         }
 
         /// Apply the persisted master volume (`0..=1`) and mute switch.
         pub fn set_master(&mut self, volume: f32, muted: bool) {
             self.gain = effective_gain(volume, muted);
+            self.set_rain(self.rain_levels);
+        }
+
+        pub(crate) fn set_rain(&mut self, levels: [f32; 2]) {
+            self.rain_levels = levels;
+            self.rain.set(self.stream_handle.as_ref(), levels.map(|g| g * self.gain));
         }
 
         pub fn play_break(&self) { self.play(Sound::Break); }
@@ -417,6 +425,7 @@ mod wasm {
         master: Option<web_sys::GainNode>,
         /// Rendered `AudioBuffer`s, one slot per [`Sound`] (filled lazily).
         buffers: RefCell<Vec<Option<web_sys::AudioBuffer>>>,
+        rain: super::rain_audio::Player,
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -462,6 +471,7 @@ mod wasm {
                 ctx,
                 master,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
+                rain: Default::default(),
                 gain: 1.0,
             }
         }
@@ -472,6 +482,7 @@ mod wasm {
                 ctx: None,
                 master: None,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
+                rain: Default::default(),
                 gain: 1.0,
             }
         }
@@ -482,6 +493,16 @@ mod wasm {
             if let Some(master) = &self.master {
                 master.gain().set_value(self.gain);
             }
+            if self.gain == 0.0 {
+                self.set_rain([0.0; 2]);
+            }
+        }
+
+        pub(crate) fn set_rain(&mut self, levels: [f32; 2]) {
+            let output = self.ctx.as_ref().zip(self.master.as_ref()).filter(|(ctx, _)| {
+                self.gain > 0.0 && levels != [0.0; 2] && ctx.state() == web_sys::AudioContextState::Running
+            });
+            self.rain.set(output, levels);
         }
 
         pub fn play_break(&self) { self.play(Sound::Break); }

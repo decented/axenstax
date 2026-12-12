@@ -73,7 +73,7 @@ pub struct Particle {
     pub gravity: f32,
     /// 0 = no drag, 1 = full [`DRAG_PER_SEC`].
     pub drag: f32,
-    /// Dies on crossing below this Y (rain hits a roof / the ground).
+    /// Dies on crossing below this Y (snow, splashes).
     pub kill_y: f32,
     /// Smoke-style growth: size multiplier per second (0 = constant size).
     pub grow: f32,
@@ -466,9 +466,9 @@ impl ParticleSystem {
         });
     }
 
-    /// One rain streak: spawned high, falls fast, dies at `kill_y` (the first
-    /// solid surface below the spawn point — roofs shelter).
-    pub fn rain_streak(&mut self, spawn: Vec3, kill_y: f32) {
+    /// One rain streak. The live column check in `tick_world` keeps it
+    /// out of shelter, including on its first frame.
+    pub fn rain_streak(&mut self, spawn: Vec3) {
         self.spawn(Particle {
             pos: spawn,
             vel: Vec3::new(0.0, -RAIN_FALL, 0.0),
@@ -479,7 +479,7 @@ impl ParticleSystem {
             tex_layer: block::TEX_PARTICLE_STREAK,
             gravity: 0.0,
             drag: 0.0,
-            kill_y,
+            kill_y: f32::MIN,
             grow: 0.0,
             blink: 0.0,
         });
@@ -505,11 +505,27 @@ impl ParticleSystem {
 
     // ── Simulation + instance build ────────────────────────────────────
 
-    /// Advance the pool by `dt` seconds (call per frame; clamp dt upstream).
-    /// `solid_at` kills particles that fly into solid geometry — chips stop at
-    /// walls, smoke dies at ceilings (previously only the `kill_y` floor plane
-    /// existed). Pass `|_, _, _| false` for a free-space sim (tests).
-    pub fn tick(&mut self, dt: f32, solid_at: impl Fn(i32, i32, i32) -> bool) {
+    /// A fast drop can skip a whole cell in a slow frame. Check the
+    /// column above its lower edge so no drop survives below a new roof.
+    pub(crate) fn tick_world(
+        &mut self,
+        dt: f32,
+        world: &crate::world::World,
+        registry: &block::BlockRegistry,
+        raining: bool,
+    ) {
+        self.tick(dt, |p| {
+            if p.tex_layer == block::TEX_PARTICLE_STREAK {
+                !raining || !crate::rain::exposed(world, registry, p.pos - Vec3::Y * p.size)
+            } else {
+                let cell = p.pos.floor().as_ivec3();
+                registry.is_solid(world.get_block(cell.x, cell.y, cell.z))
+            }
+        });
+    }
+
+    /// Advance the pool by `dt` seconds (call per frame, clamp dt upstream).
+    fn tick(&mut self, dt: f32, collides: impl Fn(&Particle) -> bool) {
         let mut i = 0;
         while i < self.pool.len() {
             let p = &mut self.pool[i];
@@ -521,13 +537,7 @@ impl ParticleSystem {
             if p.grow > 0.0 {
                 p.size += p.size * p.grow * dt;
             }
-            let dead = p.life <= 0.0
-                || p.pos.y < p.kill_y
-                || solid_at(
-                    p.pos.x.floor() as i32,
-                    p.pos.y.floor() as i32,
-                    p.pos.z.floor() as i32,
-                );
+            let dead = p.life <= 0.0 || p.pos.y < p.kill_y || collides(p);
             if dead {
                 self.pool.swap_remove(i);
             } else {
@@ -618,15 +628,41 @@ mod tests {
     #[test]
     fn particles_expire_by_life_and_by_kill_y() {
         let mut ps = ParticleSystem::new();
-        ps.rain_streak(Vec3::new(0.0, 20.0, 0.0), 10.0);
+        ps.snow_flake(Vec3::new(0.0, 10.5, 0.0), 10.0, 1);
         ps.burst_chips(Vec3::ZERO, [0.5; 3], 1, 7);
         assert_eq!(ps.live(), 2);
-        // 1 s: the streak (fall 22 b/s) crosses kill_y=10; the chip (max
+        // 1 s: the flake crosses kill_y=10; the chip (max
         // life 0.8s) times out.
         for _ in 0..60 {
-            ps.tick(1.0 / 60.0, |_, _, _| false);
+            ps.tick(1.0 / 60.0, |_| false);
         }
         assert_eq!(ps.live(), 0, "both expiry paths fire");
+    }
+
+    #[test]
+    fn rain_checks_tall_and_new_roofs_without_hiding_the_view_outside() {
+        let registry = block::BlockRegistry::new();
+        for level in [ParticleLevel::Full, ParticleLevel::Reduced] {
+            let mut world = crate::world::World::new();
+            let mut ps = ParticleSystem::new();
+            ps.set_cap(level);
+            world.set_block(0, 110, 0, block::GLASS);
+            for x in 0..3 {
+                ps.rain_streak(Vec3::new(x as f32 + 0.5, 74.0, 0.5));
+            }
+            ps.tick_world(0.01, &world, &registry, true);
+            assert_eq!(ps.live(), 2, "a tall ceiling stops a drop born underneath it");
+            world.set_block(1, 72, 0, block::STONE);
+            ps.tick_world(0.1, &world, &registry, true);
+            assert_eq!(ps.live(), 1, "a slow frame cannot skip through a newly placed roof");
+            assert_eq!(ps.pool[0].pos.x, 2.5);
+            world.set_block(2, 90, 0, block::STONE);
+            ps.tick_world(0.01, &world, &registry, true);
+            assert_eq!(ps.live(), 0, "a new roof clears rain already beneath it");
+            ps.rain_streak(Vec3::new(3.5, 74.0, 0.5));
+            ps.tick_world(0.01, &world, &registry, false);
+            assert_eq!(ps.live(), 0, "clearing the weather stops the last few drops");
+        }
     }
 
     #[test]
@@ -663,11 +699,11 @@ mod tests {
         for (x, y) in ia.iter().zip(ib.iter()) {
             assert_eq!(x.pos, y.pos);
         }
-        a.tick(0.25, |_, _, _| false);
+        a.tick(0.25, |_| false);
         let mut later = Vec::new();
         a.instances(|_, _, _| 15, &mut later);
         assert!(later.iter().zip(ia.iter()).all(|(l, f)| l.pos[1] > f.pos[1]), "flame rises");
-        a.tick(1.5, |_, _, _| false);
+        a.tick(1.5, |_| false);
         assert_eq!(a.live(), 0, "and is gone within two seconds");
     }
 
@@ -690,7 +726,7 @@ mod tests {
         );
         // Bolt sparks die fast (the flash carries the drama, not lingering dots).
         for _ in 0..30 {
-            ps.tick(1.0 / 60.0, |_, _, _| false);
+            ps.tick(1.0 / 60.0, |_| false);
         }
         assert_eq!(ps.live(), 0, "bolt gone within half a second");
     }
@@ -700,7 +736,7 @@ mod tests {
         let mut ps = ParticleSystem::new();
         ps.burst_chips(Vec3::new(0.5, 10.5, 0.5), [1.0; 3], 4, 3);
         // Everything above y=10 counts as solid → chips die on first tick.
-        ps.tick(0.05, |_, y, _| y >= 10);
+        ps.tick(0.05, |p| p.pos.y >= 10.0);
         assert_eq!(ps.live(), 0, "chips fly into the wall and die");
     }
 
@@ -738,7 +774,7 @@ mod tests {
         let p_life = {
             let mut l = 0.0;
             for _ in 0..2000 {
-                ps.tick(0.001, |_, _, _| false);
+                ps.tick(0.001, |_| false);
                 let mut now = Vec::new();
                 ps.instances(|_, _, _| 15, &mut now);
                 if now.is_empty() {
@@ -761,7 +797,7 @@ mod tests {
         ps.burst_smoke(Vec3::ZERO, 4, 5);
         let mut before = Vec::new();
         ps.instances(|_, _, _| 15, &mut before);
-        ps.tick(0.5, |_, _, _| false);
+        ps.tick(0.5, |_| false);
         let mut after = Vec::new();
         ps.instances(|_, _, _| 15, &mut after);
         assert_eq!(before.len(), 4);

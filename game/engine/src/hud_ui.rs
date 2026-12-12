@@ -287,20 +287,35 @@ pub fn draw_rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
+    rain: crate::rain::View,
     legacy_streaks: bool,
 ) {
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
+    let bounds = egui::Rect::from_min_size(egui::pos2(vp.x, vp.y), egui::vec2(vp.width, vp.height));
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new("rain_overlay"),
-    ));
-    // Overcast tint across the viewport.
-    painter.rect_filled(
-        egui::Rect::from_min_size(egui::pos2(vp.x, vp.y), egui::vec2(vp.width, vp.height)),
-        0.0,
-        egui::Color32::from_rgba_unmultiplied(40, 55, 80, 26),
-    );
+    )).with_clip_rect(bounds);
+    // The storm remains visible outside the shelter. Let the local fire
+    // keep more of its warmth when the player steps under cover.
+    let tint = if rain.covered { 10 } else { 26 };
+    painter.rect_filled(bounds, 0.0, egui::Color32::from_rgba_unmultiplied(40, 55, 80, tint));
+    if rain.covered {
+        // The same short cue at every detail level, including with no
+        // audio device. Keep it inside this seat and clear of the reticle.
+        if rain.show_cue() {
+            let safe = bounds.intersect(ctx.content_rect());
+            let text = painter.layout_no_wrap(
+                "Under cover".to_string(), egui::FontId::proportional(14.0), egui::Color32::WHITE,
+            );
+            let centre = egui::pos2(safe.center().x, safe.top() + safe.height() * 0.26);
+            let rect = egui::Rect::from_center_size(centre, text.size() + egui::vec2(18.0, 8.0));
+            painter.rect_filled(rect, 6.0, egui::Color32::from_black_alpha(196));
+            painter.galley(centre - text.size() * 0.5, text, egui::Color32::WHITE);
+        }
+        return;
+    }
     // Falling streaks — deterministic per-streak x + speed, animated by `tick`.
     // Since 2026-07-05 real 3D rain particles replace these; the 2D streaks
     // only draw when particles are Off (`legacy_streaks`). The overcast tint
