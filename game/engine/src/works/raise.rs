@@ -624,9 +624,17 @@ pub fn rebuild_halos(world: &mut World) {
 /// The gift a raised Work `id` of `place` gives now (for S12b): its size, while the Work stands (its row, its
 /// stone) and the Place is this one and alive. `None` for a lost stone, a quiet Place, or a later Place at the key.
 pub fn live_gift(world: &World, place: PlaceKey, id: u8) -> Option<u8> {
+    live_gift_at(world, place, id, None)
+}
+
+/// An indexed caller can skip the search. Still verify that the row is this Place's current Work.
+pub(super) fn live_gift_at(world: &World, place: PlaceKey, id: u8, row: Option<usize>) -> Option<u8> {
     let p = world.places.places.get(&place).filter(|p| !p.removed() && p.alive())?;
-    let at = world.works.find(place, p.incarnation, id)?;
-    let w = world.works.get(at).filter(|w| !w.under_way())?;
+    let at = row.or_else(|| world.works.find(place, p.incarnation, id))?;
+    let w = world.works.get(at)?;
+    if w.id != id || w.place != place || w.incarnation != p.incarnation || w.under_way() {
+        return None;
+    }
     (world.get_block(w.stone.0, w.stone.1, w.stone.2) == block::WORK_STONE).then_some(w.size)
 }
 

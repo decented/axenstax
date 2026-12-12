@@ -152,6 +152,7 @@ mod chunk_record_lint; // Tier 3 S3 C4 — a chunk file is read and written thro
 mod chunk_records; // Tier 3 S3 C4 — free provenance in every chunk file: the writers, readers, binders, interrupted saves.
 pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
+mod irrigation; // W §3.7 — a live Aqueduct helps its neighbours through a crop loss and a restart.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.
 mod free_provenance; // Tier 3 S3 C3 — free placement, free break, lifetime of the free bit on the local paths.
 mod plan_paid_cells; // Tier 3 S3 C3b — a Plan build pays per cell: the list, the stamp, the cancel and the slip.

@@ -159,6 +159,8 @@ pub struct CellIndex {
     guarded: ahash::AHashSet<Cell>,
     /// S9-6 — the garden's index (`works::garden::GardenIndex`): the Works in their Grown step.
     pub garden: super::garden::GardenIndex,
+    /// Raised Aqueducts. Independent of the busy check for block writes.
+    pub(super) irrigation: super::irrigation::Index,
 }
 
 impl CellIndex {
@@ -234,7 +236,8 @@ pub fn reindex(world: &mut World) {
     let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
     let guarded = super::sockets::guarded_cells(world);
     let garden = std::mem::take(&mut world.works_cells.garden);
-    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default() };
+    let irrigation = super::irrigation::Index::new(world);
+    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default(), irrigation };
     // S9-6 — and the garden's (a Work still in its Grown step keeps its verified bits).
     super::garden::reindex(world, garden);
     // S9-7 — and the halos of the raised Works (the gift), with their bucket index.

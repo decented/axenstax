@@ -105,6 +105,7 @@ pub struct WorldReads<'a> {
     census: OnceCell<Census>,
     feasts: OnceCell<Vec<(i32, i32, u8)>>,
     commons: OnceCell<Vec<CommonsArea>>,
+    pub(crate) irrigation: crate::works::irrigation::Snapshot,
 }
 
 impl<'a> WorldReads<'a> {
@@ -134,6 +135,7 @@ impl<'a> WorldReads<'a> {
             census: OnceCell::new(),
             feasts: OnceCell::new(),
             commons: OnceCell::new(),
+            irrigation: Default::default(),
         }
     }
 
@@ -280,6 +282,10 @@ impl ScanSource for WorldReads<'_> {
 }
 
 impl StepReads for WorldReads<'_> {
+    fn irrigated(&self, key: PlaceKey) -> bool {
+        self.irrigation.reaches(self.world, key)
+    }
+
     fn day_reads(&self, key: PlaceKey) -> DayReads {
         let mut shelf_looted = false;
         self.for_each_shelf(key, |meta| shelf_looted |= crate::shelf::is_looted(meta));
