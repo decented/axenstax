@@ -7,6 +7,7 @@
     "smoke": "node smoke.mjs",
     "loading": "node loading-screen.mjs",
     "storage": "node world-store.mjs",
+    "offline": "node pwa.mjs",
     "size": "node bundle-size.mjs"
   },
   "dependencies": {

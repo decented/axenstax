@@ -196,14 +196,41 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
     pack_world_for_export(&meta, save, &scratch, &images)
 }
 
-/// [`strip_secret_from_archive`] for the web build's share (a backup download, a profile bundle), which
-/// also carries none of the browser's writing (Tier 3 books, review finding 3): the web has no persona, so
-/// its signs and books name no writer that a reader could judge
-/// (`world_export::book_writers::strip_unrecorded_writing`). The game's own signs stay.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn strip_for_web_share(compressed: &[u8], title: Option<&str>, description: Option<&str>) -> Result<Vec<u8>, String> {
+/// The lobby can salvage intact chunks or skip a world with a warning.
+/// Before an upgrade, a partial backup could cost the player their only copy.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) enum WebExport {
+    Lobby,
+    UpgradeBackup,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl WebExport {
+    pub(crate) fn check_skipped(self, skipped: usize) -> Result<(), String> {
+        if matches!(self, Self::UpgradeBackup) && skipped > 0 {
+            return Err(format!(
+                "No file downloaded. Could not read {skipped} of your saved worlds. Your worlds are unchanged."
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Apply the same secret, writing and Plan rules on both paths. The web
+/// has no persona to vouch for signs or books. The game's own signs stay.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn strip_for_web_share(
+    compressed: &[u8],
+    title: Option<&str>,
+    description: Option<&str>,
+    path: WebExport,
+) -> Result<Vec<u8>, String> {
     let mut scratch = World::new();
-    let (mut meta, mut save, images) = unpack_world(compressed, &mut scratch)?;
+    let (mut meta, mut save, images) = match path {
+        WebExport::Lobby => unpack_world(compressed, &mut scratch)?,
+        WebExport::UpgradeBackup => unpack_world_to_play(compressed, &mut scratch)?,
+    };
     if let Some(title) = title {
         meta.display_name = title.to_owned();
     }
@@ -399,7 +426,7 @@ fn pack_world_within(
 ///
 /// Lenient about chunks: a chunk member that fails to decode is skipped (the
 /// archive file itself is untouched, so import, backup and replay lose nothing by
-/// it). The web PLAY path uses [`unpack_world_to_play`] instead.
+/// it). Play and the web upgrade backup use [`unpack_world_to_play`] instead.
 pub fn unpack_world(
     compressed: &[u8],
     world: &mut World,
@@ -1159,7 +1186,7 @@ pub(crate) mod tests {
         let blob = archive_with_world_dat(&WorldMeta::new("Harbour"), &old);
         let (_, local, _) = unpack_world_to_play(&blob, &mut World::new()).unwrap();
         assert_eq!(local.works, save.works);
-        let shared = strip_for_web_share(&blob, None, None).unwrap();
+        let shared = strip_for_web_share(&blob, None, None, WebExport::Lobby).unwrap();
         let dat = archive_member(&shared, "world.dat");
         assert_eq!(split_save_footer(&dat).1, Some(90));
         let exported = crate::save::read_world_save(&dat).unwrap();
@@ -1187,8 +1214,10 @@ pub(crate) mod tests {
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
         let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("refused");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
-        let err = strip_for_web_share(&blob, None, None).expect_err("a backup cannot strip a future footer");
-        assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        for path in [WebExport::Lobby, WebExport::UpgradeBackup] {
+            let err = strip_for_web_share(&blob, None, None, path).expect_err("a backup cannot strip a future footer");
+            assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        }
         let err = unpack_world_for_import(&blob, &mut World::new()).err().expect("refused");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
 
@@ -1197,12 +1226,8 @@ pub(crate) mod tests {
         assert_eq!(save.seed, 6);
     }
 
-    /// The web PLAY path (Spec 02 §8.4): a damaged chunk refuses the world, since
-    /// skipping it would regenerate that chunk and the next save would repack the
-    /// record without the original. Import / backup / replay stay lenient — the
-    /// archive file itself is untouched there.
-    #[test]
-    fn play_unpack_refuses_a_damaged_chunk_that_import_skips() {
+    /// Preserve a valid world and edited chunk alongside a broken neighbour.
+    fn archives_with_and_without_damage() -> (Vec<u8>, Vec<u8>) {
         let mut good = World::new();
         good.set_block(3, 64, 5, block::BEDROCK);
         let packed = pack_world(&WorldMeta::new("d"), &minimal_world_save(5), &good, &[]).unwrap();
@@ -1223,7 +1248,38 @@ pub(crate) mod tests {
             }
             ar.finish().unwrap();
         }
-        let blob = gz.finish().unwrap();
+        (gz.finish().unwrap(), packed)
+    }
+
+    #[test]
+    fn web_upgrade_backup_refuses_one_damaged_chunk_and_any_skipped_world() {
+        let (damaged, intact) = archives_with_and_without_damage();
+        let backup = WebExport::UpgradeBackup;
+        let err = strip_for_web_share(&damaged, None, None, backup).unwrap_err();
+        assert_eq!(err, "chunks/1_4_1.chunk is damaged");
+        // A read failure counts towards the total. Refuse before handing
+        // anything to the browser even if every other world could be read.
+        assert_eq!(profile_repack_failure("bank", &err), Ok(()));
+        assert!(backup.check_skipped(1).unwrap_err().contains("Could not read 1 of"));
+        assert!(backup.check_skipped(2).unwrap_err().contains("Could not read 2 of"));
+        backup.check_skipped(0).unwrap();
+
+        for (path, source) in [(backup, &intact), (WebExport::Lobby, &damaged)] {
+            let bytes = strip_for_web_share(source, Some("Bank"), Some("River"), path).unwrap();
+            let mut recovered = World::new();
+            let (meta, _, _) = unpack_world_to_play(&bytes, &mut recovered).unwrap();
+            assert_eq!(meta.display_name, "Bank");
+            assert_eq!(meta.description, "River");
+            assert_eq!(recovered.get_block(3, 64, 5), block::BEDROCK);
+        }
+        WebExport::Lobby.check_skipped(1).expect("lobby salvage stays available");
+    }
+
+    /// The web PLAY path (Spec 02 §8.4) refuses a damaged chunk. Import
+    /// can skip it because the original file stays on disk.
+    #[test]
+    fn play_unpack_refuses_a_damaged_chunk_that_import_skips() {
+        let (blob, packed) = archives_with_and_without_damage();
 
         let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("refused");
         assert_eq!(err, "chunks/1_4_1.chunk is damaged");

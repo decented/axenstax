@@ -11,7 +11,7 @@
 //! The pack/unpack logic and `dedupe_world_name` live in `crate::world_archive`.
 
 #[cfg(target_arch = "wasm32")]
-use crate::world_archive::pack_world;
+use crate::world_archive::{WebExport, pack_world};
 
 #[cfg(target_arch = "wasm32")]
 use crate::world::World;
@@ -306,12 +306,13 @@ pub(crate) struct StoredWorld {
 
 #[cfg(target_arch = "wasm32")]
 impl StoredWorld {
-    fn share(&self) -> Result<Vec<u8>, String> {
+    fn share(&self, path: WebExport) -> Result<Vec<u8>, String> {
         let card = self.card.as_ref();
         crate::world_archive::strip_for_web_share(
             &self.blob,
             card.and_then(|c| c.display_name.as_deref()),
             card.and_then(|c| c.description.as_deref()),
+            path,
         )
     }
 }
@@ -695,7 +696,7 @@ pub async fn export_world_wasm(pubkey: String, name: String) -> Result<String, S
         let blob = load_world_wasm(&pubkey, &name)
             .await?
             .ok_or_else(|| format!("world not found: {name}"))?;
-        let shared = blob.share()?;
+        let shared = blob.share(WebExport::Lobby)?;
         let u8 = Uint8Array::new_with_length(shared.len() as u32);
         u8.copy_from(&shared);
         js_profile_download(format!("{name}.axeworld"), u8)
@@ -728,6 +729,16 @@ fn today_iso() -> String {
     }
 }
 
+/// The update dialogue can offer the normal sanitised guest backup before
+/// the lobby starts. Its bridge permits only version-one reads for this call.
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen]
+pub async fn backup_before_upgrade() -> Result<String, JsValue> {
+    export_profile("local".to_owned(), WebExport::UpgradeBackup)
+        .await
+        .map_err(JsValue::from)
+}
+
 /// Gather EVERYTHING this browser profile holds — every saved world plus the
 /// Trials records — into one `.axeprofile` bundle and download it.
 ///
@@ -740,6 +751,11 @@ fn today_iso() -> String {
 /// (the Trials records are worth carrying on their own) and the message says so.
 #[cfg(target_arch = "wasm32")]
 pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
+    export_profile(pubkey, WebExport::Lobby).await
+}
+
+#[cfg(target_arch = "wasm32")]
+async fn export_profile(pubkey: String, path: WebExport) -> Result<String, String> {
     use crate::profile_bundle::{pack, profile_filename, Entry, EntryKind};
 
     if !bridge_present("axenstax_profile_download") {
@@ -755,7 +771,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
         match load_world_wasm(&pubkey, &e.name).await {
             // A bundle is a file that can be shared: strip the PoP secret
             // (Spec 06 §2.2); the native import gives the world a fresh one.
-            Ok(Some(blob)) => match blob.share() {
+            Ok(Some(blob)) => match blob.share(path) {
                 Ok(bytes) => entries.push(Entry {
                     kind: EntryKind::World,
                     name: e.name.clone(),
@@ -782,6 +798,7 @@ pub async fn export_profile_wasm(pubkey: String) -> Result<String, String> {
             Err(why) => return Err(why),
         }
     }
+    path.check_skipped(skipped)?;
     let worlds = entries.len();
 
     // The Trials store always travels, even when empty — the desktop side
