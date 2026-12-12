@@ -68,6 +68,21 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
+## In development · 0.6.0
+
+**Keep a separate world for this build.** It uses protocol 121 and writes
+save format 90, including on the first autosave. The 0.5.5 build cannot open
+that save. Finish any handover on matching old versions first. Stop the
+game or server and back up the whole world folder before updating. In a
+browser, download a backup in the old version and close all old game tabs.
+See the [upgrade notes](docs/testing/millrace-upgrade.md).
+
+Try [Millrace Crossing](docs/player-guide/millrace-crossing.md) in Survival.
+Build a narrow way home or leave room to fish below the broken span. Later,
+a Town can raise an [Aqueduct](docs/player-guide/great-works.md#the-aqueduct)
+that helps another settlement grow enough Food. The [two-evening
+review](docs/reviews/2026-12-12-valley.md) covers the work in progress.
+
 ## What changes in 0.5.5
 
 Phones and 4:3 tablets get more room to play. The movement stick stays clear of

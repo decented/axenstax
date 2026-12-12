@@ -1,6 +1,6 @@
 # Axe'n'Stax Roadmap
 
-*12 December 2026 · Version 0.5.5 · Protocol 120 · Save format 89*
+*12 December 2026 · 0.6.0 in development · Protocol 121 · Save format 90*
 
 The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Builds 0.5.4 and 0.5.5 share protocol 120. Keep every player and host on this protocol. Neither 0.5.1 nor the 0.5.2 and 0.5.3 tester builds can join. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
@@ -114,9 +114,15 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
 
-### In development after 0.5.5
+### In development for 0.6.0
 
 The [Millrace review](reviews/2026-12-12-valley.md) tracks the next build separately. Its starting world, access settings and tests are in development. The proof is a return visit where the players can use what others made and still see a reason to make something different.
+
+- **Crossing the river.** An optional Survival start puts a working mill, a cart, a broken span, shelter and a fishing landing within walking distance. The Site Board can show two approaches. Players still decide which, if either, to build. [Try the walk](testing/millrace-walk.md).
+- **Sharing abundance.** Raise the [Aqueduct](player-guide/great-works.md#the-aqueduct) to ease the Food needs of other settlements. Ask a first visitor what changed at their Hearth. A second source does not multiply the effect.
+- **Passing on a design.** [Study](testing/plan-study.md) lets a holder compare two complete drawings in their own bag. A plaque copy keeps its existing rights. The proposed Library still needs a decision on Keep construction rights and a record of the first drawing that survives the loss of the last plaque.
+- **Seeing time pass.** Sunlit deciduous crowns follow the age of the world. Check the [seasonal views](testing/canopy.md) against player-built hedges and old worlds without placement history.
+- **Keeping the work.** Protocol 121 tells a guest when water reaches their settlement. Format 90 protects the new Work from being dropped by a reader that only knows the earlier Works. [Back up before opening](testing/millrace-upgrade.md). Earlier builds cannot join or read a save written by this one.
 
 ### What changed in 0.5.5
 
@@ -144,7 +150,7 @@ A Hearth can found a place nine chunk columns across in each direction. New elig
 | Camp | Food goes further, hunger slows and healing speeds up. When Wood follows, eligible wooden blocks cost nothing to place here. |
 | Hamlet | Stone joins Food and Wood. Living Hamlets offer quieter nights under the local protection rules. |
 | Village | Iron follows from Bloomeries. Crews can speed eligible Plan builds for people of the place. |
-| Town | Gas Works help Air turn. Great Works include the Lighthouse and Station. A Station lets more lines run from its place. |
+| Town | Gas Works help Air turn. The Lighthouse takes quiet nights further. The Station runs more lines. The Aqueduct helps other places with Food. |
 
 Sawmills and Stone Mills support Wood and Stone. Free placement requires the right block and yields nothing on breaking. A plaque copy normally uses one Blueprint Paper, waived in Creative or where Wood is free at the plaque. Copies are distinct from Masters. Native Plan files can carry a maker's signed name with permission.
 
