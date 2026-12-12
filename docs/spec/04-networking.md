@@ -5296,7 +5296,12 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   active would be lost). Nothing is queued across sockets; a socket that drops takes its sends with it and the lane
   starts again on a new one; readiness is read from the lane's own socket, never from a buffer shared with other
   relays. Request ids are 128 random bits and a reply must carry exactly the id, so a captured earlier reply cannot
-  answer a later request; a refused `connect` is retried alone. What the signer is asked to sign and the pairing's
+  answer a later request; a refused `connect` is retried alone. Third review (2026-12-11): a lane socket's unsent
+  buffer is capped at 256 KiB and its frames and messages at 512 KiB (a relay that pings and never reads fails only
+  its own socket); the lanes share the request's one task and each gives the others a turn every 32 frames
+  (`FRAMES_PER_TURN`), because a flooding relay's buffered frames never made it wait and starved the healthy relay's
+  answer until the timeout; a request that cannot be built (an oversized `sign_event`) fails at once with its own
+  error before any socket opens. What the signer is asked to sign and the pairing's
   kinds are unchanged. The challenge TTL and the pre-auth wait are 60 s (the signer's own per-request
   wait), so a person has time to approve; a pre-auth slot is held up to 60 s. An older host still frees
   the slot at 30 s. Test: `signet::nip46_link_tests::a_join_is_signed_at_once_when_one_relay_hangs_and_one_refuses`.

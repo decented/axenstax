@@ -2123,6 +2123,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
 - **The pause menu's difficulty row is centred under its label** on every window (laid out at its measured
   width, `menu::difficulty_row_width`); on a desktop it started at the window's left edge. Test:
   `the_difficulty_buttons_are_centred_under_their_label`.
+- **Hint boxes over the hotbar grow upward** (`hud_ui::hotbar_hint_place`, used by `draw_plan_hint` and
+  `draw_ghost_controls`): pinned by their bottom edge 6 points over the hotbar's top, centred, pivot
+  `CENTER_BOTTOM`, wrapping at the view's width less 32 points (160 to 520). The held-Plan wall warning was placed
+  by its top edge (96 points up, 210 left of centre), and wrapped to two lines its second line covered the hotbar.
+  Test: `hud_ui::plan_hint_tests::hotbar_hint_sits_over_the_hotbar_and_grows_upward`.
+- **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
+  a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it
   covers no pause button, open or shut. The short, wide phone's scrolling column grows to 460 points to hold it.
   Tests: `the_hosting_panel_covers_no_pause_button_open_or_shut`, `the_first_tap_on_save_and_quit_while_hosting_saves`.

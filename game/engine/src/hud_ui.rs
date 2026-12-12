@@ -139,25 +139,42 @@ pub fn plan_hint_text(aiming_at_wall: bool) -> &'static str {
 /// time a kid experimented; this stays up while the plan is in hand.)
 pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - 210.0,
-        vp.y + vp.height - 96.0,
-    );
+    let (anchor, wrap_w) = hotbar_hint_place(vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
-        .fixed_pos(origin)
+        .fixed_pos(anchor)
+        .pivot(egui::Align2::CENTER_BOTTOM)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style())
                 .fill(egui::Color32::from_rgba_premultiplied(12, 12, 16, 210))
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(plan_hint_text(aiming_at_wall))
-                            .size(14.0)
-                            .color(egui::Color32::from_rgb(255, 220, 140)),
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(plan_hint_text(aiming_at_wall))
+                                .size(14.0)
+                                .color(egui::Color32::from_rgb(255, 220, 140)),
+                        )
+                        .wrap(),
                     );
                 });
         });
+}
+
+/// The gap between a hint box over the hotbar and the hotbar's top edge.
+const HOTBAR_HINT_GAP: f32 = 6.0;
+
+/// Where a hint box over the hotbar goes (the held-Plan hint, the ghost placer's keys), in points: the
+/// bottom-centre anchor for an `Align2::CENTER_BOTTOM` pivot and the width its text wraps at. Pinned by its
+/// bottom edge just over the hotbar, so a hint that wraps grows upward, never down over the hotbar.
+/// Device check 2026-12-11: the wall warning wrapped to two lines from a fixed top and its second line
+/// covered the hotbar's top edge.
+fn hotbar_hint_place(vp: ViewportPts) -> (egui::Pos2, f32) {
+    let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
+    let anchor = egui::pos2(vp.x + vp.width / 2.0, hotbar_top - HOTBAR_HINT_GAP);
+    let wrap_w = (vp.width - 32.0).clamp(160.0, 520.0);
+    (anchor, wrap_w)
 }
 
 /// The ghost placer's one line, its keys as bound.
@@ -195,28 +212,33 @@ pub fn draw_ghost_controls(
     quote_line: Option<&str>,
 ) {
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - 180.0,
-        vp.y + vp.height - if quote_line.is_some() { 120.0 } else { 96.0 },
-    );
+    let (anchor, wrap_w) = hotbar_hint_place(vp);
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
-        .fixed_pos(origin)
+        .fixed_pos(anchor)
+        .pivot(egui::Align2::CENTER_BOTTOM)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
             egui::Frame::popup(&ctx.global_style())
                 .fill(egui::Color32::from_rgba_premultiplied(12, 12, 16, 210))
                 .show(ui, |ui| {
-                    ui.label(
-                        egui::RichText::new(ghost_controls_text(keys))
-                            .size(14.0)
-                            .color(egui::Color32::LIGHT_GRAY),
+                    ui.set_max_width(wrap_w);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(ghost_controls_text(keys))
+                                .size(14.0)
+                                .color(egui::Color32::LIGHT_GRAY),
+                        )
+                        .wrap(),
                     );
                     if let Some(line) = quote_line {
-                        ui.label(
-                            egui::RichText::new(line)
-                                .size(14.0)
-                                .color(egui::Color32::from_rgb(230, 220, 150)),
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(line)
+                                    .size(14.0)
+                                    .color(egui::Color32::from_rgb(230, 220, 150)),
+                            )
+                            .wrap(),
                         );
                     }
                 });
@@ -3514,6 +3536,23 @@ mod tests {
 #[cfg(test)]
 mod plan_hint_tests {
     use super::*;
+
+    /// Device check 2026-12-11: the wall warning wrapped from a fixed top and covered the hotbar. The hint box
+    /// is pinned by its bottom edge over the hotbar (so a wrap grows upward), below the held item's name row,
+    /// centred, and wraps inside its viewport, on a phone, a desktop and a split-screen half.
+    #[test]
+    fn hotbar_hint_sits_over_the_hotbar_and_grows_upward() {
+        for (w, h) in [(800.0_f32, 360.0_f32), (1920.0, 1080.0), (960.0, 540.0), (400.0, 300.0)] {
+            let vp = ViewportPts { x: 10.0, y: 20.0, width: w, height: h };
+            let (anchor, wrap_w) = hotbar_hint_place(ViewportPts { ..vp });
+            let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
+            let stack = hud_stack(ViewportPts { ..vp }, hud_scale(vp.width));
+            assert!(anchor.y < hotbar_top, "{w}x{h}: the hint's bottom is over the hotbar");
+            assert!(anchor.y > stack.name_y, "{w}x{h}: and under the held item's name row");
+            assert!((anchor.x - (vp.x + vp.width / 2.0)).abs() < 0.01, "{w}x{h}: centred");
+            assert!(wrap_w <= vp.width - 32.0 || wrap_w == 160.0, "{w}x{h}: it wraps inside the viewport");
+        }
+    }
 
     #[test]
     fn plan_hint_warns_about_the_wall_overload() {

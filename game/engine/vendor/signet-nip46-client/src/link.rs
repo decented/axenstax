@@ -35,6 +35,7 @@ use nostr::nips::nip46::{NostrConnectMessage, NostrConnectRequest, ResponseResul
 use nostr::prelude::*;
 use nostr::secp256k1::rand::RngCore;
 use tokio::sync::OnceCell;
+use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::Error;
@@ -43,6 +44,28 @@ use crate::Error;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a lane waits before trying a relay again after its socket failed or closed.
 const RETRY_AFTER: Duration = Duration::from_millis(500);
+/// The most a lane's socket holds unsent (third review, 2026-12-11): tungstenite's default is
+/// unlimited, and it queues a Pong for every Ping it reads, so a relay that pings and never
+/// reads would grow it for the whole request. Past this the socket fails and the lane starts
+/// again. A request is a few KiB.
+const MAX_WRITE_BUFFER: usize = 256 * 1024;
+/// The largest frame and message a lane reads. A reply is a few KiB; anything bigger is junk.
+const MAX_MESSAGE: usize = 512 * 1024;
+
+/// A lane gives the others a turn after this many frames. Every lane of a request runs on
+/// one task, and a socket whose frames are already buffered never waits, so without this a
+/// relay that floods (third review's test, 2026-12-11: 600,000 junk events in 8 s) kept the
+/// task to itself and a healthy relay's answer was never read before the timeout.
+const FRAMES_PER_TURN: u32 = 32;
+
+/// A lane socket's limits ([`MAX_WRITE_BUFFER`], [`MAX_MESSAGE`]).
+fn socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .write_buffer_size(0)
+        .max_write_buffer_size(MAX_WRITE_BUFFER)
+        .max_message_size(Some(MAX_MESSAGE))
+        .max_frame_size(Some(MAX_MESSAGE))
+}
 
 /// A live link to one remote signer over the session's relays.
 #[derive(Debug)]
@@ -111,19 +134,29 @@ impl Link {
 
     /// The request event for `msg`, built afresh (a new encryption, so a new event id: a
     /// copy sent again on a new socket is not taken by a relay as a duplicate).
-    fn request_event(&self, msg: &NostrConnectMessage) -> Option<Event> {
-        EventBuilder::nostr_connect(&self.app_keys, self.remote, msg.clone()).and_then(|b| b.sign_with_keys(&self.app_keys)).ok()
+    /// A failure here is local (encryption or signing), never the relay's: it ends the
+    /// request with its own error at once, and is never retried as a socket failure.
+    fn request_event(&self, msg: &NostrConnectMessage) -> Result<Event, Error> {
+        EventBuilder::nostr_connect(&self.app_keys, self.remote, msg.clone())
+            .and_then(|b| b.sign_with_keys(&self.app_keys))
+            .map_err(|e| Error::Signer(format!("could not build the request: {e}")))
     }
 
     /// One socket of a lane: subscribe, wait for this socket's `EOSE`, send the request on
     /// this socket, then read this socket for the reply. `None` when the socket failed,
-    /// closed or the relay closed the subscription.
+    /// closed or the relay closed the subscription; `Some(Reply::Error)` when the request
+    /// could not be built (a local failure, not retried).
     async fn lane_once(&self, url: &RelayUrl, msg: &NostrConnectMessage, id: &str) -> Option<Reply> {
-        let (mut ws, _) = tokio::time::timeout(OPEN_TIMEOUT, tokio_tungstenite::connect_async(url.as_str())).await.ok()?.ok()?;
+        let (mut ws, _) = tokio::time::timeout(OPEN_TIMEOUT, tokio_tungstenite::connect_async_with_config(url.as_str(), Some(socket_config()), false)).await.ok()?.ok()?;
         let req = ClientMessage::req(self.sub_id.clone(), self.reply_filter());
         ws.send(Message::Text(req.as_json().into())).await.ok()?;
         let mut sent = false;
+        let mut frames = 0u32;
         while let Some(frame) = ws.next().await {
+            frames = frames.wrapping_add(1);
+            if frames % FRAMES_PER_TURN == 0 {
+                tokio::task::yield_now().await;
+            }
             let text = match frame.ok()? {
                 Message::Text(t) => t,
                 Message::Close(_) => return None,
@@ -133,7 +166,10 @@ impl Link {
             match message {
                 RelayMessage::EndOfStoredEvents(sub) if *sub == self.sub_id && !sent => {
                     // The subscription is active on this socket: the request goes out on it.
-                    let event = self.request_event(msg)?;
+                    let event = match self.request_event(msg) {
+                        Ok(event) => event,
+                        Err(e) => return Some(Reply::Error(e.to_string())),
+                    };
                     ws.send(Message::Text(ClientMessage::event(event).as_json().into())).await.ok()?;
                     sent = true;
                 }
@@ -167,6 +203,9 @@ impl Link {
         }
         let id = fresh_request_id();
         let msg = NostrConnectMessage::Request { id: id.clone(), method: req.method(), params: req.params() };
+        // Built once up front so a local failure (an oversized request, a bad key) is
+        // reported as itself, before any socket opens.
+        self.request_event(&msg)?;
         let mut lanes: FuturesUnordered<_> = self.relays.iter().map(|url| self.lane(url, &msg, &id)).collect();
         match tokio::time::timeout(self.timeout, lanes.next()).await {
             Ok(Some(Reply::Result(result))) => Ok(result),
@@ -309,6 +348,8 @@ mod relay_tests {
         connections: AtomicUsize,
         /// A request reached the signer on a connection where no `REQ` had come first.
         event_before_req: AtomicUsize,
+        /// A request reached the signer on a connection before that connection's `EOSE` was sent.
+        event_before_eose: AtomicUsize,
         sub_ids: Mutex<Vec<String>>,
         connects: AtomicUsize,
     }
@@ -329,6 +370,10 @@ mod relay_tests {
         refuse_first_connect: bool,
         /// Before answering `get_public_key`, replay this earlier reply (another id, another key).
         replay: Option<Event>,
+        /// Hold each `EOSE` back this long after its `REQ` (reading all the while).
+        eose_delay: Duration,
+        /// Hold each `EOSE` back until this counter (another relay's flood) reaches this many.
+        eose_waits_for: Option<(Arc<AtomicUsize>, usize)>,
     }
 
     fn reply_event(signer: &Keys, to: &PublicKey, id: &str, result: &str) -> Value {
@@ -342,7 +387,34 @@ mod relay_tests {
         let Ok(mut ws) = tokio_tungstenite::accept_async(sock).await else { return };
         let n = rig.seen.connections.fetch_add(1, Ordering::SeqCst);
         let mut subs: Vec<Value> = Vec::new();
-        while let Some(Ok(msg)) = ws.next().await {
+        // The subscriptions this connection has sent `EOSE` for, and the one waiting for its `EOSE`.
+        let mut live: Vec<Value> = Vec::new();
+        let mut pending: Option<(Value, Instant)> = None;
+        loop {
+            let gate_open = |asked: Instant| {
+                asked.elapsed() >= rig.eose_delay
+                    && rig.eose_waits_for.as_ref().map_or(true, |(count, at)| count.load(Ordering::SeqCst) >= *at)
+            };
+            let msg = tokio::select! {
+                frame = ws.next() => match frame {
+                    Some(Ok(msg)) => msg,
+                    _ => return,
+                },
+                _ = tokio::time::sleep(Duration::from_millis(5)), if pending.is_some() => {
+                    let (sub, asked) = pending.clone().expect("pending");
+                    if gate_open(asked) {
+                        pending = None;
+                        if ws.send(Message::Text(json!(["EOSE", sub]).to_string().into())).await.is_err() {
+                            return;
+                        }
+                        live.push(sub);
+                        if rig.drop_after_eose && n == 0 {
+                            return; // closed right after its EOSE, before the request can arrive
+                        }
+                    }
+                    continue;
+                }
+            };
             if rig.drop_first && n == 0 {
                 return; // the connection drops; the lane opens a new one
             }
@@ -362,13 +434,7 @@ mod relay_tests {
                             out.push(json!(["EVENT", a[1], ev]));
                         }
                     }
-                    out.push(json!(["EOSE", a[1]]));
-                    if rig.drop_after_eose && n == 0 {
-                        for frame in out {
-                            let _ = ws.send(Message::Text(frame.to_string().into())).await;
-                        }
-                        return; // closed right after its EOSE, before the request can arrive
-                    }
+                    pending = Some((a[1].clone(), Instant::now()));
                 }
                 Some("EVENT") if a.len() == 2 => {
                     let Ok(ev) = Event::from_json(a[1].to_string()) else { continue };
@@ -376,12 +442,16 @@ mod relay_tests {
                     if ev.kind != Kind::NostrConnect {
                         continue;
                     }
-                    if rig.mute {
-                        continue;
-                    }
                     if subs.is_empty() {
                         // A fast signer answers now, and with no subscription here the answer is lost.
                         rig.seen.event_before_req.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if live.is_empty() {
+                        // The client sent before this connection told it the subscription was active.
+                        rig.seen.event_before_eose.fetch_add(1, Ordering::SeqCst);
+                    }
+                    if rig.mute {
+                        continue;
                     }
                     let plain = nip44::decrypt(rig.signer.secret_key(), &ev.pubkey, &ev.content).expect("decrypt");
                     let msg = NostrConnectMessage::from_json(plain).expect("a NIP-46 message");
@@ -422,6 +492,42 @@ mod relay_tests {
         }
     }
 
+    /// A relay that, once a `REQ` arrives, streams junk events on that subscription without end
+    /// (counting each in `sent`) and never answers anything: a flood under way for the whole request.
+    async fn flood_relay(sent: Arc<AtomicUsize>) -> RelayUrl {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((sock, _)) = listener.accept().await {
+                let sent = sent.clone();
+                tokio::spawn(async move {
+                    let Ok(ws) = tokio_tungstenite::accept_async(sock).await else { return };
+                    let (mut tx, mut rx) = ws.split();
+                    let (sub_tx, sub_rx) = tokio::sync::oneshot::channel::<Value>();
+                    tokio::spawn(async move {
+                        let mut sub_tx = Some(sub_tx);
+                        while let Some(Ok(Message::Text(text))) = rx.next().await {
+                            if let Ok(Value::Array(a)) = serde_json::from_str::<Value>(&text) {
+                                if a.first().and_then(Value::as_str) == Some("REQ") {
+                                    if let Some(t) = sub_tx.take() {
+                                        let _ = t.send(a[1].clone());
+                                    }
+                                }
+                            }
+                        }
+                    });
+                    let Ok(sub) = sub_rx.await else { return };
+                    let junk = EventBuilder::new(Kind::TextNote, "noise").sign_with_keys(&Keys::generate()).unwrap();
+                    let frame = json!(["EVENT", sub, serde_json::from_str::<Value>(&junk.as_json()).unwrap()]).to_string();
+                    while tx.send(Message::Text(frame.clone().into())).await.is_ok() {
+                        sent.fetch_add(1, Ordering::SeqCst);
+                    }
+                });
+            }
+        });
+        RelayUrl::parse(&url).unwrap()
+    }
+
     async fn listen(rig: Arc<Rig>) -> RelayUrl {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -457,6 +563,8 @@ mod relay_tests {
             mute: false,
             refuse_first_connect: false,
             replay: None,
+            eose_delay: Duration::ZERO,
+            eose_waits_for: None,
         }
     }
 
@@ -487,28 +595,81 @@ mod relay_tests {
     /// `EOSE`, and only then carries a fresh copy, so the signer never sees it ahead of a subscription.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_socket_that_drops_after_its_eose_takes_its_request_with_it() {
-        let rig = Arc::new(Rig { drop_after_eose: true, ..rig() });
+        let rig = Arc::new(Rig { drop_after_eose: true, eose_delay: Duration::from_millis(300), ..rig() });
         let good = listen(rig.clone()).await;
         let link = link(&rig, vec![good]);
         let key = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered").expect("the user's key");
         assert_eq!(key, rig.user.public_key());
         assert!(rig.seen.connections.load(Ordering::SeqCst) >= 2, "the first socket dropped");
         assert_eq!(rig.seen.event_before_req.load(Ordering::SeqCst), 0, "no request reached a socket before its REQ");
+        // Third review, finding 3: every EOSE is held back 300 ms while the relay keeps reading, so a client
+        // that sent right after its REQ (not after this socket's EOSE) is caught here.
+        assert_eq!(rig.seen.event_before_eose.load(Ordering::SeqCst), 0, "no request reached a socket before its EOSE");
+    }
+
+    /// The EOSE check above can fail: a client that sends right after its `REQ` is counted. (A fake client
+    /// here, so the rig itself is tested.)
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_rig_catches_a_request_sent_before_its_eose() {
+        let rig = Arc::new(Rig { eose_delay: Duration::from_millis(300), mute: true, ..rig() });
+        let url = listen(rig.clone()).await;
+        let (mut ws, _) = tokio_tungstenite::connect_async(url.as_str()).await.unwrap();
+        let app = Keys::generate();
+        let link = link(&rig, vec![url]);
+        let req = ClientMessage::req(SubscriptionId::new("s"), Filter::new().pubkey(app.public_key()).kind(Kind::NostrConnect).limit(0));
+        ws.send(Message::Text(req.as_json().into())).await.unwrap();
+        let msg = NostrConnectMessage::Request { id: "1".into(), method: NostrConnectRequest::GetPublicKey.method(), params: vec![] };
+        let ev = link.request_event(&msg).unwrap();
+        ws.send(Message::Text(ClientMessage::event(ev).as_json().into())).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(rig.seen.event_before_eose.load(Ordering::SeqCst), 1);
     }
 
     /// Second review, finding 2: one relay floods the link with events; another relay's readiness is read
     /// from its own socket, so it is never lost in a buffer shared with the flood, and the answer comes
-    /// at once.
+    /// at once. Third review, finding 4: the flood streams for the whole request, and the healthy relay
+    /// holds its `EOSE` until 2,000 junk events of the flood have gone out, so the flood is under way.
+    /// (This test found that a flood starved every other lane of the request's one task:
+    /// [`super::FRAMES_PER_TURN`].)
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_flooding_relay_does_not_hide_another_relays_eose() {
-        let good = Arc::new(rig());
-        let flood = Arc::new(Rig { flood: 20_000, mute: true, signer: good.signer.clone(), ..rig() });
-        let (noisy, quiet) = (listen(flood.clone()).await, listen(good.clone()).await);
+        let sent = Arc::new(AtomicUsize::new(0));
+        let good = Arc::new(Rig { eose_waits_for: Some((sent.clone(), 2_000)), ..rig() });
+        let (noisy, quiet) = (flood_relay(sent.clone()).await, listen(good.clone()).await);
         let link = link(&good, vec![noisy, quiet]);
         let started = Instant::now();
-        let key = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered").expect("the user's key");
+        let got = tokio::time::timeout(Duration::from_secs(9), link.user_public_key()).await.expect("answered");
+        let key = got.unwrap_or_else(|e| panic!("{e}; flood sent {}, healthy connections {}", sent.load(Ordering::SeqCst), good.seen.connections.load(Ordering::SeqCst)));
         assert_eq!(key, good.user.public_key());
+        assert!(sent.load(Ordering::SeqCst) >= 2_000, "the flood was under way: {}", sent.load(Ordering::SeqCst));
         assert!(started.elapsed() < Duration::from_secs(5), "took {:?}", started.elapsed());
+    }
+
+    /// Third review, finding 1: a relay that pings and never reads cannot grow a lane's unsent buffer
+    /// without bound; the socket's write buffer is capped and another relay still answers.
+    #[test]
+    fn a_lane_socket_has_bounded_buffers() {
+        let c = super::socket_config();
+        assert_eq!(c.max_write_buffer_size, super::MAX_WRITE_BUFFER);
+        assert_eq!(c.max_message_size, Some(super::MAX_MESSAGE));
+        assert_eq!(c.max_frame_size, Some(super::MAX_MESSAGE));
+        assert!(c.write_buffer_size < c.max_write_buffer_size);
+    }
+
+    /// Third review, finding 2: a request that cannot be built is a local error, reported at once as
+    /// itself, never retried as a socket failure until the timeout.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_request_that_cannot_be_built_fails_at_once() {
+        let rig = Arc::new(rig());
+        let good = listen(rig.clone()).await;
+        let link = Link::new(Keys::generate(), rig.signer.public_key(), vec![good], None, Duration::from_secs(8));
+        // NIP-44 refuses a plaintext over 65,535 bytes: a sign request this big cannot be built.
+        let unsigned = EventBuilder::text_note("a".repeat(70_000)).build(rig.user.public_key());
+        let started = Instant::now();
+        let err = link.round_trip(NostrConnectRequest::SignEvent(unsigned)).await.expect_err("too big to encrypt");
+        assert!(err.to_string().contains("could not build the request"), "{err}");
+        assert_eq!(rig.seen.connections.load(Ordering::SeqCst), 0, "no socket was opened for it");
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     /// Review finding 2: a reply to an earlier request, captured and replayed under the same app key,

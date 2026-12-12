@@ -3927,6 +3927,17 @@ const PAUSE_COLORS: &[egui::Color32] = &[
     egui::Color32::from_rgb(180, 80, 80),    // Quit no save — red
 ];
 
+/// The pause menu's line under "Paused". A joined seat is told it is in the host's world, which the host
+/// saves: the joiner is not sent the world's name, and its local folder name ("remote_game") means nothing
+/// to a player (device check 2026-12-11).
+pub fn pause_world_line(world_name: &str, joined: bool) -> String {
+    if joined {
+        "Joined world: the host saves it".to_string()
+    } else {
+        format!("World: {world_name}")
+    }
+}
+
 /// Draw the pause menu overlay. Returns the button index clicked, or -1.
 /// `confirm_quit` tracks whether the "are you sure?" prompt is showing.
 /// `is_trial` collapses the menu to just Resume / Try Again / Leave — a Trial
@@ -3973,7 +3984,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 );
                 ui.add_space(6.0);
                 ui.label(
-                    egui::RichText::new(format!("World: {world_name}"))
+                    egui::RichText::new(world_name)
                         .size(14.0)
                         .color(SUBTITLE_COLOR),
                 );
@@ -5742,6 +5753,15 @@ mod tests {
         app_feature_copy, plan_lobby_settings, version_line, AppFeature, LobbySettingsPlan,
         SettingsPanelAction,
     };
+
+    /// Device check 2026-12-11: a joined phone's pause menu read "World: remote_game", its local folder.
+    #[test]
+    fn pause_world_line_names_a_world_and_never_a_joined_folder() {
+        assert_eq!(super::pause_world_line("Three Way", false), "World: Three Way");
+        let joined = super::pause_world_line("remote_game", true);
+        assert!(!joined.contains("remote_game"), "{joined}");
+        assert_eq!(joined, "Joined world: the host saves it");
+    }
 
     #[test]
     fn the_version_line_carries_the_crate_version() {

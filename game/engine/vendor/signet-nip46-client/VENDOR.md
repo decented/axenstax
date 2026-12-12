@@ -54,7 +54,10 @@ This is a **pinned, build-time mirror** of the canonical Forgesworn crate:
 > random bits (rust-nostr's are 32), and a reply must come from the remote signer, validly
 > signed, for exactly that id, so a captured earlier reply under the same app key cannot
 > answer a later request. `connect` is sent once per link and retried alone. It sends the same
-> methods, params and connect secret `NostrConnect` did. The `nostr-connect` dependency is
+> methods, params and connect secret `NostrConnect` did. Third review: each socket's unsent
+> buffer is capped (256 KiB) and its frames and messages (512 KiB); a lane yields to the
+> others every 32 frames, as a flooding relay otherwise held the request's one task; a
+> request that cannot be built fails at once. The `nostr-connect` dependency is
 > gone; `nostr` enables `nip44` and `nip46` itself; `tokio-tungstenite` (the engine's version
 > and TLS roots) carries the link's sockets. Tests: `link::tests`, `link::relay_tests`
 > (loopback fake relays: a first socket dropped on its first message, a socket dropped right

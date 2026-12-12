@@ -12277,12 +12277,14 @@ impl super::GameState {
         } else {
             None
         };
+        let joined_seat = self.joined();
         if let GameMode::Paused { ref mut confirm_quit, ref mut confirm_creative } = self.mode {
             // Show display name in pause menu if available
             #[cfg(not(target_arch = "wasm32"))]
             let display_name = crate::save::load_world_meta(&self.world_name).display_name;
             #[cfg(target_arch = "wasm32")]
             let display_name = self.world_name.clone();
+            let display_name = crate::menu::pause_world_line(&display_name, joined_seat);
             let mut raw_input = self.renderer.egui.begin_frame(self.window.winit());
             inject_gamepad_nav(&self.renderer.egui.ctx, &mut raw_input, &self.gamepad);
             self.renderer.egui.ctx.begin_pass(raw_input);
