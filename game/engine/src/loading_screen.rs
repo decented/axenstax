@@ -41,8 +41,11 @@ pub struct LoadingCard {
 }
 
 impl LoadingCard {
-    fn body_for(&self, touch: bool) -> &str {
-        if touch { self.touch.as_deref().unwrap_or(&self.body) } else { &self.body }
+    fn for_device(mut self, touch: bool) -> Self {
+        if touch && let Some(text) = self.touch.take() {
+            self.body = text;
+        }
+        self
     }
 }
 
@@ -126,7 +129,12 @@ pub struct LoadingState {
 
 impl LoadingState {
     pub fn new(world_name: String) -> Self {
-        let cards = parse_cards(CARDS_JSON).unwrap_or_default();
+        Self::for_device(world_name, crate::touch_input::is_touch_device())
+    }
+
+    fn for_device(world_name: String, touch: bool) -> Self {
+        let cards: Vec<_> = parse_cards(CARDS_JSON).unwrap_or_default()
+            .into_iter().map(|card| card.for_device(touch)).collect();
         // Seed the first shuffle off the world name so different worlds open on
         // different tips, but a given world is stable within a session.
         let seed = world_name
@@ -200,7 +208,7 @@ fn paint_loading(ui: &mut egui::Ui, card: Option<&LoadingCard>, progress: f32, s
         [
             line(kind, 12.0, brand::LANTERN),
             line(&card.title, 20.0, Color32::WHITE),
-            line(card.body_for(crate::touch_input::is_touch_device()), 16.0, Color32::from_rgb(208, 220, 216)),
+            line(&card.body, 16.0, Color32::from_rgb(208, 220, 216)),
         ]
     });
     let gap = 16.0 * scale;
@@ -318,14 +326,15 @@ mod tests {
 
     #[test]
     fn touch_loading_tips_describe_the_controls_on_screen() {
-        let cards = parse_cards(CARDS_JSON).unwrap();
-        let see = cards.iter().find(|c| c.title == "See yourself").unwrap();
-        assert!(see.body_for(false).contains("F5"));
-        assert!(see.body_for(true).contains("Tap View"));
-        for card in cards {
-            let tip = card.body_for(true);
+        let keys = LoadingState::for_device("Island".into(), false);
+        let touch = LoadingState::for_device("Island".into(), true);
+        assert_eq!(keys.order, touch.order);
+        let see = keys.cards.iter().position(|c| c.title == "See yourself").unwrap();
+        assert!(keys.cards[see].body.contains("F5"));
+        assert!(touch.cards[see].body.contains("Tap View"));
+        for card in touch.cards {
+            let tip = card.body;
             assert!(!tip.trim().is_empty());
-            assert_eq!(card.body_for(false), card.body);
             for key in ["Press ", "F5", "click", "Ctrl", "Shift", "Esc ", "Space", "scroll wheel", "number keys"] {
                 assert!(!tip.contains(key), "Touch tip {} mentions {key}", card.title);
             }

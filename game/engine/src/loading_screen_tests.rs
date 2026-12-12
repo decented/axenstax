@@ -36,7 +36,6 @@ fn surface(output: &egui::FullOutput, colour: egui::Color32) -> Option<Rect> {
 
 #[test]
 fn every_loading_tip_and_signer_fit_the_usable_surface() {
-    let mut state = LoadingState::new("test".into());
     for (w, h, ppp, touch) in [
         (766.0, 336.0, 3.0, true),
         (866.0, 387.0, 2.75, true),
@@ -50,6 +49,7 @@ fn every_loading_tip_and_signer_fit_the_usable_surface() {
     ] {
         let ctx = Context::default();
         crate::egui_integration::configure_style_for(&ctx, touch);
+        let mut state = LoadingState::for_device("test".into(), touch);
         for i in 0..state.cards.len() {
             state.pos = i;
             let card = state.current_card().unwrap();
