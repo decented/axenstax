@@ -176,7 +176,7 @@ mod tests {
         };
         let mut result = ChestUiResult::default();
         let out = ctx.run_ui(raw, |root| {
-            result = show_chest_dialog(root.ctx(), &chest, &inv, (4, 65, 4), seat, &vp, stops, pad);
+            result = show_chest_dialog(root.ctx(), &chest, &inv, (4, 65, 4), seat, &vp, stops, pad, None);
         });
         (result, out)
     }

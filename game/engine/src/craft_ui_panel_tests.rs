@@ -161,7 +161,7 @@ fn touch_chest_transfers_from_the_ninth_column_in_both_directions_without_a_stop
     inv.set_slot(35, Some(ItemStack::new_material(MaterialId::Coal, 9)));
     for (size, ppp) in SCREENS {
         let mut screen = Screen::new(size, ppp, |ctx, vp| {
-            crate::chest_ui::show_chest_dialog(ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None)
+            crate::chest_ui::show_chest_dialog(ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None, None)
         });
         let close = screen.shown("Close");
         let whole = screen.shown("Move whole stacks");
@@ -297,5 +297,22 @@ fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
             });
             assert_eq!(panel.tap(panel.shown(label)), outcome, "{size:?}");
         }
+    }
+}
+
+#[test]
+fn touch_mill_store_keeps_the_reading_and_first_nine_slots_in_reach() {
+    let chest = ChestData::for_tier(ChestTier::Satori);
+    let inv = Inventory::new();
+    for (size, ppp) in SCREENS {
+        let mut screen = Screen::new(size, ppp, |ctx, vp| {
+            crate::chest_ui::show_chest_dialog(
+                ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None, Some("Sawmill · one whole tree at a time"),
+            )
+        });
+        let heading = screen.shown("Sawmill · one whole tree at a time\nSatori Chest — take from here (72 slots)");
+        let slot = screen.last_column(true);
+        assert!(slot.y > heading.y);
+        assert!(screen.tap(screen.shown("Close")).close_requested);
     }
 }

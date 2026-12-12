@@ -127,7 +127,8 @@ impl crate::GameState {
                 let bag = &self.players[pidx].inventory;
                 let result = if pidx == 0 && matches!(mirror.kind, crate::container_window::ContainerKind::Chest { .. }) {
                     let stops: Vec<_> = mirror.plan_stops.iter().flatten().copied().map(crate::chest_ui::Stop::Joined).collect();
-                    crate::chest_ui::show_chest_dialog(ctx, data, bag, key, pidx, viewport, &stops, self.chest_pad(pidx))
+                    let note = crate::power_ui::mill::store_note(&self.world, key, data);
+                    crate::chest_ui::show_chest_dialog(ctx, data, bag, key, pidx, viewport, &stops, self.chest_pad(pidx), note)
                 } else {
                     crate::chest_ui::show_container_dialog(ctx, mirror.kind.title(), data, bag, key)
                 };

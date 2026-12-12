@@ -68,6 +68,8 @@ pub struct PlayerSlot {
     pub crafting_ui: CraftingUi,
     /// Currently targeted block.
     pub target_block: Option<[i32; 3]>,
+    /// One recent Sawmill grove reading, for this seat’s HUD only.
+    pub(crate) mill_view: crate::power_ui::mill::MillView,
     /// Face normal of targeted block.
     pub target_face: [i32; 3],
     /// Whether this player's cursor is captured (for mouse look). Same
@@ -642,6 +644,7 @@ impl PlayerSlot {
             hotbar_scroll_accum: 0.0,
             crafting_ui: CraftingUi::new(),
             target_block: None,
+            mill_view: Default::default(),
             target_face: [0; 3],
             cursor_captured: false,
             index,

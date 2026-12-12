@@ -866,6 +866,24 @@ eligible tree's exact species and whole batch. Count the current grove mask. Gas
 and keep the charge rule. This is a read only. It never consumes stock or fuel, advances a timer, refreshes
 a stamp, credits a deed or counts the same machine twice. The recount sets `stocked` if any such machine counted.
 
+**Reading the physical mill.** A seat aiming within reach sees one short condition under the mill's name.
+This text fits above the crosshair in that seat's usable viewport, including on touch and at low detail.
+Dialogs, the objective, Plan guidance and transient notices have priority. No new control or sound is required.
+
+On the local authority, check the natural bed, outlet, record, power and space for the next batch. A stocked
+rest requires the same prior production, current readiness and product tests as full stores above, even during
+the ordinary output window. A blocked output gets a separate no-room message. A Sawmill distinguishes too
+few trees of one kind from waiting for a grown tree. Its eligible grove and next batch are sampled only when
+needed and at most once in ten game ticks per seat. A changed output stamp or another targeted mill cannot
+reuse that tree. Other conditions, including a withdrawal from the store, are read afresh.
+
+A joined seat reads the visible blocks only. It can identify missing storage and a bed of the wrong block
+type. It never guesses provenance, power, stock or grove from its local copy or from the Place's aggregate
+cue. An open chest or Commons Shelf window can report the space for cobblestone or a full plank store from
+its own displayed slots, including the host's ordinary container mirror on a joined seat. A partially filled
+Sawmill chest alone cannot prove the next tree will fit. No extra inventory, identity or machine data is sent.
+These readings change no production, capacity or permission. The Hearth reports the Place's state.
+
 **A machine record's life.** It is stamped only by output actually committed to the destination (§5). It is made
 wherever the block's power device is made, and follows the device at every site [D] (S3 spec check, 2026-11-18): the local place and
 break arms in `game_loop.rs` (all of them); `finish_edit_world` (a joiner's accepted edit, Mirror and Strict, where the
