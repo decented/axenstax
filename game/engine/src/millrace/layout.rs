@@ -279,6 +279,73 @@ impl Site<'_> {
         self.post(-7, 10, -3, -1, BIRCH_LOG);
     }
 
+    /// A lower, older way to the landing. The two ends still line up,
+    /// but one of the dark stones on the bed has slipped sideways. Keep
+    /// every water source, the reeds and the way out via the west steps.
+    pub(super) fn west_grove(&mut self) {
+        use crate::block::{BIRCH_LEAVES, DARK_OAK_LEAVES, DARK_OAK_LOG};
+
+        for n in [3, 4] {
+            self.put((-9, 0, n), LIMESTONE);
+        }
+        self.put((-9, -1, 5), BIRCH_PLANKS);
+        for (x, n) in [(-9, 6), (-8, 5)] {
+            self.put((x, -2, n), SLATE);
+            self.put((x, -1, n), BIRCH_LOG);
+        }
+        for n in [6, 10] {
+            self.post(-10, n, -2, -1, SLATE);
+            self.put((-10, 0, n), LIMESTONE);
+        }
+        self.put((-10, 1, 6), STONE_SLAB);
+        for (x, n) in [(-9, 7), (-8, 8), (-9, 9)] {
+            self.put((x, -4, n), SLATE);
+        }
+
+        // Dark oak, spreading low over the remains of the south pier.
+        // Leave the walk at x = -12 open right under the two crowns.
+        self.post(-11, 5, 1, 5, DARK_OAK_LOG);
+        for at in [(-11, 5, 4), (-10, 4, 5), (-9, 4, 5), (-9, 4, 6)] {
+            self.put(at, DARK_OAK_LOG);
+        }
+        self.bough((-9, 4, 6), DARK_OAK_LEAVES);
+        self.bough((-11, 5, 4), DARK_OAK_LEAVES);
+        for at in [(-8, 3, 6), (-9, 3, 7), (-10, 4, 4), (-12, 4, 5)] {
+            self.put(at, DARK_OAK_LEAVES);
+        }
+
+        // The higher birch leans over the path in two steps. Keep one
+        // strip of sky between the low bough and the pale, rising stem.
+        self.post(-13, 8, 1, 4, BIRCH_LOG);
+        self.post(-12, 8, 4, 6, BIRCH_LOG);
+        self.post(-11, 8, 6, 8, BIRCH_LOG);
+        self.put((-12, 6, 9), BIRCH_LOG);
+        self.bough((-12, 6, 9), BIRCH_LEAVES);
+        self.bough((-11, 8, 8), BIRCH_LEAVES);
+        for at in [(-12, 5, 10), (-10, 7, 8), (-11, 10, 8)] {
+            self.put(at, BIRCH_LEAVES);
+        }
+    }
+
+    /// A flattened crown around a real branch. Omit the corners and
+    /// retain the timber, so ordinary leaf support and felling apply.
+    fn bough(&mut self, (x, y, n): Cell, leaf: BlockId) {
+        for dy in 0..=1 {
+            for dx in -2i32..=2 {
+                for dn in -1i32..=1 {
+                    let at = (x + dx, y + dy, n + dn);
+                    if dx.abs() + dn.abs() + dy > 2 || !contains(at) {
+                        continue;
+                    }
+                    let (wx, wy, wz) = cell(at);
+                    if self.0.get_block(wx, wy, wz) == AIR {
+                        self.put(at, leaf);
+                    }
+                }
+            }
+        }
+    }
+
     pub(super) fn millrace(&mut self) {
         // Cut steps down to the quarry face, opening the stone seam. A person can watch the
         // wheel from the ramp and follow the lit cable down into the cutting.

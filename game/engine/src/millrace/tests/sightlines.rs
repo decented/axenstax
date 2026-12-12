@@ -95,6 +95,14 @@ fn the_approach_reveals_the_breach_the_west_door_and_both_freight_boxes() {
     visible(&h, (1, 1, 6), (1, -3, 8), 0.5);
     visible(&h, (1, 1, 6), (1, 0, 9), 0.5);
 
+    // Over the open water from the cut end of the deck, both trunks
+    // stand clear. Looking along the old way, see the far jetty cap.
+    visible(&h, (1, 1, 6), (-11, 2, 5), 0.5);
+    visible(&h, (1, 1, 6), (-13, 2, 8), 0.5);
+    visible(&h, (-8, 1, 3), (-9, -1, 10), 0.99);
+    visible(&h, (-8, 0, 5), (-9, -1, 10), 0.99);
+    visible(&h, (-8, 0, 5), (-8, -3, 8), 0.5);
+
     // Through the stone wall beside the fire, out to the west bank.
     visible(&h, (-3, 1, 0), (-9, 0, 0), 0.99);
     for x in -9..=0 {
