@@ -790,10 +790,10 @@ fn settings_reach(rig: &mut SettingsRig, label: &str) {
         if rig.on_screen(label) {
             return;
         }
-        rig.frame(wheel(at, -30.0));
-        for _ in 0..4 {
-            rig.frame(vec![]);
-        }
+        // The extra touch setting can put the first slider just below
+        // the fold. Let the wheel finish scrolling before measuring what
+        // the next, independent finger gesture moves.
+        rig.play(vec![wheel(at, -30.0)]);
     }
     panic!("{label:?} never came on screen at {:?}: {:?}", rig.size, texts(&rig.output));
 }

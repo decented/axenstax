@@ -242,7 +242,11 @@ fn game_harness_railway_restart_keeps_paid_stone_and_the_mark_in_the_second_impo
             }
     )));
     assert_eq!(far_bag(&hs, slot), initial);
-    hs.grant_to_joiner(slot, [ItemStack::new_block(block::OBSIDIAN, 13)]);
+    // A grant can retire an earlier grant and spill its overflow. Give
+    // the host its real world for that operation, just as on a live tick.
+    let clock = host.clock;
+    crate::sim_lend::LentSim::lend(&mut hs, host.parts(), clock)
+        .grant_to_joiner(slot, [ItemStack::new_block(block::OBSIDIAN, 13)]);
     // Let the cart park so the returning rider can use the same cart after
     // the restart. A grant can still be awaiting an acknowledgement here.
     let cart = hs.server.players[slot].riding.unwrap();
