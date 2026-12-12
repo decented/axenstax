@@ -11,7 +11,7 @@ Blight can only start in a **big, single-crop field**. All of these have to be t
 
 Mature crops count towards the 64. Wheat, carrots, potatoes, corn, papyrus, cotton, hemp and farmed cornflowers, poppies and buttercups all count, each as its own kind. Wild flowers in a meadow do not. Flowers only count when they are growing on tilled soil.
 
-**A small field never blights.** A first wheat patch is nowhere near 64 plants. A field with two or three kinds in it never blights either.
+In a patch of 64 plants, **58 wheat and six carrots** can still trigger it. Replace one more wheat with a carrot and the share falls below nine tenths. A small patch cannot start an outbreak. An existing grey plant can still affect its neighbours.
 
 ## What it looks like
 
@@ -33,7 +33,7 @@ The first time you come near one, Satoshi says: "That crop's gone grey. A field 
 ## What to do about it
 
 1. **Break the Blighted Crops.** Replant the spot.
-2. **Mix your crops.** Plant two or three kinds in the same place. Break a big field up with a different crop, or split it into smaller fields.
+2. **Mix your crops.** Try four rows of 16, one each of wheat, corn, potatoes and carrots. If a whole row goes, the other three kinds can still help feed the place. A path between beds inside the same 16 by 16 area does not reset the count.
 3. **Add other life.** Flowers, a few trees, water and animals all help the place, and bloom likes variety.
 
 Breaking a Blighted Crop removes it. Blight that is already standing in a world stays until you break it, even if blight is switched off by Creative mode or a Trial. Those only stop new blight starting.

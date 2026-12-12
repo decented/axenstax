@@ -6156,6 +6156,17 @@ Modules `use_record.rs`, `path_wear.rs`. Block `WORN_PATH` 376. T2 §3; Spec 02 
 ### 16.6 Blight
 
 Module `blight.rs`. Block `BLIGHTED_CROP` 377. T2 §8.
+
+The local view in ordinary Survival gives a crop reading while the player
+aims with a hoe selected. A mature crop shows that it can be harvested.
+Wild flowers have no reading. A blighted plant suggests clearing and
+mixing the next planting. A visitor sees a young plant's name and stage
+without a forecast. Locally, growing plants use the same effective light
+threshold of nine and irrigation check as the growth pass. Rain counts
+everywhere. Otherwise a water cell up to four blocks away in each horizontal
+direction, level with the plant or one cell lower, supplies the boost.
+The reading changes no blocks, wear, permissions, messages or saved data.
+
 - In the farming pass, a region (chunk column) with at least `MONO_MIN_CROPS` = 64 farmed crops, 90% or more of one kind (`MONO_SHARE_PCT`), is a monoculture. Each crop of that kind that would grow rolls a position-and-tick hash and 1 time in 40 (`BLIGHT_ONE_IN`) becomes a Blighted Crop. A child's first patch or a mixed field never blights.
 - A Blighted Crop remembers its kind in `block_meta` and spreads to a same-kind horizontal neighbour 1 time in 8 (`SPREAD_ONE_IN`) per pass, whatever the region's mix. At most 512 blighted crops spread per pass.
 - It never grows, breaks to nothing, takes no bone meal and is not an item. Bloom reads its column as bare. Off in creative and while a trial runs.
