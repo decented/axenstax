@@ -16,7 +16,8 @@ pub(crate) enum Request<T> {
     Leave(ExitTo, T),
 }
 
-type Reply = Rc<Cell<Option<Result<Box<WorldMeta>, String>>>>;
+/// Keep the archive length with this attempt until IndexedDB commits it.
+type Reply = Rc<Cell<Option<Result<(Box<WorldMeta>, u64), String>>>>;
 
 #[derive(Default)]
 pub(crate) enum WebSave<T> {
@@ -32,7 +33,7 @@ enum Step<T> {
     Waiting,
     Slow,
     Failed(String),
-    Committed(Box<WorldMeta>, Request<T>),
+    Committed(Box<WorldMeta>, u64, Request<T>),
 }
 
 impl<T> WebSave<T> {
@@ -59,7 +60,7 @@ impl<T> WebSave<T> {
                 Step::Start(reply)
             }
             Self::Writing(name, action, reply, began) if name == current => match reply.take() {
-                Some(Ok(meta)) => Step::Committed(meta, action),
+                Some(Ok((meta, length))) => Step::Committed(meta, length, action),
                 Some(Err(why)) => Step::Failed(why),
                 None => {
                     *self = Self::Writing(name, action, reply, began);
@@ -93,14 +94,14 @@ impl crate::GameState {
         meta.claim_owner(crate::save::current_owner_pubkey().as_deref());
         meta.total_work = self.world.total_work;
         meta.total_ticks = self.world.total_ticks;
-        let blob = crate::world_archive::pack_world(
+        let (blob, length) = crate::world_archive::pack_world_and_size(
             &meta, &snapshot, &self.world, &self.pending_exhibit_images,
         )?;
         let json = serde_json::to_string(&meta).map_err(|e| format!("meta serialise: {e}"))?;
         let namespace = crate::save::wasm_storage_key();
         wasm_bindgen_futures::spawn_local(async move {
             let written = crate::wasm_save::save_world_wasm(&namespace, &name, blob, json).await;
-            reply.set(Some(written.map(|()| meta)));
+            reply.set(Some(written.map(|()| (meta, length))));
         });
         Ok(())
     }
@@ -126,11 +127,12 @@ impl crate::GameState {
                 self.show_save_failed(&why);
                 return false;
             }
-            Step::Committed(meta, action) => {
+            Step::Committed(meta, length, action) => {
                 crate::save::WASM_META_CACHE.with(|cache| {
                     cache.borrow_mut().insert(self.world_name.clone(), *meta);
                 });
-                self.session_saves.note_save(true);
+                // A periodic web save replaces the main record too.
+                self.saved_size(length, matches!(action, Request::Background));
                 match action {
                     Request::Leave(to, after) => {
                         // The save has landed. Run only the common teardown.
@@ -138,13 +140,13 @@ impl crate::GameState {
                             after(self);
                         }
                     }
-                    Request::InPlace => {
+                    Request::InPlace if self.session_saves.size_notice.is_none() => {
                         self.toast = Some((
                             "World saved in this browser.".into(),
                             web_time::Instant::now() + std::time::Duration::from_secs(3),
                         ));
                     }
-                    Request::Background => {}
+                    Request::Background | Request::InPlace => {}
                 }
                 return false;
             }
@@ -193,8 +195,8 @@ mod tests {
         let Step::Start(reply) = save.step("valley") else { panic!("start one snapshot") };
         save.request("valley", Request::Leave(ExitTo::Quit, "duplicate"));
         assert!(matches!(save.step("valley"), Step::Waiting | Step::Slow));
-        reply.set(Some(Ok(Box::new(WorldMeta::new("valley")))));
-        let Step::Committed(meta, Request::Leave(ExitTo::Lobby, "trial")) = save.step("valley") else {
+        reply.set(Some(Ok((Box::new(WorldMeta::new("valley")), 1234))));
+        let Step::Committed(meta, 1234, Request::Leave(ExitTo::Lobby, "trial")) = save.step("valley") else {
             panic!("resume exactly the requested hop")
         };
         assert_eq!(meta.display_name, "valley");
@@ -211,10 +213,10 @@ mod tests {
         assert!(!save.busy());
         save.request("quarry", Request::InPlace);
         let Step::Start(retry) = save.step("quarry") else { panic!() };
-        reply.set(Some(Ok(Box::new(WorldMeta::new("late")))));
+        reply.set(Some(Ok((Box::new(WorldMeta::new("late")), 1234))));
         assert!(matches!(save.step("quarry"), Step::Waiting | Step::Slow));
-        retry.set(Some(Ok(Box::new(WorldMeta::new("retried")))));
-        assert!(matches!(save.step("quarry"), Step::Committed(meta, Request::InPlace) if meta.display_name == "retried"));
+        retry.set(Some(Ok((Box::new(WorldMeta::new("retried")), 1234))));
+        assert!(matches!(save.step("quarry"), Step::Committed(meta, 1234, Request::InPlace) if meta.display_name == "retried"));
     }
 
     #[test]
@@ -222,12 +224,12 @@ mod tests {
         let mut save = WebSave::default();
         save.request("lake", Request::Leave(ExitTo::Quit, ()));
         let Step::Start(first) = save.step("lake") else { panic!() };
-        first.set(Some(Ok(Box::new(WorldMeta::new("lake")))));
+        first.set(Some(Ok((Box::new(WorldMeta::new("lake")), 1234))));
         assert!(matches!(save.step("quarry"), Step::Idle));
         save.request("quarry", Request::Leave(ExitTo::Quit, ()));
         let Step::Start(previous) = save.step("quarry") else { panic!() };
         save = WebSave::default();
-        previous.set(Some(Ok(Box::new(WorldMeta::new("quarry")))));
+        previous.set(Some(Ok((Box::new(WorldMeta::new("quarry")), 1234))));
         assert!(matches!(save.step("quarry"), Step::Idle));
     }
 }

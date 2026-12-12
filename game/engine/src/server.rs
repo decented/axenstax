@@ -1620,6 +1620,9 @@ pub struct GameServer {
     /// every autosave (Spec 02 §8.4, the save guard).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) too_big_logged: std::cell::Cell<Option<std::time::Instant>>,
+    /// Warn once on entering the last tenth of the world.dat allowance.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) near_limit_logged: std::cell::Cell<bool>,
 }
 
 /// How often the dedicated server repeats the save guard's refusal in its log
@@ -1717,6 +1720,8 @@ impl GameServer {
             stored_records: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             too_big_logged: std::cell::Cell::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            near_limit_logged: std::cell::Cell::new(false),
             next_attach_gen: 0,
             released_joiners: Vec::new(),
             released_mounts: Vec::new(),
@@ -4155,8 +4160,8 @@ impl GameServer {
                 if self.too_big_logged.get().is_none_or(|at| now.duration_since(at) >= TOO_BIG_LOG_EVERY) {
                     self.too_big_logged.set(Some(now));
                     log::error!(
-                        "Server save of world '{}' REFUSED: {e}; the last save on disk is kept, the server keeps running, \
-                         and every autosave tries again (this line repeats every {} minutes until the world is smaller)",
+                        "Server save of world '{}' REFUSED. {e}. Keep the server running. Preserve the last complete backup. \
+                         Reverse recent additions only if safe. Every autosave retries. This warning repeats every {} minutes.",
                         self.world_name,
                         TOO_BIG_LOG_EVERY.as_secs() / 60
                     );
@@ -4225,6 +4230,10 @@ impl GameServer {
         self.stored_records.note_handover(&wname);
         committed.and(published)?;
         self.joiners_published();
+        let notice = crate::save_headroom::Notice::committed(encoded.len() as u64, crate::save_headroom::limit());
+        if !self.near_limit_logged.replace(notice.is_some()) && let Some(notice) = notice {
+            log::warn!("World '{}' saved. {} Keep a private backup of the whole world.", self.world_name, notice.message());
+        }
         Ok((encoded, joiner_rows))
     }
 
