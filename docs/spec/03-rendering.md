@@ -130,7 +130,10 @@ Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`
 ### 1.6 WASM-Specific Considerations
 
 - **Web bundle.** The browser requests WebGPU and uses WGSL. Keep the unused WebGL
-  backend out of the taster through target-specific `egui-wgpu` features. Keep all
+  backend out of the taster through target-specific `egui-wgpu` features. The browser
+  opens the local download page directly through `web_sys`. Keep the egui platform
+  link opener and clipboard features with native clients, where the version link,
+  More games and paste use them. Keep all
   image readers available in 0.5.4, including JPEG and WebP. The browser omits the
   unused AV1 encoder and Rayon. Skin export, wardrobe storage and postcards select
   the PNG encoder directly on all platforms. Native dependency defaults stay intact.

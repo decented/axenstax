@@ -87,6 +87,12 @@ fn browser_dependencies_keep_webgpu_and_the_existing_image_readers() {
     let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml")).unwrap();
     let common = &manifest["dependencies"];
     let web = &manifest["target"][r#"cfg(target_arch = "wasm32")"#]["dependencies"];
+    let native = &manifest["target"][r#"cfg(not(target_arch = "wasm32"))"#]["dependencies"];
+    let window = &common["egui-winit"];
+    assert_eq!(window["default-features"].as_bool(), Some(false));
+    assert!(window.get("features").is_none() && web.get("egui-winit").is_none());
+    let links = features(&native["egui-winit"]);
+    assert!(links.contains("links") && links.contains("clipboard"));
     for name in ["egui-wgpu", "image"] {
         assert!(common.get(name).is_none(), "{name} must keep its native defaults off the web");
     }

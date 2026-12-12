@@ -44,7 +44,8 @@ serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 web-time = "1"
 egui = "0.34"
-egui-winit = { version = "0.34", default-features = false, features = ["links"] }
+# The browser opens its download page directly via web_sys::Window.
+egui-winit = { version = "0.34", default-features = false }
 # Signet auth (Spec 1 Phase 1) — BIP-340 Schnorr verification of signed
 # kind-21236 join events. `sha2` moved to workspace-wide (was WASM-only) because
 # canonical_id runs on native too; `hex` is a tiny ubiquitous crate.
@@ -81,10 +82,8 @@ image = "0.25"
 egui-wgpu = { version = "0.34", features = ["winit"] }
 # Native checkpoint import uses atomic no-replace directory rename.
 libc = "0.2"
-# Native re-declares egui-winit WITH the clipboard backend (arboard) + platform
-# clipboards so Ctrl+V paste works in text fields (e.g. the Join Game address).
-# The base [dependencies] entry stays minimal (`links` only) for wasm32, where
-# arboard does not build; Cargo unions feature sets per target.
+# The native version line and More games page use egui's platform link opener.
+# Native platform clipboards support Ctrl+V in text fields such as the Join Game address.
 egui-winit = { version = "0.34", default-features = false, features = ["links", "clipboard", "wayland", "x11"] }
 pollster = "0.4"
 env_logger = "0.11"
