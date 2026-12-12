@@ -5,11 +5,12 @@
 // isolation — no encryption at rest for alpha.
 //
 // Exposes these async functions on `window`:
-//   axenstax_save_world(pubkey, name, u8array, meta_json)  → Promise<void>
+//   axenstax_save_world(pubkey, name, bytes, meta, base)   → Promise<{name, card, revision}>
 //   axenstax_create_world(pubkey, name, u8array, meta_json) → Promise<boolean> (false on collision)
-//   axenstax_load_world(pubkey, name)                      → Promise<Uint8Array | null>
+//   axenstax_load_world(pubkey, name, withCard = false)    → Promise<bytes | {blob, card, revision} | null>
+//   axenstax_edit_world(pubkey, name, title, description, stamp)  → Promise<void>
 //   axenstax_list_worlds(pubkey)                           → Promise<Array<meta>>
-//   axenstax_delete_world(pubkey, name)                    → Promise<void>
+//   axenstax_delete_world(pubkey, name, stamp)                    → Promise<void>
 //   axenstax_profile_download(name, u8array)               → Promise<void>  (triggers a <name> .axeprofile download)
 //   axenstax_pick_world_file()                             → Promise<{name, bytes} | null>
 //   axenstax_pick_skin_file()                              → Promise<{name, bytes} | null>  (a 64×64 PNG skin)
@@ -56,9 +57,87 @@
         return pk === 'local' || (typeof pk === 'string' && /^[0-9a-f]{64}$/i.test(pk));
     }
 
-    // One transaction per attempt. The key seen in a previous list can be
-    // taken by another tab before we get here. Only an import uses add().
-    async function write(pubkey, name, u8array, meta_json, createOnly) {
+    // A revision is local to this device and has no identity information.
+    // getRandomValues also works on a household's plain HTTP origin.
+    function freshRevision() {
+        return Array.from(crypto.getRandomValues(new Uint8Array(16))).join('-');
+    }
+
+    // Legacy records lack a revision. Avoid writing a single byte or retaining
+    // every archive merely to list the player's worlds. For a destructive
+    // action we check the digest, then compare the exact bytes in the write.
+    async function legacyStamp(blob) {
+        if (!crypto.subtle) return 'legacy-unavailable';
+        const hash = await crypto.subtle.digest('SHA-256', blob);
+        return 'legacy-' + Array.from(new Uint8Array(hash)).join('-');
+    }
+
+    function cardRevision(record) {
+        return record.card_revision || record.revision;
+    }
+
+    function sameVisit(current, base) {
+        if (base === null) return current === undefined;
+        if (!current) return false;
+        if (typeof base === 'string') return base.length > 0 && current.revision === base;
+        // Older records have no revision. Compare their actual bytes once.
+        // Neither a one-second clock nor a size can distinguish two saves.
+        if (current.revision || !(base instanceof Uint8Array)) return false;
+        const bytes = current.blob instanceof ArrayBuffer ? new Uint8Array(current.blob) : current.blob;
+        return bytes instanceof Uint8Array && bytes.length === base.length
+            && bytes.every((value, i) => value === base[i]);
+    }
+
+    // The first writer keeps the name. Another tab may have deleted the old
+    // record or saved a different walk since we opened it. Keep this visit as
+    // a local copy, without restoring a deletion or replacing either version.
+    function saveVisit(store, record, base, reject) {
+        const req = store.get(record.key);
+        req.onsuccess = () => {
+            const current = req.result;
+            if (sameVisit(current, base)) {
+                if (current) {
+                    // Editing a title never changes the gameplay revision.
+                    // Keep any such edit that committed while this tab played.
+                    Object.assign(record.meta, storedCard(current));
+                    store.put(record);
+                } else {
+                    store.add(record);
+                }
+                return;
+            }
+            const title = record.meta.display_name || record.name;
+            // Trial keys are hidden and reused. A recovered copy needs an
+            // ordinary world card even if the visit was in a Trial.
+            const original = record.name.replace(/^exp-/i, 'exp_');
+            function reserve(n) {
+                if (n > 16) {
+                    reject(new Error('copies full'));
+                    return;
+                }
+                const suffix = n === 1 ? ' (recovered)' : ' (recovered ' + n + ')';
+                const candidate = original + suffix;
+                const wanted = key(record.pubkey, candidate);
+                const probe = store.getKey(wanted);
+                probe.onsuccess = () => {
+                    if (probe.result !== undefined) {
+                        reserve(n + 1);
+                        return;
+                    }
+                    record.key = wanted;
+                    record.name = candidate;
+                    record.meta.display_name = title + suffix;
+                    record.meta.cloud_save = false;
+                    store.add(record);
+                };
+            }
+            reserve(1);
+        };
+    }
+
+    // The current record, any suffix reservation and the resulting write
+    // all belong to one transaction. The receipt leaves only on commit.
+    async function write(pubkey, name, u8array, meta_json, createOnly, base) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
         if (!name) throw new Error('bad name');
         let meta;
@@ -71,7 +150,9 @@
                 const store = tx.objectStore(STORE);
                 // A successful request can still fail at commit. An error
                 // bubbles from the request before tx.error is set on abort.
-                tx.oncomplete = () => resolve(createOnly ? true : undefined);
+                tx.oncomplete = () => resolve(createOnly ? true : {
+                    name: record.name, card: cardFor(record), revision: record.revision,
+                });
                 tx.onabort = () => {
                     if (createOnly && tx.error?.name === 'ConstraintError') resolve(false);
                     else reject(tx.error || new Error('The browser stopped the save.'));
@@ -82,11 +163,12 @@
                     name,
                     blob: u8array,
                     meta,
+                    revision: freshRevision(),
                     last_saved: Math.floor(Date.now() / 1000),
                     size: u8array.byteLength,
                 };
                 if (createOnly) store.add(record);
-                else store.put(record);
+                else saveVisit(store, record, base, reject);
             });
         } catch (e) {
             if (e && e.name === 'QuotaExceededError') {
@@ -98,35 +180,114 @@
         }
     }
 
-    function save(pubkey, name, u8array, meta_json) {
-        return write(pubkey, name, u8array, meta_json, false);
+    function save(pubkey, name, u8array, meta_json, base) {
+        if (base === undefined) return Promise.reject(new Error('Refresh the game before saving.'));
+        return write(pubkey, name, u8array, meta_json, false, base);
     }
 
     function create(pubkey, name, u8array, meta_json) {
         return write(pubkey, name, u8array, meta_json, true);
     }
 
-    async function load(pubkey, name) {
+    // Some older rows have an incomplete label. Only an actual stored
+    // field may win over the copy in the archive on open or export.
+    function storedCard(record) {
+        const card = {};
+        if (typeof record.meta?.display_name === 'string') card.display_name = record.meta.display_name;
+        if (typeof record.meta?.description === 'string') card.description = record.meta.description;
+        if (typeof record.meta?.cloud_save === 'boolean') card.cloud_save = record.meta.cloud_save;
+        return card;
+    }
+
+    function cardFor(record) {
+        const meta = storedCard(record);
+        return {
+            display_name: meta.display_name || record.name,
+            description: meta.description || '',
+            cloud_save: !!meta.cloud_save,
+        };
+    }
+
+    async function load(pubkey, name, withCard = false) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
+        if (!name) throw new Error('bad name');
         const db = await openDb();
         try {
             return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readonly');
                 const req = tx.objectStore(STORE).get(key(pubkey, name));
-                req.onsuccess = () => {
+                tx.onabort = () => reject(tx.error || new Error('Could not open the saved world.'));
+                tx.oncomplete = () => {
                     const rec = req.result;
                     if (!rec) { resolve(null); return; }
-                    // blob may be ArrayBuffer or Uint8Array depending on how it was stored
+                    if (!(rec.blob instanceof Uint8Array || rec.blob instanceof ArrayBuffer)) {
+                        reject(new Error('Missing world data.'));
+                        return;
+                    }
                     const blob = rec.blob instanceof Uint8Array
                         ? rec.blob
                         : new Uint8Array(rec.blob);
-                    resolve(blob);
+                    resolve(withCard ? { blob, card: storedCard(rec), revision: rec.revision || blob } : blob);
                 };
                 req.onerror = () => reject(req.error || new Error('get failed'));
             });
         } finally {
             db.close();
         }
+    }
+
+    // A confirmation belongs to the card that opened it. Never point it at
+    // a newer record just because that record has the same folder name.
+    async function changeCard(pubkey, name, stamp, patch) {
+        if (!validPubkey(pubkey)) throw new Error('bad pubkey');
+        if (!name || !stamp || typeof stamp !== 'string') throw new Error('bad card');
+        const stale = new Error('World changed.');
+        let legacy;
+        if (stamp.startsWith('legacy-')) {
+            if (stamp === 'legacy-unavailable') throw new Error('Save this world first.');
+            legacy = await load(pubkey, name);
+            if (!legacy || await legacyStamp(legacy) !== stamp) throw stale;
+        }
+        const db = await openDb();
+        try {
+            await new Promise((resolve, reject) => {
+                const tx = db.transaction(STORE, 'readwrite');
+                const store = tx.objectStore(STORE);
+                tx.oncomplete = () => resolve();
+                tx.onabort = () => reject(tx.error || new Error('The browser stopped the change.'));
+                const req = store.get(key(pubkey, name));
+                req.onsuccess = () => {
+                    const record = req.result;
+                    if (!record) {
+                        reject(new Error('World no longer exists.'));
+                        return;
+                    }
+                    const current = cardRevision(record);
+                    if (current ? current !== stamp : !legacy || !sameVisit(record, legacy)) {
+                        reject(stale);
+                        return;
+                    }
+                    if (patch) {
+                        record.meta = { ...record.meta, ...patch };
+                        record.card_revision = freshRevision();
+                        store.put(record);
+                    } else {
+                        store.delete(key(pubkey, name));
+                    }
+                };
+            });
+        } finally {
+            db.close();
+        }
+    }
+
+    async function edit(pubkey, name, title, description, stamp) {
+        if (typeof title !== 'string' || typeof description !== 'string') throw new Error('bad edit');
+        return changeCard(pubkey, name, stamp, { display_name: title, description });
+    }
+
+    function del(pubkey, name, stamp) {
+        return changeCard(pubkey, name, stamp, null);
     }
 
     async function list(pubkey) {
@@ -140,39 +301,28 @@
                 const req = index.openCursor(IDBKeyRange.only(pubkey));
                 const out = [];
                 tx.onabort = () => reject(tx.error || new Error('Could not list saved worlds.'));
-                tx.oncomplete = () => resolve(out);
+                tx.oncomplete = () => Promise.all(out).then(rows => {
+                    if (rows.some(row => !row)) reject(new Error('Could not read the saved world.'));
+                    else resolve(rows);
+                }, reject);
                 req.onsuccess = () => {
                     const cursor = req.result;
                     if (!cursor) return;
                     const r = cursor.value;
-                    out.push({
+                    const entry = {
                         name: r.name,
-                        size: r.size,
-                        last_saved: r.last_saved,
+                        size: r.size ?? r.blob?.byteLength ?? 0,
+                        last_saved: r.last_saved ?? 0,
                         game_mode: (r.meta && r.meta.game_mode) || 'survival',
-                        display_name: (r.meta && r.meta.display_name) || r.name,
-                        description: (r.meta && r.meta.description) || '',
+                        ...cardFor(r),
                         difficulty: (r.meta && r.meta.difficulty) || 'normal',
-                        cloud_save: !!(r.meta && r.meta.cloud_save),
-                    });
+                    };
+                    const stamp = cardRevision(r);
+                    out.push(stamp ? { ...entry, stamp }
+                        : legacyStamp(r.blob).then(stamp => ({ ...entry, stamp }), () => null));
                     cursor.continue();
                 };
                 req.onerror = () => reject(req.error || new Error('cursor failed'));
-            });
-        } finally {
-            db.close();
-        }
-    }
-
-    async function del(pubkey, name) {
-        if (!validPubkey(pubkey)) throw new Error('bad pubkey');
-        const db = await openDb();
-        try {
-            await new Promise((resolve, reject) => {
-                const tx = db.transaction(STORE, 'readwrite');
-                tx.oncomplete = resolve;
-                tx.onerror = () => reject(tx.error || new Error('tx failed'));
-                tx.objectStore(STORE).delete(key(pubkey, name));
             });
         } finally {
             db.close();
@@ -336,9 +486,11 @@
         return new Uint8Array(buf);
     }
 
+    window.axenstax_store_version = 2;
     window.axenstax_save_world = save;
     window.axenstax_create_world = create;
     window.axenstax_load_world = load;
+    window.axenstax_edit_world = edit;
     window.axenstax_load_exhibit_art = loadExhibitArt;
     window.axenstax_list_worlds = list;
     window.axenstax_delete_world = del;

@@ -2195,20 +2195,50 @@ Rust calls the IndexedDB bridge in `tools/sites/game/static/world_store.js` via
 `wasm-bindgen`. Database `axenstax_worlds` version 1 has one store, `worlds`.
 Records contain `key` (`<pubkey>:<world_name>`), `pubkey` (`local` for guests),
 `name`, `blob` (a tar + gzip archive as a `Uint8Array`), `meta` (world metadata),
-`size` in bytes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
+`size` in bytes, a local `revision` for new writes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
 the list to one namespace. Records are unencrypted on this device.
 
-The browser exposes these methods on `window`.
+The browser exposes these methods on `window`. The engine requires
+`axenstax_store_version = 2`. A cached bridge predating conditional writes
+cannot safely accept a save. Reload the page to update both parts. The
+IndexedDB schema remains at version 1.
 
-- `axenstax_save_world(pubkey, name, bytes, meta_json) → Promise<void>`
+- `axenstax_save_world(pubkey, name, bytes, meta_json, base) → Promise<{name, card, revision}>`
 - `axenstax_create_world(pubkey, name, bytes, meta_json) → Promise<boolean>`
 - `axenstax_load_world(pubkey, name) → Promise<Uint8Array | null>`
+- `axenstax_load_world(pubkey, name, true) → Promise<{blob, card, revision} | null>`
+- `axenstax_edit_world(pubkey, name, title, description, stamp) → Promise<void>`
 - `axenstax_list_worlds(pubkey) → Promise<LocalWorldEntry[]>`
-- `axenstax_delete_world(pubkey, name) → Promise<void>`
+- `axenstax_delete_world(pubkey, name, stamp) → Promise<void>`
+
+**Opening, editing and deleting.** A missing bridge, invalid response or
+aborted read is a refusal. A fresh world requires an explicit absent result
+and a creation request. If a previously listed card vanished, or another tab
+claimed the requested name, stay in the lobby and offer a refresh. Each list
+entry carries a stamp. The edit or delete dialogue keeps the stamp of the
+card it showed. Compare it again inside the write transaction. A changed,
+replaced or missing record requires a refresh and a new decision. Editing
+patches only the title and description and updates the card stamp. The
+gameplay revision stays valid. A deletion changes the cache after commit.
+An old archive without either stamp uses a local SHA-256 digest followed by
+an exact byte comparison inside the transaction. If the digest is unavailable
+the player must open and save this world before editing or deleting its card.
+Play and export read the current label and archive together. Only the two
+label fields travel through export. Normal scrubbing still applies.
+
+Ordinary names stay outside the reserved `exp-` family. The lobby retains
+keys even for hidden Trial cards. Reuse reads and validates the previous
+arena and checks the expected title before starting fresh. The first save
+compares the revision it read. There is no earlier delete. A failed read
+disarms the pending Trial or Workshop reset. A copy recovered from a Trial
+uses `exp_` so that a player can find it among ordinary worlds.
 
 **Import safety.** Import validates and repacks the picked archive with a
 fresh proof-of-play secret. A failed or malformed listing stops the import.
 The same rule prevents a profile backup from silently omitting all worlds.
+An aborted read or a missing record after listing also stops the download.
+An unreadable archive that was fetched successfully can still be skipped
+with an explicit count. A Plan export or size refusal stops the whole export.
 A successful listing suggests the first free name. IndexedDB `add` then
 claims the name atomically. Only a duplicate key returns `false` and permits
 trying a suffix, up to 16 attempts in all. The chosen suffix also appears in
@@ -2216,7 +2246,25 @@ the title in both the card and the stored archive. Each retry starts from the
 original title. Failure to open the store, a missing
 bridge, quota exhaustion or another abort ends the import with an error. An
 import can never replace a world, even when two tabs pick the same name.
-Normal play uses `put` to update the current world.
+
+**Two tabs playing the same world.** A visit keeps the local revision it
+opened. Each gameplay write gets a new random revision, independent of the
+one-second clock and the archive's version number. It stays in this browser.
+An older record without a revision uses its exact archived bytes for the first
+comparison. A new visit expects no record. In one read/write transaction
+compare the visit's base with the current record. An unchanged record can be
+updated with `put`, including any title or description edited during play.
+An empty name is reserved with `add`.
+
+If the record was replaced, saved in another tab or deleted, keep that
+decision intact. Save this visit as a separate local copy with the suffix
+` (recovered)` on the folder and the visible title, then ` (recovered 2)`
+up to ` (recovered 16)`. Reserve the first free key with `add`. The
+receipt names the copy, its current card and its revision. Only after commit
+does play follow that name and show a recovery notice. A failed reservation
+leaves play open and the previous saves intact. Worlds never merge. A tab
+running an older engine and bridge can still overwrite a later save. Close
+older tabs before playing the same world in two windows.
 
 **Saving and leaving.** Manual saves, periodic saves and exits that save
 share one transaction at a time in a tab. Requests in the same frame take
