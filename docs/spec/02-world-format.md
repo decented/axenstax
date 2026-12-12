@@ -2296,6 +2296,24 @@ Most blocks don't change at all between saves.
 - Explicit `/save` command triggers an immediate full save.
 - Snapshot requests (Section 8.3) trigger a full save first.
 
+**A local save between crafting clicks.** Each local seat without a saved
+personal window resumes with its loose items in its own bag. The common
+snapshot builder for manual saves, autosaves and browser saves applies Close
+to a copy, returning all nine grid cells in row order and then the held stack.
+The recipe preview gives nothing. Saving leaves the live screen, bag and
+cursor alone. A private Plan keeps its body in the existing saved slot.
+If any stack cannot fit, the whole save fails before commit, names the
+player who needs space and keeps the previous recovery copy. Make room and
+save again. Player 1’s bound `local_personal` record already restores a
+complete window, so its bag stays as held. Additional local seats still
+return their own loose items. Joined players keep the server’s window rules
+(§8.2.1). No field or format revision changes.
+
+The native `save::crafting_tests` fixture exits a private writer process
+after both kinds of save with two crafting screens open. The reader checks
+both bags, a private Plan, the off-hand and the unclaimed recipe output.
+Separate tests cover a partial fit, retry and a bound host with a split seat.
+
 **Emptied chunks must delete their stale file (no resurrection).** Manual
 and dedicated saves delete a mined-out section's old file
 (`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`) so its blocks cannot return on

@@ -411,7 +411,7 @@ pub fn apply(view: &mut WindowMut, click: &WindowClick, ctx: &ClickCtx) -> Click
             Some(laid) => done_if(autofill(view, &laid)),
             None => ClickResult::NeedsTable,
         },
-        WindowClick::Close => done_if(return_grid_and_cursor(view)),
+        WindowClick::Close => done_if(return_grid_and_cursor(view.inv, view.grid, view.cursor)),
     }
 }
 
@@ -786,18 +786,22 @@ fn gather(view: &mut WindowMut, at: WindowSlot, station: Station) -> bool {
 /// non-atomic, so what doesn't fit STAYS in its cell or on the cursor —
 /// nothing is ever deleted (engine audit 2026-06-04, A). True when
 /// everything went back.
-fn return_grid_and_cursor(view: &mut WindowMut) -> bool {
+pub(crate) fn return_grid_and_cursor(
+    inv: &mut Inventory,
+    grid: &mut CraftGrid,
+    cursor: &mut Option<ItemStack>,
+) -> bool {
     let mut all_placed = true;
-    for cell in view.grid.iter_mut().flatten() {
+    for cell in grid.iter_mut().flatten() {
         if let Some(stack) = cell.take()
-            && let Some(remainder) = view.inv.add_item(stack) {
+            && let Some(remainder) = inv.add_item(stack) {
                 *cell = Some(remainder); // keep what didn't fit
                 all_placed = false;
             }
     }
-    if let Some(cursor) = view.cursor.take()
-        && let Some(remainder) = view.inv.add_item(cursor) {
-            *view.cursor = Some(remainder);
+    if let Some(stack) = cursor.take()
+        && let Some(remainder) = inv.add_item(stack) {
+            *cursor = Some(remainder);
             all_placed = false;
         }
     all_placed
