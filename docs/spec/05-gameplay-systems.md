@@ -4809,7 +4809,7 @@ Particles are **client-side visual effects** with server-triggered events. The s
 
 **Status: a small procedural sound-effect layer. There is no sound-asset pipeline, no music, no positional audio, no category mixer.** The earlier draft of this section described a full audio system (nine volume categories, 3D positional audio, an OGG asset pipeline, a trait with `play_music` / `set_listener`); none of that exists. What does exist is `game/engine/src/audio.rs`:
 
-**Twelve synthesised one-shots and two rain loops.** The one-shots share recipes in `audio::layers` rendered to mono 44.1 kHz PCM by `audio::render_mix`. The rain loops use their own 16 kHz synthesis (§11.6). Both backends use the same recipes without fetching audio assets.
+**Twelve synthesised one-shots and three ambient loops.** The one-shots share recipes in `audio::layers` rendered to mono 44.1 kHz PCM by `audio::render_mix`. The rain and water wheel loops use their own 16 kHz synthesis (§11.6). Both backends use the same recipes without fetching audio assets.
 
 | Sound | Recipe | Call |
 |---|---|---|
@@ -4822,7 +4822,8 @@ Particles are **client-side visual effects** with server-triggered events. The s
 | Genesis Block fanfare (first Satori in a world) | C5 → E5 → G5 → C6 arpeggio, 0.2 s notes 0.1 s apart | `play_genesis_block` |
 | Food | Crunch and chew | `play_munch` |
 | Living world | Three bird calls and a cricket trill | `play_birdsong`, `play_insects` |
-| Rain | Outdoor spray and softer roof patter | `set_rain` |
+| Rain | Outdoor spray and softer roof patter | `set_ambience` |
+| Water wheel | A timber knock followed by a brief splash | `set_ambience` |
 
 §11.9 keeps the remaining design targets, including per-material variants, music, positional audio and a category mixer. Fall damage and drowning (§1.5, §1.5.1) currently make **no** sound.
 
@@ -4832,7 +4833,7 @@ One master volume (`0..=1`, default 1.0) and one mute switch, both in `GraphicsS
 
 ### 11.5 Cross-platform audio (built)
 
-The game calls one API (`AudioEngine::play_*`, `set_master`, `set_rain`) with two backends selected by `cfg(target_arch = "wasm32")` inside `audio.rs`.
+The game calls one API (`AudioEngine::play_*`, `set_master`, `set_ambience`) with two backends selected by `cfg(target_arch = "wasm32")` inside `audio.rs`.
 
 | Platform | Backend | Notes |
 |---|---|---|
@@ -4852,7 +4853,7 @@ walking or 0.35 s sprinting. Shielding and using the spyglass suppress the
 sprint cadence. When several steps fall in the same frame the mixer plays the
 mono sound once and advances every due timer. Staggered steps remain audible.
 
-**Rain and shelter.** During local play, `GameState::present_rain` reads the
+**Rain and shelter.** During local play, `GameState::present_ambience` reads the
 existing weather window, including weather received from a host. The Workshop
 stays dry. Shelter changes only local presentation. Every local eye uses the
 same vertical cover test as the falling drops (Spec 03 §6.4), even with
@@ -4862,17 +4863,40 @@ An exposed eye hears a low wash of rain. Under a roof the bright spray gives
 way to quieter, lower taps. Roof patter is strongest within eight blocks of
 the eye and falls linearly to silence at 24 blocks below the highest cover.
 Submerged eyes contribute silence. Each local seat contributes an equal
-share to one mono mix, with at most two loops on the device. Gains ease
+share to one mono mix, with at most two rain loops on the device. Gains ease
 towards their targets with a 160 ms time constant, including when rain ends.
 The HUD gives each seat its own short shelter cue.
 
-`rain_audio.rs` synthesises each loop once on first audible use, with filtered
+`audio/ambience.rs` synthesises each rain loop once on first audible use, with filtered
 noise, damped taps and a 100 ms equal-power overlap at the join. The 5.3 s
 and 6.2 s loops total 184,000 mono samples. Master volume and mute apply live.
 Thunder keeps its own slider, delay and distance gain. A muted, unavailable
 or suspended output starts no loop and queues nothing. Pause, focus loss,
 Android suspension and leaving play stop the loops. Weather rules, network
 packets and saved worlds are unchanged.
+
+**Water wheel.** The local listener uses the same `WATER_WHEEL_TURNING`
+block as the turning face and hover text, including changes from a host.
+The wheel has eight paddles. In the 6.8 s loop each has a slightly different
+timing, pitch and load. One board taps twice. Short damped timber resonances
+lead into a filtered splash, then silence. The 108,800 mono samples are made
+once on first audible use. The loop shares the rain player's volume, mute,
+browser unlock and stop rules. The existing face and hover text work in silence.
+
+Every quarter second of presentation time `audio/wheel.rs` looks for the
+nearest wheel to any local eye, within 28 blocks in three dimensions.
+It checks only held, live sections and skips voxel scans when the section's
+runtime count of turning faces is zero. The count follows writes and chunk
+decoding. It adds no saved or transmitted data. The chosen cell is checked
+every frame so a stall, break or unload silences it immediately. One shared
+mono voice covers all wheels and seats. Its gain is full within three blocks
+and follows a smoothstep to silence at 28, easing over 80 ms while in range.
+No line of sight is needed. Returning along the railway, a player can hear
+the paddles through the trees.
+
+For listening review, set `AXENSTAX_WHEEL_DIR` to a private output directory
+and run the ignored library test `write_wheel_preview`. It writes one turn at
+full master volume to `wheel.wav`.
 
 ### 11.7 Music
 

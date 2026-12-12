@@ -1430,6 +1430,7 @@ pub(crate) struct GameState {
     pub(crate) particles: crate::particles::ParticleSystem,
     /// Local shelter cues and the shared speaker mix, independent of particle quality.
     pub(crate) rain: crate::rain::Rain,
+    pub(crate) wheel_sound: crate::audio::wheel::WheelSound,
     /// Scratch instance vec reused every frame (no steady-state allocs).
     pub(crate) particle_instances: Vec<crate::mesh::ParticleInstance>,
     /// Frame clock for the particle sim's dt.
@@ -2546,6 +2547,7 @@ impl GameState {
             fire: crate::fire::FireSystem::new(),
             particles: crate::particles::ParticleSystem::new(),
             rain: Default::default(),
+            wheel_sound: Default::default(),
             particle_instances: Vec::new(),
             last_particle_frame: Instant::now(),
             particle_ambient_accum: 0.0,
@@ -2929,7 +2931,7 @@ impl GameState {
     /// pause and an Esc resume both before the next frame let a press through). The one way in
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
-        self.silence_rain();
+        self.silence_ambience();
         self.play_timing.route.interrupt();
         self.play_timing.route.open = false;
         self.release_cursor();
@@ -3258,7 +3260,7 @@ impl ApplicationHandler for App {
         log::info!("Android: suspended — dropping the wgpu surface");
         if let Some(state) = self.state.as_mut() {
             state.release_unfocused_inputs();
-            state.silence_rain();
+            state.silence_ambience();
             state.renderer.surface = None;
         }
     }
@@ -3499,7 +3501,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::Focused(focused) => {
                 if !focused {
-                    state.silence_rain();
+                    state.silence_ambience();
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:
                     //   • held movement keys would stay latched (stuck WASD on return)

@@ -4148,7 +4148,7 @@ impl super::GameState {
         self.lava = crate::lava::LavaSystem::new();
         self.fire = crate::fire::FireSystem::new();
         self.particles.clear();
-        self.silence_rain();
+        self.silence_ambience();
         self.rain = Default::default();
         self.leaf_decay = crate::leaf_decay::LeafDecaySystem::new();
         // Spawn at morning (sun fully risen, ~0.75 brightness). 0 was
@@ -10054,7 +10054,7 @@ impl super::GameState {
     pub(crate) fn update_and_render(&mut self) {
         self.update_and_render_frame();
         if !matches!(self.mode, GameMode::Playing) {
-            self.silence_rain();
+            self.silence_ambience();
         }
         // Tier 3 S8g (Codex S8g-1 recheck N3) — after the whole frame, its UI included.
         self.grapple_frame_end();
@@ -19828,7 +19828,7 @@ impl super::GameState {
             self.lightning_flash = (self.lightning_flash - dt * 3.5).max(0.0);
             // Living world: the shader clock and birdsong / insects by local level.
             self.bloom_ambient_sound(dt);
-            let raining = self.present_rain(dt);
+            let raining = self.present_ambience(dt);
             if self.particles.is_enabled() {
                 // Splash: a player crossing INTO water this frame (edge
                 // detect on the physics flag) kicks up droplets at the feet.

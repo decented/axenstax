@@ -1,9 +1,9 @@
-//! Two quiet, seamless mono loops. Synthesis happens on first audible
-//! use only. Either backend retains the buffers, never a queue of showers.
+//! Rain in the open and under shelter, plus one shared water wheel.
+//! Each mono loop is synthesised on first audible use only.
 
-const RATE: u32 = 16_000;
+pub(super) const RATE: u32 = 16_000;
 
-fn render(roof: bool) -> Vec<f32> {
+fn rain(roof: bool) -> Vec<f32> {
     // Unequal periods keep the two textures from marching together
     // when one player is under the eaves and another is outside.
     let len = if roof { 99_200 } else { 84_800 };
@@ -57,7 +57,7 @@ fn render(roof: bool) -> Vec<f32> {
 
 #[derive(Default)]
 pub(super) struct Player {
-    tracks: [Track; 2],
+    tracks: [Track; 3],
 }
 
 #[derive(Default)]
@@ -69,7 +69,7 @@ struct Track {
 }
 
 impl Player {
-    pub(super) fn set(&mut self, output: Option<backend::Output<'_>>, levels: [f32; 2]) {
+    pub(super) fn set(&mut self, output: Option<backend::Output<'_>>, levels: [f32; 3]) {
         for (i, (track, level)) in self.tracks.iter_mut().zip(levels).enumerate() {
             let Some(output) = output.filter(|_| level.is_finite() && level > 0.0) else {
                 track.voice = None;
@@ -81,7 +81,12 @@ impl Player {
                 }
             } else if !track.failed {
                 if track.clip.is_none() {
-                    track.clip = backend::clip(output, i == 1);
+                    let samples = match i {
+                        0 => rain(false),
+                        1 => rain(true),
+                        _ => super::wheel::render(),
+                    };
+                    track.clip = backend::clip(output, samples);
                 }
                 track.voice = track
                     .clip
@@ -104,11 +109,8 @@ mod backend {
     pub(super) type Clip = rodio::source::Repeat<rodio::buffer::SamplesBuffer<f32>>;
     pub(super) struct Voice(rodio::Sink);
 
-    pub(super) fn clip(_: Output<'_>, roof: bool) -> Option<Clip> {
-        Some(
-            rodio::buffer::SamplesBuffer::new(1, super::RATE, super::render(roof))
-                .repeat_infinite(),
-        )
+    pub(super) fn clip(_: Output<'_>, pcm: Vec<f32>) -> Option<Clip> {
+        Some(rodio::buffer::SamplesBuffer::new(1, super::RATE, pcm).repeat_infinite())
     }
 
     pub(super) fn start(output: Output<'_>, clip: &Clip, level: f32) -> Option<Voice> {
@@ -135,8 +137,7 @@ mod backend {
         gain: web_sys::GainNode,
     }
 
-    pub(super) fn clip((ctx, _): Output<'_>, roof: bool) -> Option<Clip> {
-        let pcm = super::render(roof);
+    pub(super) fn clip((ctx, _): Output<'_>, pcm: Vec<f32>) -> Option<Clip> {
         let buffer = ctx
             .create_buffer(1, pcm.len() as u32, super::RATE as f32)
             .ok()?;
@@ -178,8 +179,8 @@ mod tests {
     use super::*;
 
     fn levels(roof: bool) -> (f32, f32) {
-        let pcm = render(roof);
-        assert_eq!(pcm, render(roof), "the rain texture must be repeatable");
+        let pcm = rain(roof);
+        assert_eq!(pcm, rain(roof), "the rain texture must be repeatable");
         assert!(pcm.len() < RATE as usize * 7);
         assert!(pcm.iter().all(|x| x.is_finite() && x.abs() < 0.06));
         let rms = (pcm.iter().map(|x| x * x).sum::<f32>() / pcm.len() as f32).sqrt();
@@ -208,7 +209,7 @@ mod tests {
     #[test]
     fn no_output_never_synthesises_or_latches_a_failure() {
         let mut player = Player::default();
-        for levels in [[1.0, 0.0], [0.5, 0.5], [0.0, 1.0], [0.0, 0.0]] {
+        for levels in [[1.0, 0.0, 0.0], [0.5, 0.5, 0.7], [0.0, 1.0, 0.0], [0.0; 3]] {
             player.set(None, levels);
         }
         for track in player.tracks {

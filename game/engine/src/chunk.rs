@@ -47,6 +47,9 @@ pub struct Chunk {
     /// `machine_counts_*` tests pin both against a full recount.
     pistons: u16,
     hoppers: u16,
+    /// Local audio only. Skip every section without a turning wheel.
+    /// Derived alongside the machine counts, never serialised.
+    turning_wheels: u16,
     /// Living world S3 — how many cells hold a Commons Stone, and how many a
     /// Feast Marker. Maintained exactly like the machine counters, so the
     /// bloom feed and the Plot/Commons overlap checks skip every chunk that
@@ -94,6 +97,7 @@ impl Chunk {
             non_air: 0,
             pistons: 0,
             hoppers: 0,
+            turning_wheels: 0,
             commons: 0,
             feast_markers: 0,
             shelves: 0,
@@ -200,6 +204,7 @@ impl Chunk {
         let counter = match block {
             crate::block::PISTON | crate::block::STICKY_PISTON => &mut self.pistons,
             crate::block::HOPPER => &mut self.hoppers,
+            crate::block::WATER_WHEEL_TURNING => &mut self.turning_wheels,
             crate::block::COMMONS_STONE => &mut self.commons,
             crate::block::FEAST_MARKER => &mut self.feast_markers,
             crate::block::COMMONS_SHELF => &mut self.shelves,
@@ -225,6 +230,11 @@ impl Chunk {
     #[inline]
     pub(crate) fn has_hoppers(&self) -> bool {
         self.hoppers != 0
+    }
+
+    #[inline]
+    pub(crate) fn has_turning_wheels(&self) -> bool {
+        self.turning_wheels != 0
     }
 
     /// Does this chunk hold at least one Commons Stone? O(1).
@@ -515,7 +525,7 @@ impl Chunk {
         };
         let mut blocks = [AIR; CHUNK_VOLUME];
         let mut non_air = 0u16;
-        let (mut pistons, mut hoppers) = (0u16, 0u16);
+        let (mut pistons, mut hoppers, mut turning_wheels) = (0u16, 0u16, 0u16);
         let (mut commons, mut feast_markers) = (0u16, 0u16);
         let mut shelves = 0u16;
         let (mut crops, mut blighted, mut saplings) = (0u16, 0u16, 0u16);
@@ -525,6 +535,7 @@ impl Chunk {
             match blocks[i] {
                 crate::block::PISTON | crate::block::STICKY_PISTON => pistons += 1,
                 crate::block::HOPPER => hoppers += 1,
+                crate::block::WATER_WHEEL_TURNING => turning_wheels += 1,
                 crate::block::COMMONS_STONE => commons += 1,
                 crate::block::FEAST_MARKER => feast_markers += 1,
                 crate::block::COMMONS_SHELF => shelves += 1,
@@ -545,6 +556,7 @@ impl Chunk {
             non_air,
             pistons,
             hoppers,
+            turning_wheels,
             commons,
             feast_markers,
             shelves,
@@ -564,6 +576,27 @@ impl Chunk {
 mod tests {
     use super::*;
     use crate::block::{STONE, DIRT, GRASS};
+
+    #[test]
+    fn turning_wheel_count_follows_swaps_and_both_chunk_layouts() {
+        use crate::block::{WATER_WHEEL, WATER_WHEEL_TURNING};
+        let mut c = Chunk::new_open_sky();
+        c.set(0, 0, 0, WATER_WHEEL);
+        assert!(!c.has_turning_wheels());
+        for x in [0, 15, 0] {
+            c.set(x, 0, 0, WATER_WHEEL_TURNING);
+        }
+        assert_eq!(c.turning_wheels, 2);
+        let bytes = c.wire_bytes();
+        for layout in [&bytes[..], &bytes[..CHUNK_VOLUME * 2]] {
+            let mut back = Chunk::from_wire_bytes(layout).unwrap();
+            assert_eq!(back.turning_wheels, 2);
+            back.set(0, 0, 0, WATER_WHEEL);
+            assert!(back.has_turning_wheels());
+            back.set(15, 0, 0, AIR);
+            assert!(!back.has_turning_wheels());
+        }
+    }
 
     #[test]
     fn new_is_all_air_and_empty() {
