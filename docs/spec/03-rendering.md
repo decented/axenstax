@@ -2193,7 +2193,8 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   touch, messages use the gap between the controls and minimap, or start
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
-  scrollable objective. A drag on that card leaves the camera still. The touch
+  scrollable objective. A drag across its full width, even beside a short
+  list of materials, scrolls the text and leaves the camera still. The touch
   Trial shows its full instructions in this card and its name without a repeated
   subtitle. There is no separate keyboard prompt or second introduction over
   it. With the card closed, the next task or race time occupies at most two

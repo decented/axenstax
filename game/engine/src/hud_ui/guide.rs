@@ -221,12 +221,15 @@ mod tests {
             for _ in 0..5 {
                 let _ = frame(vec![]);
             }
+            // On the wide card the thumb lands beyond the longest line.
+            // The whole card must scroll, even through the blank column.
+            let start = panel.center() + egui::vec2(panel.width() * 0.26, 0.0);
             let dy = egui::vec2(0.0, panel.height() * 0.32);
             for _ in 0..8 {
                 if frame(vec![]) == Some(true) {
                     break;
                 }
-                for events in touch_events::drag(panel.center() + dy, panel.center() - dy, 9) {
+                for events in touch_events::drag(start + dy, start - dy, 9) {
                     let _ = frame(events);
                 }
             }
