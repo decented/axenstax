@@ -106,6 +106,8 @@ fn game_harness_millrace_shots() {
     hg.state.write_clock(12000, 0);
     snap(&mut hg, out, "02-bothy", Some(((1, 1, 0), STORE)));
     snap(&mut hg, out, "03-west-bank", Some(((-12, 1, 7), (1, 1, 10))));
+    snap(&mut hg, out, "03a-grove", Some(((1, 1, 6), (-11, 3, 7))));
+    snap(&mut hg, out, "03b-old-steps", Some(((-8, 0, 5), (-9, -2, 8))));
     snap(&mut hg, out, "04-return-view", Some(((1, 1, 11), (0, 1, 2))));
     snap(&mut hg, out, "04a-break", Some(((1, 1, 6), (1, -1, 8))));
     snap(&mut hg, out, "04b-west-door", Some(((-1, 1, 0), (-8, 1, 0))));

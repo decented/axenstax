@@ -116,6 +116,7 @@ pub(crate) fn install(world: &mut World, ecs: &mut hecs::World, bg: &BiomeGenera
     site.bothy();
     site.crossing();
     site.landing();
+    site.west_grove();
     site.millrace();
     site.fit_out();
     crate::cart::spawn_cart(ecs, cell(HOME));

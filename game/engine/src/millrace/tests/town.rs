@@ -22,7 +22,7 @@ const OUTSIDE: Cell = (0, 0, 6);
 const INSIDE: Cell = (0, 0, 7);
 const BOARD: Cell = (1, 0, 7);
 
-fn prepare() -> TestHost {
+pub(super) fn prepare() -> TestHost {
     let mut h = start();
     let s = &mut h.server;
     let (mut meta, _) = new_world();
@@ -118,7 +118,7 @@ fn assert_town(w: &World, now: u64) {
     assert_stock(w, now);
 }
 
-fn local() -> TestHost {
+pub(super) fn local() -> TestHost {
     let mut s = crate::server::GameServer::new(1, FOLDER.into(), SEED);
     s.initial_load_generating(false).unwrap();
     TestHost::adopt(s)

@@ -8,6 +8,12 @@ Walk down the grassy steps towards the cart. The bridge breaks off just short of
 
 For a dry walk round the left bank, go through the doorway beside the fire and follow the flat stones out onto the grass. For a quick footbridge, fit two boards end to end into the gap. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
 
+## The old steps
+
+On the left bank, follow the grass path under the leaning birch or take the pale stones down to the water. The timber under the dark oak lines up with the tip of the landing. Look down into the pool. Three dark stones lie on the bed, one a little out of line.
+
+Leave the gap open and fish from the timber with the rod from the bothy. For a shorter walk home, stand on the lowest stone step beyond the reeds. Aim at the cut end under the oak and extend it towards the landing with three blocks. The water stays underneath. Lift the blocks to open the view again.
+
 ## Run the mill
 
 Climb the right bank to the wheel under the steep slate roof. Look down into the channel. Break the single cobblestone keeping the spring out. Water runs past the wheel, the lamp above it lights and the cable leads down into the cutting.

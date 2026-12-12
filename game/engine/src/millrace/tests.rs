@@ -12,6 +12,7 @@ use crate::test_integration::places::{FOUNDER, place_hearth};
 use crate::{cart, chunk_stream, places, save, spawn_safety, world_archive};
 use glam::Vec3;
 
+mod grove;
 mod sightlines;
 mod town;
 
@@ -282,7 +283,10 @@ fn check_push(host: &World, registry: &BlockRegistry) {
     let mut joined = World::new();
     let mut loaded = ahash::AHashSet::new();
     let mut columns = std::collections::BTreeSet::new();
-    let marks = [WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, BOTHY_SIGN, JETTY, RIM];
+    let marks = [
+        WHEEL, LIGHT, MILL, OUTPUT, STOPPER, HOME, FIRE, BOTHY_SIGN, JETTY, RIM,
+        (-9, -1, 6), (-8, -4, 8), (-9, 4, 6), (-11, 10, 8),
+    ];
     for at in marks {
         let (x, y, z) = cell(at);
         let (cx, cy, cz) = World::block_to_chunk(x, y, z);
