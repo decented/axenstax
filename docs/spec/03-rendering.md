@@ -2189,6 +2189,8 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   task the fraction follows that task, including part-way through an ordered
   step. A single action in a sequence shows its step number. The Steps card
   distinguishes whole steps completed from progress within one action.
+  The four-second "Step done!" message names the next task in words so it
+  stays legible when a device cannot draw a tick.
   A fresh touch launch of the bundled First Light or Quarry Run faces
   the first grass or stone block. Other arenas, resumed games and in-world
   overlays keep their own view. The player and terrain do not move.

@@ -3849,7 +3849,7 @@ impl super::GameState {
             self.trial_bests.save();
         }
         // Watch for a step finishing so we can nudge the player to the next one
-        // ("✓ done! next: …") — momentum + a clear "what now". Only for stepped
+        // in words. The bundled font lacks a tick on some devices. Only for stepped
         // trials (Sequence/Checklist); single-action trials would spam per event.
         let nudge: Option<String> = if let Some(scenario) = &mut self.scenario {
             let stepped = matches!(
@@ -3867,7 +3867,7 @@ impl super::GameState {
                 scenario
                     .current_step()
                     .and_then(|i| tasks.as_ref().and_then(|t| t.lines.get(i).cloned()))
-                    .map(|next| format!("\u{2713} Step done!  Next: {next}"))
+                    .map(|next| format!("Step done!  Next: {next}"))
             } else {
                 None
             }
