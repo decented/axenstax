@@ -14,6 +14,7 @@ use glam::Vec3;
 
 mod grove;
 mod quarry_walk;
+mod survey;
 mod sightlines;
 mod town;
 
