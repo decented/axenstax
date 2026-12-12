@@ -206,7 +206,8 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         title: "Moving",
         in_help_sheet: true,
         rows: &[
-            row("Left thumb stick", "Drag to walk. Push to the edge to sprint.", "touch_input.rs joystick (sprint at mag > 0.92)"),
+            row("Thumb stick", "Drag to walk. Push to the edge to sprint.", "touch_input.rs joystick (sprint at mag > 0.92)"),
+            row("Left-handed controls", "In Pause, open Settings to put the stick on the right and actions on the left.", "touch_input.rs TouchLayout"),
             row("Drag anywhere else", "Look around", "touch_input.rs TouchZone::Look"),
             row("Jump button", "Tap to jump. Hold to swim up. In Creative, double-tap to start or stop flying and hold to rise.", "touch_input.rs ButtonKind::Jump"),
             row("Sneak button (hold)", "Creep to a ledge without falling, or descend while flying.", "touch_input.rs ButtonKind::Sneak"),
@@ -224,7 +225,7 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
             row("Number slots along the bottom", "Choose the item in your hand", "touch_input.rs TouchZone::Hotbar"),
             row("Inventory button", "Open your inventory and crafting", "touch_input.rs ButtonKind::Inventory"),
             row("Plan preview", "Turn rotates the Plan. Build confirms the site. Cancel puts the Plan away.", "touch_input.rs positioning_plan"),
-            row("Off-hand box (left of the number slots)", "Tap to swap it with the item in your hand", "touch_input.rs TouchZone::Offhand"),
+            row("Off-hand box beside the number slots", "Tap to swap it with the item in your hand", "touch_input.rs TouchZone::Offhand"),
         ],
     },
     ControlSection {
@@ -232,8 +233,8 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         in_help_sheet: true,
         rows: &[
             row("Steps / Hide", "Read the Trial objective or put it away.", "touch_input.rs ButtonKind::Objective"),
-            row("Pause button (top left)", "Pause menu", "touch_input.rs ButtonKind::Pause"),
-            row("Chat button (top left)", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
+            row("Pause button", "Pause menu", "touch_input.rs ButtonKind::Pause"),
+            row("Chat button", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
         ],
     },
 ];

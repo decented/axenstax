@@ -476,8 +476,8 @@ fn complete_line(line: &str, completion: Option<&CompletionContext>) -> Option<C
 
 /// A quiet part of the touch HUD, below Steps and above the resting stick.
 /// On a portrait display use the space under the map as well, stopping
-/// above the crosshair and to the left of the right-hand tools.
-fn touch_chat_rect(screen: egui::Rect) -> egui::Rect {
+/// above the crosshair and clear of the tools on the action side.
+fn touch_chat_rect(screen: egui::Rect, layout: crate::touch_input::TouchLayout) -> egui::Rect {
     use crate::touch_input::{ButtonKind, joy_radius, joystick_home, layout_buttons, message_space, minimap_rect};
     let (w, h) = (screen.width(), screen.height());
     let buttons = layout_buttons(w, h, 1.0);
@@ -503,8 +503,8 @@ fn touch_chat_rect(screen: egui::Rect) -> egui::Rect {
         right = w * 0.5 - 18.0;
         bottom = clear_bottom;
     }
-    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
-        .translate(screen.min.to_vec2())
+    let local = egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom));
+    layout.place_rect(w, local).translate(screen.min.to_vec2())
 }
 
 fn line_alpha(at_tick: u64, current_tick: u64) -> u8 {
@@ -517,7 +517,7 @@ fn line_alpha(at_tick: u64, current_tick: u64) -> u8 {
 /// recent messages newest first, preserving the sender and any copy mark.
 fn paint_touch_chat(ctx: &egui::Context, notices: &[&str], lines: &[ChatLine], tick: u64, layout: ChatLayout) {
     use egui::{Color32, FontId, TextFormat};
-    let mut bounds = touch_chat_rect(ctx.content_rect());
+    let mut bounds = touch_chat_rect(ctx.content_rect(), crate::touch_input::TouchLayout::for_hud(ctx));
     if !bounds.is_positive() {
         return;
     }
@@ -1239,6 +1239,12 @@ mod tests {
 
     #[test]
     fn closed_touch_chat_clears_the_controls_and_keeps_both_notices_after_the_log_fades() {
+        for left_handed in [false, true] {
+            check_closed_chat(left_handed);
+        }
+    }
+
+    fn check_closed_chat(left_handed: bool) {
         use crate::touch_input::{joy_radius, joystick_home, layout_buttons, minimap_rect};
         for (w, h) in [
             (766.0, 336.0),
@@ -1249,9 +1255,15 @@ mod tests {
             (320.0, 640.0),
         ] {
             let screen = egui::Rect::from_min_size(egui::pos2(34.0, 6.0), egui::vec2(w, h));
-            let bounds = touch_chat_rect(screen);
+            let ctx = egui::Context::default();
+            let mut touch = crate::touch_input::TouchInput::new();
+            touch.set_left_handed(left_handed);
+            touch.begin_hud(&ctx);
+            let layout = crate::touch_input::TouchLayout::for_hud(&ctx);
+            let bounds = touch_chat_rect(screen, layout);
             assert!(screen.contains_rect(bounds));
-            let local = bounds.translate(-screen.min.to_vec2());
+            assert_eq!(bounds.center().x > screen.center().x, left_handed);
+            let local = layout.place_rect(w, bounds.translate(-screen.min.to_vec2()));
             let ring = egui::Rect::from_center_size(joystick_home(w, h), egui::Vec2::splat(2.0 * joy_radius(h)));
             assert!(!local.intersects(ring));
             assert!(!local.intersects(minimap_rect(w, h)));
@@ -1262,7 +1274,6 @@ mod tests {
                 assert!(!local.intersects(rect), "chat covers {kind:?} at {w} × {h}");
             }
 
-            let ctx = egui::Context::default();
             let mut state = ChatState::new();
             state.room_shared = true;
             state.guardian_copy = true;

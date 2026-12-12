@@ -1,7 +1,7 @@
 //! Touch input for Android and WASM — converts touch events to `PlayerIntent` and draws the
 //! on-screen control overlay.
 //!
-//! ## Layout (Minecraft Bedrock / Education parity)
+//! ## Default layout (Minecraft Bedrock / Education parity)
 //!
 //! The scheme mirrors what a player coming from Minecraft on a touchscreen
 //! Chromebook/tablet already knows (the "Joystick + Split-Controls" scheme —
@@ -29,10 +29,12 @@
 //! - Everything else is the look surface — drag to rotate the camera. The
 //!   joystick and the look-drag use separate touch ids, so a left thumb moves
 //!   while a right thumb (or any second finger) looks, simultaneously.
+//! - Left-handed controls exchange the two sides inside the usable area.
+//!   Only placements change. Keep drag directions, icons and slot order.
 //!
 //! ## Single source of truth for button rects
 //!
-//! [`layout_buttons`] returns each button's rectangle as a pure function of the
+//! [`TouchLayout::buttons`] returns each button's rectangle as a pure function of the
 //! screen size. BOTH hit-testing ([`TouchInput::classify_zone`], in physical
 //! px) and drawing ([`draw_touch_overlay`], in egui points) read it, so the
 //! drawn button and its tappable zone can never drift apart — the failure mode
@@ -218,7 +220,9 @@ pub(crate) fn message_space(w: f32, h: f32) -> (egui::Pos2, f32) {
         (egui::pos2((right + left) / 2.0, l.inset), (right - left).min(550.0))
     } else {
         let edge = l.inset + l.corner + 8.0;
-        (egui::pos2(w * 0.5, map.bottom() + 8.0), (w - 2.0 * edge).max(104.0))
+        // On a narrow portrait phone the map can shrink below the height
+        // of Inventory. Clear both before starting a Plan message.
+        (egui::pos2(w * 0.5, (map.bottom() + 8.0).max(edge)), (w - 2.0 * edge).max(104.0))
     }
 }
 
@@ -262,18 +266,84 @@ pub fn layout_buttons(w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 11] {
     ]
 }
 
+/// Position controls inside the usable area, before adding any cut-out
+/// offsets. Keep the original coordinate system for movement and looking.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) enum TouchLayout {
+    #[default]
+    Standard,
+    LeftHanded,
+}
+
+impl TouchLayout {
+    fn hud_key() -> egui::Id {
+        egui::Id::new("touch_layout")
+    }
+
+    /// Passive HUD elements (map, hints, chat and off-hand) share the input
+    /// layout for this pass, scoped to this egui context.
+    pub(crate) fn for_hud(ctx: &egui::Context) -> Self {
+        ctx.data(|d| d.get_temp(Self::hud_key()).unwrap_or_default())
+    }
+
+    fn x(self, width: f32, x: f32) -> f32 {
+        match self {
+            Self::Standard => x,
+            Self::LeftHanded => width - x,
+        }
+    }
+
+    pub(crate) fn place_rect(self, width: f32, rect: egui::Rect) -> egui::Rect {
+        match self {
+            Self::Standard => rect,
+            Self::LeftHanded => rect.translate(egui::vec2(width - rect.right() - rect.left(), 0.0)),
+        }
+    }
+
+    fn buttons(self, w: f32, h: f32, ppp: f32) -> [(ButtonKind, BtnRect); 11] {
+        let mut buttons = layout_buttons(w, h, ppp);
+        if self == Self::LeftHanded {
+            for (_, b) in &mut buttons {
+                (b.x0, b.x1) = (w - b.x1, w - b.x0);
+            }
+        }
+        buttons
+    }
+
+    fn stick(self, w: f32, h: f32) -> egui::Pos2 {
+        let home = joystick_home(w, h);
+        egui::pos2(self.x(w, home.x), home.y)
+    }
+
+    pub(crate) fn hint(self, w: f32, h: f32) -> (egui::Pos2, f32) {
+        let (anchor, width) = message_space(w, h);
+        (egui::pos2(self.x(w, anchor.x), anchor.y), width)
+    }
+
+    /// The nine slots stay centred and numbered from left to right. Only
+    /// the swap box changes ends, including its narrow-screen fallback.
+    pub(crate) fn offhand(self, bar: &crate::hud_ui::HotbarGeom) -> (f32, f32, f32) {
+        let (x, y, side) = bar.offhand_box();
+        match self {
+            Self::Standard => (x, y, side),
+            Self::LeftHanded => (bar.x + bar.total_w + (bar.x - x) - side, y, side),
+        }
+    }
+}
+
 /// Touch zone a press landed in.
 enum TouchZone {
     Reading,
     Joystick,
     Look,
     Hotbar(usize),
-    /// The off-hand box left of the hotbar (`hud_ui::HotbarGeom::offhand_box`).
+    /// The off-hand box beside the hotbar.
     Offhand,
     Button(ButtonKind),
 }
 
 pub struct TouchInput {
+    layout: TouchLayout,
     // Virtual joystick (own touch id).
     joystick_id: Option<u64>,
     joystick_origin: (f32, f32),
@@ -372,6 +442,7 @@ impl Default for TouchInput {
 impl TouchInput {
     pub fn new() -> Self {
         Self {
+            layout: TouchLayout::Standard,
             joystick_id: None,
             joystick_origin: (0.0, 0.0),
             joystick_current: (0.0, 0.0),
@@ -439,6 +510,24 @@ impl TouchInput {
     pub fn set_display(&mut self, w: f32, h: f32, ppp: f32) {
         self.set_screen_size(w, h);
         self.set_pixels_per_point(ppp);
+    }
+
+    /// An existing finger cannot take over a different control on a swap.
+    pub(crate) fn set_left_handed(&mut self, enabled: bool) {
+        let layout = if enabled { TouchLayout::LeftHanded } else { TouchLayout::Standard };
+        if self.layout != layout {
+            self.release_all();
+            self.layout = layout;
+        }
+    }
+
+    pub(crate) fn begin_hud(&self, ctx: &egui::Context) {
+        let key = TouchLayout::hud_key();
+        ctx.data_mut(|d| {
+            if d.get_temp::<TouchLayout>(key).unwrap_or_default() != self.layout {
+                d.insert_temp(key, self.layout);
+            }
+        });
     }
 
     /// Current usable area in physical window coordinates, including an
@@ -552,7 +641,7 @@ impl TouchInput {
         let ppp = self.pixels_per_point.max(0.5);
 
         // 1. Explicit button rects win (checked first, in priority order).
-        for (kind, rect) in layout_buttons(w, h, ppp) {
+        for (kind, rect) in self.layout.buttons(w, h, ppp) {
             if !self.button_visible(kind) {
                 continue;
             }
@@ -576,7 +665,7 @@ impl TouchInput {
         let total_px = g.total_w * ppp;
         // The off-hand box shares the hotbar's geometry (`offhand_box`), so the
         // box you tap is the one drawn; it beats the joystick quadrant it sits in.
-        let (ox, oy, side) = g.offhand_box();
+        let (ox, oy, side) = self.layout.offhand(&g);
         let (ox, oy, side) = (ox * ppp, oy * ppp, side * ppp);
         if x >= ox && x <= ox + side && y >= oy && y <= oy + side {
             return TouchZone::Offhand;
@@ -591,12 +680,11 @@ impl TouchInput {
             return TouchZone::Reading;
         }
 
-        let rel_x = x / w;
+        let rel_x = self.layout.x(w, x) / w;
         let rel_y = y / h;
 
-        // 3. Joystick — bottom-left quadrant (leaves the top-left free for
-        //    Pause/Chat and the centre free for look).
-        let home = joystick_home(w / ppp, h / ppp);
+        // 3. Joystick — lower corner on the movement side.
+        let home = self.layout.stick(w / ppp, h / ppp);
         if (rel_x < 0.30 && rel_y > 0.45)
             || home.distance(egui::pos2(x / ppp, y / ppp)) <= joy_radius(h / ppp)
         {
@@ -1042,7 +1130,7 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             let jr = joy_radius(sh);
 
             // The movement joystick: an always-visible, semi-transparent
-            // two-ring stick in the bottom-left. The outer ring is the home
+            // two-ring stick on the movement side. The outer ring is the home
             // base (so the thumb knows where to land); the inner knob tracks the
             // finger and is clamped to the outer ring. A faint dark disc behind
             // the ring keeps it legible over bright terrain/sky.
@@ -1063,7 +1151,7 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             } else if !touch.pause_only {
                 // Idle "home" base — clearly visible so the player can see there
                 // IS a stick to drag (faint enough to stay see-through).
-                let anchor = joystick_home(sw, sh) + screen.min.to_vec2();
+                let anchor = touch.layout.stick(sw, sh) + screen.min.to_vec2();
                 p.circle_filled(anchor, jr, egui::Color32::from_rgba_unmultiplied(0, 0, 0, 55));
                 p.circle_stroke(
                     anchor,
@@ -1073,7 +1161,7 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
                 p.circle_filled(anchor, jr * 0.42, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 110));
             }
 
-            for (kind, rect) in layout_buttons(sw, sh, 1.0) {
+            for (kind, rect) in touch.layout.buttons(sw, sh, 1.0) {
                 if !touch.button_visible(kind) {
                     continue;
                 }
@@ -1092,6 +1180,10 @@ pub fn draw_touch_overlay(ctx: &egui::Context, touch: &TouchInput) {
             }
         });
 }
+
+#[cfg(test)]
+#[path = "touch_layout_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1383,7 +1475,7 @@ mod tests {
             })
             .collect();
         let (ox, oy, side) = g.offhand_box();
-        let o = crate::hud_ui::vital_counts_origin(0.0, 0.0, w, h, 100.0, 34.0, true);
+        let o = crate::hud_ui::vital_counts_origin(0.0, 0.0, w, h, 100.0, 34.0, Some(TouchLayout::Standard));
         DrawnHud {
             slots,
             offhand: BtnRect { x0: ox, y0: oy, x1: ox + side, y1: oy + side },
@@ -1696,6 +1788,43 @@ mod tests {
         }
     }
 
+    #[test]
+    fn changing_hands_cancels_actions_pending_ticks_and_old_drags() {
+        let (w, h, ppp) = PHONES[0];
+        let mut t = phone_touch(w, h, ppp);
+        t.grapple_shown = true;
+        t.objective = Some(false);
+        press_everything(&mut t, w, h, ppp);
+        for (kind, b) in layout_buttons(w, h, ppp) {
+            let (x, y) = centre_of(&b);
+            t.on_touch_start(10 + kind as u64, x, y);
+        }
+        t.set_left_handed(false); // synchronised every frame
+        assert!(t.zoom_held && t.grapple_pressed && t.chat_pressed && t.pause_pressed);
+        assert!(t.inventory_pressed && t.objective_pressed && t.camera_cycle);
+        assert!(t.to_intent().move_forward > 0.5 && t.look_delta().0 > 0.0);
+        assert!(t.jump_pending && t.last_jump_press.is_some());
+        t.set_left_handed(true);
+        t.on_touch_move(1, w * 0.9, h * 0.7);
+        t.on_touch_move(2, w * 0.2, h * 0.3);
+        let i = t.take_tick_intent();
+        assert!(!i.jump_pressed && !i.jump_held && !i.toggle_flight && t.last_jump_press.is_none());
+        assert!(!i.break_block && !i.place_block && !i.use_held && !i.sneak && !i.grapple);
+        assert!(!i.camera_cycle && !i.toggle_inventory && !t.zoom_held);
+        assert!(!t.take_pause_pressed() && !t.take_chat_pressed() && !t.take_objective_pressed());
+        assert_eq!((i.move_forward, i.move_right, i.look_dx, i.look_dy), (0.0, 0.0, 0.0, 0.0));
+
+        let now = Instant::now();
+        t.press_jump(40, now);
+        t.on_touch_end(40);
+        t.press_jump(41, now + Duration::from_millis(80));
+        assert!(t.flight_pending);
+        t.set_left_handed(false);
+        assert!(!t.take_tick_intent().toggle_flight);
+        press_everything(&mut t, w, h, ppp);
+        assert!(t.to_intent().jump_held && t.to_intent().move_forward > 0.5);
+    }
+
     /// Opening a menu (or dying) drops every held finger: nothing stays stuck,
     /// and nothing leaks into the intent while the menu is up or once it closes.
     #[test]
@@ -1774,7 +1903,7 @@ mod tests {
     /// Desktop keeps the label where it was: the viewport's right edge, 12 in.
     #[test]
     fn the_free_label_stays_put_on_desktop() {
-        let o = crate::hud_ui::vital_counts_origin(0.0, 0.0, 1280.0, 720.0, 60.0, 16.0, false);
+        let o = crate::hud_ui::vital_counts_origin(0.0, 0.0, 1280.0, 720.0, 60.0, 16.0, None);
         assert!((o.x - (1280.0 - 12.0 - 60.0)).abs() < 0.01);
         assert!((o.y - (720.0 - 16.0 - 48.0 - 6.0 - 16.0)).abs() < 0.01);
     }

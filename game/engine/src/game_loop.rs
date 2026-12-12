@@ -9706,6 +9706,7 @@ impl super::GameState {
     /// changes. Cheap; called every frame and before each new touch is read.
     pub(crate) fn sync_touch_gate(&mut self) {
         if crate::touch_input::TOUCH_PLATFORM {
+            self.touch.set_left_handed(self.graphics.left_handed_touch && crate::touch_input::is_touch_device());
             let suspended = self.touch_suspended();
             self.touch.set_suspended(suspended);
             self.touch.set_pause_only(self.handover_holds_play());
@@ -11269,6 +11270,7 @@ impl super::GameState {
                     &ctx,
                     &mut self.settings_panel,
                     &mut self.graphics,
+                    crate::touch_input::is_touch_device(),
                 );
                 #[cfg(not(target_arch = "wasm32"))]
                 let relays_changed = self.graphics.online_relays != relays_before;
@@ -12676,7 +12678,12 @@ impl super::GameState {
                 {
                     self.settings_panel.known = self.known_names.get().clone();
                 }
-                match crate::menu::draw_settings_panel(&ctx, &mut self.settings_panel, &mut self.graphics) {
+                match crate::menu::draw_settings_panel(
+                    &ctx,
+                    &mut self.settings_panel,
+                    &mut self.graphics,
+                    crate::touch_input::is_touch_device(),
+                ) {
                     crate::menu::SettingsPanelAction::Changed => {
                         self.apply_graphics_settings();
                         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -20713,6 +20720,9 @@ impl super::GameState {
         // ── Part E: Per-viewport HUD ─────────────────────────────────────────
         let raw_input = self.renderer.egui.begin_frame(self.window.winit());
         self.renderer.egui.ctx.begin_pass(raw_input);
+        if crate::touch_input::TOUCH_PLATFORM {
+            self.touch.begin_hud(&self.renderer.egui.ctx);
+        }
 
         // Collect per-screen HUD actions to process (avoids borrow conflict
         // between immutable slot reads for drawing and mutable slot writes for clicks).

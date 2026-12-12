@@ -31,7 +31,9 @@ Esc, Settings, **Chat text size**: 100% to 300% (it starts at 150%). The log, th
 
 ## The chat overlay
 
-Bottom-left of the screen. Three regions:
+On touch, recent messages appear above the movement stick. Turn on **Left-handed controls** in Settings to move the stick and messages to the right.
+
+The open chat overlay at the bottom left has three parts.
 
 1. **Log** — past messages + command outputs. Scrolls upward as new ones arrive.
 2. **Input** — the text field where you type.

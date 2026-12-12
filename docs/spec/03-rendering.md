@@ -1990,9 +1990,9 @@ The `egui-wgpu` renderer handles font atlas management internally. Inventory and
 | Crosshair | Centre of screen, 2px lines | Yes (in-game) | GPU overlay (crosshair pipeline) |
 | Hotbar | 9 inventory slots at bottom centre, with item icons | Yes (in-game) | egui |
 | Health/hunger bars | Above hotbar, red hearts | Yes (survival mode) | egui |
-| Vital counts | Free-slot + arrow counts, bottom-right above hotbar (#44) | Yes (survival mode) | egui |
+| Vital counts | Free-slot + arrow counts, above the hotbar on the action side (#44) | Yes (survival mode) | egui |
 | Block name label | Name of held item, above hotbar | Yes (in-game) | egui |
-| Chat | Bottom-left, scrollable, fades after 10s | When active | egui |
+| Chat | Bottom-left when open. On touch the passive log sits above the movement stick | When active | egui |
 | Debug overlay (F3) | FPS, position, **facing (compass + bearing), biome, light-at-target** (#44), chunk info, GPU stats | Toggle (F3 or Settings checkbox) | egui |
 | Inventory | Grid of slots, drag-and-drop | Toggle (E key) | egui |
 | Crafting UI | 2x2 or 3x3 grid with result slot | Toggle | egui |
@@ -2024,7 +2024,7 @@ the HUD through its existing seams — no parallel HUD, no bridge code:
   Pause can start a separate, local ten-minute measurement (§10.6).
 - **Vital counts (`hud_ui::draw_vital_counts`)** — free inventory-slot count
   (`Inventory::free_slot_count`) and total arrows (`Inventory::arrow_count`, plain +
-  Nostrich), bottom-right above the hotbar, survival-only (mirrors the hearts/hunger
+  Nostrich), above the hotbar on the action side, survival-only (mirrors the hearts/hunger
   Creative suppression). The free-slot colour warms green→amber→red as it fills.
   **Saturation outline deferred** — the food model (`PlayerCombat`) tracks no
   saturation value, so AppleSkin-style depletion has nothing to read; revisit when a
@@ -2185,6 +2185,16 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   below the map on a narrow screen. The touch preview labels the three
   actions Turn, Build and Cancel. In a Trial the Steps button toggles a bounded,
   scrollable objective. A drag on that card leaves the camera still.
+- **Left-handed touch HUD.** The input layout for the pass also places the
+  HUD within the usable screen rectangle. The stick, off-hand box, Pause,
+  Chat, passive log and Steps move right. Actions, View, optional tools and
+  minimap move left. Inventory follows its usual position to the other side.
+  Plan hints and toasts use the corresponding gap, clearing both the minimap
+  and the top row when the screen is narrow. Armour and free-slot counts
+  change ends as whole groups. Keep labels and icon contents upright, north
+  at the top of the map, and the hotbar, heart and hunger rows and objective
+  card centred. Test both cut-out orientations, portrait and 4:3 displays
+  with `touch_input::layout_tests` and the closed touch chat tests.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it

@@ -150,17 +150,26 @@ Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for 
 
 **Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer and the Workshop editing keys. Use a keyboard for those.
 
-## Touch (mobile / tablet web)
+## Touch on Android and the web
 
-A fixed on-screen layout, not gesture-based:
+To move with your right thumb and use actions with your left, open **Pause → Settings** and tick **Left-handed controls**. The choice stays on this device. Pause moves to the top right. Untick the same box to switch back.
 
-- **Bottom-left** — a floating joystick for movement.
-- **Bottom-right** — a 2×2 action cluster: **Break** / **Place** on the top row, **Sneak** / **Jump** on the bottom row. These are discrete tap buttons, not tap-to-break or long-press gestures.
-- **Bottom-centre** — the hotbar + an **Inventory** button.
-- **Top-left** — **Pause** and **Chat** buttons.
-- **Top-right** — **View** (cycles perspective, same as F5) and **Zoom** buttons.
+| Control | Default | Left-handed |
+|---|---|---|
+| Movement stick | Lower left | Lower right |
+| Break, Place, Jump and Sneak | Lower right | Lower left |
+| Pause, Chat and Trial Steps | Top left | Top right |
+| View, minimap, Zoom and Grapple | Top right | Top left |
+| Swap hands | Left of the hotbar | Right of the hotbar |
+| Inventory | Right of the hotbar or beside Chat | Left of the hotbar or beside Chat |
 
-**Not on touch yet:** drop item, block-ghost rotate, Inventory Explorer, the Workshop editing keys, shift-click, Map, Challenge Board (J) and Satoshi (N).
+Drag the stick to walk and push it to the edge to sprint. Drag the open view to look around. You can do both at once. The hotbar still runs from slot 1 on the left to slot 9 on the right. Tap the separate off-hand box to swap items.
+
+Hold **Break** to mine. Tap **Place** to build, use an item or open something. When you preview a Plan, **Turn** rotates it, **Build** confirms the site and **Cancel** puts it away. In a Trial, tap **Steps** to read the objective and **Hide** to put it away.
+
+Some buttons depend on the world and what you carry. For example, hold **Zoom** with a spyglass in either hand. Look for **Explore** inside your inventory.
+
+You still need a keyboard or mouse for actions such as dropping an item, the Workshop editing keys, shift-click, Map, Challenge Board (J) and Satoshi (N).
 
 ## Tips
 
