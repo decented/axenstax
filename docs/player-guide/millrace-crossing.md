@@ -62,6 +62,8 @@ To send a parked cart through a fork with both branches connected, lift one conn
 
 A working mill helps a living [Place](places.md) towards Stone. You still need a Hearth, food, wood and time. The Hearth tells you what the place has enough of.
 
+Try laying cobblestone across the edge of the Place. Stand on one side and aim for the other. Watch the hint before placing, then check your stack. A visitor can use the same supply. Their hint is an estimate until the host receives the placement.
+
 Once Iron is Plentiful here, one piece of track in your hand lets you lay more. A rail laid for free gives nothing back when lifted. Even then, a junction with two onward lines stops the cart. You can leave a meeting point, run a direct service or redesign the crossing. Anyone arriving later finds the route you left.
 
 [World creation](world-creation-and-spawn.md) · [Mills](sawmill-and-stone-mill.md) · [Guests and people of a place](guests-and-people-of-a-place.md)

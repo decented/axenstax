@@ -313,6 +313,18 @@ fn collect(hs: &mut HostedServer, j: &mut Joiner) -> Inventory {
 
 fn repair(hs: &mut HostedServer, j: &mut Joiner, inv: &mut Inventory, at: Cell, free: bool) {
     let target = cell(at);
+    // Aim back along the gap from the board on the other side. The guest
+    // reads only the host's delivered PlaceState, just before spending.
+    let support = cell(if at == INSIDE { (0, 0, 8) } else { (0, 0, 5) });
+    let mut seat = crate::player_slot::PlayerSlot::new(0, hs.server.players[j.slot].player.pos, 1.0);
+    seat.inventory.set_slot(0, inv.slot(0).cloned());
+    seat.hotbar_slot = 0;
+    seat.target_block = Some([support.0, support.1, support.2]);
+    seat.target_face = [0, 0, target.2 - support.2];
+    let shown = crate::places_edge::placement_note(
+        &j.world, &[seat], 0, crate::play_mode::PlayMode::Survival, Some(j.rc.remote_places())
+    );
+    assert_eq!(shown, Some(if free { "Expect to use no blocks" } else { "Expect to use one block" }));
     let decision = crate::places_client::free_placement(
         j.rc.remote_places(),
         j.world.pace,

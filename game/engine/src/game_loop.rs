@@ -24491,9 +24491,7 @@ impl super::GameState {
                                 reading.draw(&self.renderer.egui.ctx, &screen.viewport, pidx);
                             }
                         } else if !self.island_protects(self.players[pidx].target_block)
-                            && let Some(note) = crate::places_edge::placement_note(
-                                &self.world, &self.players, pidx, self.play_mode, joined,
-                            )
+                            && let Some(note) = self.aimed_block_cost(pidx)
                         {
                             crate::hud_ui::aim::draw(&self.renderer.egui.ctx, &screen.viewport, pidx, note.to_owned());
                         } else if self.graphics.sound_captions && !critical {

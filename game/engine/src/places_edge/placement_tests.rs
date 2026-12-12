@@ -1,4 +1,4 @@
-use super::{NO_BLOCKS, ONE_BLOCK, placement_note};
+use super::{EXPECT_NONE, EXPECT_ONE, NO_BLOCKS, ONE_BLOCK, placement_note};
 use crate::block::{self, BlockId};
 use crate::item::ItemStack;
 use crate::places::state::{FULL, Place, PlaceKey, PlaceKind, RungState};
@@ -41,7 +41,7 @@ fn site() -> (World, Vec<PlayerSlot>) {
 }
 
 fn read(w: &World, players: &[PlayerSlot]) -> Option<&'static str> {
-    placement_note(w, players, 0, PlayMode::Survival, false)
+    placement_note(w, players, 0, PlayMode::Survival, None)
 }
 
 #[test]
@@ -108,9 +108,9 @@ fn equal_benefits_quiet_land_and_absent_authority_are_silent() {
     w.places.places.get_mut(&east).unwrap().rungs[1] = RungState::default();
     assert_eq!(read(&w, &players), Some(NO_BLOCKS));
     for mode in [PlayMode::Creative, PlayMode::Adventure, PlayMode::Spectator] {
-        assert_eq!(placement_note(&w, &players, 0, mode, false), None);
+        assert_eq!(placement_note(&w, &players, 0, mode, None), None);
     }
-    assert_eq!(placement_note(&w, &players, 0, PlayMode::Survival, true), None);
+    assert_eq!(placement_note(&w, &players, 0, PlayMode::Survival, Some(&Default::default())), None);
     {
         let _guard = crate::hosted_server::NoLendForTest::on();
         assert_eq!(read(&w, &players), None);
@@ -177,7 +177,7 @@ fn seats_have_independent_aim_and_respect_the_same_bodies_and_plots() {
     other.player.pos = Vec3::new(80.5, 64.0, 4.5);
     other.target_block = Some([80, 63, 7]);
     players.push(other);
-    let read_second = |w: &World, seats: &[PlayerSlot]| placement_note(w, seats, 1, PlayMode::Survival, false);
+    let read_second = |w: &World, seats: &[PlayerSlot]| placement_note(w, seats, 1, PlayMode::Survival, None);
     assert_eq!(read(&w, &players), Some(NO_BLOCKS));
     assert_eq!(read_second(&w, &players), Some(ONE_BLOCK));
     players[1].player.pos.z = 7.5;
@@ -195,6 +195,47 @@ fn seats_have_independent_aim_and_respect_the_same_bodies_and_plots() {
 }
 
 #[test]
+fn a_guest_needs_the_hosts_snapshot_and_loses_the_estimate_on_departure() {
+    use crate::places_client::RemotePlaces;
+    use crate::places_wire::{PlaceGone, PlaceStatePacket, to_delivery, view_of};
+
+    let (mut w, mut players) = site();
+    let view = view_of(&w.places.places[&KEY], false);
+    assert!(!view.you_are_member);
+    let mut places = RemotePlaces::default();
+    let guest = |w: &World, players: &[PlayerSlot], told: &RemotePlaces<_>| {
+        placement_note(w, players, 0, PlayMode::Survival, Some(told))
+    };
+    assert_eq!(read(&w, &players), Some(NO_BLOCKS));
+    assert_eq!(guest(&w, &players, &places), None, "no fallback to local state");
+    w.places.places.clear();
+    let packet = |seq| to_delivery(PlaceStatePacket {
+        seq, full: true, places: vec![view], gone: vec![],
+    });
+    places.receive(packet(1));
+    assert_eq!(guest(&w, &players, &places), Some(EXPECT_NONE));
+    players[0].target_block = Some([80, 63, 7]);
+    assert_eq!(guest(&w, &players, &places), Some(EXPECT_ONE));
+    assert_eq!(players[0].inventory.hotbar_slot(0).unwrap().count, 2);
+    players[0].target_block = Some([81, 63, 7]);
+    assert_eq!(guest(&w, &players, &places), None, "away from the boundary");
+    players[0].target_block = Some([79, 63, 7]);
+    places.receive(to_delivery(PlaceStatePacket {
+        seq: 2, full: false, places: vec![],
+        gone: vec![PlaceGone { cx: view.cx, cz: view.cz, incarnation: view.incarnation }],
+    }));
+    assert_eq!(guest(&w, &players, &places), None, "the host withdrew this place");
+    places.receive(packet(1));
+    assert_eq!(guest(&w, &players, &places), None, "a delayed packet cannot restore it");
+    places.clear();
+    assert_eq!(guest(&w, &players, &places), None);
+    places.receive(packet(1));
+    assert_eq!(guest(&w, &players, &places), Some(EXPECT_NONE));
+    places.clear();
+    assert_eq!(guest(&w, &players, &places), None, "never carry a price through a rejoin");
+}
+
+#[test]
 fn cost_words_stay_clear_of_the_crosshair_cutouts_and_touch_buttons() {
-    crate::hud_ui::aim::assert_legible(&[NO_BLOCKS.to_owned(), ONE_BLOCK.to_owned()]);
+    crate::hud_ui::aim::assert_legible(&[NO_BLOCKS, ONE_BLOCK, EXPECT_NONE, EXPECT_ONE].map(str::to_owned));
 }

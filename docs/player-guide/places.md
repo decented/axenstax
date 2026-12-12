@@ -51,7 +51,9 @@ When Wood, Stone or Iron is Plentiful in a living place, placing a block of that
 
 **Try a bridge across the edge.** In Survival on your own screen or the host’s, hold planks in your main hand and aim at the end of the bridge. Where Wood changes from Plentiful to short, the two rows along the edge say **Placing here uses no blocks** or **Placing here uses one block**. You can stay still and aim at each side. What matters is where the next block will land.
 
-The same hint works with logs, stone, cobblestone and iron blocks on simple building surfaces. It stays quiet away from the edge. If you joined from another device, check the Hearth for the materials available there.
+The same hint works with logs, stone, cobblestone and iron blocks on simple building surfaces. It stays quiet away from the edge.
+
+If you joined from another device, **Expect to use no blocks** or **Expect to use one block** gives the estimate from your host’s last update. If a free placement reaches the host after supply has slipped, the block comes back out and you keep the one in your bag. A placement sent as paid can still spend a block even if the place has since gained plenty. Check the Hearth for the latest supply.
 
 A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
 
