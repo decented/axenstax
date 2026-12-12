@@ -19,30 +19,97 @@
     'use strict';
 
     const DB_NAME = 'axenstax_worlds';
-    const DB_VERSION = 1;
+    // 0.5.5 opens version 1 for every operation and can replace a world
+    // unconditionally. Advance only the database version, never the rows.
+    const DB_VERSION = 2;
     const STORE = 'worlds';
+    const script = typeof document !== 'undefined' && document.currentScript;
+    const wrongPage = script?.src && script.dataset.worldStore !== '2';
+    const review = new Error('Review the update before opening worlds.');
+    const blocked = new Error('Close other tabs of the game and try again.');
+    let waiting = false;
+    let exporting = false;
+    let needsReview = false;
 
-    function openDb() {
+    function openDb(action) {
+        if (wrongPage) return Promise.reject(new Error('Refresh the game before opening worlds.'));
+        if (waiting) return Promise.reject(blocked);
+        if (exporting && action !== 'read') return Promise.reject(review);
         return new Promise((resolve, reject) => {
-            const req = indexedDB.open(DB_NAME, DB_VERSION);
-            let blocked = false;
-            req.onblocked = () => {
-                blocked = true;
-                reject(new Error('Close other tabs of the game and try again.'));
-            };
-            req.onupgradeneeded = () => {
-                const db = req.result;
-                if (!db.objectStoreNames.contains(STORE)) {
-                    const store = db.createObjectStore(STORE, { keyPath: 'key' });
+            const req = indexedDB.open(DB_NAME, exporting ? 1 : DB_VERSION);
+            let stopped = false;
+            let reason;
+            function stop() {
+                // An open request cannot be cancelled. Abort its upgrade if
+                // the other tab eventually releases its connection.
+                stopped = waiting = true;
+                reject(blocked);
+            }
+            req.onblocked = stop;
+            // A second open can queue behind another tab's blocked upgrade
+            // without getting its own blocked event. Bound preflight only.
+            const timer = action === 'check' || action === 'upgrade' || exporting
+                ? setTimeout(stop, 10000) : null;
+            req.onupgradeneeded = event => {
+                if (timer) clearTimeout(timer);
+                if (stopped || exporting) {
+                    req.transaction.abort();
+                } else if (event.oldVersion === 0) {
+                    const store = req.result.createObjectStore(STORE, { keyPath: 'key' });
                     store.createIndex('by_pubkey', 'pubkey', { unique: false });
+                } else if (action !== 'upgrade') {
+                    // Atomic check under the upgrade lock. No databases()
+                    // dependency and no race with an older tab's first save.
+                    const count = req.transaction.objectStore(STORE).count();
+                    count.onsuccess = () => {
+                        if (count.result || action !== 'check') {
+                            reason = review;
+                            req.transaction.abort();
+                        }
+                    };
                 }
             };
             req.onsuccess = () => {
-                if (blocked) req.result.close();
-                else resolve(req.result);
+                if (timer) clearTimeout(timer);
+                if (stopped) {
+                    waiting = false;
+                    req.result.close();
+                } else {
+                    req.result.onversionchange = () => req.result.close();
+                    resolve(req.result);
+                }
             };
-            req.onerror = () => reject(req.error || new Error('open failed'));
+            req.onerror = () => {
+                if (timer) clearTimeout(timer);
+                if (stopped) waiting = false;
+                reject(reason || req.error || new Error('open failed'));
+            };
         });
+    }
+
+    async function prepare(approve = false) {
+        try {
+            const db = await openDb(approve && needsReview ? 'upgrade' : 'check');
+            db.close();
+            needsReview = false;
+            return true;
+        } catch (error) {
+            if (error !== review) throw error;
+            needsReview = true;
+            return false;
+        }
+    }
+
+    // Keep the preflight backup on the same sanitised export path as the
+    // lobby. Only list and load may use version 1, both read-only.
+    async function backupPrevious() {
+        if (!needsReview || exporting) throw review;
+        exporting = true;
+        try {
+            return await window.wasmBindings.backup_before_upgrade();
+        } finally {
+            exporting = false;
+        }
     }
 
     function key(pubkey, name) {
@@ -211,7 +278,7 @@
     async function load(pubkey, name, withCard = false) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
         if (!name) throw new Error('bad name');
-        const db = await openDb();
+        const db = await openDb('read');
         try {
             return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readonly');
@@ -292,7 +359,7 @@
 
     async function list(pubkey) {
         if (!validPubkey(pubkey)) throw new Error('bad pubkey');
-        const db = await openDb();
+        const db = await openDb('read');
         try {
             return await new Promise((resolve, reject) => {
                 const tx = db.transaction(STORE, 'readonly');
@@ -486,7 +553,9 @@
         return new Uint8Array(buf);
     }
 
-    window.axenstax_store_version = 2;
+    window.axenstax_store_version = wrongPage ? null : 2;
+    window.axenstax_prepare_worlds = prepare;
+    window.axenstax_backup_previous = backupPrevious;
     window.axenstax_save_world = save;
     window.axenstax_create_world = create;
     window.axenstax_load_world = load;

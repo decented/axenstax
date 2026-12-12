@@ -17,6 +17,9 @@ happens to be present or stale.
 Run: cd tools/sites/game && .venv/bin/python -m pytest test_offline_taster.py -q
 """
 
+import base64
+import hashlib
+import json
 import os
 import re
 import sys
@@ -72,6 +75,7 @@ def client(tmp_path, monkeypatch):
     dist = tmp_path / "dist"
     dist.mkdir()
     (dist / "index.html").write_text(SOURCE_PAGE.read_text())
+    (dist / "loading_tips.json").write_text("[]")
     monkeypatch.setattr(appmod, "WASM_DIST", dist)
     return TestClient(appmod.app, raise_server_exceptions=True)
 
@@ -133,7 +137,7 @@ def test_runtime_static_js_makes_no_cross_origin_calls(client):
     srcs = re.findall(r"<script[^>]*\ssrc=[\"'](/static/[^\"']+)[\"']", text, re.IGNORECASE)
     assert srcs
     for src in srcs:
-        js = (GAME_DIR / src.lstrip("/")).read_text()
+        js = client.get(src).raise_for_status().text
         for needle in FORBIDDEN:
             assert needle not in js, f"{src} mentions {needle!r}"
         assert "new WebSocket(" not in js, f"{src} opens a WebSocket"
@@ -182,11 +186,39 @@ def test_mc_skin_import_stays_same_origin():
     assert "fetch('/mc-skin?'" in js
 
 
-def test_service_worker_cache_name_was_bumped(client):
+def test_old_controller_gets_stamped_scripts_and_the_worker_installs_those_exact_bytes(client):
+    html = client.get("/")
+    assert client.get("/index.html").content == html.content
     sw = client.get("/sw.js").text
-    m = re.search(r"const CACHE_REV = (\d+);", sw)
-    assert m and int(m.group(1)) >= 2, "bump CACHE_REV when /static changes without a wasm change"
+    assert client.get("/sw.js").text == sw
+    assert "const CACHE_REV = 4;" in sw
     assert "'axenstax-r' + CACHE_REV" in sw
+    assert "__BUILD_ID__" not in sw
+    assets = json.loads(re.search(r"const ASSETS = (.*);", sw)[1])
+    for src in re.findall(r'<script[^>]* src="([^"]+)"', html.text):
+        assert "?v=" in src and f'integrity="{assets[src]}"' in html.text
+    for path, integrity in assets.items():
+        # The dist mount was bound at import, before this fixture selected
+        # a temporary dist. The browser smoke also exercises that mount.
+        data = ((appmod.WASM_DIST / "loading_tips.json").read_bytes()
+                if path == "/loading_tips.json" else client.get(path).raise_for_status().content)
+        assert integrity == "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode()
+
+
+def test_worker_tracks_trunk_preloads_instead_of_first_wasm_on_disk(client):
+    page = appmod.WASM_DIST / "index.html"
+    (appmod.WASM_DIST / "axenstax-engine-111_bg.wasm").write_bytes(b"stale")
+    page.write_text(page.read_text() + (
+        '<link rel="modulepreload" href="/axenstax-engine-222.js" integrity="sha384-YWJj">'
+        '<link rel="preload" href="/axenstax-engine-222_bg.wasm" integrity="sha384-ZGVm">'
+    ))
+    sw = client.get("/sw.js").text
+    assets = json.loads(re.search(r"const ASSETS = (.*);", sw)[1])
+    assert assets["/axenstax-engine-222.js"] == "sha384-YWJj"
+    assert assets["/axenstax-engine-222_bg.wasm"] == "sha384-ZGVm"
+    assert "axenstax-engine-111" not in sw
+    (appmod.WASM_DIST / "loading_tips.json").unlink()
+    assert client.get("/sw.js").status_code == 503
 
 
 def test_no_worlds_proxy_routes(client):

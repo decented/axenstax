@@ -32,7 +32,7 @@
     function reportError(msg) {
         console.error(msg);
         const el = document.getElementById('errors');
-        if (el) { el.style.display = 'block'; el.innerHTML += escapeHtml(msg) + '<br>'; }
+        if (el && !el.textContent.includes(msg)) { el.style.display = 'block'; el.innerHTML += escapeHtml(msg) + '<br>'; }
     }
 
     // Engine lobby "Exit" → leave the game for the marketing home (axenstax.com).
@@ -45,22 +45,76 @@
         location.href = (m && m.content) ? m.content : 'https://axenstax.com';
     };
 
-    // Boot the WASM engine as a guest. Wait for the engine to register its start
-    // hook (in #[wasm_bindgen(start)]), then start the event loop. No pubkey is
-    // set — the web tier is anonymous by default.
+    function startWhenReady() {
+        if (window.axenstax_script_failed) return;
+        const dialog = document.getElementById('world-upgrade');
+        if (!dialog || !window.__axenstax_start || window.axenstax_store_version !== 2 ||
+            !window.axenstax_prepare_worlds || !window.axenstax_plan_store_ready ||
+            !window.wasmBindings?.backup_before_upgrade) {
+            reportError('The game files do not match. Close game tabs after saving, reconnect and reopen the game.');
+            return;
+        }
+        const result = document.getElementById('upgrade-result');
+        const buttons = dialog.querySelectorAll('button');
+        let busy = false;
+
+        async function run(action) {
+            if (busy) return;
+            busy = true;
+            buttons.forEach(button => button.disabled = true);
+            try {
+                if (action === 'backup') {
+                    result.textContent = 'Preparing your file…';
+                    result.textContent = await window.axenstax_backup_previous();
+                } else if (await window.axenstax_prepare_worlds(action === 'update')) {
+                    if (dialog.open) dialog.close();
+                    window.__axenstax_start();
+                    return;
+                } else {
+                    dialog.showModal();
+                    return;
+                }
+            } catch (error) {
+                const message = action === 'backup'
+                    ? 'Backup failed. ' + String(error)
+                    : 'Cannot open saved worlds. Save and close other game tabs, check browser storage access and try again. Keep this site’s data.';
+                if (!dialog.open) {
+                    reportError(message + ' Reload to retry.');
+                    return;
+                }
+                result.textContent = message;
+            } finally {
+                busy = false;
+                buttons.forEach(button => button.disabled = false);
+            }
+            result.focus();
+        }
+
+        document.getElementById('upgrade-backup').onclick = () => run('backup');
+        document.getElementById('upgrade-accept').onclick = () => run('update');
+        document.getElementById('upgrade-later').onclick = () => dialog.close('later');
+        dialog.oncancel = event => {
+            event.preventDefault();
+            if (!busy) dialog.close('later');
+        };
+        dialog.onclose = () => {
+            if (dialog.returnValue === 'later') setStatus('You can close this tab. Reload to review the update.');
+        };
+        run('check');
+    }
+
+    // Trunk publishes its bindings after WASM initialisation. On a slow
+    // connection keep waiting for the real event even after the 15 s hint.
     async function bootGuest() {
         setStatus('Loading engine — playing as guest…');
         showLoading();
-        const deadline = Date.now() + 15000;
-        while (typeof window.__axenstax_start !== 'function') {
-            if (Date.now() > deadline) {
-                reportError('WASM engine failed to register its boot hook within 15 s');
-                return;
-            }
-            await new Promise(r => setTimeout(r, 20));
+        if (!window.wasmBindings) {
+            const hint = setTimeout(() => setStatus('Still loading. If this continues, save in other tabs, close all game windows and reopen online.'), 15000);
+            await new Promise(resolve => window.addEventListener('TrunkApplicationStarted', resolve, { once: true }));
+            clearTimeout(hint);
         }
         await window.axenstax_plan_store_ready;
-        window.__axenstax_start();
+        startWhenReady();
     }
 
     // WebGPU gate — on success boot the engine; on failure show the FRIENDLY
@@ -118,7 +172,7 @@
         }
         // Blocked: hide the loader, reveal the friendly gate with per-browser copy.
         // Deliberately NOT reportError here — the raw red #errors bar is the unfriendly
-        // path we're replacing. (reportError stays for the genuine 15 s boot timeout.)
+        // path we're replacing.
         if (loadingEl) loadingEl.classList.add('hidden');
         if (webgpuGate) webgpuGate.hidden = false;
         window.AxeWebGpu.showBlockFor(document.getElementById('webgpu-block'), result.hasGpuApi, result.reason);

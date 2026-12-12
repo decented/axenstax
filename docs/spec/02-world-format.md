@@ -2194,7 +2194,7 @@ seam on the newcomer's side (a generated column and a restored one alike).
 **Status**: Active for Phase 1α. Single-player only, no cloud sync.
 
 Rust calls the IndexedDB bridge in `tools/sites/game/static/world_store.js` via
-`wasm-bindgen`. Database `axenstax_worlds` version 1 has one store, `worlds`.
+`wasm-bindgen`. Database `axenstax_worlds` version 2 has one store, `worlds`.
 Records contain `key` (`<pubkey>:<world_name>`), `pubkey` (`local` for guests),
 `name`, `blob` (a tar + gzip archive as a `Uint8Array`), `meta` (world metadata),
 `size` in bytes, a local `revision` for new writes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
@@ -2202,8 +2202,8 @@ the list to one namespace. Records are unencrypted on this device.
 
 The browser exposes these methods on `window`. The engine requires
 `axenstax_store_version = 2`. A cached bridge predating conditional writes
-cannot safely accept a save. Reload the page to update both parts. The
-IndexedDB schema remains at version 1.
+cannot safely accept a save. The game checks the bridge before starting
+and again at the point of use.
 
 - `axenstax_save_world(pubkey, name, bytes, meta_json, base) → Promise<{name, card, revision}>`
 - `axenstax_create_world(pubkey, name, bytes, meta_json) → Promise<boolean>`
@@ -2212,6 +2212,46 @@ IndexedDB schema remains at version 1.
 - `axenstax_edit_world(pubkey, name, title, description, stamp) → Promise<void>`
 - `axenstax_list_worlds(pubkey) → Promise<LocalWorldEntry[]>`
 - `axenstax_delete_world(pubkey, name, stamp) → Promise<void>`
+
+**Updating from 0.5.5.** Save and close older tabs before opening the new
+game, including any unsaved first visit. A populated version 1 database
+requires an explicit **Update and play**. The initial check counts rows
+under the upgrade lock and aborts before prompting. **Not now** or Escape
+leaves it at version 1. A blocked upgrade refuses and aborts even if the
+blocking tab releases its handle later. Empty and new databases start
+directly. The change advances the database version only. Every stored
+record, metadata field, index and namespace stays in place.
+
+Before confirming, **Back up to a file** opens version 1 for read-only
+guest listing and loading. It uses the same sanitised Rust profile export
+as **Your worlds → Save everything to a file**, including Trials and the
+usual Plan, privacy and size checks. Player writing in books and signs is
+removed from this file. The upgrade backup uses the same strict chunk
+decoder as play. One unreadable chunk or world refuses the entire
+download with a count of affected worlds. Check the downloaded file before
+proceeding. Restore it in desktop 0.6 or later. This is a guest export,
+excluding other namespaces, secrets and unsaved play. It does not hold a
+snapshot across tabs, so finish saving in older tabs first.
+
+The version applies to the entire game origin in this browser profile.
+Afterwards 0.5.5 cannot read or modify any world there, even after a site
+downgrade. Its explicit version 1 opens fail with `VersionError`, including
+an old tab's unconditional writes and deletes. Already running tabs cannot
+be patched. They may report a storage failure and unsaved changes there
+cannot be transferred by the update. Reopen a compatible game online.
+Clearing site data can destroy the only copy.
+
+**Offline launch.** The server stamps script and stylesheet URLs and their
+integrity hashes on the page itself, including the first new page served
+through an older worker. A worker installs a single verified set of page,
+scripts, Trunk glue and WASM, loading tips, manifest and icons atomically.
+A failed installation leaves the active worker in place. An update waits
+for the last game window to close and never reloads a running game.
+For an offline restart, allow installation to finish first. The worker
+uses only its own game cache. Optional local texture packs are cached on
+demand. API, login and skin lookups stay out of these caches. A missing
+installation needs a connection to repair. This does not recover deleted
+IndexedDB data. See the [browser upgrade drill](../testing/browser-update.md).
 
 **Opening, editing and deleting.** A missing bridge, invalid response or
 aborted read is a refusal. A fresh world requires an explicit absent result
@@ -3725,8 +3765,8 @@ against the slice before allocating.
     with `world_archive::unpack_world_to_play`, which refuses a damaged chunk rather
     than skipping it — skipped, the chunk would regenerate and the next save would
     repack the record without the original (the web has no side file to keep it
-    in). Import, backup download and replay stay lenient (the archive itself is
-    untouched there).
+    in). The upgrade backup also refuses damaged chunks. Import, ordinary
+    lobby backup and replay stay lenient (the original is untouched).
   - **Remaining limits.** Old mixed saves lack the information needed to recover
     a previous generation. Keep the legacy repair and provenance tests.
     `World::set_block` still

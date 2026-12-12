@@ -1,4 +1,4 @@
-// Global error surface — shown on-screen and reported to the server.
+// Global error surface — shown on this device only.
 // Kept small so it loads before the WASM bundle does anything interesting.
 (function () {
     'use strict';
@@ -14,6 +14,16 @@
             el.appendChild(document.createElement('br'));
         }
     }
+
+    // The missing file can be the startup script itself. A script in the
+    // head may fail before the error panel exists, including on an SRI miss.
+    window.addEventListener('error', event => {
+        if (!(event.target instanceof HTMLScriptElement) || window.axenstax_script_failed) return;
+        window.axenstax_script_failed = true;
+        const explain = () => showError('The game files do not match or could not load. Save in other tabs, close all game windows and reopen online.');
+        if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', explain, { once: true });
+        else explain();
+    }, true);
 
     window.addEventListener('error', (e) => showError('ERROR: ' + e.message));
     window.addEventListener('unhandledrejection', (e) => {
