@@ -25,6 +25,7 @@ pub(super) struct PackFlight {
     pub(super) received: Option<(u32, ActionFate, [u8; 32])>,
     pub(super) world_ready: bool,
     pub(super) requires_personal: bool,
+    pub(super) closes_pack: bool,
 }
 
 impl RemoteClient {
@@ -85,9 +86,16 @@ impl RemoteClient {
         if !self.is_connected() || self.pack_request_pending() || self.respawn_unanswered() { return Err("Pack action is waiting".into()); }
         if request.actor_respawns != self.applied_actor_respawns() { return Err("Pack action names an old body".into()); }
         let actor_respawns = request.actor_respawns;
+        let closes_pack = matches!(request.operation, crate::pack_wire::PackOperation::Close { .. });
         let action = self.reserve_action(crate::action_wire::ActionIntent::Pack(request), Box::new([]), Box::new([]))?;
-        self.pack_flight = Some(PackFlight { action, actor_respawns, received: None, world_ready: false, requires_personal: false });
+        self.pack_flight = Some(PackFlight { action, actor_respawns, received: None, world_ready: false, requires_personal: false, closes_pack });
         Ok(action)
+    }
+
+    /// A hidden panel may still be waiting for an earlier click. Only the
+    /// matching local request can identify a Close, never the reply's view.
+    pub(crate) fn closes_pack(&self, action: ActionHeader) -> bool {
+        self.pack_flight.as_ref().is_some_and(|flight| flight.closes_pack && flight.action == action)
     }
 
     fn retired_pack_result(&self, packet: &PackResult) -> bool {
@@ -195,6 +203,7 @@ mod tests {
         for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
             let (server, mut remote) = client(mode);
             let action = request(&mut remote);
+            assert!(!remote.closes_pack(action), "a pending Open is never a Close");
             let grant = |event| crate::protocol::InventoryGrantPacket { item_kind: crate::protocol::item_kind::BLOCK, item_id: crate::block::STONE, count: 1, full_item: crate::protocol::WireItem::None, window_event: event };
             server.send_to_client(&crate::protocol::serialize_packet(crate::protocol::PacketType::InventoryGrant, &grant(1)));
             remote.poll();
@@ -228,6 +237,9 @@ mod tests {
             remote.note_window_event(2);
             assert!(!remote.pack_request_pending(), "only the actual applied fence retires its receipt");
             assert_eq!((remote.pack_buffer.count, remote.pack_buffer.bytes), (0, 0));
+            let close = remote.reserve_pack_request(PackRequest { actor_respawns: remote.applied_actor_respawns(), target: ContainerTarget::Entity(9), hotbar_slot: 0, before: 0, operation: PackOperation::Close { incarnation: 1 } }).unwrap();
+            assert!(remote.closes_pack(close));
+            assert!(!remote.closes_pack(action), "only the actual Close header qualifies");
         }
     }
 }

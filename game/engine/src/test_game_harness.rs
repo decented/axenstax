@@ -5190,6 +5190,55 @@ mod tests {
 
     #[test]
     #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_d2c2_blocked_close_retains_the_plan_and_releases_both_sides() {
+        use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
+        use crate::{item::{Item, ItemStack}, plan::PlanData, plan_store};
+        isolate_saves();
+        for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+            let (mut hg, mut server, slot) = joined_window_client_mode(&format!("pack-close-{mode:?}"), mode);
+            clear_pad(&mut hg, Some(&mut server));
+            let at = server.server.players[slot].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
+            let steed = crate::entity::spawn_mob(&mut server.server.ecs, crate::mob::MobType::Donkey, at);
+            {
+                let mut data = server.server.ecs.get::<&mut crate::horse_ai::HorseData>(steed).unwrap();
+                data.keeper = Some(crate::horse_ai::SteedKeeper::LegacyLocal(0));
+                data.pack = Some(crate::chest::ChestData::new());
+            }
+            pack_wait(&mut server, &mut hg, |server, hg| server.server.ecs.get::<&crate::entity::ProtocolId>(steed).is_ok_and(|key| hg.state.remote_mobs.position_of(key.0).is_some()));
+            aim_at(&mut hg, at + glam::Vec3::Y * 0.7);
+            pack_wait(&mut server, &mut hg, |server, hg| (server.server.players[slot].yaw - hg.state.players[0].camera.yaw).abs() < 0.01);
+            let target = ContainerTarget::Entity(server.server.ecs.get::<&crate::entity::ProtocolId>(steed).unwrap().0);
+            let mut body = PlanData::debug_3x3_stone();
+            body.name = format!("Pack close {mode:?}");
+            let marker = crate::plan::marker(&body);
+            let allocation = body.cells.as_ptr();
+            hg.state.players[0].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(body), count: 1 }));
+            server.server.players[slot].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(PlanData::marker_placeholder(marker, true)), count: 1 }));
+            assert!(hg.state.request_pack_action(0, target, PackOperation::Open));
+            pack_wait(&mut server, &mut hg, |server, hg| hg.state.players[0].shared_container.is_some() && !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+
+            // Removing a file after a successful Open forces an actual repair
+            // attempt at the next press. Keep it blocked through the Close ACK.
+            let path = plan_store::root_for_test().join(hex::encode(marker));
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let session = hg.state.players[0].shared_container.as_ref().unwrap().pack_session.unwrap();
+            assert!(!hg.state.request_pack_action(0, target, PackOperation::Remove { incarnation: session.incarnation, revision: session.revision }));
+            assert!(!hg.state.pack_window_frozen(0));
+            hg.state.request_pack_close(0);
+            assert!(hg.state.pack_window_frozen(0));
+            pack_wait(&mut server, &mut hg, |server, hg| hg.state.players[0].shared_container.is_none() && !hg.state.pack_window_frozen(0)
+                && server.server.players[slot].pack_session.is_none() && server.server.players[slot].pack_flight.is_none());
+            assert!(server.server.ecs.get::<&crate::horse_ai::HorseData>(steed).unwrap().pack.is_some());
+            let Item::Plan(kept) = &hg.state.players[0].inventory.slot(7).unwrap().item else { panic!("lost the held Plan") };
+            assert_eq!(crate::plan::marker(kept), marker);
+            assert_eq!(kept.cells.as_ptr(), allocation);
+            std::fs::remove_dir(path).unwrap();
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
     fn game_harness_d2c2_actual_overflowing_prefix_feedback_survives_pack_hold_and_returns_once() {
         use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
         isolate_saves();

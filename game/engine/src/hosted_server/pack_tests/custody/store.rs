@@ -142,16 +142,16 @@ fn d2c2_joined_pack_preflight_checks_actual_holdings_before_reserving_a_move() {
     std::fs::remove_file(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
     // The cache alone would accept this. A storage fault stops the press
-    // and the real Plan stays here. After repair Close only remembers it.
+    // and the real Plan stays here. Close is sent even before repair.
     assert!(check(PackOperation::Open).is_err());
     assert_eq!(held[2], visitor.stack(true));
     assert!(!plan_store::is_held(id));
-    std::fs::remove_dir(&path).unwrap();
     check(PackOperation::Close { incarnation: 1 }).unwrap();
     assert!(!plan_store::is_held(id));
+    assert!(path.is_dir());
+    std::fs::remove_dir(&path).unwrap();
 
     // A pending take in another game wrote this body. It has no grant.
-    std::fs::remove_file(&path).unwrap();
     let (pin, stored) = plan_store::pin_sent(&visitor.0).unwrap();
     assert_eq!(stored, plan_store::Stored::Wrote);
     assert!(!plan_store::is_held(id));

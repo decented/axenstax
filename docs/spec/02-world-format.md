@@ -3816,7 +3816,9 @@ The same commit includes players who disconnected since the previous save.
 
 Before sending a native pack press other than Close, the visitor also uses
 `keep_held` on the complete private Plans already in their own window (Spec 04
-§4.2h.1). The visitor's files stay on that device. Their host record can only
+§4.2h.1). A Close that moves every held Plan intact requires no new file.
+A pack reply that would discard a body first rechecks its file, including on
+Close. The visitor's files stay on that device. Their host record can only
 restore such a Plan by marker. Losing the visitor's store after the check, or
 returning on another device without the file, can still leave a stub.
 
