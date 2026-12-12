@@ -341,6 +341,14 @@ fn a_real_cart_carries_supplies_either_way_and_still_parks_at_a_fork_in_plenty()
         h.server.players[0].inventory.set_slot(slot, stack);
     }
     h.server.players[0].hotbar_slot = 0;
+    // The near west edge is optional. All three lanes of the main breach
+    // and the torn edge can be repaired from the original ten boards.
+    for n in 4..=6 {
+        assert_eq!(
+            h.place_held(Hand::Main, cell((0, 0, n)), &FOUNDER),
+            Some((block::OAK_PLANKS, false))
+        );
+    }
     for n in [7, 8] {
         for x in 0..=2 {
             assert_eq!(
@@ -349,6 +357,7 @@ fn a_real_cart_carries_supplies_either_way_and_still_parks_at_a_fork_in_plenty()
             );
         }
     }
+    assert_eq!(h.server.players[0].inventory.slot(0).unwrap().count, 1);
     h.server.players[0].hotbar_slot = 1;
     for n in [7, 8] {
         assert_eq!(

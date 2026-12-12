@@ -63,6 +63,14 @@ fn the_first_view_frames_both_deck_edges_open_water_and_three_landmarks() {
         );
     }
 
+    // Looking at the underside of the far deck through the break, the player
+    // must see water where a board used to be. Seeing both lips is insufficient
+    // as they lined up at the real starting eye height in an earlier layout.
+    let through = feet((0, -3, 9)) + Vec3::new(-0.3, 0.9, 0.0);
+    let hit = first(&h, camera.position, through - camera.position).expect("river in the break");
+    assert_eq!(hit.block, block::WATER);
+    assert_eq!(hit.block_pos[0], cell((0, 0, 6)).0, "inside the deck width");
+
     // Sample a 32 by 24 grid at default FOV. Require water on both sides of
     // the broken deck, with more than a sliver showing on the open east bank.
     let mut water = [0; 2];

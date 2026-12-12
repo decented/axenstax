@@ -118,6 +118,9 @@ fn game_harness_millrace_shots() {
     assert!(hg.state.world.chest_at(cell(OUTPUT)).unwrap().occupied() > 0);
     snap(&mut hg, out, "06-mill", Some(((8, 2, 14), WHEEL)));
     snap(&mut hg, out, "07-output", Some(((12, 0, 16), OUTPUT)));
+    for n in 4..=6 {
+        edit(&mut hg, (0, 0, n), block::OAK_PLANKS);
+    }
     for n in [7, 8] {
         for x in 0..=2 {
             edit(&mut hg, (x, 0, n), block::OAK_PLANKS);

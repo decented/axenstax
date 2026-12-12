@@ -6,7 +6,7 @@ Choose **Create New World → Survival → Millrace Crossing**, pick a pace and 
 
 Walk down the grassy steps towards the cart. The bridge breaks off just short of the two lamps. On your left there’s bread, a pick, a fishing rod, boards and track in the chest under the orange light. The fire has a little fuel left. The chest is shared and the supplies are finite.
 
-For a dry walk round the left bank, go through the doorway beside the fire and follow the flat stones out onto the grass. For a quick footbridge, fit two boards end to end into the gap. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
+For a dry walk round the left bank, go through the doorway beside the fire and follow the flat stones out onto the grass. For a quick footbridge, lay two boards end to end in the middle, just left of the rails. The ragged edge on the left takes five more boards if you want a wider walk. A second strip under the rails lets you lay the two missing pieces of track. Aim at the edge of a board to extend it, then at its top to lay the rail.
 
 ## The old steps
 

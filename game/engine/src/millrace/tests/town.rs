@@ -37,13 +37,12 @@ pub(super) fn prepare() -> TestHost {
     s.players[0].spawn_pos = feet(START);
 
     // The absent second seat left a walkable lane and two adjacent holes beside it.
-    for at in [BOARD, (1, 0, 8), (0, 0, 8)] {
+    for at in [BOARD, (1, 0, 8), (0, 0, 4), (0, 0, 5), (0, 0, 8)] {
         let (x, y, z) = cell(at);
         s.world
             .place_player_block_as(x, y, z, block::OAK_PLANKS, Some(&DESIGNER));
     }
-    let (x, y, z) = cell(OUTSIDE);
-    s.world.set_block(x, y, z, block::AIR);
+    assert_eq!(read(&s.world, OUTSIDE), block::AIR);
     assert_eq!(read(&s.world, INSIDE), block::AIR);
 
     s.world.generate_column(12, -18, &s.biome_gen);
