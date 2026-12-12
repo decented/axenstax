@@ -2524,9 +2524,11 @@ compare it with the digest of the commit file. A match means the commit happened
 publish is finished, after the folder holding the matched file (the world folder, or
 `autosave/`) is fsynced: a match proves the rename is visible, not that it is durable, and no
 record may be renamed in ahead of the commit it depends on. Anything else (no marker, not a digest, another digest) means it didn't,
-so `joiners.new/` is dropped. Both can be cut short and run again. A commit file that can't be
-read (other than missing) is an error and the stage is left alone: a failed read isn't a
-commit that never happened. It runs:
+so `joiners.new/` is dropped. Both can be cut short and run again. A failed
+read of a present marker or commit file, or a failure checking a staged
+player file's metadata, stops publication and preserves the remaining stage
+for retry. Previously a marker read error after a successful open could drop
+the only copy of a committed inventory change. It runs:
 
 - in `world_open::open_world`, once a copy has opened, against that copy: `world.dat` or
   `autosave/world.dat`. A stage for the autosave is dropped when `world.dat` opens instead (the

@@ -186,13 +186,14 @@ fn committed_file(world: &Path, staging: &Path, commit: Commit) -> Result<Option
 /// The digest the marker names. `None`: no marker, or not one, so a stage cut
 /// short before its marker landed.
 fn read_marker(staging: &Path) -> Result<Option<[u8; 32]>, String> {
-    let file = match fs::File::open(staging.join(MARKER)) {
-        Ok(file) => file,
-        // Not a directory: a stray file or link where the stage would be.
-        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory) => return Ok(None),
+    // An oversized marker cannot be a digest. A failed read could still
+    // be the only evidence that the records in this stage have committed.
+    let bytes = match crate::bounded::read_regular_file(&staging.join(MARKER), 64) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(None),
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::FileTooLarge | std::io::ErrorKind::NotADirectory) => return Ok(None),
         Err(e) => return Err(format!("{STAGED_JOINERS}/{MARKER} can't be read ({e})")),
     };
-    let Ok(bytes) = crate::save::read_bounded(file, 64) else { return Ok(None) };
     Ok(hex::decode(bytes).ok().and_then(|digest| digest.try_into().ok()))
 }
 
@@ -208,7 +209,9 @@ fn publish(world: &Path, staging: &Path, note: &mut dyn FnMut(&Path, &[u8])) -> 
         let file_name = entry.file_name();
         let Some(name) = file_name.to_str().filter(|name| is_sidecar_name(name)) else { continue };
         let path = entry.path();
-        let regular = fs::symlink_metadata(&path).is_ok_and(|m| m.is_file());
+        let regular = fs::symlink_metadata(&path)
+            .map_err(|e| format!("A staged player record can't be checked ({e})."))?
+            .is_file();
         if !regular {
             log::warn!("{}: not a joiner's record, not published", path.display());
             continue;

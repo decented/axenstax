@@ -241,6 +241,35 @@ fn a_stale_stage_is_discarded() {
     assert!(!dir.join("joiners/npub1half.dat").exists());
 }
 
+#[test]
+fn an_unreadable_stage_marker_preserves_a_committed_deposit_until_repair() {
+    for at in [Cut::AfterCommit, Cut::DuringPublish(1)] {
+        let _root = WorldsRootGuard::new("stage-marker-read");
+        let mut s = rig();
+        s.world.set_block(CHEST.0, CHEST.1, CHEST.2, crate::block::CHEST);
+        hold(&mut s, 20);
+        save_by(Route::HostSave, &s).unwrap();
+        hold(&mut s, 3);
+        cut_short(at, || save_by(Route::HostSave, &s));
+        drop(s);
+
+        // On Unix opening a directory as a file succeeds but reading it fails.
+        // This used to discard the remaining debits and reopen the credited chest.
+        let marker = staging().join(MARKER);
+        let aside = world_dir(NAME).join("held-marker");
+        fs::rename(&marker, &aside).unwrap();
+        fs::create_dir(&marker).unwrap();
+        let before = tree();
+        let refused = open_world(NAME, &mut World::new(), AutosavePolicy::Prefer).unwrap_err();
+        assert!(refused.contains(MARKER), "{refused}");
+        assert_eq!(tree(), before);
+        fs::remove_dir(&marker).unwrap();
+        fs::rename(aside, marker).unwrap();
+        assert_pair(load(AutosavePolicy::Prefer), 3, "the committed deposit");
+        assert!(!staging().exists());
+    }
+}
+
 /// Every file under the world, with its bytes.
 fn tree() -> Vec<(std::path::PathBuf, Vec<u8>)> {
     let mut found = Vec::new();
