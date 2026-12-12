@@ -188,6 +188,7 @@ fn d2c3_signed_quest_reconnect_replacement_and_restart_keep_original_giver_and_l
                 .iter()
                 .any(|(npc, ticks)| *npc == declined && *ticks > 0)
         );
+        room.host.server.try_save().unwrap();
         let saved = room.saved(key(secret));
         assert_eq!(
             saved.encode().unwrap(),
@@ -250,8 +251,8 @@ fn d2c3_signed_quest_reconnect_replacement_and_restart_keep_original_giver_and_l
         assert_eq!(room.actors.iter().filter(|actor| actor.active).count(), 1);
         let scope = room.host.server.world.quest_scope;
         room.leave(replacement);
-        let before_restart = room.saved(key(secret)).personal.unwrap().record().unwrap();
         room.host.server.try_save().unwrap();
+        let before_restart = room.saved(key(secret)).personal.unwrap().record().unwrap();
         let carrier = crate::save::read_world_save(
             &std::fs::read(room.directory().join("world.dat")).unwrap(),
         )

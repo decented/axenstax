@@ -686,14 +686,24 @@ fn a_signed_survivor_that_leaves_in_the_blocking_tick_saves_the_worn_shield() {
         .expect("a binding"),
     );
     // The rig can save this seat at all (a precondition, so a failure here says why);
-    // then clear the record so only the leave save can have written it.
+    // then clear the record to prove disconnect cannot publish a lone sidecar.
     let path = rig.hs.server.joiner_path(NPUB_KEY);
     rig.hs.server.save_joiner(slot).expect("a signed seat in the world saves");
     assert!(path.exists(), "the precondition save wrote {}", path.display());
     std::fs::remove_file(&path).expect("clear the record");
     early_blasts_then_the_seat_leaves(&mut rig, false);
     assert!(!rig.hs.server.players[slot].combat.dead, "it survives");
-    let bytes = std::fs::read(&path).expect("the leave save wrote the joiner's record");
+    assert!(!path.exists());
+    let host = rig.host.as_ref().expect("lent");
+    let name = &rig.hs.server.world_name;
+    let seats = [crate::player_slot::PlayerSlot::new(0, rig.at, 1.0)];
+    let quests = crate::quest_npcs::capture(host.world.quest_scope, &host.ecs).unwrap();
+    let seed = rig.hs.server.seed;
+    rig.hs.server.save_with_joiners(
+        || crate::save::check_world_save_size(&host.world, &seats, seed, &[], &[], quests.as_ref(), None),
+        |hook| crate::save::autosave_world_with(name, &host.world, &seats, seed, &[], &[], quests.as_ref(), None, hook),
+    ).expect("the lending host saves its own world with the departing player");
+    let bytes = std::fs::read(&path).expect("the autosave published the joiner's record");
     let window = crate::joiner_save::JoinerSave::decode(&bytes).expect("decodes").window().expect("a window");
     let shield_left = window.inv.slots_iter().flatten().any(|s| matches!(&s.item, Item::Tool(t) if t.tool_type == ToolType::Shield))
         || window.offhand.as_ref().is_some_and(|s| matches!(&s.item, Item::Tool(t) if t.tool_type == ToolType::Shield));

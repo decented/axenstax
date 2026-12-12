@@ -519,6 +519,11 @@ impl crate::server::GameServer {
             return Ok(());
         }
         if let Some(local) = &self.selected_local_personal {
+            if self.departures.waiting(key)
+                || self.players.iter().any(|sp| sp.is_in_world() && sp.server_simulated && sp.verified_pubkey == Some(key))
+            {
+                return Err("This player's local and remote records conflict. The previous save has been kept.".into());
+            }
             let saved = JoinerSave::decode(&local.0)?;
             if saved
                 .personal

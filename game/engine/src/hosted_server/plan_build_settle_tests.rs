@@ -402,8 +402,12 @@ fn c4(lent: bool) {
     assert!(hs.disconnected[slot], "the seat left");
     c.builds.end_connection();
     assert_eq!(c.builds.len(), 0, "the client's record ended with the connection");
-    let saved = saved_stone(&hs, key);
-    assert_eq!(saved, before - 8, "the save is the effective window: the lock is taken");
+    let rows = hs.server.joiner_rows_in_memory().expect("the next save's records");
+    let name = format!("{}.dat", crate::hosted_server::pubkey_to_npub(&key));
+    let row = rows.iter().find(|row| row.name == name).expect("the pending record");
+    let window = crate::joiner_save::JoinerSave::decode(&row.bytes).unwrap().window().unwrap();
+    let saved = crate::plan::inventory_block_count(&window.inv, STONE);
+    assert_eq!(saved, before - 8, "the pending window has the lock taken");
     assert!(world_of(&hs, &u).construction_anchors.contains_key(&(a[0], a[1], a[2])), "the anchor stands");
     assert_eq!(saved + outside_bag(&hs, &u, a), before, "C4: conserved through the disconnect");
     // Rejoin as the same persona.

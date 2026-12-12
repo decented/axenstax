@@ -2473,8 +2473,8 @@ commit that never happened. It runs:
   autosave was ignored or failed to load), which is then the older save with its older records.
   A world still new has no load and no sidecars to read: its next save drops the stage;
 - at the start of every save, and again straight after a commit (either file counts);
-- before a joiner's own leave write and before `load_joiner`, so a publish that failed with
-  the session still running can't land an older record on a newer one.
+- before `load_joiner`, so a pending publish settles before the next admission.
+  Disconnect itself changes no files.
 
 Only regular files named `npub1*.dat` of at most the sidecar size bound are published.
 `personal_adapter::generic_copy_guard` also reads the stage, so a bound record there still
@@ -2509,11 +2509,41 @@ persist settles anything left over (Spec 01 §4.1.5). A world run as an authorit
 `authority/` folder of records only `GameServer::persist_authority` writes. It is no part of the save
 format: no reader of a save opens it, and a world never run as an authority doesn't have one.
 
-**Known windows, still open:**
+**When a verified player leaves.** After settling death, shield wear and
+outstanding grants, `HostedServer::release_slot` captures the effective
+window, obligations, vitals and projected personal progress in memory. A
+Plan keeps its marker and development state. The operator holds these
+records by verified public key in the running world (`joiner_save/departures.rs`).
+Guests, local seats, rejected joins and Keep seats awaiting reattachment
+create no such record. No new player data leaves the machine.
 
-- **A joiner leaving.** `release_slot` writes that joiner's record at once, outside any save,
-  because the slot's state goes with it. A record written outside a save can be ahead of
-  `world.dat` until the next commit. A clean stop saves, so it doesn't reach this.
+Each live verified remote reserves one place. Together with departed players
+the limit is 256 identities, at most 64 KiB per encoded record (16 MiB
+total). A new verified identity at capacity must wait for a save. A returning
+identity retains its place. A capture that cannot round-trip keeps the
+original disconnected seat and connection generation for a retry, preventing
+reuse or publication of a stale bag. Conflicting identities refuse a save.
+If a departure itself violates the reservation or collides with an existing
+departure, the session cannot save or admit another verified player. Reopen
+the last complete save in that case.
+
+The ordinary identity, authority and admission checks still apply. Only
+`JoinAccept` transfers the pending record to a new live seat. A refused join
+keeps it pending. Manual saves, host autosaves, dedicated saves, the clean
+shutdown save and authority persistence all stage pending and live players
+together. They release pending records only after successful commit and
+publication. A failed attempt can be retried. A lending host uses its own
+world and ECS, even between ticks. A fresh Keep checkpoint and handover
+wait for pending records to be saved. Handover then checks the saved
+participants for consent as usual.
+
+A crash before the next commit reopens the previous world and bags together.
+Unsaved progress can still be lost. Keep the complete saved world directory
+for a backup, including its recovery files. Generic exports omit private
+sidecars. The change cannot repair a split created by an older build.
+Regression coverage includes `hosted_server::departure_tests`,
+`joiner_save::departures::tests` and
+`disconnected_rows_survive_refusal_and_retry_in_every_world_writer`.
 
 ### 8.3 Atomic Snapshots
 
@@ -3575,7 +3605,7 @@ and recorded development when the body exists; missing or inconsistent bodies
 remain honest same-marker stubs. Dedicated reads retain markers only. These
 records authorise no network Plan-body transfer. All startup/resume paths share
 saved-pet restoration, including the dedicated server. Joiners captured by a world save follow §8.2.1.
-A separate leave write can still get ahead of the next world save.
+The same commit includes players who disconnected since the previous save.
 
 ### 8.5 Sleeping Worlds (Personal Tier)
 
