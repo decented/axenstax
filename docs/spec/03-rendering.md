@@ -1275,12 +1275,29 @@ Cloud detail is intentionally simple. Volumetric clouds are a future enhancement
 
 ### 6.4 Weather Effects
 
-Weather is rendered as a particle system overlaid on the world:
+Weather shares the client particle pool and depth-tested billboard pass
+(see “Particle framework” below). Every 0.15 s or so during rain, each local
+eye emits 18 blue-white streaks on Full or 9 on Reduced. They start 7–13
+blocks above the eye in a 24-block square and fall at 22 blocks/s. Ambient
+snow in Snowy Tundra and Mountains has its own drifting flakes and samples
+`surface_kill_y` at emission.
 
-- **Rain**: vertical line particles, spawned in a cylinder around the camera (radius = 16 blocks). Each particle is a 2-pixel-wide, 8-pixel-tall quad, falling at 20 blocks/second. Colour: semi-transparent blue-white. Particle count: ~2,000.
-- **Snow**: similar to rain but slower (5 blocks/second), with slight horizontal drift (sinusoidal x/z offset). Particle quads are 4x4 pixels. Colour: white. Particle count: ~1,500.
+**Shelter.** Before each upload, `particles::ParticleSystem::tick_world`
+checks the column over each streak's lower edge, including its first frame.
+A drop disappears if the rain has ended or a roof cuts off the sky. This
+catches tall ceilings above the emitter, new roofs above a falling drop
+and thin roofs crossed in a slow frame. A sheltered player can still see
+rain beyond a doorway. `rain::overhead` reads the existing column, skips
+absent and empty sections and stops at the highest obstruction. Solids,
+including glass, and fluids catch rain. Shaped blocks use their live
+collision boxes, so an open trapdoor lets rain through its opening.
 
-Weather particles are rendered in the Particle Pass, after entities, before post-processing. They use additive or alpha blending depending on type. Weather particles do not interact with physics; they are purely visual.
+Each local player's eye gets the same column test at every detail level.
+The HUD clips the overcast tint to that viewport and lightens it under cover.
+On entering shelter, or when rain starts overhead, “Under cover” appears for
+1.6 s even with sound muted. A submerged eye skips the cue. With particles
+Off the fallback 70 screen-space streaks and “Rain” label appear only in
+exposed views. Spec 05 §11.6 describes the corresponding sound.
 
 ---
 
@@ -3386,7 +3403,7 @@ camera-facing billboards expanded in `vs_particle` from the NEW
 Drawn in **Pass 1.6** (after water, before entities): alpha-blended, depth
 READ-ONLY — terrain and water occlude particles, particles never occlude.
 Strictly client-side visual (no protocol / save / server). Gated by
-`GraphicsSettings.particles`: Off = inert (legacy 2D rain streaks return),
+`GraphicsSettings.particles`: Off = inert (2D rain streaks in exposed views),
 Reduced = 512 pool + halved ambient rates, Full = 2048. Textures 453–456
 (soft blob / spark / rain streak / chip — white masks tinted per instance).
 Deterministic: every burst is a seed hash, no RNG. A naga parse test guards
@@ -3396,9 +3413,8 @@ surface only at first frame).
 Live consumers (2026-07-05): block-break chips (tinted by `BlockDef.color`),
 explosion debris + smoke + embers (`detonate_keg`), fire-cell smoke/embers
 (budgeted, near camera), player water-entry splash (edge detect on the physics
-`in_water` flag), **3D rain** (spawned around each player, `surface_kill_y`
-scan means roofs shelter — replaces the 2D overlay streaks; overcast tint
-stays), ambient snowfall in SnowyTundra/Mountains, dispenser muzzle puffs,
+`in_water` flag), **3D rain** (live shelter checks, §6.4),
+ambient snowfall in SnowyTundra/Mountains, dispenser muzzle puffs,
 sapling-growth green poofs. Follow-up pass (2026-07-05, same day): mob/item **splash** (ECS water-entry
 edge map), **footstep dust** (block-coloured, while walking), block-break chips
 now **sample the block's own texture** (mini block faces instead of flat tint),

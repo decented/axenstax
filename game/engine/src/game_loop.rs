@@ -4119,6 +4119,8 @@ impl super::GameState {
         self.lava = crate::lava::LavaSystem::new();
         self.fire = crate::fire::FireSystem::new();
         self.particles.clear();
+        self.silence_rain();
+        self.rain = Default::default();
         self.leaf_decay = crate::leaf_decay::LeafDecaySystem::new();
         // Spawn at morning (sun fully risen, ~0.75 brightness). 0 was
         // wrong — that's midnight per `compute_sun`'s actual mapping
@@ -9963,6 +9965,9 @@ impl super::GameState {
 
     pub(crate) fn update_and_render(&mut self) {
         self.update_and_render_frame();
+        if !matches!(self.mode, GameMode::Playing) {
+            self.silence_rain();
+        }
         // Tier 3 S8g (Codex S8g-1 recheck N3) — after the whole frame, its UI included.
         self.grapple_frame_end();
     }
@@ -19703,6 +19708,7 @@ impl super::GameState {
             self.lightning_flash = (self.lightning_flash - dt * 3.5).max(0.0);
             // Living world: the shader clock and birdsong / insects by local level.
             self.bloom_ambient_sound(dt);
+            let raining = self.present_rain(dt);
             if self.particles.is_enabled() {
                 // Splash: a player crossing INTO water this frame (edge
                 // detect on the physics flag) kicks up droplets at the feet.
@@ -19760,13 +19766,10 @@ impl super::GameState {
                     self.particle_ambient_accum = 0.0;
                     let reduced = self.particles.is_reduced();
                     let seed_base = self.tick_counter;
-                    let raining = self.tick_counter < self.weather_rain_until;
-
                     for pidx in 0..self.players.len() {
                         let eye = self.players[pidx].player.eye_pos();
-                        // Rain: streaks in a 24-block square around the eye,
-                        // spawned high; kill_y = first roof/ground below, so
-                        // interiors stay dry.
+                        // Rain in a 24-block square around the eye. Each
+                        // streak checks its own cover before the upload.
                         if raining {
                             let n = if reduced { 9 } else { 18 };
                             for i in 0..n as u64 {
@@ -19776,8 +19779,7 @@ impl super::GameState {
                                 let px = eye.x + crate::particles::ambient_jitter(sd, 0) * 12.0;
                                 let pz = eye.z + crate::particles::ambient_jitter(sd, 1) * 12.0;
                                 let py = eye.y + 10.0 + crate::particles::ambient_jitter(sd, 2) * 3.0;
-                                let ky = crate::particles::surface_kill_y(&self.world, px, py, pz);
-                                self.particles.rain_streak(glam::Vec3::new(px, py, pz), ky);
+                                self.particles.rain_streak(glam::Vec3::new(px, py, pz));
                             }
                         }
                         // Ambient snow in cold biomes (the block-painter snows
@@ -19903,9 +19905,7 @@ impl super::GameState {
                     }
                 }
 
-                self.particles.tick(dt, |x, y, z| {
-                    self.registry.is_solid(self.world.get_block(x, y, z))
-                });
+                self.particles.tick_world(dt, &self.world, &self.registry, raining);
                 let mut scratch = std::mem::take(&mut self.particle_instances);
                 self.particles
                     .instances(|x, y, z| self.world.effective_light_at(x, y, z), &mut scratch);
@@ -23672,13 +23672,12 @@ impl super::GameState {
                     pidx,
                     slot.combat.hurt_vignette_alpha(),
                 );
-                // P8 — rain overlay over this viewport while it's raining.
-                if self.tick_counter < self.weather_rain_until {
+                if let Some(rain) = self.rain.view(pidx) {
                     crate::hud_ui::draw_rain_overlay(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         self.tick_counter,
-                    
+                        rain,
                         self.effective_quality().particles == crate::graphics_settings::ParticleLevel::Off,
                     );
                 }

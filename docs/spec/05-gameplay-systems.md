@@ -4753,9 +4753,9 @@ Particles are **client-side visual effects** with server-triggered events. The s
 
 - **Simple particles** (dust, smoke, flame): Rendered as **GPU-instanced billboarded quads**. The CPU updates a position/velocity buffer each frame; the GPU renders thousands of sprites in a single draw call. This is the default path and handles the vast majority of particles.
 - **Complex particles** (block fragments with per-fragment textures): Rendered as **small meshes** (2-4 triangle quads per fragment) with the block's texture. CPU-managed but batched by texture atlas page.
-- **Weather particles** (rain, snow): Rendered in **screen-space** as a post-process effect rather than individual world-space particles. This allows dense weather without per-particle overhead.
+- **Weather particles** share the world-space billboard pool. Rain checks live shelter for each drop and each local eye. With particles Off, exposed eyes get a clipped screen-space fallback (Spec 03 §6.4).
 
-**Particle budget**: The client enforces a maximum of **4096 active particles** at any time. When the budget is exceeded, oldest particles are culled first. This prevents particle storms from tanking frame rate. The budget is configurable in client settings (lower for weaker hardware).
+**Particle budget.** Full allows 2,048 particles and Reduced allows 512 with half the ambient emission rate. The pool drops new arrivals while full. Off clears it.
 
 **LOD (Level of Detail)**: Particles beyond **32 blocks** from the camera are simplified (reduced count, no physics simulation, simple fade-out). Particles beyond **64 blocks** are not rendered at all.
 
@@ -4763,7 +4763,7 @@ Particles are **client-side visual effects** with server-triggered events. The s
 
 **Status: a small procedural sound-effect layer. There is no sound-asset pipeline, no music, no positional audio, no category mixer.** The earlier draft of this section described a full audio system (nine volume categories, 3D positional audio, an OGG asset pipeline, a trait with `play_music` / `set_listener`); none of that exists. What does exist is `game/engine/src/audio.rs`:
 
-**Seven synthesised sounds.** No audio files exist anywhere in the repo or the bundle. Each sound is a short recipe of sine-tone and white-noise layers with a linear decay envelope (`audio::layers`; the thunder uses swell-envelope tone and low-passed-noise layers instead), rendered to mono 44.1 kHz PCM by the pure function `audio::render_mix` — the **same samples on every target**.
+**Twelve synthesised one-shots and two rain loops.** The one-shots share recipes in `audio::layers` rendered to mono 44.1 kHz PCM by `audio::render_mix`. The rain loops use their own 16 kHz synthesis (§11.6). Both backends use the same recipes without fetching audio assets.
 
 | Sound | Recipe | Call |
 |---|---|---|
@@ -4774,8 +4774,11 @@ Particles are **client-side visual effects** with server-triggered events. The s
 | Thunder | 100 Hz tone + 400 Hz low-passed noise, 2.0 s swell (peak <= 0.35); per-strike gain and delay, see "Thunder sound" in the Thunderstorms section | `play_thunder(gain)` |
 | Gem pickup (routine Satori) | 880 Hz tone 0.12 s | `play_gem_pickup` |
 | Genesis Block fanfare (first Satori in a world) | C5 → E5 → G5 → C6 arpeggio, 0.2 s notes 0.1 s apart | `play_genesis_block` |
+| Food | Crunch and chew | `play_munch` |
+| Living world | Three bird calls and a cricket trill | `play_birdsong`, `play_insects` |
+| Rain | Outdoor spray and softer roof patter | `set_rain` |
 
-**Not built** (design targets, kept in §11.9): jump / landing / hurt / item-pickup / menu-click / door / chest / eating sounds, per-material variants, mob sounds, ambient and weather loops, music, positional audio, obstruction, per-category volume sliders. Note that fall damage and drowning (§1.5, §1.5.1) currently make **no** sound.
+§11.9 keeps the remaining design targets, including per-material variants, music, positional audio and a category mixer. Fall damage and drowning (§1.5, §1.5.1) currently make **no** sound.
 
 ### 11.4 Master volume and mute (built)
 
@@ -4783,11 +4786,11 @@ One master volume (`0..=1`, default 1.0) and one mute switch, both in `GraphicsS
 
 ### 11.5 Cross-platform audio (built)
 
-The game calls one API (`AudioEngine::play_*`, `set_master`) with two backends selected by `cfg(target_arch = "wasm32")` inside `audio.rs`, so call sites do not fork:
+The game calls one API (`AudioEngine::play_*`, `set_master`, `set_rain`) with two backends selected by `cfg(target_arch = "wasm32")` inside `audio.rs`.
 
 | Platform | Backend | Notes |
 |---|---|---|
-| Native (desktop, Android) | `rodio` over `cpal` | The rendered PCM is played with `play_raw`. If no output device exists the engine runs silent. The master gain is baked into the rendered samples. |
+| Native (desktop, Android) | `rodio` over `cpal` | One-shots use `play_raw` with master gain in the samples. Rain uses repeating buffers with live gain on each sink. Without an output device the engine runs silent. |
 | Web (WASM) | Web Audio API via `web-sys` | The rendered PCM is copied into an `AudioBuffer` (cached per sound), started through an `AudioBufferSourceNode`, routed through one master `GainNode` (volume + mute). **No assets are fetched and none are embedded** (no `include_bytes!`), so the bundle-size gate is unaffected beyond a few KiB of code. |
 
 **Autoplay unlock (web).** Browsers start an `AudioContext` suspended. `AudioEngine::new` registers capture-phase `pointerdown` / `keydown` / `touchend` / `click` listeners on `window` that call `resume()`. A sound requested while the context is not running is **dropped, never queued** (so nothing bursts out when the context wakes), and the request also tries `resume()`. Consequence: the first click or key press is silent; every sound after it plays.
@@ -4803,6 +4806,28 @@ walking or 0.35 s sprinting. Shielding and using the spyglass suppress the
 sprint cadence. When several steps fall in the same frame the mixer plays the
 mono sound once and advances every due timer. Staggered steps remain audible.
 
+**Rain and shelter.** During local play, `GameState::present_rain` reads the
+existing weather window, including weather received from a host. The Workshop
+stays dry. Shelter changes only local presentation. Every local eye uses the
+same vertical cover test as the falling drops (Spec 03 §6.4), even with
+particles Off or sound muted.
+
+An exposed eye hears a low wash of rain. Under a roof the bright spray gives
+way to quieter, lower taps. Roof patter is strongest within eight blocks of
+the eye and falls linearly to silence at 24 blocks below the highest cover.
+Submerged eyes contribute silence. Each local seat contributes an equal
+share to one mono mix, with at most two loops on the device. Gains ease
+towards their targets with a 160 ms time constant, including when rain ends.
+The HUD gives each seat its own short shelter cue.
+
+`rain_audio.rs` synthesises each loop once on first audible use, with filtered
+noise, damped taps and a 100 ms equal-power overlap at the join. The 5.3 s
+and 6.2 s loops total 184,000 mono samples. Master volume and mute apply live.
+Thunder keeps its own slider, delay and distance gain. A muted, unavailable
+or suspended output starts no loop and queues nothing. Pause, focus loss,
+Android suspension and leaving play stop the loops. Weather rules, network
+packets and saved worlds are unchanged.
+
 ### 11.7 Music
 
 **Not built.** The design target is in §11.9.
@@ -4817,7 +4842,7 @@ only one of the twelve that was 100% silent before), bonemeal green sparkle
 breeding love-mode feed puff, seed-plant poof, blueprint-capture burst, Recall
 Whistle puff per recalled pet, mob-kill smoke, furnace smelt-complete smoke,
 and milk/shear puffs. All additive, no new mechanics; audio cues for the same
-beats are deferred (there are only seven sounds, §11.3).
+beats are deferred (§11.3).
 
 The same sweep rewrote the free-play `H` help panel (previously near-empty)
 into a controls cheat-sheet (since rebuilt from the shared controls table —
@@ -4831,7 +4856,7 @@ Whistle, Salt Lick, Bone Meal, Lead, Shears.
 
 ### 11.9 Design targets — NOT built
 
-Everything below is the original audio design, kept so a rebuild has a destination. **None of it is implemented** (see §11.3-11.5 for what is). The only parts that exist are: the Master slider (as `master_volume` + mute), the break / place / footstep / explosion sounds, and Web Audio + `rodio` as the two backends.
+The original audio design below describes the intended destination. See §11.3–11.6 for the current sounds and controls.
 
 #### Sound categories and volume sliders
 
@@ -4848,7 +4873,7 @@ Sound design is critical for game feel. Every interaction must have audio feedba
 | Friendly | Cow moo, chicken cluck | Separate slider. |
 | Players | Footsteps, damage grunts | Separate slider. |
 | Ambient | Wind, cave drips, underwater hum | Separate slider. |
-| Weather | Rain, thunder | Separate slider. (Thunder has its own slider since 2026-11-12; rain has no sound yet.) |
+| Weather | Rain, thunder | Separate slider planned. Thunder already has its own slider. Rain follows master volume and mute. |
 | UI | Button clicks, inventory sounds | Separate slider. |
 
 #### Positional audio

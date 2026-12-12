@@ -130,6 +130,7 @@ mod weather;
 mod wind;
 mod dispenser;
 mod particles;
+mod rain;
 mod postcard;
 mod postcard_flow;
 mod fluids;
@@ -1423,6 +1424,8 @@ pub(crate) struct GameState {
     /// Particle framework (2026-07-05) — client-side visual pool (never
     /// touches save/protocol/server). Simulated per-FRAME with real dt.
     pub(crate) particles: crate::particles::ParticleSystem,
+    /// Local shelter cues and the shared speaker mix, independent of particle quality.
+    pub(crate) rain: crate::rain::Rain,
     /// Scratch instance vec reused every frame (no steady-state allocs).
     pub(crate) particle_instances: Vec<crate::mesh::ParticleInstance>,
     /// Frame clock for the particle sim's dt.
@@ -2534,6 +2537,7 @@ impl GameState {
             lava: crate::lava::LavaSystem::new(),
             fire: crate::fire::FireSystem::new(),
             particles: crate::particles::ParticleSystem::new(),
+            rain: Default::default(),
             particle_instances: Vec::new(),
             last_particle_frame: Instant::now(),
             particle_ambient_accum: 0.0,
@@ -2903,6 +2907,7 @@ impl GameState {
     /// pause and an Esc resume both before the next frame let a press through). The one way in
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
+        self.silence_rain();
         self.release_cursor();
         self.skin_panel.open = false;
         self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
@@ -3164,6 +3169,7 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         log::info!("Android: suspended — dropping the wgpu surface");
         if let Some(state) = self.state.as_mut() {
+            state.silence_rain();
             state.renderer.surface = None;
         }
     }
@@ -3391,6 +3397,7 @@ impl ApplicationHandler for App {
                 // A background tab can spend minutes without a frame.
                 state.play_timing.reset();
                 if !focused {
+                    state.silence_rain();
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:
                     //   • held movement keys would stay latched (stuck WASD on return)
