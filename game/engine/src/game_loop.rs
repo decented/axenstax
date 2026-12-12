@@ -13686,10 +13686,10 @@ impl super::GameState {
             // through. Tosses the dropped stack along the look direction.
             // C2b — a joiner's drop is the server's (`send_drop_request`).
             // C3c-3r — a Plan has no wire form: a joiner keeps it (toast).
-            if intent.drop_item
-                && intent.cursor_captured
-                && !self.players[pidx].crafting_ui.open
-            {
+            let world_hands = intent.cursor_captured
+                && !self.seat_modal_open(pidx)
+                && !(pidx == 0 && self.p0_ui_modal_open());
+            if intent.drop_item && world_hands {
                 let slot_idx = self.players[pidx].hotbar_slot;
                 let plan = matches!(
                     self.players[pidx].inventory.hotbar_slot(slot_idx).map(|s| &s.item),
@@ -13720,10 +13720,7 @@ impl super::GameState {
             // v101 (off-hand plan, slice 2) — a window click
             // (`WindowClick::SwapHands`, the selected slot named), so a joined
             // client's server copy swaps by the same rule.
-            let swapped = intent.swap_hands
-                && intent.cursor_captured
-                && self.skin_paint.is_none()
-                && !self.players[pidx].crafting_ui.open;
+            let swapped = intent.swap_hands && world_hands && self.skin_paint.is_none();
             if swapped {
                 self.swap_hands(pidx);
             }

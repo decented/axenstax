@@ -2454,6 +2454,24 @@ fn game_harness_a_mirror_joiners_click_on_a_job_below_the_ask_rows_toggles_it_on
 /// session stays.
 #[test]
 #[ignore = "needs a GPU adapter"]
+fn game_harness_modal_seat_does_not_drop_on_its_controllers_down_press() {
+    let (mut hg, [x, y, z]) = boot("dispenser-no-drop", LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    hg.state.gamepad = crate::gamepad::GamepadSystem::offline_for_test();
+    let _ = pad(&mut hg);
+    let cell = [x + 2, y, z - 2];
+    hg.state.world.set_block(cell[0], cell[1], cell[2], block::DISPENSER);
+    aim_block(&mut hg, 1, cell);
+    use_press(&mut hg, 1);
+    assert_eq!(hg.state.players[1].open_dispenser, Some((cell[0], cell[1], cell[2])));
+    hold(&mut hg, 1, ItemStack::new_block(block::COBBLESTONE, 4));
+    hg.state.gamepad.button_for_test(0, gilrs::Button::DPadDown, true);
+    hg.frames(1);
+    assert_eq!(held_count(&hg, 1), Some(4));
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
 fn game_harness_chest_controller_opens_transfers_and_closes_on_its_own_seat() {
     let (mut hg, [x, y, z]) = boot("chest-controller", LocalRouting::Standalone);
     add_seat_1(&mut hg);
