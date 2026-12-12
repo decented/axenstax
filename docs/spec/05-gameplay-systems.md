@@ -330,7 +330,7 @@ Movement is **predicted on the client and validated on the server**.
 
 **Persistence.** `GraphicsSettings::key_bindings: BTreeMap<String, String>` (action id → binding name such as `"KeyG"` or `"MouseBack"`), `#[serde(default)]`, in the per-device settings JSON (native `settings.json`, web localStorage `axenstax_gfx`). It is JSON, not the bincode save, so no save or wire format changes. **Only overrides are stored.** On load (`Bindings::from_overrides`) an unknown id or name, a fixed action or a fixed key is ignored, and any actions a bad file leaves sharing a binding inside one context go back to their defaults (repeated until no context has a clash), all logged in one line.
 
-**Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
+**Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the desktop trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
 
 
 ### 1.10 The Grappling Hook (Tier 3 S8g-1, local, 2026-12-03; S8g-2, joined, 2026-12-05)
@@ -3444,6 +3444,19 @@ authored as a `/give` name (`"iron_pickaxe"`, `"orange_dye"`,
 typed `ItemKind`, and a bare `"CraftItem"` (every older def) still parses as
 `CraftItem { item: None }`. An unknown name is a parse error, never a silent
 "any". The craft fire site passes the crafted item's kind.
+
+**Touch guidance (0.5.5).** The gallery, opening speech and Steps use the
+touch introduction and tip from `scenario/touch.rs` for a bundled Trial on
+touch. First Light previously repeated desktop shortcuts in Steps. Its touch
+tip now describes Break, Inventory, Place and collecting the cooked meal
+with an empty hand. Races use the stick and look drag. Fresh Coat and Bouncer
+flag the keyboard needed to open the paint panel or Rig Studio. The objective
+list, routes, scoring and desktop lines stay the same.
+
+Challenge display names resolve by exact match through a shared index. It
+caches text and task lists only. Progress still comes from the current run.
+Races use their own ids. An unknown scenario keeps its own derived steps
+without a bundled tip.
 
 ### 8b.3 Unlock by doing
 
