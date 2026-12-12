@@ -21,11 +21,9 @@ impl GameState {
     /// still unanswered: its crafting screen sends no `Close` (the server's
     /// correction `Replace` is the guarantee; this avoids flicker).
     ///
-    /// C3d run 8 (review LOW-1) — THE one gate: read only by
-    /// [`Self::close_crafting`], [`Self::force_close_crafting`] and the
-    /// return-the-grid `Close` an open sends first ([`Self::open_crafting`]),
-    /// so Esc, E, the touch/gamepad pause and the table force-close all reach
-    /// it. Esc while frozen pauses ([`Self::esc_crafting`]): a never-answered
+    /// C3d run 8 (review LOW-1) — one gate for closing, forced closing,
+    /// guide navigation and the return-the-grid `Close` on opening.
+    /// Esc while frozen pauses ([`Self::esc_crafting`]): a never-answered
     /// Respawn can't trap the player in a modal with no pause menu.
     fn strict_window_frozen(&self, pidx: usize) -> bool {
         if self.pack_window_frozen(pidx) { return true; }
@@ -115,10 +113,17 @@ impl GameState {
         }
         outcome
     }
-    /// Esc on an open crafting screen: it closes (a full bag leaves it open),
-    /// or, while the window is frozen, the game pauses instead — never the
-    /// generic panel close, which would reach the same `Close`.
+    /// Back steps out of the recipe currently being read before attempting
+    /// to return a grid or a carried item. A frozen window still reaches Pause.
     pub(crate) fn esc_crafting(&mut self) {
+        if !self.strict_window_frozen(0) && self.players[0].crafting_ui.pinned_recipe_stack.pop().is_some() {
+            return;
+        }
+        self.close_inventory_or_pause();
+    }
+
+    /// The explicit Close button always addresses the whole inventory.
+    pub(crate) fn close_inventory_or_pause(&mut self) {
         if self.close_crafting_from_ui(0) == CraftClose::Frozen {
             self.pause_game();
         }
@@ -235,6 +240,15 @@ mod tests {
             p.inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
         }
         p.crafting_ui.cursor_item = Some(ItemStack::new_block(block::DIRT, 1));
+        p.crafting_ui.pinned_recipe_stack = vec![1, 2];
+        for expected in [Some(1), None] {
+            state.esc_crafting();
+            let craft = &state.players[0].crafting_ui;
+            assert_eq!(craft.pinned_recipe(), expected);
+            assert!(craft.open && craft.cursor_item.is_some());
+            assert!(!state.input.cursor_captured);
+            assert!(state.toast.as_ref().is_none_or(|(line, _)| !line.contains("make room")));
+        }
         state.esc_crafting();
         assert!(state.players[0].crafting_ui.open);
         assert!(!state.input.cursor_captured);

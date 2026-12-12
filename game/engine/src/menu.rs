@@ -3881,21 +3881,11 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
     let compact = dialog_is_compact(ctx);
     let confirming = *confirm_quit || *confirm_creative;
 
-    // Semi-transparent overlay
-    egui::Area::new(egui::Id::new("pause_overlay"))
-        .anchor(egui::Align2::LEFT_TOP, egui::vec2(0.0, 0.0))
-        .interactable(false)
-        .order(egui::Order::Background)
-        .show(ctx, |ui| {
-            let screen = ui.max_rect();
-            ui.painter().rect_filled(screen, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 200));
-        });
-
-    // Top-level panel — see the `#[allow(deprecated)]` note near line 2492
-    // (no non-deprecated top-level entry point for CentralPanel in egui 0.34).
+    // A separate empty Area shrinks to zero on the second frame, leaving
+    // pale labels against the sky. Let the full panel paint its own shade.
     #[allow(deprecated)]
     egui::CentralPanel::default()
-        .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
+        .frame(egui::Frame::new().fill(PAUSE_SHADE))
         .show(ctx, |ui| {
             ui.vertical_centered(|ui| {
                 ui.add_space(if compact { 8.0 } else { 100.0 });
@@ -3941,7 +3931,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 // Difficulty selector — hidden during a Trial (the scenario fixes it).
                 if !is_trial && rest {
                 ui.add_space(10.0);
-                ui.label(egui::RichText::new("Difficulty").size(13.0).color(egui::Color32::from_rgb(140, 140, 155)));
+                ui.label(egui::RichText::new("Difficulty").size(14.0).color(brand::MUTED_TEXT));
                 ui.add_space(6.0);
                 // The row's own width, centred under the label: a bare `horizontal` in a centred
                 // column starts at the column's left edge, so on a desktop window the four buttons
@@ -3955,10 +3945,11 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         let level = label.to_lowercase();
                         let is_current = *difficulty == level;
                         let btn = egui::Button::new(
-                            egui::RichText::new(label).size(DIFFICULTY_TEXT_SIZE).color(if is_current { color } else { egui::Color32::from_rgb(90, 90, 90) }),
+                            egui::RichText::new(label).size(DIFFICULTY_TEXT_SIZE).color(if is_current { color } else { brand::MUTED_TEXT }),
                         )
                         .min_size(DIFFICULTY_BUTTON_MIN)
                         .fill(if is_current { egui::Color32::from_rgb(35, 38, 50) } else { egui::Color32::from_rgb(22, 25, 32) })
+                        .stroke(if is_current { egui::Stroke::new(2.0_f32, brand::LANTERN) } else { egui::Stroke::new(1.0_f32, brand::BORDER) })
                         .corner_radius(egui::CornerRadius::same(4));
                         if ui.add(btn).clicked() && !is_current {
                             *difficulty = level;
@@ -4358,13 +4349,14 @@ enum PausePart {
 
 /// The width of the difficulty row on a compact screen: four buttons and their gaps.
 const PAUSE_DIFFICULTY_ROW_WIDTH: f32 = 290.0;
+const PAUSE_SHADE: egui::Color32 = egui::Color32::from_rgba_premultiplied(6, 13, 15, 214);
 
 /// The pause menu's difficulty buttons, in order, with the colour each shows when chosen.
 const DIFFICULTY_LEVELS: [(&str, egui::Color32); 4] = [
     ("Peaceful", egui::Color32::from_rgb(120, 200, 120)),
     ("Easy", egui::Color32::from_rgb(180, 200, 100)),
     ("Normal", egui::Color32::from_rgb(200, 180, 80)),
-    ("Hard", egui::Color32::from_rgb(220, 100, 80)),
+    ("Hard", egui::Color32::from_rgb(242, 148, 119)),
 ];
 /// The smallest a difficulty button is (points).
 const DIFFICULTY_BUTTON_MIN: egui::Vec2 = egui::vec2(60.0, 30.0);

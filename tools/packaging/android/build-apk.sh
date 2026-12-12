@@ -94,8 +94,10 @@ export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$REPO/build-android}"
 REL_FLAG=""
 [ "$PROFILE" = "release" ] && REL_FLAG="--release"
 
+# NativeActivity loads the shared library. Linking the standalone engine
+# executable a second time adds no files to the APK.
 ( cd "$ENGINE" && nice -n "$NICE" cargo ndk -t "$ABI" -o "$STAGE/lib_cargo" \
-    build --locked $REL_FLAG -j "$JOBS" )
+    build --lib --locked $REL_FLAG -j "$JOBS" )
 
 cp "$STAGE/lib_cargo/$ABI/libaxenstax_engine.so" "$STAGE/lib/$ABI/"
 rm -rf "$STAGE/lib_cargo"

@@ -166,139 +166,126 @@ impl LoadingState {
 }
 
 // ---------------------------------------------------------------------------
-// egui rendering — the in-engine world-load screen: the Copperline mark
-// (`brand::show_mark`, same artwork as the HTML boot screen) + rotating card
-// beneath. Painter-driven; the CentralPanel frame paints the Deep Frontier backdrop.
-// ---------------------------------------------------------------------------
+// Measure the text first. A shorter header gives space back to a long tip
+// or a signer prompt without making the type smaller.
+fn paint_loading(ui: &mut egui::Ui, card: Option<&LoadingCard>, progress: f32, status: Option<&str>) {
+    use egui::{Color32, FontId, Rect, pos2, vec2};
 
-/// Deep Frontier `#0D1B1E` — matches the HTML boot screen, so no colour flash.
-const BG: egui::Color32 = brand::DEEP_FRONTIER;
-/// Width of the mark, px.
-const MARK_WIDTH: f32 = 150.0;
+    let safe = crate::ui_safe_area::rect(ui.ctx()).intersect(ui.available_rect_before_wrap());
+    if !safe.is_positive() {
+        return;
+    }
+    let scale = crate::ui_safe_area::scale_for(safe.width());
+    let width = safe.width().min(540.0 * scale);
+    let pad = (width * 0.05).min(20.0 * scale);
+    let inner = (width - 2.0 * pad).max(1.0);
+    let painter = ui.painter().clone();
+    let line = |text: &str, size: f32, colour| {
+        painter.layout(text.to_owned(), FontId::proportional(size * scale), colour, inner)
+    };
+    let status = status.map(|s| line(s, 15.0, brand::STONE));
+    let lines = card.map(|card| {
+        let kind = match card.kind {
+            CardKind::Tip => "TIP",
+            CardKind::New => "NEW",
+        };
+        [
+            line(kind, 12.0, brand::LANTERN),
+            line(&card.title, 20.0, Color32::WHITE),
+            line(&card.body, 16.0, Color32::from_rgb(208, 220, 216)),
+        ]
+    });
+    let gap = 16.0 * scale;
+    let card_height = lines.as_ref().map_or(0.0, |lines| {
+        lines.iter().map(|l| l.size().y).sum::<f32>() + 2.0 * gap + 10.0 * scale
+    });
+    let bar_height = 7.0 * scale;
+    let status_height = status.as_ref().map_or(0.0, |s| s.size().y + 8.0 * scale);
+    let below = bar_height + status_height + if card.is_some() { gap + card_height } else { 0.0 };
+    let room = (safe.height() - below - gap).max(0.0);
+    let compact = room < 200.0 * scale || safe.height() < 420.0 * scale;
+    let header_height = room.min(if compact { 54.0 } else { 200.0 } * scale);
+    let top = safe.top() + ((room - header_height) * 0.5).max(0.0);
+    let cx = safe.center().x;
+    if header_height >= 24.0 {
+        let area = Rect::from_center_size(pos2(cx, top + header_height * 0.5), vec2(width, header_height));
+        paint_brand(ui, area, compact);
+    }
 
-/// Draw the full-screen world-load screen. `progress` is `[0,1]`; `status`,
-/// when set, is a line under the bar saying what the load is waiting on.
+    // Real column progress. No part of the five-second reading floor fills it.
+    let bar_width = (width * 0.8).min(320.0 * scale);
+    let bar = Rect::from_min_size(
+        pos2(cx - bar_width * 0.5, top + header_height + gap),
+        vec2(bar_width, bar_height),
+    );
+    painter.rect_filled(bar, 4.0, brand::BORDER);
+    let filled = bar_width * progress.clamp(0.0, 1.0);
+    if filled > 0.0 {
+        painter.rect_filled(Rect::from_min_size(bar.min, vec2(filled, bar_height)), 4.0, brand::COPPER);
+    }
+    if let Some(text) = status {
+        let at = pos2(cx - text.size().x * 0.5, bar.bottom() + 8.0 * scale);
+        painter.galley(at, text, Color32::WHITE);
+    }
+
+    if let Some(lines) = lines {
+        let left = cx - width * 0.5;
+        let top = bar.bottom() + status_height + gap;
+        let rect = Rect::from_min_size(pos2(left, top), vec2(width, card_height));
+        painter.rect_filled(rect, 12.0, brand::SURFACE);
+        painter.rect_stroke(rect, 12.0, egui::Stroke::new(1.0_f32, brand::BORDER), egui::StrokeKind::Inside);
+        let mut at = pos2(left + pad, top + gap);
+        for (line, after) in lines.into_iter().zip([4.0, 6.0, 0.0]) {
+            let advance = line.size().y + after * scale;
+            painter.galley(at, line, Color32::WHITE);
+            at.y += advance;
+        }
+    }
+}
+
+/// Use the lobby artwork. On short screens it sits in a single row.
+fn paint_brand(ui: &mut egui::Ui, area: egui::Rect, compact: bool) {
+    use egui::{Align, Layout, Rect, UiBuilder, pos2, vec2};
+    let scale = area.height() / if compact { 54.0 } else { 200.0 };
+    let bob = (ui.input(|i| i.time) as f32 * 1.8).sin() * 3.0 * scale;
+    let mark = (if compact { 62.0 } else { 132.0 } * scale).min(area.width() * if compact { 0.28 } else { 0.45 });
+    let word = (if compact { 198.0 } else { 250.0 } * scale).min(area.width() * if compact { 0.66 } else { 0.9 });
+    let spacing = (12.0 * scale).min(area.width() * 0.04);
+    let centre = area.center();
+    let (mark_pos, word_pos) = if compact {
+        let left = centre.x - (mark + spacing + word) * 0.5;
+        (pos2(left, centre.y - mark * 123.0 / 336.0), pos2(left + mark + spacing, centre.y - word * 58.0 / 726.0))
+    } else {
+        (pos2(centre.x - mark * 0.5, area.top() + 4.0 * scale), pos2(centre.x - word * 0.5, area.top() + 113.0 * scale))
+    };
+    let mut slot = |pos| ui.new_child(UiBuilder::new().max_rect(Rect::from_min_max(pos, area.max))
+        .layout(Layout::top_down(Align::Min)));
+    brand::show_mark(&mut slot(mark_pos), mark, 255, bob);
+    brand::show_wordmark(&mut slot(word_pos), word);
+    if !compact {
+        ui.painter().text(centre + vec2(0.0, 77.0 * scale), egui::Align2::CENTER_CENTER,
+            "PROOF OF PLAY", egui::FontId::proportional(13.0 * scale), brand::COPPER);
+    }
+}
+
+/// Draw the world load. The optional signer status stays beneath the bar.
 pub fn draw_loading_screen(
     ctx: &egui::Context,
     state: &LoadingState,
     progress: f32,
     status: Option<&str>,
 ) {
-    ctx.request_repaint(); // animate continuously
-    let t = ctx.input(|i| i.time) as f32;
-    let bob = (t * 1.8).sin() * 6.0;
-
-    // `.show(ctx, ..)` is deprecated in favour of `.show_inside(ui, ..)`, but this
-    // is a genuine top-level panel (no enclosing Ui) — egui 0.34 has no
-    // non-deprecated top-level entry point for CentralPanel.
+    ctx.request_repaint();
+    // egui 0.34 still needs show for a top-level panel without a parent Ui.
     #[allow(deprecated)]
     egui::CentralPanel::default()
-        // The panel itself paints the Deep Frontier backdrop. (A separate bg
-        // `Area` here sized to its empty content — a zero rect — so it painted
-        // nothing, and the renderer clear colour showed through instead.)
-        .frame(egui::Frame::new().fill(BG))
-        .show(ctx, |ui| {
-            let available = ui.available_size();
-            ui.vertical_centered(|ui| {
-                ui.add_space((available.y / 2.0 - 190.0).max(16.0));
-
-                // Copperline mark (floats with `bob`; the layout slot stays put).
-                brand::show_mark(ui, MARK_WIDTH, 255, bob);
-                ui.add_space(8.0);
-
-                // Wordmark + tagline.
-                ui.label(
-                    egui::RichText::new("AXE'N'STAX")
-                        .size(40.0)
-                        .color(brand::STONE)
-                        .strong()
-                        .extra_letter_spacing(3.0),
-                );
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new("PROOF  OF  PLAY")
-                        .size(12.0)
-                        .color(brand::COPPER)
-                        .extra_letter_spacing(7.0),
-                );
-                ui.add_space(22.0);
-
-                // Progress bar (real progress).
-                let bar_w = 300.0;
-                let bar_h = 7.0;
-                let bar_rect = egui::Rect::from_center_size(
-                    ui.cursor().left_top() + egui::vec2(available.x / 2.0, bar_h / 2.0),
-                    egui::vec2(bar_w, bar_h),
-                );
-                ui.painter().rect_filled(
-                    bar_rect,
-                    4.0,
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 20),
-                );
-                let fill_rect = egui::Rect::from_min_size(
-                    bar_rect.left_top(),
-                    egui::vec2(bar_w * progress.clamp(0.0, 1.0), bar_h),
-                );
-                ui.painter()
-                    .rect_filled(fill_rect, 4.0, brand::COPPER);
-                ui.add_space(28.0);
-                if let Some(status) = status {
-                    ui.label(
-                        egui::RichText::new(status)
-                            .size(14.0)
-                            .color(egui::Color32::from_rgb(176, 186, 205)),
-                    );
-                    ui.add_space(14.0);
-                }
-
-                // Rotating content card.
-                if let Some(card) = state.current_card() {
-                    let (label, col) = match card.kind {
-                        CardKind::Tip => ("\u{1F4A1} TIP", egui::Color32::from_rgb(127, 179, 255)),
-                        CardKind::New => (
-                            "\u{2728} NEW \u{2014} NEEDS TESTING",
-                            egui::Color32::from_rgb(111, 174, 90),
-                        ),
-                    };
-                    let card_w = 520.0_f32.min(available.x - 40.0);
-                    ui.allocate_ui_with_layout(
-                        egui::vec2(card_w, 0.0),
-                        egui::Layout::top_down(egui::Align::Min),
-                        |ui| {
-                            egui::Frame::new()
-                                .fill(egui::Color32::from_rgb(20, 37, 41)) // Deep Frontier, lifted
-                                .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(58, 74, 76)))
-                                .corner_radius(egui::CornerRadius::same(12))
-                                .inner_margin(egui::Margin::symmetric(20, 16))
-                                .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
-                                    ui.label(
-                                        egui::RichText::new(label)
-                                            .size(11.0)
-                                            .color(col)
-                                            .strong()
-                                            .extra_letter_spacing(2.0),
-                                    );
-                                    ui.add_space(6.0);
-                                    ui.label(
-                                        egui::RichText::new(&card.title)
-                                            .size(16.0)
-                                            .color(egui::Color32::from_rgb(238, 242, 251))
-                                            .strong(),
-                                    );
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        egui::RichText::new(&card.body)
-                                            .size(13.5)
-                                            .color(egui::Color32::from_rgb(176, 186, 205)),
-                                    );
-                                });
-                        },
-                    );
-                }
-            });
-        });
+        .frame(egui::Frame::new().fill(brand::DEEP_FRONTIER))
+        .show(ctx, |ui| paint_loading(ui, state.current_card(), progress, status));
 }
+
+#[cfg(test)]
+#[path = "loading_screen_tests.rs"]
+mod layout_tests;
 
 #[cfg(test)]
 mod tests {
@@ -375,7 +362,7 @@ mod tests {
             }
             assert!(
                 c.kind == CardKind::Tip,
-                "card '{}': 'new' cards carry a 'needs testing' label that implies feedback",
+                "card '{}': the shared deck is for tips only",
                 c.title
             );
         }
