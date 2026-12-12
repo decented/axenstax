@@ -130,6 +130,7 @@ fn inventory_art_review_shots() {
                                 &vp,
                                 &[],
                                 None,
+                                None,
                             );
                         }
                         _ => {

@@ -8,6 +8,8 @@
 //! than the Steam Generator alone. Pure render — no state mutation; reads
 //! `PowerDeviceData` through the world.
 
+pub(crate) mod mill;
+
 use crate::block::{BlockId, BlockRegistry};
 use crate::power::{GateOp, PowerDeviceData, PowerDeviceKind, BATTERY_CAPACITY};
 use crate::screen::ViewportRect;
@@ -167,7 +169,7 @@ pub fn power_hover_text(
                 "Blasting Keg — idle".to_string()
             }
         }
-        // Tier 3 S3 (step C1) — the Works blocks are inert for now: their names only.
+        // Fallback names. The mill labels need the target cell and authority, too.
         PowerDeviceKind::Sawmill => "Sawmill".to_string(),
         PowerDeviceKind::Bloomery => bloomery_hover_text(Some(fed)),
         PowerDeviceKind::StoneMill => "Stone Mill".to_string(),

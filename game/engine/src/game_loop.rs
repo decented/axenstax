@@ -20904,7 +20904,7 @@ impl super::GameState {
             let hud_frozen =
                 self.handover_holds_play() && (painter_open || self.players[pidx].hud_dialog_open());
 
-            let mut show_plan_hint = false;
+            let mut show_world_hint = false;
             let critical = is_dead || self.controls_card_open || (pidx == 0 && self.trial_outcome.is_some())
                 || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card());
             if !critical && !painter_open && self.players[pidx].explorer_state.is_none()
@@ -22519,6 +22519,7 @@ impl super::GameState {
                         &screen.viewport,
                         &stops,
                         self.chest_pad(pidx),
+                        crate::power_ui::mill::store_note(&self.world, chest_pos, &data),
                     );
                     #[cfg(test)]
                     match self.test_hud_click.take() {
@@ -23799,7 +23800,7 @@ impl super::GameState {
                 if message_free && let Some(note) = free_note {
                     crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
                 }
-                show_plan_hint = (hints_allowed && slot.ghost_state.is_some())
+                show_world_hint = (hints_allowed && slot.ghost_state.is_some())
                     || (message_free && free_note.is_none());
                 // W2 — breath bubbles (survival, only while underwater or
                 // refilling) + the red hurt vignette at the screen edge.
@@ -24241,6 +24242,7 @@ impl super::GameState {
                 && self.players[pidx].open_chest.is_none()
                 && self.players[pidx].explorer_state.is_none();
             if no_dialog {
+                let mut aimed_mill = None;
                 if let Some([tx, ty, tz]) = self.players[pidx].target_block {
                     let blk = self.world.get_block(tx, ty, tz);
                     if blk == block::CAMPFIRE || blk == block::CAMPFIRE_UNLIT {
@@ -24273,6 +24275,10 @@ impl super::GameState {
                         if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
                             crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
                         }
+                    } else if matches!(blk, block::STONE_MILL | block::SAWMILL) {
+                        // Read the block itself even on a joined seat without
+                        // a power device. Defer to the ordinary hint priority.
+                        aimed_mill = Some((tx, ty, tz));
                     } else if blk == block::BLOOMERY {
                         // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
                         // its powered reading, a joined seat (no power sweep, no Works records) not.
@@ -24334,7 +24340,7 @@ impl super::GameState {
                 // is the held item, warning about the wall-hang overload.
                 // Suppressed while the ghost placer is active (it shows its
                 // own controls) or a dialog owns the screen.
-                if show_plan_hint && self.players[pidx].ghost_state.is_none()
+                if show_world_hint && self.players[pidx].ghost_state.is_none()
                     && self.players[pidx].pending_inspect.is_none()
                 {
                     let holding_plan = self.players[pidx]
@@ -24351,8 +24357,16 @@ impl super::GameState {
                             pidx,
                             aiming_wall,
                         );
+                    } else if let Some(cell) = aimed_mill
+                        && !self.handover_holds_play() && !self.players[pidx].hud_dialog_open()
+                        && (pidx != 0 || !self.island_card_open())
+                    {
+                        let joined = self.joined();
+                        if let Some(reading) = self.players[pidx].mill_view.read(&self.world, cell, joined, self.tick_counter) {
+                            reading.draw(&self.renderer.egui.ctx, &screen.viewport, pidx);
+                        }
                     }
-                } else if show_plan_hint && self.players[pidx].ghost_state.is_some() {
+                } else if show_world_hint && self.players[pidx].ghost_state.is_some() {
                     // TB-10 — the ghost placer's controls stay on screen for
                     // its whole life (the old 4-second toast was gone before
                     // a kid finished reading it).

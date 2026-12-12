@@ -57,9 +57,14 @@ pub fn show_chest_dialog(
     viewport: &crate::screen::ViewportRect,
     stops: &[Stop],
     pad: Option<&crate::gamepad::GamepadState>,
+    store_note: Option<&'static str>,
 ) -> ChestUiResult {
     let title = chest.tier.display_name();
     let caption = format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2);
+    // Keep the store reading with the visible slots in the scroll body.
+    // The title bar and pinned controls stay the same height on a phone.
+    let heading = store_note.map(|note| format!("{note}\n{title}"));
+    let title = heading.as_deref().unwrap_or(title);
     let controls = Some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
     let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, egui::Id::new(("block-container", pidx, pos)), false, true, controls);
     if pad.is_some_and(|p| p.b_pressed) {
