@@ -113,6 +113,11 @@ fn final_sync_failure_then_mining_and_retry_cannot_duplicate_a_paid_plank() {
             assert!(!pending(&root).unwrap());
             assert!(root.join(PREP).is_dir());
             assert!(target.dir(&root).join("chunks/0_5_0.chunk").is_file());
+            let undo = root.join(PREP).join("manifest");
+            let before = fs::read(&undo).unwrap();
+            assert!(write_as("w", &w, target).is_err());
+            assert!(!pending(&root).unwrap());
+            assert_eq!(fs::read(undo).unwrap(), before);
         }
 
         // Keep playing without reloading. Move that section's only block into

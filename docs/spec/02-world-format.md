@@ -3533,8 +3533,12 @@ against the slice before allocating.
        The running session records the newly written sections as soon as the
        rename succeeds. A failed final sync still reports a save error. Previously
        a player who mined out a new section before retrying could keep the goods
-       and get the block back on reload. Cleanup may remove the backups only
-       after the sync succeeds. The presence of `.save-undo/` always
+       and get the block back on reload. If `.save-preparing/` remains, sync
+       the world folder before selecting or publishing player records, setting
+       aside orphaned autosave files or reusing that directory. A sync of
+       `autosave/` alone cannot confirm the decision in its parent. Until this
+       succeeds, leave the records and backups in place and report the error.
+       The presence of `.save-undo/` always
        selects rollback, including after a second interruption. An ordinary open, lobby
        listing, metadata edit or later save completes recovery before using the world.
        Check all required entries and backup files before applying a recovered manifest.

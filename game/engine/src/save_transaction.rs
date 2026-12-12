@@ -177,9 +177,6 @@ fn remove(path: &Path) -> Result<(), String> {
 fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Result<Journal, String> {
     let prep = root.join(PREP);
     let pending = root.join(UNDO);
-    if exists(&pending, true)? {
-        return Err(err(root, "an earlier save needs recovery"));
-    }
     // Also check the fence before creating a directory in a world being handed over.
     save_fence::commit(&prep, || {
         if exists(&prep, true)? {
@@ -273,13 +270,15 @@ pub(crate) fn pending(root: &Path) -> Result<bool, String> {
 }
 
 pub(crate) fn recover(root: &Path) -> Result<(), String> {
-    if !pending(root)? {
+    if !pending(root)? && !exists(&root.join(PREP), true)? {
         return Ok(());
     }
     exists(root, true)?;
     let _held = lock(root)?;
     if !pending(root)? {
-        return Ok(());
+        // PREP can also be the result of a visible but unsynced commit.
+        // Confirm it before a reader selects or publishes any sidecars.
+        return sync(root);
     }
     save::refuse_write_over_newer_save(root)?;
     if let Some((_, why)) = save::unrunnable_generator_in(root) {
@@ -337,6 +336,14 @@ pub(crate) fn write(
     check_dirs(root, target)?;
     save_fence::check(root)?;
     exists(root, true)?;
+    if pending(root)? {
+        return Err(err(root, "an earlier save needs recovery"));
+    }
+    // Before moving orphaned files or reusing PREP, confirm that its
+    // previous name cannot return after a crash with the backups missing.
+    if exists(&root.join(PREP), true)? {
+        sync(root)?;
+    }
     let which = if target == Target::Dedicated {
         save::ChunksToWrite::EveryHeldChunk
     } else {

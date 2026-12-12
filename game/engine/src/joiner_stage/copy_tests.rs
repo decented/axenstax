@@ -283,3 +283,45 @@ fn a_legacy_digest_only_stage_can_still_finish_an_autosave() {
     assert_pair(load(AutosavePolicy::Prefer), 10, "the legacy stage");
     assert!(!staging().exists());
 }
+
+#[test]
+fn an_unsynced_autosave_decision_cannot_publish_or_replace_sidecars() {
+    let _root = WorldsRootGuard::new("autosave-unsynced");
+    let s = host();
+    let root = world_dir(NAME);
+    {
+        // The undo journal, joiner stage and live files have each synced
+        // the world folder. Fail the final rename's sync and every retry.
+        let fault = crate::fsync::tests::fail_directory_on_match(&root, 4);
+        let refused = save_by(Route::HostAutosave, &s).unwrap_err();
+        assert!(refused.contains("directory sync failure"), "{refused}");
+        assert!(
+            fault.failures() >= 2,
+            "the post-error settle must retry the sync"
+        );
+        assert!(staging().is_dir());
+        assert!(!crate::save_transaction::pending(&root).unwrap());
+        assert_eq!(KEYS.map(saved_stone), [12, 12]);
+        let before = tree();
+        assert!(open_world(NAME, &mut World::new(), AutosavePolicy::Prefer).is_err());
+        assert!(save_by(Route::HostSave, &s).is_err());
+        assert_eq!(
+            tree(),
+            before,
+            "keep the backups, stage and previous player records"
+        );
+    }
+    drop(s);
+    prefer_autosave();
+    assert_pair(
+        load(AutosavePolicy::Prefer),
+        20,
+        "publish after confirming the rename",
+    );
+    assert!(!staging().exists());
+    assert_pair(
+        load(AutosavePolicy::Ignore),
+        3,
+        "manual records still available",
+    );
+}
