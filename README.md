@@ -80,6 +80,11 @@ Native autosaves now keep track of mined-out sections when you recover a
 world. Saving the recovered world clears the old blocks from the manual copy.
 Earlier autosaves can lack the information needed for this repair.
 
+When a signed-in visitor leaves, the host keeps their bag with the running
+world until the next save. A crash can still lose unsaved progress. Reopening
+the last complete save brings the chests and visitors' bags back together.
+Save before handing a world to another host.
+
 **Both 0.5.4 and 0.5.5 use protocol 120 and save format 89.** Earlier builds
 need updating before they can join. Back up worlds before their first save in
 format 89. Keep the backup if you might return to an older build.
