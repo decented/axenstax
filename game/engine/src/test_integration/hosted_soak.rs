@@ -159,9 +159,9 @@ impl Walker {
         let pos = sp.player.pos;
         assert!(
             sp.connected && !sp.combat.dead && pos.is_finite(),
-            "guest lane {} seat {} stopped at tick {}: connected={} position={pos:?} velocity={:?} health={} hunger={} last damage={:?}",
+            "guest lane {} seat {} stopped at tick {}: connected={} position={pos:?} velocity={:?} health={} hunger={} last damage={:?} client={:?}",
             self.lane, j.slot, hs.server.tick_counter, sp.connected, sp.player.velocity,
-            sp.combat.health, sp.combat.hunger, sp.combat.last_damage,
+            sp.combat.health, sp.combat.hunger, sp.combat.last_damage, j.rc.state,
         );
         assert!(
             pos.x.abs() < 43.0 && pos.y >= Y as f32,
@@ -238,6 +238,11 @@ fn save_and_check(hs: &HostedServer, run: &mut Run) {
 }
 
 fn exercise(players: usize) {
+    if std::env::var("AXENSTAX_SOAK_TRACE").as_deref() == Ok("1") {
+        let _ = env_logger::Builder::from_env(
+            env_logger::Env::default().default_filter_or("axenstax_engine::hosted_server=info,axenstax_engine::remote_client=warn"),
+        ).is_test(true).try_init();
+    }
     let config = Config::read();
     let _worlds =
         save::WorldsRootGuard::new(&format!("hosted-soak-{}-{players}", std::process::id()));
