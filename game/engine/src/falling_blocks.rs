@@ -41,10 +41,68 @@ fn can_fall(world: &World, x: i32, y: i32, z: i32) -> bool {
     }
 }
 
+type Cell = (i32, i32, i32);
+
+/// The cells of chunk `key` that hold a gravity block with nothing under it, from y = 1 up to
+/// `max_y`. Reads the chunk's own array; the world is asked (`can_fall`) only for a block whose cell
+/// below is air or water, or lies in the chunk below.
+fn loose_cells(world: &World, registry: &BlockRegistry, key: Cell, max_y: i32) -> Vec<Cell> {
+    let Some(chunk) = world.chunk_for_block_read(key.0, key.1, key.2).filter(|c| c.has_falling()) else {
+        return Vec::new();
+    };
+    #[cfg(test)]
+    crate::tick_laps::count("falling-block chunks read", 1);
+    let cs = CHUNK_SIZE as i32;
+    let mut out = Vec::new();
+    for (idx, b) in chunk.non_air_cells() {
+        if !registry.has_gravity(b) {
+            continue;
+        }
+        let (lx, ly, lz) = (i32::from(idx & 15), i32::from(idx >> 8), i32::from((idx >> 4) & 15));
+        if ly > 0 && !matches!(chunk.get(lx as usize, ly as usize - 1, lz as usize), block::AIR | block::WATER) {
+            continue;
+        }
+        let (x, y, z) = (key.0 * cs + lx, key.1 * cs + ly, key.2 * cs + lz);
+        if (1..max_y).contains(&y) && can_fall(world, x, y, z) {
+            out.push((x, y, z));
+        }
+    }
+    out
+}
+
+/// Every gravity block within `SCAN_RADIUS` of a player (the full height) that can fall now, each
+/// once, in the pass's order: by player, then x, z and y upwards.
+///
+/// A chunk is read once however many players stand near it, and only when its counter says it holds
+/// a gravity block (`Chunk::has_falling`), so the pass costs what can fall, not players x volume.
+fn falling_candidates(world: &World, registry: &BlockRegistry, player_positions: &[Vec3], max_chunk_y: i32) -> Vec<Cell> {
+    let cs = CHUNK_SIZE as i32;
+    let max_y = (max_chunk_y + 1) * cs;
+    let mut loose: ahash::AHashMap<Cell, Vec<Cell>> = ahash::AHashMap::new();
+    let mut seen: ahash::AHashSet<Cell> = ahash::AHashSet::new();
+    let mut to_fall: Vec<Cell> = Vec::new();
+    for p_pos in player_positions {
+        let xs = p_pos.x.floor() as i32 - SCAN_RADIUS..=p_pos.x.floor() as i32 + SCAN_RADIUS;
+        let zs = p_pos.z.floor() as i32 - SCAN_RADIUS..=p_pos.z.floor() as i32 + SCAN_RADIUS;
+        let first = to_fall.len();
+        for cx in xs.start().div_euclid(cs)..=xs.end().div_euclid(cs) {
+            for cz in zs.start().div_euclid(cs)..=zs.end().div_euclid(cs) {
+                for cy in 0..=max_chunk_y {
+                    let key = (cx, cy, cz);
+                    let cells = loose.entry(key).or_insert_with(|| loose_cells(world, registry, key, max_y));
+                    to_fall.extend(cells.iter().copied().filter(|c| xs.contains(&c.0) && zs.contains(&c.2) && seen.insert(*c)));
+                }
+            }
+        }
+        to_fall[first..].sort_unstable_by_key(|&(x, y, z)| (x, z, y));
+    }
+    to_fall
+}
+
 /// Run one 5 Hz falling-block pass. Gate upstream on `tick % 4 == 0`.
 ///
-/// Scans a `SCAN_RADIUS`-block cube around every player position and, for each
-/// gravity block (sand / gravel) with air or water below it, moves it down one
+/// For each gravity block (sand / gravel) within `SCAN_RADIUS` of a player,
+/// the full height, with air or water below it, moves it down one
 /// and emits two `BlockChange` records (src → AIR, dst → block). Water sources
 /// displaced by landing sand are removed from `water`.
 ///
@@ -56,36 +114,8 @@ pub fn tick_falling_blocks(
     player_positions: &[Vec3],
     max_chunk_y: i32,
 ) -> Vec<BlockChange> {
-    if player_positions.is_empty() {
-        return Vec::new();
-    }
-
-    let max_y = (max_chunk_y + 1) * CHUNK_SIZE as i32;
-
-    // Collect candidates first so we don't mutate the world mid-scan.
-    let mut to_fall: Vec<(i32, i32, i32)> = Vec::new();
-    let mut seen: ahash::AHashSet<(i32, i32, i32)> = ahash::AHashSet::new();
-
-    for p_pos in player_positions {
-        let px = p_pos.x.floor() as i32;
-        let pz = p_pos.z.floor() as i32;
-        for x in (px - SCAN_RADIUS)..=(px + SCAN_RADIUS) {
-            for z in (pz - SCAN_RADIUS)..=(pz + SCAN_RADIUS) {
-                // Only up to the column's highest block section: above it is
-                // air, and the world's full height would cost every tick.
-                let top = max_y.min(world.column_top_y(x, z) + 1);
-                for y in 1..top {
-                    if !seen.insert((x, y, z)) {
-                        continue;
-                    }
-                    let b = world.get_block(x, y, z);
-                    if registry.has_gravity(b) && can_fall(world, x, y, z) {
-                        to_fall.push((x, y, z));
-                    }
-                }
-            }
-        }
-    }
+    // Candidates first, so the world is not changed mid-scan.
+    let to_fall = falling_candidates(world, registry, player_positions, max_chunk_y);
 
     let mut changes: Vec<BlockChange> = Vec::with_capacity(to_fall.len() * 2);
 
@@ -146,6 +176,102 @@ pub fn tick_falling_blocks(
 mod tests {
     use super::*;
     use crate::block::{BlockRegistry, AIR, GRAVEL, SAND, STONE};
+
+    /// The pass as it was first written: read every cell round every player. The oracle for
+    /// `falling_candidates`, order included.
+    fn every_cell(world: &World, registry: &BlockRegistry, players: &[Vec3], max_chunk_y: i32) -> Vec<Cell> {
+        let max_y = (max_chunk_y + 1) * CHUNK_SIZE as i32;
+        let mut to_fall = Vec::new();
+        let mut seen: ahash::AHashSet<Cell> = ahash::AHashSet::new();
+        for p in players {
+            let (px, pz) = (p.x.floor() as i32, p.z.floor() as i32);
+            for x in (px - SCAN_RADIUS)..=(px + SCAN_RADIUS) {
+                for z in (pz - SCAN_RADIUS)..=(pz + SCAN_RADIUS) {
+                    for y in 1..max_y.min(world.column_top_y(x, z) + 1) {
+                        if seen.insert((x, y, z)) && registry.has_gravity(world.get_block(x, y, z)) && can_fall(world, x, y, z) {
+                            to_fall.push((x, y, z));
+                        }
+                    }
+                }
+            }
+        }
+        to_fall
+    }
+
+    fn chunks_read(world: &World, players: &[Vec3]) -> u64 {
+        let reg = BlockRegistry::new();
+        let (_, laps) = crate::tick_laps::timed(|| falling_candidates(world, &reg, players, 15));
+        laps.counts.iter().find(|(n, _)| *n == "falling-block chunks read").map_or(0, |(_, n)| *n)
+    }
+
+    #[test]
+    fn the_chunk_counter_knows_every_gravity_block() {
+        let reg = BlockRegistry::new();
+        for id in 0..reg.len() as crate::block::BlockId {
+            assert_eq!(block::falls(id), reg.has_gravity(id), "block {id}");
+        }
+    }
+
+    /// Crowds, strays and negative coordinates over sand, gravel, water and stone in random heaps:
+    /// the same blocks fall, in the same order, as when every cell was read.
+    #[test]
+    fn the_same_blocks_fall_in_the_same_order_as_a_full_scan() {
+        let reg = BlockRegistry::new();
+        let mut rng = 0x5EED_FA11_0BAD_CAFEu64;
+        let mut next = || {
+            rng ^= rng >> 12;
+            rng ^= rng << 25;
+            rng ^= rng >> 27;
+            rng.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 16
+        };
+        let mut fell = 0;
+        for round in 0..6 {
+            let mut world = World::new();
+            let mut water = WaterSystem::new();
+            for _ in 0..4_000 {
+                let (x, z) = ((next() % 90) as i32 - 45, (next() % 90) as i32 - 45);
+                // Low heaps, the ends of the range, and cells either side of a chunk border.
+                let y = [next() % 20, 0, 1, 15, 16, 17, 254, 255][(next() % 8) as usize] as i32;
+                let b = [SAND, GRAVEL, STONE, block::WATER][(next() % 4) as usize];
+                world.set_block(x, y, z, b);
+            }
+            let players: Vec<Vec3> = (0..5)
+                .map(|_| Vec3::new((next() % 60) as f32 - 30.5, 8.0, (next() % 60) as f32 - 30.5))
+                .chain([Vec3::new(-0.5, 8.0, -0.5), Vec3::new(-0.5, 8.0, -0.5)])
+                .collect();
+            for pass in 0..4 {
+                let want = every_cell(&world, &reg, &players, 15);
+                assert_eq!(falling_candidates(&world, &reg, &players, 15), want, "round {round} pass {pass}");
+                fell += want.len();
+                tick_falling_blocks(&mut world, &reg, &mut water, &players, 15);
+            }
+        }
+        assert!(fell > 1_000, "the heaps really fall ({fell})");
+    }
+
+    /// The hosted tick's old burst: ten guests each had every cell round them read, five times a
+    /// second, in a valley where next to nothing can fall. Work now follows the chunks that hold a
+    /// gravity block, each read once, however many players stand there.
+    #[test]
+    fn ten_players_together_read_each_sandy_chunk_once_and_no_other() {
+        let mut world = World::new();
+        for x in -32..48 {
+            for z in -32..48 {
+                for y in 0..20 {
+                    world.set_block(x, y, z, STONE);
+                }
+            }
+        }
+        let crowd: Vec<Vec3> = (0..10).map(|i| Vec3::new(4.0 + i as f32 * 0.5, 20.0, 6.0)).collect();
+        assert_eq!(chunks_read(&world, &crowd), 0, "bare stone: nothing to read");
+        world.set_block(2, 20, 2, SAND);
+        world.set_block(-3, 20, 2, GRAVEL);
+        world.set_block(-3, 3, 2, SAND);
+        assert_eq!(chunks_read(&world, &crowd), 3);
+        assert_eq!(chunks_read(&world, &crowd[..1]), 3, "the same for one player as for ten");
+        world.set_block(-3, 3, 2, STONE);
+        assert_eq!(chunks_read(&world, &crowd), 2, "the counter follows an edit");
+    }
 
     /// Build a minimal support floor around (0,0,0) so dropped blocks have somewhere
     /// to land. The world is empty everywhere else.
