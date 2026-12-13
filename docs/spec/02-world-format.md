@@ -3764,8 +3764,8 @@ against the slice before allocating.
        Up to 64 threads wait at once, because the kernel merges drive flushes that wait
        together: 64 small files took 24 ms with 8 threads and 10 ms with 64.
        The manifest is written under its own name, because nothing reads the preparation
-       directory before its rename. These two changes remove three waits from each save
-       (eight remain for an autosave without joiners, however many sections share a group).
+       directory before its rename. These two changes save two filesystem commits,
+       about 13 ms a save on the reference laptop. Five remain for a small save.
        Never drop the syncs to save time. Two orders must stay apart: the undo directory is
        durable before the first live change, and every live change is durable before the
        undo directory is released. The undo directory is released on the promise
