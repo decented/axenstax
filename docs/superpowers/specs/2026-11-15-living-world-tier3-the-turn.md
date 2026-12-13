@@ -3534,18 +3534,15 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
   raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
   from its signed member. An import in flight across the upgrade restarts.
-- **Joiners never set Keystones or Foundation Stones in S9 (Tier 3 S9-1, owner call 10).** A joined seat, in either
-  inventory mode, is refused placing block 389 or 390 before anything is taken, and the authority refuses a modified
-  client's edit (`EditRefusal::WorkLater`) before Mirror settles it or Strict stages it: no grant, no refund, no block.
-  The Work Plaque (391) and the Ribbon (392) are written by the authority alone (a joined placement is refused
-  `Protected`) and are never items. A joined seat sets them in no later S9 step either; joined Work play (S9-9) is the
-  window and the hands, not Keystones.
-- **Joined Great Works (Tier 3 S9-9, owner calls 10 and 11).** A joiner lays stage cells by hand, reads the
-  Cornerstone's and the plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. It
-  does not choose a Work or start a stage build (answered `NotYet`), and sets no Keystone or Cornerstone (above). So
-  a host whose only helpers are joiners raises the lesser Work, and a dedicated server, with no local seat, cannot
-  start a Work: one carried to it waits at its Keystones step. A keyless joiner counts for nobody (one garland per
-  connection). Spec W §7.
+- **Great Works from a joined seat (protocol 121).** A signed-in joiner, in either inventory mode, places a Foundation
+  Stone and sets a Keystone; one of the place's people also chooses a Work and, in Mirror, starts a stage build. The
+  authority judges each as the joiner's verified persona, with no local seat and no founder needed, so a dedicated
+  server's people begin and finish a Work. (Until then owner calls 10 and 11 kept all four on the host's own screen.)
+  A refusal takes nothing. A keyless joiner does none of it. The Work Plaque (391) and the Ribbon (392) are written by
+  the authority alone (a joined placement is refused `Protected`) and are never items. Spec W §3.3, §3.4, §7.
+- **Joined Great Works (Tier 3 S9-9).** A joiner also lays stage cells by hand, reads the Cornerstone's and the
+  plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. A keyless joiner counts
+  for nobody (one garland per connection). Spec W §7.
 - **A raised Work's halo is the authority's for joiners too (S9-9).** A joiner's death in a halo keeps everything and
   returns at the Hearth (`hearth_return::death_place`, every body), and the joiner is told so by
   `DiedOf.kept_at_hearth`. The later Lighthouse signal lights the glass on the way home (Spec 03 §4.7c).

@@ -225,10 +225,9 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
   ("The work is too far along to abandon.").
-- **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window (a local seat only:
-  standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat was told "Great Works are raised on
-  the host's own screen for now." until S9-9; since S9-9 its Use opens a read-only view of the same window from the
-  authority (packet 85, §8), and it is never offered "Choose" or "Build the <stage>". Before a Work is chosen the window lists each Work with its stages and a
+- **As built (Tier 3 S9-3).** Placing the Cornerstone chooses nothing; Use on it opens its window. A
+  joined seat's Use opens the authority's view of the same window (packet 85, §8); since protocol 121 a signed-in
+  joiner who is one of the place's people chooses a Work there too ("From a joined seat", below). Before a Work is chosen the window lists each Work with its stages and a
   "Choose" button, enabled when the site passes, else disabled with the line that says why (the two-sizes
   statement of §3.5 is not shown since the S9-4 fix round: the village's hands, the Raise and the further gift it
   promises are not built, and the window says nothing the game does not do; it comes back with them); after, it shows the chosen Work, the day it was chosen, its stages with the one under way
@@ -285,6 +284,18 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
   standalone session whose Plan keep keeps (fix round), and the window says only "Great Works can't be raised
   while this world is hosted this way."; field 69 saves back what it loaded.
 
+- **From a joined seat (protocol 121, `hosted_server/works_stone.rs`, `works_edit.rs`).** A signed-in joiner places a
+  Cornerstone as it places any block, and one of the place's people chooses a Work at it, on a lending host and on a
+  dedicated server alike. The joiner acts as its verified npub and nothing else: never as the home credit, and its pick
+  binds no `home_as` (`pick::Actor::joiner`). No founder, owner or host need be connected, and none is asked.
+  - The window lists every Work with "Choose" or the first line above that fails. The server reads the sites once at an
+    opening and at most once in 20 ticks a seat, whatever stones it opens. The pick is judged whole again: an old
+    opening or a Work the window did not offer is refused `LookAgain`, and a site that changed behind the window turns
+    its row into the line that says why.
+  - A keyless joiner reads "Sign in to help raise it." on every Work, and its Cornerstone placement is refused with the
+    same line.
+  - A seat in a play mode that cannot edit the world chooses nothing (`NotHere`).
+
 ### 3.4 The four kinds of step (W9)
 | Step | What it asks | How the authority knows |
 |---|---|---|
@@ -309,6 +320,16 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   Town that is not alive, the build stamps two cells a beat like any build), and the row records `stage_anchor` and
   `stage_starter`, the participant (`keys::acting`, which binds an unbound home credit to a proven persona that may
   hold it). The machine sweep stamps it as any anchor, and a save resumes it through the same sweep.
+- **From a joined seat (protocol 121).** One of the place's people joined in the Mirror inventory mode has "Build the
+  <stage>" in its own Cornerstone window, priced by the server, with the line "Once it starts, it can't be stopped from
+  here." The press names the window's one-use offer (`BuildStage { offer }`). The server compares the stage and the price
+  the offer was made at with the price now, then takes the blocks from its copy of that joiner's window and starts the
+  build in one call, by the same `start_stage_build`; or nothing is taken. The client takes the same blocks at the press
+  (`plan_build_client`, the record a joined Plan build keeps), settles them by the numbered `LockMaterials` event and
+  puts them back on a refusal. A build with a settlement still open, an unready window or a full save queue answers "not
+  now". A signed-in joiner who is not one of the place's people, and every Strict seat, reads "Lay this stage by hand,
+  block by block.": a Strict window has no lock for a build's materials yet (a joined Plan build is refused there too).
+  There is no joined Stop: the crew finishes, and the leftovers spill at the anchor.
 - **What a settled cell costs.** For a Great Work's stage anchor (`works::build::is_work_anchor`: some row's
   `stage_anchor`, or one a sleeping world carries) a cell that already stands as designed costs nothing, at all three
   points together: the quote (`places::paid_cells_for` under the Work rule skips it), the live stamp
@@ -333,9 +354,8 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   generic line "Couldn't build that here.", so no build stands that nobody may Stop. A fork, an export, an archive
   import and a handover's copy drop the starter (`works::save::wash`, `neutralise`): in that copy nobody may Stop the
   build, it runs on, and its leftovers spill at the anchor at its end like any other. It refunds the lock into that seat's
-  own bag (`plan::cancel_build`) and spills what does not fit at the anchor. A joined seat starts no stage build in
-  S9; when one does, its payer key is its verified npub and `works::build::stop` takes it as is. Laid credit keeps
-  the participant rule. Every other end spills the whole lock at the anchor and puts nothing in anyone's bag: the
+  own bag (`plan::cancel_build`) and spills what does not fit at the anchor. A joined seat's start is recorded under its
+  verified npub ("From a joined seat", above). Laid credit keeps the participant rule. Every other end spills the whole lock at the anchor and puts nothing in anyone's bag: the
   stone broken in the first stage, and a restore that drops the Work (`works::build::cancel_and_spill`). The lock is
   queued in field 69 itself (`SavedWorks.spills`, `Works::queue_spill`) and spilled by the next machine sweep on
   every path (`drain_spills`), which takes it out of the field: a save in between keeps it, a reopened world spills
@@ -410,7 +430,19 @@ the cell:
   written, and the judged setter is recorded exactly under the judged binding (`commit_setter` reads no sign-in
   again, so the debit, the voxel and the setter are one outcome): nothing is judged again, and a stale row, a set
   socket or no Keystone in the cell records nothing (logged). A `--no-lend` process refuses a Keystone into a
-  sleeping Work's socket with the asleep line. Joined seats set none in S9.
+  sleeping Work's socket with the asleep line. A joined seat's Keystone is judged
+  by the same rule ("A joined seat's Keystone", below).
+- **A joined seat's Keystone (protocol 121, `sockets::judge_joined`, `hosted_server/works_edit.rs`).** It is an ordinary
+  placement, judged on the server as the joiner's verified npub before Mirror settles it or Strict stages it, and again
+  right before the block is written; the setter is recorded right after, in the one shared world half of an edit, so
+  the block and its setter land together or not at all. One each: a second Keystone from the same persona needs a ready
+  villager hand, else "Someone else must set this one." A set socket is refused, and a socket holding another block reads
+  "Clear this socket." No seat record is kept for a joiner (`socket_seats` is this machine's seats only). A keyless
+  joiner is refused before it takes anything ("Sign in to help raise it.").
+  **Custody.** A refusal of a Cornerstone or a Keystone, for any reason, costs nothing: the server's copy was never
+  charged, a Strict client's window comes back with the receipt, and a Mirror client, which took the block when it
+  placed it, is handed it back by the rule a refused bed follows (only a paid placement the server's copy can cover, so
+  a claim of a block not held is granted nothing). The reason comes as a `RefusedUse` notice of kind 255.
 - **One Person setter per seat (S9-5 fix round).** Beside the participant rule, a local seat that has set a Person
   Keystone in the step sets no second one as a Person under ANY identity (a proven persona, another persona signed in
   after it, or the home credit signed out): it may still use a ready villager hand. The seat is kept beside its socket
@@ -809,15 +841,18 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   are where "Devised by" and "Reworked the design" start to carry names.
 - The solo allowance needs the place to stay alive over days; a Sprint world still needs real days of play.
 - Deed thresholds (32 blocks, 4 plantings, 10 winch moves) are first guesses to be tuned in play.
-- **Joiners never set Keystones or Foundation Stones in S9** (owner call 10). A joined seat's placement of either is
-  refused before anything is taken ("Cornerstones and Keystones are set on the host's own screen for now."), and the
-  authority refuses a modified client's the same way (`EditRefusal::WorkLater`, before Mirror settles or Strict
-  stages it: no grant, no refund, no block). A Work Plaque or a Ribbon is placed by the authority alone: a joined
-  edit that places one is refused (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative
-  palette, pick-block, Plan capture or stamp, or `/we` copy). Until S9-9 a joined seat's Use on a Foundation Stone,
-  a Work Plaque or a Ribbon showed "Great Works are raised on the host's own screen for now."; since S9-9 it opens
-  the authority's view (§8). A joined seat still never chooses a Work or starts a stage build (`Pick` and
-  `BuildStage` are answered `NotYet`, "Great Works are started on the host's own screen for now.").
+- **The host's-screen limit of S9 (owner call 10) ended with protocol 121.** A signed-in joiner places a Cornerstone and
+  sets a Keystone; one of the place's people also chooses a Work and, in Mirror, starts a stage build (§3.3, §3.4 "From
+  a joined seat"). What remains:
+  - A Strict seat lays a stage by hand. It starts no stage build.
+  - A stage build started from a joined seat cannot be stopped from one.
+  - A joiner that is not one of the place's people chooses nothing and starts nothing. It may still place a Cornerstone,
+    set a Keystone, lay, hold, thank and leave a garland, as a guest at a local seat may.
+  - A keyless joiner places neither block and is named nowhere.
+  - The held item of an edit is still believed within the bounds every joined placement has.
+- **A Work Plaque and a Ribbon are the authority's alone.** A joined edit that places one is refused
+  (`EditRefusal::Protected`), and neither is ever an item (no drop, `/give`, Creative palette, pick-block, Plan capture
+  or stamp, or `/we` copy).
 - **Two accepted `--no-lend` gaps (S9-5 recheck, carried as limits of the bridge).** A `/we` replacement Keystone
   written over a Set socket of a carried (sleeping) Work keeps the old setter: the awake restore finds a Keystone in
   the cell and has no way to tell it is another. And a day mark the place takes while Works sleep is judged at the
@@ -830,16 +865,15 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
   finished Work's gift still holds there. As built, a `--no-lend` process carries field 69 without installing its
   rows (`works::save` restore, `KeepRole::Asleep`), so no halo is built and quiet nights do not reach past the place.
   It goes with the bridge.
-- **Joined play (S9-9) is the window and the hands.** A joiner lays stage cells by hand (credited by its verified
-  persona), reads the Cornerstone's window, holds the Raise, reads the plaque, thanks, hangs Ribbons and leaves a
-  garland. It does not choose a Work, start or stop a stage build, set a Keystone or place a Cornerstone (owner call
-  10). So a full Work needs two persons setting Keystones at the host's own screen (one Person setter per local
-  seat in the step, and the home credit is one person, the owner once bound), and a host whose only helpers are
-  joiners raises the lesser Work.
-- **A dedicated server cannot start a Work** (owner call 11): it has no local seat. A Work carried to one (a
-  handover, a console upload) shows its state, can be laid by hand up to its Keystones step and waits there
-  (`a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step`). If it had already passed that step, its
-  garden and its Raise go on there.
+- **With the founder away (protocol 121).** A dedicated server has no local seat and needs none. Its people choose a
+  Work, raise its stages, set its Keystones and hold its Raise, though whoever founded the place never joins again. A
+  newcomer who earned standing there by ordinary deeds has the same say as anyone else. A full Work still asks for
+  different people (the Lighthouse's four Keystones are four people's, or fewer with villager hands, which come by the
+  same day mark as anywhere). `works_founders_away_tests` follows one from the Cornerstone to the Raise in both
+  inventory modes. The four people are verified personas on the test rig; a session with four people is still to come.
+- **A handed-on Work goes on.** One carried to a dedicated server by a handover or a console upload is finished there by
+  whoever may join. It waits for as long as nobody comes
+  (`a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step`).
 - **A keyless joiner counts for nobody**: no deed, no hold, no thanks, no Ribbon ("Sign in to help raise it."). It
   may leave one garland per connection (its slot and attach generation).
 - **Reach.** A joined Plaque view stands within 12 blocks of the plaque (the Raise's reach) for every opening, or
@@ -867,9 +901,10 @@ Integration: `two_joiners_and_a_host_raise_the_lighthouse_from_stone_to_lamp`, `
 - **Not built in S9.** "Raise it again together" (§3.5; the wire's `RaiseAgain` is answered `NotAgain`, "This Work
   has been raised. It is not raised again."); "Worked the winch" (S8b); the Station, the Library and the Aqueduct;
   player-devised Works.
-- **Tested on the dedicated rig only.** The joined wire's tests run a dedicated server with a joined client in both
-  inventory modes; a lending host with a joiner raising a Work is tested at the `World` level
-  (`a_host_and_a_joiner_raise_a_lesser_lighthouse`), not through a lending host and a real client.
+- **What the joined tests run on.** Most run a dedicated server with a joined client in both inventory modes. A lending
+  host and a real client are tested for the Cornerstone, the choice and a Keystone
+  (`a_lending_hosts_world_takes_a_joiners_stone_choice_and_keystone`); its joined Raise is tested at the `World` level
+  (`a_host_and_a_joiner_raise_a_lesser_lighthouse`).
 
 ## 8. As built (S9), in short
 
@@ -880,7 +915,8 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
   shown as the Cornerstone), 390 (`WORK_KEYSTONE`), 391 (the Work Plaque), 392 (the Ribbon); protocol 111 (one bump
   for S9: the blocks in S9-1, extended in place by S9-9); `WorldSave` field 69 `works`, layout revision 17, footer
   86; `SimSystem::Works` at index 30 (`COUNT` 31); packet 85 `WorkView`; `ItemAction::Work` at index 17 here (18
-  after S6b's `PlanCopy` at 17, at the merge); `ItemNote` 34 to 41; host-internal `EditRefusal::WorkLater`.
+  after S6b's `PlanCopy` at 17, at the merge); `ItemNote` 34 to 41; host-internal `EditRefusal::WorkLater` (replaced in protocol
+  121 by `SignIn`, `WorksAsleep` and `Socket`).
 - **Modules.** `works/` (`def`, `site`, `pick`, `keys`, `holder`, `build`, `sockets`, `garden`, `raise`, `plaque`,
   `names`, `table`, `state`, `save`, `scrub`, `phase`, `lighthouse_gen`), `works_ui.rs`, `works_game.rs`,
   `works_plaque_ui.rs`, `works_plaque_game.rs`, `works_wire.rs`, `works_join_game.rs`,
@@ -895,7 +931,8 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
   per-viewer flags; no name, key, count or progress); packet 85 (`WorkRequest` with a fresh `opening` at each
   open, `WorkReply` with labels only, at most 8 KiB, only to the asker, refreshed at most once per 20 ticks per
   seat); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
-  `HangRibbon` served and `Pick`, `BuildStage` (`NotYet`) and `RaiseAgain` (`NotAgain`) refused; a joined hold is
+  `HangRibbon` served, `Pick` and `BuildStage` served since protocol 121 (`NotYet` until then, and still on a sleeping
+  host), and `RaiseAgain` refused (`NotAgain`); a joined hold is
   bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);
   `DiedOf.kept_at_hearth`, the authority's word on a joiner's death; packet 80's interest also takes the source
   Place of a halo over a held column. Spec 04's v113 entry has the wire detail (v111 on `tier3-s9`, renumbered at the merge; Spec 04's v111 entry is S6b-1's PlanBody). The client's packet-85 arm is native

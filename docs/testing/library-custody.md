@@ -8,10 +8,26 @@ with the same idea in a lean valley and at a Plentiful town.
 [W15](../superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md)
 makes the Library a Great Work on the owner's Keep. A normal local world can
 already keep Plan bodies. The `Keeps` body-store mode alone gives no proof of
-an active Keep. Work item placement today rejects joined Foundation Stones and
-Keystones. A Keep runs without a local seat. Establish how its duly admitted
-builders raise a Work through its existing authority before enabling the
-Library block.
+an active Keep.
+
+A Keep runs without a local seat. Since protocol 121 its admitted builders can
+raise a Work through the authority it already has: a signed-in joiner places
+the Cornerstone and the Keystones, and one of the place's people chooses the
+Work. This comes before a Library. It does not build one, and it says nothing
+yet about who may keep a drawing.
+
+## Evidence met
+
+The first row below is met by automated tests on a dedicated server, which is
+what `--keep-world` runs, with a joined client in both inventory modes
+(`hosted_server/works_founders_away_tests.rs`). The founder is a saved persona
+who never connects. A newcomer does two kinds of deed, the day turns, and they
+choose a Lighthouse and see it raised. Refused placements and stage starts are
+counted on both copies of the bag, on the ground and in the world. The world is
+saved and opened again with two of the four Keystones set.
+
+Still to see by hand: a real Keep with its founder signed out, four people, and
+a restart during a stage build paid for from a joined seat.
 
 ## Evidence needed before retaining drawings
 
