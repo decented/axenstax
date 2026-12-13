@@ -4,7 +4,7 @@
 //! (`plan::settles_as`), however its cells got there: a stage build the place's crew stamps, blocks laid by hand, or
 //! both.
 //!
-//! - **The stage build** ([`start_stage_build`]): a local member seat, from the Cornerstone window, starts the
+//! - **The stage build** ([`start_stage_build`]): a member, from the Cornerstone window, starts the
 //!   stage's bundled Plan at the stage's own anchor through `plan::start_quoted_build_for` with
 //!   [`PlacementRule::Work`] (no flat check; a cell already laid as designed may stand). The anchor and the
 //!   starter (`keys::acting`, the participant) are recorded in the row in the same call, and the crew is granted
@@ -639,8 +639,8 @@ pub fn stage_quote(world: &World, stone: Cell) -> Option<Vec<(BlockId, u32)>> {
     Some(plan::quote_rows(&crate::places::paid_cells_for(world, &data, anchor, 0, PlacementRule::Work)))
 }
 
-/// Start the stage build of the Work at `s.stone` for the local seat `actor` (plan §S9-4): Works awake, a Build step
-/// under way with no stage anchor, the seat one of the place's people; then `plan::start_quoted_build_for` with the
+/// Start the stage build of the Work at `s.stone` for `actor` (plan §S9-4), a local seat or a joiner: Works awake, a
+/// Build step under way with no stage anchor, the actor one of the place's people; then `plan::start_quoted_build_for` with the
 /// Work rule (the quote compared, the lock taken); then, in the same call, the anchor's starter and crew as for any
 /// member's build, and `stage_anchor` and `stage_starter` (the participant, `keys::acting`) in the row.
 pub fn start_stage_build(
@@ -675,7 +675,7 @@ pub fn start_stage_build(
         .map_err(StartRefusal::Start)?;
     world.authors.set_starter(anchor, Some(&actor.standing));
     crate::places::crews::grant_after_start(world, anchor, Some(&actor.standing));
-    let starter = keys::acting(&mut world.works, at, &actor.key, true, s.owner.as_deref());
+    let starter = keys::acting(&mut world.works, at, &actor.key, actor.at_home(), s.owner.as_deref());
     let proven = matches!(actor.key, WorkKey::Npub(_)) && starter.as_ref() == Some(&actor.key);
     world.works.grow(at, |row| {
         row.stage_anchor = Some(anchor);

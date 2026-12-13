@@ -18,7 +18,7 @@ use crate::works::state::{Setter, WorkKey};
 use crate::works::def;
 use crate::world::World;
 
-const S: [Cell; 4] = [(8, BASE + 19, 4), (12, BASE + 19, 8), (8, BASE + 19, 12), (4, BASE + 19, 8)];
+pub(crate) const S: [Cell; 4] = [(8, BASE + 19, 4), (12, BASE + 19, 8), (8, BASE + 19, 12), (4, BASE + 19, 8)];
 const LAMP: Cell = (8, BASE + 34, 8);
 const PLAQUE: Cell = (8, BASE + 1, 12);
 
@@ -36,7 +36,7 @@ fn at(w: &World) -> usize {
 
 /// The Lighthouse at its Keystones step, by the production path: every footing cell, then every tower cell, laid by
 /// hand, and the works beats complete both Build steps.
-fn at_keystones() -> World {
+pub(crate) fn at_keystones() -> World {
     let (mut w, _) = picked();
     lay_all(&mut w, &[]);
     let t = beats(&mut w, 20, 3);
@@ -53,7 +53,7 @@ fn day(w: &mut World, d: u32) {
 }
 
 /// The place alive on day `d`, and a works beat.
-fn alive_day(w: &mut World, d: u32) {
+pub(crate) fn alive_day(w: &mut World, d: u32) {
     alive(w);
     day(w, d);
     beats(w, 20 * u64::from(d) * 100, 1);
@@ -1143,8 +1143,8 @@ fn sand_falling_onto_an_open_socket_stops_above_it() {
 }
 
 /// Bold plan test (§S9-9, call 11): a Work carried to a dedicated server at its Keystones step (its rows through the
-/// save field and a restore) waits there: a dedicated server keeps no village population, so no villager hand comes,
-/// and a joiner places no Keystone (S9-1's guard), so the step never completes.
+/// save field and a restore) waits there with nobody in it: no villager hand comes in these beats. Its people finish it
+/// by joining (`hosted_server::works_founders_away_tests`).
 #[test]
 fn a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step() {
     use crate::hosted_server::{HostedServer, RemoteTransport};

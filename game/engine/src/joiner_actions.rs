@@ -327,6 +327,11 @@ impl JoinerActions {
         self.pending.pop_front().map(|e| e.request)
     }
 
+    /// What request `seq` asked, while its answer is awaited.
+    pub fn kind_of(&self, seq: u32) -> Option<Asked> {
+        self.pending.iter().find(|e| e.seq == seq).map(|e| e.request.kind)
+    }
+
     /// A `StateUpdate` says the server has applied every input up to
     /// `last_acked_input` (N4): every request sent ahead of one of them has
     /// been read — answered, or skipped for good — so it claims nothing any

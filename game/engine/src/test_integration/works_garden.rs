@@ -59,7 +59,7 @@ fn plant(w: &mut World, seat: usize, c: Cell, b: BlockId, tick: u64) -> bool {
 }
 
 /// Ripen each crop at `cells` by the real growth pass (three dry base-cadence passes from `from`).
-fn ripen(w: &mut World, cells: &[Cell], from: u64) {
+pub(crate) fn ripen(w: &mut World, cells: &[Cell], from: u64) {
     for c in cells {
         w.set_sky_light_at(c.0, c.1, c.2, 15);
     }
@@ -72,7 +72,7 @@ fn ripen(w: &mut World, cells: &[Cell], from: u64) {
 }
 
 /// Sow a crop of each family in turn (wheat, carrot, potato) at `n` ring cells, by `seat` (planted), and ripen them.
-fn crops(w: &mut World, n: usize, seat: Option<usize>, from_cell: usize) -> Vec<Cell> {
+pub(crate) fn crops(w: &mut World, n: usize, seat: Option<usize>, from_cell: usize) -> Vec<Cell> {
     let kinds = [block::WHEAT_STAGE_0, block::CARROT_STAGE_0, block::POTATO_STAGE_0];
     let cells: Vec<Cell> = (from_cell..from_cell + n).map(|i| ring(-4 + (i % 25) as i32, (i / 25) as i32)).collect();
     for (i, c) in cells.iter().enumerate() {

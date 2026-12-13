@@ -5,8 +5,8 @@
 //!   they are blast-proof, never pushed and never lit);
 //! - which are never items ([`never_an_item`]: the Work Plaque and the Ribbon, which only the authority
 //!   writes; every item path asks this or lists the same ids);
-//! - what a joined seat may not do in S9 ([`joined_placement_refusal`]; S9-9's joined window is [`joined_window_target`]), with the
-//!   server's own guard in `HostedServer::validate_block_edit_as`;
+//! - what a keyless joined seat may not place ([`joined_placement_refusal`]; the joined window is [`joined_window_target`]), with the
+//!   server's own rules for every joiner in `hosted_server::works_edit`;
 //! - the Work definitions and their stage Plans ([`def`]), linted by `test_integration::works_lint`.
 //!
 //! S9-2 adds field 69 ([`state`], [`table`], [`save`]). S9-3 adds the keys and the one participant rule
@@ -45,10 +45,6 @@ mod station_gen;
 
 use crate::block::{self, BlockId};
 
-/// The toast a joined seat sees when it tries to place a Foundation Stone or a Keystone (owner call 10: no
-/// joined seat sets either in S9). The block is the "Cornerstone" to the player.
-pub const TOAST_SET_ON_HOST: &str = "Cornerstones and Keystones are set on the host's own screen for now.";
-
 
 /// Is this one of the Great Works blocks keyed by its cell (T §7.5): the Foundation Stone, a Keystone and the
 /// Work Plaque? Their state is the Work's record at that cell, so they hold against every blast, are never
@@ -70,19 +66,19 @@ pub const fn never_an_item(id: BlockId) -> bool {
 /// The two never-an-item ids, for the `const` lists that cannot call [`never_an_item`].
 pub const NEVER_AN_ITEM: [BlockId; 2] = [block::WORK_PLAQUE, block::RIBBON];
 
-/// What a joined seat's placement of `placeable` is refused with, before anything is taken or predicted
-/// (owner call 10): a Foundation Stone or a Keystone is set on the host's own screen in S9. `None` for a
-/// local seat (standalone, a host's own seats) and for every other block. The server refuses the same edit
-/// whatever a modified client sends (`EditRefusal::WorkLater`), with no refund and no item.
-pub fn joined_placement_refusal(placeable: Option<BlockId>, joined: bool) -> Option<&'static str> {
+/// What a keyless joined seat's placement of `placeable` is refused with, before anything is taken or predicted: a
+/// Foundation Stone or a Keystone is set by someone who is signed in (`keyless_joiner`: joined, and not signed in).
+/// `None` for a local seat, a signed-in joiner and every other block. The server refuses the same edit whatever a
+/// modified client sends (`EditRefusal::SignIn`), and judges a signed-in joiner's itself (`hosted_server::works_edit`).
+pub fn joined_placement_refusal(placeable: Option<BlockId>, keyless_joiner: bool) -> Option<&'static str> {
     match placeable {
-        Some(block::WORK_STONE | block::WORK_KEYSTONE) if joined => Some(TOAST_SET_ON_HOST),
+        Some(block::WORK_STONE | block::WORK_KEYSTONE) if keyless_joiner => Some(sockets::SIGN_IN),
         _ => None,
     }
 }
 
 /// Tier 3 S9-9 — what a joined seat's Use on `target` at `cell` opens: the joined Great Works window (packet 85) on
-/// the Foundation Stone (read-only), a Work Plaque or a Ribbon. `None` for a local seat and every other block.
+/// the Foundation Stone, a Work Plaque or a Ribbon. `None` for a local seat and every other block.
 pub fn joined_window_target(target: BlockId, joined: bool, cell: [i32; 3]) -> Option<crate::works_wire::WorkTarget> {
     use crate::works_wire::WorkTarget;
     match target {
@@ -158,10 +154,10 @@ mod tests {
     }
 
     #[test]
-    fn a_joined_seat_is_refused_a_stone_or_keystone_and_a_local_seat_is_not() {
+    fn a_keyless_joiner_is_refused_a_stone_or_keystone_and_every_other_seat_is_not() {
         for id in [block::WORK_STONE, block::WORK_KEYSTONE] {
-            assert_eq!(joined_placement_refusal(Some(id), true), Some(TOAST_SET_ON_HOST));
-            assert_eq!(joined_placement_refusal(Some(id), false), None, "a local seat places it");
+            assert_eq!(joined_placement_refusal(Some(id), true), Some("Sign in to help raise it."));
+            assert_eq!(joined_placement_refusal(Some(id), false), None, "a local seat and a signed-in joiner place it");
         }
         for id in [block::COBBLESTONE, block::HEARTH, block::WORK_PLAQUE, block::RIBBON] {
             assert_eq!(joined_placement_refusal(Some(id), true), None, "{id}: not this rule");

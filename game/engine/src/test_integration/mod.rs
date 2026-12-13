@@ -206,9 +206,9 @@ mod authority_checkpoint_rope; // Tier 3 S8g-2 step 5: the rope and the queued g
 mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.
 mod grapple_joined; // Tier 3 S8g-2 step 3: a joined seat's rope, client and server together.
 mod grapple_peers; // Tier 3 S8g-2 step 4: other players' ropes and the host's seats' ropes.
-mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
-mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
-mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
+pub(crate) mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
+pub(crate) mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
+pub(crate) mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
 mod garden_lint; // Tier 3 S9-6: every growth write site calls the garden's hook.
 mod socket_lint; // Tier 3 S9-5: only a judged commit counts a socket; every mover asks socket_refuses.
 mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.

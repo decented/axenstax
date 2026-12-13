@@ -5418,6 +5418,12 @@ impl super::GameState {
         self.remote_client.is_some()
     }
 
+    /// Is this client a joiner that is not signed in? Such a one is never credited, so it may not place what would
+    /// name it (a Great Work's stones).
+    pub(crate) fn joined_keyless(&self) -> bool {
+        self.remote_client.as_ref().is_some_and(crate::remote_client::RemoteClient::is_keyless)
+    }
+
     /// C3c-3r — a joiner's refusal: the toast, and nothing else. Callers
     /// have checked [`Self::joined`] before changing the inventory or the
     /// world.
@@ -6046,11 +6052,15 @@ impl super::GameState {
         }
         let undone_all = crate::use_edits::undo_refused(&mut self.sent_uses, &mut p.inventory, &mut p.crafting_ui, &mut p.offhand, refused);
         // The newest undone notice's reason (the use the player made last).
-        let toast = undone_all.iter().find(|(_, u)| u.is_some()).map(|(n, _)| n.note);
+        // A refused Foundation Stone or Keystone placement has no record: its notice is only the reason.
+        let toast = undone_all
+            .iter()
+            .find(|(n, u)| u.is_some() || n.kind == crate::hosted_server::works_edit::PLACEMENT_NOTICE)
+            .map(|(n, _)| n.note);
         for (notice, undone) in undone_all {
             let cell = [notice.x, notice.y, notice.z];
             match undone {
-                None => log::debug!("The server refused a use at {cell:?} we hold no record of: nothing to undo"),
+                None => log::debug!("The server refused a use or a placement at {cell:?} we hold no record of: nothing to undo"),
                 Some(u) if u.short > 0 => log::info!(
                     "Undoing a refused use at {cell:?}: {} of its product already gone, so its cost is not given back",
                     u.short,
@@ -19247,7 +19257,7 @@ impl super::GameState {
                                     .then(|| self.judge_hearth_edit(pidx, [place_x, place_y, place_z], existing, block::HEARTH));
                                 // Tier 3 S9-5 (B4) — a Keystone into a Great Work's socket is judged here, before the item
                                 // is taken, and the judged setter is carried to the commit after the write. A joined
-                                // seat sets none in S9 (refused by the next arm).
+                                // seat's is its server's to judge (`hosted_server::works_edit`).
                                 let keystone_judged = (self.players[pidx].placeable_id_for(hand) == Some(block::WORK_KEYSTONE) && !self.joined())
                                     .then(|| self.judge_keystone(pidx, (place_x, place_y, place_z)))
                                     .flatten();
@@ -19263,11 +19273,11 @@ impl super::GameState {
                                     .filter(|_| !self.joined())
                                     .and_then(|b| crate::works::garden::judge_planting(&self.world, pidx, (place_x, place_y, place_z), b));
                                 let refusal = match self.players[pidx].placeable_id_for(hand) {
-                                    // Tier 3 S9-1 (owner call 10) — a joined seat sets no Foundation Stone or
-                                    // Keystone in S9: refused here, before anything is taken or predicted (the
-                                    // authority refuses a modified client's the same way, `EditRefusal::WorkLater`).
-                                    placeable if crate::works::joined_placement_refusal(placeable, self.joined()).is_some() => {
-                                        crate::works::joined_placement_refusal(placeable, self.joined()).map(|why| (why, 3))
+                                    // A keyless joiner sets no Foundation Stone or Keystone: refused here, before
+                                    // anything is taken or predicted (the authority refuses a modified client's the
+                                    // same way, `EditRefusal::SignIn`).
+                                    placeable if crate::works::joined_placement_refusal(placeable, self.joined_keyless()).is_some() => {
+                                        crate::works::joined_placement_refusal(placeable, self.joined_keyless()).map(|why| (why, 3))
                                     }
                                     Some(block::WORK_KEYSTONE) if keystone_refusal.is_some() => keystone_refusal.map(|why| (why.line(), 3)),
                                     Some(block::HEARTH) if matches!(hearth_judged, Some(Err(_))) => {

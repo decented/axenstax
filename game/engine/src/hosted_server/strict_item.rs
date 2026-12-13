@@ -276,9 +276,13 @@ impl HostedServer {
         let Some(result) = self.prepare_typed_result(i, action, ActionFate::Accepted, included) else {
             self.pause_typed_action(i, StrictTeardown::FellBehind, "Work result history is full"); return false;
         };
-        if let Err(note) = self.work_op_for_joiner(i, stone, opening, op) {
-            drop(result);
-            return self.refuse_item_world_fact(i, action, req, note);
+        // No op takes anything from a Strict window: a stage build's start, the one that costs, is refused there.
+        match self.work_op_for_joiner(i, stone, opening, op) {
+            Ok(event) => debug_assert_eq!(event, 0, "a Strict Work op moves no item"),
+            Err(note) => {
+                drop(result);
+                return self.refuse_item_world_fact(i, action, req, note);
+            }
         }
         let outcome = protocol::ItemActionOutcomePacket { seq: req.seq, accepted: true, consume_held: 0, note: ItemNote::None.to_wire(), window_event: 0, wear_held: false, bite_after: 0 };
         let packet = protocol::serialize_packet(protocol::PacketType::ItemActionOutcome, &outcome);

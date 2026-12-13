@@ -981,6 +981,9 @@ pub struct UseTag {
 /// the honest client undoes its own use from its OWN record of it — the cost
 /// it spent back, the product that landed taken back — never from this
 /// notice's content (`use_edits::SentUses`).
+///
+/// Since v121 also a refused Foundation Stone or Keystone placement (`kind` 255,
+/// `hosted_server::works_edit::PLACEMENT_NOTICE`, no use): there is nothing to undo, only the note to show.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefusedUse {
     pub x: i32,
@@ -1578,9 +1581,9 @@ pub enum ItemAction {
     /// v113 (Tier 3 S9-9, built as v111 on `tier3-s9`) — a joiner's op on the Great Work at the Foundation Stone `stone`
     /// (`works_wire::WorkItemOp`), from the window it opened under `opening` (packet 85). An op that
     /// names an `offer` is served only when `opening` and `offer` both match the seat's open view,
-    /// else `ItemNote::LookAgain`. A joined `Pick` or `BuildStage` is refused `NotYet`, a
-    /// `RaiseAgain` `NotAgain`. Served by the same `works::` functions a local seat calls. Moves no
-    /// item and predicts nothing. Index 18, after S6b-1's `PlanCopy` = 17 (it was 17, after `Hearth`
+    /// else `ItemNote::LookAgain`. A `RaiseAgain` is refused `NotAgain`. Served by the same `works::`
+    /// functions a local seat calls. Moves no item and predicts nothing, but for `BuildStage` (v121: it
+    /// names the stone view's offer), whose price leaves the bag as a `PlanBuild`'s does. Index 18, after S6b-1's `PlanCopy` = 17 (it was 17, after `Hearth`
     /// = 16, on `tier3-s9`, and moved at the merge under protocol 113).
     Work { stone: [i32; 3], opening: u32, op: crate::works_wire::WorkItemOp },
     /// v114 (Tier 3 S6b-2) — start an auto-build of the Plan this seat uploaded on packet 86 under
@@ -3537,7 +3540,12 @@ pub struct ServerAnnouncePacket {
 ///   offers and ItemAction appends PlanStop (21). A v119 or earlier peer is refused at join.
 ///
 /// v121: HearthViewBody appends the irrigation cue. Work id 4 is the Aqueduct in the fourth slot.
-///   Peers through v120 lack the cue and definition and are refused at join.
+///   A signed-in joiner begins and raises a Great Work: packet 85's `WorkBody::Stone` appends `choices`
+///   (each Work id and why the asker may not choose it), `build` (the stage's button and its price as
+///   `(block id, count)` rows) and `note`; `WorkItemOp::Pick` and `BuildStage` are served, and `BuildStage`
+///   names the body's offer; a Foundation Stone or Keystone edit is accepted, or refused with a
+///   `RefusedUse` of `kind` 255 carrying the reason; `ItemNote` 46 `SomeoneElseSets`, 47 `ClearSocket`.
+///   Peers through v120 lack the cue, the definition and these shapes and are refused at join.
 pub const PROTOCOL_VERSION: u32 = 121;
 
 /// The `protocol_version` of a JoinRequest payload that doesn't decode as this

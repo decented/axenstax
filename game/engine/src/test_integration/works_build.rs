@@ -21,25 +21,25 @@ pub(super) const B: [u8; 32] = [0xB2; 32];
 pub(super) const C: [u8; 32] = [0xC3; 32];
 pub(super) const O: [u8; 32] = [0x0C; 32];
 pub(super) const BASE: i32 = crate::biome::SEA_LEVEL + 12;
-pub(super) const PLACE: PlaceKey = PlaceKey::new(0, 0);
-pub(super) const STONE: Cell = (8, BASE, 8);
+pub(crate) const PLACE: PlaceKey = PlaceKey::new(0, 0);
+pub(crate) const STONE: Cell = (8, BASE, 8);
 /// The footing's stage anchor: the stone plus the stage offset (-6, 0, -6), one below (a stamp writes one above).
-pub(super) const ANCHOR: Cell = (2, BASE - 1, 2);
+pub(crate) const ANCHOR: Cell = (2, BASE - 1, 2);
 
-pub(super) fn npub(k: [u8; 32]) -> String {
+pub(crate) fn npub(k: [u8; 32]) -> String {
     crate::works::state::npub_of(&k)
 }
 
-pub(super) fn person(k: [u8; 32]) -> WorkKey {
+pub(crate) fn person(k: [u8; 32]) -> WorkKey {
     WorkKey::Npub(npub(k))
 }
 
-pub(super) fn lighthouse() -> &'static def::WorkDef {
+pub(crate) fn lighthouse() -> &'static def::WorkDef {
     def::work(def::LIGHTHOUSE).expect("the Lighthouse")
 }
 
 /// Every chunk of the box `min ..= max`, live (an empty one where none is).
-pub(super) fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
+pub(crate) fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
     for cx in min.0.div_euclid(16)..=max.0.div_euclid(16) {
         for cy in min.1.div_euclid(16)..=max.1.div_euclid(16) {
             for cz in min.2.div_euclid(16)..=max.2.div_euclid(16) {
@@ -52,7 +52,7 @@ pub(super) fn fill_chunks(w: &mut World, min: Cell, max: Cell) {
 }
 
 /// A Town at `key` (its Hearth in a corner of its own column) whose people are `members`.
-pub(super) fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
+pub(crate) fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
     let hearth = (key.cx * 16 + 1, 70, key.cz * 16 + 1);
     w.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     w.places.found_hearth(key, members.first().cloned(), hearth, 0).expect("founded");
@@ -68,7 +68,7 @@ pub(super) fn town(w: &mut World, key: PlaceKey, members: &[AuthorKey]) {
 
 /// The Town at `PLACE` alive, so its boons stand: the crew, and Stone free (a Town's Stone rung is plentiful).
 /// Without it the Town grants nothing, every cell is paid for and a build stamps two cells a tick.
-pub(super) fn alive(w: &mut World) {
+pub(crate) fn alive(w: &mut World) {
     let p = w.places.places.get_mut(&PLACE).unwrap();
     p.life = 800;
     p.life_known = true;
@@ -78,7 +78,7 @@ pub(super) fn alive(w: &mut World) {
 
 /// A flat site for the Lighthouse at `stone` (ground under the footprint and the ring, every chunk of the Work's
 /// volume live), the stone set, and a Town at `place` whose people are seats 0 and 1.
-pub(super) fn site_at(w: &mut World, stone: Cell, place: PlaceKey) {
+pub(crate) fn site_at(w: &mut World, stone: Cell, place: PlaceKey) {
     for x in stone.0 - 12..=stone.0 + 12 {
         for z in stone.2 - 12..=stone.2 + 12 {
             w.set_block(x, stone.1 - 1, z, block::STONE);
@@ -129,7 +129,7 @@ pub(super) fn held(inv: &Inventory, b: BlockId) -> u32 {
     plan::inventory_block_count(inv, b)
 }
 
-pub(super) fn locked(w: &World, anchor: Cell, b: BlockId) -> u32 {
+pub(crate) fn locked(w: &World, anchor: Cell, b: BlockId) -> u32 {
     w.construction_anchors.get(&anchor).map_or(0, |d| {
         d.locked_materials.iter().filter(|s| s.item == Item::Block(b)).map(|s| u32::from(s.count)).sum()
     })
@@ -173,7 +173,7 @@ pub(super) fn run_build(w: &mut World, ecs: &mut hecs::World, anchor: Cell, limi
 }
 
 /// `n` works-phase beats from tick `from` (the production entry; the scan is in it).
-pub(super) fn beats(w: &mut World, from: u64, n: u64) -> u64 {
+pub(crate) fn beats(w: &mut World, from: u64, n: u64) -> u64 {
     for k in 0..n {
         crate::works::phase::run(w, from + k * 20);
     }
@@ -186,7 +186,7 @@ fn footing_cells(w: &World) -> Vec<(Cell, BlockId)> {
 }
 
 /// Lay every Build cell of the stage under way by hand (`World::set_block`, placed), except `skip`.
-pub(super) fn lay_all(w: &mut World, skip: &[Cell]) {
+pub(crate) fn lay_all(w: &mut World, skip: &[Cell]) {
     for (c, b) in build::build_cells(lighthouse(), &row(w)).unwrap().2 {
         if !skip.contains(&c) {
             w.set_block(c.0, c.1, c.2, b);
