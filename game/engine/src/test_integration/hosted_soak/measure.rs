@@ -17,12 +17,16 @@ pub(super) struct Config {
 impl Config {
     pub(super) fn read() -> Self {
         let seconds = std::env::var_os("AXENSTAX_SOAK_SECONDS");
-        Self::parse(
+        let mut config = Self::parse(
             seconds
                 .as_ref()
                 .map(|s| s.to_str().expect("duration in seconds")),
         )
-        .expect("omit AXENSTAX_SOAK_SECONDS for smoke or set 15..28800 whole seconds")
+        .expect("omit AXENSTAX_SOAK_SECONDS for smoke or set 15..28800 whole seconds");
+        if std::env::var("AXENSTAX_SOAK_UNPACED").as_deref() == Ok("1") {
+            config.paced = false;
+        }
+        config
     }
 
     fn parse(seconds: Option<&str>) -> Option<Self> {

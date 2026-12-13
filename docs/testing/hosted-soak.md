@@ -38,3 +38,8 @@ The dedicated save path runs every 1,200 ticks. Runs of at most a minute also sa
 - **Saves and memory** report write and verification times separately. File sizes are logical bytes for `world.dat` and the entire world folder. Linux `VmHWM` includes the host, all clients, the test runner and read-only verification. Other systems may report `unavailable`.
 
 The proposed target is 20 ticks per second with full tick P99 below 50 ms. A green test checks the workload and recovery assertions only. Compare the measured numbers separately and mark any partial run. Smoke throughput cannot establish an eight-hour result. This fixed route omits rendering, physical network latency, real player behaviour, signed-player recovery and loss of power. Pair it with the [device run](performance-route.md) and separate live and recovery exercises.
+
+For an earlier failure, repeat the same number of simulated ticks with
+`AXENSTAX_SOAK_UNPACED=1` and the original `AXENSTAX_SOAK_SECONDS`.
+This is a diagnosis run for the workload. Use the paced form for the
+eight-hour result.

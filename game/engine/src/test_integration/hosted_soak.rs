@@ -157,7 +157,12 @@ impl Walker {
         assert!(j.loaded.len() <= 256, "unbounded client columns");
         let sp = &hs.server.players[j.slot];
         let pos = sp.player.pos;
-        assert!(sp.connected && !sp.combat.dead && pos.is_finite());
+        assert!(
+            sp.connected && !sp.combat.dead && pos.is_finite(),
+            "guest lane {} seat {} stopped at tick {}: connected={} position={pos:?} velocity={:?} health={} hunger={} last damage={:?}",
+            self.lane, j.slot, hs.server.tick_counter, sp.connected, sp.player.velocity,
+            sp.combat.health, sp.combat.hunger, sp.combat.last_damage,
+        );
         assert!(
             pos.x.abs() < 43.0 && pos.y >= Y as f32,
             "left the walk at {pos:?}"
