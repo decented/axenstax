@@ -5240,7 +5240,11 @@ impl HostedServer {
         self.server.sync_places_creative();
         let closed_before_fill = self.process_inbound_packets();
         self.reap_slots(&closed_before_fill);
+        #[cfg(test)]
+        crate::tick_laps::lap("inbound");
         self.server.tick();
+        #[cfg(test)]
+        crate::tick_laps::lap("simulation");
         // Death-drops phase 2b — deliver this tick's server-side pickup
         // grants to the players who earned them. Per-connection (never
         // broadcast: the stack belongs to one inventory); the item's
@@ -5278,6 +5282,8 @@ impl HostedServer {
         self.push_open_packs();
         #[cfg(not(target_arch = "wasm32"))]
         self.push_open_quests();
+        #[cfg(test)]
+        crate::tick_laps::lap("joiner events");
         self.server_tick += 1;
         self.broadcast_state();
         // Tier 3 S6b-1 — joined seats' Plan reads: rechecks, preparation, heads and chunks under the host's
@@ -8569,6 +8575,8 @@ impl HostedServer {
             .collect();
 
         let entity_tick = self.entity_broadcast.diff(&mut self.server.ecs, self.server.tick_counter);
+        #[cfg(test)]
+        crate::tick_laps::lap("entity diff");
 
         // Deepslate Reserve snapshot (Spec 16). Synthetic value in alpha
         // pending Sentinel D-003 reversal — see `reserve::ReserveState::synthetic_default`.
@@ -8643,12 +8651,16 @@ impl HostedServer {
             self.verdicts.touch((cx, cz));
         }
         self.decide_verdicts(push_limit);
+        #[cfg(test)]
+        crate::tick_laps::lap("verdicts");
         // C3b-2 — the views of every composter, drying rack, campfire, item
         // frame and hive as they stand after this tick (whoever changed them),
         // taken once; each joiner is sent the ones it hasn't been shown.
         let any_joiner = (self.num_local_players..self.transports.len())
             .any(|i| self.handshake_done[i] && !self.disconnected[i]);
         let views = if any_joiner { crate::block_views::views_in(&self.server.world) } else { Vec::new() };
+        #[cfg(test)]
+        crate::tick_laps::lap("block views");
         // Tier 3 S12a (D11) — this tick's rides into the working arch by joiners, each told below to its
         // rider alone, or to nobody.
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
@@ -8707,6 +8719,8 @@ impl HostedServer {
                 &entities.updates,
             );
             outbox.push_attachments(&attachments);
+            #[cfg(test)]
+            crate::tick_laps::lap("client deltas");
             // B2a — then this tick's chunk pushes, AFTER its deltas: a change
             // to a chunk queued now was filtered above and is already in the
             // snapshot, and the tick's deltas never wait behind new chunks.
@@ -8721,6 +8735,8 @@ impl HostedServer {
                     verdicts,
                 );
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("chunk push");
             // C3b-2 — then the block views this joiner hasn't been shown as
             // they stand, in the chunks it holds (pushed or noted local): after
             // this tick's pushes, so a view lands after the snapshot it
@@ -8791,6 +8807,8 @@ impl HostedServer {
             for pkt in outbox.drain_packets(&template) {
                 self.transports[i].send_to_client(&pkt);
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("client drain");
             // Living world Tier 2 S10 — then this joiner's people terms (how
             // many built where, how lived-in), counts only, every 10 s at most
             // and only for the regions it has been pushed. A host's own seat
@@ -8853,6 +8871,8 @@ impl HostedServer {
                 // Tier 3 S9-9 — and its open Great Works view, on the same rules (`works_view.rs`).
                 self.tick_work_view(i);
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("client places and lines");
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
             #[cfg(not(target_arch = "wasm32"))]

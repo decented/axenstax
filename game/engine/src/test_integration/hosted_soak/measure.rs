@@ -1,5 +1,7 @@
 //! Local output for the opt-in hosted workload. No background sampler.
 use crate::hosted_server::HostedServer;
+use crate::tick_laps::Laps;
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -93,6 +95,153 @@ impl Misses {
     }
 }
 
+/// Ticks kept whole for the phase split: enough for a P99 of a ten-minute run.
+const SLOWEST: usize = 100;
+
+/// Which part of the tick the time went to. Totals and worst cases only, plus
+/// the slowest ticks whole, so an eight-hour run stays small.
+#[derive(Default)]
+struct Phases {
+    total: HashMap<&'static str, (Duration, Duration)>,
+    counts: HashMap<&'static str, (u64, u64)>,
+    slowest: Vec<(Duration, usize, Laps)>,
+}
+
+impl Phases {
+    fn note(&mut self, tick: usize, elapsed: Duration, laps: Laps) {
+        for &(name, spent) in &laps.spent {
+            let (total, worst) = self.total.entry(name).or_default();
+            *total += spent;
+            *worst = (*worst).max(spent);
+        }
+        for &(name, n) in &laps.counts {
+            let (total, worst) = self.counts.entry(name).or_default();
+            *total += n;
+            *worst = (*worst).max(n);
+        }
+        if self.slowest.len() == SLOWEST && self.slowest.last().is_some_and(|(least, _, _)| elapsed <= *least) {
+            return;
+        }
+        let at = self.slowest.partition_point(|(other, _, _)| *other >= elapsed);
+        self.slowest.insert(at, (elapsed, tick, laps));
+        self.slowest.truncate(SLOWEST);
+    }
+
+    fn report(&self, ticks: usize) {
+        let mut rows: Vec<_> = self.total.iter().collect();
+        rows.sort_unstable_by_key(|(_, (total, _))| std::cmp::Reverse(*total));
+        for (name, (total, worst)) in rows {
+            eprintln!(
+                "hosted_soak phase={name:?} mean_us={:.1} max_ms={:.3}",
+                total.as_secs_f64() * 1e6 / ticks as f64,
+                ms(*worst)
+            );
+        }
+        let mut counts: Vec<_> = self.counts.iter().collect();
+        counts.sort_unstable();
+        for (name, (total, worst)) in counts {
+            eprintln!("hosted_soak count={name:?} total={total} worst_tick={worst}");
+        }
+        // The slowest ticks are where the percentiles come from.
+        let n = self.slowest.len().min((ticks / 100).max(1));
+        let mut split: HashMap<&'static str, Duration> = HashMap::new();
+        for (_, _, laps) in &self.slowest[..n] {
+            for &(name, spent) in &laps.spent {
+                *split.entry(name).or_default() += spent;
+            }
+        }
+        let mut split: Vec<_> = split.into_iter().collect();
+        split.sort_unstable_by_key(|(_, spent)| std::cmp::Reverse(*spent));
+        eprintln!(
+            "hosted_soak slowest={n} mean_ms_by_phase={:?}",
+            split.iter().take(6).map(|(name, spent)| (*name, (ms(*spent) / n as f64 * 100.0).round() / 100.0)).collect::<Vec<_>>()
+        );
+        for (elapsed, tick, laps) in self.slowest.iter().take(3) {
+            let (name, spent) = laps.spent.iter().max_by_key(|(_, spent)| *spent).copied().unwrap_or_default();
+            eprintln!("hosted_soak slow_tick={tick} ms={:.3} mostly={name:?} ({:.3} ms) counts={:?}", ms(*elapsed), ms(spent), laps.counts);
+        }
+    }
+}
+
+/// How long a guest waits for the ground ahead: the ticks between a column
+/// coming within its render distance and the push of it being queued (0: the
+/// same tick). A guest still filling its first view is counted apart.
+#[derive(Default)]
+struct Delivery {
+    seats: HashMap<usize, Seat>,
+    walking: Waits,
+    joining: Waits,
+}
+
+#[derive(Default)]
+struct Seat {
+    visit: u64,
+    filled: bool,
+    waiting: HashMap<(i32, i32), usize>,
+    centre: (i32, i32),
+}
+
+#[derive(Default)]
+struct Waits {
+    late: u64,
+    ticks: u64,
+    worst: usize,
+    /// Nearest (Chebyshev, columns) an unsent column came to a guest's own.
+    nearest: Option<i32>,
+}
+
+impl Delivery {
+    fn note(&mut self, hs: &HostedServer, tick: usize, view: i32) {
+        for (slot, p) in hs.server.players.iter().enumerate() {
+            if !p.connected || !p.is_in_world() {
+                self.seats.remove(&slot);
+                continue;
+            }
+            let visit = u64::from(p.attach_gen);
+            let seat = self.seats.entry(slot).or_default();
+            if seat.visit != visit {
+                *seat = Seat { visit, ..Seat::default() };
+            }
+            let waits = if seat.filled { &mut self.walking } else { &mut self.joining };
+            let push = hs.chunk_push_for_test(slot);
+            let (cx, cz) = crate::chunk_stream::column_of(p.player.pos);
+            if seat.filled && seat.waiting.is_empty() && seat.centre == (cx, cz) {
+                continue;
+            }
+            seat.centre = (cx, cz);
+            let far = |c: (i32, i32)| (c.0 - cx).abs().max((c.1 - cz).abs());
+            seat.waiting.retain(|&col, _| far(col) <= view);
+            for dx in -view..=view {
+                for dz in -view..=view {
+                    let col = (cx + dx, cz + dz);
+                    let sent = push.has_sent_column(col.0, col.1);
+                    if !sent {
+                        seat.waiting.entry(col).or_insert(tick);
+                        waits.nearest = Some(waits.nearest.map_or(far(col), |n| n.min(far(col))));
+                    } else if let Some(since) = seat.waiting.remove(&col) {
+                        waits.late += 1;
+                        waits.ticks += (tick - since) as u64;
+                        waits.worst = waits.worst.max(tick - since);
+                    }
+                }
+            }
+            seat.filled |= seat.waiting.is_empty();
+        }
+    }
+
+    fn report(&self) {
+        for (who, w) in [("walking", &self.walking), ("joining", &self.joining)] {
+            eprintln!(
+                "hosted_soak delivery={who} late_columns={} wait_ticks_mean={:.2} worst={} nearest_unsent={:?}",
+                w.late,
+                w.ticks as f64 / w.late.max(1) as f64,
+                w.worst,
+                w.nearest
+            );
+        }
+    }
+}
+
 pub(super) struct Run {
     config: Config,
     start: Instant,
@@ -110,6 +259,8 @@ pub(super) struct Run {
     saves: usize,
     write: Duration,
     worst_write: Duration,
+    phases: Phases,
+    delivery: Delivery,
 }
 
 impl Run {
@@ -132,6 +283,8 @@ impl Run {
             saves: 0,
             write: Duration::ZERO,
             worst_write: Duration::ZERO,
+            phases: Phases::default(),
+            delivery: Delivery::default(),
         }
     }
 
@@ -144,10 +297,12 @@ impl Run {
             && (!self.config.paced || self.start.elapsed() < BUDGET * self.config.ticks as u32)
     }
 
-    pub(super) fn record(&mut self, hs: &HostedServer, tick: Duration) {
+    pub(super) fn record(&mut self, hs: &HostedServer, tick: Duration, laps: Laps, view: i32) {
         assert!(self.count() < self.config.ticks + 4);
         self.ticks_ns.push(tick.as_nanos().try_into().unwrap());
         self.ticks_over.note(self.ticks_ns.len(), tick);
+        self.phases.note(self.ticks_ns.len(), tick, laps);
+        self.delivery.note(hs, self.ticks_ns.len(), view);
         self.latest = sample(hs);
         for (high, now) in self.peak.iter_mut().zip(self.latest) {
             *high = (*high).max(now);
@@ -238,6 +393,8 @@ impl Run {
             ms(self.worst_write),
             peak_rss()
         );
+        self.phases.report(n);
+        self.delivery.report();
         let end = self.latest;
         for (i, gauge) in GAUGES.iter().enumerate() {
             eprintln!(

@@ -81,6 +81,61 @@ pub fn sync_written(f: &Written) -> std::io::Result<()> {
     f.0.sync_all()
 }
 
+/// Make every file in `files` durable, as one `sync_written` of each would, and
+/// return only when all of them are. On failure, the index of a file that failed.
+///
+/// A save used to wait for one whole journal commit per file (about 6.5 ms each
+/// on the reference laptop's ext4), which froze a frame for a quarter of a
+/// second. Here every file's data is handed to the disk first, and the syncs
+/// run side by side so the filesystem can settle them in shared commits. The
+/// hint is only a head start: the result is each file's own `sync_all`.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
+    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
+    const WORKERS: usize = 8;
+    #[cfg(target_os = "linux")]
+    if files.len() > 1 {
+        use std::os::fd::AsRawFd;
+        for f in files {
+            // SAFETY: the handle is open for the whole call, and the range (the
+            // whole file) and flag are plain integers. A refusal is ignored,
+            // because `sync_all` below is what makes the file durable.
+            unsafe { libc::sync_file_range(f.0.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
+        }
+    }
+    #[cfg(test)]
+    {
+        // One wait for the caller, however many files share it.
+        tests::record_sync();
+        for i in 0..files.len() {
+            tests::before_batched_sync().map_err(|e| (i, e))?;
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let failed: Mutex<Option<(usize, std::io::Error)>> = Mutex::new(None);
+    let work = || {
+        while let Some((i, f)) = {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            files.get(i).map(|f| (i, f))
+        } {
+            if let Err(e) = f.0.sync_all() {
+                failed.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert((i, e));
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..WORKERS.min(files.len()) {
+            // Too few threads left only makes the batch slower: this thread
+            // works through whatever the others do not take.
+            if std::thread::Builder::new().name("save-sync".into()).spawn_scoped(s, work).is_err() {
+                break;
+            }
+        }
+        work();
+    });
+    failed.into_inner().unwrap_or_else(|p| p.into_inner()).map_or(Ok(()), Err)
+}
+
 /// CP17 (CP16 review LOW-6): fsync the existing REGULAR file at `path`,
 /// and only if the file opened is the one checked: never through a symlink
 /// (`O_NOFOLLOW` on Unix), and on Unix the opened handle's device and inode
@@ -219,7 +274,30 @@ pub(crate) mod tests {
             if let Some(count) = n.get() { n.set(Some(count + 1)); }
         });
     }
-    /// Count sync invocations on this thread, restoring the previous counter
+    thread_local! {
+        static BATCH_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+    /// Fail the nth file this thread syncs through a batch (a lone file is a
+    /// batch of one), once. Returns whether the previous fault was reached.
+    pub(crate) fn fail_batched_sync(nth: Option<usize>) -> bool {
+        assert_ne!(nth, Some(0));
+        BATCH_FAILURE.replace(nth).is_none()
+    }
+    pub(super) fn before_batched_sync() -> std::io::Result<()> {
+        match BATCH_FAILURE.get() {
+            Some(1) => {
+                BATCH_FAILURE.set(None);
+                Err(std::io::Error::other("injected file sync failure"))
+            }
+            Some(n) => {
+                BATCH_FAILURE.set(Some(n - 1));
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Count the times this thread waits for a sync (a batch is one wait), restoring the previous counter
     /// on both return and unwind. Fixture setup and other tests are excluded.
     pub(crate) fn count_syncs<R>(action: impl FnOnce() -> R) -> (R, usize) {
         struct Restore(Option<usize>);

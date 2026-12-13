@@ -5,6 +5,9 @@ has gone home. The visitor still has to choose a site, consider the people who
 use it and supply anything their own place lacks. Compare what a builder can do
 with the same idea in a lean valley and at a Plentiful town.
 
+The shelf holds only what a maker chooses to leave ([W16, §3.7a](../superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md)).
+Nothing is collected from plaques, so the Keep never has to work out who drew something first.
+
 [W15](../superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md)
 makes the Library a Great Work on the owner's Keep. A normal local world can
 already keep Plan bodies. The `Keeps` body-store mode alone gives no proof of
@@ -34,14 +37,16 @@ a restart during a stage build paid for from a joined seat.
 | Evidence on the Keep | How to check it |
 |---|---|
 | The builder can make the particular Work change. | Use the normal joined placement path. Exercise the founder, a player who earned local standing and a visiting builder on the same site. Check the authority applies the same place, stage and item rules as a local Work. Restart halfway through a paid step and count the inventory and built blocks. |
-| A drawing belongs to this place and is available with its maker's permission. | Compare a new original, a lawful duplicate, a borrowed plaque copy and two identical drawings made independently. Exercise permission to retain a body separately from credit and from permission to derive a variation. In the anonymous case, show the drawing without a displayed name. |
-| The drawing can survive the loss of its last plaque. | Write a Library record while the original is available. Take down every plaque, save and restart the Keep with the designer offline. Verify that the retained body has the same design and that an authorised copy neither uses nor replaces it. |
+| A drawing is there because its maker left it. | Leave an original as its maker. Try the same with a borrowed plaque copy, a Library copy and a drawing someone else made, and expect each to be refused. Finish a building and check nothing reaches the shelf. The shelf never displays a name or a count. |
+| A visitor can build on what they find. | Take a Library copy, change the building and capture it with the copy as its parent. The new drawing belongs to the visitor. Repeat with a plaque copy and expect no parent to be offered. |
+| A maker can change their mind. | Take a drawing down. New copies stop. Copies already held, buildings and later drawings still work. Check a founder cannot take down another person's drawing and the Keep's owner can. |
+| The drawing can survive the loss of its last plaque. | Leave the drawing. Take down every plaque, save and restart the Keep with the designer offline. Verify that the retained body has the same design and that an authorised copy neither uses nor replaces it. |
 | A lost or refused save cannot give someone else the right to publish. | Interrupt the write after the body arrives and before the record commits. Reconnect as a person without the maker's permission, then as its maker. Check that retries cannot generate a second original or acquire a right the failed transaction never recorded. |
 | Independent worlds retain their own rules. | Share a permitted copy, close the line, and restart both sides. Use local materials and verify the destination uses its own costs. Respect each host's admission and ownership rules. Check the shared export and private backup separately. |
 
 The current capture pass records the attach generation, drawing hash and mint
-information. It can miss events under load. The world-wide maker credit table has
-no first-drawing record for a particular Place. The plaque store follows its
+information. It can miss events under load. The world-wide maker credit table
+holds no permission to keep or adapt a drawing. The plaque store follows its
 bindings and may forget a body after the last reference is removed. Each can
 supply context to a future Library. The tests above require evidence that the
 Keep retains specifically for that use.

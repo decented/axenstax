@@ -229,11 +229,11 @@ fn step(
         restock(&mut hs.server.world);
     }
     let at = Instant::now();
-    hs.tick();
+    let ((), laps) = crate::tick_laps::timed(|| hs.tick());
     let elapsed = at.elapsed();
     assert_eq!(hs.server.tick_counter, before + 1);
     if let Some(run) = run {
-        run.record(hs, elapsed);
+        run.record(hs, elapsed, laps, i32::from(VIEW));
         if run.save_due() {
             save_and_check(hs, run);
         }

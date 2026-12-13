@@ -861,6 +861,13 @@ pub fn species_for_sapling(id: BlockId) -> Option<WoodSpecies> {
     })
 }
 
+/// Does this block fall when nothing holds it up? The registry's `gravity` flag as a plain
+/// function of the id, for the counter each chunk keeps (`Chunk::has_falling`). A new falling block
+/// goes in both; `falling_blocks::tests::the_chunk_counter_knows_every_gravity_block` compares them.
+pub const fn falls(id: BlockId) -> bool {
+    matches!(id, SAND | GRAVEL)
+}
+
 /// Is this a planted-sapling block?
 pub fn is_sapling_block(id: BlockId) -> bool {
     species_for_sapling(id).is_some()

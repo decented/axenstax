@@ -363,3 +363,120 @@ fn lobby_finishes_a_second_interruption_during_rollback_before_editing_meta() {
     assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::STONE);
     assert_eq!(save::try_load_world_meta("w").unwrap().display_name, "Now edited");
 }
+
+fn wide(w: &mut World, sections: i32, block: u16) {
+    for i in 0..sections {
+        w.set_block(i * 16 + 3, 65, 3, block);
+    }
+}
+
+fn temporaries(root: &Path) -> Vec<PathBuf> {
+    ["", "chunks", "autosave", "autosave/chunks"]
+        .iter()
+        .filter_map(|at| fs::read_dir(root.join(at)).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|x| x == "tmp"))
+        .collect()
+}
+
+#[test]
+fn a_file_that_cannot_be_made_durable_undoes_the_whole_save_wherever_it_falls() {
+    const SECTIONS: i32 = 5;
+    for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
+        let _guard = save::WorldsRootGuard::new("undo-batch-sync");
+        let root = save::world_dir("w");
+        let mut w = World::new();
+        wide(&mut w, SECTIONS, block::STONE);
+        write_as("w", &w, Target::Manual).unwrap();
+        write_as("w", &w, Target::Autosave).unwrap();
+        wide(&mut w, SECTIONS, block::GLASS);
+        w.total_ticks += 7;
+        let mut failures = 0;
+        for nth in 1.. {
+            assert!(nth < 40, "{target:?}: the save never ran out of files to sync");
+            fsync::tests::fail_batched_sync(Some(nth));
+            let result = write_as("w", &w, target);
+            if !fsync::tests::fail_batched_sync(None) {
+                result.unwrap();
+                break;
+            }
+            let error = result.unwrap_err();
+            assert!(error.contains("injected file sync failure"), "{target:?} {nth}: {error}");
+            failures += 1;
+            assert!(!pending(&root).unwrap(), "{target:?} {nth}");
+            assert_eq!(temporaries(&root), Vec::<PathBuf>::new(), "{target:?} {nth}");
+            let back = loaded("w", target);
+            for i in 0..SECTIONS {
+                assert_eq!(back.get_block(i * 16 + 3, 65, 3), block::STONE, "{target:?} {nth} section {i}");
+            }
+        }
+        // The manifest, every section and the world record each had a turn.
+        assert!(failures >= SECTIONS + 2, "{target:?}: {failures}");
+        assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS);
+    }
+}
+
+#[test]
+fn a_save_stopped_in_its_second_batch_recovers_every_section_and_sweeps_its_temporaries() {
+    let sections = BATCH as i32 + 6;
+    let _guard = save::WorldsRootGuard::new("undo-two-batches");
+    let root = save::world_dir("w");
+    let mut w = World::new();
+    wide(&mut w, sections, block::STONE);
+    write_as("w", &w, Target::Manual).unwrap();
+    wide(&mut w, sections, block::GLASS);
+    CUT.set(Some(Cut::Chunk(BATCH + 2)));
+    let result = write_as("w", &w, Target::Manual);
+    CUT.set(None);
+    assert!(result.unwrap_err().contains("interrupted"));
+    assert!(pending(&root).unwrap());
+    // A lost process leaves what it staged. Unwinding here already removed it.
+    let key = format!("{}_4_0.chunk", sections - 1);
+    let stray = root.join("chunks").join(format!("{key}.tmp"));
+    assert!(root.join("chunks").join(key).is_file());
+    fs::write(&stray, b"half a section").unwrap();
+    let back = loaded("w", Target::Manual);
+    for i in 0..sections {
+        assert_eq!(back.get_block(i * 16 + 3, 65, 3), block::STONE, "section {i}");
+    }
+    assert_eq!(temporaries(&root), Vec::<PathBuf>::new());
+    write_as("w", &w, Target::Manual).unwrap();
+    let back = loaded("w", Target::Manual);
+    assert!((0..sections).all(|i| back.get_block(i * 16 + 3, 65, 3) == block::GLASS));
+}
+
+#[test]
+fn a_bigger_change_does_not_make_the_autosave_wait_more_often() {
+    let waits = |sections: i32| {
+        let _guard = save::WorldsRootGuard::new("undo-waits");
+        let mut w = World::new();
+        wide(&mut w, sections, block::STONE);
+        write_as("w", &w, Target::Manual).unwrap();
+        write_as("w", &w, Target::Autosave).unwrap();
+        wide(&mut w, sections, block::GLASS);
+        let (result, waits) = fsync::tests::count_syncs(|| write_as("w", &w, Target::Autosave));
+        result.unwrap();
+        waits
+    };
+    let small = waits(2);
+    assert_eq!(waits(BATCH as i32), small);
+    assert_eq!(waits(BATCH as i32 + 1), small + 1);
+}
+
+#[test]
+fn a_dedicated_save_shares_one_wait_between_changes_scattered_over_a_large_world() {
+    let waits = |gap: i32| {
+        let _guard = save::WorldsRootGuard::new("undo-scattered");
+        let mut w = World::new();
+        wide(&mut w, 3 * BATCH as i32, block::STONE);
+        write_as("w", &w, Target::Dedicated).unwrap();
+        for i in 0..3 {
+            w.set_block(i * gap * 16 + 3, 65, 3, block::GLASS);
+        }
+        let (result, waits) = fsync::tests::count_syncs(|| write_as("w", &w, Target::Dedicated));
+        result.unwrap();
+        waits
+    };
+    assert_eq!(waits(BATCH as i32), waits(1));
+}

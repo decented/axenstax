@@ -96,3 +96,35 @@ three-minute run completed all 3,600 measured ticks at 19.99 ticks/s.
 Tick P99 was 46.52 ms and the maximum was 75.80 ms. Three reconnects,
 one later personal installation and the cold reopen passed. The new
 eight-hour run started at 08:37:54 UTC on that revision.
+
+## Eight-hour hosted result
+
+The bounded walk on `a7c3186d` finished all 576,000 ticks at 16:38 UTC,
+after 28,800 seconds at 20.000 ticks/s, with ten guests on ext4.
+
+**Stability and recovery passed.** The host made 480 periodic saves and
+a final one. Saves at the first minute and at each of the eight hours
+were reopened read-only and matched the running machines. All 480
+departures rejoined. The final cold reopen and its next tick took 3.15
+seconds. Every queue ended empty. Peak memory was 301,716 KiB, 44 KiB
+above its level at tick 327,600, and the world folder stayed at 21.26 MB.
+
+**Tick timing failed.** P50 was 1.27 ms, P95 62.75 ms, P99 111.43 ms
+and the longest tick 353.56 ms. The target is P99 below 50 ms. In all,
+41,185 ticks took longer than 50 ms, and the limit for this run is 5,760.
+
+| Part of the run | Ticks over 50 ms | Share | Median save write |
+|---|---:|---:|---:|
+| Before other builds, to tick 327,600 | 6,041 | 1.8% | 84 ms |
+| With other builds, from 13:11 UTC | 35,144 | 14.1% | 107 ms |
+
+Development builds and a short disk benchmark shared the machine from
+13:11 UTC, and an unrelated endurance test joined them at about 15:03 UTC.
+That load coincides with the rise in the second row. The first row was
+over the 1% allowance without them. The first and third hours were
+inside it at 0.7% and 0.6%, and the second and fourth were outside it
+at 2.3% and 3.0%.
+
+This revision still read every cell round every guest for falling sand
+five times a second. The next section measures the replacement.
+A repeat of the full eight hours has not been run on it.

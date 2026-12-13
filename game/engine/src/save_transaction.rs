@@ -61,6 +61,9 @@ const PREP: &str = ".save-preparing";
 const UNDO: &str = ".save-undo";
 const MAGIC: &[u8] = b"AXUNDO\x01";
 const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
+/// Sections staged and synced together. Bounds the open files and the space
+/// their temporaries need beside the sections they replace.
+const BATCH: usize = 64;
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -265,7 +268,8 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
 /// The filesystem can assign identical times to two renames, and a
 /// clock adjustment can even give the later write an older time. Keep
 /// the existing reader rule for saves written by earlier versions.
-fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), String> {
+/// Set on the staged record, so one sync covers its bytes and its time.
+fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
     // A superseding save removes the autosave before committing.
     let peer = match target {
         Target::Autosave => root.join("world.dat"),
@@ -277,20 +281,20 @@ fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), Stri
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(err(&peer, error)),
     };
-    let file = fsync::open_written(&mut fs::OpenOptions::new(), path)
-        .map_err(|error| err(path, error))?;
-    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(path, error));
+    let path = Entry::Data.path(root, target);
+    let file = record.file().ok_or_else(|| err(&path, "the record is already closed"))?;
+    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(&path, error));
     if modified()? > previous {
         return Ok(());
     }
     for offset in [std::time::Duration::from_nanos(1), std::time::Duration::from_secs(2)] {
-        let next = previous.checked_add(offset).ok_or_else(|| err(path, "save time is out of range"))?;
-        file.set_modified(next).map_err(|error| err(path, error))?;
+        let next = previous.checked_add(offset).ok_or_else(|| err(&path, "save time is out of range"))?;
+        file.set_modified(next).map_err(|error| err(&path, error))?;
         if modified()? > previous {
-            return fsync::sync_written(&file).map_err(|error| err(path, error));
+            return Ok(());
         }
     }
-    Err(err(path, "could not order the save timestamps"))
+    Err(err(&path, "could not order the save timestamps"))
 }
 
 fn sync_live(root: &Path, target: Target) -> Result<(), String> {
@@ -311,6 +315,9 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
     for (i, (entry, existed)) in journal.entries.iter().enumerate() {
         let path = entry.path(root, journal.target);
         save_fence::commit(&path, || {
+            // A process that stopped between staging and renaming leaves this
+            // beside the live file. It belongs to the attempt being undone.
+            let _ = fs::remove_file(save::temp_beside(&path));
             if !existed {
                 return remove(&path);
             }
@@ -522,31 +529,56 @@ pub(crate) fn write(
         interrupt(Cut::Deleted)?;
         #[cfg(test)]
         save::save_cut(0)?;
-        for (key, chunk, changed) in &writes {
-            if *changed {
-                let path = Entry::Chunk(*key).path(root, target);
-                save::write_atomic(&path, &world.chunk_record_bytes(*key, chunk))?;
-                // Chunk(n) also counts records the comparison left untouched.
+        let mut rest = &writes[..];
+        while !rest.is_empty() {
+            // Count only what changed: a dedicated save lists every held section.
+            let mut changed = 0;
+            let full = rest.iter().position(|w| {
+                changed += usize::from(w.2);
+                changed > BATCH
+            });
+            let batch;
+            (batch, rest) = rest.split_at(full.unwrap_or(rest.len()));
+            let staged = batch
+                .iter()
+                .filter(|(.., changed)| *changed)
+                .map(|(key, chunk, _)| {
+                    let path = Entry::Chunk(*key).path(root, target);
+                    save::StagedFile::write(&path, &world.chunk_record_bytes(*key, chunk))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            save::sync_staged(&staged)?;
+            let mut staged = staged.into_iter();
+            for (.., changed) in batch {
+                if *changed && let Some(file) = staged.next() {
+                    file.commit()?;
+                    // Chunk(n) also counts records the comparison left untouched.
+                    #[cfg(test)]
+                    interrupt(Cut::Replaced)?;
+                }
                 #[cfg(test)]
-                interrupt(Cut::Replaced)?;
-            }
-            #[cfg(test)]
-            {
-                written += 1;
-                save::save_cut(written)?;
-                interrupt(Cut::Chunk(written))?;
+                {
+                    written += 1;
+                    save::save_cut(written)?;
+                    interrupt(Cut::Chunk(written))?;
+                }
             }
         }
         #[cfg(test)]
         drop(chunks);
         #[cfg(test)]
         let record = rehearsal_timing::span("write world record and metadata");
-        save::write_atomic(&dir.join("world.dat"), encoded)?;
-        order_world_data(root, target, &dir.join("world.dat"))?;
+        let data = save::StagedFile::write(&dir.join("world.dat"), encoded)?;
+        order_world_data(root, target, &data)?;
+        let details = meta
+            .map(|meta| save::StagedFile::write(&Entry::Meta.path(root, target), &save::world_meta_bytes(meta)?))
+            .transpose()?;
+        save::sync_staged(std::iter::once(&data).chain(&details))?;
+        data.commit()?;
         #[cfg(test)]
         interrupt(Cut::Data)?;
-        if let Some(meta) = meta {
-            save::write_world_meta_file(root, meta)?;
+        if let Some(details) = details {
+            details.commit()?;
         }
         if target == Target::Supersede {
             let path = root.join("autosave/world.dat");

@@ -108,7 +108,7 @@ repairs above. These are fixture edits without travel or reach checks.
 | Backups synced, before publication of the undo journal | Previous autosave |
 | Undo journal ready, before section changes | Previous autosave |
 | Empty sections deleted, manual save only | Previous autosave |
-| First actual section replacement | Previous autosave |
+| First actual section replacement, with the others still staged beside their live files (two for a manual save, three for an autosave) | Previous autosave, with no staged file left |
 | New `world.dat` in place | Previous autosave |
 | Metadata replaced, including retirement of the old autosave record on manual save | Previous autosave, even after a second interruption during recovery |
 | Commit directory synced, before backup cleanup | New manual save or new autosave, according to the writer |
