@@ -37,6 +37,20 @@ name, manifest and test certificate differ. Use the original signed APK to
 check updates. An emulator can verify layout and input. Measure frame times
 on hardware.
 
+## Verified 0.5.5
+
+The [device report](2026-12-12-mobile.md) records the Android survey and
+checks on the final signed APK. All 14 default gates passed, with 11,409
+Rust tests passed and 511 skipped. A further 32 native graphics tests
+passed. The Debian package supplied the verified Linux binary and four
+lobby renders. The unsigned Windows installer and portable game were
+checked by extraction on Linux.
+
+The packaged browser build passed world creation, save refusal, retry,
+cold reopen and two concurrent restores. Both restored copies kept
+distinct names and the original was preserved. The compressed client
+measured 5.70 MiB Brotli, 718.5 KiB over target.
+
 ## Published 0.5.4
 
 The [release at `ea2df8a1`](https://github.com/decented/axenstax/releases/tag/v0.5.4)
