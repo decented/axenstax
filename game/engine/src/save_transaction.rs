@@ -460,9 +460,8 @@ pub(crate) fn write(
                 interrupt(Cut::Chunk(written))?;
             }
         }
-        let data = dir.join("world.dat");
-        save::write_atomic(&data, encoded)?;
-        order_world_data(root, target, &data)?;
+        save::write_atomic(&dir.join("world.dat"), encoded)?;
+        order_world_data(root, target, &dir.join("world.dat"))?;
         #[cfg(test)]
         interrupt(Cut::Data)?;
         if let Some(meta) = meta {
