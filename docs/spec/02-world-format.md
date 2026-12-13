@@ -3755,15 +3755,14 @@ against the slice before allocating.
        chunks, the world record and metadata. A superseding save also removes
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
-       Stage up to 64 changed sections beside the files they replace, make all of them
+       Stage up to 128 changed sections beside the files they replace, make all of them
        durable, then rename them one at a time. The world record and its metadata join
        the last group and are renamed after its sections. The order for every file is still write, sync, rename. December
        2026: a separate sync for each section held one frame for about 300 ms at the
        five-minute autosave. Starting the writes together and waiting for them side by
        side (`fsync::sync_batch`) lets the filesystem settle them in shared commits.
-       On Linux the data is written out and waited for before the first sync, so one
-       commit can cover the group. That wait takes the kernel's only report of a failed
-       write, so its error must stop the save.
+       Up to 64 threads wait at once, because the kernel merges drive flushes that wait
+       together: 64 small files took 24 ms with 8 threads and 10 ms with 64.
        The manifest is written under its own name, because nothing reads the preparation
        directory before its rename. These two changes remove three waits from each save
        (eight remain for an autosave without joiners, however many sections share a group).

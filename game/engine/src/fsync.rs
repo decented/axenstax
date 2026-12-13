@@ -86,37 +86,25 @@ pub fn sync_written(f: &Written) -> std::io::Result<()> {
 ///
 /// A save used to wait for one whole journal commit per file (about 6.5 ms each
 /// on the reference laptop's ext4), which froze a frame for a quarter of a
-/// second. Here every file's data reaches the disk first, and the syncs then
-/// run side by side so the filesystem can settle them in one commit. Writing the
-/// data out never makes a file durable: the result is each file's own `sync_all`.
+/// second. Here every file's data is handed to the disk first, and the syncs
+/// run side by side so the filesystem can settle them in shared commits. The
+/// hint is only a head start: the result is each file's own `sync_all`.
+///
+/// The threads only wait. After the shared commit each sync still flushes the
+/// drive, and the kernel merges the flushes that wait together. On the same
+/// laptop 64 small files took 24 ms with 8 threads and 10 ms with 64.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
     use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
-    const WORKERS: usize = 8;
+    const WORKERS: usize = 64;
     #[cfg(target_os = "linux")]
     if files.len() > 1 {
         use std::os::fd::AsRawFd;
-        let range = |f: &Written, flags| {
-            // SAFETY: the handle is open for the whole call, and the range (the
-            // whole file) and flags are plain integers.
-            match unsafe { libc::sync_file_range(f.0.as_raw_fd(), 0, 0, flags) } {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            }
-        };
         for f in files {
-            // Only a head start: the wait below and `sync_all` report any trouble.
-            let _ = range(f, libc::SYNC_FILE_RANGE_WRITE);
-        }
-        for (i, f) in files.iter().enumerate() {
-            let wait = libc::SYNC_FILE_RANGE_WAIT_BEFORE | libc::SYNC_FILE_RANGE_WRITE | libc::SYNC_FILE_RANGE_WAIT_AFTER;
-            // The kernel reports a failed write to a handle once. Waiting here
-            // takes that report, so `sync_all` would call the file sound.
-            if let Err(e) = range(f, wait)
-                && !matches!(e.raw_os_error(), Some(libc::ENOSYS | libc::EINVAL | libc::ESPIPE | libc::EPERM))
-            {
-                return Err((i, e));
-            }
+            // SAFETY: the handle is open for the whole call, and the range (the
+            // whole file) and flag are plain integers. A refusal is ignored,
+            // because `sync_all` below is what makes the file durable.
+            unsafe { libc::sync_file_range(f.0.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
         }
     }
     #[cfg(test)]

@@ -67,8 +67,9 @@ const UNDO: &str = ".save-undo";
 const MAGIC: &[u8] = b"AXUNDO\x01";
 const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// Sections staged and synced together. Bounds the open files and the space
-/// their temporaries need beside the sections they replace.
-const BATCH: usize = 64;
+/// their temporaries need beside the sections they replace. Below the 256 open
+/// files some systems allow a process.
+const BATCH: usize = 128;
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
