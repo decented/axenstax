@@ -75,3 +75,17 @@ and writing the world metadata. A more detailed trace can distinguish
 per-file data sync from directory sync and record how many files each
 phase handles. Any speed-up must keep the durability and rollback
 boundaries in [Spec 02 §8.4](../spec/02-world-format.md).
+
+## Longer hosted attempt
+
+The next paced ten-guest attempt ran for about two hours and 34 minutes
+on `04dcfa72`. It made 154 periodic saves. Both hourly read-only
+reopens matched the running machines. The test stopped when a guest
+drifted beyond the side of the raised walk. The next fixture adds
+solid sidewalls and checks both edges with normal sprint and jump
+physics before another long run.
+
+The machine ran other builds and tests during this attempt, and the
+host was later confined to one physical core. More ticks exceeded
+50 ms than the proposed eight-hour P99 budget allowed. Use the quiet
+three-minute run for the separate short-duration timing evidence.

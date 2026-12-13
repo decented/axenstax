@@ -20,6 +20,7 @@ const SEED: u32 = 4242;
 const SIM: i32 = 8;
 const VIEW: u8 = 3;
 const Y: i32 = 114;
+const WALK_ROWS: i32 = 16;
 const MACHINES: std::ops::Range<i32> = 0..16;
 
 fn open() -> HostedServer {
@@ -42,8 +43,15 @@ fn open() -> HostedServer {
 fn town(world: &mut World) {
     // The raised walk keeps the route independent of hills, water and buildings.
     for x in -44..=44 {
-        for z in 0..=15 {
+        for z in 0..WALK_ROWS {
             world.place_player_block(x, Y, z, block::STONE);
+        }
+        // A visitor can gain sideways momentum over a long run. Keep the
+        // walkway bounded with ordinary block collisions.
+        for z in [-1, WALK_ROWS] {
+            for y in Y + 1..=Y + 2 {
+                world.place_player_block(x, y, z, block::STONE);
+            }
         }
     }
     for x in MACHINES {
@@ -183,8 +191,9 @@ impl Walker {
             sp.combat.health, sp.combat.hunger, sp.combat.last_damage,
         );
         assert!(
-            pos.x.abs() < 43.0 && pos.y >= Y as f32,
-            "left the walk at {pos:?}"
+            pos.x.abs() < 43.0 && pos.y >= Y as f32 && (0.0..WALK_ROWS as f32).contains(&pos.z),
+            "guest lane {} left the walk at tick {}: {pos:?}",
+            self.lane, hs.server.tick_counter,
         );
         if pos.x.abs() >= 38.0 {
             self.direction = -pos.x.signum();
@@ -353,6 +362,30 @@ fn exercise(players: usize) {
         reconnects > 0 && traffic.crossings > 0 && traffic.bytes > 0 && run.save_count() >= 2,
         "too little workload for a result"
     );
+}
+
+#[test]
+fn the_raised_walk_keeps_a_sprinting_guest_inside_both_edges() {
+    let mut world = World::new();
+    town(&mut world);
+    let registry = block::BlockRegistry::new();
+    for (z, forward) in [(0.5, 1.0), (WALK_ROWS as f32 - 0.5, -1.0)] {
+        let spawn = Vec3::new(-32.0, (Y + 1) as f32, z);
+        let mut player = crate::physics::Player::new(spawn);
+        let camera = crate::camera::Camera::new(player.eye_pos(), 1.0);
+        for tick in 0..80 {
+            let input = crate::player_intent::PlayerIntent {
+                move_forward: forward,
+                sprint: true,
+                jump_pressed: tick % 12 == 2,
+                ..Default::default()
+            };
+            player.tick(&input, &camera, &world, &registry, crate::play_mode::PlayMode::Survival);
+            assert!((0.0..WALK_ROWS as f32).contains(&player.pos.z), "escaped the walk at {:?}", player.pos);
+            assert!(player.pos.y >= Y as f32, "fell below the walk at {:?}", player.pos);
+        }
+        assert!((player.pos.z - z).abs() > 0.1, "the input must move the player toward the edge");
+    }
 }
 
 #[test]
