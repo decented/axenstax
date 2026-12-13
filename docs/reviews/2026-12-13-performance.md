@@ -89,3 +89,10 @@ The machine ran other builds and tests during this attempt, and the
 host was later confined to one physical core. More ticks exceeded
 50 ms than the proposed eight-hour P99 budget allowed. Use the quiet
 three-minute run for the separate short-duration timing evidence.
+
+The bounded walk passed a direct test that sprinted and jumped towards
+each sidewall using Survival movement. The optimised `a7c3186d`
+three-minute run completed all 3,600 measured ticks at 19.99 ticks/s.
+Tick P99 was 46.52 ms and the maximum was 75.80 ms. Three reconnects,
+one later personal installation and the cold reopen passed. The new
+eight-hour run started at 08:37:54 UTC on that revision.
