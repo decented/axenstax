@@ -253,7 +253,8 @@ pub struct PlayerSlot {
     /// was drawn: what a controller A press buys (never a fresh offer made at the press).
     pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
-    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window, so
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window (and
+    /// every opening of a joined Library's shelf), so
     /// a joined read (and the take of its body) belongs to one opening: a window closed and opened again at the
     /// same plaque is another opening. Transient — not persisted.
     pub plaque_opening: u64,
@@ -565,6 +566,16 @@ impl PlayerSlot {
     pub fn open_plaque(&mut self, cell: (i32, i32, i32)) {
         self.pending_plaque = Some(cell);
         self.plaque_opening = self.plaque_opening.wrapping_add(1);
+    }
+
+    /// The cell of the window a joined copy is asked from: an Architect Plaque's, or the Work Plaque of the Library whose
+    /// shelf is open. A read, and the take after it, live only while that window does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn copy_window(&self) -> Option<[i32; 3]> {
+        match self.open_joined_work {
+            Some(crate::works_wire::WorkTarget::Shelf(cell)) => Some(cell),
+            _ => self.pending_plaque.map(|c| [c.0, c.1, c.2]),
+        }
     }
 
     /// World handover (M-A): close every HUD dialog that holds only a

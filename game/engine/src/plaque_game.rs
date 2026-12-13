@@ -234,7 +234,7 @@ impl crate::GameState {
     fn press_joined_copy(&mut self, cell: (i32, i32, i32)) {
         let opening = self.players[0].plaque_opening;
         if let Some(rc) = self.remote_client.as_mut() {
-            rc.open_plan_read_in([cell.0, cell.1, cell.2], crate::signet::native_signer::generation(), opening);
+            rc.open_plan_read_in([cell.0, cell.1, cell.2], None, crate::signet::native_signer::generation(), opening);
         }
     }
 

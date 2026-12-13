@@ -5,10 +5,10 @@ use crate::protocol::{deserialize_header, safe_deserialize, serialize_packet, Pa
 
 #[test]
 fn a_request_is_tag_81_then_its_number_then_the_cell() {
-    let req = PlanBodyRequest { seq: 0x0102_0304, cell: [-5, 70, 1_000_000] };
+    let req = PlanBodyRequest { seq: 0x0102_0304, cell: [-5, 70, 1_000_000], shelf: None };
     let bytes = serialize_packet(PacketType::PlanBody, &req);
     assert_eq!(bytes[0], 81);
-    assert_eq!(bytes.len(), 1 + 4 + 12, "fixed size");
+    assert_eq!(bytes.len(), 1 + 4 + 12 + 1, "a plaque's read");
     assert_eq!(&bytes[1..5], &0x0102_0304u32.to_le_bytes());
     assert_eq!(&bytes[5..9], &(-5i32).to_le_bytes());
     assert_eq!(&bytes[9..13], &70i32.to_le_bytes());
@@ -17,6 +17,22 @@ fn a_request_is_tag_81_then_its_number_then_the_cell() {
     assert_eq!(tag, PacketType::PlanBody);
     assert_eq!(safe_deserialize::<PlanBodyRequest>(payload).unwrap(), req);
     assert!(safe_deserialize::<PlanBodyRequest>(&payload[..15]).is_err(), "short is not a request");
+}
+
+/// A shelf's read names the design it asks for. A request of the size it was before the shelf is nothing at all: not a
+/// read, an ack or a cancel.
+#[test]
+fn a_shelfs_request_names_its_design_and_an_old_size_request_is_nothing() {
+    let req = PlanBodyRequest { seq: 3, cell: [1, 2, 3], shelf: Some([0xab; 32]) };
+    let bytes = serialize_packet(PacketType::PlanBody, &req);
+    assert_eq!((bytes.len(), bytes[17]), (1 + 4 + 12 + 1 + 32, 1));
+    assert_eq!(&bytes[18..], &[0xab; 32]);
+    assert_eq!(safe_deserialize::<PlanBodyRequest>(&bytes[1..]).unwrap(), req);
+    let old = bincode::serialize(&(3u32, [1i32, 2, 3])).unwrap();
+    assert_eq!(old.len(), 16);
+    assert!(safe_deserialize::<PlanBodyRequest>(&old).is_err());
+    assert!(safe_deserialize::<PlanBodyAck>(&old).is_err());
+    assert!(safe_deserialize::<PlanBodyCancel>(&old).is_err());
 }
 
 #[test]

@@ -13,17 +13,18 @@ impl RemoteClient {
     /// [`Self::open_plan_read_in`] outside any window opening. Tests only.
     #[cfg(test)]
     pub(crate) fn open_plan_read_at(&mut self, cell: [i32; 3], generation: u64) -> bool {
-        self.open_plan_read_in(cell, generation, 0)
+        self.open_plan_read_in(cell, None, generation, 0)
     }
 
-    /// Open a read of the plaque at `cell` (any earlier read goes) under the sign-in generation `generation` (read
+    /// Open a read of the plaque at `cell`, or of the drawing `shelf` in the Library whose Work Plaque is there (any earlier
+    /// read goes) under the sign-in generation `generation` (read
     /// by the caller), in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`). `false`, and nothing
     /// sent, unless joined and neither parked nor draining for a handover.
-    pub(crate) fn open_plan_read_in(&mut self, cell: [i32; 3], generation: u64, opening: u64) -> bool {
+    pub(crate) fn open_plan_read_in(&mut self, cell: [i32; 3], shelf: Option<[u8; 32]>, generation: u64, opening: u64) -> bool {
         if !self.plan_read_live() {
             return false;
         }
-        let req = self.plan_read.open_in(cell, self.tick, generation, opening);
+        let req = self.plan_read.open_in(cell, shelf, self.tick, generation, opening);
         self.send_plan_cancels();
         self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &req));
         true
@@ -129,6 +130,14 @@ impl RemoteClient {
     pub(crate) fn cancel_plan_upload(&mut self) {
         self.plan_upload.cancel();
         self.send_plan_upload_cancels();
+    }
+
+    /// The maker's signature over the challenge upload `seq` was asked: sent now if the link is live.
+    pub(crate) fn prove_drawing(&mut self, seq: u32, sig: [u8; 64]) {
+        if self.plan_read_live() {
+            let up = crate::plan_upload_wire::PlanUploadUp::Prove { seq, sig };
+            self.transport.send_to_server(&protocol::serialize_packet(PacketType::PlanUpload, &up));
+        }
     }
 
     fn send_plan_upload_cancels(&mut self) {

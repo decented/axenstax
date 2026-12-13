@@ -6,6 +6,8 @@ use crate::works::plaque::WorkBody;
 use crate::works::state::WorkKey;
 
 const TITLE: &str = "Work Plaque";
+/// A raised Library's plaque opens its shelf.
+pub(crate) const LOOK_AT_THE_SHELF: &str = "Look at the drawings";
 
 /// What the seat did in the window this frame.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -15,6 +17,8 @@ pub enum PlaqueOutcome {
     Thank { to: WorkKey, part: u8 },
     Hang(WorkKey),
     Garland,
+    /// Look at the Library's shelf.
+    Shelf,
 }
 
 fn pick_id(player_index: usize, what: &'static str) -> egui::Id {
@@ -71,6 +75,9 @@ fn draw_body(
     }
     if let Some(guide) = guide {
         guide.draw(ui);
+        if matches!(guide, crate::works_ui::guide::Guide::Shelf { .. }) && ui.button(LOOK_AT_THE_SHELF).clicked() {
+            *outcome = PlaqueOutcome::Shelf;
+        }
     } else {
         ui.separator();
     }

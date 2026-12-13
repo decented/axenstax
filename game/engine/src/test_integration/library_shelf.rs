@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::plan_keep_save::{fresh, open_as, reopen, saved, write_saved};
-use super::plan_tables::{capture, checked_row, commit, lay, persona, root};
+use super::plan_tables::{capture, capture_row as drawn, checked_row, commit, lay, persona, root};
 use crate::block::{self, BlockId};
 use crate::persona_store::Owner;
 use crate::places::state::{PlaceKey, PlaceKind};
@@ -39,12 +39,6 @@ fn names(w: &World, library: &Library) -> Vec<String> {
 
 fn ask(w: &mut World, plan: &PlanData, pk: [u8; 32]) -> ShelfProof {
     proof::ask_to_leave(w, &ecs(), &LESSER, plan, pk).expect("a challenge")
-}
-
-/// A capture of a row of `n` blocks of `top` at `x0`: each (n, top) is its own design.
-fn drawn(w: &mut World, x0: i32, n: i32, top: BlockId, dir: &Path, pk: [u8; 32]) -> PlanData {
-    let pending = lay(w, x0, n, top);
-    commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, dir, Owner::Persona(pk)).committed_plan
 }
 
 fn holds_bytes(hay: &[u8], needle: &[u8]) -> bool {
@@ -530,8 +524,20 @@ fn the_shelfs_words_pass_the_copy_rules() {
     let all = [
         R::NotKeptHere, R::NoLibrary, R::Quiet, R::Copy, R::NoMark, R::NotKeepable, R::AlreadyHere, R::ShelfFull,
         R::WorldFull, R::NotYours, R::Stale, R::Failed, R::NoNonce, R::NotOnShelf, R::NotAllowed,
+        R::NotSaved,
     ];
-    let lines = all.iter().map(|r| r.words()).chain([shelf::NOT_SAVED, shelf::LEAVE_MEANS, shelf::TAKE_DOWN_MEANS]);
+    use crate::item_actions::ItemNote as N;
+    use shelf::view;
+    let notes = [N::DrawingStays, N::NotYourDrawing, N::InAMoment].map(|n| n.toast().expect("said"));
+    let lines = all
+        .iter()
+        .map(|r| r.words())
+        .chain([shelf::STILL_HERE, shelf::LEAVE_MEANS, shelf::TAKE_DOWN_MEANS])
+        .chain([view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY])
+        .chain(notes)
+        .chain([crate::works_shelf_client::LEFT, crate::works_shelf_client::TAKEN_DOWN, crate::works_plaque_ui::LOOK_AT_THE_SHELF])
+        .chain([crate::works_shelf_game::FIRST_VISITOR, crate::works_shelf_game::FIRST_LEAVES, crate::works_shelf_game::ON_THE_DESKTOP])
+        .chain(crate::works_shelf_ui::WORDS);
     for line in lines {
         assert!(banned_in(line, BANNED_MONEY_WORDS).is_empty() && banned_in(line, PLACE_COPY_BANNED).is_empty(), "{line}");
         for word in ["thank", "popular", "licence", "license", "contribute"] {

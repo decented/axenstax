@@ -59,7 +59,7 @@ pub(crate) type ScanBucket = crate::window_ops::Bucket<CAPTURE_SCANS_DEEP, CAPTU
 pub(crate) fn peek(payload: &[u8]) -> Option<(u32, u32)> {
     let v = u32::from_le_bytes(payload.get(0..4)?.try_into().ok()?);
     let seq = u32::from_le_bytes(payload.get(4..8)?.try_into().ok()?);
-    (v <= 2).then_some((v, seq))
+    (v <= 3).then_some((v, seq))
 }
 
 /// What the gate lets through.
@@ -70,6 +70,7 @@ pub(crate) enum Gate {
     Head,
     Chunk,
     Cancel,
+    Prove,
 }
 
 /// An upload being received.
@@ -103,6 +104,25 @@ pub(crate) struct BuildOffer {
     pub(crate) ancestors: Vec<crate::plan_wash::Ancestor>,
 }
 
+/// A shelf's challenge not answered this many ticks after it was sent is forgotten.
+pub(crate) const PROVE_TICKS: u64 = 200;
+
+/// A drawing judged fit for a Library's shelf, waiting for its maker's signature, then for its turn to be saved.
+#[derive(Clone, Debug)]
+pub(crate) struct Leaving {
+    pub(crate) seq: u32,
+    pub(crate) who: super::plan_body::Who,
+    /// The Library's Work Plaque.
+    pub(crate) plaque: [i32; 3],
+    /// The body as admitted, held as its maker's own (`library_shelf` asks that of a drawing left).
+    pub(crate) admitted: crate::plan_file::Admitted,
+    pub(crate) proof: crate::plan_mark::ShelfProof,
+    /// The signature, once it has come.
+    pub(crate) sig: Option<[u8; 64]>,
+    pub(crate) reserved: usize,
+    pub(crate) at: u64,
+}
+
 /// A capture the authority scanned and paid for, waiting for its body (plan final §7.1). 32 bytes of hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingCapture {
@@ -120,6 +140,7 @@ pub(crate) struct UploadSeat {
     pub(crate) life: u32,
     pub(crate) live: Option<LiveUpload>,
     pub(crate) offer: Option<BuildOffer>,
+    pub(crate) leaving: Option<Leaving>,
     pub(crate) pending: Vec<PendingCapture>,
     pub(crate) strikes: u8,
     pub(crate) bucket: UploadBucket,
@@ -169,11 +190,15 @@ impl UploadSeat {
                 Gate::Head
             }
             _ if self.live_seq() == Some(seq) => {
-                if variant == 1 {
-                    Gate::Chunk
-                } else {
-                    Gate::Cancel
+                match variant {
+                    1 => Gate::Chunk,
+                    2 => Gate::Cancel,
+                    _ => Gate::Drop,
                 }
+            }
+            // The challenge is out: its one answer, or a change of mind.
+            2 | 3 if self.leaving.as_ref().is_some_and(|l| l.seq == seq && l.sig.is_none()) => {
+                if variant == 3 { Gate::Prove } else { Gate::Cancel }
             }
             _ => Gate::Drop,
         }
@@ -194,6 +219,7 @@ impl UploadSeat {
     /// A strike (a body or frame the host could not read): the live upload ends.
     pub(crate) fn strike(&mut self) -> usize {
         self.strikes = self.strikes.saturating_add(1);
+        self.leaving = None;
         match self.live.as_ref().map(|l| l.head.seq) {
             Some(seq) => self.retire(seq),
             None => 0,
@@ -243,6 +269,7 @@ impl PlanUploads {
             .map(|s| {
                 s.live.as_ref().map_or(0, |l| l.head.len as usize)
                     + s.offer.as_ref().map_or(0, |o| o.reserved)
+                    + s.leaving.as_ref().map_or(0, |l| l.reserved)
                     + s.pending.len() * PENDING_CHARGE
             })
             .sum();
@@ -281,7 +308,7 @@ impl PlanUploads {
 
     /// Anything to do this tick (an idle host checks this and nothing more).
     pub(crate) fn busy(&self) -> bool {
-        !self.fifo.is_empty() || self.seats.values().any(|s| s.live.is_some() || s.offer.is_some())
+        !self.fifo.is_empty() || self.seats.values().any(|s| s.live.is_some() || s.offer.is_some() || s.leaving.is_some())
     }
 }
 
@@ -371,7 +398,8 @@ mod tests {
         assert_eq!(s.gate(&chunk(10), 1), Gate::Drop);
         assert_eq!(s.gate(&cancel(8), 1), Gate::Drop);
         assert_eq!(s.gate(&[2, 0, 0, 0, 9, 0, 0], 1), Gate::Drop, "a short prefix");
-        assert_eq!(s.gate(&[3, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "an unknown variant");
+        assert_eq!(s.gate(&[4, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "an unknown variant");
+        assert_eq!(s.gate(&[3, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "a proof nothing asked for");
     }
 
     #[test]

@@ -25176,6 +25176,9 @@ impl super::GameState {
         self.plan_take_frame();
         #[cfg(not(target_arch = "wasm32"))]
         self.plan_build_frame();
+        // A drawing being left in a Library. Before the panel's, which lets every answer that is not its own go.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.joined_shelf_frame();
         // Tier 3 S6b-2 (§11) — the joined Plan Build panel: its close, its Auto press, the host's answers.
         #[cfg(not(target_arch = "wasm32"))]
         self.joined_build_frame();
@@ -25285,8 +25288,7 @@ impl super::GameState {
                     .players
                     .first()
                     .filter(|p| opening.is_none_or(|o| o == p.plaque_opening))
-                    .and_then(|p| p.pending_plaque)
-                    .map(|c| [c.0, c.1, c.2]);
+                    .and_then(crate::player_slot::PlayerSlot::copy_window);
                 client.plan_read_frame(window);
                 // Tier 3 S6b-2 — this connection's upload: chunks under the host's credit, or its cancel.
                 client.plan_upload_frame();

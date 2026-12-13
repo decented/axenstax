@@ -651,7 +651,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 | The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
-#### 3.7a The Library's shelf (W16; the building and the authority's rules are built, "As built" at the end of §3.7 and here)
+#### 3.7a The Library's shelf (W16; built, "As built" at the end of §3.7 and here)
 
 A plaque already lets anyone copy the Plan behind a building. It cannot outlast the building, and its copy cannot
 become the parent of a new drawing. The Library adds those two things. It takes nothing automatically.
@@ -718,7 +718,7 @@ stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plan
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
 
 **As built (the authority's side, 2026-12-13).** `works/library_shelf.rs` holds the rules, `library_shelf/proof.rs`
-the maker's proof and `library_shelf/save.rs` the save. The window and the wire are still to come.
+the maker's proof and `library_shelf/save.rs` the save. The window and the wire follow below.
 
 - **Where it lives.** A shelf is a row per drawing inside the Plan keep. The washed bodies are the keep's own, so a
   body stays while a plaque or a shelf names it and its 12 MiB share covers both. The rows are `WorldSave` field 71
@@ -739,8 +739,35 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
 - **The limit still holds.** Whoever draws the same building again has a Plan and a key of their own. The same
   design is on one shelf only once, but the shelf cannot say who thought of it.
 
-**As built (S18, the building, 2026-12-13): the Library (id 3).** The Work and the room on its shelf. The drawings, what
-may be left or copied and the shelf's window are §3.7a's own piece of work.
+**As built (the window and the wire, 2026-12-13; protocol 121, Spec 04 §4.2l).** A raised Library's Work Plaque shows
+**Look at the drawings** under its guide. The button opens the shelf.
+
+- **What it shows.** Each drawing's two-word name and the one it was drawn after; the price of a copy ("Free here" or
+  1 Blueprint Paper); how many drawings the shelf has room for. A quiet place says so above the list. It names nobody
+  and counts no copies. `library_shelf/view.rs` builds it for a local seat and for packet 85 alike.
+- **A copy** takes a plaque copy's path: the same read, offer, payment, refused-marks check and grant, with the shelf's
+  drawing for its body. The host judges the whole of it again at the take. The licence is not sent: the client asked a
+  shelf, so it marks what arrives as a Library copy. It may then be the parent of a capture.
+- **Leaving** lists only the Masters in the bag that this persona drew on this computer, with rule 1's words above the
+  buttons, and nothing while the place is quiet or the shelf is full. The body goes up, the host sends its challenge, and
+  the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
+  it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
+- **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
+- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
+  server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world
+  on their own computer, or pairs. Nothing on the wire says who the owner is.
+- **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
+  Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
+  "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
+  leaves nothing.
+- **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
+  visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
+  there by its maker is saved with everything else at the next save.
+- **Not built.** Taking down by proof as a second persona is a rule of the authority's with no button and no message. The
+  shelf says nothing about who thought of a design, and must never be described as if it did.
+
+**As built (S18, the building, 2026-12-13): the Library (id 3).** The Work and the room on its shelf. The drawings and
+the shelf's window are §3.7a's.
 - **The hall.** `assets/works/library.json`: 17 x 13 (the long side east to west) and 20 layers, three stages. **Reading
   room** (stone walls on a cobblestone course, dark oak posts, tall windows, the door three wide in the south side,
   bookcases along the north wall and the ends; Build, then **Keystones 2**, at eye level each side of the door with a low

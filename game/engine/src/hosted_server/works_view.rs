@@ -5,7 +5,7 @@
 //! moment the view can no longer stand the joiner is sent `None` once and the view ends.
 //!
 //! The plaque's body is `works::plaque::view_body` read on `Route::Joined`, the one function a local seat's window
-//! uses; the stone's, and what may be asked there, is `works_stone`'s.
+//! uses; the stone's, and what may be asked there, is `works_stone`'s; a Library shelf's is `works_shelf`'s.
 
 use super::*;
 use crate::item_actions::ItemNote;
@@ -34,12 +34,13 @@ impl HostedServer {
                 WorkTarget::Stone(_) => block == crate::block::WORK_STONE,
                 WorkTarget::Plaque(_) => block == crate::block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),
                 WorkTarget::Ribbon(_) => block == crate::block::RIBBON,
+                WorkTarget::Shelf(_) => crate::works::library::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),
             }
     }
 
     /// The stone of the raised Work whose plaque `target` names (none for any other target).
     fn plaque_stone(&self, target: WorkTarget) -> Option<[i32; 3]> {
-        let WorkTarget::Plaque(c) = target else { return None };
+        let (WorkTarget::Plaque(c) | WorkTarget::Shelf(c)) = target else { return None };
         let world = &self.server.world;
         let w = world.works.get(crate::works::plaque::at_plaque(world, (c[0], c[1], c[2]))?)?;
         Some([w.stone.0, w.stone.1, w.stone.2])
@@ -88,7 +89,7 @@ impl HostedServer {
                     to: to.into_iter().map(|(k, _)| k).collect(),
                     thanks_from: thanks.into_iter().map(|t| t.from).collect(),
                     rev: world.works.rev(at),
-                    quote: None,
+                    ..OfferKeys::default()
                 };
                 // S9-10a — the lists and the slots behind them are fitted to 8 KiB together; a cut list turns a
                 // page with each opening (S9 merge review), so a reopening reaches what was left out.
@@ -99,6 +100,7 @@ impl HostedServer {
                 let t = crate::works::plaque::ribbon_text(world, cell, crate::works::names::Route::Joined);
                 (WorkBody::Ribbon { text: text(&t) }, OfferKeys::default(), 0)
             }
+            WorkTarget::Shelf(_) => self.shelf_body(i, c)?,
         })
     }
 
@@ -249,6 +251,9 @@ impl HostedServer {
         if matches!(op, WorkItemOp::BuildStage { .. }) {
             return self.build_stage_for_joiner(i, stone, opening);
         }
+        if let WorkItemOp::TakeDown { slot, .. } = op {
+            return self.take_drawing_down(i, opening, slot).map(|()| 0);
+        }
         let (generation, raw, eye, feet) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey), sp.player.eye_pos(), sp.player.pos);
         let cell = (stone[0], stone[1], stone[2]);
         match op {
@@ -310,7 +315,7 @@ impl HostedServer {
                 Ok(0)
             }
             // Answered above; never served here.
-            WorkItemOp::Pick(_) | WorkItemOp::BuildStage { .. } | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
+            WorkItemOp::Pick(_) | WorkItemOp::BuildStage { .. } | WorkItemOp::TakeDown { .. } | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
         }
     }
 

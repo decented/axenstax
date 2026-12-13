@@ -1,6 +1,6 @@
 //! Packet 86, `PlanUpload` (Tier 3 S6b-2, protocol v114): a joined Mirror seat sends the host a Plan
-//! body, for an auto-build ([`UploadPurpose::Build`]) or for the credit of a capture it just made
-//! ([`UploadPurpose::Capture`]). Native only: the web build has no joined play.
+//! body, for an auto-build ([`UploadPurpose::Build`]), for the credit of a capture it just made
+//! ([`UploadPurpose::Capture`]), or to leave a drawing in a Library ([`UploadPurpose::Leave`]). Native only: the web build has no joined play.
 //!
 //! * Up, a [`PlanUploadUp`]: a [`PlanUploadUp::Head`] (the purpose, the body's marker, its deflated
 //!   length and chunk count), the body in [`PlanUploadUp::Chunk`]s of exactly [`CHUNK`] bytes but the
@@ -8,6 +8,10 @@
 //! * Down, a [`PlanUploadDown`]: an [`PlanUploadDown::Ack`] per accepted chunk, a build quote
 //!   ([`PlanUploadDown::Ready`]), [`PlanUploadDown::Taken`] for a capture (whether or not a row was
 //!   written: no per-person signal), or [`PlanUploadDown::None`] saying why not ([`UploadRefusal`]).
+//!
+//! Leaving a drawing (v121, Spec W §3.7a) takes one more turn each way: the host judges the body and asks for proof
+//! ([`PlanUploadDown::Challenge`]), the maker's game signs that with the secret it keeps for the Plan's mark and sends
+//! the signature alone ([`PlanUploadUp::Prove`]), and [`PlanUploadDown::Taken`] comes only once the world is saved.
 //!
 //! The body is `plan_keep::deflate(bincode(plan_file::Incoming))` in file form, so no typed text
 //! leaves the joiner's machine; the host refuses a body that is not its own file form. The head
@@ -32,12 +36,18 @@ pub const MAX_QUOTE_ROWS: usize = 512;
 /// The client's credit: chunks sent and not yet acked.
 pub const UPLOAD_WINDOW_CHUNKS: usize = 2;
 
-/// Client to server. Wire-stable, APPEND ONLY: Head = 0, Chunk = 1, Cancel = 2.
+/// Client to server. Wire-stable, APPEND ONLY: Head = 0, Chunk = 1, Cancel = 2, Prove = 3 (v121).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanUploadUp {
     Head(UploadHead),
     Chunk { seq: u32, index: u16, bytes: Vec<u8> },
     Cancel { seq: u32 },
+    /// The answer to the [`PlanUploadDown::Challenge`] of upload `seq`.
+    Prove {
+        seq: u32,
+        #[serde(with = "crate::plan_mark::sig64")]
+        sig: [u8; 64],
+    },
 }
 
 /// The head of an upload. `seq` rises strictly per connection; `form_marker` is `plan::marker` of the
@@ -51,25 +61,30 @@ pub struct UploadHead {
     pub chunks: u16,
 }
 
-/// What an upload is for. Wire-stable, APPEND ONLY: Build = 0, Capture = 1.
+/// What an upload is for. Wire-stable, APPEND ONLY: Build = 0, Capture = 1, Leave = 2 (v121).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum UploadPurpose {
     /// Quote an auto-build at `anchor` turned `rot` (0..=3) from the Plan in `hotbar_slot`.
     Build { anchor: [i32; 3], rot: u8, hotbar_slot: u8 },
     /// The body of the capture the host parked under `mint_seq`.
     Capture { mint_seq: u32 },
+    /// Leave the drawing on the shelf of the Library whose Work Plaque is at `plaque`.
+    Leave { plaque: [i32; 3] },
 }
 
-/// Server to client. Wire-stable, APPEND ONLY: Ack = 0, Ready = 1, None = 2, Taken = 3.
+/// Server to client. Wire-stable, APPEND ONLY: Ack = 0, Ready = 1, None = 2, Taken = 3, Challenge = 4 (v121).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanUploadDown {
     Ack { seq: u32, index: u16 },
     /// The admitted body's marker and the host's quote (sorted by block id; empty in Creative).
     Ready { seq: u32, marker: [u8; 32], rows: QuoteRows },
-    /// `why` is an [`UploadRefusal`] code; `detail` a `PlacementCheck` code for `Placement`, else 0.
+    /// `why` is an [`UploadRefusal`] code; `detail` a `PlacementCheck` code for `Placement`, a `ShelfRefusal`
+    /// code for `Shelf`, else 0.
     None { seq: u32, why: u8, detail: u8 },
-    /// A capture's body was read.
+    /// A capture's body was read, or a drawing is on the shelf and in the world's save.
     Taken { seq: u32 },
+    /// The drawing of upload `seq` may be left once its maker's game has signed `proof`.
+    Challenge { seq: u32, proof: crate::plan_mark::ShelfProof },
 }
 
 /// A build quote: `(block id, count)` rows. Decoded through one bounded visitor: at most
@@ -138,6 +153,8 @@ pub enum UploadRefusal {
     ForeignPlot = 15,
     SignIn = 16,
     NoRoomForBuilder = 17,
+    /// A Library's shelf said no: `detail` is a `ShelfRefusal` code (v121).
+    Shelf = 18,
 }
 
 /// What the joined panel says for a refusal the host could not read (one line, so a strike is never
@@ -170,6 +187,7 @@ impl UploadRefusal {
             15 => ForeignPlot,
             16 => SignIn,
             17 => NoRoomForBuilder,
+            18 => Shelf,
             _ => NotNow,
         }
     }
@@ -189,7 +207,7 @@ impl UploadRefusal {
             OutOfReach => "Move closer to where it will stand.",
             TimedOut => "That took too long. Try again.",
             Changed => "Something here changed. Look again.",
-            NoUploads => "This world isn't taking Plans.",
+            NoUploads | Shelf => "This world isn't taking Plans.",
             ForeignPlot => "This land belongs to another player.",
             SignIn => ItemNote::SignInToBuild.toast().unwrap_or(COULD_NOT_READ),
             NoRoomForBuilder => ItemNote::NoRoomForBuilder.toast().unwrap_or(COULD_NOT_READ),

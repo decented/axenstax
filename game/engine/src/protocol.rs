@@ -3546,6 +3546,11 @@ pub struct ServerAnnouncePacket {
 ///   `(block id, count)` rows) and `note`; `WorkItemOp::Pick` and `BuildStage` are served, and `BuildStage`
 ///   names the body's offer; a Foundation Stone or Keystone edit is accepted, or refused with a
 ///   `RefusedUse` of `kind` 255 carrying the reason; `ItemNote` 46 `SomeoneElseSets`, 47 `ClearSocket`.
+///   A Library's shelf (Spec W §3.7a): packet 85 appends `WorkTarget::Shelf` and `WorkBody::Shelf`;
+///   `WorkItemOp` appends `TakeDown` (8), naming a row of the body's offer; `PlanBodyRequest` appends
+///   `shelf`, the design wanted; packet 86 appends `UploadPurpose::Leave`, `PlanUploadUp::Prove` and
+///   `PlanUploadDown::Challenge`, and `UploadRefusal` 18 `Shelf`; `ItemNote` 48 `DrawingStays`,
+///   49 `NotYourDrawing`, 50 `InAMoment`.
 ///   Peers through v120 lack the cue, the definition and these shapes and are refused at join.
 pub const PROTOCOL_VERSION: u32 = 121;
 

@@ -348,7 +348,7 @@ fn an_ack_and_a_read_are_told_apart_by_their_length() {
     let (_, payload) = protocol::deserialize_header(&ack).unwrap();
     assert_eq!(payload.len(), 6);
     assert!(protocol::safe_deserialize::<PlanBodyRequest>(payload).is_err());
-    let read = protocol::serialize_packet(PacketType::PlanBody, &PlanBodyRequest { seq: 7, cell: [1, 2, 3] });
+    let read = protocol::serialize_packet(PacketType::PlanBody, &PlanBodyRequest { seq: 7, cell: [1, 2, 3], shelf: None });
     let (_, payload) = protocol::deserialize_header(&read).unwrap();
     assert!(protocol::safe_deserialize::<PlanBodyAck>(payload).is_err());
 }

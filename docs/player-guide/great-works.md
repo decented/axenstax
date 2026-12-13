@@ -220,4 +220,25 @@ of its own, so lay the one you want, level with the ground outside, before you b
    are enough, and one of them can be the village's.
 4. The lamp lights overhead and the plaque appears on the lectern, in front of the north window.
 
-If the town goes quiet its drawings stay.
+### The drawings
+
+Use the plaque and press **Look at the drawings**. Each has a two-word name, and some say which drawing they came after.
+
+- **Take a copy** of any of them. It's free while the town is lively. Build it wherever you like, with that world's own
+  blocks. If you change the building and capture it again, you can pick the copy as its starting point, and the new
+  drawing is yours.
+- **Leave it here** puts a drawing of your own on the shelf. Bring the **Master** of a building you captured while signed
+  in on this computer. Read the line first: **"Anyone who comes here can copy this, build it and change it."** The
+  Library waits until the world is saved, then says "Your drawing is on the shelf."
+- **Take it down** shows on a drawing you left. Nobody can take a new copy after that. People keep the copies they
+  already have. The world's owner can take any drawing down when they open the world on their own computer.
+
+Nothing gets here by itself, and the shelf never says who left a drawing or how many copies were taken. It can't tell
+you who thought of a building first either: anyone can measure one and draw it for themselves.
+
+If the town goes quiet its drawings stay. A copy then takes **1 Blueprint Paper**, and nothing new can be left until the
+town wakes. A full shelf takes no more until one comes down.
+
+You don't need to sign in to take a copy, but you do to leave a drawing. When you play split-screen in someone else's
+world, the first player does the looking. In the browser you can look and take copies, and drawings are left from the
+desktop game.

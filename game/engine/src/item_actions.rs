@@ -216,6 +216,12 @@ pub enum ItemNote {
     SomeoneElseSets = 46,
     /// v121 — a Keystone into a socket that holds something else.
     ClearSocket = 47,
+    /// v121 — the world could not be saved, so a drawing taken down was put back on its Library's shelf.
+    DrawingStays = 48,
+    /// v121 — a drawing on a Library's shelf that someone else left.
+    NotYourDrawing = 49,
+    /// v121 — a shelf asked again too soon.
+    InAMoment = 50,
 }
 
 impl ItemNote {
@@ -274,6 +280,9 @@ impl ItemNote {
             45 => NoRoomForBuilder,
             46 => SomeoneElseSets,
             47 => ClearSocket,
+            48 => DrawingStays,
+            49 => NotYourDrawing,
+            50 => InAMoment,
             _ => None,
         }
     }
@@ -291,6 +300,9 @@ impl ItemNote {
             SignInToHelp => Some(crate::works::sockets::SIGN_IN),
             SomeoneElseSets => Some(crate::works::sockets::SOMEONE_ELSE),
             ClearSocket => Some(crate::works::sockets::CLEAR_SOCKET),
+            DrawingStays => Some(crate::works::library_shelf::STILL_HERE),
+            InAMoment => Some("Try again in a moment."),
+            NotYourDrawing => Some(crate::works::library_shelf::ShelfRefusal::NotAllowed.words()),
             NotRaising => Some("This Work isn't being raised now."),
             NeedsMaterials => Some("You don't have the blocks this build needs."),
             TooManyBuilds => Some("You have two builds going here. Let one finish first."),
@@ -897,6 +909,9 @@ mod tests {
             ItemNote::NoRoomForBuilder,
             ItemNote::SomeoneElseSets,
             ItemNote::ClearSocket,
+            ItemNote::DrawingStays,
+            ItemNote::NotYourDrawing,
+            ItemNote::InAMoment,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
@@ -916,6 +931,7 @@ mod tests {
         );
         // v121 — the Keystone refusals follow NoRoomForBuilder.
         assert_eq!((ItemNote::SomeoneElseSets.to_wire(), ItemNote::ClearSocket.to_wire()), (46, 47));
+        assert_eq!((ItemNote::DrawingStays.to_wire(), ItemNote::NotYourDrawing.to_wire(), ItemNote::InAMoment.to_wire()), (48, 49, 50));
         assert_eq!(ItemNote::from_wire(48), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);

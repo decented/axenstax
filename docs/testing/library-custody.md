@@ -33,14 +33,15 @@ Still to see by hand: a real Keep with its founder signed out, four people, and
 a restart during a stage build paid for from a joined seat.
 
 The shelf's rules are built on the authority's side (`works/library_shelf.rs`) and met by automated tests
-(`test_integration/library_shelf.rs`). Nothing calls them from a window, a joined seat or a raised Library yet, so
-every row below still needs its run in a real Keep.
+(`test_integration/library_shelf.rs`). A joined seat looks, copies, leaves and takes down through the wire against a
+dedicated server with a raised Library (`hosted_server/library_shelf_tests.rs`), and the window's words and presses are
+checked at phone, tablet and desktop sizes (`works_shelf_ui_tests.rs`). Every row below still needs its run in a real Keep.
 
 | Row | What the tests show | Still open |
 |---|---|---|
-| Its maker left it | A plaque copy, a Library copy, an unmarked Plan and somebody else's marked Plan are refused. An old signature, one from another world, Place, persona or act, and a "Show this is mine" signature keep nothing. A finished building reaches no shelf. The list has no name and no count. | A joined maker, and the window's words |
+| Its maker left it | A plaque copy, a Library copy, an unmarked Plan and somebody else's marked Plan are refused. An old signature, one from another world, Place, persona or act, and a "Show this is mine" signature keep nothing. A finished building reaches no shelf. The list has no name and no count. A joined maker leaves a drawing the host had never heard of; a replayed, late or foreign signature leaves nothing. | Two people on two computers |
 | Build on what they find | A capture with the Library copy as its parent is the visitor's own, records the parent and can be left in turn. A plaque copy offers no parent. | The comparison window beside a Library copy |
-| Change their mind | The maker by recorded persona, or by proof under another, and the owner can take it down. A founder cannot. Held copies and the building's plaque still work. | The same from a joined seat |
+| Change their mind | The maker by recorded persona, or by proof under another, and the owner can take it down. A founder cannot. Held copies and the building's plaque still work. The same from a joined seat, and a save that fails puts the drawing back. | The owner, on their own computer |
 | The last plaque | With every plaque gone and the world reopened, the body has the same design and a copy leaves it as it was. | A Keep restarted with the designer offline |
 | A lost or refused save | A refused save and a stop before the save both leave nothing. Nobody else can answer the old challenge. The maker tries again and there is one drawing. | A cut during the file write itself |
 | Independent worlds | An export, an import and a fork keep the drawings and hold no maker's key or mark on the shelf. The owner's archive keeps them. | Prices and admission across a real line |

@@ -1,13 +1,16 @@
 //! Packet 81, `PlanBody` (Tier 3 S6b-1, protocol v111): a joined seat reads the Plan behind an
 //! Architect Plaque before it takes a copy. Native only: the web build has no joined play.
 //!
-//! * Up, a [`PlanBodyRequest`]: the client's read number (strictly rising per connection) and the
-//!   plaque's cell. Fixed size.
+//! * Up, a [`PlanBodyRequest`]: the client's read number (strictly rising per connection), the plaque's cell, and
+//!   the design asked for when it is a Library's shelf being read. 17 bytes, or 49 with a design.
 //! * Up, a [`PlanBodyAck`] for each chunk the client has checked: the credit window (Codex review of B1 to B3,
-//!   fix 1). Six bytes, told apart from a request (sixteen) by its length.
+//!   fix 1). Six bytes, told apart from a request by its length.
 //! * Down, a [`PlanBodyReply`]: a [`PlanBodyReply::Head`] (the canonical unmarked copy's marker, the
 //!   host's price and the deflated length), then the body in [`PlanBodyReply::Chunk`]s of exactly
 //!   [`CHUNK`] bytes but the last, or a [`PlanBodyReply::None`] saying why not ([`NoBody`]).
+//!
+//! A copy from a shelf is marked as one (`PlanLicense::LibraryCopy`) by the client that asked the shelf for it: the
+//! body on the wire is in the same form as any other, and the head's marker is the marked copy's.
 //!
 //! The body on the wire is the deflated store encoding (`plan_keep::deflate(plan_keep::encode(..))`)
 //! of `plan_copy::canonical_copy` of the kept body. Every bound here is checked by the client
@@ -23,11 +26,13 @@ pub const MAX_BODY: u64 = crate::plan_wash::MAX_KEEPABLE_BYTES;
 /// The most chunks one body takes (`MAX_BODY / CHUNK`).
 pub const MAX_CHUNKS: u16 = 64;
 
-/// Client to server: read the Plan behind the plaque at `cell`. `seq` rises strictly per connection.
+/// Client to server: read the Plan behind the Architect Plaque at `cell`, or, with `shelf`, the drawing of that design on
+/// the shelf of the Library whose Work Plaque is at `cell` (Spec W §3.7a). `seq` rises strictly per connection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlanBodyRequest {
     pub seq: u32,
     pub cell: [i32; 3],
+    pub shelf: Option<[u8; 32]>,
 }
 
 /// Client to server: chunk `index` of the read numbered `seq` arrived whole and in order. The host sends a

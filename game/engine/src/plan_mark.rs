@@ -52,15 +52,16 @@ pub const SHELF_DOMAIN: &[u8] = b"AxeNStax/plan-shelf/v1";
 /// What a Library shelf asks a mark's secret to say. The two are different messages, so permission to leave a
 /// drawing never takes one down, nor the reverse.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ShelfAct {
     Leave = 1,
     TakeDown = 2,
 }
 
-/// Everything a shelf's proof binds, as the authority recorded it when it asked.
+/// Everything a shelf's proof binds, as the authority recorded it when it asked. Packet 86 carries it to a joined maker
+/// (`PlanUploadDown::Challenge`); the maker sends back its signature alone.
 #[cfg(not(target_arch = "wasm32"))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShelfProof {
     pub act: ShelfAct,
     pub nonce: [u8; 32],

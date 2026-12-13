@@ -376,6 +376,10 @@ mod plan_upload_wire; // Tier 3 S6b-2 — packet 86 PlanUpload: a joined Mirror 
 mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
 mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
 mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
+mod works_shelf_game; // A Library shelf's window in play: a joined seat's and a local seat's.
+mod works_shelf_ui; // A Library shelf's window (egui).
+#[cfg(not(target_arch = "wasm32"))]
+mod works_shelf_client; // A maker's own side of leaving a drawing: their Masters, the mark sent, the signature.
 mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by a joined seat's Use, drawn from the server's body (packet 85).
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).

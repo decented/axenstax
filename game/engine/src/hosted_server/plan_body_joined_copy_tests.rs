@@ -100,7 +100,7 @@ fn a_marked_head_not_in_file_form_is_refused() {
     let s = secret(1);
     let m = mark_plaque(&mut hs, cell, &kept, &s, vec![ancestor(&secret(2), 3)]);
     let body = crate::plan_copy::body_for(&mut hs.server.world, cell).unwrap();
-    let JoinedCopy::Marked { incoming, admitted } = joined_copy(&hs.server.world, cell, body) else { panic!("marked") };
+    let JoinedCopy::Marked { incoming, admitted } = joined_copy(&hs.server.world, hs.server.world.architect_plaques.get(&cell).and_then(|p| p.mark), body) else { panic!("marked") };
     let mk = marker(&admitted);
     assert!(receive_marked(incoming.clone(), mk).is_some(), "the copy as sent is admitted");
     let mut keyed = incoming.clone();

@@ -65,12 +65,20 @@ pub(crate) struct Who {
     pub life: u32,
 }
 
+/// What a read is of, and everything after it: the Plan behind the Architect Plaque at `cell`, or with `shelf` the drawing
+/// of that design on the shelf of the Library whose Work Plaque is there (Spec W §3.7a).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Subject {
+    pub cell: [i32; 3],
+    pub shelf: Option<[u8; 32]>,
+}
+
 #[derive(Debug)]
 struct Read {
     slot: usize,
     who: Who,
     seq: u32,
-    cell: [i32; 3],
+    of: Subject,
     queued_at: u64,
 }
 
@@ -93,7 +101,7 @@ struct Prepared {
 struct Sending {
     who: Who,
     seq: u32,
-    cell: [i32; 3],
+    of: Subject,
     source: [u8; 32],
     design: [u8; 32],
     id: crate::plan_copy::JoinedCopyId,
@@ -109,7 +117,7 @@ struct Sending {
 pub(crate) struct Offer {
     pub who: Who,
     pub read_seq: u32,
-    pub cell: [i32; 3],
+    pub of: Subject,
     pub source: [u8; 32],
     pub design: [u8; 32],
     /// Tier 3 S6b-2 (§9) — the copy offered; the take rebuilds it and compares every field.
@@ -230,8 +238,12 @@ impl HostedServer {
             || self.handover_frozen()
     }
 
-    /// §4.1 steps 4 and 5 — the cell within the reach a container open uses, and a plaque.
-    fn plan_cell_check(&self, i: usize, cell: [i32; 3]) -> Result<(), NoBody> {
+    /// §4.1 steps 4 and 5 — the cell within the reach a container open uses, and a plaque. A Library's shelf is read while its window stands.
+    fn plan_cell_check(&self, i: usize, of: Subject) -> Result<(), NoBody> {
+        let cell = of.cell;
+        if of.shelf.is_some() {
+            return self.shelf_check(i, cell);
+        }
         let Some(sp) = self.server.players.get(i) else { return Err(NoBody::NotNow) };
         if !crate::container_window::container_in_server_reach(sp.player.eye_pos(), cell) {
             return Err(NoBody::OutOfReach);
@@ -244,7 +256,7 @@ impl HostedServer {
 
     /// The live recheck of a send or an offer (§4.2): the seat and its connection and life, alive and allowed,
     /// reach, the plaque, the keep keeping and still binding the source marker there, and no refused mark.
-    fn plan_still(&self, i: usize, who: Who, cell: [i32; 3], source: &[u8; 32], refused: &crate::refused_marks::Refused) -> Still {
+    fn plan_still(&self, i: usize, who: Who, of: Subject, source: &[u8; 32], refused: &crate::refused_marks::Refused) -> Still {
         match self.plan_who(i) {
             Some(now) if now.attach_gen == who.attach_gen => {
                 if now.life != who.life || self.plan_read_not_now(i) {
@@ -253,16 +265,14 @@ impl HostedServer {
             }
             _ => return Still::Gone,
         }
-        if let Err(why) = self.plan_cell_check(i, cell) {
+        if let Err(why) = self.plan_cell_check(i, of) {
             return Still::Stop(if why == NoBody::NotThatBlock { NoBody::Changed } else { why });
         }
-        let world = &self.server.world;
-        let c = (cell[0], cell[1], cell[2]);
-        let Some(bound) = world.plan_keep.binding(c).map(|b| b.marker) else { return Still::Stop(NoBody::Changed) };
-        if world.plan_keep.role() != crate::plan_keep::KeepRole::Keeps {
+        let Some((bound, key)) = self.plan_bound(of) else { return Still::Stop(NoBody::Changed) };
+        if self.server.world.plan_keep.role() != crate::plan_keep::KeepRole::Keeps {
             return Still::Stop(NoBody::Changed);
         }
-        if refused.refuses_plaque(world, c) {
+        if key.is_some_and(|key| refused.refuses_recorded(&self.server.world, key)) {
             return Still::Stop(NoBody::RefusedMark);
         }
         if bound != *source {
@@ -282,29 +292,63 @@ impl HostedServer {
         &mut self,
         i: usize,
         who: Who,
-        cell: [i32; 3],
+        of: Subject,
         source: [u8; 32],
         design: &[u8; 32],
         id: &crate::plan_copy::JoinedCopyId,
         refused: &crate::refused_marks::Refused,
     ) -> (Still, [u8; 32]) {
-        let c = (cell[0], cell[1], cell[2]);
-        match self.plan_still(i, who, cell, &source, refused) {
+        match self.plan_still(i, who, of, &source, refused) {
             Still::Rebound(now) => {
-                let same = crate::plan_copy::body_for(&mut self.server.world, c).is_ok_and(|body| {
-                    crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, c, body)) == *id
+                let same = self.plan_source(of).is_ok_and(|(body, key)| {
+                    crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, key, body), of.shelf.is_some()) == *id
                 });
                 if same { (Still::Good, now) } else { (Still::Stop(NoBody::Changed), source) }
             }
-            Still::Good if crate::plan_copy::joined_marks(&self.server.world, c, design) != (id.mark, id.ancestry) => {
+            Still::Good if crate::plan_copy::joined_marks(&self.server.world, self.plan_bound(of).and_then(|(_, key)| key), design) != (id.mark, id.ancestry) => {
                 (Still::Stop(NoBody::Changed), source)
             }
             v => (v, source),
         }
     }
 
-    /// Is a copy of the plaque at `cell` free here now (a Place's free Wood, or a Creative host)?
-    pub(super) fn plan_free_here(&self, cell: [i32; 3]) -> bool {
+    /// The kept body `of` names now and the mark recorded beside it: a plaque's binding and row, or a shelf's drawing.
+    fn plan_bound(&self, of: Subject) -> Option<([u8; 32], Option<crate::plan_mark::MarkKey>)> {
+        let world = &self.server.world;
+        if let Some(design) = of.shelf {
+            return crate::works::library_shelf::named(world, &self.library_at(of.cell)?, &design).ok();
+        }
+        let c = (of.cell[0], of.cell[1], of.cell[2]);
+        Some((world.plan_keep.binding(c)?.marker, world.architect_plaques.get(&c).and_then(|p| p.mark)))
+    }
+
+    /// The body a copy of `of` is made from, checked as at every use, and the mark recorded beside it.
+    fn plan_source(&mut self, of: Subject) -> Result<(crate::plan::PlanData, Option<crate::plan_mark::MarkKey>), crate::plan_copy::CopyRefusal> {
+        use crate::plan_copy::CopyRefusal;
+        if let Some(design) = of.shelf {
+            let library = self.library_at(of.cell).ok_or(CopyRefusal::NotKept)?;
+            return crate::works::library_shelf::kept(&mut self.server.world, &library, &design).map_err(|_| CopyRefusal::NotKept);
+        }
+        let c = (of.cell[0], of.cell[1], of.cell[2]);
+        let body = crate::plan_copy::body_for(&mut self.server.world, c)?;
+        Ok((body, self.server.world.architect_plaques.get(&c).and_then(|p| p.mark)))
+    }
+
+    /// Can joiner `i` read the shelf of the Library whose plaque is at `cell`: while its window would stand.
+    fn shelf_check(&self, i: usize, cell: [i32; 3]) -> Result<(), NoBody> {
+        if self.work_view_stands(i, crate::works_wire::WorkTarget::Shelf(cell)) {
+            return Ok(());
+        }
+        Err(if self.library_at(cell).is_some() { NoBody::OutOfReach } else { NoBody::NotThatBlock })
+    }
+
+    /// Is a copy of `of` free here now: at a plaque a Place's free Wood, at a shelf a lively place, and a Creative host
+    /// anywhere?
+    pub(super) fn plan_free_here(&self, of: Subject) -> bool {
+        if of.shelf.is_some() {
+            return self.library_at(of.cell).is_some_and(|l| crate::works::library_shelf::view::is_free(&l, self.hearth_creative()));
+        }
+        let cell = of.cell;
         crate::places::copy_is_free(&self.server.world, cell[0], cell[2]) || self.hearth_creative()
     }
 
@@ -358,10 +402,11 @@ impl HostedServer {
         if !self.plan_seat(i, who.attach_gen).bucket.try_take(1, now) || self.plan_bodies.in_flight(i) {
             return self.plan_refuse(i, req.seq, NoBody::Busy);
         }
-        if let Err(why) = self.plan_cell_check(i, req.cell) {
+        let of = Subject { cell: req.cell, shelf: req.shelf };
+        if let Err(why) = self.plan_cell_check(i, of) {
             return self.plan_refuse(i, req.seq, why);
         }
-        self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, cell: req.cell, queued_at: now });
+        self.plan_bodies.fifo.push_back(Read { slot: i, who, seq: req.seq, of, queued_at: now });
     }
 
     /// Codex review of B1 to B3, fix 1, with both fix rounds — slot `i` acks a chunk (the client acks on receipt).
@@ -445,22 +490,21 @@ impl HostedServer {
         if self.plan_read_not_now(read.slot) {
             return Err((read, Some(NoBody::NotNow)));
         }
-        if let Err(why) = self.plan_cell_check(read.slot, read.cell) {
+        if let Err(why) = self.plan_cell_check(read.slot, read.of) {
             return Err((read, Some(why)));
         }
-        let c = (read.cell[0], read.cell[1], read.cell[2]);
-        let body = match crate::plan_copy::body_for(&mut self.server.world, c) {
-            Ok(body) => body,
+        let (body, key) = match self.plan_source(read.of) {
+            Ok(found) => found,
             Err(crate::plan_copy::CopyRefusal::Asleep) => return Err((read, Some(NoBody::Asleep))),
             Err(_) => return Err((read, Some(NoBody::NotKept))),
         };
-        if refused.refuses_plaque(&self.server.world, c) {
+        if key.is_some_and(|key| refused.refuses_recorded(&self.server.world, key)) {
             return Err((read, Some(NoBody::RefusedMark)));
         }
         let source = crate::plan::marker(&body);
         let design = crate::plan_wash::design_hash(&body);
-        let copy = crate::plan_copy::joined_copy(&self.server.world, c, body);
-        let id = crate::plan_copy::joined_copy_id(&copy);
+        let copy = crate::plan_copy::joined_copy(&self.server.world, key, body);
+        let id = crate::plan_copy::joined_copy_id(&copy, read.of.shelf.is_some());
         let blob = match &copy {
             crate::plan_copy::JoinedCopy::Unmarked(canonical) => wire_blob(canonical, MAX_BODY, MAX_BODY),
             crate::plan_copy::JoinedCopy::Marked { incoming, .. } => marked_wire_blob(incoming, MAX_BODY, MAX_BODY),
@@ -468,7 +512,7 @@ impl HostedServer {
         let Some(blob) = blob else {
             return Err((read, Some(NoBody::TooLarge)));
         };
-        let free = self.plan_free_here(read.cell);
+        let free = self.plan_free_here(read.of);
         Ok(Prepared { read, source, design, id, free, blob })
     }
 
@@ -495,8 +539,8 @@ impl HostedServer {
         for i in slots {
             let Some(seat) = self.plan_bodies.seats.get(&i) else { continue };
             if let Some(s) = &seat.send {
-                let (who, seq, cell, source, design, id, started_at) = (s.who, s.seq, s.cell, s.source, s.design, s.id, s.started_at);
-                let (verdict, source) = match self.plan_recheck(i, who, cell, source, &design, &id, &refused) {
+                let (who, seq, of, source, design, id, started_at) = (s.who, s.seq, s.of, s.source, s.design, s.id, s.started_at);
+                let (verdict, source) = match self.plan_recheck(i, who, of, source, &design, &id, &refused) {
                     (Still::Good, _) if now.saturating_sub(started_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), source),
                     v => v,
                 };
@@ -518,9 +562,9 @@ impl HostedServer {
                 self.plan_bodies.seats.get_mut(&i).into_iter().for_each(|s| s.offer = None);
                 continue;
             }
-            let (verdict, source) = match self.plan_recheck(i, offer.who, offer.cell, offer.source, &offer.design, &offer.id, &refused) {
+            let (verdict, source) = match self.plan_recheck(i, offer.who, offer.of, offer.source, &offer.design, &offer.id, &refused) {
                 // The price as the take judges it: quoted free and paid now is no longer this offer.
-                (Still::Good, _) if offer.free && !self.plan_free_here(offer.cell) => (Still::Stop(NoBody::Changed), offer.source),
+                (Still::Good, _) if offer.free && !self.plan_free_here(offer.of) => (Still::Stop(NoBody::Changed), offer.source),
                 v => v,
             };
             match verdict {
@@ -563,7 +607,7 @@ impl HostedServer {
             }
             let Some(mut p) = self.plan_bodies.staged.take() else { break };
             // The staged read is rechecked as a send would be (the world moved while it waited).
-            let (verdict, source) = match self.plan_recheck(p.read.slot, p.read.who, p.read.cell, p.source, &p.design, &p.id, &refused) {
+            let (verdict, source) = match self.plan_recheck(p.read.slot, p.read.who, p.read.of, p.source, &p.design, &p.id, &refused) {
                 (Still::Good, _) if now.saturating_sub(p.read.queued_at) > SEND_DEADLINE_TICKS => (Still::Stop(NoBody::TimedOut), p.source),
                 v => v,
             };
@@ -586,7 +630,7 @@ impl HostedServer {
             seat.send = Some(Sending {
                 who: read.who,
                 seq: read.seq,
-                cell: read.cell,
+                of: read.of,
                 source,
                 design,
                 id,
@@ -625,7 +669,7 @@ impl HostedServer {
                     }
                     PlanBodyReply::Chunk { seq: s.seq, index: s.next, bytes: s.blob[start..end].to_vec() }
                 } else {
-                    let (seq, cell, marker, free, len, chunks) = (s.seq, s.cell, s.id.marker, s.free, s.blob.len() as u32, chunks as u16);
+                    let (seq, cell, marker, free, len, chunks) = (s.seq, s.of.cell, s.id.marker, s.free, s.blob.len() as u32, chunks as u16);
                     if s.id.mark.is_some() {
                         PlanBodyReply::MarkedHead { seq, cell, marker, free, len, chunks }
                     } else {
@@ -656,7 +700,7 @@ impl HostedServer {
                     seat.offer = Some(Offer {
                         who: s.who,
                         read_seq: s.seq,
-                        cell: s.cell,
+                        of: s.of,
                         source: s.source,
                         design: s.design,
                         id: s.id,

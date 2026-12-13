@@ -1,8 +1,8 @@
 //! A Library's shelf: the drawings their makers chose to leave for anyone who comes (Spec W §3.7a, W16).
 //!
 //! This is the authority's side only: what a shelf holds, who may leave a drawing or take one down, and what a copy
-//! from it is. The building, the window and the wire call it. They tell it about the Library through [`Library`],
-//! so nothing here reads a Work.
+//! from it is. The building, the window ([`view`], `works_shelf_game`) and the wire (`hosted_server::works_shelf`) call
+//! it. They tell it about the Library through [`Library`], so nothing here reads a Work.
 //!
 //! - **One store of bodies.** A shelf holds rows ([`Drawing`]); the washed body each names lives in the Plan keep
 //!   (`plan_keep::PlanKeep`, its 12 MiB share), so a drawing already behind a plaque costs nothing more, it outlives
@@ -15,8 +15,6 @@
 //! - **In a save** ([`save`]): `WorldSave` field 71.
 //!
 //! No rule here counts a copy, names a maker or ranks a drawing, and there is nothing to ask that would.
-
-#![allow(dead_code, reason = "the Library's window and wire call this; they are built separately")]
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -31,6 +29,8 @@ use crate::world::World;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proof;
 pub mod save;
+pub mod take;
+pub mod view;
 
 /// The drawings a lesser Library holds.
 pub const LESSER_DRAWINGS: usize = 16;
@@ -168,10 +168,12 @@ pub enum ShelfRefusal {
     NotOnShelf,
     /// Only its maker or the world's owner takes a drawing down.
     NotAllowed,
+    /// The save after [`proof::leave`] failed, so the drawing was withdrawn.
+    NotSaved,
 }
 
-/// What the maker is told when the save after [`proof::leave`] failed and the drawing was withdrawn.
-pub const NOT_SAVED: &str = "This world couldn't be saved, so your drawing wasn't left.";
+/// What the maker is told when the save after a drawing came down failed, so it was put back.
+pub const STILL_HERE: &str = "This world couldn't be saved, so the drawing is still on the shelf.";
 /// Shown before the press that leaves a drawing (rule 1).
 pub const LEAVE_MEANS: &str = "Anyone who comes here can copy this, build it and change it.";
 /// Shown before the press that takes one down (rule 5).
@@ -179,6 +181,27 @@ pub const TAKE_DOWN_MEANS: &str =
     "Nobody can take a new copy after this. Copies people already have, and what they built or drew from them, stay with them.";
 
 impl ShelfRefusal {
+    /// The wire's codes (`UploadRefusal::Shelf`'s detail), each refusal's place here. APPEND ONLY.
+    const CODES: [ShelfRefusal; 16] = {
+        use ShelfRefusal::*;
+        [
+            NotKeptHere, NoLibrary, Quiet, Copy, NoMark, NotKeepable, AlreadyHere, ShelfFull, WorldFull, NotYours, Stale, Failed, NoNonce,
+            NotOnShelf, NotAllowed, NotSaved,
+        ]
+    };
+
+    /// `self` as the wire carries it.
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the web build joins no world"))]
+    pub fn to_wire(self) -> u8 {
+        Self::CODES.iter().position(|r| *r == self).and_then(|i| u8::try_from(i).ok()).unwrap_or(u8::MAX)
+    }
+
+    /// An unknown code (a newer server) reads as [`ShelfRefusal::Failed`].
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the web build joins no world"))]
+    pub fn from_wire(code: u8) -> Self {
+        Self::CODES.get(usize::from(code)).copied().unwrap_or(ShelfRefusal::Failed)
+    }
+
     /// What the player is told.
     pub fn words(self) -> &'static str {
         match self {
@@ -197,6 +220,7 @@ impl ShelfRefusal {
             ShelfRefusal::NoNonce => "That couldn't be checked just now. Try again.",
             ShelfRefusal::NotOnShelf => "That drawing isn't on the shelf.",
             ShelfRefusal::NotAllowed => "Only the person who left this, or this world's owner, can take it down.",
+            ShelfRefusal::NotSaved => "This world couldn't be saved, so your drawing wasn't left.",
         }
     }
 }
@@ -254,7 +278,7 @@ fn judge(
     if shelves.any(library.at, &design).is_some() {
         return Err(ShelfRefusal::AlreadyHere);
     }
-    if shelves.count(library.at) >= library.capacity.min(FULL_DRAWINGS) {
+    if !has_room(world, library) {
         return Err(ShelfRefusal::ShelfFull);
     }
     crate::plan_keep::would_fit(world, ecs, plan).map_err(|r| match r {
@@ -290,7 +314,7 @@ pub fn settle(world: &mut World, left: Left) {
     world.plan_keep.shelves_mut().held_back.remove(&(left.at, left.design));
 }
 
-/// Rule 9 — that save failed: the drawing was never left. The maker is told [`NOT_SAVED`].
+/// Rule 9 — that save failed: the drawing was never left. The maker is told [`ShelfRefusal::NotSaved`].
 pub fn withdraw(world: &mut World, left: Left) {
     world.plan_keep.unshelve(left.at, &left.design);
 }
@@ -379,6 +403,11 @@ pub fn list(world: &World, library: &Library, viewer: Option<&[u8; 32]>) -> Resu
     Ok(out)
 }
 
+/// Has the shelf at `library` room for another drawing?
+pub fn has_room(world: &World, library: &Library) -> bool {
+    world.plan_keep.shelves().count(library.at) < library.capacity.min(FULL_DRAWINGS)
+}
+
 /// What a copy costs here (rule 7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Price {
@@ -392,21 +421,34 @@ pub fn price(library: &Library) -> Price {
     if library.alive { Price::Free } else { Price::OnePaper }
 }
 
+/// What names the drawing of `design` on `library`'s shelf now: its kept body's marker and its maker's mark. The cheap
+/// half of [`kept`], for a recheck.
+pub fn named(world: &World, library: &Library, design: &DesignHash) -> Result<([u8; 32], Option<MarkKey>), ShelfRefusal> {
+    open(world, library)?;
+    let drawing = world.plan_keep.shelves().shelved(library.at, design).ok_or(ShelfRefusal::NotOnShelf)?;
+    Ok((drawing.body, drawing.mark))
+}
+
+/// The kept body of the drawing of `design`, checked as at every use, and its maker's mark: what a copy is made from. A
+/// joined seat's copy is made from it by the wire's own rules (`plan_copy::joined_copy`). A body that fails its check is
+/// dropped with everything that names it.
+pub fn kept(world: &mut World, library: &Library, design: &DesignHash) -> Result<(PlanData, Option<MarkKey>), ShelfRefusal> {
+    let (marker, mark) = named(world, library, design)?;
+    let body = world.plan_keep.stored(&marker).and_then(|blob| crate::plan_copy::checked(blob, marker));
+    if body.is_none() {
+        world.plan_keep.drop_body(&marker);
+    }
+    Ok((body.ok_or(ShelfRefusal::NotOnShelf)?, mark))
+}
+
 /// Rules 2 and 3 — the copy a visitor takes of the drawing of `design`: the kept body, checked as at every use, its
 /// chain rebuilt from design hashes as a plaque copy's is, carrying the maker's mark when this world vouches for it.
 /// It is no Master, so it is never sold as one and never left on a shelf, and it may be the parent of a new capture
 /// (`PlanData::may_be_parent`). A building made from it, and that building's plaque, are ordinary ones.
 ///
-/// A body that fails its check is dropped with everything that names it. The caller takes [`price`], and asks the
-/// host's refused marks first as a plaque copy does (`refused_marks`).
+/// The caller takes [`price`], and asks the host's refused marks first as a plaque copy does (`refused_marks`).
 pub fn copy_source(world: &mut World, library: &Library, design: &DesignHash) -> Result<PlanData, ShelfRefusal> {
-    open(world, library)?;
-    let drawing = world.plan_keep.shelves().shelved(library.at, design).ok_or(ShelfRefusal::NotOnShelf)?;
-    let (marker, mark) = (drawing.body, drawing.mark);
-    let Some(body) = world.plan_keep.stored(&marker).and_then(|blob| crate::plan_copy::checked(blob, marker)) else {
-        world.plan_keep.drop_body(&marker);
-        return Err(ShelfRefusal::NotOnShelf);
-    };
+    let (body, mark) = kept(world, library, design)?;
     let mut copy = crate::plan_copy::with_mark(world, mark, body);
     copy.license = PlanLicense::LibraryCopy;
     Ok(copy)

@@ -147,7 +147,11 @@ impl Refused {
     /// ancestors carried in this world's `plan_marks` row for that key (each with the design hash its mark
     /// signed, so a parent that never reached this world is still named). No parent row is looked up.
     pub fn refuses_plaque(&self, world: &World, cell: (i32, i32, i32)) -> bool {
-        let Some(key) = world.architect_plaques.get(&cell).and_then(|p| p.mark) else { return false };
+        world.architect_plaques.get(&cell).and_then(|p| p.mark).is_some_and(|key| self.refuses_recorded(world, key))
+    }
+
+    /// [`Self::refuses_plaque`] for a mark `key` wherever this world recorded it: a plaque's row, or a Library shelf's.
+    pub fn refuses_recorded(&self, world: &World, key: MarkKey) -> bool {
         let ancestors = world.plan_tables.marks.get(&key).map(|row| row.ancestors.as_slice()).unwrap_or(&[]);
         self.refuses(Some(&key), ancestors.iter().flatten().map(|(_, m)| &m.key))
     }

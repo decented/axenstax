@@ -79,6 +79,7 @@ mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
 pub(crate) mod works_edit; // A joiner's Foundation Stone and Keystone: the rules, the refund and the notice.
+mod works_shelf; // A Library's shelf (packet 85): what a joined seat sees there, and a drawing taken down.
 mod works_stone; // The joined Foundation Stone window: choosing a Work and starting a stage.
 mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -151,6 +152,8 @@ mod c3d_door_tests;
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
 mod works_join_tests; // Tier 3 S9-1: no keyless seat sets a Foundation Stone or Keystone; none places a Work Plaque or Ribbon.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod library_shelf_tests; // Spec W §3.7a: a joined seat looks, copies, leaves and takes down at a Library, end to end.
 #[cfg(test)]
 mod works_founders_away_tests; // A signed-in newcomer begins and raises a Work with the founder away, in both modes.
 #[cfg(test)]
@@ -6728,7 +6731,7 @@ impl HostedServer {
                         if !self.handshake_done[i] || self.disconnected[i] {
                             continue;
                         }
-                        // A read (16 bytes) or a chunk's ack (6 bytes): told apart by length (trailing bytes refused).
+                        // A read (17 or 49 bytes), a chunk's ack (6) or a cancel (4): told apart by length (trailing bytes refused).
                         if let Ok(req) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyRequest>(payload) {
                             self.handle_plan_body_request(i, &req);
                         } else if let Ok(ack) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyAck>(payload) {

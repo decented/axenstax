@@ -98,6 +98,7 @@
     - **Bounds.** The server reads a stone's sites at an open, at most once in 20 ticks a seat whatever stones it opens, and the stage's price when a view is sent.
     - **Placing a Foundation Stone or a Keystone** is an ordinary edit. `EditRefusal::WorkLater` is gone; `SignIn`, `WorksAsleep` and `Socket(why)` take its place, judged before Mirror settles or Strict stages. A refused paid placement of either block in Mirror, whatever refused it, is handed back by `InventoryGrant` as a refused bed is (nothing when the server's copy does not hold one). The reason goes in `StateUpdate.refused_uses` as a `RefusedUse` of `kind` 255, which names no use: the client undoes nothing and shows the note.
     - **`ItemNote`** 46 `SomeoneElseSets`, 47 `ClearSocket`.
+  - **A Library's shelf (the same v121).** Packet 85 appends `WorkTarget::Shelf` (3) and `WorkBody::Shelf`; `WorkItemOp::TakeDown` is tag 8; `PlanBodyRequest` (packet 81) appends `shelf: Option<[u8; 32]>`; packet 86 appends `UploadPurpose::Leave` (2), `PlanUploadUp::Prove` (3), `PlanUploadDown::Challenge` (4) and `UploadRefusal::Shelf` (18); `ItemNote` 48 to 50. Full rules in §4.2l.
   - Work id 4 uses slot 3 of the existing four-entry `PlaceView.works`. The Library (id 3, added to v121 before any release) uses slot 2, and its `WorkChoice` refusal away from a Keep is an ordinary line. The Aqueduct uses the same packet 85 and placement rules as other Works. It adds no message kind, capability, directory, remote lookup or roster. Check the actual stone and current Place incarnation before showing a finished Work's guide.
   - Peers through v120 cannot decode the appended flag or identify the Aqueduct's plaque. Refuse them at the existing version check. The fixed handover fence and both parked messages include this version. Reproduce the prior values before a bump with `python3 tools/fixtures/park-goldens.py PREVIOUS PROPOSED`.
 - **v114 (2026-12-07, Tier 3 S6b-2, on branch `tier3-s6b2`, above journey-spec's v113).** One bump for the slice: uploads, a joiner's auto-build, capture credit and marked joined copies. Native only (the web build joins nothing). A v113 peer is refused at join.
@@ -4370,6 +4371,47 @@ dropped, so nothing tag-86 stays queued. A `PlanBuild` queued in the freeze find
 commits it with the anchor. A crash before that save restores the earlier pair, closing the O-B20 loss window
 (Spec 02 §8.2.1). A refused row stops a lent world save before commit, including a row whose seat carries
 `lock_unsaved` (memory only, set when the build starts and cleared on publication).
+
+### 4.2l A Library's shelf from a joined seat (as built, protocol v121, Spec W §3.7a)
+
+Extends packets 81, 85 and 86 and `ItemAction::Work`; no new tag. Native only on the joining side. Modules:
+`hosted_server/works_shelf.rs`, `hosted_server/shelf_leave.rs`, `works/library_shelf/view.rs`,
+`works_shelf_client.rs`, `works_shelf_native.rs`, `works_shelf_ui.rs`.
+
+**Look (packet 85).** `WorkTarget::Shelf(cell)` (3), the cell of a raised Library's Work Plaque, opened, refreshed and
+closed as a plaque's view is and within its reach. `WorkBody::Shelf { rows, free, quiet, room, may_leave, note }`: at
+most 64 rows of `{ design: [u8; 32], name, after, yours }` in the order of the names, `free` what a copy costs this
+asker, `quiet` and `room` lines, `may_leave` whether a drawing could be left now, `note` why this asker cannot. 64 full
+rows fit the 8 KiB body uncut. No person, key, count of copies or order of arrival is sent. `yours` is the asker's own
+right to take a drawing down, never whose it is.
+
+**Copy (packet 81, `ItemAction::PlanCopy`).** `PlanBodyRequest` gains a trailing `shelf: Option<[u8; 32]>`: `None` reads
+the plaque at `cell`, `Some(design)` that drawing on the shelf of the Library whose plaque is at `cell`. A request of
+the old size does not decode. The read, window, offer, recheck and take are §4.2j's, with the shelf's body and price and
+the recorded mark asked of the refused marks. The take rechecks that the Library stands, the place's price, the drawing
+and the mark. The body's file form carries no licence, so the host's marker is of the body **as a Library copy** and the
+client sets `PlanLicense::LibraryCopy` (it asked a shelf) before it compares.
+
+**Leave (packet 86).** `UploadPurpose::Leave { plaque }` (2). The head is refused `SignIn` with no verified key,
+`NoUploads` where this server does not save its own world, `OutOfReach` with no Library's shelf in reach; then it spends
+a token as any head does, and the body goes up under §4.2k's caps and strikes. The host admits the file form, asks the
+refused marks about the mark and its ancestry, judges it as its sender's Master (`library_shelf::proof::ask_to_leave`)
+and answers `PlanUploadDown::Challenge { seq, proof }` (4). The client signs only a proof whose act is Leave and whose
+design, mark and persona are the ones it sent, and answers `PlanUploadUp::Prove { seq, sig }` (3, 72 bytes). One
+answer is heard for a challenge; one not answered in 200 ticks is forgotten (`Stale`). At the end of a tick the host
+takes the oldest answer, at most one a tick: verify, the mark's row, the drawing held back, `try_save`, then on the
+shelf and `Taken { seq }`. A failed save withdraws the drawing and the mark's row. A shelf's refusal is
+`UploadRefusal::Shelf` (18) with `detail` a `ShelfRefusal` code (0 to 15, append only). A new head, a cancel, a strike, a
+death, a disconnect or a handover freeze drops a drawing not yet saved.
+
+**Take down.** `WorkItemOp::TakeDown { offer, slot }` (tag 8) names a row of the open view's offer. The persona who left
+the drawing, or a dedicated server's paired operator (§1.8's channel-bound join), takes it down; anyone else hears
+`NotYourDrawing` (49). It costs an upload token, because it saves (`InAMoment`, 50, when there is none). A failed save puts
+the drawing back: `DrawingStays` (48). On a lending host the host's client saves the world, so the drawing comes down at
+once and goes into the next save, and leaving is refused.
+
+**Strict, guests, second seats.** A Strict seat sees the rows and one line and is offered nothing; its reads and uploads
+stay refused. A guest reads and takes copies. Only seat 0 of a visit has a view.
 
 ### 4.3 Block Mutations
 
