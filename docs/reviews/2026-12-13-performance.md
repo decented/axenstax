@@ -160,3 +160,53 @@ save's own write took 75 to 137 ms, outside the timed tick, and the
 work cycle passed 50 ms three times in each run, at the saves. A guest
 can still notice that pause. The full eight hours has not been repeated
 on this revision.
+
+## Saving after a large build
+
+A new opt-in test rebuilds whole sections and times the save. Compare
+`decce284` with `5a919f70`, ten saves each, alternating in one session on
+the same ext4 disk. These are test builds, so treat the sizes of the
+differences as the result. The load average was between 4.2 and 9.5.
+
+| Changed sections | Autosave before | Autosave after | Range after | Load before | Load after |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 45.5 ms | 32.5 ms | 32.0 to 33.1 | 4.5 to 8.4 | 4.9 to 7.3 |
+| 64 | 68.3 ms | 42.8 ms | 42.7 to 45.9 | 4.9 to 8.4 | 4.9 to 7.3 |
+| 512 | 293.6 ms | 156.1 ms | 153.9 to 160.2 | 4.9 to 8.4 | 4.7 to 7.0 |
+| 2,000 | 1,028.1 ms | 524.0 ms | 513.7 to 552.8 | 4.6 to 8.5 | 4.6 to 7.0 |
+
+Manual and dedicated saves were within 4 ms of these medians up to 512
+sections and within 3 ms at 2,000 after the change.
+
+The journal already linked the old files instead of copying them. Its
+28 ms went on separate waits for the disk. One was unnecessary, and so
+was a separate wait for the world record. A third cost grew with the
+build: each file's sync flushes the drive, and only flushes that wait
+together are merged. Eight threads kept most of them apart.
+
+The process-loss rehearsal at all 15 stops and the file-size and
+full-disk rehearsals passed on `5a919f70`. The Millrace route and the
+ten-guest run have not been repeated on it.
+
+### Would a background save be worth it?
+
+Yes, for large builds. Five waits of about 6 ms each remain however little
+changed, so a small save still misses a frame or two at 60 frames a second.
+A save of 512 sections still takes longer than three 50 ms ticks. Merging
+more waits cannot fix either. It needs:
+
+- A copy of the changed sections, the world record and the joiner records,
+  all taken in one tick. Encoding and comparing 2,000 sections took 60 ms
+  here, so the comparison with the disk must move off the tick too.
+- One save at a time. Quitting, a manual save and a world handover wait for
+  the one in progress. The handover fence assumes today that no save runs
+  on another thread.
+- The session to learn which sections reached the disk only after the
+  commit. A section mined out while the save runs must still be deleted by
+  the next one, or a player could keep the goods and get the block back.
+- Joiner records published, and any failure shown to the player, after the
+  commit and on the game's own thread.
+- The same journal, order and rehearsals, with stops added while play
+  continues.
+
+That changes who owns a save, so build it as a separate piece of work.

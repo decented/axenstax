@@ -89,10 +89,14 @@ pub fn sync_written(f: &Written) -> std::io::Result<()> {
 /// second. Here every file's data is handed to the disk first, and the syncs
 /// run side by side so the filesystem can settle them in shared commits. The
 /// hint is only a head start: the result is each file's own `sync_all`.
+///
+/// The threads only wait. After the shared commit each sync still flushes the
+/// drive, and the kernel merges the flushes that wait together. On the same
+/// laptop 64 small files took 24 ms with 8 threads and 10 ms with 64.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
     use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
-    const WORKERS: usize = 8;
+    const WORKERS: usize = 64;
     #[cfg(target_os = "linux")]
     if files.len() > 1 {
         use std::os::fd::AsRawFd;

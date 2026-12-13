@@ -82,6 +82,12 @@ fn disposable_volume_child() {
     println!("{FINISHED}");
 }
 
+/// What a save says when it cannot write `path`. Only the undo manifest is written under its own name.
+pub(super) fn refusal(path: &Path, why: &std::io::Error) -> String {
+    let staged = if path.ends_with("manifest") { "" } else { ".tmp" };
+    format!("write {}{staged}: {why}", path.display())
+}
+
 pub(super) fn fail_save(h: &TestHost, step: &str) {
     let cwd = env::current_dir().unwrap();
     private_mount(cwd.parent().unwrap());
@@ -111,7 +117,7 @@ pub(super) fn fail_save(h: &TestHost, step: &str) {
     assert!(
         paths.iter().any(|p| {
             let path = save::world_dir(FOLDER).join(p);
-            error == format!("write {}.tmp: {why}", path.display())
+            error == refusal(&path, &why)
         }),
         "{step}: {error}"
     );

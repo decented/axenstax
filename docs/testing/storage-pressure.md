@@ -45,11 +45,11 @@ freely and the other placement costs one block across the boundary.
 | --- | --- |
 | 32 bytes | Preparing the undo manifest |
 | 9,215 bytes | Writing the section with the free block, one byte short |
-| 9,216 bytes | Writing `world.dat` after both sections were replaced |
+| 9,216 bytes | Writing `world.dat` beside the old one, with both sections staged and none replaced |
 
 Each limited worker checks an actual short write on a probe, then `EFBIG`.
 The production save must report the same error on the expected temporary
-file and leave the repairs and bag intact in memory. The runner compares
+file (the manifest has no temporary name) and leave the repairs and bag intact in memory. The runner compares
 every path and file digest against the original save, both immediately and
 after a fresh process reopens it. Expect the original chest, no repairs
 and no leftover journal or temporary file.
@@ -108,7 +108,7 @@ repairs above. These are fixture edits without travel or reach checks.
 | Backups synced, before publication of the undo journal | Previous autosave |
 | Undo journal ready, before section changes | Previous autosave |
 | Empty sections deleted, manual save only | Previous autosave |
-| First actual section replacement, with the others still staged beside their live files (two for a manual save, three for an autosave) | Previous autosave, with no staged file left |
+| First actual section replacement, with the others still staged beside their live files (two for a manual save, three for an autosave), and the new `world.dat` and metadata staged too | Previous autosave, with no staged file left |
 | New `world.dat` in place | Previous autosave |
 | Metadata replaced, including retirement of the old autosave record on manual save | Previous autosave, even after a second interruption during recovery |
 | Commit directory synced, before backup cleanup | New manual save or new autosave, according to the writer |
@@ -132,3 +132,23 @@ These Linux rehearsals use one local seat in an existing world. The process
 test exercises the client save functions and copy selection with a test
 seat. The kernel and storage device keep running. Physical power failure,
 other filesystems and the client’s recovery screens need separate checks.
+
+## Filesystems without hard links
+
+The journal links the files a save will replace and copies them where a link is
+refused. The ordinary tests refuse every link and repeat each interruption for all
+four kinds of save, in the save and again in the recovery. They also fail the sync of
+each copied file in turn. Both run in `cargo test --lib save_transaction::`.
+
+## Timing a save after a large build
+
+From `game/engine`, with `TMPDIR` on the kind of disk worlds live on. It refuses a
+folder in memory on Linux. Run nothing else heavy.
+
+```sh
+cargo test --lib save_transaction::timing::a_save_after_a_large_build -- --exact --ignored --nocapture --test-threads=1
+```
+
+It rebuilds 4, 64, 512 and 2,000 whole sections, five times each, and times the manual
+save, the autosave and the dedicated save. Each row gives the load average, the total
+and the time in each stage. Compare revisions only within one session.

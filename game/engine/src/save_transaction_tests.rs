@@ -53,6 +53,31 @@ fn edit(w: &mut World) {
 
 #[test]
 fn interrupted_later_save_recovers_one_generation_including_removals_and_metadata() {
+    every_interruption_recovers();
+}
+
+/// Links are refused while the save runs and again while it is undone.
+#[test]
+fn a_filesystem_without_links_recovers_the_same_way_from_copies() {
+    let refused = without_links(every_interruption_recovers);
+    assert!(refused > 100, "{refused}");
+}
+
+/// Every link `f` asks for is refused. How many it asked for.
+fn without_links(f: impl FnOnce()) -> usize {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REFUSED_LINKS.set(None);
+        }
+    }
+    let _restore = Restore;
+    REFUSED_LINKS.set(Some(0));
+    f();
+    REFUSED_LINKS.get().unwrap()
+}
+
+fn every_interruption_recovers() {
     for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
         for step in [
             Cut::Prepared,
@@ -69,6 +94,8 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
             let records =
                 || ["world.dat", "world_meta.json", "autosave/world.dat"].map(|p| fs::read(root.join(p)).unwrap());
             let old = records();
+            let times = || ["world.dat", "autosave/world.dat"].map(|p| fs::metadata(root.join(p)).unwrap().modified().unwrap());
+            let saved_at = times();
             edit(&mut w);
             CUT.set(Some(step));
             let result = write_as(name, &w, target);
@@ -82,6 +109,9 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
                 assert_eq!(back.get_block(65, 65, 1), block::AIR);
                 assert!(back.chest_at((66, 65, 1)).is_none());
                 assert_eq!(records(), old);
+                // The newer of the two copies is the one a world opens from.
+                assert_eq!(times(), saved_at, "{target:?} {step:?}");
+                assert_eq!(temporaries(&root), Vec::<PathBuf>::new(), "{target:?} {step:?}");
                 assert!(!pending(&root).unwrap());
             }
             write_as(name, &w, target).unwrap();
@@ -382,6 +412,16 @@ fn temporaries(root: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn a_file_that_cannot_be_made_durable_undoes_the_whole_save_wherever_it_falls() {
+    every_failed_sync_is_undone(0);
+}
+
+#[test]
+fn a_copied_backup_that_cannot_be_made_durable_stops_the_save_before_it_changes_anything() {
+    // Each section and the world record is also copied into the journal.
+    without_links(|| every_failed_sync_is_undone(6));
+}
+
+fn every_failed_sync_is_undone(copies: i32) {
     const SECTIONS: i32 = 5;
     for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
         let _guard = save::WorldsRootGuard::new("undo-batch-sync");
@@ -412,7 +452,7 @@ fn a_file_that_cannot_be_made_durable_undoes_the_whole_save_wherever_it_falls() 
             }
         }
         // The manifest, every section and the world record each had a turn.
-        assert!(failures >= SECTIONS + 2, "{target:?}: {failures}");
+        assert!(failures >= SECTIONS + 2 + copies, "{target:?}: {failures}");
         assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS);
     }
 }
@@ -460,8 +500,16 @@ fn a_bigger_change_does_not_make_the_autosave_wait_more_often() {
         waits
     };
     let small = waits(2);
+    // The journal's files, its folder and the world folder. The replacements. The
+    // three live folders. The release.
+    assert_eq!(small, 8);
     assert_eq!(waits(BATCH as i32), small);
     assert_eq!(waits(BATCH as i32 + 1), small + 1);
+    // Copied backups share waits too.
+    without_links(|| {
+        assert_eq!(waits(2), small);
+        assert_eq!(waits(2 * BATCH as i32), small + 3);
+    });
 }
 
 #[test]
