@@ -4562,6 +4562,7 @@ impl GameServer {
             gates: crate::gates::capture(&self.world),
             works: crate::works::save::capture(&self.world),
             sign_writers: crate::save::capture_sign_writers(&self.world),
+            library_shelves: crate::works::library_shelf::save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

@@ -132,6 +132,7 @@ pub fn run(
     // Check the standing sources before any Place eases Life. Neither the key order nor where
     // a visitor is standing can change which neighbours give water during this step.
     let irrigation = if ctx.anyone_present { crate::works::irrigation::Snapshot::take(world) } else { Default::default() };
+    let shelved = crate::works::library_shelf::shelved_places(world);
     // The table and the memo come out of the world so the reads can borrow it whole.
     let mut places = std::mem::take(&mut world.places);
     // The recount reads Works records through WorldReads while the step mutates
@@ -146,6 +147,8 @@ pub fn run(
     places.machines = std::mem::take(&mut world.places.machines);
     world.places = places;
     world.places_memo = memo;
+    // The step forgets a removed Place once its kept days run out; its Library's shelf goes with it.
+    crate::works::library_shelf::drop_ended(world, &shelved);
     // T §7.2: the names of the bodies standing in a Place, into their rows, after the step.
     crate::places::hooks::refresh_names(world, present);
 }

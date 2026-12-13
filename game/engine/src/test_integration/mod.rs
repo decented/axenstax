@@ -31,6 +31,7 @@ mod plan_builds; // Living world Tier 2 S4 — Plan build counts: completion on 
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque: binding, retiring, the sweep, the lookup.
 mod plan_keep_budget; // Tier 3 S6a — the keep's share, applied where a build begins (decision 5).
 mod plan_keep_save; // Tier 3 S6a — the keep in a save (WorldSave field 65): capture, restore, migration, asleep, at use.
+mod library_shelf; // Spec W §3.7a: who may leave a drawing in a Library, take one down or draw from it, and the shelf in a save.
 mod plan_claim; // Tier 3 S11 H2 — "Show this is mine": a claim in a second world, a reused proof, a signed-out capture, a claim before a capture, the cap.
 mod folio; // Tier 3 S11 H3b-1 — the folio (captures, gifts, plaque copies) and "Draw from your folio" at a Drafting Table, with no Builder.
 mod plan_file_action; // Tier 3 S11 H3b-2 — the Plan file actions checked when they happen: the picker's request, the worker's check, the two limits, a derivative through file and folio, a named copy.

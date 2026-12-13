@@ -309,8 +309,13 @@ pub fn take_local(
 /// mark the copy carries (native: `plan_file::vouched_for`; the web reads no marks); an unmarked copy carries
 /// none. A shipped award (a village's) holds no typed title and is handed out as it is kept.
 pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanData) -> PlanData {
+    with_mark(world, world.architect_plaques.get(&cell).and_then(|p| p.mark), body)
+}
+
+/// [`with_plaque_mark`] for a mark key `key` wherever it was recorded: a plaque's row, or a Library shelf's.
+pub(crate) fn with_mark(world: &World, key: Option<MarkKey>, body: PlanData) -> PlanData {
     let design = crate::plan_wash::design_hash(&body);
-    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark).filter(|&key| {
+    let key = key.filter(|&key| {
         let mut marked = body.clone();
         marked.set_mark(key);
         let marked_design = crate::plan_wash::design_hash(&marked);

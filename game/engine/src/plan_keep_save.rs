@@ -153,11 +153,13 @@ pub fn restore(world: &mut World, save: &WorldSave) {
         KeepRole::Asleep => {
             let mut washed = save.plan_keep.clone();
             let carried = if wash_at_rest(&mut washed) { washed } else { save.plan_keep.clone() };
+            crate::works::library_shelf::save::restore(world, &save.library_shelves, &carried);
             world.plan_keep.carry(carried);
         }
         KeepRole::Keeps => {
             let mut washed = save.plan_keep.clone();
             wash_at_rest(&mut washed);
+            crate::works::library_shelf::save::restore(world, &save.library_shelves, &washed);
             match &washed {
                 None => migrate(world),
                 Some(saved) => load(world, saved),
@@ -177,8 +179,8 @@ pub(crate) fn resolve_cells(plaques: &[SavedPlaquePlan]) -> Vec<SavedPlaquePlan>
 /// Structure, on a field [`restore`] has already washed ([`wash_at_rest`]): every body is stored as it is (a
 /// repeated marker keeps the later blob); a repeated cell keeps its later row ([`resolve_cells`]), resolved
 /// before any body counts as named, so the earlier
-/// row's body is named only if another winning row names it, and the generated flag is the winning row's
-/// (review of S6a, finding 7); a binding whose body is missing is removed; a body no binding names is
+/// row's body is named only if another winning row or a Library's shelf names it, and the generated flag is the winning row's
+/// (review of S6a, finding 7); a binding whose body is missing is removed; a body no binding or shelf names is
 /// removed; each generated binding sets its cell's `procgen_plaque_sources` flag.
 fn load(world: &mut World, saved: &SavedPlanKeep) {
     for b in &saved.bodies {
@@ -198,12 +200,12 @@ fn load(world: &mut World, saved: &SavedPlanKeep) {
             world.procgen_plaque_sources.insert(cell);
         }
     }
-    let unnamed: Vec<[u8; 32]> = world.plan_keep.bodies().map(|(m, _)| m).filter(|m| !named.contains(m)).collect();
+    let unnamed: Vec<[u8; 32]> = world.plan_keep.bodies().map(|(m, _)| m).filter(|m| !named.contains(m) && !world.plan_keep.shelves().names_body(m)).collect();
     for m in &unnamed {
         world.plan_keep.drop_body(m);
     }
     if missing > 0 || !unnamed.is_empty() {
-        log::warn!("plan keep: dropped {missing} binding(s) with no body and {} body(ies) nothing binds", unnamed.len());
+        log::warn!("plan keep: dropped {missing} binding(s) with no body and {} body(ies) nothing names", unnamed.len());
     }
 }
 

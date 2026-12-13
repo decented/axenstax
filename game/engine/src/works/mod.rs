@@ -23,6 +23,7 @@ pub mod garden;
 pub mod holder;
 pub mod irrigation;
 pub mod keys;
+pub mod library_shelf;
 pub mod names;
 pub mod phase;
 pub mod pick;

@@ -9,6 +9,7 @@
 //!
 //! A mark is shown as two words ([`two_words`]), never as hex. "Show this is mine" signs [`claim_message`]
 //! (its own domain, `AxeNStax/plan-claim/v1`), so a mark signature never passes as a claim, nor a claim as a mark.
+//! A Library's shelf asks for [`shelf_message`] under a third domain of its own, for the same reason.
 //!
 //! The types and the two words compile on every target, so a web build decodes a Plan that carries a mark key.
 //! The two messages (with their domains), signing, verifying, key generation and the secrets file are native only
@@ -41,6 +42,54 @@ pub fn name_message(mark: &MarkKey, design_hash: &[u8; 32], persona: &[u8; 32]) 
     h.update(mark.0);
     h.update(design_hash);
     h.update(persona);
+    h.finalize().into()
+}
+
+/// The domain of a Library shelf's signed message (Spec W §3.7a): leaving a drawing or taking one down.
+#[cfg(not(target_arch = "wasm32"))]
+pub const SHELF_DOMAIN: &[u8] = b"AxeNStax/plan-shelf/v1";
+
+/// What a Library shelf asks a mark's secret to say. The two are different messages, so permission to leave a
+/// drawing never takes one down, nor the reverse.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ShelfAct {
+    Leave = 1,
+    TakeDown = 2,
+}
+
+/// Everything a shelf's proof binds, as the authority recorded it when it asked.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ShelfProof {
+    pub act: ShelfAct,
+    pub nonce: [u8; 32],
+    pub mark: MarkKey,
+    pub design_hash: [u8; 32],
+    pub world_session: [u8; 32],
+    pub place: crate::places::state::PlaceKey,
+    /// A later Place at the same key is another Place.
+    pub incarnation: u32,
+    /// The asking persona's x-only key.
+    pub persona: [u8; 32],
+}
+
+/// `SHA-256("AxeNStax/plan-shelf/v1" || act || nonce || mark key || design hash || world session id || Place
+/// cx || cz || incarnation || persona key)`. The act is one byte, the Place's three numbers are four
+/// little-endian bytes each and every other field is 32 bytes, so no two different requests share a message.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn shelf_message(p: &ShelfProof) -> [u8; 32] {
+    let mut h = Sha256::new();
+    h.update(SHELF_DOMAIN);
+    h.update([p.act as u8]);
+    h.update(p.nonce);
+    h.update(p.mark.0);
+    h.update(p.design_hash);
+    h.update(p.world_session);
+    h.update(p.place.cx.to_le_bytes());
+    h.update(p.place.cz.to_le_bytes());
+    h.update(p.incarnation.to_le_bytes());
+    h.update(p.persona);
     h.finalize().into()
 }
 
@@ -132,7 +181,7 @@ pub use native::*;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{claim_message, mark_message, name_message, Mark, MarkKey};
+    use super::{claim_message, mark_message, name_message, shelf_message, Mark, MarkKey, ShelfProof};
     use crate::persona_store::Owner;
     use crate::plan::PlanData;
     use secp256k1::{Keypair, Message, Secp256k1};
@@ -252,6 +301,20 @@ mod native {
     /// Tier 3 S14 — does `sig` prove the holder of `mark`'s secret said `persona` made this design?
     pub fn verify_name(mark: &MarkKey, design_hash: &[u8; 32], persona: &[u8; 32], sig: &[u8; 64]) -> bool {
         crate::signet::verify::schnorr_verify_bip340(&mark.0, &name_message(mark, design_hash, persona), sig)
+    }
+
+    /// Sign a Library shelf's request ([`shelf_message`]) with the secret of the mark it names. Refused for any
+    /// other mark's secret.
+    pub fn sign_shelf(secret: &MarkSecret, p: &ShelfProof) -> Result<[u8; 64], MarkError> {
+        if secret.key() != Some(p.mark) {
+            return Err(MarkError::Random);
+        }
+        secret.sign(&shelf_message(p))
+    }
+
+    /// Does `sig` prove the holder of the mark's secret agreed to exactly this request?
+    pub fn verify_shelf(p: &ShelfProof, sig: &[u8; 64]) -> bool {
+        crate::signet::verify::schnorr_verify_bip340(&p.mark.0, &shelf_message(p), sig)
     }
 
     /// `profile/personas/<npub hex>/plan_marks.json` under `root`.

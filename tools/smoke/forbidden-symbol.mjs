@@ -103,6 +103,7 @@ const FORBIDDEN = [
   // rule (`plan_wash.rs`) compile on both targets on purpose (a plaque copy rebuilds its chain on the web too).
   ["AxeNStax/plan-mark/v1", "the maker's mark is signed and checked on native only — the web makes and reads no marks"],
   ["AxeNStax/plan-claim/v1", "\"Show this is mine\" is native only — the web signs no claims"],
+  ["AxeNStax/plan-shelf/v1", "leaving a drawing in a Library is native only — the web signs nothing"],
   ["That isn't a Plan file this game can open.", "a Plan from outside is admitted on native only (plan_file::decode's refusal) — the web opens no Plan files"],
   ["plan_marks.json", "a persona's mark secrets are a native profile file"],
   ["folio.json", "the folio is a native profile file — the web keeps no folio"],

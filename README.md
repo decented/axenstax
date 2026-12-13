@@ -71,7 +71,7 @@ restricted subset, not a separate product.
 ## In development · 0.6.0
 
 **Keep a separate world for this build.** It uses protocol 121 and writes
-save format 90, including on the first autosave. The 0.5.5 build cannot open
+save format 91, including on the first autosave. The 0.5.5 build cannot open
 that save. Finish any handover on matching old versions first. Stop the
 game or server and back up the whole world folder before updating. In a
 browser, download a backup in the old version and close all old game tabs.

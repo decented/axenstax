@@ -144,6 +144,8 @@ fn scrub_save(save: &mut WorldSave) {
         gates,
         // Tier 3 S9-2 field 69: the Works stay, washed of every person (owner call 4).
         works,
+        // Field 71, the Libraries' shelves: the drawings stay, and every key that names a maker goes (Spec W §3.7a).
+        library_shelves,
         // Tier 3 books field 70: washed with the books by `book_writers::wash_writers` (the caller's next step).
         sign_writers: _,
     } = save;
@@ -200,6 +202,7 @@ fn scrub_save(save: &mut WorldSave) {
     *plot_succession = None;
     crate::places_save::scrub_for_export(places);
     crate::plan_keep_save::rewrite_for_export(plan_keep);
+    crate::works::library_shelf::save::scrub(library_shelves, plan_keep);
     crate::plan_tables::scrub_for_export(plan_makers, plan_marks);
     crate::gates::scrub(gates);
     crate::works::save::wash(works, crate::works::save::Boundary::Export);

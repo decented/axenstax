@@ -382,7 +382,12 @@ impl GameServer {
         }
         // Tier 3 S11 — the two Plan tables (fields 66 and 67) as a save would write them: present or not,
         // then each table's encoded rows (sorted maps, canonical; a sleeping world's as it loaded them).
-        for table in [crate::plan_tables::capture_makers(w), crate::plan_tables::capture_marks(w)] {
+        // The Libraries' shelves (field 71) likewise.
+        for table in [
+            crate::plan_tables::capture_makers(w),
+            crate::plan_tables::capture_marks(w),
+            crate::works::library_shelf::save::capture(w),
+        ] {
             e.u8(u8::from(table.is_some()));
             e.bytes(&table.unwrap_or_default().rows);
         }

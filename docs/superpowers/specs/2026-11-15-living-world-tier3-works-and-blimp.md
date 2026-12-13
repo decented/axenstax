@@ -651,7 +651,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 | The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
-#### 3.7a The Library's shelf (W16, not built)
+#### 3.7a The Library's shelf (W16, the authority's rules built; not yet playable)
 
 A plaque already lets anyone copy the Plan behind a building. It cannot outlast the building, and its copy cannot
 become the parent of a new drawing. The Library adds those two things. It takes nothing automatically.
@@ -719,6 +719,28 @@ stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plan
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
 
 ## 4. Who did what (W6, W12)
+
+**As built (the authority's side, 2026-12-13).** `works/library_shelf.rs` holds the rules, `library_shelf/proof.rs`
+the maker's proof and `library_shelf/save.rs` the save. No window, wire or building calls them yet.
+
+- **Where it lives.** A shelf is a row per drawing inside the Plan keep. The washed bodies are the keep's own, so a
+  body stays while a plaque or a shelf names it and its 12 MiB share covers both. The rows are `WorldSave` field 71
+  (Spec 02).
+- **The proof.** Domain `AxeNStax/plan-shelf/v1`, over the act (leave or take down), a one-use nonce, the mark, the
+  design hash, the world session, the Place and its incarnation, and the persona. A wrong answer uses the nonce up.
+  A persona has one challenge open at a time. The place, the Library and the shelf are judged again at the answer.
+- **The save.** `proof::leave` holds the drawing back, the caller saves in the same tick, then `settle` puts it on
+  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed.
+- **The parent right.** A Library copy carries `PlanLicense::LibraryCopy` in the licence field no window shows.
+  `PlanData::may_be_parent` is a Master or a Library copy. Everything else still asks for a Master, so a Library
+  copy is never sold as one and never left on a shelf. A building made from it is washed as any other, so that
+  building's plaque copy is no parent. Saving the copy to a file drops the right too.
+- **Order.** By the two-word name, then by design. The order of arrival is not kept.
+- **Taking down** works while the place is quiet and while no Library stands. After an export, import or fork no
+  maker is recorded, so only the owner can do it.
+- **An ended Place.** A shelf goes only when the world forgets its Place (a removed Hearth's kept days ran out).
+- **The limit still holds.** Whoever draws the same building again has a Plan and a key of their own. The same
+  design is on one shelf only once, but the shelf cannot say who thought of it.
 
 ### 4.1 Deeds
 For each Work the authority keeps a **deed list**: `(DeedKind, part: u8, AuthorKey)`, appended when the thing
