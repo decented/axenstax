@@ -80,24 +80,36 @@ fn check_gifts(w: &WorkDef) -> Result<(), String> {
     let expected = match w.id {
         def::LIGHTHOUSE => GiftKind::QuietNights,
         def::STATION => GiftKind::Junction,
+        def::LIBRARY => GiftKind::Shelf,
         def::AQUEDUCT => GiftKind::Irrigation,
         _ => return Err(format!("{}: unassigned Work id {}", w.name, w.id)),
     };
     if usize::from(w.id) > crate::works_wire::WORKS_PER_PLACE {
         return Err(format!("{}: no WorkView slot for {}", w.name, w.id));
     }
+    // W15: the refusal's line names the Library, so no other Work may ask for a Keep.
+    if w.site.needs_keep != (w.id == def::LIBRARY) {
+        return Err(format!("{}: only the Library needs a Keep", w.name));
+    }
     for gift in [lesser, full] {
-        let valid = gift.kind == expected && match expected {
-            GiftKind::QuietNights => gift.extra_chunks > 0 && gift.beam_blocks > 0 && gift.extra_arches == 0 && gift.reach_chunks == 0,
-            GiftKind::Junction => gift.extra_arches > 0 && gift.extra_chunks == 0 && gift.beam_blocks == 0 && gift.reach_chunks == 0,
-            GiftKind::Irrigation => gift.reach_chunks > 0 && gift.extra_arches == 0 && gift.extra_chunks == 0 && gift.beam_blocks == 0,
+        // The numbers of a gift, in field order: exactly its kind's own are set.
+        let set = [gift.extra_chunks > 0, gift.beam_blocks > 0, gift.extra_arches > 0, gift.reach_chunks > 0, gift.drawings > 0];
+        let own = match expected {
+            GiftKind::QuietNights => [true, true, false, false, false],
+            GiftKind::Junction => [false, false, true, false, false],
+            GiftKind::Irrigation => [false, false, false, true, false],
+            GiftKind::Shelf => [false, false, false, false, true],
         };
+        let valid = gift.kind == expected && set == own;
         if !valid {
             return Err(format!("{}: wrong gift or parameters for {expected:?}", w.name));
         }
     }
     if expected == GiftKind::Irrigation && (lesser.reach_chunks, full.reach_chunks) != (12, 16) {
         return Err(format!("{}: irrigation must reach 12 then 16 chunks", w.name));
+    }
+    if expected == GiftKind::Shelf && (lesser.drawings, full.drawings) != (16, 64) {
+        return Err(format!("{}: the shelf must hold 16 then 64 drawings", w.name));
     }
     Ok(())
 }
@@ -304,8 +316,18 @@ fn works_lint_fails_a_gift_on_the_wrong_work_or_with_the_wrong_reach() {
     assert!(check_gifts(&w).unwrap_err().contains("12 then 16"));
     w.gift_full = lighthouse().gift_full;
     assert!(check_gifts(&w).unwrap_err().contains("Irrigation"));
-    w.id = 3;
+    w.id = 5;
     assert!(check_gifts(&w).unwrap_err().contains("unassigned"));
+    let library = def::work(def::LIBRARY).expect("the Library is bundled");
+    let mut w = library.clone();
+    w.gift_full.as_mut().unwrap().drawings = 16;
+    assert!(check_gifts(&w).unwrap_err().contains("16 then 64"));
+    let mut w = library.clone();
+    w.gift_lesser.as_mut().unwrap().reach_chunks = 12;
+    assert!(check_gifts(&w).unwrap_err().contains("Shelf"));
+    let mut w = library.clone();
+    w.site.needs_keep = false;
+    assert!(check_gifts(&w).unwrap_err().contains("only the Library"));
     let mut lighthouse = lighthouse();
     lighthouse.gift_lesser.as_mut().unwrap().reach_chunks = 16;
     assert!(check_gifts(&lighthouse).unwrap_err().contains("QuietNights"));

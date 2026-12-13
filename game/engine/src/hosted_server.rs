@@ -1229,6 +1229,11 @@ impl HostedServer {
         if host_world == HostWorld::Owned && num_local_players > 0 {
             server.world.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
         }
+        // W15 — a Library is begun only in a world that lives on a Keep, and only this server knows it does.
+        #[cfg(not(target_arch = "wasm32"))]
+        if remote_transport == RemoteTransport::KeepPipe {
+            server.world.works.set_on_keep();
+        }
         match host_world {
             // A world on disk that fails to load is refused here — before the
             // accept thread starts or anything is saved — never replaced by a

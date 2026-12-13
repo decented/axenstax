@@ -2,7 +2,8 @@
 
 A **Great Work** is a big build that a whole place raises together, one stage at a time. A **Lighthouse**
 takes quiet nights beyond the town. A [Station](#the-station) lets more railway lines run. An
-[Aqueduct](#the-aqueduct) helps other settlements grow enough food.
+[Aqueduct](#the-aqueduct) helps other settlements grow enough food. On a Keep, a [Library](#the-library) is
+a home for drawings.
 
 You can raise one on your own with the help of the village’s hands, or work with other people for a bigger
 gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise.
@@ -190,3 +191,33 @@ For a view along the channel, go round the back. Start at either outer corner on
 Walk towards the middle and hold Jump up the steps. Follow the planks and cross the glass a few
 blocks to one side of the lamp. Mind the open edges. The blue water is decorative and you can walk on it.
 
+## The Library
+
+A long hall with tall windows, bookcases and a lit lantern on the roof. Its gift is a shelf for drawings that
+people choose to leave, for anyone who comes by to copy, build and change. The shelf of a lesser Library has room
+for **16** drawings and a full one for **64**.
+
+**It needs a Keep.** A Library should be there when its owner isn't, so you can only begin one in a world that lives
+on a Keep. Anywhere else the Cornerstone says **"A Library needs a Keep to stand on."** If you later open that world
+somewhere else, a Library you have begun or raised is still there.
+
+Choose level ground in your Town, at least two blocks above sea level. The hall takes up **17 blocks east to west and
+13 north to south** and stands 20 tall. Leave three blocks clear all round. The door faces south. The hall has no floor
+of its own, so lay the one you want, level with the ground outside, before you begin.
+
+| Build in order | Dark oak planks | Dark oak logs | Stone | Cobblestone | Glass | Wallpaper | Lanterns |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Reading room | 92 | 80 | 44 | 29 | 73 | 9 Red, 8 Green, 7 Blue | 2 |
+| Roof | 407 | 12 | 40 | – | 10 | – | – |
+| Lantern | 84 | 13 | – | – | 36 | – | – |
+| Total | 583 | 105 | 84 | 29 | 119 | 24 | 2 |
+
+1. Read the price at the Cornerstone. When the Town supplies the wood and stone, bring 119 glass, the 24 Wallpaper,
+   2 Lanterns and two Keystones.
+2. After the reading room, stand outside facing the door. There is a gap at eye level on each side of it. Set one
+   Keystone each, or set one yourself and wait for a villager's hand to help with the other.
+3. Build the roof, then the lantern, and gather at the **Cornerstone** in the middle of the hall. Hold Use. Two hands
+   are enough, and one of them can be the village's.
+4. The lamp lights overhead and the plaque appears on the lectern, in front of the north window.
+
+If the town goes quiet its drawings stay.

@@ -3196,11 +3196,12 @@ against the slice before allocating.
         the drawings and drop `mark` and `maker`; only the world's owner can take those down.
       - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
         save has succeeded. A refused save withdraws it. Open challenges are never saved.
-    - **Layout revision 20 (format 90, Aqueduct).** Great Work id 4 uses the existing `SavedWork.id`
-      in field 69. Id 3 remains reserved for the Library. Format 89 can decode the bytes, but one unknown
+    - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
+      `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
+      the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
       Work fails validation of the entire table. A keeping world would start with no Works and write that
-      loss back on the next save. Every new `world.dat` therefore carries footer 90, even without an
-      Aqueduct. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
+      loss back on the next save. Every new `world.dat` therefore carries footer 90 or later (91 now), even without
+      either. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
       fields with the same encoding and bounds. The earlier footer rows and legacy reader stay in place.
       - **Upgrade and recovery.** Desktop, Android and dedicated servers check both the manual and
         crash-recovery footers before choosing a copy. A damaged format-90 autosave can fall back to a

@@ -324,6 +324,34 @@ fn a_newcomer_with_standing_begins_and_raises_a_lighthouse_with_the_founder_away
     }
 }
 
+/// A Library is offered at the joined stone window only where the server is a Keep's (W15), in both inventory modes;
+/// everyone else is told what it needs, a guest too.
+#[test]
+fn a_joined_stone_offers_a_library_only_on_a_keep() {
+    let needs_keep = crate::works::site::SiteRefusal::NeedsKeep.line();
+    for mode in modes() {
+        let mut world = town();
+        world.set_block(AT.0, AT.1, AT.2, WORK_STONE);
+        earn_standing(&mut world, NEWCOMER);
+        let mut r = Rig::new("library", mode, Some(NEWCOMER), world, &[]);
+        let body = r.open();
+        assert_eq!(refusal(&body, def::LIBRARY).as_deref(), Some(needs_keep), "{mode:?}");
+        assert_eq!(refusal(&body, def::LIGHTHOUSE), None, "{mode:?}");
+        assert_eq!(r.ask(WorkItemOp::Pick(def::LIBRARY)), no(ItemNote::LookAgain), "{mode:?}: and a modified client is refused");
+        assert!(r.world().works.is_empty());
+        r.world().works.set_on_keep();
+        assert_eq!(refusal(&r.open(), def::LIBRARY), None, "{mode:?}: on a Keep");
+        assert_eq!(r.ask(WorkItemOp::Pick(def::LIBRARY)), (true, 0), "{mode:?}");
+        assert_eq!(r.row().id, def::LIBRARY);
+
+        let mut world = town();
+        world.set_block(AT.0, AT.1, AT.2, WORK_STONE);
+        let mut guest = Rig::new("library-guest", mode, None, world, &[]);
+        assert_eq!(refusal(&guest.open(), def::LIBRARY).as_deref(), Some(needs_keep), "{mode:?}: signing in would not help");
+        assert_ne!(refusal(&guest.open(), def::LIGHTHOUSE).as_deref(), Some(needs_keep));
+    }
+}
+
 /// The joiner and three more signed-in joiners hold the stone until it is raised.
 fn raise_together(r: &mut Rig) {
     let feet = r.m.j.hs.server.players[r.m.j.i].player.pos;
