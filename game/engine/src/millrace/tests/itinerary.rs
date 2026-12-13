@@ -121,7 +121,7 @@ fn run(s: &mut GameState, deadlines: [u64; 3]) -> Value {
         let mut changed_at = s.tick_counter;
         while last < until {
             let before = s.autosave_counter;
-            let wait = drive.frame(s, leg);
+            let (wait, save_timings) = crate::save_transaction::rehearsal_timing::frame(|| drive.frame(s, leg));
             if drive.progress(leg) != progress {
                 progress = drive.progress(leg);
                 changed_at = s.tick_counter;
@@ -141,6 +141,7 @@ fn run(s: &mut GameState, deadlines: [u64; 3]) -> Value {
                     "frame_ms": (now - last).as_secs_f64() * 1000.0,
                     "leg": ["rain", "build", "cart"][leg],
                     "tick": s.tick_counter,
+                    "save_timings": save_timings,
                 }));
             }
             samples.push((now - last, wait));

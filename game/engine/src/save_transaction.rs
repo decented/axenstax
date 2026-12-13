@@ -15,6 +15,48 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// Timing collected only by the native rehearsal on its own thread.
+#[cfg(test)]
+pub(crate) mod rehearsal_timing {
+    use std::{cell::RefCell, time::Instant};
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Vec<serde_json::Value>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) struct Span {
+        stage: &'static str,
+        start: Option<Instant>,
+    }
+
+    pub(crate) fn span(stage: &'static str) -> Span {
+        let active = ACTIVE.with(|slot| slot.borrow().is_some());
+        Span { stage, start: active.then(Instant::now) }
+    }
+
+    impl Drop for Span {
+        fn drop(&mut self) {
+            if let Some(start) = self.start {
+                ACTIVE.with(|slot| {
+                    if let Some(log) = slot.borrow_mut().as_mut() {
+                        log.push(serde_json::json!({
+                            "stage": self.stage,
+                            "elapsed_ms": start.elapsed().as_secs_f64() * 1000.0,
+                        }));
+                    }
+                });
+            }
+        }
+    }
+
+    pub(crate) fn frame<T>(play: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+        ACTIVE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+        let result = play();
+        let timings = ACTIVE.with(|slot| slot.take().unwrap_or_default());
+        (result, timings)
+    }
+}
+
 const PREP: &str = ".save-preparing";
 const UNDO: &str = ".save-undo";
 const MAGIC: &[u8] = b"AXUNDO\x01";
@@ -422,6 +464,8 @@ pub(crate) fn write(
     }
     // Avoid syncing thousands of identical chunks on each autosave. Compare
     // the complete record, including the free-cell and authorship data.
+    #[cfg(test)]
+    let sections = rehearsal_timing::span("compare sections");
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
         .chain(keep_air)
@@ -433,11 +477,15 @@ pub(crate) fn write(
             (key, chunk, !same)
         })
         .collect();
+    #[cfg(test)]
+    drop(sections);
     let keys = writes
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))
         .chain(deletes.iter().copied());
     fs::create_dir_all(&chunks).map_err(|e| err(&chunks, e))?;
+    #[cfg(test)]
+    let preparing = rehearsal_timing::span("prepare recovery");
     let journal = match prepare(root, target, keys) {
         Ok(journal) => journal,
         Err(e) => {
@@ -448,8 +496,12 @@ pub(crate) fn write(
         }
     };
     #[cfg(test)]
+    drop(preparing);
+    #[cfg(test)]
     let mut written = 0;
     let apply = || -> Result<(), String> {
+        #[cfg(test)]
+        let _apply = rehearsal_timing::span("write replacement files");
         before_commit(encoded)?;
         if target == Target::Autosave {
             joiner_stage::mark_autosave(root, encoded)?;
@@ -511,6 +563,8 @@ pub(crate) fn write(
             Err(why) => Err(format!("{e}. Recovery pending: {why}")),
         };
     }
+    #[cfg(test)]
+    let _commit = rehearsal_timing::span("finish the transaction");
     finish(root, || {
         // The rename makes these sections live even if the final sync fails.
         // A player who keeps playing can mine one out before the next save.
