@@ -175,14 +175,14 @@ fn footer_86_fixture_opens_in_the_fork_reader_and_the_checkpoint_reader() {
 
 /// Equal field counts do not let an old signed member bypass the exact handover schema.
 #[test]
-fn footer_89_upgrades_losslessly_but_only_90_is_a_current_handover() {
+fn footer_89_upgrades_losslessly_but_only_91_is_a_current_handover() {
     let mut s = save::minimal_world_save_for_tests(1);
     s.player_y = 0.0;
     s.works = blob_of(vec![testing::raised(PLACE, STONE_AT)]);
     wsave::neutralise(&mut s.works);
     assert_eq!(field_rows(&s).len(), 1);
     let body = bincode::serialize(&s).unwrap();
-    let mut old = body.clone();
+    let mut old = save::body_before_library_shelves(&body);
     old.extend_from_slice(&footer_bytes(89));
     let refused = crate::handover::checkpoint::decode_world_for_tests(&old).err().expect("old checkpoint");
     assert!(refused.contains("exact current save footer"), "{refused}");

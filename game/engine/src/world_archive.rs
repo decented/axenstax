@@ -1176,7 +1176,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_90_without_credits() {
+    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_91_without_credits() {
         use crate::save_format::{footer_bytes, split_save_footer};
         use crate::works::{save as works, testing};
 
@@ -1184,7 +1184,7 @@ pub(crate) mod tests {
         let work = testing::raised(crate::places::state::PlaceKey::new(0, 0), (8, 80, 8));
         assert!(!work.keys().is_empty());
         save.works = works::encode(&testing::field(vec![work.clone()]));
-        let mut old = bincode::serialize(&save).unwrap();
+        let mut old = crate::save::body_before_library_shelves(&bincode::serialize(&save).unwrap());
         old.extend_from_slice(&footer_bytes(89));
         let blob = archive_with_world_dat(&WorldMeta::new("Harbour"), &old);
         let (_, local, _) = unpack_world_to_play(&blob, &mut World::new()).unwrap();

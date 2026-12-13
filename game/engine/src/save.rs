@@ -5764,6 +5764,16 @@ pub(crate) fn body_before_works(body: &[u8]) -> Vec<u8> {
     body[..body.len() - field.len()].to_vec()
 }
 
+/// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 71 (the Libraries'
+/// shelves) wrote, the first 70 fields (footers 89 and 90).
+#[cfg(test)]
+pub(crate) fn body_before_library_shelves(body: &[u8]) -> Vec<u8> {
+    let save: WorldSave = bincode::deserialize(body).expect("a body this build wrote");
+    let field = bincode::serialize(&save.library_shelves).expect("field 71 encodes");
+    assert!(body.ends_with(&field), "field 71 is the last field of the body");
+    body[..body.len() - field.len()].to_vec()
+}
+
 /// Test fixtures: a `world.dat` body this build wrote, cut back to what a build before field 68 (Tier 3
 /// S12a's `gates`) wrote, the first 67 fields (footer 81).
 #[cfg(test)]

@@ -29,8 +29,8 @@ use crate::world::World;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proof;
 pub mod save;
-pub mod take;
-pub mod view;
+pub(crate) mod take;
+pub(crate) mod view;
 
 /// The drawings a lesser Library holds.
 pub const LESSER_DRAWINGS: usize = 16;

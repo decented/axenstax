@@ -686,13 +686,13 @@ mod tests {
         let dir = world_dir("w");
         let manual = dir.join("world.dat");
         let original = fs::read(&manual).unwrap();
-        let mut old = split_save_footer(&original).0.to_vec();
+        let mut old = crate::save::body_before_library_shelves(split_save_footer(&original).0);
         old.extend_from_slice(&footer_bytes(89));
         fs::write(&manual, &old).unwrap();
         written_ago(&manual, 120);
 
         // The first autosave upgrades its own copy only. Lose the last byte of
-        // field 70 but leave the footer intact, so the strict reader must refuse it.
+        // the newest field but leave the footer intact, so the strict reader must refuse it.
         crate::save::autosave_world("w", &w, &seats, 77, &[], &[], None, None).unwrap();
         let auto = dir.join("autosave/world.dat");
         let mut damaged = fs::read(&auto).unwrap();
@@ -731,8 +731,9 @@ mod tests {
         let auto = dir.join("autosave/world.dat");
         let bytes = fs::read(&manual).unwrap();
         let body = split_save_footer(&bytes).0;
+        let older = crate::save::body_before_library_shelves(body);
         for (known, future) in [(&manual, &auto), (&auto, &manual)] {
-            fs::write(known, [body, &footer_bytes(89)].concat()).unwrap();
+            fs::write(known, [older.as_slice(), &footer_bytes(89)].concat()).unwrap();
             fs::write(future, [body, &footer_bytes(SAVE_FORMAT_VERSION + 1)].concat()).unwrap();
             // Even an apparently stale future save must block the open and stale-copy clear.
             written_ago(future, 120);
