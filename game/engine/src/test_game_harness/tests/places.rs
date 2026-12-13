@@ -2521,6 +2521,23 @@ fn game_harness_the_site_board_owns_its_controllers_scroll_and_back() {
     hg.frames(1);
     assert_eq!(held_count(&hg, 0), Some(4), "scrolling cannot drop a block");
 
+    let cell = (board[0], board[1], board[2]);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::DPadDown, false);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::North, true);
+    hg.frames(1);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::North, false);
+    hg.frames(24);
+    hg.state.gamepad.press_a_for_test(1);
+    hg.frames(1);
+    assert!(hg.state.world.site_boards[&cell].tasks.iter().all(|task| !task.done));
+    hg.state.gamepad.release_a_for_test(1);
+    hg.state.gamepad.press_a_for_test(0);
+    hg.frames(1);
+    let tasks = &hg.state.world.site_boards[&cell].tasks;
+    assert!(tasks[0].done, "the board's controller ticks its selected job");
+    assert!(tasks[1..].iter().all(|task| !task.done));
+    hg.state.gamepad.release_a_for_test(0);
+
     hg.state.gamepad.press_b_for_test(1);
     hg.frames(1);
     assert!(hg.state.players[0].open_site_board.is_some(), "another seat cannot close the board");
