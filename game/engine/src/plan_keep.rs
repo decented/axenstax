@@ -20,8 +20,8 @@
 //!
 //! **Retiring** (decision 4): a binding never outlives its plaque block. `World::set_block` retires a cell
 //! ([`retire_cell`]: binding, lineage row and generated flag) whenever a plaque block leaves it or arrives at
-//! it, and [`sweep`], each machine step, drops a binding or row whose loaded cell holds no plaque. A body no
-//! binding names is dropped at once.
+//! it, and [`sweep`], each machine step, drops a binding or row whose loaded cell holds no plaque. A body neither
+//! a binding nor a Library's shelf (`works::library_shelf`) names is dropped at once.
 
 use crate::plan::PlanData;
 use crate::plan_builds::PlanHash;
@@ -73,6 +73,8 @@ pub struct PlaquePlan {
 pub struct PlanKeep {
     bodies: BTreeMap<[u8; 32], Box<[u8]>>,
     plaques: BTreeMap<Cell, PlaquePlan>,
+    /// The Libraries' shelves (Spec W §3.7a). They share these bodies: one stays while a plaque or a shelf names it.
+    shelves: crate::works::library_shelf::Shelves,
     role: KeepRole,
     /// What a save held when this world was restored asleep, after the wash at rest: carried, and saved back
     /// (`plan_keep_save::capture`), `None` included: byte for byte when the wash dropped nothing, the washed
@@ -140,6 +142,7 @@ impl PlanKeep {
         self.changed();
         self.bodies.clear();
         self.plaques.clear();
+        self.shelves = Default::default();
         self.carried = None;
         self.verified.clear();
         self.costs.map().clear();
@@ -213,15 +216,56 @@ impl PlanKeep {
         self.plaques.insert(cell, binding);
     }
 
-    /// Drop the binding at `cell`, and its body when no other binding names it.
+    /// Drop the body under `marker` unless a plaque's binding or a Library's shelf still names it.
+    fn drop_unnamed(&mut self, marker: &[u8; 32]) {
+        if !self.plaques.values().any(|p| p.marker == *marker) && !self.shelves.names_body(marker) {
+            self.bodies.remove(marker);
+            self.verified.remove(marker);
+        }
+    }
+
+    /// Drop the binding at `cell`, and its body when nothing else names it.
     fn unbind(&mut self, cell: Cell) {
         self.changed();
-        if let Some(old) = self.plaques.remove(&cell)
-            && !self.plaques.values().any(|p| p.marker == old.marker)
-        {
-            self.bodies.remove(&old.marker);
-            self.verified.remove(&old.marker);
+        if let Some(old) = self.plaques.remove(&cell) {
+            self.drop_unnamed(&old.marker);
         }
+    }
+
+    /// The Libraries' shelves.
+    pub(crate) fn shelves(&self) -> &crate::works::library_shelf::Shelves {
+        &self.shelves
+    }
+
+    /// The Libraries' shelves, for their own rules. A drawing is put on or taken off only through [`Self::shelve`]
+    /// and [`Self::unshelve`], which keep its body in step.
+    pub(crate) fn shelves_mut(&mut self) -> &mut crate::works::library_shelf::Shelves {
+        &mut self.shelves
+    }
+
+    /// Put `drawing` on the shelf at `at`, writing `bytes` under the body it names.
+    pub(crate) fn shelve(
+        &mut self,
+        at: crate::works::library_shelf::ShelfAt,
+        drawing: crate::works::library_shelf::Drawing,
+        bytes: Box<[u8]>,
+    ) {
+        self.store_raw(drawing.body, bytes);
+        self.shelves.put(at, drawing);
+    }
+
+    /// Take the drawing of `design` off the shelf at `at`, with its body's bytes; the body goes when nothing else
+    /// names it.
+    pub(crate) fn unshelve(
+        &mut self,
+        at: crate::works::library_shelf::ShelfAt,
+        design: &[u8; 32],
+    ) -> Option<(crate::works::library_shelf::Drawing, Box<[u8]>)> {
+        let drawing = self.shelves.remove(at, design)?;
+        self.changed();
+        let bytes = self.bodies.get(&drawing.body).cloned().unwrap_or_default();
+        self.drop_unnamed(&drawing.body);
+        Some((drawing, bytes))
     }
 
     /// Bind `cell` to `marker`, storing `bytes` under it (always written: the stored bytes may be damaged).
@@ -233,13 +277,14 @@ impl PlanKeep {
         self.plaques.insert(cell, PlaquePlan { marker, generated });
     }
 
-    /// Drop the body under `marker` and every binding that names it (a stored body that failed its checks
-    /// when used, decision 2).
+    /// Drop the body under `marker`, every binding and every shelved drawing that names it (a stored body that
+    /// failed its checks when used, decision 2).
     pub(crate) fn drop_body(&mut self, marker: &[u8; 32]) {
         self.changed();
         self.bodies.remove(marker);
         self.verified.remove(marker);
         self.plaques.retain(|_, p| p.marker != *marker);
+        self.shelves.forget_body(marker);
     }
 }
 
@@ -649,7 +694,7 @@ pub fn bind(world: &mut World, cell: Cell, award: &PlanData, generated: bool) ->
 /// The bytes a bind of `award` (whose marker is `marker`) writes: the engine's own deflated store encoding,
 /// taken from the shipped set when it is one of those. The one source of those bytes, for [`bind`] and for
 /// what admission charges ([`would_fit`]), so the two cannot disagree.
-fn bytes_for(award: &PlanData, marker: &[u8; 32]) -> Box<[u8]> {
+pub(crate) fn bytes_for(award: &PlanData, marker: &[u8; 32]) -> Box<[u8]> {
     crate::plan_wash::shipped_awards().get(marker).cloned().unwrap_or_else(|| deflate(&encode(award)))
 }
 

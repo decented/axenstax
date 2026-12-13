@@ -91,6 +91,8 @@ pub enum JoinedStone {
 pub enum JoinedPlaque {
     Send(WorkItemOp),
     Arm(u8),
+    /// Open the Library's shelf.
+    Shelf,
 }
 
 /// Read a joined plaque window's outcome against the `body` it was drawn from, under `offer`.
@@ -103,6 +105,7 @@ pub fn joined_outcome(body: &crate::works::plaque::WorkBody, offer: u32, outcome
         }
         PlaqueOutcome::Garland => Some(JoinedPlaque::Send(WorkItemOp::ThankWork)),
         PlaqueOutcome::Hang(from) => slot_of(body.thanks.iter().map(|t| t.from.clone()), from).map(JoinedPlaque::Arm),
+        PlaqueOutcome::Shelf => Some(JoinedPlaque::Shelf),
         PlaqueOutcome::InProgress | PlaqueOutcome::Closed => None,
     }
 }
@@ -123,6 +126,7 @@ pub fn title(target: WorkTarget) -> &'static str {
         WorkTarget::Stone(_) => crate::works_ui::TITLE,
         WorkTarget::Plaque(_) => "Work Plaque",
         WorkTarget::Ribbon(_) => "Ribbon",
+        WorkTarget::Shelf(_) => crate::works_shelf_ui::TITLE,
     }
 }
 
@@ -236,13 +240,24 @@ impl GameState {
 
     /// Joined seat `pidx` uses a Great Works block: its window opens and asks the server (seat 0 is the connection's).
     pub(crate) fn open_joined_work(&mut self, pidx: usize, target: WorkTarget) {
-        self.players[pidx].open_joined_work = Some(target);
-        if pidx == 0 {
-            if let Some(rc) = self.remote_client.as_mut() {
-                rc.open_work(target);
-            }
-            self.release_cursor();
+        if pidx != 0 {
+            // The window is the connection's, which is seat 0's.
+            self.toast = Some((crate::works_shelf_game::FIRST_VISITOR.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
+            return;
         }
+        if matches!(target, WorkTarget::Shelf(_)) {
+            // A copy read in one opening is taken only in it (`PlayerSlot::copy_window`).
+            self.players[pidx].plaque_opening = self.players[pidx].plaque_opening.wrapping_add(1);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.works_windows.shelf.said = None;
+            }
+        }
+        self.players[pidx].open_joined_work = Some(target);
+        if let Some(rc) = self.remote_client.as_mut() {
+            rc.open_work(target);
+        }
+        self.release_cursor();
     }
 
     /// Seat `pidx`'s joined window closes: the server is told once.
@@ -263,7 +278,7 @@ impl GameState {
         let block = self.world.get_block(c[0], c[1], c[2]);
         let kind = match target {
             WorkTarget::Stone(_) => crate::block::WORK_STONE,
-            WorkTarget::Plaque(_) => crate::block::WORK_PLAQUE,
+            WorkTarget::Plaque(_) | WorkTarget::Shelf(_) => crate::block::WORK_PLAQUE,
             WorkTarget::Ribbon(_) => crate::block::RIBBON,
         };
         !self.players[pidx].is_dead()
@@ -332,8 +347,15 @@ impl GameState {
                     self.capture_cursor();
                     self.toast = Some((crate::works_plaque_game::ARMED_TOAST.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(4)));
                 }
+                Some(JoinedPlaque::Shelf) => self.open_joined_work(pidx, WorkTarget::Shelf(plaque)),
                 None => {}
             }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let WorkTarget::Shelf(plaque) = target
+            && self.draw_joined_shelf(plaque, viewport)
+        {
             return;
         }
         if let WorkTarget::Stone(stone) = target
@@ -434,7 +456,7 @@ pub fn joined_plaque_stone(
     places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
     target: WorkTarget,
 ) -> Option<[i32; 3]> {
-    let WorkTarget::Plaque(c) = target else { return None };
+    let (WorkTarget::Plaque(c) | WorkTarget::Shelf(c)) = target else { return None };
     view_works(places)
         .into_iter()
         .find(|(stone, id, _)| crate::works::plaque::plaque_cell_of(*id, (stone[0], stone[1], stone[2])) == Some((c[0], c[1], c[2])))
@@ -513,7 +535,7 @@ mod tests {
     #[test]
     fn a_stale_plaque_op_whose_plaque_has_gone_still_says_look_again() {
         use crate::item_actions::ItemNote;
-        for op in [WorkItemOp::Thank { offer: 1, to_slot: 0, part: 0 }, WorkItemOp::ThankWork, WorkItemOp::HangRibbon { offer: 1, thanks_slot: 0, cell: [0; 3], face: 0 }] {
+        for op in [WorkItemOp::Thank { offer: 1, to_slot: 0, part: 0 }, WorkItemOp::ThankWork, WorkItemOp::HangRibbon { offer: 1, thanks_slot: 0, cell: [0; 3], face: 0 }, WorkItemOp::TakeDown { offer: 1, slot: 0 }] {
             assert!(op.at_plaque(), "{op:?}");
             assert_eq!(work_note_toast(ItemNote::LookAgain, op.at_plaque()), Some("The plaque changed. Open it again."));
         }

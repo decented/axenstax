@@ -66,6 +66,8 @@ pub struct Quote {
 pub struct Verified {
     pub seq: u32,
     pub cell: [i32; 3],
+    /// The drawing asked for, when it was a Library's shelf that was asked.
+    pub shelf: Option<[u8; 32]>,
     pub quote: Quote,
     pub body: PlanData,
     /// A marked body's verified mark row (its key, signature and checked ancestors), kept through the take so a
@@ -90,6 +92,7 @@ enum Phase {
 struct OpenRead {
     seq: u32,
     cell: [i32; 3],
+    shelf: Option<[u8; 32]>,
     generation: u64,
     opening: u64,
     started: u64,
@@ -126,11 +129,12 @@ impl PlanReadClient {
     /// Tests only: the game opens in the window's opening (`open_in`).
     #[cfg(test)]
     pub fn open(&mut self, cell: [i32; 3], now: u64, generation: u64) -> PlanBodyRequest {
-        self.open_in(cell, now, generation, 0)
+        self.open_in(cell, None, now, generation, 0)
     }
 
-    /// [`Self::open`] in the plaque window's opening `opening` (`PlayerSlot::plaque_opening`).
-    pub fn open_in(&mut self, cell: [i32; 3], now: u64, generation: u64, opening: u64) -> PlanBodyRequest {
+    /// A read of the plaque at `cell`, or with `shelf` of that drawing in the Library whose Work Plaque is at `cell`, made in
+    /// the window opening `opening` (`PlayerSlot::plaque_opening`).
+    pub fn open_in(&mut self, cell: [i32; 3], shelf: Option<[u8; 32]>, now: u64, generation: u64, opening: u64) -> PlanBodyRequest {
         if let Some(old) = self.open.take() {
             self.cancels.push(old.seq);
         }
@@ -138,8 +142,8 @@ impl PlanReadClient {
         self.next_seq = self.next_seq.wrapping_add(1).max(1);
         let seq = self.next_seq;
         self.stopped = None;
-        self.open = Some(OpenRead { seq, cell, generation, opening, started: now, heard: now, quote: None, marked: false, phase: Phase::AwaitHead });
-        PlanBodyRequest { seq, cell }
+        self.open = Some(OpenRead { seq, cell, shelf, generation, opening, started: now, heard: now, quote: None, marked: false, phase: Phase::AwaitHead });
+        PlanBodyRequest { seq, cell, shelf }
     }
 
     /// Drop the open read and any verified body (nothing stored, nothing sent); the window's quote goes too.
@@ -230,17 +234,19 @@ impl PlanReadClient {
             // Tier 3 S6b-2 (§9, §R.3): file form exactly, admitted, marked, the head's marker; its row kept (F1).
             bytes
                 .and_then(|bytes| crate::bounded::decode::<crate::plan_file::Incoming>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
-                .and_then(|incoming| crate::plan_copy::receive_marked_rows(incoming, quote.marker))
+                .and_then(|incoming| crate::plan_copy::receive_marked_rows(incoming, quote.marker, open.shelf.is_some()))
                 .map(|(body, row)| (body, Some(row)))
         } else {
             bytes
                 .and_then(|bytes| crate::bounded::decode::<PlanData>(&bytes, MAX_BODY, crate::bounded::Trailing::Reject).ok())
-                .filter(|body| crate::plan::marker(body) == quote.marker && crate::plan_copy::is_canonical_copy(body))
+                .filter(crate::plan_copy::is_canonical_copy)
+                .map(|body| crate::plan_copy::as_held(body, open.shelf.is_some()))
+                .filter(|body| crate::plan::marker(body) == quote.marker)
                 .map(|body| (body, None))
         };
         match body {
             Some((body, row)) => {
-                self.verified = Some(Verified { seq: open.seq, cell: open.cell, quote, body, row, generation: open.generation, at: now, opening: open.opening })
+                self.verified = Some(Verified { seq: open.seq, cell: open.cell, shelf: open.shelf, quote, body, row, generation: open.generation, at: now, opening: open.opening })
             }
             None => {
                 // Fix round 3: the host made an offer for it; tell it to go.
@@ -307,6 +313,11 @@ impl PlanReadClient {
     /// The plaque an open read is reading.
     pub fn reading(&self) -> Option<[i32; 3]> {
         self.open.as_ref().map(|o| o.cell)
+    }
+
+    /// The shelf's drawing being read, or read and waiting for its take.
+    pub fn reading_drawing(&self) -> Option<[u8; 32]> {
+        self.open.as_ref().and_then(|o| o.shelf).or(self.verified.as_ref().and_then(|v| v.shelf))
     }
 
     /// The checked body, waiting for its take.

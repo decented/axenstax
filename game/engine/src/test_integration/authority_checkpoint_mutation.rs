@@ -125,6 +125,7 @@ save_fields! {
         }),
         works: |s| s.works = crate::works::save::encode(&crate::works::testing::field(vec![crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (4, 64, 4))])),
         sign_writers: |s| s.sign_writers.push(crate::save::SavedSignWriter { x: 4, y: 64, z: 4, writer: crate::writing::Writer::Persona([7; 32]) }),
+        library_shelves: |s| s.library_shelves = Some(crate::plan_tables::SavedTable { rows: vec![5, 6] }),
     ],
 }
 

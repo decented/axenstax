@@ -1,8 +1,8 @@
 //! Tier 3 S9-3 — the client's half of the Foundation Stone window (plan §S9-3): opening it from a local seat's Use,
 //! keeping it its seat's while it is open (`works::holder::Holder`), the pick, and closing it.
 //!
-//! Only a local seat opens it (standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat is told
-//! "Great Works are raised on the host's own screen for now." (`works::joined_use_refusal`) until S9-9. The window
+//! Only a local seat opens it (standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat's window is
+//! `works_join_game`'s. The window
 //! reads the world it plays in (the host's lent world on a lending host, which is the authority's) and writes the
 //! pick there through `works::pick::commit_local`.
 
@@ -42,6 +42,9 @@ pub struct WorksWindows {
     /// S9-9 piece 3 — a joined client's last-seen Work states from `PlaceView.works` (stone, state), to see a Work
     /// turn raised (`works_join_game::newly_raised`). Bounded by the views in interest (four Works each).
     pub joined_seen: Vec<([i32; 3], u8)>,
+    /// Seat 0 at a Library's shelf: its own drawings, and one on its way there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub shelf: crate::works_shelf_client::ShelfDesk,
 }
 
 /// A joined seat's armed Ribbon (S9-9 piece 2b): dropped when its view's opening or offer changes, at death, at a
@@ -62,6 +65,10 @@ impl WorksWindows {
         self.joined_hold = None;
         self.joined_ribbon = None;
         self.joined_seen.clear();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.shelf = Default::default();
+        }
     }
 }
 

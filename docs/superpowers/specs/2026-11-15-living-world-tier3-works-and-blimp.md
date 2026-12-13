@@ -648,10 +648,10 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
-#### 3.7a The Library's shelf (W16, not built)
+#### 3.7a The Library's shelf (W16; built, "As built" at the end of §3.7 and here)
 
 A plaque already lets anyone copy the Plan behind a building. It cannot outlast the building, and its copy cannot
 become the parent of a new drawing. The Library adds those two things. It takes nothing automatically.
@@ -680,12 +680,17 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
    is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
 
-Still to settle in the build plan: how a Keep checks that the person at the Library is the maker, using the check that
-already credits a joined capture. A changed client can claim a drawing it did not make. Say so in the limits and never
-describe the shelf as proof of authorship.
+**How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
+keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
+"Show this is mine" does (`plan_claim`), under a message domain of its own so neither signature passes as the other.
+The Keep checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
+A copy does not carry the secret, so its holder cannot leave it. A Plan captured while signed out has no kept secret
+and cannot be left. Taking a drawing down asks for the same proof, or the persona recorded with the drawing.
 
-Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
-and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
+The limit: a key proves who captured this Plan, not who thought of the building. Anyone can measure a building they can
+reach and draw it themselves. Never describe the shelf as proof of an idea's origin.
+
+Each Work has its own definition file and an "As built" note here. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
 the seam S1 builds (with an empty halo list; S9 fills it), which returns the source Place, so no call site changes
 when it lands: a safe footprint
 wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
@@ -711,6 +716,87 @@ stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plan
 `GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
 `places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
+
+**As built (the authority's side, 2026-12-13).** `works/library_shelf.rs` holds the rules, `library_shelf/proof.rs`
+the maker's proof and `library_shelf/save.rs` the save. The window and the wire follow below.
+
+- **Where it lives.** A shelf is a row per drawing inside the Plan keep. The washed bodies are the keep's own, so a
+  body stays while a plaque or a shelf names it and its 12 MiB share covers both. The rows are `WorldSave` field 71
+  (Spec 02).
+- **The proof.** Domain `AxeNStax/plan-shelf/v1`, over the act (leave or take down), a one-use nonce, the mark, the
+  design hash, the world session, the Place and its incarnation, and the persona. A wrong answer uses the nonce up.
+  A persona has one challenge open at a time. The place, the Library and the shelf are judged again at the answer.
+- **The save.** `proof::leave` holds the drawing back, the caller saves in the same tick, then `settle` puts it on
+  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed.
+- **The parent right.** A Library copy carries `PlanLicense::LibraryCopy` in the licence field no window shows.
+  `PlanData::may_be_parent` is a Master or a Library copy. Everything else still asks for a Master, so a Library
+  copy is never sold as one and never left on a shelf. A building made from it is washed as any other, so that
+  building's plaque copy is no parent. Saving the copy to a file drops the right too.
+- **Order.** By the two-word name, then by design. The order of arrival is not kept.
+- **Taking down** works while the place is quiet and while no Library stands. After an export, import or fork no
+  maker is recorded, so only the owner can do it.
+- **An ended Place.** A shelf goes only when the world forgets its Place (a removed Hearth's kept days ran out).
+- **The limit still holds.** Whoever draws the same building again has a Plan and a key of their own. The same
+  design is on one shelf only once, but the shelf cannot say who thought of it.
+
+**As built (the window and the wire, 2026-12-13; protocol 121, Spec 04 §4.2l).** A raised Library's Work Plaque shows
+**Look at the drawings** under its guide. The button opens the shelf.
+
+- **What it shows.** Each drawing's two-word name and the one it was drawn after; the price of a copy ("Free here" or
+  1 Blueprint Paper); how many drawings the shelf has room for. A quiet place says so above the list. It names nobody
+  and counts no copies. `library_shelf/view.rs` builds it for a local seat and for packet 85 alike.
+- **A copy** takes a plaque copy's path: the same read, offer, payment, refused-marks check and grant, with the shelf's
+  drawing for its body. The host judges the whole of it again at the take. The licence is not sent: the client asked a
+  shelf, so it marks what arrives as a Library copy. It may then be the parent of a capture.
+- **Leaving** lists only the Masters in the bag that this persona drew on this computer, with rule 1's words above the
+  buttons, and nothing while the place is quiet or the shelf is full. The body goes up, the host sends its challenge, and
+  the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
+  it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
+- **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
+- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
+  server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world
+  on their own computer, or pairs. Nothing on the wire says who the owner is.
+- **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
+  Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
+  "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
+  leaves nothing.
+- **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
+  visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
+  there by its maker is saved with everything else at the next save.
+- **Known limit.** The Plan comparison window still asks for a Master, so it does not compare a building with a Library
+  copy.
+- **Not built.** Taking down by proof as a second persona is a rule of the authority's with no button and no message. The
+  shelf says nothing about who thought of a design, and must never be described as if it did.
+
+**As built (S18, the building, 2026-12-13): the Library (id 3).** The Work and the room on its shelf. The drawings and
+the shelf's window are §3.7a's.
+- **The hall.** `assets/works/library.json`: 17 x 13 (the long side east to west) and 20 layers, three stages. **Reading
+  room** (stone walls on a cobblestone course, dark oak posts, tall windows, the door three wide in the south side,
+  bookcases along the north wall and the ends; Build, then **Keystones 2**, at eye level each side of the door with a low
+  bookcase behind to aim at). **Roof** (dark oak, stepping up to a ridge, open inside; Build). **Lantern** (a glass lantern
+  over the middle of the hall; Build, then **Raise 2**). The books are Red, Green and Blue Wallpaper, 24 in all; no new
+  block. There is no floor: the ground inside stays as the builders made it, level with the door, so nobody has to jump to
+  go in. The Cornerstone stands in the middle of the hall and the lamp at `[0, 14, 0]`.
+- **Where the shelf is read.** The plaque is set at `[0, 1, -3]`, on a lectern in front of the north window, the first
+  thing seen from the door. `works::library_gen` makes the Plans (`#[ignore] regenerate_library_plans`), and its tests walk
+  a visitor in.
+- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_keep`. The lint allows `needs_keep` on the Library
+  alone, because the refusal names it.
+- **On a Keep.** Only the server a Keep runs (`--keep-world`, `HostedServer::start_keep_world`) marks its world
+  (`Works::on_keep`). The mark is never saved or sent. `site::check` asks first, so `works::pick`, the local window and the
+  joined one (packet 85's `choices`) all answer "A Library needs a Keep to stand on." A guest is told that too, not to sign
+  in, which would not help.
+- **The same world opened elsewhere.** Only beginning a Library asks for a Keep. One under way goes on and one raised
+  stands, with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone there, another
+  cannot be begun until the world is back on a Keep.
+- **The shelf's room.** Gift kind **`Shelf`**, `drawings` 16 (lesser) and 64 (full). `works::library::standing(world,
+  place)` gives `Shelf { capacity, alive }` for the Library that stands, and `None` when none does. A quiet place changes
+  only `alive` (rule 7). `None` is never a reason to drop a kept drawing: the Library may be broken, or its Cornerstone's
+  chunk not loaded.
+- **Not built.** Raising a lesser Work again as a full one (§3.5) is not built for any Work, so a lesser Library stays at
+  16 for now.
+- **Save and wire.** Field 69 and slot 2 of `PlaceView.works` carry it with no change of shape. Format 91 (the shelves' field) and protocol
+  121, both unreleased, stand for ids 3 and 4 together (Spec 02, Spec 04).
 
 ## 4. Who did what (W6, W12)
 

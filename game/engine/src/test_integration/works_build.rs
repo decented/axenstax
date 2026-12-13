@@ -96,7 +96,7 @@ pub(super) fn site_world() -> World {
     w
 }
 
-pub(super) fn actor(seat: u8, persona: Option<[u8; 32]>) -> Actor {
+pub(crate) fn actor(seat: u8, persona: Option<[u8; 32]>) -> Actor {
     Actor { key: keys::local(usize::from(seat), persona), standing: AuthorKey::Local(seat) }
 }
 

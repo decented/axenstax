@@ -21,7 +21,7 @@ use crate::world::{FaceAttachment, World};
 const Y: i32 = 70;
 
 /// A fresh, empty data root for secrets files.
-pub(super) fn root(tag: &str) -> PathBuf {
+pub(crate) fn root(tag: &str) -> PathBuf {
     let mut n = [0u8; 8];
     getrandom::fill(&mut n).unwrap();
     let root = std::env::temp_dir().join(format!("axenstax-plan-tables-{tag}-{}-{}", std::process::id(), hex::encode(n)));
@@ -35,7 +35,7 @@ pub(super) fn files_under(dir: &std::path::Path) -> usize {
 }
 
 /// A persona's x-only key, from a local key pair.
-pub(super) fn persona() -> [u8; 32] {
+pub(crate) fn persona() -> [u8; 32] {
     nostr::Keys::generate().public_key().to_bytes()
 }
 
@@ -71,8 +71,14 @@ pub(super) fn commit(
     result
 }
 
+/// [`capture`] of a row `n` long: each (`n`, `top`) is a design of its own.
+pub(crate) fn capture_row(w: &mut World, x0: i32, n: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
+    let pending = lay(w, x0, n, top);
+    commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, root, owner).committed_plan
+}
+
 /// A capture of a fresh shape at `x0`, by `owner`.
-pub(super) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
+pub(crate) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
     let pending = lay(w, x0, 2, top);
     commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, root, owner).committed_plan
 }

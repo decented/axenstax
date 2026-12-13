@@ -410,7 +410,7 @@ fn ordered_park_a_queued_upload_head_is_extracted_at_the_precommit() {
 fn ordered_park_a_cancel_behind_its_read_request_keeps_its_place() {
     let mut p = pair("park-plan-cancel");
     awaiting(&mut p);
-    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0] };
+    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0], shelf: None };
     let cancel = crate::plan_body_wire::PlanBodyCancel { seq: 1 };
     p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &request));
     p.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &cancel));

@@ -309,8 +309,13 @@ pub fn take_local(
 /// mark the copy carries (native: `plan_file::vouched_for`; the web reads no marks); an unmarked copy carries
 /// none. A shipped award (a village's) holds no typed title and is handed out as it is kept.
 pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanData) -> PlanData {
+    with_mark(world, world.architect_plaques.get(&cell).and_then(|p| p.mark), body)
+}
+
+/// [`with_plaque_mark`] for a mark key `key` wherever it was recorded: a plaque's row, or a Library shelf's.
+pub(crate) fn with_mark(world: &World, key: Option<MarkKey>, body: PlanData) -> PlanData {
     let design = crate::plan_wash::design_hash(&body);
-    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark).filter(|&key| {
+    let key = key.filter(|&key| {
         let mut marked = body.clone();
         marked.set_mark(key);
         let marked_design = crate::plan_wash::design_hash(&marked);
@@ -334,7 +339,8 @@ pub(crate) fn with_plaque_mark(world: &World, cell: (i32, i32, i32), body: PlanD
 /// Tier 3 S6b-2 (§9, §R.3) — what a joined seat is handed for the kept body at a plaque: marked when this world
 /// vouches for the plaque row's mark (`plan_file::vouched_for`: the row names this design and its signature checks
 /// out), the canonical unmarked copy otherwise. A marked copy's body travels in file form exactly (no key); the key
-/// and signature travel only in `incoming.mark`, and `admitted` is what `plan_file::admit` makes of it.
+/// and signature travel only in `incoming.mark`, and `admitted` is what `plan_file::admit` makes of it. `key` is the mark
+/// recorded where the body is kept: a plaque's row, or a Library shelf's.
 #[cfg(not(target_arch = "wasm32"))]
 // Built once per read and moved straight into the send: boxing the marked variant buys nothing.
 #[allow(clippy::large_enum_variant)]
@@ -356,9 +362,8 @@ pub(crate) struct JoinedCopyId {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn joined_copy(world: &World, cell: (i32, i32, i32), body: PlanData) -> JoinedCopy {
+pub(crate) fn joined_copy(world: &World, key: Option<MarkKey>, body: PlanData) -> JoinedCopy {
     let design = crate::plan_wash::design_hash(&body);
-    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark);
     if let (Some(mark), ancestors) = crate::plan_file::vouched_for(&design, key, &world.plan_tables) {
         let incoming =
             crate::plan_file::Incoming { plan: crate::plan_file::file_form(&body, &ancestors), mark: Some(mark), ancestors };
@@ -371,24 +376,34 @@ pub(crate) fn joined_copy(world: &World, cell: (i32, i32, i32), body: PlanData) 
     JoinedCopy::Unmarked(canonical_copy(&body))
 }
 
+/// Both ends of packet 81 call this for a body just checked: a copy asked of a Library's shelf says so
+/// (`PlanLicense::LibraryCopy`), so its holder cannot leave it as their own. The body on the wire never carries it.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn joined_copy_id(c: &JoinedCopy) -> JoinedCopyId {
+pub(crate) fn as_held(mut body: PlanData, from_shelf: bool) -> PlanData {
+    if from_shelf {
+        body.license = crate::plan::PlanLicense::LibraryCopy;
+    }
+    body
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn joined_copy_id(c: &JoinedCopy, from_shelf: bool) -> JoinedCopyId {
+    let marker = |body: &PlanData| if from_shelf { crate::plan::marker(&as_held(body.clone(), true)) } else { crate::plan::marker(body) };
     match c {
-        JoinedCopy::Unmarked(body) => JoinedCopyId { marker: crate::plan::marker(body), mark: None, ancestry: ancestry_digest(&[]) },
+        JoinedCopy::Unmarked(body) => JoinedCopyId { marker: marker(body), mark: None, ancestry: ancestry_digest(&[]) },
         JoinedCopy::Marked { incoming, admitted } => JoinedCopyId {
-            marker: crate::plan::marker(admitted),
+            marker: marker(admitted),
             mark: incoming.mark.as_ref().map(mark_digest),
             ancestry: ancestry_digest(&incoming.ancestors),
         },
     }
 }
 
-/// The mark and ancestry fields of [`joined_copy_id`] for a body of design `design` at `cell` now, without
-/// building the copy: the live recheck's cheap form when the plaque still binds the same kept body (one
+/// The mark and ancestry fields of [`joined_copy_id`] for a body of design `design` whose recorded mark is `key` now,
+/// without building the copy: the live recheck's cheap form when the same kept body is still there (one
 /// `vouched_for` and two hashes).
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn joined_marks(world: &World, cell: (i32, i32, i32), design: &[u8; 32]) -> (Option<[u8; 32]>, [u8; 32]) {
-    let key = world.architect_plaques.get(&cell).and_then(|p| p.mark);
+pub(crate) fn joined_marks(world: &World, key: Option<MarkKey>, design: &[u8; 32]) -> (Option<[u8; 32]>, [u8; 32]) {
     match crate::plan_file::vouched_for(design, key, &world.plan_tables) {
         (Some(mark), ancestors) => (Some(mark_digest(&mark)), ancestry_digest(&ancestors)),
         (None, _) => (None, ancestry_digest(&[])),
@@ -428,7 +443,7 @@ fn ancestry_digest(ancestors: &[crate::plan_wash::Ancestor]) -> [u8; 32] {
 /// marker the head's. `None` is "Look again", and nothing is written.
 #[cfg(test)]
 pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: [u8; 32]) -> Option<PlanData> {
-    receive_marked_rows(incoming, head_marker).map(|(plan, _)| plan)
+    receive_marked_rows(incoming, head_marker, false).map(|(plan, _)| plan)
 }
 
 /// [`receive_marked`], with the verified mark row the body came with (S6b-2 fix F1): its key, signature and
@@ -438,17 +453,19 @@ pub(crate) fn receive_marked(incoming: crate::plan_file::Incoming, head_marker: 
 pub(crate) fn receive_marked_rows(
     incoming: crate::plan_file::Incoming,
     head_marker: [u8; 32],
+    from_shelf: bool,
 ) -> Option<(PlanData, (crate::plan_mark::MarkKey, crate::plan_tables::MarkRow))> {
     if incoming.plan != crate::plan_file::file_form(&incoming.plan, &incoming.ancestors) {
         return None;
     }
     let admitted = crate::plan_file::admit(incoming).ok()?;
     let mark = admitted.mark?;
-    if crate::plan::marker(&admitted.plan) != head_marker {
+    let plan = as_held(admitted.plan, from_shelf);
+    if crate::plan::marker(&plan) != head_marker {
         return None;
     }
-    let row = crate::plan_tables::MarkRow { design_hash: crate::plan_wash::design_hash(&admitted.plan), sig: mark.sig, ancestors: admitted.ancestors };
-    Some((admitted.plan, (mark.key, row)))
+    let row = crate::plan_tables::MarkRow { design_hash: crate::plan_wash::design_hash(&plan), sig: mark.sig, ancestors: admitted.ancestors };
+    Some((plan, (mark.key, row)))
 }
 
 /// Tier 3 S6b-1 (O8) — the canonical UNMARKED copy of a kept body: what a joined seat is handed. A washed body's

@@ -516,6 +516,7 @@ fn read_world_member(entry: &mut impl Read, expected: &Member) -> Result<Vec<u8>
 fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     let mut save = super::bounded_decode::world(&bytes)?;
     let washed_keep = crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
+    let washed_shelves = crate::works::library_shelf::save::wash_at_rest(&mut save.library_shelves, &save.plan_keep);
     // S11b G1 (S11-11, T9) — Plan tables past the cap together are dropped here, as an archive import drops them,
     // so none is ever written to `received` or `working`.
     // (A Works field past its cap never gets this far: the member's decode refused it, S9-2 fix round.)
@@ -523,7 +524,7 @@ fn washed_world_dat(bytes: Vec<u8>, expected: &Member) -> Result<Vec<u8>> {
     // Tier 3 S9-1 fix round — and a Work Plaque or a Ribbon stack a sender's containers hold is dropped
     // (`works::scrub`), so neither copy written holds one.
     let scrubbed = crate::works::scrub::scrub_save(&mut save) > 0;
-    if !washed_keep && !dropped_tables && !scrubbed {
+    if !washed_keep && !washed_shelves && !dropped_tables && !scrubbed {
         return Ok(bytes);
     }
     let washed = crate::save_format::encode_world_save(&save).map_err(|_| Error::Invalid("save encode"))?;

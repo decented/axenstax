@@ -31,7 +31,7 @@ use crate::save::WorldSave;
 /// `world_save_field_count_tripwire` test against serde's own field list, so
 /// appending a `WorldSave` field fails the test until this is bumped — which bumps
 /// [`SAVE_FORMAT_VERSION`] with it.
-pub const WORLD_SAVE_FIELD_COUNT: u32 = 70;
+pub const WORLD_SAVE_FIELD_COUNT: u32 = 71;
 
 /// Bump by hand for incompatible changes invisible to the field-count tripwire.
 /// These include nested fields, variants, retypes and new ids that older builds
@@ -136,10 +136,14 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 70;
 /// block-state lane's unreleased commits, before the books joined it; it is kept, as every footer a
 /// commit wrote is.
 ///
-/// 20 (Aqueduct, Great Work id 4). The encoding of field 69 stays the same. A
+/// 20 (Great Work ids 4, the Aqueduct, and 3, the Library, which joined it before any release). The encoding of field 69 stays the same. A
 /// format-89 keeper would reject the unknown id in `works::state::validate`,
 /// start with an empty Works table and save it back, losing even known Works.
-/// Protect every new write with footer 90, including autosaves and archives.
+/// Protect every new write with footer 90 or later, including autosaves and archives.
+/// The Libraries' shelves (Spec W §3.7a) then joined the same unreleased revision with an appended field, 71
+/// (`library_shelves`), and an appended `PlanLicense` value (`LibraryCopy`, on a copy taken from a shelf) that an
+/// older reader cannot decode. The footer is the field count plus the revision, so it is 91 = 71 fields +
+/// revision 20. Footer 90 was written only by unreleased commits and is kept, as every footer a commit wrote is.
 pub const SAVE_LAYOUT_REVISION: u32 = 20;
 
 /// The `world.dat` format version this build writes, and the newest it opens.
@@ -198,7 +202,8 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 87     | 69     | 18       | Tier 3 S8b, the blimp pet row and the Blimp Envelope | `works` |
 /// | 88     | 69     | 19       | Plans carry block state, written only by that lane's unreleased commits | `works` |
 /// | 89     | 70     | 19       | Plans carry block state and Tier 3 books (the Book item rows, the sign writers) | `sign_writers` |
-/// | 90     | 70     | 20       | Aqueduct (Great Work id 4 in field 69)            | `sign_writers`    |
+/// | 90     | 70     | 20       | Aqueduct and Library (Great Work ids 4 and 3 in field 69), unreleased commits only | `sign_writers` |
+/// | 91     | 71     | 20       | the Libraries' shelves, and the Library copy of a Plan | `library_shelves` |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
 /// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,
@@ -246,6 +251,7 @@ pub const FOOTER_FIELD_COUNTS: &[(u32, &[u32])] = &[
     (88, &[69]),
     (89, &[70]),
     (90, &[70]),
+    (91, &[71]),
 ];
 
 /// The field counts a footer `version` was written with (empty for a footer the
@@ -591,6 +597,7 @@ mod tests {
     /// loading them as AIR and saving the holes back.
     #[test]
     fn a_world_written_now_carries_the_building_variants_version() {
+        // 91 as of the Libraries' shelves (field 71, the same unreleased revision 20), over
         // 90 as of the Aqueduct (layout revision 20, Great Work id 4, still 70 fields), over
         // 89 as of Plans carrying block state and Tier 3 books (field 70, `sign_writers`, and layout revision 19:
         // a version-3 Plan's state bytes, the Book item row and material 170; 88 was the block-state lane alone), over
@@ -599,15 +606,15 @@ mod tests {
         // 84 as of Tier 3 S8a (layout revision 16: the Gas Works, block 388, and device tag 18), over
         // 83 as of Tier 3 S12a (field 68, `gates`, and layout revision 15: the Gate Arch and the Signal Lamp,
         // blocks 386 and 387), over 81 as of Tier 3 S11 (fields 66 and 67, `plan_makers` and `plan_marks`, and layout revision 14: the mark key on a Plan and a plaque row), over 78 = main 0.2.42 merged into Tier 3 (layout revision 13: Cobbled Deepslate, block 385, beside Tier 3's blocks 381..=384), over 77 = Tier 3 S6a's `plan_keep` field (65), 76 = Tier 3 S5's Bloomery (block 384, layout revision 12), 75 = Tier 3 S3's Sawmill and Stone Mill (blocks 382 and 383, layout revision 11), 74 = Tier 3 S1's Hearth (block 381, layout revision 10), 73 = Tier 3 S1's `places` field (64) and main 0.2.42's Cobbled Deepslate (63 fields + layout revision 10), 72 = the hand lantern (block 380, layout revision 9), 71 = the off-hand slot's `player_offhands` field, 70 = the `/weather clear` hold's `weather_clear_until` field and 69 = living world Tier 2 S7's `site_boards` field and block 379; S6 took 378).
-        assert_eq!(SAVE_FORMAT_VERSION, 90, "70 fields + layout revision 20");
+        assert_eq!(SAVE_FORMAT_VERSION, 91, "71 fields + layout revision 20");
         // The world holds no new block, and still carries the new version.
         let bytes = encode_world_save(&minimal_world_save_for_tests(5)).unwrap();
-        assert_eq!(split_save_footer(&bytes).1, Some(90));
+        assert_eq!(split_save_footer(&bytes).1, Some(91));
         assert!(check_version(split_save_footer(&bytes).1).is_ok(), "this build opens its own save");
-        // A format-89 build refuses 90 by the same rule that refuses 91 here.
+        // A format-89 build refuses 91 by the same rule that refuses 92 here.
         assert_eq!(
-            check_version(Some(91)),
-            Err(WorldSaveError::NewerVersion { found: 91, supported: 90 }),
+            check_version(Some(92)),
+            Err(WorldSaveError::NewerVersion { found: 92, supported: 91 }),
             "a footer one version past this build is refused"
         );
         let mut next = bincode::serialize(&minimal_world_save_for_tests(5)).unwrap();

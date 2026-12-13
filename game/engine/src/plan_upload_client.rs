@@ -55,6 +55,8 @@ pub struct PlanUploadClient {
     last_seq: u32,
     live: Option<Sending>,
     answers: Vec<UploadAnswer>,
+    /// What the host asked the live upload's maker to sign (a drawing being left).
+    challenge: Option<(u32, crate::plan_mark::ShelfProof)>,
     cancels: Vec<u32>,
     /// A capture's upload waiting for its `PlanMinted` to go out (S6b-2 fix F1).
     queued_capture: Option<QueuedCapture>,
@@ -83,12 +85,12 @@ impl PlanUploadClient {
         self.cancel();
         self.last_seq += 1;
         let head = UploadHead { seq: self.last_seq, purpose, form_marker, len, chunks };
+        self.challenge = None;
         self.live = Some(Sending { head, blob, next: 0, acked: 0, started: tick, generation, tick, sent_this_tick: 0 });
         Some(head)
     }
 
-    /// The live upload's seq, if any (tests read it).
-    #[cfg(test)]
+    /// The live upload's seq, if any.
     pub fn live_seq(&self) -> Option<u32> {
         self.live.as_ref().map(|s| s.head.seq)
     }
@@ -120,6 +122,12 @@ impl PlanUploadClient {
                 return;
             }
             PlanUploadDown::Ready { seq, marker, rows } => UploadAnswer::Ready { seq, marker, rows: rows.0 },
+            PlanUploadDown::Challenge { seq, proof } => {
+                if seq == s.head.seq && matches!(s.head.purpose, UploadPurpose::Leave { .. }) {
+                    self.challenge = Some((seq, proof));
+                }
+                return;
+            }
             PlanUploadDown::Taken { seq } => UploadAnswer::Taken { seq },
             PlanUploadDown::None { seq, why, detail } => UploadAnswer::Refused { seq, why: UploadRefusal::from_wire(why), detail },
         };
@@ -190,6 +198,17 @@ impl PlanUploadClient {
     #[cfg(test)]
     pub fn capture_queued(&self) -> bool {
         self.queued_capture.is_some()
+    }
+
+    /// The challenge upload `seq` was asked, once.
+    pub fn take_challenge(&mut self, seq: u32) -> Option<crate::plan_mark::ShelfProof> {
+        self.challenge.take_if(|(s, _)| *s == seq).map(|(_, proof)| proof)
+    }
+
+    /// The answer to upload `seq`, taken out; the rest stay for the panel they belong to.
+    pub fn take_answer(&mut self, seq: u32) -> Option<UploadAnswer> {
+        let at = self.answers.iter().position(|a| a.seq() == seq)?;
+        Some(self.answers.remove(at))
     }
 
     /// The answers taken in since the last call (the panel reads them).

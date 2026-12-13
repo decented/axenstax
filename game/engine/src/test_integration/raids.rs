@@ -220,6 +220,7 @@ fn save_load_round_trip_preserves_active_raid_and_treasury() {
         gates: None,
         works: None,
         sign_writers: Vec::new(),
+        library_shelves: None,
     };
     let bytes = bincode::serialize(&save).expect("serialize");
     let back: crate::save::WorldSave = bincode::deserialize(&bytes).expect("deserialize");
@@ -510,6 +511,7 @@ fn raid_kills_round_trip_through_world_save() {
         gates: None,
         works: None,
         sign_writers: Vec::new(),
+        library_shelves: None,
     };
     let bytes = bincode::serialize(&save).expect("serialize");
     let back: crate::save::WorldSave = bincode::deserialize(&bytes).expect("deserialize");

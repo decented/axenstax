@@ -500,7 +500,7 @@ fn a_marked_copy_taken_then_uploaded_for_a_build_keeps_its_mark() {
     // The head names the body as the host keeps it (admitted: washed, its key set), not the file form on the wire.
     let head_marker = crate::plan::marker(&crate::plan_file::admit(sent.clone()).expect("admits").plan);
     // The client's receive and take.
-    let (copy, (key, row)) = crate::plan_copy::receive_marked_rows(sent, head_marker).expect("a verified marked copy");
+    let (copy, (key, row)) = crate::plan_copy::receive_marked_rows(sent, head_marker, false).expect("a verified marked copy");
     assert_eq!((copy.mark, key), (Some(m.key), m.key));
     let mut seat_tables = crate::plan_tables::PlanTables::default();
     seat_tables.marks.insert(key, row);

@@ -34,6 +34,10 @@ pub enum PlanLicense {
     Ccbysa,
     #[serde(rename = "CCBYND")]
     Ccbynd,
+    /// A copy taken from a Library's shelf (Spec W §3.7a rule 3): its maker said anyone may copy, build and adapt
+    /// it. Written only by `works::library_shelf::copy_source`, never shown or chosen. It makes the copy a parent
+    /// for a new capture ([`PlanData::may_be_parent`]) and nothing more: the copy is still not a Master.
+    LibraryCopy,
 }
 
 /// Spec 38 (Blueprint / Cyanotype, 2026-05-27) — captured-plan develop
@@ -278,6 +282,12 @@ impl PlanData {
         if self.cells.iter().any(|c| c.meta != 0) {
             self.version = self.version.max(META_PLAN_VERSION);
         }
+    }
+
+    /// May a new capture name this Plan as the one it came after? A Master may, and so may a copy its maker left in
+    /// a Library. A plaque copy, a bought licence and a Plan from a file may not.
+    pub fn may_be_parent(&self) -> bool {
+        self.is_master || self.license == PlanLicense::LibraryCopy
     }
 
     /// Does any cell carry a block state?
@@ -721,7 +731,7 @@ pub struct PlanCaptureCandidate {
     pub tile_positions: Vec<(i32, i32, i32)>,
 }
 
-/// The Master the player actually saw. A slot can change while a modal
+/// The parent the player actually saw. A slot can change while a modal
 /// is open, and even two Plans with the same design hash can have different
 /// marks and ancestors. Keep one bounded snapshot until Confirm.
 #[derive(Clone, Debug, PartialEq)]
@@ -738,7 +748,7 @@ impl CaptureParent {
     fn still_held(&self, inventory: &crate::inventory::Inventory) -> bool {
         matches!(
             inventory.slot(self.slot).map(|s| &s.item),
-            Some(crate::item::Item::Plan(plan)) if plan.is_master && plan == self.original.as_ref()
+            Some(crate::item::Item::Plan(plan)) if plan.may_be_parent() && plan == self.original.as_ref()
         )
     }
 }
@@ -1465,7 +1475,8 @@ pub fn rotate_cells(cells: &[CapturedCell], rotations: u8, width: u8, depth: u8)
         .collect()
 }
 
-/// Save-As detection: scan the player's inventory for a Master plan
+/// Save-As detection: scan the player's inventory for a Plan that may be a parent
+/// ([`PlanData::may_be_parent`]: a Master, or a copy from a Library's shelf)
 /// whose content-hash matches OR whose cells overlap the candidate's
 /// at ≥50%. Returns the index of the matching slot + match kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1488,10 +1499,9 @@ pub fn detect_parent<'a>(
     let total = candidate.cells.len() as u32;
     let mut best: Option<(usize, ParentMatchKind)> = None;
     for (slot, parent) in inventory_plans {
-        if !parent.is_master {
-            // Vision §5.3: Licence-tier holders can't Save-As. v1 has
-            // is_master=true on every captured plan, so this guard is
-            // dormant; it's wired now for Spec 25.
+        if !parent.may_be_parent() {
+            // Vision §5.3: Licence-tier holders can't Save-As, nor can the
+            // holder of a plaque copy. A Library copy can (Spec W §3.7a).
             continue;
         }
         if content_hash(parent) == candidate_hash {

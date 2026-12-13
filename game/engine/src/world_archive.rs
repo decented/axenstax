@@ -130,6 +130,8 @@ pub fn unpack_world_for_import(
     // Tier 3 S6a (review 2) — the keep (field 65) is washed at rest before the import writes it anywhere:
     // a body that fails the copy check, and every binding naming it, never reach this machine's world.
     crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
+    // Spec W §3.7a rule 9 — the Libraries' drawings come in; no key from a hand-made file names their maker.
+    crate::works::library_shelf::save::scrub(&mut save.library_shelves, &save.plan_keep);
     // Tier 3 S11 (decision 2, R1) — no incoming maker row, and only incoming marks that check out.
     crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
     // Tier 3 S12a (D14) — no incoming line: a hand-made file's destinations would become this world's lines.
@@ -707,6 +709,7 @@ pub(crate) mod tests {
             gates: None,
             works: None,
             sign_writers: Vec::new(),
+            library_shelves: None,
         }
     }
 
@@ -1173,7 +1176,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_90_without_credits() {
+    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_91_without_credits() {
         use crate::save_format::{footer_bytes, split_save_footer};
         use crate::works::{save as works, testing};
 
@@ -1181,14 +1184,14 @@ pub(crate) mod tests {
         let work = testing::raised(crate::places::state::PlaceKey::new(0, 0), (8, 80, 8));
         assert!(!work.keys().is_empty());
         save.works = works::encode(&testing::field(vec![work.clone()]));
-        let mut old = bincode::serialize(&save).unwrap();
+        let mut old = crate::save::body_before_library_shelves(&bincode::serialize(&save).unwrap());
         old.extend_from_slice(&footer_bytes(89));
         let blob = archive_with_world_dat(&WorldMeta::new("Harbour"), &old);
         let (_, local, _) = unpack_world_to_play(&blob, &mut World::new()).unwrap();
         assert_eq!(local.works, save.works);
         let shared = strip_for_web_share(&blob, None, None, WebExport::Lobby).unwrap();
         let dat = archive_member(&shared, "world.dat");
-        assert_eq!(split_save_footer(&dat).1, Some(90));
+        assert_eq!(split_save_footer(&dat).1, Some(91));
         let exported = crate::save::read_world_save(&dat).unwrap();
         let (_, imported, _) = unpack_world_for_import(&blob, &mut World::new()).unwrap();
         for copy in [exported, imported] {

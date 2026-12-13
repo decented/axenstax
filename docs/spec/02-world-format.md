@@ -2785,12 +2785,12 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (70 since Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (71 since the Libraries' `library_shelves` field, 70 from Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70) +
-      `SAVE_LAYOUT_REVISION` (20 for the Aqueduct in field 69) = 90.
-      The current `SAVE_FORMAT_VERSION` is `90` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70, `library_shelves` 71) +
+      `SAVE_LAYOUT_REVISION` (20 for the Aqueduct in field 69) = 91.
+      The current `SAVE_FORMAT_VERSION` is `91` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
@@ -3178,11 +3178,30 @@ against the slice before allocating.
       two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
       desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
       any release.
-    - **Layout revision 20 (format 90, Aqueduct).** Great Work id 4 uses the existing `SavedWork.id`
-      in field 69. Id 3 remains reserved for the Library. Format 89 can decode the bytes, but one unknown
+    - **Field 71, `library_shelves` (format 91, the Library's shelf, Spec W §3.7a, 2026-12-13).** Appended after
+      `sign_writers`, inside the unreleased revision 20, so the footer is 71 fields + 20 = 91. Footer 90 was written
+      only by unreleased commits; its row `(90, [70])` stays and `(91, [71])` is added. The same footer covers the
+      appended `PlanLicense` value `LibraryCopy` (a copy taken from a shelf), which an older reader cannot decode.
+      - **Shape.** `Option<SavedTable>`: `None` when no shelf holds anything, else one blob, the bincode of every
+        shelf in order: `(Place key, incarnation)`, then its drawings by design hash, each `{ body marker, design
+        hash, mark, maker, parent design hashes }`. At most 1 MiB, 64 drawings a shelf and 32 parents a drawing.
+        The bodies are field 65's, so a drawing shares its body with any plaque of the same Plan and counts once
+        against the 12 MiB share. A body is kept while a plaque **or** a shelf names it.
+      - **Reading.** The field is washed against a washed field 65 (`works::library_shelf::save::wash_at_rest`),
+        before unnamed bodies are pruned: a row whose body is missing, fails the copy check or is another design is
+        dropped alone. A field past its cap, or that cannot be decoded, is dropped whole with a warning. The world
+        always opens. A sleeping world (`--no-lend`) writes the field back as it came; a joined client's has none.
+      - **Who sees the maker.** `maker` is the x-only persona key of whoever left the drawing. It is in the owner's
+        own save and goes with a handover, so the maker can still take it down. An export, an import and a fork keep
+        the drawings and drop `mark` and `maker`; only the world's owner can take those down.
+      - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
+        save has succeeded. A refused save withdraws it. Open challenges are never saved.
+    - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
+      `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
+      the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
       Work fails validation of the entire table. A keeping world would start with no Works and write that
-      loss back on the next save. Every new `world.dat` therefore carries footer 90, even without an
-      Aqueduct. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
+      loss back on the next save. Every new `world.dat` therefore carries footer 90 or later (91 now), even without
+      either. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
       fields with the same encoding and bounds. The earlier footer rows and legacy reader stay in place.
       - **Upgrade and recovery.** Desktop, Android and dedicated servers check both the manual and
         crash-recovery footers before choosing a copy. A damaged format-90 autosave can fall back to a

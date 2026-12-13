@@ -463,6 +463,7 @@ pub(crate) fn write_world_snapshot(
     if crate::plan_keep_save::wash_at_rest(&mut keep) {
         snapshot.plan_keep = keep;
     }
+    crate::works::library_shelf::save::wash_at_rest(&mut snapshot.library_shelves, &snapshot.plan_keep);
     let bytes = crate::save_format::encode_world_save(snapshot)?;
     // The save guard (Spec 02 §8.4, the save guard): never replace a world.dat with one its opener refuses.
     crate::save_format::check_world_dat_size(&bytes)?;

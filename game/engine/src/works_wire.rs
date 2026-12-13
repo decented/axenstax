@@ -2,7 +2,8 @@
 //!
 //! - **`PlaceView.works`** ([`WorkView`], [`place_works`]): per Place, a slot per Work id (id − 1), each the stone, a
 //!   state code ([`STATE_UNDER_WAY`] to [`STATE_RAISED_FULL`]) and per-viewer flags. No name, key, count or progress.
-//! - **Packet 85 `WorkView`** ([`WorkRequest`], [`WorkReply`]): the private window of a stone, a plaque or a Ribbon,
+//! - **Packet 85 `WorkView`** ([`WorkRequest`], [`WorkReply`]): the private window of a stone, a plaque, a Ribbon or a
+//!   Library's shelf,
 //!   on the Hearth pattern (`hearth_wire`): only to the asker, under the client's `opening`, refreshed at most once per
 //!   [`REFRESH_TICKS`] per seat, one open view per seat, a body of at most [`MAX_BODY_BYTES`]. Labels only: a joiner is
 //!   never sent a key, and picks by slot (`to_slot`, `thanks_slot`) against the server's kept `offer` ([`WorkSlot`]).
@@ -17,7 +18,7 @@ use crate::quest_wire::Text;
 use crate::works::state::{SavedWork, WorkKey};
 use crate::world::World;
 
-/// Work slots on a `PlaceView`: one per Work id 1 to 4.
+/// Work slots on a `PlaceView`: one per Work id 1 to 4 (the Library, id 3, is slot 2).
 pub const WORKS_PER_PLACE: usize = 4;
 /// Being built (any step before its Raise).
 pub const STATE_UNDER_WAY: u8 = 0;
@@ -56,6 +57,8 @@ pub const MAX_OFFER: usize = 64;
 pub const MAX_PARTS: usize = 8;
 /// Block kinds in one stage's quote (`every_stage_quote_fits_its_offer` pins the bundled Works under it).
 pub const MAX_QUOTE: usize = 32;
+/// Drawings in one shelf body: a full Library's shelf, whole (`a_full_shelf_fits_one_body`).
+pub const MAX_SHELF_ROWS: usize = crate::works::library_shelf::FULL_DRAWINGS;
 
 pub type Line = Text<LINE_LEN>;
 pub type Name = Text<NAME_LEN>;
@@ -122,12 +125,15 @@ pub enum WorkTarget {
     Stone([i32; 3]),
     Plaque([i32; 3]),
     Ribbon([i32; 3]),
+    /// A raised Library's shelf, named by its plaque's cell (Spec W §3.7a). It opens from the plaque's window and
+    /// stands as the plaque's view does.
+    Shelf([i32; 3]),
 }
 
 impl WorkTarget {
     pub const fn cell(self) -> [i32; 3] {
         match self {
-            Self::Stone(c) | Self::Plaque(c) | Self::Ribbon(c) => c,
+            Self::Stone(c) | Self::Plaque(c) | Self::Ribbon(c) | Self::Shelf(c) => c,
         }
     }
 }
@@ -179,6 +185,38 @@ pub enum WorkBody {
     },
     /// A Ribbon's one line.
     Ribbon { text: Line },
+    /// A Library's shelf as the asker sees it (`works::library_shelf::view`): the drawings by name, what a copy costs
+    /// now, and what the asker may leave here. No person, key, count of copies or order of arrival.
+    Shelf(Shelf),
+}
+
+/// What a shelf's window shows.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Shelf {
+    pub rows: BoundedList<ShelfRow, MAX_SHELF_ROWS>,
+    /// A copy is free here now; otherwise it takes 1 Blueprint Paper.
+    pub free: bool,
+    /// Said while the place is quiet.
+    pub quiet: Option<Line>,
+    /// How many drawings the shelf has room for in all.
+    pub room: Line,
+    /// The asker may leave a drawing here now.
+    pub may_leave: bool,
+    /// Why the asker may not, when that is worth saying.
+    pub note: Option<Line>,
+}
+
+/// One drawing on a shelf.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShelfRow {
+    /// What a copy of it is asked for by.
+    pub design: [u8; 32],
+    /// The two words of its design.
+    pub name: Name,
+    /// The two words of the design it came after, when the world knows it.
+    pub after: Option<Name>,
+    /// The asker may take it down.
+    pub yours: bool,
 }
 
 /// One Work at a stone where none is chosen yet.
@@ -236,6 +274,11 @@ impl WorkBody {
                     && parts.as_slice().iter().all(|(_, l)| l.as_str().is_ok())
             }
             Self::Ribbon { text } => text.as_str().is_ok(),
+            Self::Shelf(Shelf { rows, quiet, room, note, .. }) => {
+                rows.as_slice().iter().all(|r| r.name.as_str().is_ok() && r.after.as_ref().is_none_or(|l| l.as_str().is_ok()))
+                    && room.as_str().is_ok()
+                    && quiet.iter().chain(note).all(|l| l.as_str().is_ok())
+            }
         };
         if ok { Ok(()) } else { Err("a field that is not text or out of range") }
     }
@@ -246,6 +289,8 @@ impl WorkBody {
             let lines = match &mut self {
                 Self::Stone { lines, .. } | Self::Plaque { lines, .. } => lines,
                 Self::Ribbon { .. } => return Self::Ribbon { text: text(crate::works::plaque::A_RIBBON) },
+                // A full shelf fits whole (`a_full_shelf_fits_one_body`).
+                Self::Shelf(_) => break,
             };
             let mut v = std::mem::replace(lines, BoundedList::new(Vec::new()).expect("empty")).into_vec();
             if v.pop().is_none() {
@@ -332,6 +377,11 @@ impl WorkBody {
                 .chain(thanks.as_slice().iter().map(|(l, _)| s(l)))
                 .collect(),
             Self::Ribbon { text } => vec![s(text)],
+            Self::Shelf(Shelf { rows, room, quiet, note, .. }) => std::iter::once(s(room))
+                .chain(quiet.iter().map(|l| s(l)))
+                .chain(rows.as_slice().iter().flat_map(|r| std::iter::once(s(&r.name)).chain(r.after.iter().map(|l| s(l)))))
+                .chain(note.iter().map(|l| s(l)))
+                .collect(),
         }
     }
 }
@@ -376,6 +426,8 @@ pub enum WorkItemOp {
     HangRibbon { offer: u32, thanks_slot: u8, cell: [i32; 3], face: u8 },
     /// Raise a raised Work again: refused `NotNow` (call 7).
     RaiseAgain,
+    /// Take down the drawing at `slot` of offer `offer`'s shelf (v121).
+    TakeDown { offer: u32, slot: u8 },
 }
 
 /// `HangRibbon`'s `face`: the cell the Ribbon goes in is `cell` plus this offset (+X, -X, +Y, -Y, +Z, -Z).
@@ -390,7 +442,7 @@ pub fn view_in_reach(target: WorkTarget, eye: glam::Vec3, feet: glam::Vec3, ston
     let c = target.cell();
     let centre = |c: [i32; 3]| glam::Vec3::new(c[0] as f32 + 0.5, c[1] as f32 + 0.5, c[2] as f32 + 0.5);
     match target {
-        WorkTarget::Plaque(_) => {
+        WorkTarget::Plaque(_) | WorkTarget::Shelf(_) => {
             let reach = crate::works::raise::HOLD_REACH + if server { 1.0 } else { 0.0 };
             eye.distance(centre(c)) <= reach || stone.is_some_and(|s| feet.distance(centre(s)) <= reach)
         }
@@ -420,6 +472,8 @@ pub struct OfferKeys {
     pub thanks_from: Vec<WorkKey>,
     pub rev: Option<u32>,
     pub quote: Option<StageQuote>,
+    /// The designs behind a shelf's rows, in the order shown.
+    pub designs: Vec<[u8; 32]>,
 }
 
 /// The stage a stone's offer starts, and its price.
@@ -439,15 +493,15 @@ pub struct SiteVerdicts {
 }
 
 impl WorkItemOp {
-    /// Is this a plaque op (a thanks, a garland, a Ribbon), judged on the seat's open plaque view?
+    /// Is this a plaque op (a thanks, a garland, a Ribbon, a drawing taken down), judged on the seat's open plaque view?
     pub const fn at_plaque(self) -> bool {
-        matches!(self, Self::Thank { .. } | Self::ThankWork | Self::HangRibbon { .. })
+        matches!(self, Self::Thank { .. } | Self::ThankWork | Self::HangRibbon { .. } | Self::TakeDown { .. })
     }
 
     /// The offer an op names, if it names one.
     pub const fn offer(self) -> Option<u32> {
         match self {
-            Self::Thank { offer, .. } | Self::HangRibbon { offer, .. } | Self::BuildStage { offer } => Some(offer),
+            Self::Thank { offer, .. } | Self::HangRibbon { offer, .. } | Self::BuildStage { offer } | Self::TakeDown { offer, .. } => Some(offer),
             _ => None,
         }
     }
@@ -471,6 +525,8 @@ pub struct OpenWork {
     pub rev: Option<u32>,
     /// The stage and price behind a stone's `build`.
     pub quote: Option<StageQuote>,
+    /// The designs behind a shelf's rows.
+    pub designs: Vec<[u8; 32]>,
     /// Why the seat's last choice or start at this stone was refused, shown until the next one.
     pub note: Option<&'static str>,
     /// When the body was last read, sent or not.
@@ -486,7 +542,7 @@ pub struct OpenWork {
 
 impl OpenWork {
     fn same_keys(&self, keys: &OfferKeys) -> bool {
-        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev && self.quote == keys.quote
+        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev && self.quote == keys.quote && self.designs == keys.designs
     }
 }
 
@@ -580,6 +636,7 @@ impl WorkSlot {
             thanks_from: keys.thanks_from,
             rev: keys.rev,
             quote: keys.quote,
+            designs: keys.designs,
             note: None,
             looked_tick: tick,
             sent: Some(body),
@@ -646,6 +703,7 @@ impl WorkSlot {
             o.thanks_from = keys.thanks_from;
             o.rev = keys.rev;
             o.quote = keys.quote;
+            o.designs = keys.designs;
         }
         o.looked_tick = tick;
         o.sent = Some(body);
@@ -852,7 +910,7 @@ mod tests {
             may_garland: true,
         };
         assert!(full.clone().trimmed().encoded_len() > MAX_BODY_BYTES, "dropping every deed line alone does not fit it");
-        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), quote: None };
+        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), ..OfferKeys::default() };
         let fitted = full.clone().fitted(&mut keys, 0);
         assert!(fitted.encoded_len() <= MAX_BODY_BYTES, "the fitted body is within the bound");
         assert!(fitted.validate().is_ok());
@@ -897,7 +955,7 @@ mod tests {
             garlands: 3,
             may_garland: true,
         };
-        let keys = || OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), quote: None };
+        let keys = || OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), ..OfferKeys::default() };
         let (mut seen_thanks, mut seen_to) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         for page in 1..=8u32 {
             let mut k = keys();
@@ -1016,9 +1074,45 @@ mod tests {
         assert_eq!(tag(WorkItemOp::ThankWork), [5, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::HangRibbon { offer: 0, thanks_slot: 0, cell: [0; 3], face: 0 }), [6, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::RaiseAgain), [7, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::TakeDown { offer: 0, slot: 0 }), [8, 0, 0, 0]);
+        assert_eq!(WorkItemOp::TakeDown { offer: 7, slot: 0 }.offer(), Some(7));
         assert_eq!(WorkItemOp::Thank { offer: 5, to_slot: 0, part: 0 }.offer(), Some(5));
         assert_eq!(WorkItemOp::BuildStage { offer: 6 }.offer(), Some(6));
         assert_eq!((WorkItemOp::RaiseHold.offer(), WorkItemOp::Pick(1).offer()), (None, None));
+    }
+
+    /// A full Library's shelf, every row drawn after another and every line the window can carry, goes whole: a drawing
+    /// is never cut from the list to fit.
+    #[test]
+    fn a_full_shelf_fits_one_body() {
+        use crate::works::library_shelf::{view, ShelfRefusal, FULL_DRAWINGS};
+        let name = |i: usize| crate::plan_wash::name_of(&[u8::try_from(i * 3 % 256).unwrap(); 32]);
+        let long = ShelfRefusal::ShelfFull.words();
+        let body = WorkBody::Shelf(Shelf {
+            rows: BoundedList::new(
+                (0..FULL_DRAWINGS).map(|i| ShelfRow { design: [i as u8; 32], name: text(&name(i)), after: Some(text(&name(i + 1))), yours: true }).collect(),
+            )
+            .unwrap(),
+            free: false,
+            quiet: Some(text(view::QUIET)),
+            room: text(&format!("The shelf has room for {FULL_DRAWINGS} drawings.")),
+            may_leave: false,
+            note: Some(text(long)),
+        });
+        assert!(body.encoded_len() <= MAX_BODY_BYTES, "{} bytes", body.encoded_len());
+        assert!(body.validate().is_ok());
+        let designs: Vec<[u8; 32]> = (0..FULL_DRAWINGS).map(|i| [i as u8; 32]).collect();
+        let mut keys = OfferKeys { designs: designs.clone(), ..OfferKeys::default() };
+        assert_eq!(body.clone().fitted(&mut keys, 0), body);
+        assert_eq!(keys.designs, designs);
+        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, long] {
+            let said: Line = text(line);
+            assert_eq!(said.as_str(), Ok(line), "said whole");
+        }
+        let t = WorkTarget::Shelf([1, 2, 3]);
+        let mut c = WorkClient::default();
+        let req = c.open(t, 0, 0);
+        assert_eq!(c.receive(reply(t, req.opening, Some(body)), 1), Received::Updated);
     }
 
     /// The whole price of every stage of every bundled Work, with nothing laid and nothing free, fits an offer: a row

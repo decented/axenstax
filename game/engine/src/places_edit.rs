@@ -74,9 +74,11 @@ pub fn apply(world: &mut World, edit: HearthEdit, cell: Cell, key: Option<&Autho
             return;
         }
         let lived_day = world.use_record.lived_day();
+        let shelved = crate::works::library_shelf::shelved_places(world);
         if !hearth::apply_placement(&mut world.places, p, cell, key, lived_day, creative) {
             log::warn!("places: a judged Hearth placement at {cell:?} no longer held; it stands as an ordinary block");
         }
+        crate::works::library_shelf::drop_ended(world, &shelved);
     }
 }
 

@@ -1324,6 +1324,30 @@ Built on branch `tier3-s6b2`, awaiting merge. Wire and order of checks: Spec 04 
 - **Mirror only.** A Strict seat neither uploads (`NotNow`), builds (`NotHere`, a world-fact refusal, the seat
   stays) nor is credited.
 
+### 9.0.5 A Library's shelf (protocol v121)
+
+Wire and order: Spec 04 §4.2l. The rules: Spec W §3.7a.
+
+- **What a signature shows.** Each captured Plan has a key pair of its own and only the persona who captured it keeps the
+  secret. A drawing is kept only for a signature by that secret over the host's fresh challenge: the act, a one-use
+  nonce, the mark, the design hash, the world session, the place and its incarnation, and the persona verified at the
+  join. An old signature, one for another world, place, act or persona, and a "Show this is mine" signature all fail, and
+  a wrong answer uses the challenge up. **It shows who captured this Plan. It does not show who thought of it**: anyone
+  who can measure a building can draw it again with a key of their own. No player copy may say otherwise.
+- **What the host is not told.** A changed client can claim a copy's body is its own Master. It has no secret for the
+  mark, so it gets no further than the challenge.
+- **What the client checks.** It signs only for the act, design, mark and persona its player chose. The world, place and
+  nonce are the host's word: a dishonest host could keep the drawing somewhere the player did not mean, in a world it
+  already runs, and it already holds the body it was sent.
+- **Saves are paid for.** Leaving and taking down each write the world, so each costs a token from the seat's upload bucket
+  (6, one back every 200 ticks), and the whole server's shelves save at most once in 20 ticks, however many seats ask. A
+  failed save counts. A drawing waiting for its signature counts against
+  the host's 4 MiB, and for at most 200 ticks.
+- **Who may take a drawing down.** The persona recorded with it, proven at the join, or the owner. The server of a Keep is
+  not told who owns it, so it grants nobody that control. A dedicated server's operator has it only over a join
+  bound to its channel.
+- **What is shown.** No name, key or count reaches a viewer. `yours` is sent only about the asker.
+
 ### 9.1 Authentication Methods
 
 | Method | Availability | Notes |

@@ -64,6 +64,9 @@ pub struct SiteDef {
     pub min_height_above_sea: u8,
     /// The ring round the footprint that must be clear, in columns.
     pub clear_radius: u8,
+    /// W15: begun only in a world that lives on a Keep (the Library), which is there when its owner is not.
+    #[serde(default)]
+    pub needs_keep: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +117,9 @@ pub struct GiftDef {
     /// `Irrigation`: Chebyshev distance between the two place centres, in chunks.
     #[serde(default)]
     pub reach_chunks: u8,
+    /// `Shelf`: how many drawings the shelf holds (`works::library`).
+    #[serde(default)]
+    pub drawings: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -124,12 +130,15 @@ pub enum GiftKind {
     Junction,
     /// Other settlements need less Food (the Aqueduct).
     Irrigation,
+    /// A shelf for the drawings people leave (the Library, `works::library::standing`).
+    Shelf,
 }
 
 /// The bundled Work definitions: `(file name, JSON)`.
 pub const WORK_SOURCES: &[(&str, &str)] = &[
     ("lighthouse", include_str!("../../assets/works/lighthouse.json")),
     ("station", include_str!("../../assets/works/station.json")),
+    ("library", include_str!("../../assets/works/library.json")),
     ("aqueduct", include_str!("../../assets/works/aqueduct.json")),
 ];
 
@@ -142,6 +151,9 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
     ("station_hall", include_str!("../../assets/works/station_hall.plan.json")),
     ("station_tower", include_str!("../../assets/works/station_tower.plan.json")),
     ("station_clock", include_str!("../../assets/works/station_clock.plan.json")),
+    ("library_room", include_str!("../../assets/works/library_room.plan.json")),
+    ("library_roof", include_str!("../../assets/works/library_roof.plan.json")),
+    ("library_lantern", include_str!("../../assets/works/library_lantern.plan.json")),
     ("aqueduct_footings", include_str!("../../assets/works/aqueduct_footings.plan.json")),
     ("aqueduct_arcade", include_str!("../../assets/works/aqueduct_arcade.plan.json")),
     ("aqueduct_channel", include_str!("../../assets/works/aqueduct_channel.plan.json")),
@@ -151,7 +163,9 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
 pub const LIGHTHOUSE: u8 = 1;
 /// The Station's id (Spec W §3.7, Tier 3 S12b): its gift makes its place a junction of Gate lines.
 pub const STATION: u8 = 2;
-/// The Aqueduct helps neighbouring places to grow. Id 3 stays reserved for the Library.
+/// The Library (Spec W §3.7a): its gift is a shelf for drawings. Begun only in a world that lives on a Keep.
+pub const LIBRARY: u8 = 3;
+/// The Aqueduct helps neighbouring places to grow.
 pub const AQUEDUCT: u8 = 4;
 
 static WORKS: LazyLock<Vec<WorkDef>> = LazyLock::new(|| {

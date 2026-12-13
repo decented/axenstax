@@ -77,7 +77,7 @@ fn start(tag: &str, links: usize) -> Lent {
 
 impl Lent {
     fn read(&mut self, seq: u32) {
-        let req = PlanBodyRequest { seq, cell: [self.cell.0, self.cell.1, self.cell.2] };
+        let req = PlanBodyRequest { seq, cell: [self.cell.0, self.cell.1, self.cell.2], shelf: None };
         self.client.send_to_server(&protocol::serialize_packet(PacketType::PlanBody, &req));
     }
     fn take(&mut self, seq: u32, read_seq: u32, marker: [u8; 32], free: bool) {

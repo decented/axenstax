@@ -32,12 +32,26 @@ saved and opened again with two of the four Keystones set.
 Still to see by hand: a real Keep with its founder signed out, four people, and
 a restart during a stage build paid for from a joined seat.
 
+The shelf's rules are built on the authority's side (`works/library_shelf.rs`) and met by automated tests
+(`test_integration/library_shelf.rs`). A joined seat looks, copies, leaves and takes down through the wire against a
+dedicated server with a raised Library (`hosted_server/library_shelf_tests.rs`), and the window's words and presses are
+checked at phone, tablet and desktop sizes (`works_shelf_ui_tests.rs`). Every row below still needs its run in a real Keep.
+
+| Row | What the tests show | Still open |
+|---|---|---|
+| Its maker left it | A plaque copy, a Library copy, an unmarked Plan and somebody else's marked Plan are refused. An old signature, one from another world, Place, persona or act, and a "Show this is mine" signature keep nothing. A finished building reaches no shelf. The list has no name and no count. A joined maker leaves a drawing the host had never heard of; a replayed, late or foreign signature leaves nothing. | Two people on two computers |
+| Build on what they find | A capture with the Library copy as its parent is the visitor's own, records the parent and can be left in turn. A plaque copy offers no parent. | The comparison window beside a Library copy |
+| Change their mind | The maker by recorded persona, or by proof under another, and the owner can take it down. A founder cannot. Held copies and the building's plaque still work. The same from a joined seat, and a save that fails puts the drawing back. | The owner, on their own computer |
+| The last plaque | With every plaque gone and the world reopened, the body has the same design and a copy leaves it as it was. | A Keep restarted with the designer offline |
+| A lost or refused save | A refused save and a stop before the save both leave nothing. Nobody else can answer the old challenge. The maker tries again and there is one drawing. | A cut during the file write itself |
+| Independent worlds | An export, an import and a fork keep the drawings and hold no maker's key or mark on the shelf. The owner's archive keeps them. | Prices and admission across a real line |
+
 ## Evidence needed before retaining drawings
 
 | Evidence on the Keep | How to check it |
 |---|---|
 | The builder can make the particular Work change. | Use the normal joined placement path. Exercise the founder, a player who earned local standing and a visiting builder on the same site. Check the authority applies the same place, stage and item rules as a local Work. Restart halfway through a paid step and count the inventory and built blocks. |
-| A drawing is there because its maker left it. | Leave an original as its maker. Try the same with a borrowed plaque copy, a Library copy and a drawing someone else made, and expect each to be refused. Finish a building and check nothing reaches the shelf. The shelf never displays a name or a count. |
+| A drawing is there because its maker left it. | Leave an original as its maker. Try the same with a borrowed plaque copy, a Library copy and a drawing someone else made, and expect each to be refused. Replay an old signature, use one made for another Keep and one made by another persona, and expect nothing kept. Finish a building and check nothing reaches the shelf. The shelf never displays a name or a count. |
 | A visitor can build on what they find. | Take a Library copy, change the building and capture it with the copy as its parent. The new drawing belongs to the visitor. Repeat with a plaque copy and expect no parent to be offered. |
 | A maker can change their mind. | Take a drawing down. New copies stop. Copies already held, buildings and later drawings still work. Check a founder cannot take down another person's drawing and the Keep's owner can. |
 | The drawing can survive the loss of its last plaque. | Leave the drawing. Take down every plaque, save and restart the Keep with the designer offline. Verify that the retained body has the same design and that an authorised copy neither uses nor replaces it. |

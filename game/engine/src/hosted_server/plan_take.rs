@@ -49,25 +49,24 @@ impl HostedServer {
         let now = self.server_tick;
         if self.plan_who(i) != Some(offer.who)
             || offer.read_seq != read_seq
-            || offer.cell != cell
+            || offer.of.cell != cell
             || offer.id.marker != marker
             || now.saturating_sub(offer.issued_at) > OFFER_LIFE_TICKS
         {
             return Err(ItemNote::LookAgain);
         }
-        match self.plan_cell_check(i, cell) {
+        match self.plan_cell_check(i, offer.of) {
             Ok(()) => {}
             Err(NoBody::OutOfReach) => return Err(ItemNote::OutOfReach),
             Err(_) => return Err(ItemNote::LookAgain),
         }
-        let c = (cell[0], cell[1], cell[2]);
-        let body = crate::plan_copy::body_for(&mut self.server.world, c).map_err(|_| ItemNote::LookAgain)?;
+        let (body, key) = self.plan_source(offer.of).map_err(|_| ItemNote::LookAgain)?;
         let path = crate::refused_marks::path(&crate::save::world_dir(&self.server.world_name));
-        if self.plan_bodies.refused.now(&path).refuses_plaque(&self.server.world, c) {
+        if key.is_some_and(|key| self.plan_bodies.refused.now(&path).refuses_recorded(&self.server.world, key)) {
             return Err(ItemNote::LookAgain);
         }
         // Tier 3 S6b-2 (§9): the copy rebuilt now must be the one offered (marker, mark and ancestry).
-        if crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, c, body)) != offer.id {
+        if crate::plan_copy::joined_copy_id(&crate::plan_copy::joined_copy(&self.server.world, key, body), offer.of.shelf.is_some()) != offer.id {
             return Err(ItemNote::LookAgain);
         }
         let placeholder = plan_stack(marker);
@@ -75,7 +74,7 @@ impl HostedServer {
         if inv.add_item(placeholder).is_some() {
             return Err(ItemNote::InventoryFull);
         }
-        let free_now = self.plan_free_here(cell);
+        let free_now = self.plan_free_here(offer.of);
         if free != offer.free || (offer.free && !free_now) {
             return Err(ItemNote::LookAgain);
         }
