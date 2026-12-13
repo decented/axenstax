@@ -34,11 +34,16 @@ fn sides(d: i32) -> [(u8, u8); 4] {
     [(c(MID), c(MID - d)), (c(MID + d), c(MID)), (c(MID), c(MID + d)), (c(MID - d), c(MID))]
 }
 
-pub(super) fn plan(name: &str, height: u8, mut cell: impl FnMut(u8, u8, u8) -> Option<BlockId>) -> PlanData {
+pub(super) fn plan(name: &str, height: u8, cell: impl FnMut(u8, u8, u8) -> Option<BlockId>) -> PlanData {
+    sized_plan(name, [SIDE, SIDE, height], cell)
+}
+
+/// A stage Plan of `[width, depth, height]`, one block per cell that `cell(x, y, z)` fills.
+pub(super) fn sized_plan(name: &str, [width, depth, height]: [u8; 3], mut cell: impl FnMut(u8, u8, u8) -> Option<BlockId>) -> PlanData {
     let mut cells = Vec::new();
     for ry in 0..height {
-        for rx in 0..SIDE {
-            for rz in 0..SIDE {
+        for rx in 0..width {
+            for rz in 0..depth {
                 if let Some(block_id) = cell(rx, ry, rz) {
                     cells.push(CapturedCell { rx, ry, rz, block_id, meta: 0 });
                 }
@@ -53,8 +58,8 @@ pub(super) fn plan(name: &str, height: u8, mut cell: impl FnMut(u8, u8, u8) -> O
         license: PlanLicense::CC0,
         derivation_chain: Vec::new(),
         is_master: false,
-        width: SIDE,
-        depth: SIDE,
+        width,
+        depth,
         height,
         cells,
         authored_in: "survival".to_string(),

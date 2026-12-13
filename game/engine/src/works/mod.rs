@@ -23,6 +23,7 @@ pub mod garden;
 pub mod holder;
 pub mod irrigation;
 pub mod keys;
+pub mod library;
 pub mod names;
 pub mod phase;
 pub mod pick;
@@ -38,6 +39,8 @@ pub mod table;
 pub(crate) mod testing;
 #[cfg(test)]
 mod aqueduct;
+#[cfg(test)]
+mod library_gen;
 #[cfg(test)]
 mod lighthouse_gen;
 #[cfg(test)]

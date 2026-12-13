@@ -136,7 +136,7 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 70;
 /// block-state lane's unreleased commits, before the books joined it; it is kept, as every footer a
 /// commit wrote is.
 ///
-/// 20 (Aqueduct, Great Work id 4). The encoding of field 69 stays the same. A
+/// 20 (Great Work ids 4, the Aqueduct, and 3, the Library, which joined it before any release). The encoding of field 69 stays the same. A
 /// format-89 keeper would reject the unknown id in `works::state::validate`,
 /// start with an empty Works table and save it back, losing even known Works.
 /// Protect every new write with footer 90, including autosaves and archives.
@@ -198,7 +198,7 @@ pub const SAVE_FORMAT_VERSION: u32 = WORLD_SAVE_FIELD_COUNT + SAVE_LAYOUT_REVISI
 /// | 87     | 69     | 18       | Tier 3 S8b, the blimp pet row and the Blimp Envelope | `works` |
 /// | 88     | 69     | 19       | Plans carry block state, written only by that lane's unreleased commits | `works` |
 /// | 89     | 70     | 19       | Plans carry block state and Tier 3 books (the Book item rows, the sign writers) | `sign_writers` |
-/// | 90     | 70     | 20       | Aqueduct (Great Work id 4 in field 69)            | `sign_writers`    |
+/// | 90     | 70     | 20       | Aqueduct and Library (Great Work ids 4 and 3 in field 69) | `sign_writers`    |
 ///
 /// (No commit wrote footer 63: S3 moved the field count and the layout revision together. Footer 79, 65
 /// fields and revision 14, was written only by S11's own unreleased first step (H1a, 11c12531); it is kept,

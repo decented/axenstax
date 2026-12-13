@@ -108,7 +108,11 @@ impl HostedServer {
         let raw = crate::works::keys::joiner(self.server.players.get(i).and_then(|sp| sp.verified_pubkey));
         let Some(at) = world.works.at_stone((stone[0], stone[1], stone[2])) else {
             let choices: Vec<WorkChoice> = if raw.is_none() {
-                crate::works::def::bundled().iter().map(|d| WorkChoice { id: d.id, refusal: Some(line(SIGN_IN)) }).collect()
+                crate::works::def::bundled()
+                    .iter()
+                    // Signing in would not help with a Work this world can never begin.
+                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_keep(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
+                    .collect()
             } else {
                 let sites = self.work_slots.get(i).and_then(|s| s.sites_at(stone));
                 sites.map(|s| s.rows.iter().map(|&(id, why)| WorkChoice { id, refusal: why.map(line) }).collect()).unwrap_or_default()

@@ -17,7 +17,7 @@ use crate::quest_wire::Text;
 use crate::works::state::{SavedWork, WorkKey};
 use crate::world::World;
 
-/// Work slots on a `PlaceView`: one per Work id 1 to 4.
+/// Work slots on a `PlaceView`: one per Work id 1 to 4 (the Library, id 3, is slot 2).
 pub const WORKS_PER_PLACE: usize = 4;
 /// Being built (any step before its Raise).
 pub const STATE_UNDER_WAY: u8 = 0;

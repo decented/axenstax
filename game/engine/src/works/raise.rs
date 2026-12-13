@@ -629,13 +629,23 @@ pub fn live_gift(world: &World, place: PlaceKey, id: u8) -> Option<u8> {
 
 /// An indexed caller can skip the search. Still verify that the row is this Place's current Work.
 pub(super) fn live_gift_at(world: &World, place: PlaceKey, id: u8, row: Option<usize>) -> Option<u8> {
-    let p = world.places.places.get(&place).filter(|p| !p.removed() && p.alive())?;
+    standing_at(world, place, id, row).and_then(|(size, alive)| alive.then_some(size))
+}
+
+/// The size of the raised Work `id` standing in `place`, and whether the Place is alive: [`live_gift`]'s rule for a
+/// gift that a quiet Place only narrows (the Library's shelf).
+pub(super) fn standing(world: &World, place: PlaceKey, id: u8) -> Option<(u8, bool)> {
+    standing_at(world, place, id, None)
+}
+
+fn standing_at(world: &World, place: PlaceKey, id: u8, row: Option<usize>) -> Option<(u8, bool)> {
+    let p = world.places.places.get(&place).filter(|p| !p.removed())?;
     let at = row.or_else(|| world.works.find(place, p.incarnation, id))?;
     let w = world.works.get(at)?;
     if w.id != id || w.place != place || w.incarnation != p.incarnation || w.under_way() {
         return None;
     }
-    (world.get_block(w.stone.0, w.stone.1, w.stone.2) == block::WORK_STONE).then_some(w.size)
+    (world.get_block(w.stone.0, w.stone.1, w.stone.2) == block::WORK_STONE).then_some((w.size, p.alive()))
 }
 
 // ── The window ───────────────────────────────────────────────────────

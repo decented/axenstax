@@ -109,13 +109,14 @@ pub fn stage_lines(def: &WorkDef) -> Vec<String> {
 
 /// A visitor can read this before the water runs.
 pub(crate) fn site_hint(id: u8, stage: u8) -> Option<&'static str> {
-    if id != crate::works::def::AQUEDUCT {
-        return None;
-    }
-    match stage {
-        0 => Some("This will water other settlements. Leave the south side open for the plaque."),
-        1 => Some("The two Keystone sockets face south, above the sandstone on either side of the middle arch."),
-        2 => Some("The north stairs lead up to the channel. Gather at the Cornerstone below to raise the Work."),
+    use crate::works::def::{AQUEDUCT, LIBRARY};
+    match (id, stage) {
+        (AQUEDUCT, 0) => Some("This will water other settlements. Leave the south side open for the plaque."),
+        (AQUEDUCT, 1) => Some("The two Keystone sockets face south, above the sandstone on either side of the middle arch."),
+        (AQUEDUCT, 2) => Some("The north stairs lead up to the channel. Gather at the Cornerstone below to raise the Work."),
+        (LIBRARY, 0) => Some("The door faces south, with a Keystone socket at eye level on each side of it. The books are Red, Green and Blue Wallpaper."),
+        (LIBRARY, 1) => Some("The roof steps up to its ridge. Its middle stays open for the lantern."),
+        (LIBRARY, 2) => Some("Gather at the Cornerstone in the hall to raise the Work. The plaque will stand on the lectern."),
         _ => None,
     }
 }
@@ -239,6 +240,10 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
         match c.id {
             crate::works::def::LIGHTHOUSE => { ui.label("Extend the town’s quiet nights beyond its edge."); }
             crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
+            crate::works::def::LIBRARY => {
+                ui.label("Keep a shelf of drawings people choose to leave. Anyone who comes here can copy them, build them and change them.");
+                ui.label("Choose level ground at least two blocks above the sea. Allow 17 by 13 blocks and leave three clear all round. The door faces south.");
+            }
             crate::works::def::AQUEDUCT => {
                 ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
                 ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
@@ -295,7 +300,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
             ui.label(format!("Chosen on day {chosen_day}."));
             if !raised && let Some(line) = site_hint(*id, *stage) {
                 ui.label(line);
-                if *stage > 0 && build.is_some() {
+                if *id == crate::works::def::AQUEDUCT && *stage > 0 && build.is_some() {
                     ui.label("Use the Cornerstone build to set the blue blocks. By hand, Blue Wallpaper can paint the face instead.");
                 }
             }

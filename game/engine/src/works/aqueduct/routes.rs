@@ -14,11 +14,11 @@ use glam::Vec3;
 
 const STONE: Cell = (0, 64, 0);
 
-pub(super) fn feet((x, y, z): Cell) -> Vec3 {
+pub(in crate::works) fn feet((x, y, z): Cell) -> Vec3 {
     Vec3::new(x as f32 + 0.5, y as f32, z as f32 + 0.5)
 }
 
-fn aim(w: &World, r: &BlockRegistry, p: &Player, at: Cell) -> [i32; 3] {
+pub(in crate::works) fn aim(w: &World, r: &BlockRegistry, p: &Player, at: Cell) -> [i32; 3] {
     let eye = p.eye_pos();
     let dir = (feet(at) + Vec3::Y * 0.5 - eye).normalize();
     let hit = crate::raycast::cast_ray(eye, dir, 4.5, w, r).expect("target in reach");
@@ -56,11 +56,16 @@ fn both_extremities_of_the_long_site_and_its_ring_are_checked() {
 /// Stand the bundled blocks directly for the walk and pictures. The separate
 /// integration test drives construction and raising through the game.
 pub(super) fn model(w: &mut World, stone: Cell, finished: bool) {
+    stand(w, 4, stone, if finished { 3 } else { 2 }, finished);
+}
+
+/// The first `stages` stages of the Work `id` at `stone`, with what its Keystones and its raising set when `finished`.
+pub(in crate::works) fn stand(w: &mut World, id: u8, stone: Cell, stages: usize, finished: bool) {
     let (x, y, z) = stone;
-    let def = def::work(4).unwrap();
+    let def = def::work(id).unwrap();
     let at = |[dx, dy, dz]: [i16; 3]| (x + i32::from(dx), y + i32::from(dy), z + i32::from(dz));
     w.set_block(x, y, z, block::WORK_STONE);
-    for stage in def.stages.iter().take(if finished { 3 } else { 2 }) {
+    for stage in def.stages.iter().take(stages) {
         let (ox, oy, oz) = at(stage.offset);
         for c in def::stage_plan(stage.plan.as_deref().unwrap()).unwrap().cells {
             w.set_block(
@@ -103,7 +108,7 @@ fn both_empty_sockets_have_a_clear_back_to_aim_at_from_the_bank() {
     }
 }
 
-fn walk(w: &World, r: &BlockRegistry, p: &mut Player, to: Cell) {
+pub(in crate::works) fn walk(w: &World, r: &BlockRegistry, p: &mut Player, to: Cell) {
     let climb = feet(to).y > p.pos.y;
     let mut camera = Camera::new(p.eye_pos(), 4.0 / 3.0);
     for _ in 0..500 {

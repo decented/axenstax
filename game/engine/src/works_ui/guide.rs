@@ -4,7 +4,7 @@ use super::station;
 use crate::gates::Cell;
 use crate::places::state::PlaceKey;
 use crate::works::{
-    def::{self, AQUEDUCT, STATION},
+    def::{self, AQUEDUCT, LIBRARY, STATION},
     plaque, raise, state,
 };
 use crate::works_wire::{self, WorkBody, WorkTarget};
@@ -13,6 +13,7 @@ use crate::{GameState, block, world::World};
 pub(crate) enum Guide {
     Boarding(station::Guide),
     Water { reach: u8, lively: bool },
+    Shelf { room: u8, lively: bool },
 }
 
 impl Guide {
@@ -31,6 +32,20 @@ impl Guide {
                     });
                     ui.label(format!("From this town’s centre, up to {reach} chunks north or south and {reach} east or west."));
                     ui.label("Check the Hearth there. A second Aqueduct won’t lower the need again.");
+                });
+                ui.separator();
+            }
+            Self::Shelf { room, lively } => {
+                ui.separator();
+                ui.scope(|ui| {
+                    ui.set_max_width(ui.available_width().min(420.0));
+                    ui.strong("Drawings for anyone");
+                    ui.label(if *lively {
+                        "People leave drawings here by choice. Anyone who comes here can copy them, build them and change them."
+                    } else {
+                        "This town is quiet. Its drawings stay, and a copy takes 1 Blueprint Paper. Help life return here to add more."
+                    });
+                    ui.label(format!("The shelf has room for {room} drawings."));
                 });
                 ui.separator();
             }
@@ -62,7 +77,7 @@ fn local_raised(world: &World, id: u8, stone: Cell) -> Option<(PlaceKey, bool, u
 
 impl GameState {
     pub(crate) fn work_guide(&self, seat: usize, target: WorkTarget) -> Option<Guide> {
-        [STATION, AQUEDUCT].into_iter().find_map(|id| self.raised_guide(seat, target, id))
+        [STATION, LIBRARY, AQUEDUCT].into_iter().find_map(|id| self.raised_guide(seat, target, id))
     }
 
     fn raised_guide(&self, seat: usize, target: WorkTarget, id: u8) -> Option<Guide> {
@@ -98,6 +113,7 @@ impl GameState {
         let gift = raise::gift_of(def::work(id)?, size)?;
         match (id, gift.kind) {
             (STATION, def::GiftKind::Junction) => self.boarding_guide(seat, place, lively, gift.extra_arches).map(Guide::Boarding),
+            (LIBRARY, def::GiftKind::Shelf) => Some(Guide::Shelf { room: gift.drawings, lively }),
             (AQUEDUCT, def::GiftKind::Irrigation) => Some(Guide::Water { reach: gift.reach_chunks, lively }),
             _ => None,
         }

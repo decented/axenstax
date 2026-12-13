@@ -3539,7 +3539,8 @@ pub struct ServerAnnouncePacket {
 /// v120: HearthViewBody appends the stock and time cues, ContainerOpened appends two optional Auto stop
 ///   offers and ItemAction appends PlanStop (21). A v119 or earlier peer is refused at join.
 ///
-/// v121: HearthViewBody appends the irrigation cue. Work id 4 is the Aqueduct in the fourth slot.
+/// v121: HearthViewBody appends the irrigation cue. Work id 4 is the Aqueduct in the fourth slot
+///   of `PlaceView.works`, and id 3 (added before any release) the Library in the third.
 ///   A signed-in joiner begins and raises a Great Work: packet 85's `WorkBody::Stone` appends `choices`
 ///   (each Work id and why the asker may not choose it), `build` (the stage's button and its price as
 ///   `(block id, count)` rows) and `note`; `WorkItemOp::Pick` and `BuildStage` are served, and `BuildStage`
