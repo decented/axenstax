@@ -1,5 +1,5 @@
-//! Tier 3 S9-3 — the Foundation Stone window (Spec W §3.3, §3.5; plan §S9-3), a local seat's only. The player
-//! calls the block the Cornerstone.
+//! Tier 3 S9-3 — the Foundation Stone window (Spec W §3.3, §3.5; plan §S9-3), a local seat's; a joined seat's
+//! (`works_join_game`) draws the same rows. The player calls the block the Cornerstone.
 //!
 //! Before a Work is chosen it lists the Works, each with "Choose" (enabled when the site passes) or the line that
 //! says why the site does not, and the stages. A finished Station or Aqueduct explains its gift.
@@ -25,7 +25,7 @@ pub struct Choice {
     pub id: u8,
     pub name: String,
     /// `None`: the site passes. Else the line that says why it does not.
-    pub refusal: Option<&'static str>,
+    pub refusal: Option<std::borrow::Cow<'static, str>>,
 }
 
 /// What the window shows this frame.
@@ -107,7 +107,7 @@ pub fn stage_lines(def: &WorkDef) -> Vec<String> {
         .collect()
 }
 
-/// A visitor can read this before the water runs. Only the host's local window offers a Build.
+/// A visitor can read this before the water runs.
 pub(crate) fn site_hint(id: u8, stage: u8) -> Option<&'static str> {
     if id != crate::works::def::AQUEDUCT {
         return None;
@@ -230,6 +230,49 @@ pub fn draw_stone_ui(
     outcome
 }
 
+/// The Works a place may begin, each with "Choose" or the line that says why not here. The one chosen this frame.
+pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> {
+    let mut chosen = None;
+    for c in choices {
+        ui.add_space(6.0);
+        ui.heading(c.name.as_str());
+        match c.id {
+            crate::works::def::LIGHTHOUSE => { ui.label("Extend the town’s quiet nights beyond its edge."); }
+            crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
+            crate::works::def::AQUEDUCT => {
+                ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
+                ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
+            }
+            _ => {}
+        }
+        if let Some(def) = crate::works::def::work(c.id) {
+            for line in stage_lines(def) {
+                ui.label(egui::RichText::new(line).size(12.0));
+            }
+        }
+        match &c.refusal {
+            None => {
+                if ui.button(format!("Choose {}", c.name)).clicked() {
+                    chosen = Some(c.id);
+                }
+            }
+            Some(why) => {
+                ui.add_enabled(false, egui::Button::new(format!("Choose {}", c.name)));
+                ui.label(egui::RichText::new(why.as_ref()).weak());
+            }
+        }
+    }
+    chosen
+}
+
+/// "Build the <stage>" under what it locks; true when pressed. `ready` is false for the moment a joined seat's earlier
+/// changes are still on their way to its host.
+pub(crate) fn draw_stage_start(ui: &mut egui::Ui, label: &str, price: &str, ready: bool) -> bool {
+    ui.add_space(4.0);
+    ui.label(egui::RichText::new(price).size(12.0));
+    ui.add_enabled(ready, egui::Button::new(label)).clicked()
+}
+
 fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, outcome: &mut StoneOutcome) {
     match view {
         StoneView::Asleep => {
@@ -237,34 +280,8 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
         }
         StoneView::Choose { choices, note } => {
             ui.label("Choose a Great Work for this place.");
-            for c in choices {
-                ui.add_space(6.0);
-                ui.heading(c.name.as_str());
-                match c.id {
-                    crate::works::def::LIGHTHOUSE => { ui.label("Extend the town’s quiet nights beyond its edge."); }
-                    crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
-                    crate::works::def::AQUEDUCT => {
-                        ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
-                        ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
-                    }
-                    _ => {}
-                }
-                if let Some(def) = crate::works::def::work(c.id) {
-                    for line in stage_lines(def) {
-                        ui.label(egui::RichText::new(line).size(12.0));
-                    }
-                }
-                match c.refusal {
-                    None => {
-                        if ui.button(format!("Choose {}", c.name)).clicked() {
-                            *outcome = StoneOutcome::Pick(c.id);
-                        }
-                    }
-                    Some(why) => {
-                        ui.add_enabled(false, egui::Button::new(format!("Choose {}", c.name)));
-                        ui.label(egui::RichText::new(why).weak());
-                    }
-                }
+            if let Some(id) = draw_choices(ui, choices) {
+                *outcome = StoneOutcome::Pick(id);
             }
             if let Some(n) = note {
                 ui.label(egui::RichText::new(*n).weak());
@@ -295,9 +312,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
                 }
                 match build {
                     Some(BuildOffer::Start { label, price, .. }) => {
-                        ui.add_space(4.0);
-                        ui.label(egui::RichText::new(price.as_str()).size(12.0));
-                        if ui.button(label.as_str()).clicked() {
+                        if draw_stage_start(ui, label, price, true) {
                             *outcome = StoneOutcome::Build;
                         }
                     }

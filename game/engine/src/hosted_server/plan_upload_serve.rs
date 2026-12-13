@@ -41,7 +41,7 @@ impl HostedServer {
 
     /// The upload's NotNow (§3.2 step 3, without the capture check): not server-simulated, or a seat that may not
     /// read a Plan now (not alive, Spectator, Strict, blocked, frozen for a handover).
-    pub(super) fn upload_not_now(&self, i: usize) -> bool {
+    pub(in crate::hosted_server) fn upload_not_now(&self, i: usize) -> bool {
         !self.server.players.get(i).is_some_and(|sp| sp.server_simulated) || self.plan_read_not_now(i)
     }
 

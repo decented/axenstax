@@ -197,7 +197,7 @@ impl GameState {
                 choices: w
                     .sites
                     .iter()
-                    .filter_map(|&(id, refusal)| crate::works::def::work(id).map(|d| Choice { id, name: d.name.clone(), refusal }))
+                    .filter_map(|&(id, refusal)| crate::works::def::work(id).map(|d| Choice { id, name: d.name.clone(), refusal: refusal.map(Into::into) }))
                     .collect(),
                 note: w.note,
             },

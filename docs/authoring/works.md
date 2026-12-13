@@ -127,10 +127,10 @@ the plaque and the site with its ring) would fall outside the world's height or 
   or any text that implies a score, a rank or a "most".
 - **Nothing convertible.** No money word anywhere; a Work Plaque and a Ribbon are never items.
 - **Never "safe".** The gift is "quiet nights reach further".
-- **Joiners.** In S9 a joined player can lay stage cells by hand, read the Cornerstone's window, hold the Raise,
-  leave thanks, hang Ribbons and leave a garland. A joined player does **not** choose a Work, start a stage build,
-  set a Keystone or place a Foundation Stone: those are done at the host's own screen. A dedicated server, which has
-  no local seat, cannot start a Work. Write player text that is true for both.
+- **Joiners.** A signed-in joined player does what a player at the host's screen does: place the Foundation Stone, set a
+  Keystone, lay cells, hold the Raise and, as one of the place's people, choose the Work and start a stage build. A
+  dedicated server raises a Work with no local seat at all, so write player text that never sends anyone to a host's
+  screen. A stage's Plan may need at most 32 kinds of block (`works_wire::MAX_QUOTE`, pinned by a test).
 
 ## 5. Finish: run the checks
 

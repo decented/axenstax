@@ -189,7 +189,8 @@ pub enum ItemNote {
     /// you were looking. Look again."), not as a toast. Tier 3 S9-9 (v113) reuses it with the same
     /// meaning: an `ItemAction::Work` op whose `opening` or `offer` is not the seat's open view's.
     LookAgain = 34,
-    /// Tier 3 S9-9 (v113) — a joined `Pick` or `BuildStage`: a Work is started on the host's own screen.
+    /// Tier 3 S9-9 (v113) — Great Works are asleep on this host (`--no-lend`), so a joined Cornerstone, Keystone,
+    /// `Pick` or `BuildStage` does nothing. Until v121 every host answered a joined `Pick` or `BuildStage` with it.
     NotYet = 35,
     /// Tier 3 S9-9 (v113) — a joined `RaiseAgain` (call 7: a raised Work is not raised again).
     NotAgain = 36,
@@ -211,6 +212,10 @@ pub enum ItemNote {
     SignInToBuild = 44,
     /// Tier 3 S6b-2 (v114) — the world's author table has no room to record the builder.
     NoRoomForBuilder = 45,
+    /// v121 — a Keystone into a Great Work's socket from a person who has set theirs, with no villager hand ready.
+    SomeoneElseSets = 46,
+    /// v121 — a Keystone into a socket that holds something else.
+    ClearSocket = 47,
 }
 
 impl ItemNote {
@@ -267,6 +272,8 @@ impl ItemNote {
             43 => TooManyBuilds,
             44 => SignInToBuild,
             45 => NoRoomForBuilder,
+            46 => SomeoneElseSets,
+            47 => ClearSocket,
             _ => None,
         }
     }
@@ -276,12 +283,14 @@ impl ItemNote {
         use ItemNote::*;
         match self {
             None | NotNow | TooSoon | NothingToTake | NoAmmo | NoLine | NoSuchGuest | LookAgain => Option::None,
-            NotYet => Some("Great Works are started on the host's own screen for now."),
+            NotYet => Some(crate::works::pick::ASLEEP_LINE),
             NotAgain => Some("This Work has been raised. It is not raised again."),
             AlreadyThanked => Some("You have left your thanks for this Work."),
             NoRibbonHere => Some("The ribbon can't hang there."),
             NoRoomToRecord => Some(crate::works::table::NO_ROOM_AT_THE_PLAQUE),
-            SignInToHelp => Some("Sign in to help raise it."),
+            SignInToHelp => Some(crate::works::sockets::SIGN_IN),
+            SomeoneElseSets => Some(crate::works::sockets::SOMEONE_ELSE),
+            ClearSocket => Some(crate::works::sockets::CLEAR_SOCKET),
             NotRaising => Some("This Work isn't being raised now."),
             NeedsMaterials => Some("You don't have the blocks this build needs."),
             TooManyBuilds => Some("You have two builds going here. Let one finish first."),
@@ -886,6 +895,8 @@ mod tests {
             ItemNote::TooManyBuilds,
             ItemNote::SignInToBuild,
             ItemNote::NoRoomForBuilder,
+            ItemNote::SomeoneElseSets,
+            ItemNote::ClearSocket,
         ] {
             assert_eq!(ItemNote::from_wire(n.to_wire()), n);
         }
@@ -903,7 +914,9 @@ mod tests {
             (ItemNote::NeedsMaterials.to_wire(), ItemNote::TooManyBuilds.to_wire(), ItemNote::SignInToBuild.to_wire(), ItemNote::NoRoomForBuilder.to_wire()),
             (42, 43, 44, 45)
         );
-        assert_eq!(ItemNote::from_wire(46), ItemNote::None);
+        // v121 — the Keystone refusals follow NoRoomForBuilder.
+        assert_eq!((ItemNote::SomeoneElseSets.to_wire(), ItemNote::ClearSocket.to_wire()), (46, 47));
+        assert_eq!(ItemNote::from_wire(48), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);

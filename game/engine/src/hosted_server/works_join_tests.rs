@@ -1,8 +1,9 @@
-//! Tier 3 S9-1 (owner call 10, plan M12/M22 and New 2) — no joined seat sets a Foundation Stone or a Keystone in
-//! S9, and no joined seat places a Work Plaque or a Ribbon at all. On the real hosted server with a real client,
-//! in both inventory modes: the honest client refuses before taking anything (`works::joined_placement_refusal`,
-//! the game loop's `refusal` match); a modified client's edit is refused by the server before Mirror settles it
-//! or Strict stages it, with no grant, no block and the server's window unchanged.
+//! The blocks of a Great Work and a joined seat, on the real hosted server with a real client, in both inventory modes
+//! (Spec W §7). A signed-in joiner places a Foundation Stone and a Keystone (`works_founders_away_tests` follows a whole
+//! Work); a keyless one places neither: the honest client refuses before taking anything
+//! (`works::joined_placement_refusal`, the game loop's `refusal` match), and a modified client's edit is refused by the
+//! server before Mirror settles it or Strict stages it, with nothing lost or made on either copy. No joined seat places a
+//! Work Plaque or a Ribbon at all.
 use super::c3d_client_edit_tests::{joined_in, Joined, CELLS};
 use super::*;
 use crate::action_identity::InventoryMode;
@@ -42,21 +43,22 @@ impl Joined {
     }
 }
 
-/// The honest client: the game loop asks `works::joined_placement_refusal` in its `refusal` match, before the
+/// The honest keyless client: the game loop asks `works::joined_placement_refusal` in its `refusal` match, before the
 /// free-placement quote, the take and the prediction, and a refusal sends nothing. Both windows keep the block
 /// and both worlds stay AIR.
 #[test]
-fn a_joined_client_refuses_a_keystone_or_stone_placement_before_taking_it() {
+fn a_keyless_client_refuses_a_keystone_or_stone_placement_before_taking_it() {
     let src = include_str!("../game_loop.rs");
     let at = src.find("let refusal = match self.players[pidx].placeable_id_for(hand) {").expect("the refusal match");
-    let arm = src[at..].find("crate::works::joined_placement_refusal(placeable, self.joined())").expect("the Works arm");
+    let arm = src[at..].find("crate::works::joined_placement_refusal(placeable, self.joined_keyless())").expect("the Works arm");
     let take = src[at..].find("decide_then_take").expect("the take");
     assert!(arm < take, "the refusal is asked before anything is taken");
     for mode in modes() {
         for b in [WORK_STONE, WORK_KEYSTONE] {
             let mut j = joined_in(&format!("works-honest-{b}-{mode:?}"), &[(0, stack(b, 1))], false, mode);
             let placeable = j.inv.slot(0).and_then(|s| crate::joiner_inventory::placeable_block(&s.item));
-            assert_eq!(crate::works::joined_placement_refusal(placeable, true), Some(crate::works::TOAST_SET_ON_HOST));
+            assert_eq!(crate::works::joined_placement_refusal(placeable, true), Some(crate::works::sockets::SIGN_IN));
+            assert_eq!(crate::works::joined_placement_refusal(placeable, false), None, "a signed-in joiner is not");
             j.settle_works();
             assert_eq!((j.held(&Item::Block(b)), j.server_held(b)), (1, 1), "{mode:?} {b}: nothing taken on either copy");
             assert_eq!((j.server_cell(CELLS[0]).0, j.client_cell(CELLS[0]).0), (AIR, AIR), "{mode:?} {b}: nothing placed");
@@ -64,22 +66,23 @@ fn a_joined_client_refuses_a_keystone_or_stone_placement_before_taking_it() {
     }
 }
 
-/// A modified Mirror client (the game loop's Mirror arm without the preflight: `c5_claim_tests::Mirror::place`,
-/// the claim, the take, the stamped hand, sent through the real `RemoteClient`) sends the edit anyway, its
-/// shadow holding two: refused (`WorkLater`) before `settle_joiner_placement`, so the shadow is unchanged (2), no
-/// grant comes back (the client keeps its own predicted take, 1: only `NoRoom` refunds), no block stands and the
-/// prediction is sent back.
+/// A modified keyless Mirror client (the game loop's Mirror arm without the preflight: `c5_claim_tests::Mirror::place`,
+/// the claim, the take, the stamped hand, sent through the real `RemoteClient`) sends the edit anyway, both copies
+/// holding two: refused (`SignIn`) before `settle_joiner_placement`. The block its client took comes back, so both copies
+/// hold two again; no block stands and the prediction is sent back.
 #[test]
-fn a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unchanged() {
+fn a_forced_keyless_mirror_keystone_is_refused_and_handed_back() {
     for b in [WORK_KEYSTONE, WORK_STONE] {
         let mut m = super::c5_claim_tests::mirror(&format!("works-mirror-{b}"), &[(0, stack(b, 2))], false);
+        let i = m.j.i;
+        m.j.hs.server.players[i].verified_pubkey = None;
         assert!(!m.place(CELLS[0], 0), "{b}: a paid placement, no free claim");
+        assert_eq!(m.j.held(&Item::Block(b)), 1, "{b}: the client took one");
         m.send(0);
         m.j.settle_works();
         assert_eq!(m.j.server_cell(CELLS[0]).0, AIR, "{b}: no block on the server");
         assert_eq!(m.j.client_cell(CELLS[0]).0, AIR, "{b}: the prediction is sent back");
-        assert_eq!(m.j.server_held(b), 2, "{b}: the shadow is unchanged");
-        assert_eq!(m.j.held(&Item::Block(b)), 1, "{b}: no refund or grant comes back");
+        assert_eq!((m.j.held(&Item::Block(b)), m.j.server_held(b)), (2, 2), "{b}: both copies hold both");
         assert_eq!(m.j.ground(b), 0, "{b}: no item spilled");
     }
 }
@@ -87,10 +90,11 @@ fn a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unc
 /// The same, with the shadow holding none (the client claims a Keystone it does not hold): still refused, still
 /// nothing granted, the shadow still empty.
 #[test]
-fn a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unchanged_with_a_possession_mismatch() {
+fn a_forced_keyless_mirror_keystone_it_does_not_hold_grants_nothing() {
     let mut m = super::c5_claim_tests::mirror("works-mirror-mismatch", &[(0, stack(WORK_KEYSTONE, 1))], false);
     let i = m.j.i;
     m.j.hs.server.players[i].inventory.set_slot(0, None);
+    m.j.hs.server.players[i].verified_pubkey = None;
     m.place(CELLS[0], 0);
     m.send(0);
     m.j.settle_works();
@@ -100,10 +104,10 @@ fn a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unc
     assert_eq!(m.j.ground(WORK_KEYSTONE), 0);
 }
 
-/// A modified Strict client sends the typed edit anyway: refused before staging, a rule refusal, and its window
+/// A modified keyless Strict client sends the typed edit anyway: refused before staging, a rule refusal, and its window
 /// comes back whole (the server's copy never lost the Keystone).
 #[test]
-fn a_forced_strict_keystone_is_refused_before_staging_and_its_window_is_unchanged() {
+fn a_forced_keyless_strict_keystone_is_refused_before_staging_and_its_window_is_unchanged() {
     for b in [WORK_KEYSTONE, WORK_STONE] {
         let mut j = joined_in(&format!("works-strict-{b}"), &[(0, stack(b, 2))], false, InventoryMode::Strict);
         let before = j.sp().strict_refusals.other;
@@ -228,15 +232,4 @@ fn keystone_rig(tag: &str) -> Joined {
     }
     assert!(crate::works::sockets::break_refusal(&j.hs.server.world, (socket[0], socket[1], socket[2])).is_some());
     j
-}
-
-/// Plan §S9-9: S9-1's joined Keystone and stone pins rerun on the protocol that serves joined holds (v113 since
-/// the merge; v111 on `tier3-s9`): still refused, with no free item.
-#[test]
-fn a_joined_keystone_and_stone_are_still_refused_with_no_free_item_after_s9_9() {
-    assert!(crate::protocol::PROTOCOL_VERSION >= 113, "the protocol with ItemAction::Work served (111 on tier3-s9, 113 at its merge, 114 with S6b-2)");
-    a_joined_client_refuses_a_keystone_or_stone_placement_before_taking_it();
-    a_forced_mirror_keystone_is_refused_with_no_grant_no_block_and_the_shadow_unchanged();
-    a_forced_strict_keystone_is_refused_before_staging_and_its_window_is_unchanged();
-    a_forced_mirror_or_strict_plaque_or_ribbon_placement_is_refused();
 }

@@ -78,6 +78,8 @@ mod blimp; // Tier 3 S8b P1 — a joiner places and recovers a blimp.
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+pub(crate) mod works_edit; // A joiner's Foundation Stone and Keystone: the rules, the refund and the notice.
+mod works_stone; // The joined Foundation Stone window: choosing a Work and starting a stage.
 mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
@@ -148,7 +150,9 @@ mod c3d_door_tests;
 #[cfg(test)]
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
-mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+mod works_join_tests; // Tier 3 S9-1: no keyless seat sets a Foundation Stone or Keystone; none places a Work Plaque or Ribbon.
+#[cfg(test)]
+mod works_founders_away_tests; // A signed-in newcomer begins and raises a Work with the founder away, in both modes.
 #[cfg(test)]
 mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
 #[cfg(test)]
@@ -6966,6 +6970,13 @@ impl HostedServer {
             if remote && why == EditRefusal::NoRoom && !claim {
                 self.refund_refused_bed(i, bc, tag.as_ref(), edit_hand, slot);
             }
+            // A joiner's Foundation Stone or Keystone, whatever refused it: back to it, and told why.
+            if remote && !claim {
+                self.refund_refused_work_block(i, bc, tag.as_ref(), edit_hand, slot);
+            }
+            if remote && tag.is_none() {
+                self.tell_refused_work_block(i, bc, why);
+            }
             // C3c-1-fix (M-4) — and a use's: tell the joiner, which undoes it
             // (its cost back, its product taken back) from its own record.
             if let Some(use_tag) = use_tag {
@@ -7097,16 +7108,23 @@ impl HostedServer {
         }
     }
 
-    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client: a
-    /// plain paid placement (its placement hand, no tag, not Creative, a bed in that hand) is charged to the
+    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client
+    /// ([`Self::refund_placement`]).
+    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+        if crate::bed::is_bed(bc.new_block) {
+            self.refund_placement(i, bc, tag, edit_hand, slot);
+        }
+    }
+
+    /// The block of joiner `i`'s refused Mirror placement `bc` back to its client: a
+    /// plain paid placement (its placement hand, no tag, not Creative, that block in that hand) is charged to the
     /// server's copy as the placement would have been (`settle_joiner_placement`) and handed back by an
     /// `InventoryGrant`, so the copy ends where it was and the client's predicted take is undone. A copy that
-    /// does not hold the bed (a modified client, drift) gets nothing back.
-    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+    /// does not hold the block (a modified client, drift) gets nothing back.
+    fn refund_placement(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
         let hand = edit_hand.held();
         let paid = edit_hand.is_placement()
             && tag.is_none()
-            && crate::bed::is_bed(bc.new_block)
             && !self.server.play_mode.is_creative()
             && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry) == crate::joiner_inventory::Hand::Places(bc.new_block);
         if paid && self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), false) {
@@ -7205,12 +7223,18 @@ impl HostedServer {
         // head the server derives?
         // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
         let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
+        // A joiner's Keystone into a Great Work's socket, judged on the world as it stands (the same judge let the edit
+        // through `validate_block_edit_as` a moment ago); its setter is recorded right after the block lands.
+        let keystone = if remote { self.joined_keystone(i, bc).and_then(Result::ok) } else { None };
         // Tier 3 S9-6 — a joiner's bone meal or fertiliser on a crop is growth: through the garden's hook (a crop ripened
         // in a Great Work's ring counts). Every other edit is a plain write.
         if transformed && judged_use.is_some_and(|(kind, _)| kind == crate::use_edits::UseKind::GrowCrop) {
             crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);
         } else {
             self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        }
+        if let Some(judged) = &keystone {
+            crate::works::sockets::commit_setter(&mut self.server.world, judged);
         }
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
@@ -8053,14 +8077,14 @@ impl HostedServer {
         if sp.server_simulated && bc.new_block == crate::block::FEAST_MARKER {
             return Err(EditRefusal::Protected);
         }
-        // Tier 3 S9-1 (owner call 10, plan M12/M22) — no joined seat sets a Foundation Stone or a Keystone in
-        // S9, in any play mode: refused here, before Mirror's `settle_joiner_placement` and Strict's staging, so
-        // nothing is taken, granted or written. And a Work Plaque or a Ribbon is written only by the authority
+        // A joiner's Foundation Stone or Keystone follows `works_edit`'s rules, in any play mode: judged here, before
+        // Mirror's `settle_joiner_placement` and Strict's staging, so a refusal takes nothing from the server's
+        // copy. And a Work Plaque or a Ribbon is written only by the authority
         // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
         // modified client's placement through without this authority-only guard.
         if sp.server_simulated {
-            if matches!(bc.new_block, crate::block::WORK_STONE | crate::block::WORK_KEYSTONE) {
-                return Err(EditRefusal::WorkLater);
+            if let Some(why) = self.work_placement_refusal(i, bc, (held_kind, held_id)) {
+                return Err(why);
             }
             if crate::works::never_an_item(bc.new_block) {
                 return Err(EditRefusal::Protected);
@@ -9411,11 +9435,14 @@ pub(crate) enum EditRefusal {
     /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
     /// joiner, which predicted them from its own world.
     NoRoom,
-    /// Tier 3 S9-1 (owner call 10) — a joined seat placing a Foundation Stone or a Keystone: in S9 both are
-    /// set on the host's own screen only. Refused before anything is taken: Mirror grants no refund (only
-    /// `NoRoom` does) and writes no block; Strict refuses before staging, a rule refusal (the client
-    /// preflights it, `works::joined_placement_refusal`).
-    WorkLater,
+    /// A joiner's Foundation Stone or Keystone on a `--no-lend` host, where Great Works are asleep.
+    WorksAsleep,
+    /// A keyless joiner's Foundation Stone or Keystone (the client preflights it,
+    /// `works::joined_placement_refusal`).
+    SignIn,
+    /// A joiner's Keystone into a Great Work's socket that is not its to set (`works::sockets`). The client holds no
+    /// socket record, so it cannot know before it asks.
+    Socket(crate::works::sockets::Refusal),
 }
 
 impl EditRefusal {
@@ -9424,7 +9451,7 @@ impl EditRefusal {
     /// An honest Strict guest can keep asking for one, so its correction is coalesced and uncounted
     /// ([`HostedServer::refuse_typed_action_protected`]).
     pub(crate) const fn is_protection(self) -> bool {
-        matches!(self, EditRefusal::SomeoneElsesBuild | EditRefusal::NotOfThisPlace | EditRefusal::Protected)
+        matches!(self, EditRefusal::SomeoneElsesBuild | EditRefusal::NotOfThisPlace | EditRefusal::Protected | EditRefusal::Socket(_))
     }
 
     /// C3c-1-fix (M-4) — the note a refused use's notice carries
@@ -9444,10 +9471,19 @@ impl EditRefusal {
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
             | EditRefusal::NeedsNaturalStone
-            | EditRefusal::SomeoneElsesBuild
-            | EditRefusal::WorkLater => {
+            | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }
+            EditRefusal::WorksAsleep => ItemNote::NotYet,
+            EditRefusal::SignIn => ItemNote::SignInToHelp,
+            EditRefusal::Socket(why) => match why {
+                crate::works::sockets::Refusal::Asleep => ItemNote::NotYet,
+                crate::works::sockets::Refusal::SomeoneElse => ItemNote::SomeoneElseSets,
+                crate::works::sockets::Refusal::Nobody => ItemNote::SignInToHelp,
+                crate::works::sockets::Refusal::Blocked => ItemNote::ClearSocket,
+                // Cannot be asked by an honest client: the socket holds its Keystone, and a joiner has no local sign-in.
+                crate::works::sockets::Refusal::Set | crate::works::sockets::Refusal::SignedIn => ItemNote::None,
+            },
             EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,
         }
     }

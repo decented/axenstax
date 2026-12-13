@@ -54,6 +54,8 @@ pub const MAX_THANKS_SHOWN: usize = crate::works::state::MAX_THANKS;
 pub const MAX_OFFER: usize = 64;
 /// Parts in one offer.
 pub const MAX_PARTS: usize = 8;
+/// Block kinds in one stage's quote (`every_stage_quote_fits_its_offer` pins the bundled Works under it).
+pub const MAX_QUOTE: usize = 32;
 
 pub type Line = Text<LINE_LEN>;
 pub type Name = Text<NAME_LEN>;
@@ -151,8 +153,16 @@ pub struct WorkRequest {
 /// The window's content, labels only (no key, no count of a person's deeds).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkBody {
-    /// The Foundation Stone, read-only for a joined seat.
-    Stone { name: Line, lines: BoundedList<Line, MAX_LINES> },
+    /// The Foundation Stone. With no Work chosen there, `choices` is each Work and why the asker may not choose it here
+    /// (none: it may). In a Build step, `build` is the stage the asker may start and what it would lock. `note` is why
+    /// its last choice or start was refused.
+    Stone {
+        name: Line,
+        lines: BoundedList<Line, MAX_LINES>,
+        choices: BoundedList<WorkChoice, WORKS_PER_PLACE>,
+        build: Option<StageOffer>,
+        note: Option<Line>,
+    },
     /// The Work Plaque as the asker sees it. `thanks` are the asker's received thanks (text, its Ribbon hung), in
     /// the order a `HangRibbon`'s `thanks_slot` names; `to` are the labels a `Thank`'s `to_slot` names.
     Plaque {
@@ -169,6 +179,22 @@ pub enum WorkBody {
     },
     /// A Ribbon's one line.
     Ribbon { text: Line },
+}
+
+/// One Work at a stone where none is chosen yet.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkChoice {
+    pub id: u8,
+    /// Why the asker may not choose it here (`None`: it may).
+    pub refusal: Option<Line>,
+}
+
+/// A stage build the asker may start: the button's words, and the blocks it locks from the asker's bag at the start, by
+/// block id and count. `WorkItemOp::BuildStage` names the body's offer, so a price that moved is never charged.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageOffer {
+    pub label: Name,
+    pub rows: BoundedList<(u16, u32), MAX_QUOTE>,
 }
 
 /// `s` as a wire line, cut at a character boundary to fit `N` bytes.
@@ -192,7 +218,14 @@ impl WorkBody {
             return Err("a body past 8 KiB");
         }
         let ok = match self {
-            Self::Stone { name, lines } => name.as_str().is_ok() && lines.as_slice().iter().all(|l| l.as_str().is_ok()),
+            Self::Stone { name, lines, choices, build, note } => {
+                static BLOCKS: std::sync::LazyLock<crate::block::BlockRegistry> = std::sync::LazyLock::new(crate::block::BlockRegistry::new);
+                name.as_str().is_ok()
+                    && lines.as_slice().iter().all(|l| l.as_str().is_ok())
+                    && choices.as_slice().iter().all(|c| crate::works::def::work(c.id).is_some() && c.refusal.as_ref().is_none_or(|l| l.as_str().is_ok()))
+                    && build.as_ref().is_none_or(|b| b.label.as_str().is_ok() && b.rows.as_slice().iter().all(|&(id, n)| n > 0 && BLOCKS.is_known(id)))
+                    && note.as_ref().is_none_or(|l| l.as_str().is_ok())
+            }
             Self::Plaque { name, size_line, lines, thanks, to, parts, garlands, .. } => {
                 usize::from(*garlands) <= crate::works::plaque::GARLANDS_DRAWN
                     && name.as_str().is_ok()
@@ -292,7 +325,7 @@ impl WorkBody {
     pub fn texts(&self) -> Vec<String> {
         let s = |t: &dyn TextLike| t.str_or_blank();
         match self {
-            Self::Stone { name, lines } => std::iter::once(s(name)).chain(lines.as_slice().iter().map(|l| s(l))).collect(),
+            Self::Stone { name, lines, .. } => std::iter::once(s(name)).chain(lines.as_slice().iter().map(|l| s(l))).collect(),
             Self::Plaque { name, size_line, lines, thanks, .. } => std::iter::once(s(name))
                 .chain(std::iter::once(s(size_line)))
                 .chain(lines.as_slice().iter().map(|l| s(l)))
@@ -327,10 +360,10 @@ pub struct WorkReply {
 /// `ItemAction::Work`'s op. Wire-stable, APPEND ONLY.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkItemOp {
-    /// Choose Work `id` at the stone: refused `NotYet` (a Work is started on the host's own screen).
+    /// Choose Work `id` at the stone the seat's open view is on.
     Pick(u8),
-    /// Start the stage build: refused `NotYet`.
-    BuildStage,
+    /// Start the stage build of offer `offer` (v121 gave it the offer; before, it was always refused).
+    BuildStage { offer: u32 },
     /// Take or refresh this participant's hold on the Raise (on press and every 100 ticks while held).
     RaiseHold,
     /// Let go of the Raise.
@@ -379,12 +412,30 @@ pub fn face_of(d: [i32; 3]) -> Option<u8> {
 
 /// What stands behind an offer's slots (never sent): the keys behind `to` and `thanks`, and the Work row's runtime
 /// revision the body was read at (S9-9 piece 2b: a wash, a restore or any change of the row makes a new offer, and
-/// an op naming the old one answers `LookAgain`).
+/// an op naming the old one answers `LookAgain`). A stone's offer is its stage `quote` alone: its row changes with
+/// every cell laid, its price only when the price does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct OfferKeys {
     pub to: Vec<WorkKey>,
     pub thanks_from: Vec<WorkKey>,
     pub rev: Option<u32>,
+    pub quote: Option<StageQuote>,
+}
+
+/// The stage a stone's offer starts, and its price.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StageQuote {
+    pub stage: u8,
+    pub rows: Vec<(crate::block::BlockId, u32)>,
+}
+
+/// What each Work's site said to a seat that opened a stone with none chosen. Reading a site walks the whole footprint
+/// and the ground round it, so it is read at most once per [`REFRESH_TICKS`] a seat, and shown until the next opening.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SiteVerdicts {
+    pub stone: [i32; 3],
+    pub tick: u64,
+    pub rows: Vec<(u8, Option<&'static str>)>,
 }
 
 impl WorkItemOp {
@@ -396,7 +447,7 @@ impl WorkItemOp {
     /// The offer an op names, if it names one.
     pub const fn offer(self) -> Option<u32> {
         match self {
-            Self::Thank { offer, .. } | Self::HangRibbon { offer, .. } => Some(offer),
+            Self::Thank { offer, .. } | Self::HangRibbon { offer, .. } | Self::BuildStage { offer } => Some(offer),
             _ => None,
         }
     }
@@ -418,6 +469,12 @@ pub struct OpenWork {
     pub thanks_from: Vec<WorkKey>,
     /// The row's revision the offer was read at.
     pub rev: Option<u32>,
+    /// The stage and price behind a stone's `build`.
+    pub quote: Option<StageQuote>,
+    /// Why the seat's last choice or start at this stone was refused, shown until the next one.
+    pub note: Option<&'static str>,
+    /// When the body was last read, sent or not.
+    pub looked_tick: u64,
     pub sent: Option<WorkBody>,
     pub sent_tick: u64,
     pub refreshed_tick: Option<u64>,
@@ -429,7 +486,7 @@ pub struct OpenWork {
 
 impl OpenWork {
     fn same_keys(&self, keys: &OfferKeys) -> bool {
-        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev
+        self.offered == keys.to && self.thanks_from == keys.thanks_from && self.rev == keys.rev && self.quote == keys.quote
     }
 }
 
@@ -440,9 +497,67 @@ pub struct WorkSlot {
     open: Option<OpenWork>,
     highest: u32,
     offers: u32,
+    sites: Option<SiteVerdicts>,
 }
 
 impl WorkSlot {
+    /// What each Work's site said at `stone`, if this seat's last reading was there.
+    pub fn sites_at(&self, stone: [i32; 3]) -> Option<&SiteVerdicts> {
+        self.sites.as_ref().filter(|s| s.stone == stone)
+    }
+
+    /// May this seat's sites be read again at `tick`?
+    pub fn sites_due(&self, tick: u64) -> bool {
+        self.sites.as_ref().is_none_or(|s| tick.saturating_sub(s.tick) >= REFRESH_TICKS)
+    }
+
+    /// The sites were read.
+    pub fn keep_sites(&mut self, sites: SiteVerdicts) {
+        self.sites = Some(sites);
+    }
+
+    /// Work `id` was refused at `stone` after its site had passed: the button goes until the next reading.
+    pub fn refuse_site(&mut self, stone: [i32; 3], id: u8, why: &'static str) {
+        if let Some(s) = self.sites.as_mut().filter(|s| s.stone == stone) {
+            for row in s.rows.iter_mut().filter(|r| r.0 == id) {
+                row.1 = Some(why);
+            }
+        }
+    }
+
+    /// What the open stone view says under its buttons.
+    pub fn set_note(&mut self, note: Option<&'static str>) {
+        if let Some(o) = &mut self.open {
+            o.note = note;
+        }
+    }
+
+    /// The open view's offer is used: whatever its press came to, the next press needs the next offer.
+    pub fn spend_offer(&mut self) {
+        if let Some(o) = &mut self.open {
+            self.offers = self.offers.wrapping_add(1);
+            o.offer = self.offers;
+        }
+    }
+
+    /// A Work was chosen at the stone this view was opened on with none: the view goes on, on that Work.
+    pub fn adopt(&mut self, incarnation: u32) {
+        if let Some(o) = self.open.as_mut().filter(|o| o.incarnation == 0 && matches!(o.target, Some(WorkTarget::Stone(_)))) {
+            o.incarnation = incarnation;
+        }
+    }
+
+    /// Is the open stone view due another look? A stage's price reads every cell of its Plan, so it is read at most
+    /// once per [`REFRESH_TICKS`] whether or not it changed.
+    pub fn look_due(&mut self, tick: u64) -> bool {
+        let Some(o) = &mut self.open else { return false };
+        if matches!(o.target, Some(WorkTarget::Stone(_))) && tick.saturating_sub(o.looked_tick) < REFRESH_TICKS {
+            return false;
+        }
+        o.looked_tick = tick;
+        true
+    }
+
     /// An `Open` arrives: taken only above the highest opening taken, and then it ends the view that was open.
     pub fn take_open(&mut self, opening: u32) -> bool {
         if opening <= self.highest {
@@ -464,6 +579,9 @@ impl WorkSlot {
             offered: keys.to,
             thanks_from: keys.thanks_from,
             rev: keys.rev,
+            quote: keys.quote,
+            note: None,
+            looked_tick: tick,
             sent: Some(body),
             sent_tick: tick,
             refreshed_tick: None,
@@ -527,7 +645,9 @@ impl WorkSlot {
             o.offered = keys.to;
             o.thanks_from = keys.thanks_from;
             o.rev = keys.rev;
+            o.quote = keys.quote;
         }
+        o.looked_tick = tick;
         o.sent = Some(body);
         o.sent_tick = tick;
         o.offer
@@ -633,7 +753,12 @@ mod tests {
     const FLAGS_KNOWN: u8 = FLAG_THANKS_FOR_YOU | FLAG_GARLANDS | FLAG_YOU_GARLANDED | FLAG_HAND_READY;
 
     fn stone_body(lines: usize) -> WorkBody {
-        WorkBody::Stone { name: text("The Lighthouse"), lines: BoundedList::new((0..lines).map(|i| text(&format!("line {i}"))).collect()).unwrap() }
+        stone(text("The Lighthouse"), (0..lines).map(|i| text(&format!("line {i}"))).collect())
+    }
+
+    /// A stone's body with nothing to choose or start.
+    fn stone(name: Line, lines: Vec<Line>) -> WorkBody {
+        WorkBody::Stone { name, lines: BoundedList::new(lines).unwrap(), choices: BoundedList::new(Vec::new()).unwrap(), build: None, note: None }
     }
 
     fn reply(target: WorkTarget, opening: u32, body: Option<WorkBody>) -> WorkReply {
@@ -663,7 +788,7 @@ mod tests {
         let t = WorkTarget::Stone([0, 0, 0]);
         let mut c = WorkClient::default();
         let req = c.open(t, 0, 0);
-        let long = WorkBody::Stone { name: text("x"), lines: BoundedList::new((0..MAX_LINES).map(|_| text(&"y".repeat(LINE_LEN))).collect()).unwrap() };
+        let long = stone(text("x"), (0..MAX_LINES).map(|_| text(&"y".repeat(LINE_LEN))).collect());
         assert!(long.encoded_len() > MAX_BODY_BYTES, "64 full lines are past 8 KiB");
         assert_eq!(c.receive(reply(t, req.opening, Some(long.clone())), 1), Received::Ignored, "refused by the client");
         assert!(c.body().is_none());
@@ -727,7 +852,7 @@ mod tests {
             may_garland: true,
         };
         assert!(full.clone().trimmed().encoded_len() > MAX_BODY_BYTES, "dropping every deed line alone does not fit it");
-        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
+        let mut keys = OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), quote: None };
         let fitted = full.clone().fitted(&mut keys, 0);
         assert!(fitted.encoded_len() <= MAX_BODY_BYTES, "the fitted body is within the bound");
         assert!(fitted.validate().is_ok());
@@ -750,7 +875,7 @@ mod tests {
         assert_eq!(c.receive(reply(t, req.opening, Some(fitted)), 1), Received::Updated, "the client takes it");
         // A body that already fits is untouched, keys and all.
         let small = WorkBody::Ribbon { text: text("r") };
-        let mut k = OfferKeys { to: vec![key(1)], thanks_from: vec![], rev: None };
+        let mut k = OfferKeys { to: vec![key(1)], ..OfferKeys::default() };
         assert_eq!(small.clone().fitted(&mut k, 3), small);
         assert_eq!(k.to.len(), 1);
     }
@@ -772,7 +897,7 @@ mod tests {
             garlands: 3,
             may_garland: true,
         };
-        let keys = || OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4) };
+        let keys = || OfferKeys { to: (0..MAX_OFFER).map(key).collect(), thanks_from: (100..100 + MAX_THANKS_SHOWN).map(key).collect(), rev: Some(4), quote: None };
         let (mut seen_thanks, mut seen_to) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         for page in 1..=8u32 {
             let mut k = keys();
@@ -884,7 +1009,7 @@ mod tests {
     fn the_op_list_is_append_only_and_an_offer_op_names_its_offer() {
         let tag = |op: WorkItemOp| bincode::serialize(&op).unwrap()[..4].to_vec();
         assert_eq!(tag(WorkItemOp::Pick(1)), [0, 0, 0, 0]);
-        assert_eq!(tag(WorkItemOp::BuildStage), [1, 0, 0, 0]);
+        assert_eq!(tag(WorkItemOp::BuildStage { offer: 0 }), [1, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::RaiseHold), [2, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::RaiseLetGo), [3, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::Thank { offer: 0, to_slot: 0, part: 0 }), [4, 0, 0, 0]);
@@ -892,6 +1017,77 @@ mod tests {
         assert_eq!(tag(WorkItemOp::HangRibbon { offer: 0, thanks_slot: 0, cell: [0; 3], face: 0 }), [6, 0, 0, 0]);
         assert_eq!(tag(WorkItemOp::RaiseAgain), [7, 0, 0, 0]);
         assert_eq!(WorkItemOp::Thank { offer: 5, to_slot: 0, part: 0 }.offer(), Some(5));
-        assert_eq!(WorkItemOp::RaiseHold.offer(), None);
+        assert_eq!(WorkItemOp::BuildStage { offer: 6 }.offer(), Some(6));
+        assert_eq!((WorkItemOp::RaiseHold.offer(), WorkItemOp::Pick(1).offer()), (None, None));
+    }
+
+    /// The whole price of every stage of every bundled Work, with nothing laid and nothing free, fits an offer: a row
+    /// left out would be a price no press could ever match.
+    #[test]
+    fn every_stage_quote_fits_its_offer() {
+        let mut stages = 0;
+        for (name, _) in crate::works::def::STAGE_PLAN_SOURCES {
+            let plan = crate::works::def::stage_plan(name).unwrap_or_else(|| panic!("{name} loads"));
+            let kinds: std::collections::BTreeSet<u16> = plan.cells.iter().map(|c| c.block_id).filter(|b| *b != crate::block::AIR).collect();
+            assert!(kinds.len() <= MAX_QUOTE, "{name}: {} kinds", kinds.len());
+            let body = WorkBody::Stone {
+                name: text("The Aqueduct"),
+                lines: BoundedList::new(vec![text("a line")]).unwrap(),
+                choices: BoundedList::new(Vec::new()).unwrap(),
+                build: Some(StageOffer { label: text("Build the channel"), rows: BoundedList::new(kinds.into_iter().map(|b| (b, 1)).collect()).unwrap() }),
+                note: None,
+            };
+            assert_eq!(body.validate(), Ok(()), "{name}");
+            stages += 1;
+        }
+        assert!(stages > 0);
+        let odd = |rows: Vec<(u16, u32)>| WorkBody::Stone {
+            name: text("x"),
+            lines: BoundedList::new(Vec::new()).unwrap(),
+            choices: BoundedList::new(Vec::new()).unwrap(),
+            build: Some(StageOffer { label: text("Build"), rows: BoundedList::new(rows).unwrap() }),
+            note: None,
+        };
+        assert!(odd(vec![(1, 0)]).validate().is_err(), "a row of nothing");
+        assert!(odd(vec![(u16::MAX, 1)]).validate().is_err(), "a block this build does not know");
+        let unknown = WorkBody::Stone {
+            name: text("x"),
+            lines: BoundedList::new(Vec::new()).unwrap(),
+            choices: BoundedList::new(vec![WorkChoice { id: 99, refusal: None }]).unwrap(),
+            build: None,
+            note: None,
+        };
+        assert!(unknown.validate().is_err(), "a Work this build does not know");
+    }
+
+    /// A seat's sites are read at most once per 20 ticks, whatever it opens; the price of a stone's stage likewise; and
+    /// a view opened with no Work goes on when one is chosen, but never moves from one Work to another.
+    #[test]
+    fn a_stone_view_reads_its_sites_and_price_at_a_bounded_rate() {
+        let (here, there) = ([0, 0, 0], [5, 0, 0]);
+        let mut s = WorkSlot::default();
+        assert!(s.sites_due(0));
+        s.keep_sites(SiteVerdicts { stone: here, tick: 100, rows: vec![(1, None), (2, Some("It needs high ground."))] });
+        assert!(!s.sites_due(119) && s.sites_due(120));
+        assert!(s.sites_at(there).is_none(), "another stone's are not shown for it");
+        s.refuse_site(there, 1, "x");
+        s.refuse_site(here, 1, "It needs clear ground round it.");
+        assert_eq!(s.sites_at(here).unwrap().rows[0], (1, Some("It needs clear ground round it.")));
+        assert!(s.take_open(1));
+        let offer = s.begin(WorkTarget::Stone(here), 0, 1, stone_body(1), OfferKeys::default(), 100);
+        assert!(s.sites_at(here).is_some(), "an opening keeps the last reading");
+        assert!(!s.look_due(119) && s.look_due(120) && !s.look_due(121), "one look per 20 ticks, changed or not");
+        s.adopt(3);
+        assert_eq!(s.open().unwrap().incarnation, 3);
+        s.adopt(4);
+        assert_eq!(s.open().unwrap().incarnation, 3, "never from one Work to another");
+        let priced = OfferKeys { quote: Some(StageQuote { stage: 0, rows: vec![(1, 2)] }), ..OfferKeys::default() };
+        let next = s.record_sent(stone_body(1), priced.clone(), 140);
+        assert_ne!(next, offer, "a price is a new offer");
+        assert_eq!(s.record_sent(stone_body(2), priced.clone(), 160), next, "the same price keeps it");
+        s.spend_offer();
+        assert!(!s.offer_stands(1, next), "a pressed offer is used, whatever came of it");
+        let after = s.record_sent(stone_body(2), priced, 161);
+        assert!(after != next && s.offer_stands(1, after), "and the next body carries the next one");
     }
 }

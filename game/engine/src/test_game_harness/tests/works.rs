@@ -98,7 +98,7 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
             // S12b — every bundled Work is listed (the Lighthouse and the Station), each with its own site check.
             let ids: Vec<u8> = choices.iter().map(|c| c.id).collect();
             assert_eq!(ids, vec![crate::works::def::LIGHTHOUSE, crate::works::def::STATION]);
-            assert_eq!((choices[0].id, choices[0].refusal), (crate::works::def::LIGHTHOUSE, None), "the site passes");
+            assert_eq!((choices[0].id, choices[0].refusal.as_deref()), (crate::works::def::LIGHTHOUSE, None), "the site passes");
         }
         other => panic!("the list of Works: {other:?}"),
     }

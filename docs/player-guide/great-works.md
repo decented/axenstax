@@ -95,29 +95,30 @@ When a Lighthouse is raised, the plaque opens for everyone standing within 12 bl
 
 ## Playing with friends who join your world
 
-A friend who joins your world can:
+Friends who join your world can raise it with you. Once they are **signed in**, they can:
 
+- place the Cornerstone, and set a Keystone each;
 - lay the stages' blocks by hand (their blocks count for "Laid the <stage>");
-- read the Cornerstone's window (sneak and Use);
-- **hold the Raise** with you;
+- read the Cornerstone's window (sneak and Use) and **hold the Raise**;
 - read the plaque, leave thanks, hang Ribbons and leave a garland.
 
-The Cornerstone and the Keystones are set **on the host's own screen**, and choosing the Work and starting a stage
-build happen there too. A joined player is told **"Cornerstones and Keystones are set on the host's own screen for
-now."**
+Friends who are **people of the place** can also choose the Great Work and press **Build** to start a stage, just as you
+can. The blocks come from their own bag. Once they start a stage from their own computer it can't be stopped from there,
+so check the price first. If a friend's window says **"Lay this stage by hand, block by block."**, they can still place
+every block themselves.
 
-So the full Lighthouse needs two different people setting Keystones **at the host's computer**. Everyone at that
-computer who is not signed in counts as one person, the household, and on a world whose owner has signed in there
-the household is the owner. For example, on a world you own: a friend signed in as themselves at the first screen
-sets one Keystone, and you, at a second split-screen seat, set another. One screen sets one Keystone in a step,
-whoever signs in there. A host whose only helpers have joined over the network
-raises the lesser Lighthouse; everyone can still hold the Raise and is named on the plaque.
+**You don't have to be there.** On a server that stays on, the people of the place can begin a Great Work and finish it
+while its founder is away. Somebody new who has become one of the place's people can be the one to start it (see
+[Guests and People of a Place](guests-and-people-of-a-place.md)).
 
-A friend must be signed in for their help to count. A guest who is not signed in can still leave a garland. A
-signed-in guest named for a stage (laying it, setting a Keystone or growing the garden) has lent the place a hand,
-one of the deeds towards becoming one of its people (see [Guests and People of a Place](guests-and-people-of-a-place.md)).
+**A different person for each Keystone.** Everyone at one computer who is not signed in counts as one person, the
+household, and on a world whose owner has signed in there the household is the owner. One screen sets one Keystone in a
+step, whoever signs in there. A friend on their own computer counts as themselves. If someone has already set theirs,
+the next one says **"Someone else must set this one."** and the Keystone stays in their bag.
 
-A dedicated server cannot start a Great Work: it has no host's screen.
+A guest who is not signed in is told **"Sign in to help raise it."** They can still leave a garland. A signed-in guest
+named for a stage (laying it, setting a Keystone or growing the garden) has lent the place a hand, one of the deeds
+towards becoming one of its people.
 
 ## Good to know
 

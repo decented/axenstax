@@ -745,12 +745,12 @@ pub const GAS_WORKS: BlockId = 388;
 /// Construction Anchor's item name). Crafted from 4 cobblestone round a Blueprint Paper
 /// (`crafting::WORK_STONE_PATTERN`); from S9-3 a member of a Town uses it to choose a Work. Keyed by its
 /// cell (`places::protect::is_cell_keyed`, through `works::is_work_keyed`): blast-proof, never pushed,
-/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. No joined seat
-/// places one in S9 (`works::joined_placement_refusal`, `EditRefusal::WorkLater`).
+/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. A keyless joiner
+/// places none (`works::joined_placement_refusal`, `hosted_server::works_edit`).
 pub const WORK_STONE: BlockId = 389;
 /// A Keystone (`WORK_KEYSTONE`): 4 cobblestone, any dye and a gem or copper ingot
 /// (`crafting::WORK_KEYSTONE_PATTERN`). From S9-5 it is set in a Work's socket. Keyed by its cell, so it
-/// never moves; sandstone layers. Solid, pickaxe, drops itself. No joined seat places one in S9.
+/// never moves; sandstone layers. Solid, pickaxe, drops itself. A keyless joiner places none.
 pub const WORK_KEYSTONE: BlockId = 390;
 /// The Work Plaque: written only by the authority when a Work is raised (S9-7). Never an item
 /// (`works::never_an_item`): it drops nothing, is never given, picked, captured, stamped or copied,
