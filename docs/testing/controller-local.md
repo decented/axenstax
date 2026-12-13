@@ -82,6 +82,8 @@ Try both paths and confirm once on a visible selection.
 Open a Site Board with **LT**. Scroll with the right stick or the
 **D-pad**. If there is an open bridge job, press **X** to compare the
 two crossings, left or right to choose, and **LB/RB** to change length.
-Try both with the original job still open, then close with **B**. In
+Try both with the original job still open. Press **Y**, choose a
+visible job with the D-pad and tick it with **A**. On a read-only board,
+repeat the presses and confirm the job stays as it was. Press **B** to close. In
 split-screen, try both panels while the other player plays. The other
 seat should keep its own controls and drawing choices.
