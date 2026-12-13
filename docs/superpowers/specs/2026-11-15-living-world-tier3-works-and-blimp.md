@@ -648,10 +648,10 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
-#### 3.7a The Library's shelf (W16, not built)
+#### 3.7a The Library's shelf (W16; the building is built, "As built" at the end of §3.7)
 
 A plaque already lets anyone copy the Plan behind a building. It cannot outlast the building, and its copy cannot
 become the parent of a new drawing. The Library adds those two things. It takes nothing automatically.
@@ -690,8 +690,7 @@ and cannot be left. Taking a drawing down asks for the same proof, or the person
 The limit: a key proves who captured this Plan, not who thought of the building. Anyone can measure a building they can
 reach and draw it themselves. Never describe the shelf as proof of an idea's origin.
 
-Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
-and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
+Each Work has its own definition file and an "As built" note here. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
 the seam S1 builds (with an empty halo list; S9 fills it), which returns the source Place, so no call site changes
 when it lands: a safe footprint
 wins over any halo, and where halos overlap the Place with the lowest key is the source (T §3.3).
@@ -717,6 +716,36 @@ stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plan
 `GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
 `places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
+
+**As built (S18, the building, 2026-12-13): the Library (id 3).** The Work and the room on its shelf. The drawings, what
+may be left or copied and the shelf's window are §3.7a's own piece of work.
+- **The hall.** `assets/works/library.json`: 17 x 13 (the long side east to west) and 20 layers, three stages. **Reading
+  room** (stone walls on a cobblestone course, dark oak posts, tall windows, the door three wide in the south side,
+  bookcases along the north wall and the ends; Build, then **Keystones 2**, at eye level each side of the door with a low
+  bookcase behind to aim at). **Roof** (dark oak, stepping up to a ridge, open inside; Build). **Lantern** (a glass lantern
+  over the middle of the hall; Build, then **Raise 2**). The books are Red, Green and Blue Wallpaper, 24 in all; no new
+  block. There is no floor: the ground inside stays as the builders made it, level with the door, so nobody has to jump to
+  go in. The Cornerstone stands in the middle of the hall and the lamp at `[0, 14, 0]`.
+- **Where the shelf is read.** The plaque is set at `[0, 1, -3]`, on a lectern in front of the north window, the first
+  thing seen from the door. `works::library_gen` makes the Plans (`#[ignore] regenerate_library_plans`), and its tests walk
+  a visitor in.
+- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_keep`. The lint allows `needs_keep` on the Library
+  alone, because the refusal names it.
+- **On a Keep.** Only the server a Keep runs (`--keep-world`, `HostedServer::start_keep_world`) marks its world
+  (`Works::on_keep`). The mark is never saved or sent. `site::check` asks first, so `works::pick`, the local window and the
+  joined one (packet 85's `choices`) all answer "A Library needs a Keep to stand on." A guest is told that too, not to sign
+  in, which would not help.
+- **The same world opened elsewhere.** Only beginning a Library asks for a Keep. One under way goes on and one raised
+  stands, with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone there, another
+  cannot be begun until the world is back on a Keep.
+- **The shelf's room.** Gift kind **`Shelf`**, `drawings` 16 (lesser) and 64 (full). `works::library::standing(world,
+  place)` gives `Shelf { capacity, alive }` for the Library that stands, and `None` when none does. A quiet place changes
+  only `alive` (rule 7). `None` is never a reason to drop a kept drawing: the Library may be broken, or its Cornerstone's
+  chunk not loaded.
+- **Not built.** Raising a lesser Work again as a full one (§3.5) is not built for any Work, so a lesser Library stays at
+  16 for now.
+- **Save and wire.** Field 69 and slot 2 of `PlaceView.works` carry it with no change of shape. Save format 90 and protocol
+  121, both unreleased, now stand for ids 3 and 4 together (Spec 02, Spec 04).
 
 ## 4. Who did what (W6, W12)
 

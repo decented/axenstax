@@ -3748,10 +3748,11 @@ refusal is broad by design.
       calls on KithMoot `/room` and the Server Card's relays (B §1a).
 
 ### S18. The Library (needs the Keep finished, S6b and S9)
-- [ ] Work id 3 definition and its gift (W §3.7): a Library block whose shelf holds the drawings
-      their makers chose to leave (W16, §3.7a); anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
+- [x] Work id 3 definition and its gift (W §3.7 "As built (S18, the building)"): no new block; the shelf is read at the
+      plaque on the lectern, and `works::library::standing` gives its room.
+- [ ] The shelf holds the drawings their makers chose to leave (W16, §3.7a); anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
       (B §2). It uses the world's Plan keep from S6a and the joined copy from S6b.
-- [ ] Offered only in a world that lives on a Keep (B25). In any other world the Site Board shows it greyed with
+- [x] Offered only in a world that lives on a Keep (B25). In any other world the Cornerstone's window shows it greyed with
       "A Library needs a Keep to stand on."
 - [ ] The Library's list holds Plans, never names: a Plan's maker shows only as the two-word mark (B §3).
 - [ ] Tests: a Library in a Keep world lets an admitted joiner take a copy; a world not on a Keep cannot start it;
