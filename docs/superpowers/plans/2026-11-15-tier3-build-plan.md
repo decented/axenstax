@@ -3748,14 +3748,17 @@ refusal is broad by design.
       calls on KithMoot `/room` and the Server Card's relays (B §1a).
 
 ### S18. The Library (needs the Keep finished, S6b and S9)
-- [ ] Work id 3 definition and its gift (W §3.7): a Library block where every Plan first drawn in the place is
-      kept; anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
+- [ ] Work id 3 definition and its gift (W §3.7): a Library block whose shelf holds the drawings
+      their makers chose to leave (W16, §3.7a); anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
       (B §2). It uses the world's Plan keep from S6a and the joined copy from S6b.
 - [ ] Offered only in a world that lives on a Keep (B25). In any other world the Site Board shows it greyed with
       "A Library needs a Keep to stand on."
 - [ ] The Library's list holds Plans, never names: a Plan's maker shows only as the two-word mark (B §3).
 - [ ] Tests: a Library in a Keep world lets an admitted joiner take a copy; a world not on a Keep cannot start it;
       an exported world keeps the Library and drops any names.
+- [ ] Also test: only the maker can leave a drawing; a Library copy can be a capture's parent and a plaque copy
+      cannot; taking a drawing down leaves copies and buildings alone; a lost save leaves nothing on the shelf; the
+      shelf survives the last plaque, a quiet place, a broken Library and a lesser Work becoming full.
 
 ### S16. Voice (parked)
 Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified
