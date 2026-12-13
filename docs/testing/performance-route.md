@@ -111,7 +111,11 @@ The route is short, with a few buildings. Measure a busy town separately.
   `stalls` lists every frame **strictly over 100 ms**, with its one-based
   frame number and start time from the timed loop. The separate
   `live_frame_intervals` use the game's start-to-start clock, which has one
-  fewer interval and ends before the last frame finishes.
+  fewer interval and ends before the last frame finishes. Join
+  `autosave_attempts` to `stalls` by frame number to see which long
+  frames included an autosave attempt. These times cover the whole
+  frame. They cannot separate the save itself from other work in that
+  frame or tell whether a save succeeded.
 - The test encodes the live world and HUD to an sRGB target, submits them
   together and waits for GPU completion on every frame. It never takes a
   screenshot. `wait` is time spent waiting after submission, which can
