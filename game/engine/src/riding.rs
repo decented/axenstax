@@ -325,8 +325,16 @@ pub fn settle(body: &mut Player, world: &World, registry: &BlockRegistry) {
     }
 }
 
-/// The toast a rider sees on getting on (single-player's wording).
-pub fn mount_toast(kind: MobType) -> &'static str {
+/// The same mount controls apply to a local rider and a confirmed joiner.
+/// Carts are separate from rideable mobs and use Jump to get off.
+pub fn mount_toast(kind: MobType, touch: bool) -> &'static str {
+    if touch {
+        return match kind {
+            MobType::Blimp => "Steer with the stick. Hold Jump to rise or Sneak to land and get off.",
+            MobType::Nostrich => "Push the stick to run. Hold Sneak to drift at speed or get off when slow.",
+            _ => "Ride with the stick. Tap Jump to leap. Hold Sneak to get off.",
+        };
+    }
     if kind == MobType::Blimp {
         crate::blimp::MOUNT_HINT
     } else if kind == MobType::Nostrich {
@@ -343,6 +351,24 @@ pub const SANK_TOAST: &str = "Too slow — SPLASH! The Nostrich sank and you fel
 mod tests {
     use super::*;
     use crate::block;
+
+    #[test]
+    fn touch_mount_hints_use_the_riders_controls_and_the_right_way_off() {
+        for kind in [MobType::Horse, MobType::Donkey, MobType::Mule, MobType::Nostrich, MobType::Blimp] {
+            assert!(crate::mob::is_rideable(kind));
+            let hint = mount_toast(kind, true);
+            for action in ["stick", "Sneak", "get off"] {
+                assert!(hint.contains(action), "{kind:?}: {hint}");
+            }
+            assert!(!["WASD", "Space", "Crouch"].iter().any(|key| hint.contains(*key)));
+            match kind {
+                MobType::Blimp => assert!(hint.contains("Jump to rise") && hint.contains("land")),
+                MobType::Nostrich => assert!(hint.contains("drift at speed") && hint.contains("when slow")),
+                _ => assert!(hint.contains("Tap Jump")),
+            }
+        }
+        assert!(mount_toast(MobType::Horse, false).contains("WASD"));
+    }
 
     /// A stone floor at y = 63 over `-r..=r`.
     fn floor(r: i32) -> World {

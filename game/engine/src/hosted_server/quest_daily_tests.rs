@@ -173,6 +173,7 @@ fn d2c3_offline_reconnect_and_server_restart_preserve_scores_without_day_catch_u
     let owner = room.host.server.reputation_day.owner();
     assert!(room.host.server.reputation_day.remainder() > 0);
     room.leave(0);
+    room.host.server.try_save().unwrap();
     let before = room.saved(key(secret)).encode().unwrap();
     room.ticks(24_000);
     assert_eq!(room.saved(key(secret)).encode().unwrap(), before);
@@ -231,6 +232,7 @@ fn d2c3_real_signed_admission_and_departure_at_a_day_boundary_use_current_member
     room.tick();
     assert_eq!(room.host.server.tick_counter, 23_999);
     assert!(!room.actors[0].active && room.host.disconnected[room.actors[0].i()]);
+    room.host.server.try_save().unwrap();
     let departure = room.saved(key(departing_secret)).encode().unwrap();
     assert_eq!(
         score(

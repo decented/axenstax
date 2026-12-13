@@ -2898,12 +2898,25 @@ impl GameState {
         self.touch.grapple_pressed = false;
     }
 
+    /// Discard the gesture even if the window was already free. The
+    /// dialog's eventual text answer belongs to its broker.
+    fn release_unfocused_inputs(&mut self) {
+        self.play_timing.reset();
+        interrupt_input(&mut self.input, &mut self.touch);
+        if self.input.cursor_captured {
+            self.release_cursor();
+        } else if let Some(player) = self.players.first_mut() {
+            player.grapple_edge = None;
+        }
+    }
+
     /// Pause play: free the cursor, show the pause buttons (never a stale "Your look" panel)
     /// and drop every seat's pending grapple press (Tier 3 S8g, Codex S8g-1 recheck N3: an Esc
     /// pause and an Esc resume both before the next frame let a press through). The one way in
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
         self.release_cursor();
+        self.touch.set_suspended(true);
         self.skin_panel.open = false;
         self.mode = GameMode::Paused { confirm_quit: false, confirm_creative: false };
         for p in &mut self.players {
@@ -2945,6 +2958,69 @@ impl GameState {
                 Instant::now() + Duration::from_secs(3),
             ));
         }
+    }
+}
+
+/// Home, screen lock or a dialog can take away the input queue before
+/// key-up or finger-up. Drop holds and pending actions together.
+fn interrupt_input(input: &mut InputState, touch: &mut crate::touch_input::TouchInput) {
+    input.release_all_inputs();
+    input.end_frame();
+    touch.release_all();
+}
+
+/// A native window can return without another resumed callback. Its first
+/// redraw rebuilds the surface, even if the previous window was revoked.
+#[cfg(any(target_os = "android", test))]
+fn android_can_redraw(surface_live: bool, window: &crate::game_window::GameWindow) -> bool {
+    surface_live || {
+        let size = window.inner_size();
+        size.width > 0 && size.height > 0
+    }
+}
+
+#[cfg(test)]
+mod interrupted_input_tests {
+    use super::*;
+
+    #[test]
+    fn losing_the_input_queue_releases_the_stick_and_pending_actions() {
+        let mut keys = InputState::new();
+        keys.key_pressed(KeyCode::KeyW);
+        keys.key_pressed(KeyCode::KeyE);
+        keys.mouse_moved(9.0, 12.0);
+        let mut touch = crate::touch_input::TouchInput::new();
+        touch.set_display(1280.0, 720.0, 1.0);
+        touch.on_touch_start(7, 120.0, 520.0);
+        touch.on_touch_move(7, 120.0, 390.0);
+        touch.place_pressed = true;
+        touch.grapple_pressed = true;
+        touch.chat_pressed = true;
+        assert!(keys.forward() && keys.to_intent().toggle_inventory);
+        assert!(touch.to_intent().move_forward > 0.5);
+
+        // A focus loss may be followed by suspension with no frame in between.
+        interrupt_input(&mut keys, &mut touch);
+        interrupt_input(&mut keys, &mut touch);
+        touch.on_touch_move(7, 120.0, 300.0);
+        assert!(!keys.forward() && !keys.to_intent().toggle_inventory);
+        assert_eq!((keys.mouse_dx, keys.mouse_dy), (0.0, 0.0));
+        let intent = touch.take_tick_intent();
+        assert_eq!(intent.move_forward, 0.0);
+        assert!(!intent.place_block && !intent.grapple && !touch.take_chat_pressed());
+        touch.on_touch_start(7, 120.0, 520.0);
+        touch.on_touch_move(7, 120.0, 390.0);
+        assert!(touch.to_intent().move_forward > 0.5, "a new gesture can reuse the same ID");
+    }
+
+    #[test]
+    fn android_idles_without_a_window_and_rebuilds_on_its_return() {
+        use crate::game_window::GameWindow;
+        let background = GameWindow::Headless { width: 0, height: 0 };
+        let tablet = GameWindow::Headless { width: 1536, height: 1152 };
+        assert!(!android_can_redraw(false, &background));
+        assert!(android_can_redraw(false, &tablet));
+        assert!(android_can_redraw(true, &tablet));
     }
 }
 
@@ -3164,6 +3240,7 @@ impl ApplicationHandler for App {
     fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
         log::info!("Android: suspended — dropping the wgpu surface");
         if let Some(state) = self.state.as_mut() {
+            state.release_unfocused_inputs();
             state.renderer.surface = None;
         }
     }
@@ -3231,6 +3308,21 @@ impl ApplicationHandler for App {
         let Some(state) = &mut self.state else {
             return;
         };
+
+        // egui derives key repeats itself, after winit's repeat flag is lost.
+        // Holding Back must leave exactly one layer, including inside egui.
+        #[cfg(target_os = "android")]
+        if matches!(&event, WindowEvent::KeyboardInput {
+            event: KeyEvent {
+                logical_key: Key::Named(NamedKey::BrowserBack),
+                state: ElementState::Pressed,
+                repeat: true,
+                ..
+            },
+            ..
+        }) {
+            return;
+        }
 
         // Don't let a key press resume play or edit the world underneath
         // Save and Quit. Releases still clear previously held inputs.
@@ -3388,8 +3480,6 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::Focused(focused) => {
-                // A background tab can spend minutes without a frame.
-                state.play_timing.reset();
                 if !focused {
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:
@@ -3398,11 +3488,10 @@ impl ApplicationHandler for App {
                     //     break/place path instead of re-capturing, and on web no
                     //     MouseMotion deltas arrive without pointer lock, so the view
                     //     won't turn ("trackpad is off").
-                    state.input.release_all_inputs();
-                    if state.input.cursor_captured {
-                        state.release_cursor();
-                    }
+                    state.release_unfocused_inputs();
                 } else {
+                    // A background tab can spend minutes without a frame.
+                    state.play_timing.reset();
                     // Returning: discard any stray accumulated look-delta so the camera
                     // doesn't snap. Re-capture happens on the next click — that's the only
                     // way to re-acquire pointer lock on web anyway.
@@ -3539,6 +3628,8 @@ impl ApplicationHandler for App {
                                         crate::menu::LobbyEscape::Quit => EscAction::Quit,
                                     }
                                 }
+                                // Your look owns Back, including its nested import.
+                                GameMode::Paused { .. } if state.skin_panel.open => EscAction::Ignore,
                                 GameMode::Paused { .. } => EscAction::Resume,
                                 GameMode::Playing => {
                                     // Layered close: Esc closes the item-search
@@ -3579,6 +3670,10 @@ impl ApplicationHandler for App {
                                         // the panel stayed open behind a locked,
                                         // hidden cursor. Close it instead.
                                         EscAction::ClosePanel
+                                    } else if state.show_objective && crate::touch_input::is_touch_device() {
+                                        state.show_objective = false;
+                                        state.satoshi_brief = None;
+                                        EscAction::Ignore
                                     } else {
                                         EscAction::Pause
                                     }
@@ -3855,10 +3950,11 @@ impl ApplicationHandler for App {
                     winit::event::TouchPhase::Moved => {
                         state.touch.on_touch_move(id, x, y);
                     }
-                    winit::event::TouchPhase::Ended
-                    | winit::event::TouchPhase::Cancelled => {
-                        state.touch.on_touch_end(id);
-                    }
+                    winit::event::TouchPhase::Ended => state.touch.on_touch_end(id),
+                    // Android ACTION_CANCEL aborts the entire gesture. An
+                    // ordinary lift keeps already requested taps, a cancel
+                    // must also discard pending taps, jumps and look deltas.
+                    winit::event::TouchPhase::Cancelled => state.touch.release_all(),
                 }
             }
 
@@ -3891,6 +3987,13 @@ impl ApplicationHandler for App {
     /// `about_to_wait` guarantees frames keep flowing; frame pacing in
     /// `update_and_render` (native) and `requestAnimationFrame` (web) cap the rate.
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
+        // winit Android services pending redraws immediately while running.
+        // Once paused, Poll would spin without a single frame to pace it.
+        // Keep waking for AndroidShell's destroy check even with no window.
+        #[cfg(target_os = "android")]
+        _event_loop.set_control_flow(winit::event_loop::ControlFlow::wait_duration(
+            crate::android_lifecycle::DESTROY_POLL,
+        ));
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
         if let (Some(state), Some(taken)) = (&mut self.state, self.geom.take_due(std::time::Instant::now()))
             && window_plan::record_geometry(&mut state.graphics, taken)
@@ -3898,6 +4001,10 @@ impl ApplicationHandler for App {
             state.graphics.save();
         }
         if let Some(state) = &self.state {
+            #[cfg(target_os = "android")]
+            if !android_can_redraw(state.renderer.surface.is_some(), &state.window) {
+                return;
+            }
             state.window.request_redraw();
         }
     }

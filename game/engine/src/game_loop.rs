@@ -1,5 +1,7 @@
 //! Game loop: per-tick simulation and per-frame update+render.
 
+mod target_readout;
+
 use web_time::{Duration, Instant};
 
 use crate::block;
@@ -413,6 +415,33 @@ pub(crate) fn gameplay_input_suppressed(
     egui_wants_pointer: bool,
 ) -> bool {
     modal_open || egui_wants_keyboard || egui_wants_pointer
+}
+
+/// The OS keyboard may answer on the same frame (web) or much later
+/// (Android). Drain even a refused answer so no later prompt can inherit it.
+fn touch_chat_frame(
+    chat: &mut crate::chat_ui::ChatState,
+    allowed: bool,
+    tapped: bool,
+    ask: impl FnOnce(&str),
+    take: impl FnOnce() -> Option<Option<String>>,
+) {
+    if tapped && allowed {
+        let mut label = String::from("Chat / command");
+        for notice in chat.notices() {
+            label.push('\n');
+            label.push_str(notice);
+        }
+        ask(&label);
+    }
+    let answer = take();
+    if !allowed {
+        chat.pending_submit = None;
+    } else if let Some(Some(line)) = answer
+        && !line.trim().is_empty()
+    {
+        chat.pending_submit = Some(line.trim().to_owned());
+    }
 }
 
 /// Spec 40 persistence — ticks of "wardrobe is dirty" before a debounced save
@@ -3822,7 +3851,7 @@ impl super::GameState {
             self.trial_bests.save();
         }
         // Watch for a step finishing so we can nudge the player to the next one
-        // ("✓ done! next: …") — momentum + a clear "what now". Only for stepped
+        // in words. The bundled font lacks a tick on some devices. Only for stepped
         // trials (Sequence/Checklist); single-action trials would spam per event.
         let nudge: Option<String> = if let Some(scenario) = &mut self.scenario {
             let stepped = matches!(
@@ -3840,7 +3869,7 @@ impl super::GameState {
                 scenario
                     .current_step()
                     .and_then(|i| tasks.as_ref().and_then(|t| t.lines.get(i).cloned()))
-                    .map(|next| format!("\u{2713} Step done!  Next: {next}"))
+                    .map(|next| format!("Step done!  Next: {next}"))
             } else {
                 None
             }
@@ -3993,6 +4022,12 @@ impl super::GameState {
         });
         // Auto-show the in-game objective panel at the start of a Race; H toggles.
         self.show_objective = true;
+        // Touch starts on the live Steps card. A second message here
+        // would cover the clock and point the player at a keyboard.
+        if crate::touch_input::is_touch_device() {
+            self.satoshi_brief = None;
+            return;
+        }
         let tail = match pb {
             Some(t) => format!(" Beat your best: {t}."),
             None => " Set the first time!".to_string(),
@@ -4450,6 +4485,11 @@ impl super::GameState {
             }
             #[cfg(target_arch = "wasm32")]
             self.request_web_save(crate::web_save::Request::Background);
+        }
+        // The touch player already has the full briefing open in Steps.
+        if crate::touch_input::is_touch_device() {
+            self.satoshi_brief = None;
+            return;
         }
         // A coverage Challenge is tapped under "Trials", so give it a
         // Trial-flavoured toast rather than the generic "Experience started"
@@ -5469,11 +5509,15 @@ impl super::GameState {
         ));
         if pidx == 0 {
             self.toast = Some((
-                format!(
-                    "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
-                    crate::display_text::plan_name(&plan.name),
-                    mode.label()
-                ),
+                if crate::touch_input::is_touch_device() {
+                    "Select a block and tap Place to fill its glowing space. Tap Steps for materials.".to_owned()
+                } else {
+                    format!(
+                        "Guiding «{}» {} — place the glowing blocks; the panel tracks each step.",
+                        crate::display_text::plan_name(&plan.name),
+                        mode.label()
+                    )
+                },
                 Instant::now() + std::time::Duration::from_secs(4),
             ));
         }
@@ -6600,6 +6644,12 @@ impl super::GameState {
     /// Integrity Ledger flags. D4 slice 2: `/time set|speed` reach the clock
     /// through [`Self::write_clock`] (on a lent world, the server's).
     pub(crate) fn submit_command_line(&mut self, line: String) {
+        // An answer from the OS keyboard can arrive several frames after
+        // Chat opened. Check the world again before history or any op action.
+        if !self.chat_enabled() {
+            self.chat.close();
+            return;
+        }
         self.chat.push_history(line.clone());
         let mut cheats_marker = false;
         let mut ever_creative_marker = false;
@@ -7553,6 +7603,9 @@ impl super::GameState {
                 self.scenario_fresh_arena = true;
                 if let Some(a) = &arena {
                     self.apply_arena_setup(a);
+                    if crate::touch_input::is_touch_device() && let Some(seat) = self.players.first_mut() {
+                        crate::scenario::face_touch_focus(a, seat);
+                    }
                 }
             } else {
                 // Defensive: the world already restored a (resumed) run from its
@@ -8341,7 +8394,9 @@ impl super::GameState {
             if crate::touch_input::TOUCH_PLATFORM {
                 // Touch is its own P1 source on tablets — merge into KB+M
                 // so the routing logic only sees a single "P1 input".
-                let touch_intent = self.touch.to_intent();
+                // A short Jump survives render-only frames, then runs once
+                // here, even when several ticks run in one render frame.
+                let touch_intent = self.touch.take_tick_intent();
                 kbm.merge(&touch_intent);
                 // There's no pointer-lock on a touchscreen, so `merge` carries no
                 // `cursor_captured` (that's the mouse click-to-capture model).
@@ -8354,8 +8409,8 @@ impl super::GameState {
                     kbm.cursor_captured = true;
                 }
                 // NOTE: `touch.end_frame()` runs once per RENDER frame now (next
-                // to `input.end_frame()`), not here. Per-frame edges (jump /
-                // place / inventory / perspective) are consumed in the 60 Hz
+                // to `input.end_frame()`), not here. Per-frame edges (place /
+                // inventory / perspective) are consumed in the 60 Hz
                 // frame path; clearing them at the 20 Hz tick fired each tap 0–3×
                 // depending on accumulator timing.
             }
@@ -9610,6 +9665,41 @@ impl super::GameState {
         !matches!(self.mode, GameMode::Playing)
             || self.players.first().is_none_or(|p| p.is_dead())
             || self.p0_ui_modal_open()
+            || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card())
+    }
+
+    /// World-level gate shared by Chat and slash commands. A line going to
+    /// another player still has to pass the household and seat checks at send.
+    fn chat_enabled(&self) -> bool {
+        self.is_commands_enabled && matches!(self.mode, GameMode::Playing)
+    }
+
+    /// A touch prompt belongs to the current player and screen. Changing
+    /// worlds, seats or inventory layers invalidates a late Android answer.
+    fn world_prompt_screen(&self) -> u64 {
+        let inventory = self.players.first().map(|p| {
+            (
+                p.crafting_ui.open,
+                p.crafting_ui.book_open,
+                p.explorer_state.is_some(),
+                p.open_sign,
+                p.open_book.as_ref().map(|win| win.page),
+                p.pending_capture.is_some(),
+                p.pending_inspect.is_some(),
+            )
+        });
+        crate::text_prompt::screen_id((
+            "world",
+            &self.world_name,
+            std::mem::discriminant(&self.mode),
+            self.skin_panel.open,
+            inventory,
+            self.is_commands_enabled,
+            self.touch_suspended(),
+            self.handover_holds_play(),
+            (self.players.len(), crate::save::current_owner_pubkey()),
+            (self.seat_chat_copied(), self.chat.room_shared),
+        ))
     }
 
     /// Feed the touch state the window's real size and the scale egui draws
@@ -9625,7 +9715,8 @@ impl super::GameState {
         let Some(win) = self.window.winit() else { return };
         let size = win.inner_size();
         let ppp = win.scale_factor() as f32 * self.renderer.egui.ctx.zoom_factor();
-        self.touch.set_display(size.width as f32, size.height as f32, ppp);
+        let rect = crate::ui_safe_area::usable_surface(size.width, size.height);
+        self.touch.set_safe_rect(rect, ppp);
     }
 
     /// Hide the buttons / drop held touches when [`Self::touch_suspended`]
@@ -9634,6 +9725,18 @@ impl super::GameState {
         if crate::touch_input::TOUCH_PLATFORM {
             let suspended = self.touch_suspended();
             self.touch.set_suspended(suspended);
+            self.touch.set_pause_only(self.handover_holds_play());
+            self.touch.set_doorway_card(self.island_card_open());
+            self.touch.chat_enabled = self.chat_enabled() && !self.handover_holds_play();
+            let zoom = self.skin_paint.is_some() || self.players.first().is_some_and(|p| {
+                let (main, off) = p.hands_items();
+                crate::spyglass::spyglass_hand(main, off).is_some()
+            });
+            self.touch.set_zoom_enabled(zoom);
+            self.touch.set_positioning_plan(self.players.first().is_some_and(|p| p.ghost_state.is_some()));
+            self.touch.objective = (self.show_objective || self.active_trial.is_some()
+                || self.scenario.is_some() || self.build_guide.is_some())
+                .then_some(self.show_objective);
         }
     }
 
@@ -9687,7 +9790,13 @@ impl super::GameState {
     /// cross-platform "bump" keys (e.g. the N Satoshi summon) so they don't fire
     /// through an open dialogue/menu.
     pub(crate) fn p0_ui_modal_open(&self) -> bool {
-        if self.chat.open || self.map_screen.open || self.challenge_board_open || self.rig_studio_open || self.controls_card_open {
+        if self.chat.open
+            || self.map_screen.open
+            || self.challenge_board_open
+            || self.rig_studio_open
+            || self.controls_card_open
+            || self.joined_quest_open()
+        {
             return true;
         }
         // Trials — the "Well done!" completion panel pauses gameplay input.
@@ -9702,28 +9811,7 @@ impl super::GameState {
             return true;
         }
         self.players.first().is_some_and(|p| {
-            p.crafting_ui.open
-                || p.dialogue_villager.is_some()
-                || p.dialogue_satoshi.is_some()
-                || p.pending_build_choice.is_some()
-                || p.pending_capture.is_some()
-                || p.pending_inspect.is_some()
-                || p.drafting_open()
-                || p.pending_plaque.is_some()
-                || p.open_furnace.is_some()
-                || p.open_vendor.is_some()
-                || p.open_chest.is_some()
-                || p.open_pack.is_some()
-                || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
-                || p.open_sign.is_some()
-                || p.open_book.is_some()
-                || p.open_site_board.is_some()
-                || p.open_work_stone.is_some()
-                || p.open_work_plaque.is_some()
-                || p.open_joined_work.is_some()
-                || p.open_arch.is_some()
-                || p.open_hearth.is_some()
-                || p.explorer_state.is_some()
+            p.own_panel_open() || p.shared_container.as_ref().is_some_and(crate::container_window::SharedContainer::visible)
         })
     }
 
@@ -9799,8 +9887,7 @@ impl super::GameState {
             self.request_pack_close(0);
             return true;
         }
-        if let Some(view) = self.remote_client.as_ref().and_then(|remote| remote.quest_view.clone()) {
-            if !self.pack_window_frozen(0) { self.request_quest(view.target, view.incarnation, crate::quest_wire::QuestOperation::Close); }
+        if self.close_joined_quest_from_ui() {
             return true;
         }
         // Tier 3 S9-9 piece 2b — a back press drops a joined seat's armed Ribbon (its view closes at the next sync).
@@ -9855,6 +9942,9 @@ impl super::GameState {
         }
         if p.open_chest.is_some() {
             p.open_chest = None;
+            return true;
+        }
+        if p.close_station_or_board() {
             return true;
         }
         if p.open_sign.is_some() {
@@ -10565,34 +10655,37 @@ impl super::GameState {
             // normal command dispatch via `ChatState.pending_submit`. Only a
             // fresh tap asks, so Cancel just closes the prompt.
             if crate::touch_input::TOUCH_PLATFORM {
-                // In a world, the world (with or without the skin panel) is the
-                // screen a prompt belongs to; the lobby names its own screens in
-                // `draw_main_menu`. Leaving one drops an answer still to come.
-                if matches!(self.mode, GameMode::Playing | GameMode::Paused { .. }) {
-                    crate::text_prompt::enter_screen(crate::text_prompt::screen_id(("world", self.skin_panel.open)));
+                // The lobby names its own screens in `draw_main_menu`.
+                if !matches!(self.mode, GameMode::Menu(_)) {
+                    crate::text_prompt::enter_screen(self.world_prompt_screen());
                 }
                 if self.touch.take_pause_pressed() {
                     any_pause = true;
                 }
-                if self.touch.take_chat_pressed() && matches!(self.mode, GameMode::Playing) {
-                    crate::text_prompt::request_text_prompt(
-                        crate::text_prompt::CHAT_KEY,
-                        "Chat / command",
-                        "",
-                        crate::text_prompt::PromptKind::Chat,
-                        crate::comms::MAX_CHAT_TEXT_LEN,
-                    );
+                if self.touch.take_objective_pressed() && !any_pause && !self.touch_suspended() && !self.director_active() {
+                    self.show_objective = !self.show_objective;
+                    self.satoshi_brief = None;
                 }
-                if let Some(Some(line)) =
-                    crate::text_prompt::take_text_prompt_result(crate::text_prompt::CHAT_KEY)
-                {
-                    let line = line.trim().to_string();
-                    // A line that lands after the world was left is dropped:
-                    // `pending_submit` would otherwise run it in the next world.
-                    if !line.is_empty() && matches!(self.mode, GameMode::Playing) {
-                        self.chat.pending_submit = Some(line);
-                    }
-                }
+                let can_chat = self.chat_enabled()
+                    && !any_pause
+                    && !self.touch_suspended()
+                    && !self.handover_holds_play();
+                self.chat.guardian_copy = self.seat_chat_copied();
+                touch_chat_frame(
+                    &mut self.chat,
+                    can_chat,
+                    self.touch.take_chat_pressed(),
+                    |label| {
+                        crate::text_prompt::request_text_prompt(
+                            crate::text_prompt::CHAT_KEY,
+                            label,
+                            "",
+                            crate::text_prompt::PromptKind::Chat,
+                            crate::comms::MAX_CHAT_TEXT_LEN,
+                        );
+                    },
+                    || crate::text_prompt::take_text_prompt_result(crate::text_prompt::CHAT_KEY),
+                );
             }
             if any_pause {
                 match &self.mode {
@@ -10611,7 +10704,9 @@ impl super::GameState {
                     GameMode::Paused { .. } => {
                         self.mode = GameMode::Playing;
                         self.reset_tick_timing();
-                        self.capture_cursor();
+                        if !self.p0_ui_modal_open() {
+                            self.capture_cursor();
+                        }
                     }
                     _ => {}
                 }
@@ -13449,14 +13544,7 @@ impl super::GameState {
                 } else if self.players[pidx].crafting_ui.open {
                     // C3d run 8 (review LOW-1) — E reaches the one gate: a
                     // frozen Strict window sends nothing and stays open.
-                    let outcome = self.close_crafting(pidx);
-                    if outcome == crate::window_actions::CraftClose::Refused {
-                        self.toast = Some((
-                            "Inventory full — make room to close crafting".to_string(),
-                            Instant::now() + Duration::from_secs(2),
-                        ));
-                    }
-                    if pidx == 0 && outcome != crate::window_actions::CraftClose::Frozen { self.capture_cursor(); }
+                    self.close_crafting_from_ui(pidx);
                 } else {
                     let viewport_w = self
                         .screens
@@ -13816,10 +13904,14 @@ impl super::GameState {
                             ));
                             if pidx == 0 {
                                 self.toast = Some((
-                                    format!(
-                                        "Build guide for «{}» laid — gather the blocks shown, then build along.",
-                                        crate::display_text::plan_name(&plan.name)
-                                    ),
+                                    if crate::touch_input::is_touch_device() {
+                                        "Build guide ready. Tap Steps to see what to gather.".to_owned()
+                                    } else {
+                                        format!(
+                                            "Build guide for «{}» laid — gather the blocks shown, then build along.",
+                                            crate::display_text::plan_name(&plan.name)
+                                        )
+                                    },
                                     Instant::now() + Duration::from_secs(4),
                                 ));
                             }
@@ -16304,7 +16396,7 @@ impl super::GameState {
                     mounted = true;
                     if pidx == 0 {
                         self.toast = Some((
-                            crate::riding::mount_toast(kind).to_string(),
+                            crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                             Instant::now() + Duration::from_secs(4),
                         ));
                     }
@@ -16527,16 +16619,11 @@ impl super::GameState {
                 && intent.cursor_captured
                 && self.players[pidx].place_cooldown == 0
             {
-                // Living world S3 (review M1) — food held at a Feast Table or
-                // a Feast Marker is for the feast (or for reading the marker),
-                // never eaten: the click falls through to the use chain below.
-                let at_feast = self.players[pidx].target_block.is_some_and(|b| {
-                    crate::feast::is_feast_block(self.world.get_block(b[0], b[1], b[2]))
-                });
-                let is_food = !at_feast
-                    && self.players[pidx].held_for_use(hand)
-                        .map(|s| s.item.is_food())
-                        .unwrap_or(false);
+                // Leave cooking and feasting to their normal use arms below,
+                // even when a bite would be due or would swallow this press.
+                let target = self.players[pidx].target_block.map(|[x, y, z]| self.world.get_block(x, y, z));
+                let is_food = self.players[pidx].held_for_use(hand)
+                    .is_some_and(|s| crate::block_use::food_for_eating(target, &s.item));
                 // A joiner reads these from the server's copy: its hunger
                 // (`own_hunger`) and its health (`health_sync`).
                 // Eating is paced in fixed ticks on every path (C2a verify
@@ -18219,6 +18306,7 @@ impl super::GameState {
                                             .collect();
                                         crate::plan::detect_parent(&candidate.data, plans.iter().copied())
                                     };
+                                    crate::text_prompt::invalidate_draft();
                                     self.players[pidx].pending_capture = Some(crate::plan::PendingCapture {
                                         candidate,
                                         parent_match,
@@ -20622,7 +20710,7 @@ impl super::GameState {
             let gamepad = &self.gamepad;
             let ncat = crate::crafting_catalogue::RecipeCategory::ALL.len();
             for (pidx, p) in self.players.iter_mut().enumerate() {
-                if !p.crafting_ui.open {
+                if !p.crafting_ui.open || p.explorer_state.is_some() {
                     continue;
                 }
                 let Some(gp_idx) =
@@ -20734,6 +20822,9 @@ impl super::GameState {
             .map_or(16.0 / 9.0, |s| s.viewport.aspect());
         self.step_postcard(p0_aspect);
 
+        // A live Plan quote and a placement refusal belong on the same card.
+        // A newer notice raised later in this frame still gets its own toast.
+        let mut preview_notice_until = None;
         for screen in &screens {
             let pidx = match &screen.content {
                 crate::screen::ScreenContent::LocalPlayer(idx) => *idx,
@@ -20778,9 +20869,11 @@ impl super::GameState {
             let hud_frozen =
                 self.handover_holds_play() && (painter_open || self.players[pidx].hud_dialog_open());
 
+            let mut show_plan_hint = false;
             let critical = is_dead || self.controls_card_open || (pidx == 0 && self.trial_outcome.is_some())
                 || self.scenario.as_ref().is_some_and(|s| s.shows_blocking_end_card());
-            if !critical && !painter_open && (!crafting_open || self.players[pidx].crafting_ui.book_open) {
+            if !critical && !painter_open && self.players[pidx].explorer_state.is_none()
+                && (!crafting_open || self.players[pidx].crafting_ui.book_open) {
                 let ui = &self.players[pidx].crafting_ui;
                 crate::craft_ui::paint_carried_item(&self.renderer.egui.ctx, &screen.viewport,
                     pidx, ui.cursor_item.as_ref(), None, ui.pad_focus.is_some(),
@@ -20788,7 +20881,9 @@ impl super::GameState {
             }
 
             // Trials island — the doorway card, beside the doorway.
-            if pidx == 0 && !critical && self.island_card_open() {
+            if pidx == 0 && !critical && self.island_card_open()
+                && !self.p0_ui_modal_open() && !self.handover_holds_play()
+            {
                 self.draw_island_card();
             }
             if pidx == 0 && self.trial_outcome.is_some() {
@@ -20943,7 +21038,10 @@ impl super::GameState {
                     &mut self.workshop_painter,
                 );
             } else if crafting_open {
-                if self.players[pidx].crafting_ui.book_open {
+                // The Explorer replaces the underlying catalogue or grid.
+                // A tap must reach only the visible layer.
+                let exploring = self.players[pidx].explorer_state.is_some();
+                if !exploring && self.players[pidx].crafting_ui.book_open {
                     // Recipe book replaces the grid view while open. Split-borrow
                     // the player so the search box can mutate `crafting_ui` while
                     // `inventory` is read for affordability (same shape as the
@@ -20958,7 +21056,7 @@ impl super::GameState {
                         &self.registry,
                     );
                     book_actions.push((pidx, act));
-                } else {
+                } else if !exploring {
                     let player = &mut self.players[pidx];
                     let click_target = crate::craft_ui::draw_crafting_ui(
                         &self.renderer.egui.ctx,
@@ -20978,12 +21076,8 @@ impl super::GameState {
                     );
                     craft_clicks.push((pidx, click_target));
                 }
-                // B — layer the item-search Explorer (Spec 28f) ON TOP of the
-                // open inventory so you can search + click an item without
-                // closing the inventory. Same draw as the standalone overlay
-                // below; closing it HERE must NOT recapture the cursor (the
-                // inventory is still open and needs the pointer).
-                if self.players[pidx].explorer_state.is_some() {
+                // Keep the inventory open and its pointer free on Back.
+                if exploring {
                     let entries =
                         crate::inventory_explorer::enumerate_all_items(&self.registry);
                     let is_creative = self.is_creative;
@@ -21517,9 +21611,8 @@ impl super::GameState {
                         }
                     }
                 }
-            } else if self.players[pidx].open_commission_villager.is_some() {
+            } else if let Some(villager) = self.players[pidx].commission_dialog_target() {
                 // Spec 26 Phase 5 — Commission dialog.
-                let villager = self.players[pidx].open_commission_villager.unwrap();
                 let still_alive = self.ecs.contains(villager);
                 if !still_alive {
                     self.players[pidx].open_commission_villager = None;
@@ -23395,10 +23488,13 @@ impl super::GameState {
                             });
                             self.players[pidx].pending_inspect = None;
                             if pidx == 0 { self.capture_cursor(); }
-                            self.toast = Some((
-                                "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
-                                Instant::now() + Duration::from_secs(4),
-                            ));
+                            // The touch preview already labels Turn, Build and Cancel.
+                            if !crate::touch_input::is_touch_device() {
+                                self.toast = Some((
+                                    "Place: left-click to confirm, right-click to cancel. Q/E rotates.".to_string(),
+                                    Instant::now() + Duration::from_secs(4),
+                                ));
+                            }
                             // Suppress an unused-variable warning on
                             // `plan` in this branch (the ghost handler
                             // re-fetches the plan each frame from the
@@ -23573,9 +23669,21 @@ impl super::GameState {
                     }
                 }
             } else {
-                // #6 — keep the local player's minimap fresh (throttled inside).
-                if pidx == 0 {
+                // The map's own layer can cover modal controls, even the
+                // first-run guide. Skip the texture work while it is hidden.
+                let show_steps = pidx == 0 && self.show_objective
+                    && !(crate::touch_input::is_touch_device() && (critical || self.p0_ui_modal_open()));
+                let show_minimap = pidx == 0
+                    && !(show_steps && crate::touch_input::is_touch_device())
+                    && !critical
+                    && !self.p0_ui_modal_open()
+                    && !self.hud_suppressed()
+                    && !self.island_card_open()
+                    && !self.handover_holds_play();
+                if show_minimap {
                     self.refresh_minimap(0);
+                }
+                if pidx == 0 {
                     // Online play by contact — the Online panel, opened by
                     // `/online` and by starting a host. A window rather than a
                     // fixed overlay so it can be moved off whatever is being
@@ -23616,6 +23724,7 @@ impl super::GameState {
                 // player 2 keeps their HUD. hud_suppressed() is false unless the
                 // Director is active with hide-HUD on; always false on WASM. (The
                 // crosshair is a separate wgpu pass — gated via renderer.hide_crosshair.)
+                let mut show_trial_line = false;
                 if pidx != 0 || !self.hud_suppressed() {
                 // pt1124 (0.2.43) — the spyglass lens, under the rest of the HUD, in
                 // first person (third person shows the avatar raising it).
@@ -23653,9 +23762,29 @@ impl super::GameState {
                 if !self.is_creative && self.seat_fed(pidx) {
                     crate::hud_ui::draw_fed_leaf(&self.renderer.egui.ctx, &screen.viewport, pidx, slot.combat.max_hunger);
                 }
-                if let Some(note) = self.place_edges.free_note(pidx, Instant::now()) {
+                let hints_allowed = !show_steps && (pidx != 0 || !self.p0_ui_modal_open());
+                let message_free = hints_allowed && slot.ghost_state.is_none()
+                    && self.toast.as_ref().is_none_or(|(_, until)| Instant::now() >= *until);
+                let free_note = self.place_edges.free_note(pidx, Instant::now());
+                // A phone shares its only message strip. The map and the
+                // corner controls stay put. Plan instructions and temporary
+                // notices take the strip ahead of the persistent Trial line.
+                show_trial_line = !crate::touch_input::is_touch_device()
+                    || (pidx == 0 && !critical && message_free && free_note.is_none()
+                        && !slot.inventory.hotbar_slot(slot.hotbar_slot)
+                            .is_some_and(|s| matches!(s.item, crate::item::Item::Plan(_))));
+                // Read the aimed fire or machine in the same safe strip.
+                // Looking away restores the task without a duplicate panel.
+                if show_trial_line && crate::touch_input::is_touch_device()
+                    && self.draw_target_readout(pidx, &screen.viewport)
+                {
+                    show_trial_line = false;
+                }
+                if message_free && let Some(note) = free_note {
                     crate::hud_ui::draw_free_placement_note(&self.renderer.egui.ctx, &screen.viewport, pidx, note);
                 }
+                show_plan_hint = (hints_allowed && slot.ghost_state.is_some())
+                    || (message_free && free_note.is_none());
                 // W2 — breath bubbles (survival, only while underwater or
                 // refilling) + the red hurt vignette at the screen edge.
                 if !self.is_creative && crate::survival::show_breath_bar(&slot.combat.breath) {
@@ -23715,7 +23844,7 @@ impl super::GameState {
                     }
                 }
                 // #6 — corner minimap for the local player (north-up + heading).
-                if pidx == 0 {
+                if show_minimap {
                     crate::hud_ui::draw_minimap(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -23728,24 +23857,28 @@ impl super::GameState {
                     );
                 }
                 // #9 — build-guide material list + progress panel (local player).
-                if pidx == 0
-                    && let Some(guide) = self.build_guide.as_ref() {
-                        // Survival only: hand the panel the inventory so it can
-                        // call out what you're still short of. In Creative the
-                        // blocks are free, so there's nothing to gather.
-                        let inv = (!self.is_creative)
-                            .then(|| &self.players[pidx].inventory);
+                if pidx == 0 && let Some(guide) = self.build_guide.as_ref() {
+                    if crate::touch_input::is_touch_device() {
+                        // Steps has the full report. Only borrow an unused Trial strip.
+                        if show_trial_line {
+                            crate::hud_ui::guide::draw_badge(
+                                &self.renderer.egui.ctx, &screen.viewport, guide, &self.registry,
+                            );
+                            show_trial_line = false;
+                        }
+                    } else {
                         crate::hud_ui::draw_build_guide_panel(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
                             guide,
                             &self.world,
                             &self.registry,
-                            inv,
+                            (!self.is_creative).then_some(&slot.inventory),
                         );
                     }
+                }
                 // Trials — the live race clock while a trial is running.
-                if pidx == 0
+                if pidx == 0 && show_trial_line
                     && let Some(at) = self.active_trial.as_ref() {
                         let (blocks_done, blocks_total) = self.race_distance();
                         crate::hud_ui::draw_trial_clock(
@@ -23862,7 +23995,7 @@ impl super::GameState {
                 // Goal 1 — scenario status badge (clock + running work score)
                 // while a scenario is active. The end-card (when ended) is drawn
                 // in the modal if/else chain above (alongside the death screen).
-                if let Some(scenario) = self.scenario.as_ref() {
+                if show_trial_line && let Some(scenario) = self.scenario.as_ref() {
                     crate::hud_ui::draw_scenario_hud(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -23913,7 +24046,7 @@ impl super::GameState {
                 // H — the in-game objective / help pop-up. Non-blocking; player 0
                 // only. Resolves the active Trial → its how-to + live progress
                 // (or, with no trial, points you at N for Satoshi).
-                if pidx == 0 && self.show_objective {
+                if show_steps {
                     // Append Satoshi's per-trial tip (his `hint`) under the steps,
                     // so the H pop-up carries both the "how to" and the guide's nudge.
                     let with_tip = |steps: String, hint: &str| -> String {
@@ -23926,14 +24059,30 @@ impl super::GameState {
                     // Render a TaskList as a "✓ done / ➜ now / • next" checklist
                     // (pure, `objective_progress::task_text`; an AnyOf trial reads
                     // "Pick a way:" then each route).
-                    let (title, how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
-                        let (_i, hint) = crate::scenario::trial_satoshi(at.id.as_str());
+                    let touch = crate::touch_input::is_touch_device();
+                    let (title, mut how_to, progress) = if let Some(at) = self.active_trial.as_ref() {
+                        let (_, hint) = if touch {
+                            crate::scenario::trial_satoshi_touch(&at.id)
+                        } else {
+                            crate::scenario::trial_satoshi(&at.id)
+                        };
                         let (done, total) = self.race_distance();
-                        let steps = "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost".to_string();
+                        let steps = if touch {
+                            "Run to the bright finish beacon.\nYou race your own ghost."
+                        } else {
+                            "\u{279C} Run to the bright finish beacon\n\u{2022} Beat your best time — you race your own ghost"
+                        };
+                        let mut progress = format!("{done} / {total} blocks run");
+                        if touch {
+                            progress = format!("{} · {progress}", crate::trials::format_time(at.run.elapsed_ticks));
+                            if let Some(best) = self.trial_bests.best(&at.id) {
+                                progress.push_str(&format!(" · Best {}", crate::trials::format_time(best.ticks)));
+                            }
+                        }
                         (
                             at.name.clone(),
-                            with_tip(steps, hint),
-                            format!("{done} / {total} blocks run"),
+                            with_tip(steps.to_string(), hint),
+                            progress,
                         )
                     } else if let Some(s) = self.scenario.as_ref() {
                         let display = s.display_name().to_string();
@@ -23942,19 +24091,28 @@ impl super::GameState {
                         let status = s.step_status();
                         let current = s.current_step();
                         // A Place leaf shows its stage words after the line.
-                        let block = crate::objective_progress::task_text_with_notes(
+                        let block = crate::objective_progress::task_text_for_controls(
                             &tasks,
                             &status,
                             current,
                             &s.place_notes(),
+                            touch,
                         );
-                        let (_i, hint) = crate::scenario::trial_satoshi_for_display(&display);
+                        let (_, hint) = if touch {
+                            crate::scenario::trial_satoshi_touch_for_display(&display)
+                        } else {
+                            crate::scenario::trial_satoshi_for_display(&display)
+                        };
                         let how_to = with_tip(block, hint);
                         let progress = match (&s.def().objective, s.place_stage_phrase(), s.objective_progress()) {
                             // A place coming back to life reads in words, not numbers.
                             (crate::scenario::Objective::Place { .. }, phrase, _) => {
                                 phrase.unwrap_or_default().to_string()
                             }
+                            (crate::scenario::Objective::Timed { .. } | crate::scenario::Objective::FirstSatori, _, _) if touch => {
+                                crate::hud_ui::touch_trial::status(s).unwrap_or_default()
+                            }
+                            (crate::scenario::Objective::Action { .. }, _, Some((d, t))) => format!("Progress:  {d} / {t}"),
                             (_, _, Some((d, t))) => format!("Steps done:  {d} / {t}"),
                             _ => String::new(),
                         };
@@ -23973,6 +24131,13 @@ impl super::GameState {
                             String::new(),
                         )
                     };
+                    if touch && let Some(guide) = self.build_guide.as_ref() {
+                        let details = crate::hud_ui::guide::touch_steps(
+                            guide, &self.world, &self.registry,
+                            (!self.is_creative).then_some(&self.players[pidx].inventory),
+                        );
+                        how_to = format!("{details}\n\n{how_to}");
+                    }
                     crate::hud_ui::draw_objective_panel(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
@@ -23994,7 +24159,9 @@ impl super::GameState {
                     if expired {
                         self.satoshi_brief = None;
                     }
-                    if let Some((title, intro, _)) = self.satoshi_brief.as_ref() {
+                    if let Some((title, intro, _)) = self.satoshi_brief.as_ref()
+                        && !(show_steps && crate::touch_input::is_touch_device())
+                    {
                         crate::hud_ui::draw_satoshi_brief(
                             &self.renderer.egui.ctx,
                             &screen.viewport,
@@ -24075,12 +24242,7 @@ impl super::GameState {
             // Tier 3 S9-9 carry-in — the waiting-thanks light, in this seat's own viewport only.
             self.draw_plaque_lights(pidx, &screen.viewport);
 
-            // Spec 30 — campfire hover label. Shows fuel/light/heat/smoke
-            // when the player's crosshair targets a campfire block within
-            // strike distance. The raycast that drives `target_block` is
-            // already bounded by the player's effective reach (see
-            // `effective_reach`), so simply checking the targeted block is
-            // sufficient.
+            // On desktop, device readings sit outside the Trial line.
             let no_dialog = !self.players[pidx].is_dead()
                 && !self.players[pidx].crafting_ui.open
                 && self.players[pidx].dialogue_villager.is_none()
@@ -24095,100 +24257,15 @@ impl super::GameState {
                 && self.players[pidx].open_chest.is_none()
                 && self.players[pidx].explorer_state.is_none();
             if no_dialog {
-                if let Some([tx, ty, tz]) = self.players[pidx].target_block {
-                    let blk = self.world.get_block(tx, ty, tz);
-                    if blk == block::CAMPFIRE || blk == block::CAMPFIRE_UNLIT {
-                        // Spec 30 bugfix — freshly-placed campfires
-                        // don't auto-create a CampfireData entry until
-                        // the first right-click. Fall back to a
-                        // default-data render so the hover label still
-                        // shows ("Cold — Friction or flint and steel
-                        // to light") on an untouched campfire.
-                        let owned;
-                        let cf: &crate::campfire::CampfireData = match self.world.campfire_at((tx, ty, tz)) {
-                            Some(c) => c,
-                            None => {
-                                owned = crate::campfire::CampfireData::default();
-                                &owned
-                                // (We use `owned` outside the match by
-                                // having the binding live in this scope.)
-                            }
-                        };
-                        crate::campfire_ui::draw_campfire_hover_label(
-                            &self.renderer.egui.ctx,
-                            &screen.viewport,
-                            pidx,
-                            cf,
-                            blk == block::CAMPFIRE,
-                            &self.registry,
-                        );
-                    } else if blk == block::GATE_ARCH {
-                        // Tier 3 S12a (D5, J4) — a visitor reads that the arch has a line, never to whom.
-                        if let Some(line) = self.gate_hover_line((tx, ty, tz)) {
-                            crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, line);
-                        }
-                    } else if blk == block::BLOOMERY {
-                        // Tier 3 S5 (decision 7) — the Bloomery's fixed line; a local seat also gets
-                        // its powered reading, a joined seat (no power sweep, no Works records) not.
-                        let text = crate::power_ui::bloomery_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_bloomery_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if blk == block::GAS_WORKS {
-                        // Tier 3 S8a — the Gas Works's fixed line, the Bloomery's way: power only for a local seat.
-                        let text = crate::power_ui::gas_works_hover(&self.world, (tx, ty, tz), self.joined());
-                        crate::power_ui::draw_hover_label(&self.renderer.egui.ctx, &screen.viewport, pidx, &text);
-                    } else if block::is_power_block(blk) {
-                        // Spec 48 polish — generalised crosshair hover label
-                        // for every Electricity device (the deferred
-                        // "generator fuel-gauge panel"). Mirrors the campfire
-                        // hover label above; no-op if the block has no
-                        // PowerDevice entity yet (freshly placed, pre-tick).
-                        if let Some(device) = self.world.power_device_at((tx, ty, tz)) {
-                            // A Battery satisfies `is_block_powered` off its own
-                            // output, so it would read "charging" while it was in
-                            // fact running flat. Ask the rule the device sweep
-                            // uses (`battery_is_fed`) for that one kind.
-                            let fed = if device.kind == crate::power::PowerDeviceKind::Battery {
-                                crate::power::battery_is_fed(&self.world, (tx, ty, tz))
-                            } else {
-                                crate::power::is_block_powered(&self.world, (tx, ty, tz))
-                            };
-                            // Wind wave §2.2 — the Windmill's label needs the
-                            // breeze at ITS height plus its sky check; every
-                            // other kind ignores the field, so only pay for the
-                            // world queries when a mill is actually targeted.
-                            let windmill = if device.kind
-                                == crate::power::PowerDeviceKind::Windmill
-                            {
-                                crate::power_ui::WindmillView {
-                                    speed: crate::wind::with_altitude(self.wind, ty).speed,
-                                    exposed: crate::power::windmill_is_exposed(
-                                        &self.world,
-                                        (tx, ty, tz),
-                                        &self.registry,
-                                    ),
-                                }
-                            } else {
-                                crate::power_ui::WindmillView::default()
-                            };
-                            crate::power_ui::draw_power_hover_label(
-                                &self.renderer.egui.ctx,
-                                &screen.viewport,
-                                pidx,
-                                device,
-                                blk,
-                                fed,
-                                windmill,
-                                &self.registry,
-                            );
-                        }
-                    }
+                if !crate::touch_input::is_touch_device() {
+                    self.draw_target_readout(pidx, &screen.viewport);
                 }
 
                 // TB-10 ("i dont get it") — persistent guidance while a Plan
                 // is the held item, warning about the wall-hang overload.
                 // Suppressed while the ghost placer is active (it shows its
                 // own controls) or a dialog owns the screen.
-                if self.players[pidx].ghost_state.is_none()
+                if show_plan_hint && self.players[pidx].ghost_state.is_none()
                     && self.players[pidx].pending_inspect.is_none()
                 {
                     let holding_plan = self.players[pidx]
@@ -24204,22 +24281,28 @@ impl super::GameState {
                             &screen.viewport,
                             pidx,
                             aiming_wall,
+                            pidx == 0 && self.build_guide.is_some(),
                         );
                     }
-                } else if self.players[pidx].ghost_state.is_some() {
+                } else if show_plan_hint && self.players[pidx].ghost_state.is_some() {
                     // TB-10 — the ghost placer's controls stay on screen for
                     // its whole life (the old 4-second toast was gone before
                     // a kid finished reading it).
                     let quote_line = self.players[pidx]
                         .ghost_quote
                         .as_ref()
-                        .map(|q| crate::plan_ui::ghost_price_line(q, &self.registry));
+                        .map(|q| crate::plan_ui::preview_price_line(q, &self.registry, crate::touch_input::is_touch_device()));
+                    let notice = self.toast.as_ref().filter(|(_, until)| pidx == 0 && Instant::now() < *until);
+                    if let Some((_, until)) = notice {
+                        preview_notice_until = Some(*until);
+                    }
                     crate::hud_ui::draw_ghost_controls(
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
                         self.input.bindings(),
                         quote_line.as_deref(),
+                        notice.map(|(text, _)| text.as_str()),
                     );
                 }
             }
@@ -24450,6 +24533,14 @@ impl super::GameState {
         {
             self.chat.guardian_copy = self.guardian_copy.is_on();
         }
+        // The world or its permissions may have changed after a touch
+        // answer was collected. Neither chat nor a command may outlive it.
+        if !self.chat_enabled() {
+            self.chat.pending_submit = None;
+            if self.chat.open {
+                self.chat.close();
+            }
+        }
         let chat_action = crate::chat_ui::draw_chat(
             &self.renderer.egui.ctx,
             &mut self.chat,
@@ -24604,6 +24695,11 @@ impl super::GameState {
                 }
                 crate::craft_ui::ClickTarget::OffhandSlot(right) => {
                     self.apply_window_click(pidx, &crate::window::WindowClick::Offhand { right });
+                }
+                crate::craft_ui::ClickTarget::OpenExplorer => {
+                    // Like B, this opens only the catalogue. Its Creative
+                    // gate and the joined give request stay in the draw path.
+                    self.players[pidx].explorer_state = Some(crate::inventory_explorer::ExplorerState::new());
                 }
                 crate::craft_ui::ClickTarget::OpenBook => {
                     self.players[pidx].crafting_ui.open_book();
@@ -24773,23 +24869,17 @@ impl super::GameState {
             crate::touch_input::draw_touch_overlay(&self.renderer.egui.ctx, &self.touch);
         }
 
-        // The touch buttons are hidden behind the inventory / crafting window,
-        // and the Inventory button was its only touch way out: give it a Close chip.
+        // Each catalogue has its own Back. Only the grid needs a Close chip.
         if crate::touch_input::TOUCH_PLATFORM
             && matches!(self.mode, GameMode::Playing)
-            && self.players.first().is_some_and(|p| p.crafting_ui.open && !p.is_dead())
+            && !self.handover_holds_play()
+            && self.players.first().is_some_and(|p| {
+                p.crafting_ui.open && !p.crafting_ui.book_open && p.explorer_state.is_none() && !p.is_dead()
+            })
             && crate::hud_ui::draw_touch_close_chip(&self.renderer.egui.ctx)
         {
-            let outcome = self.close_crafting(0);
-            if outcome == crate::window_actions::CraftClose::Refused {
-                self.toast = Some((
-                    "Inventory full — make room to close crafting".to_string(),
-                    Instant::now() + Duration::from_secs(2),
-                ));
-            }
-            if outcome != crate::window_actions::CraftClose::Frozen {
-                self.capture_cursor();
-            }
+            // As with Back, a frozen window leaves Pause reachable.
+            self.close_inventory_or_pause();
         }
 
         // ── World handover window (consent / status / paused banner) ─────────
@@ -24817,7 +24907,9 @@ impl super::GameState {
         self.joined_build_frame();
 
         // ── Toast notification ────────────────────────────────────────────────
-        self.draw_toast();
+        if self.toast.as_ref().is_some_and(|(_, until)| Some(*until) != preview_notice_until) {
+            self.draw_toast();
+        }
 
         // Drain a bounded slice of queued chunk-mesh rebuilds (Spec 39 A4) so a
         // lighting/boundary edit storm spreads across frames instead of stalling
@@ -24848,7 +24940,7 @@ impl super::GameState {
         }
 
         self.input.end_frame();
-        // Clear touch per-frame edges (look delta + jump/place/inventory/
+        // Clear touch per-frame edges (look delta + place/inventory/
         // perspective/hotbar/chat/pause) HERE, at frame rate, alongside the
         // keyboard's. They're consumed in the 60 Hz frame path, so clearing them
         // at the 20 Hz tick (where this used to live) replayed each tap 0–3×.
@@ -26703,7 +26795,7 @@ impl super::GameState {
                 && let Some(kind) = request.mob
             {
                 self.toast = Some((
-                    crate::riding::mount_toast(kind).to_string(),
+                    crate::riding::mount_toast(kind, crate::touch_input::is_touch_device()).to_string(),
                     Instant::now() + Duration::from_secs(4),
                 ));
                 return;
@@ -28019,6 +28111,135 @@ mod effective_reach_tests {
         );
         assert_eq!(reach_bonus_for_item_ref(ItemRef::Block(1)), 0.0);
         assert_eq!(reach_bonus_for_item_ref(ItemRef::Tool(2)), 0.0);
+    }
+}
+
+#[cfg(test)]
+mod touch_policy_tests {
+    use super::touch_chat_frame;
+    use crate::chat_ui::{COPY_INDICATOR, ChatState, ROOM_NOTICE};
+
+    #[test]
+    fn disabled_chat_drains_late_answers_without_opening_or_staging() {
+        let mut chat = ChatState::new();
+        for line in ["hello", "/time set day"] {
+            chat.pending_submit = Some(line.to_string());
+            let mut polled = false;
+            touch_chat_frame(
+                &mut chat,
+                false,
+                true,
+                |_| panic!("a disabled chat button opened the keyboard"),
+                || {
+                    polled = true;
+                    Some(Some(line.to_string()))
+                },
+            );
+            assert!(polled);
+            assert!(chat.pending_submit.is_none());
+            assert!(chat.history.is_empty());
+        }
+    }
+
+    #[test]
+    fn touch_chat_keeps_the_notices_and_stages_only_the_answer() {
+        let mut chat = ChatState::new();
+        chat.guardian_copy = true;
+        chat.room_shared = true;
+        let mut title = String::new();
+        touch_chat_frame(&mut chat, true, true, |label| title.push_str(label), || None);
+        assert!(title.contains(COPY_INDICATOR) && title.contains(ROOM_NOTICE));
+        assert!(chat.pending_submit.is_none());
+        for (answer, expected) in [(None, None), (Some("   "), None), (Some(" hello "), Some("hello"))] {
+            touch_chat_frame(
+                &mut chat,
+                true,
+                false,
+                |_| panic!("the keyboard reopened without a tap"),
+                || Some(answer.map(str::to_owned)),
+            );
+            assert_eq!(chat.pending_submit.take().as_deref(), expected);
+        }
+        assert!(chat.history.is_empty(), "the normal dispatch still has to check the sender");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_commands_off_refuses_pending_and_direct_commands() {
+        let _root = crate::save::WorldsRootGuard::new("touch-commands-off");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("touch-commands-off");
+        let before = game.state.world_time_step;
+        let line = "/time speed 8";
+        game.state.is_commands_enabled = false;
+        game.state.chat.pending_submit = Some(line.into());
+        game.tickless_frames(1);
+        assert!(game.state.chat.pending_submit.is_none());
+        game.state.submit_command_line(line.into());
+        assert_eq!(game.state.world_time_step, before);
+        assert!(game.state.chat.history.is_empty());
+        game.state.is_commands_enabled = true;
+        game.state.chat.pending_submit = Some(line.into());
+        game.tickless_frames(1);
+        assert_eq!(game.state.world_time_step, 8);
+        assert_eq!(game.state.chat.history, [line]);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_touch_prompts_belong_to_one_inventory_layer() {
+        let _root = crate::save::WorldsRootGuard::new("touch-prompt-layer");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("touch-prompt-layer");
+        let state = &mut game.state;
+        let world = state.world_prompt_screen();
+        state.open_crafting(0, None);
+        let grid = state.world_prompt_screen();
+        state.players[0].crafting_ui.open_book();
+        let recipes = state.world_prompt_screen();
+        state.players[0].explorer_state = Some(crate::inventory_explorer::ExplorerState::new());
+        let explorer = state.world_prompt_screen();
+        assert_ne!(world, grid);
+        assert_ne!(grid, recipes);
+        assert_ne!(recipes, explorer);
+        state.players[0].explorer_state = None;
+        assert_eq!(state.world_prompt_screen(), recipes);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_minimap_waits_for_the_controls_card_to_close() {
+        let _root = crate::save::WorldsRootGuard::new("touch-minimap");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("touch-minimap");
+        game.state.graphics.minimap_enabled = true;
+        game.state.minimap.texture = None;
+        game.state.controls_card_open = true;
+        game.tickless_frames(1);
+        assert!(game.state.minimap.texture.is_none());
+        game.state.controls_card_open = false;
+        game.tickless_frames(1);
+        assert!(game.state.minimap.texture.is_some());
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter holding the block atlas"]
+    fn game_harness_touch_trial_end_card_owns_the_last_tap() {
+        use crate::scenario::{ChallengeEvent, ScenarioState, named_builtin_def};
+        let _root = crate::save::WorldsRootGuard::new("touch-trial");
+        let mut game = crate::test_game_harness::HeadlessGame::boot_into_world("touch-trial");
+        game.state.controls_card_open = false;
+        game.state.scenario = Some(ScenarioState::new(named_builtin_def("mine").unwrap()));
+        game.state.show_objective = true;
+        assert!(!game.state.touch_suspended());
+        let run = game.state.scenario.as_mut().unwrap();
+        for _ in 0..20 {
+            run.on_event(ChallengeEvent::BreakBlock { block: Some(crate::block::STONE) });
+        }
+        assert!(run.shows_blocking_end_card());
+        assert!(game.state.touch_suspended());
+        game.state.scenario = None;
+        assert!(!game.state.touch_suspended());
     }
 }
 

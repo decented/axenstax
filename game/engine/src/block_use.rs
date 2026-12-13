@@ -232,6 +232,18 @@ pub fn use_drying_rack(
     Ok(Used { gain: vec![out], effect: Effect::Seasoned, ..Used::default() })
 }
 
+/// Can the selected hand's food be eaten at this target? A feast or its
+/// marker keeps the click. At either campfire a recipe input is for cooking,
+/// even if the fire is full or the authority will refuse the request.
+pub(crate) fn food_for_eating(target: Option<BlockId>, held: &Item) -> bool {
+    held.is_food()
+        && !target.is_some_and(crate::feast::is_feast_block)
+        && !matches!(
+            (target.and_then(UseKind::of_block), held),
+            (Some(UseKind::Campfire), Item::Material(m)) if crate::campfire::is_raw_cookable(*m)
+        )
+}
+
 /// The campfire, past the ignition gestures: fuel in hand burns (a
 /// smouldering fire relights; leaves and green logs smoke); raw food goes in
 /// the first empty cooking slot; an empty hand takes the first cooked item
@@ -703,6 +715,57 @@ mod tests {
         // Not wood: nothing happens.
         let mut r = DryingRackData::default();
         assert_eq!(use_drying_rack(&mut r, Some(&ItemStack::new_block(block::OAK_PLANKS, 1)), &room), Err(ItemNote::NothingToTake));
+    }
+
+    #[test]
+    fn campfire_recipes_pass_the_meal_gate_even_during_a_bite() {
+        use crate::health_sync::{EatClick, eat_click};
+
+        for &m in crate::inventory_explorer::ALL_MATERIAL_IDS {
+            let item = Item::Material(m);
+            assert_eq!(food_for_eating(None, &item), item.is_food(), "{m:?} in air");
+            assert_eq!(food_for_eating(Some(block::STONE), &item), item.is_food(), "{m:?} at stone");
+            for feast in [block::FEAST_TABLE, block::FEAST_MARKER] {
+                assert!(!food_for_eating(Some(feast), &item));
+            }
+            for fire in [block::CAMPFIRE_UNLIT, block::CAMPFIRE] {
+                let food = food_for_eating(Some(fire), &item);
+                // Judge against the actual fire, including vegetables and fish.
+                let used = use_campfire(&mut CampfireData::default(), Some(&mat(m)), &room);
+                let cooks = used.is_ok_and(|u| u.effect == Effect::OnTheFire);
+                assert_eq!(food, item.is_food() && !cooks, "{m:?} at {fire}");
+                for joined in [false, true] {
+                    let hungry = eat_click(food, true, 0, joined, false);
+                    assert_eq!(hungry, if food { EatClick::Eat } else { EatClick::Pass });
+                    let waiting = eat_click(food, true, 7, joined, joined);
+                    assert_eq!(waiting, if food { EatClick::Swallow } else { EatClick::Pass });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn campfire_meal_uses_the_last_step_of_one_plank_if_loaded_eight_seconds_after_lighting() {
+        let mut cf = CampfireData::default();
+        let plank = ItemStack::new_block(block::OAK_PLANKS, 1);
+        let pork = ItemStack::new_material(MaterialId::RawPorkchop, 1);
+        assert_eq!(use_campfire(&mut cf, Some(&plank), &room).unwrap().pay, 1);
+        assert_eq!(cf.fuel_ticks, 240);
+        for _ in 0..40 {
+            crate::campfire::tick_one(&mut cf, block::CAMPFIRE);
+        }
+        assert_eq!(use_campfire(&mut cf, Some(&pork), &room).unwrap().pay, 1);
+        for _ in 0..199 {
+            crate::campfire::tick_one(&mut cf, block::CAMPFIRE);
+        }
+        assert_eq!(use_campfire(&mut cf, None, &room), Err(ItemNote::NothingToTake));
+        crate::campfire::tick_one(&mut cf, block::CAMPFIRE);
+        assert_eq!(cf.fuel_ticks, 0);
+        assert_eq!(use_campfire(&mut cf, None, &full), Err(ItemNote::InventoryFull));
+        let meal = use_campfire(&mut cf, None, &room).unwrap();
+        assert_eq!(meal.effect, Effect::TookCooked);
+        assert_eq!(meal.gain, [ItemStack::new_material(MaterialId::CookedPorkchop, 1)]);
+        assert_eq!(use_campfire(&mut cf, None, &room), Err(ItemNote::NothingToTake));
     }
 
     #[test]

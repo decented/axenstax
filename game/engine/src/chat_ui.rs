@@ -474,12 +474,117 @@ fn complete_line(line: &str, completion: Option<&CompletionContext>) -> Option<C
     complete::complete(line, completion?)
 }
 
+/// A quiet part of the touch HUD, below Steps and above the resting stick.
+/// On a portrait display use the space under the map as well, stopping
+/// above the crosshair and to the left of the right-hand tools.
+fn touch_chat_rect(screen: egui::Rect) -> egui::Rect {
+    use crate::touch_input::{ButtonKind, joy_radius, joystick_home, layout_buttons, message_space, minimap_rect};
+    let (w, h) = (screen.width(), screen.height());
+    let buttons = layout_buttons(w, h, 1.0);
+    let button = |kind| buttons.iter().find(|(k, _)| *k == kind).expect("touch button").1;
+    let steps = button(ButtonKind::Objective);
+    let clear_bottom = (joystick_home(w, h).y - joy_radius(h) - 6.0).min(h - crate::hud_ui::toast_lift(w, h));
+    let mut top = steps.y1 + 6.0;
+    let mut bottom = clear_bottom;
+    let mut right = w * 0.5 - 18.0;
+    if h > w {
+        top = top.max(minimap_rect(w, h).bottom() + 6.0);
+        bottom = bottom.min(h * 0.5 - 18.0).min(button(ButtonKind::Place).y0 - 6.0);
+        right = button(ButtonKind::Perspective).x0 - 6.0;
+    }
+    // Narrow screens put the transient hint below the map too. Allow
+    // room for two lines whenever both permanent notices can still fit.
+    top = top.max((message_space(w, h).0.y + 56.0).min(bottom - 100.0));
+    let mut left = steps.x0;
+    if bottom - top < 72.0 {
+        // Short landscape window. Borrow the space to the right of Steps.
+        left = steps.x1 + 6.0;
+        top = steps.y0;
+        right = w * 0.5 - 18.0;
+        bottom = clear_bottom;
+    }
+    egui::Rect::from_min_max(egui::pos2(left, top), egui::pos2(right, bottom))
+        .translate(screen.min.to_vec2())
+}
+
+fn line_alpha(at_tick: u64, current_tick: u64) -> u8 {
+    let remaining = FADE_TICKS.saturating_sub(current_tick.saturating_sub(at_tick));
+    ((remaining as f32 / FADE_TICKS as f32) * 255.0).clamp(40.0, 255.0) as u8
+}
+
+/// No widgets here. A lingering message must never capture a swipe or
+/// cover a control. Lay out the permanent notices in full first, then fit
+/// recent messages newest first, preserving the sender and any copy mark.
+fn paint_touch_chat(ctx: &egui::Context, notices: &[&str], lines: &[ChatLine], tick: u64, layout: ChatLayout) {
+    use egui::{Color32, FontId, TextFormat};
+    let mut bounds = touch_chat_rect(ctx.content_rect());
+    if !bounds.is_positive() {
+        return;
+    }
+    let layer = |order| ctx.layer_painter(egui::LayerId::new(order, egui::Id::new("touch_chat"))).with_clip_rect(bounds);
+    let notices_layer = layer(egui::Order::Foreground);
+    let history_layer = layer(egui::Order::Background);
+    let width = (bounds.width().min(layout.max_width) - 12.0).max(1.0);
+    let left = bounds.left();
+    let paint = |painter: &egui::Painter, top, text: std::sync::Arc<egui::Galley>, bg| {
+        let pos = egui::pos2(left, top);
+        let rect = egui::Rect::from_min_size(pos, text.size() + egui::vec2(12.0, 4.0));
+        painter.rect_filled(rect, 4.0, bg);
+        painter.galley(pos + egui::vec2(6.0, 2.0), text, Color32::WHITE);
+    };
+
+    let reserved = (layout.font * 1.4 + 6.0).min(bounds.height() * 0.4);
+    let per_notice = (bounds.height() - reserved) / notices.len().max(1) as f32;
+    for &notice in notices {
+        let mut size = (layout.font * 0.8).max(12.0);
+        let text = loop {
+            let text = notices_layer.layout(notice.to_owned(), FontId::proportional(size), Color32::from_rgb(255, 210, 120), width);
+            if text.size().y + 7.0 <= per_notice || size <= 10.0 {
+                break text;
+            }
+            size = (size - 1.0).max(10.0);
+        };
+        let height = text.size().y + 7.0;
+        paint(&notices_layer, bounds.top(), text, Color32::from_rgba_unmultiplied(60, 40, 10, 225));
+        bounds.min.y += height;
+    }
+
+    if lines.is_empty() {
+        return;
+    }
+    let font = FontId::monospace(layout.font.min((bounds.height() - 4.0) / 1.4).max(11.0));
+    let row = ctx.fonts_mut(|fonts| fonts.row_height(&font));
+    for line in lines.iter().rev() {
+        let rows = ((bounds.height() - 4.0) / row).floor() as usize;
+        if rows == 0 {
+            break;
+        }
+        let alpha = line_alpha(line.at_tick, tick);
+        let mut job = egui::text::LayoutJob::default();
+        job.wrap.max_width = width;
+        job.wrap.max_rows = rows;
+        if line.copied {
+            let colour = Color32::from_rgba_unmultiplied(170, 200, 230, alpha);
+            let mut badge = TextFormat::simple(FontId::proportional(font.size.min(15.0)), colour);
+            badge.italics = true;
+            job.append(&format!("{COPY_MARK_BADGE} "), 0.0, badge);
+        }
+        let colour = line_color(line.kind);
+        let colour = Color32::from_rgba_unmultiplied(colour.r(), colour.g(), colour.b(), alpha);
+        job.append(&line.text, 0.0, TextFormat::simple(font.clone(), colour));
+        let text = history_layer.layout_job(job);
+        bounds.max.y -= text.size().y + 4.0;
+        let bg = Color32::from_rgba_unmultiplied(15, 18, 28, alpha.saturating_sub(30));
+        paint(&history_layer, bounds.bottom(), text, bg);
+        bounds.max.y -= 3.0;
+    }
+}
+
 /// Draw the chat overlay (log + optional input). Returns the next action.
 ///
-/// `text_scale` multiplies egui's Monospace 13 pt for everything drawn here:
-/// the log, the input line, the suggestion list and the usage hint. Other UI
-/// keeps its own sizes. `completion` is what Tab completion needs (`None`
-/// switches it off).
+/// `text_scale` multiplies egui's Monospace 13 pt for the log, the input,
+/// suggestions and the usage hint. The closed touch overlay fits this to
+/// the room between controls. `completion` supplies Tab completion.
 pub fn draw_chat(
     ctx: &egui::Context,
     state: &mut ChatState,
@@ -518,6 +623,10 @@ pub fn draw_chat(
 
     let screen = ctx.content_rect().size();
     let lay = layout(text_scale, screen);
+    if !state.open && (crate::touch_input::is_touch_device() || ctx.input(|i| i.has_touch_screen())) {
+        paint_touch_chat(ctx, &notices, &visible, current_tick, lay);
+        return action;
+    }
     let font = egui::FontId::monospace(lay.font);
     let row_h = lay.font * 1.5;
 
@@ -593,13 +702,7 @@ pub fn draw_chat(
                 .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
                 .show(ui, |ui| {
                     for line in &visible {
-                        let alpha = if state.open {
-                            255
-                        } else {
-                            let age = current_tick.saturating_sub(line.at_tick);
-                            let remaining = FADE_TICKS.saturating_sub(age);
-                            ((remaining as f32 / FADE_TICKS as f32) * 255.0).clamp(40.0, 255.0) as u8
-                        };
+                        let alpha = if state.open { 255 } else { line_alpha(line.at_tick, current_tick) };
                         let mut col = line_color(line.kind);
                         col = egui::Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha);
                         let bg = egui::Color32::from_rgba_unmultiplied(15, 18, 28, alpha.saturating_sub(30));
@@ -1132,6 +1235,67 @@ mod tests {
 
     fn overlay_rect(rig: &Rig) -> egui::Rect {
         rig.ctx.memory(|m| m.area_rect(egui::Id::new(AREA_ID))).expect("the chat overlay was not drawn")
+    }
+
+    #[test]
+    fn closed_touch_chat_clears_the_controls_and_keeps_both_notices_after_the_log_fades() {
+        use crate::touch_input::{joy_radius, joystick_home, layout_buttons, minimap_rect};
+        for (w, h) in [
+            (766.0, 336.0),
+            (800.0, 360.0),
+            (640.0, 480.0),
+            (1024.0, 768.0),
+            (480.0, 640.0),
+            (320.0, 640.0),
+        ] {
+            let screen = egui::Rect::from_min_size(egui::pos2(34.0, 6.0), egui::vec2(w, h));
+            let bounds = touch_chat_rect(screen);
+            assert!(screen.contains_rect(bounds));
+            let local = bounds.translate(-screen.min.to_vec2());
+            let ring = egui::Rect::from_center_size(joystick_home(w, h), egui::Vec2::splat(2.0 * joy_radius(h)));
+            assert!(!local.intersects(ring));
+            assert!(!local.intersects(minimap_rect(w, h)));
+            assert!(!local.contains(egui::pos2(w * 0.5, h * 0.5)));
+            assert!(local.bottom() <= h - crate::hud_ui::toast_lift(w, h) + 0.01);
+            for (kind, b) in layout_buttons(w, h, 1.0) {
+                let rect = egui::Rect::from_min_max(egui::pos2(b.x0, b.y0), egui::pos2(b.x1, b.y1));
+                assert!(!local.intersects(rect), "chat covers {kind:?} at {w} × {h}");
+            }
+
+            let ctx = egui::Context::default();
+            let mut state = ChatState::new();
+            state.room_shared = true;
+            state.guardian_copy = true;
+            for _ in 0..MAX_LOG_LINES_VISIBLE {
+                state.push_log(ChatLine::system("an older line ".repeat(40), 0));
+            }
+            state.push_log(ChatLine::player("Jo", 0).with_copied(true));
+            let latest = format!("{COPY_MARK_BADGE} Jo");
+            for (scale, tick) in [(1.0, 0), (CHAT_TEXT_SCALE_MAX, 0), (1.0, FADE_TICKS + 1)] {
+                let input = egui::RawInput {
+                    screen_rect: Some(screen),
+                    events: crate::egui_integration::touch_events::start(bounds.center()),
+                    ..Default::default()
+                };
+                let out = ctx.run_ui(input, |ui| {
+                    draw_chat(ui.ctx(), &mut state, tick, scale, None);
+                });
+                let visible = |label: &str| {
+                    let (rect, clip) = placed(&out, label).unwrap_or_else(|| panic!("missing {label} at {w} × {h}, {scale}"));
+                    assert!(clip.contains_rect(rect) && bounds.contains_rect(rect), "{label} clipped at {w} × {h}, {scale}");
+                    rect
+                };
+                let room = visible(ROOM_NOTICE);
+                let guardian = visible(COPY_INDICATOR);
+                assert!(room.bottom() < guardian.top());
+                if tick == 0 {
+                    assert!(guardian.bottom() < visible(&latest).top());
+                } else {
+                    assert!(placed(&out, &latest).is_none());
+                }
+                assert!(!ctx.egui_wants_pointer_input(), "passive chat intercepted a gesture");
+            }
+        }
     }
 
     #[test]

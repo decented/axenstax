@@ -1343,6 +1343,9 @@ pub struct GameServer {
     /// client), and `HostedServer.server_tick` has yet to carry on from it.
     pub(crate) wire_tick_seed: Option<u64>,
     pub(crate) failed_joiner_reads: std::collections::HashSet<[u8; 32]>,
+    /// Verified remote players who left since the last complete save.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) departures: crate::joiner_save::Departures,
     pub world_name: String,
     /// The world's real generation seed (threaded from `new`). Source of truth
     /// for the seed in `JoinAccept` (so joiners generate matching terrain) and
@@ -1650,6 +1653,8 @@ impl GameServer {
             calendar_id: run_id,
             wire_tick_seed: None,
             failed_joiner_reads: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            departures: Default::default(),
             world_name,
             seed,
             world,
@@ -4202,10 +4207,7 @@ impl GameServer {
 
         // A joiner whose record can't be saved refuses the world save, before
         // anything is touched. The others stage below (Spec 02 §8.2.1).
-        let (joiner_rows, refused) = self.joiner_rows();
-        if !refused.is_empty() {
-            return Err(refused.join("; "));
-        }
+        let joiner_rows = self.joiner_rows()?;
         let mut stage = |bytes: &[u8]| {
             if joiner_rows.is_empty() { Ok(()) } else { crate::joiner_stage::stage(&dir, &joiner_rows, bytes) }
         };
@@ -4222,10 +4224,7 @@ impl GameServer {
         self.stored_records.note_world_dat(&wname);
         self.stored_records.note_handover(&wname);
         committed.and(published)?;
-        // Every connected joiner's record landed with this save (any refusal stopped it above).
-        for sp in &self.players {
-            sp.lock_unsaved.set(false);
-        }
+        self.joiners_published();
         Ok((encoded, joiner_rows))
     }
 

@@ -177,9 +177,6 @@ fn remove(path: &Path) -> Result<(), String> {
 fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Result<Journal, String> {
     let prep = root.join(PREP);
     let pending = root.join(UNDO);
-    if exists(&pending, true)? {
-        return Err(err(root, "an earlier save needs recovery"));
-    }
     // Also check the fence before creating a directory in a world being handed over.
     save_fence::commit(&prep, || {
         if exists(&prep, true)? {
@@ -207,14 +204,47 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
 
 // Once the rename is durable, cleanup can be interrupted without changing
 // the decision. Never recursively remove an active rollback directory.
-fn finish(root: &Path) -> Result<(), String> {
+fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     let prep = root.join(PREP);
     save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
+    on_visible();
     sync(root)?;
     if let Err(e) = fs::remove_dir_all(&prep) {
         log::warn!("save transaction cleanup {}: {e}", prep.display());
     }
     Ok(())
+}
+
+/// Make the generation being committed distinguishable from its peer.
+/// The filesystem can assign identical times to two renames, and a
+/// clock adjustment can even give the later write an older time. Keep
+/// the existing reader rule for saves written by earlier versions.
+fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), String> {
+    // A superseding save removes the autosave before committing.
+    let peer = match target {
+        Target::Autosave => root.join("world.dat"),
+        Target::Manual | Target::Dedicated => root.join("autosave/world.dat"),
+        Target::Supersede => return Ok(()),
+    };
+    let previous = match fs::metadata(&peer).and_then(|meta| meta.modified()) {
+        Ok(previous) => previous,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(err(&peer, error)),
+    };
+    let file = fsync::open_written(&mut fs::OpenOptions::new(), path)
+        .map_err(|error| err(path, error))?;
+    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(path, error));
+    if modified()? > previous {
+        return Ok(());
+    }
+    for offset in [std::time::Duration::from_nanos(1), std::time::Duration::from_secs(2)] {
+        let next = previous.checked_add(offset).ok_or_else(|| err(path, "save time is out of range"))?;
+        file.set_modified(next).map_err(|error| err(path, error))?;
+        if modified()? > previous {
+            return fsync::sync_written(&file).map_err(|error| err(path, error));
+        }
+    }
+    Err(err(path, "could not order the save timestamps"))
 }
 
 fn sync_live(root: &Path, target: Target) -> Result<(), String> {
@@ -250,7 +280,7 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
         interrupt(Cut::Restored(i + 1))?;
     }
     sync_live(root, journal.target)?;
-    finish(root)
+    finish(root, || {})
 }
 
 fn lock(root: &Path) -> Result<fs::File, String> {
@@ -272,13 +302,15 @@ pub(crate) fn pending(root: &Path) -> Result<bool, String> {
 }
 
 pub(crate) fn recover(root: &Path) -> Result<(), String> {
-    if !pending(root)? {
+    if !pending(root)? && !exists(&root.join(PREP), true)? {
         return Ok(());
     }
     exists(root, true)?;
     let _held = lock(root)?;
     if !pending(root)? {
-        return Ok(());
+        // PREP can also be the result of a visible but unsynced commit.
+        // Confirm it before a reader selects or publishes any sidecars.
+        return sync(root);
     }
     save::refuse_write_over_newer_save(root)?;
     if let Some((_, why)) = save::unrunnable_generator_in(root) {
@@ -336,6 +368,14 @@ pub(crate) fn write(
     check_dirs(root, target)?;
     save_fence::check(root)?;
     exists(root, true)?;
+    if pending(root)? {
+        return Err(err(root, "an earlier save needs recovery"));
+    }
+    // Before moving orphaned files or reusing PREP, confirm that its
+    // previous name cannot return after a crash with the backups missing.
+    if exists(&root.join(PREP), true)? {
+        sync(root)?;
+    }
     let which = if target == Target::Dedicated {
         save::ChunksToWrite::EveryHeldChunk
     } else {
@@ -352,10 +392,23 @@ pub(crate) fn write(
             save::quarantine_corrupt(&copies)?;
         }
     }
+    // An absent autosave file cannot tell a fresh session which manual
+    // sections were mined out. Keep those as ordinary all-air records until
+    // the next manual save can safely delete the old files (Spec 02 §8.2).
+    let mut deletes = Vec::new();
+    let mut keep_air = Vec::new();
+    for (key, chunk) in save::known_empty_chunks(world) {
+        if target == Target::Autosave {
+            keep_air.push((key, chunk));
+        } else {
+            deletes.push(key);
+        }
+    }
     // Avoid syncing thousands of identical chunks on each autosave. Compare
     // the complete record, including the free-cell and authorship data.
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
+        .chain(keep_air)
         .map(|(key, chunk)| {
             let path = Entry::Chunk(key).path(root, target);
             let bytes = world.chunk_record_bytes(key, chunk);
@@ -364,7 +417,6 @@ pub(crate) fn write(
             (key, chunk, !same)
         })
         .collect();
-    let deletes = save::deleted_chunks(world);
     let keys = writes
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))
@@ -409,6 +461,7 @@ pub(crate) fn write(
             }
         }
         save::write_atomic(&dir.join("world.dat"), encoded)?;
+        order_world_data(root, target, &dir.join("world.dat"))?;
         #[cfg(test)]
         interrupt(Cut::Data)?;
         if let Some(meta) = meta {
@@ -431,7 +484,7 @@ pub(crate) fn write(
         #[cfg(test)]
         if e.starts_with("save cut short after ") && save::LEGACY_CUT_AFTER_CHUNKS.get().is_some() {
             // Explicitly construct legacy, pre-journal fixtures for the compatibility tests.
-            finish(root)?;
+            finish(root, || {})?;
             return Err(e);
         }
         return match rollback(root, &journal) {
@@ -439,10 +492,13 @@ pub(crate) fn write(
             Err(why) => Err(format!("{e}. Recovery pending: {why}")),
         };
     }
-    finish(root)?;
-    for (key, _, _) in writes {
-        world.note_disk_chunk(key);
-    }
+    finish(root, || {
+        // The rename makes these sections live even if the final sync fails.
+        // A player who keeps playing can mine one out before the next save.
+        for (key, _, _) in writes {
+            world.note_disk_chunk(key);
+        }
+    })?;
     if target == Target::Supersede {
         save::clear_autosave_in(root);
     }

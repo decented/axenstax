@@ -1255,8 +1255,8 @@ changes: ordinary single-player is still `GameState::tick` alone.
   LAN / online server survives, as before), so a reopen starts fresh.
 - *Saves.* `save_live_world` and the autosave still write the client's
   `World` / ECS and full `PlayerSlot`s (quests, pets, packs): local seats
-  have no joiner sidecar (`save_joiners` writes server-simulated joiners
-  only). The join-admission quest preparation that a lending host runs on its
+  have no joiner sidecar. The host saves verified remote players, including
+  pending departures, with the world (Spec 02 §8.2.1). The join-admission quest preparation that a lending host runs on its
   first tick (`prepare_local_gameplay`, which saves the world) is skipped for
   a local-only server: it admits nobody. A failed save keeps the world and the
   authority; leaving after a save that lands drops it.

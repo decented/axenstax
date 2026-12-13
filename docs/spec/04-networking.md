@@ -3934,11 +3934,11 @@ central collection, directory or age/identity input is introduced.
 
 ### 4.2i Joiner persistence and local Plan bodies (Sidecar, protocol v87)
 
-A verified joiner has an operator-local `<world_dir>/joiners/<npub>.dat` file. Guests have no file. The current private combined draft writes canonical v3 (known v1/v2 migration preserves window/debt/history); see the personal continuation adapter below. This contains pseudonymous gameplay state only: the effective window (36 bag slots, four armour pieces, cursor and nine crafting cells), health, hunger, spawn point, a slept-night mark with the id of the calendar it counts in, and (v5) the body's position and look. The independent format started with version 1 (v87) and was written as version 2 from OC (v88; see "Obligation carrier" below) before the private v3 extension, using existing save item/armour forms for ordinary items and an explicit `{ marker, developed }` form for Plans. Reads are bounded to 64 KiB; dimensions, vitals, equipped armour positions and (v2) the owed list are validated. A corrupt, unreadable or unknown-version file is logged and treated as absent, retained intact, and protected from later leave/world-save overwrites for that run; since v88 the session it would have restored is obligation-incomplete (`Unreadable`).
+A verified joiner has an operator-local `<world_dir>/joiners/<npub>.dat` file. Guests have no file. The current writer uses v6 (known v1/v2 migration preserves window/debt/history); see the personal continuation adapter below. This contains pseudonymous gameplay state only: the effective window (36 bag slots, four armour pieces, cursor and nine crafting cells), health, hunger, spawn point, a slept-night mark with the id of the calendar it counts in, and (v5) the body's position and look. The independent format started with version 1 (v87) and was written as version 2 from OC (v88; see "Obligation carrier" below) before the private v3 extension, using existing save item/armour forms for ordinary items and an explicit `{ marker, developed }` form for Plans. Reads are bounded to 64 KiB; dimensions, vitals, equipped armour positions and (v2) the owed list are validated. A corrupt, unreadable or unknown-version file is logged and treated as absent, retained intact, and protected from later leave/world-save overwrites for that run; since v88 the session it would have restored is obligation-incomplete (`Unreadable`).
 
-After verified identity and any same-person reconnect eviction, the server loads this file before constructing `JoinAccept`. The spawn point moves to the saved spawn, and the body to where it left if the record says (v5, below) and otherwise to the saved spawn, with velocity and fall state reset. Restored health/hunger follow `enter_world`, which otherwise resets them. The saved window is sent as numbered `InventorySync`, event 1, even when completely empty. A returning player gets the saved window rather than another kit. A first join uses the server-built Test Lab/Workshop kit; ordinary empty first joins need no replacement. Hotbar choice, locks and auto-refill remain client preferences. A saved dead player stays dead with its already-settled grave/window. After `JoinAccept`, a `DiedOf { Generic }` restore notification puts the fresh client into its death screen; it can explicitly respawn after the normal guard, without another death/grave pass.
+After identity verification and any same-person reconnect eviction, the server checks the saved record and uses the pending departure for that identity if present. A refused admission leaves that departure intact. Only `JoinAccept` transfers custody to the new seat. The spawn point moves to the saved spawn, and the body to where it left if the record says (v5, below) and otherwise to the saved spawn, with velocity and fall state reset. Restored health/hunger follow `enter_world`, which otherwise resets them. The saved window is sent as numbered `InventorySync`, event 1, even when completely empty. A returning player gets the saved window rather than another kit. A first join uses the server-built Test Lab/Workshop kit; ordinary empty first joins need no replacement. Hotbar choice, locks and auto-refill remain client preferences. A saved dead player stays dead with its already-settled grave/window. After `JoinAccept`, a `DiedOf { Generic }` restore notification puts the fresh client into its death screen; it can explicitly respawn after the normal guard, without another death/grave pass.
 
-Every connection end, including authenticated reconnect eviction, saves the effective window and vitals. Dedicated saves and lending-host manual saves/autosaves also write connected joiners' files. A fatal report before a same-poll departure is settled before capture. Death and departure finish outstanding ordered grants: fitted units remain in the window/grave, genuine unreturned overflow returns once to its surviving origin grave or falls to the ground. Retiring the ordinary 64-record grant ledger preserves genuine unfitted units and their event/grave origin until the same authoritative packet/grant/overdue boundary routes them. Waiting and recent grave origins use their combined bounded limits. Late `GrantUnfit` cannot return retired or old-life units again. Lending-host policy kicks outside a lend wait for the next authoritative tick so this settlement never writes into the empty server shadow.
+When an admitted player disconnects, including authenticated replacement, the server retains the effective window and vitals in memory for that identity. The next dedicated save, host manual save or autosave stages departed and connected players together (Spec 02 §8.2.1). A fatal report before a same-poll departure is settled before capture. Death and departure finish outstanding ordered grants: fitted units remain in the window/grave, genuine unreturned overflow returns once to its surviving origin grave or falls to the ground. Retiring the ordinary 64-record grant ledger preserves genuine unfitted units and their event/grave origin until the same authoritative packet/grant/overdue boundary routes them. Waiting and recent grave origins use their combined bounded limits. Late `GrantUnfit` cannot return retired or old-life units again. Lending-host policy kicks outside a lend wait for the next authoritative tick so this settlement never writes into the empty server shadow.
 
 `ItemAction::CreativeGive` is appended at variant 14. A joined Explorer give changes no local slots: the server checks its own creative mode, grants the requested item as a numbered private window event, and answers the request. Survival refuses. An optional Plan give carries only a marker and must have count 1; the client resolves its own body, and a full server bag refuses it. Ordinary Plan pickups and shared-container transfers remain refused; a private Plan overflow never becomes a ground transfer.
 
@@ -3947,6 +3947,15 @@ Each client remembers genuine Plan bodies at window entry, before a same-frame p
 Dedicated `world.dat` saves exclude server-simulated player rows and derive legacy player fields only from local rows, with a fresh empty fallback. Solo-opening a newly saved dedicated world therefore starts a fresh local player, rather than inheriting the first joiner's bag. Joiner files are not included in `.axeworld` export.
 
 #### Obligation carrier (OC, protocol v88, joiner save v2)
+
+Since 0.5.5, failure to read a verified player's initial record
+refuses admission in Mirror as well as Strict, even before the version
+byte. No replacement kit enters play and no seat is held for this
+refusal. Repair the file and reopen the world. A previously admitted
+player whose departure is still pending has an independent trusted
+capture. If rereading their earlier record fails, keep the capture
+and refuse the return or save until a fresh check succeeds
+([Spec 02 §8.2.1](02-world-format.md#821-joiner-sidecars-commit-with-worlddat)).
 
 A joiner's correction debt (`container_window::CorrectionDebt`: what a correction's take couldn't pay, owed against the next correction give of that item) used to be erased at reconnect: the v1 file held only the window, and the join's replacement reset both copies' debt, so a later give that should have paid it landed as a free item. Since v88 it is carried. Contract as built: `docs/architecture/2026-10-09-sidecar-obligation-carrier.md`.
 
@@ -3969,7 +3978,7 @@ Bug this fixed: a joiner who left anywhere came back at its spawn, and could sle
 - **Mixed builds.** `PROTOCOL_VERSION` is unchanged, so two peers on a format 59 and a format 60 build agree on the wire. A handover between them is refused at the manifest check (an older recipient: "newer world schema") or at import (a newer recipient: the exact footer), not at connect. A world saved by a format 60 build does not open on an older build.
 - **`server_tick` audit.** `HostedServer.server_tick` carries on from the restored `tick_counter` at its first tick (`continue_wire_tick`, from `GameServer::wire_tick_seed`), never moving backwards, values only with no wire change. Every use is safe with a large start: `StateUpdatePacket.tick` is a fixed-width `u64` that no client compares or reads back beyond storing the latest; `push_tick`'s `next_overflow_log = now + interval`; the chat limiter's `saturating_sub`; `is_multiple_of(40)`; the pre-auth age `saturating_sub(attached_tick)`, with attached slots moved by the same jump so a handshake in flight keeps its age; and the verdict round-robin's `server_tick as usize`, a modulo that only rotates a turn (and no joiners exist on the 32-bit web build).
 
-Each file uses `save::write_atomic`; world, chunks and joiner files are not one crash transaction. A leave save can outlive the latest chest/grave snapshot, and a failed bag/world write or an earlier recovered autosave can lose or duplicate a transfer across a restart. Errors are reported through the save outcome/log. Loose ground-item ECS entities, including genuine grant overflow outside the saved bag, are not durable across restart in the existing world format, even after a completed save. This lane adds no journal or forced world save on every departure.
+The native transaction and staged sidecars recover the world and the saved bags together (Spec 02 §8.2.1). A disconnected player can lose unsaved changes on a crash, just as a connected player can. Errors are reported through the save outcome and log. Loose ground-item ECS entities, including genuine grant overflow outside the saved bag, are not durable across restart in the existing world format, even after a completed save. Disconnect does not force a world save.
 
 ### 4.2j A joined seat's Plan read and copy (as built, protocol v111, Tier 3 S6b-1)
 
@@ -4304,10 +4313,10 @@ where it fits. Every fill (`absorb_plan_uploads`, at the top of `absorb_plan_ack
 the bounded prefix: heads are retired (`retired_floor` raised), one `NotNow` a seat a fill, chunks and cancels
 dropped, so nothing tag-86 stays queued. A `PlanBuild` queued in the freeze finds its offer gone: `LookAgain`.
 
-**Durability.** The debited record is written by `save_joiner` outside a world save, so a crash after a leave and
-before the next world save loses the lock and duplicates nothing (owner call O-B20; the Spec 02 §8.2.1 window). A
-lent world save stops before its commit when a refused joiner row belongs to a seat with `lock_unsaved` set (memory
-only, set at commit, cleared when a record captured after the commit is published).
+**Durability.** The joined build's debit stays with the pending player record on disconnect. The next save
+commits it with the anchor. A crash before that save restores the earlier pair, closing the O-B20 loss window
+(Spec 02 §8.2.1). A refused row stops a lent world save before commit, including a row whose seat carries
+`lock_unsaved` (memory only, set when the build starts and cleared on publication).
 
 ### 4.3 Block Mutations
 
@@ -5291,7 +5300,9 @@ connection ever made appended a permanent `ServerPlayer` + transport. A server f
   join, the pre-auth timeout, a kick and a same-npub replacement: optional `JoinReject` with the
   reason, seat returned (`admission::release_seat`, saturating), challenge dropped, real transport
   replaced by `ClosedTransport` (dropping it closes the socket), `ServerPlayer.connected = false`,
-  `Left` broadcast if the slot had joined. Idempotent.
+  `Left` broadcast if the slot had joined. Idempotent. The server reserves room for
+  256 live and pending verified remote players in total (Spec 02 §8.2.1). A refused
+  capture keeps its disconnected seat until a successful retry.
 - **Pre-auth timeout:** a slot that hasn't completed its join within `PRE_AUTH_TIMEOUT_TICKS`
   (60 s since 2026-12-11, was 30 s — the join challenge's TTL, `signet::challenge::DEFAULT_TTL_SECS`,
   not shorter, because a Signet join waits on a human approving on their phone) is freed with "Your signer didn't approve in time; try again." when the join
@@ -6083,7 +6094,8 @@ signed-in identity now AND the persona of the authority this machine holds
 profile change cannot remap seat 0. Server-wide grants, kill and breeding events
 must be delivered. Every connected signed seat other than the recipient needs
 that player's agreement, which this version cannot request: refuse. The
-session itself reads the world folder's `joiners/` at each boundary: any record
+session first refuses while departed player records still await a complete save.
+It reads the world folder's `joiners/` at each boundary. Any record
 other than the source's and recipient's refuses (agreement), so a player who
 joins and leaves during the consent window refuses rather than being left out;
 a file that is not `<npub>.dat` (half-written, unrecognised) refuses; more than
@@ -6419,7 +6431,7 @@ opener and writer passes through: `world_open_refusal` (lobby/open, online
 host start, dedicated-server start), `refuse_write_over_newer_save`
 (`save_world`, `write_world_folder`, the five-minute `autosave_world`,
 `GameServer::try_save`) and `save_world_meta`; `load_world`, `load_autosave`,
-`GameServer::save_joiner` and `save_live_world` also check it directly. A
+`personal_adapter::checked_record` and `save_live_world` also check it directly. A
 late save job therefore can't rewrite retired authority.
 
 The late-save fence (CP14; `save_fence`). Every writer into a world's folder
@@ -6427,8 +6439,8 @@ runs synchronously on its caller's thread: the world save (`save_world`,
 `write_world_folder`, the first save's staged chunks and their publication),
 chunk files and chunk deletions, the five-minute `autosave_world` (which
 `GameState::tick` runs with no freeze check of its own) and its meta flush,
-`save_world_meta`, `clear_autosave`, joiner sidecars (`save_joiner`, on every
-leave and autosave), the exit save (`save_live_world`, which also refuses a
+`save_world_meta`, `clear_autosave`, joiner sidecars (`joiner_stage`, with the
+matching world save), the exit save (`save_live_world`, which also refuses a
 frozen world itself), `GameServer::try_save`, and the damaged-file set-asides
 a load makes (`quarantine_corrupt`, `keep_damaged_copy_once`,
 `copy_damaged_aside`). There is no save worker, so no save is in flight on

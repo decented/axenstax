@@ -194,10 +194,9 @@ fn an_interrupted_save_after_breaking_a_hearth_loads_its_place_removed() {
     }
 }
 
-/// The column's last block is gone, so the save deletes its chunk file; cut at 0 (after the stale
-/// deletion, before any chunk write and `world.dat`), the old record names a Hearth whose column
-/// has no chunk file at all: it regenerates from worldgen, which places none, so the restore
-/// check counts it missing (review of step 4b, finding 1).
+/// The old record names a Hearth whose column has lost its last block. Check both
+/// ways that can be recorded before world.dat commits, including a legacy
+/// autosave with no chunk file (review of step 4b, finding 1).
 #[test]
 fn a_hearth_column_with_no_surviving_blocks_is_missing_at_restore() {
     let _root = WorldsRootGuard::new("places-cut-empty-column");
@@ -210,6 +209,27 @@ fn a_hearth_column_with_no_surviving_blocks_is_missing_at_restore() {
         break_hearth(rig.world(), CELL, Some(&FOUNDER), false).expect("the founder breaks it");
         rig.save_cut_after(0);
 
+        if matches!(site, Site::Autosave) {
+            // The autosave writes an all-air section so the next manual save
+            // knows what to delete. Cutting before that write keeps the Hearth.
+            let old = rig.load();
+            assert_eq!(old.get_block(CELL.0, CELL.1, CELL.2), block::HEARTH);
+            assert_eq!(old.places.places[&KEY], before);
+            rig.save_cut_after(1);
+            let empty = rig.load();
+            assert_eq!(empty.get_block(CELL.0, CELL.1, CELL.2), block::AIR);
+            let p = &empty.places.places[&KEY];
+            assert!(p.removed());
+            assert_eq!((p.hearth, p.removed_lived_day), (None, saved_day));
+            assert_eq!((p.incarnation, p.members.len()), (before.incarnation, 2));
+
+            // Reproduce the pre-journal layout in which all three sites
+            // deleted the last section before writing the new world.dat.
+            let files = rig.chunk_files();
+            assert_eq!(files.len(), 1);
+            std::fs::remove_file(&files[0].0).expect("legacy autosave deleted the last section");
+        }
+        assert!(rig.chunk_files().is_empty(), "{site:?}: no surviving chunk file");
         let w = rig.load();
         let (cx, cz) = (CELL.0.div_euclid(16), CELL.2.div_euclid(16));
         assert!(!w.column_holds_blocks(cx, cz), "{site:?}: the column's chunk file went with the save");

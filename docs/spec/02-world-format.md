@@ -1938,10 +1938,10 @@ world). A world read from a folder or an archive is all `persist`, so an
 *Column granularity, never per section.* Every loader leaves a column with any
 saved section ungenerated (`step_load` passes `regen_present = false`), so a
 column written in part would load with holes, the bug §8.4's staged first save
-fixed. A column with one edited section is written whole: all its non-empty
-sections. Example: a section mined out to air plus its pristine siblings is
-written as the siblings, the empty section has no file, and on reload the
-column is not generated, so the section stays air.
+fixed. A column with one edited section retains all its non-empty sections.
+For example, if the player mines a section out to air, a manual save keeps
+its pristine siblings. Their presence prevents generation on reload, so the
+section stays air. A native autosave also records known removals (§8.2).
 
 *A column with only empty chunks is ungenerated (review fix 2026-11-09).* A
 loader generates a column unless it holds a NON-EMPTY chunk
@@ -1953,13 +1953,11 @@ its turn, and light writes conjure empty sections there (as do
 `set_block(AIR)` and `set_placed`). The loader used to read any chunk as "read
 from disk": that neighbour was never generated, and in a flat world or the
 Workshop (which `is_void_column` never heals) it had no floor; once the player
-built there, its save made the hole permanent. A saved column always holds a
-real block: the break handler refuses bedrock, blasts leave it and pistons
-cannot push it. The one exception is a column a creative `/we set air`
-emptied entirely, bedrock included: no writer writes an empty chunk (none did
-before this change either), so it has no file and regenerates on
-load, as it always did (no way to tell it from an unsaved column without a
-format change). Test:
+built there, its save made the hole permanent. A saved column normally holds
+at least one real block. The break handler refuses bedrock, blasts leave it
+and pistons cannot push it. A Creative `/we set air` can empty a whole column,
+bedrock included. That column still regenerates on load, even if a native
+autosave records its emptied sections. Test:
 `save_pristine_columns::a_lit_edit_at_a_column_edge_never_stops_the_untouched_neighbour_generating`.
 A web resume (the IndexedDB record unpacked before `begin_load`) marks every
 unpacked column loaded, as the folder load does: one outside the first load
@@ -2298,19 +2296,37 @@ Most blocks don't change at all between saves.
 - Explicit `/save` command triggers an immediate full save.
 - Snapshot requests (Section 8.3) trigger a full save first.
 
-**Emptied chunks must delete their stale file (no resurrection).** In the
-per-file native store (`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`), a chunk
-that becomes all-air (e.g. fully mined out) is *not written* — but its
-previously-saved file must be **deleted**, or the mined-out area reloads from
-the stale file and resurrects (engine audit 2026-06-04, A#4). The native writers delete a section only if the world knows the file and
-the section was persisted or genuinely edited, including after eviction
-(`save::deleted_chunks`). A missing file is already gone. Any other deletion
+**A local save between crafting clicks.** Each local seat without a saved
+personal window resumes with its loose items in its own bag. The common
+snapshot builder for manual saves, autosaves and browser saves applies Close
+to a copy, returning all nine grid cells in row order and then the held stack.
+The recipe preview gives nothing. Saving leaves the live screen, bag and
+cursor alone. A private Plan keeps its body in the existing saved slot.
+If any stack cannot fit, the whole save fails before commit, names the
+player who needs space and keeps the previous recovery copy. Make room and
+save again. Player 1’s bound `local_personal` record already restores a
+complete window, so its bag stays as held. Additional local seats still
+return their own loose items. Joined players keep the server’s window rules
+(§8.2.1). No field or format revision changes.
+
+The native `save::crafting_tests` fixture exits a private writer process
+after both kinds of save with two crafting screens open. The reader checks
+both bags, a private Plan, the off-hand and the unclaimed recipe output.
+Separate tests cover a partial fit, retry and a bound host with a split seat.
+
+**Emptied chunks must delete their stale file (no resurrection).** Manual
+and dedicated saves delete a mined-out section's old file
+(`worlds/<name>/chunks/<cx>_<cy>_<cz>.chunk`) so its blocks cannot return on
+reload. Only sections whose coordinates the world has read or written and
+which were persisted or genuinely edited qualify, including after eviction
+(`save::known_empty_chunks`). Native autosaves carry these removals separately
+(§8.2). A missing file is already gone. Any other deletion
 failure stops the save and restores the previous generation (§8.4).
 Regression tests cover both a blocked removal and a successful retry.
 
-**Only changed columns are written (2026-11-09).** The write-set is the non-empty
-chunks of the columns that differ from generation (`World::saved_chunks`,
-§7.5.1), whole; a pristine column has no file and regenerates on load. A world
+**Only changed columns are written (2026-11-09).** A client save includes all
+non-empty chunks of each column that differs from generation (`World::saved_chunks`,
+§7.5.1). A pristine column has no file and regenerates on load. A world
 nobody has changed saves a `world.dat` and no chunk file, and is a saved world
 all the same (`world_open::is_new_world` reads `world.dat`). Each native target compares the full encoded record with its own
 file, including free-cell bits and authorship. Identical files stay in place.
@@ -2335,6 +2351,17 @@ still writes a whole archive.
   EOFs against the bounded slice rather than over-allocating.
 
 ### 8.2 Crash Recovery
+
+**A mined block stays in one place.** For each known removal (§8.1) the native
+autosave writes an ordinary all-air chunk to `autosave/chunks/`. The manual
+save remains intact. On reopening the autosave, the normal loader marks the
+section as persisted and records its coordinates. The next manual save can
+then delete the old file in the same transaction that saves the player's
+inventory. If the player rebuilt there, the new blocks replace the empty
+record. A missing file alone never implies a removal, including in older
+autosaves that omitted the evidence. No format change is needed.
+Covered by `recovered_mined_section_keeps_one_plank_in_the_bag_even_after_interrupted_supersession`
+and `a_refilled_autosave_section_survives_and_unknown_manual_files_stay_untouched`.
 
 Without a WAL, a crash loses unsaved modifications (up to 60 seconds of changes). This
 is acceptable for a game -- players are accustomed to periodic save loss.
@@ -2418,7 +2445,11 @@ work (`joiner_stage.rs`). No format changed.
    about to commit), written last, then the directory and the world folder fsynced. A stage
    with a marker is whole. A host's autosave also tags its stage with
    `joiners.new/autosave`, so identical world bytes cannot make a manual open
-   publish an autosave's sidecars.
+   publish an autosave's sidecars. The first primary save, the only save
+   staged outside the undo journal, writes `joiners.new/primary` before the
+   digest. If it stops before committing `world.dat`, an earlier autosave
+   with identical world bytes cannot publish changes made only to visitors'
+   bags. Older untagged stages still use the digest alone.
 2. Commit the generation as in §8.4. The first save commits at the rename
    of `world.dat`. A later save must also finish its undo transaction.
 3. Publish: rename each staged record into `joiners/` (behind the late-save fence), fsync
@@ -2455,17 +2486,19 @@ compare it with the digest of the commit file. A match means the commit happened
 publish is finished, after the folder holding the matched file (the world folder, or
 `autosave/`) is fsynced: a match proves the rename is visible, not that it is durable, and no
 record may be renamed in ahead of the commit it depends on. Anything else (no marker, not a digest, another digest) means it didn't,
-so `joiners.new/` is dropped. Both can be cut short and run again. A commit file that can't be
-read (other than missing) is an error and the stage is left alone: a failed read isn't a
-commit that never happened. It runs:
+so `joiners.new/` is dropped. Both can be cut short and run again. A failed
+read of a present marker or commit file, or a failure checking a staged
+player file's metadata, stops publication and preserves the remaining stage
+for retry. Previously a marker read error after a successful open could drop
+the only copy of a committed inventory change. It runs:
 
 - in `world_open::open_world`, once a copy has opened, against that copy: `world.dat` or
   `autosave/world.dat`. A stage for the autosave is dropped when `world.dat` opens instead (the
   autosave was ignored or failed to load), which is then the older save with its older records.
   A world still new has no load and no sidecars to read: its next save drops the stage;
 - at the start of every save, and again straight after a commit (either file counts);
-- before a joiner's own leave write and before `load_joiner`, so a publish that failed with
-  the session still running can't land an older record on a newer one.
+- before `load_joiner`, so a pending publish settles before the next admission.
+  Disconnect itself changes no files.
 
 Only regular files named `npub1*.dat` of at most the sidecar size bound are published.
 `personal_adapter::generic_copy_guard` also reads the stage, so a bound record there still
@@ -2500,11 +2533,51 @@ persist settles anything left over (Spec 01 §4.1.5). A world run as an authorit
 `authority/` folder of records only `GameServer::persist_authority` writes. It is no part of the save
 format: no reader of a save opens it, and a world never run as an authority doesn't have one.
 
-**Known windows, still open:**
+**When a verified player leaves.** After settling death, shield wear and
+outstanding grants, `HostedServer::release_slot` captures the effective
+window, obligations, vitals and projected personal progress in memory. A
+Plan keeps its marker and development state. The operator holds these
+records by verified public key in the running world (`joiner_save/departures.rs`).
+Guests, local seats, rejected joins and Keep seats awaiting reattachment
+create no such record. No new player data leaves the machine.
 
-- **A joiner leaving.** `release_slot` writes that joiner's record at once, outside any save,
-  because the slot's state goes with it. A record written outside a save can be ahead of
-  `world.dat` until the next commit. A clean stop saves, so it doesn't reach this.
+Each live verified remote reserves one place. Together with departed players
+the limit is 256 identities, at most 64 KiB per encoded record (16 MiB
+total). A new verified identity at capacity must wait for a save. A returning
+identity retains its place. A capture that cannot round-trip keeps the
+original disconnected seat and connection generation for a retry, preventing
+reuse or publication of a stale bag. Conflicting identities refuse a save.
+If a departure itself violates the reservation or collides with an existing
+departure, the session cannot save or admit another verified player. Reopen
+the last complete save in that case.
+
+Every attempted return or disk save of a pending player rechecks the
+previous record and its authority. A visitor may have left before
+their first sidecar existed. A present file must be a bounded regular
+record and any existing binding must agree. Imported participants still
+need their proof and durable record, including the original seed where
+applicable. A read error, damaged record or conflicting binding refuses
+that attempt. The host can retry after restoring the original file. A
+failed **initial** read has no such trusted record in memory. Refuse
+admission for that player until the host reopens the world (§04, OC).
+
+The ordinary identity, authority and admission checks still apply. Only
+`JoinAccept` transfers the pending record to a new live seat. A refused join
+keeps it pending. Manual saves, host autosaves, dedicated saves, the clean
+shutdown save and authority persistence all stage pending and live players
+together. They release pending records only after successful commit and
+publication. A failed attempt can be retried. A lending host uses its own
+world and ECS, even between ticks. A fresh Keep checkpoint and handover
+wait for pending records to be saved. Handover then checks the saved
+participants for consent as usual.
+
+A crash before the next commit reopens the previous world and bags together.
+Unsaved progress can still be lost. Keep the complete saved world directory
+for a backup, including its recovery files. Generic exports omit private
+sidecars. The change cannot repair a split created by an older build.
+Regression coverage includes `hosted_server::departure_tests`,
+`joiner_save::departures::tests` and
+`disconnected_rows_survive_refusal_and_retry_in_every_world_writer`.
 
 ### 8.3 Atomic Snapshots
 
@@ -3285,7 +3358,12 @@ against the slice before allocating.
     `world_open::autosave_is_newer`): neither file records when it was saved, and
     each is written whole by tmp + rename, so their modification times are
     compared — strictly later wins, a tie goes to `world.dat`, and when either time
-    can't be read the autosave goes first (the old rule). An autosave OLDER than
+    can't be read the autosave goes first (the old rule). A new native writer
+    with both copies present orders its updated file strictly after the other
+    before committing the journal. If their times collide or the clock has
+    moved back, set and check a representable later time. A failure rolls the
+    write back. A save that supersedes the autosave removes it as part of the
+    same transaction. An autosave OLDER than
     `world.dat` is stale (a save that committed but failed later, on a build that
     didn't yet drop it at the commit; or a dedicated-server save, which never
     clears one): it used to be preferred anyway, rolling the newer save back. It
@@ -3308,9 +3386,9 @@ against the slice before allocating.
     recover it").
   - **A save never deletes a chunk file it didn't read or write.** `World` tracks the
     coordinates whose `.chunk` file this session read in (`chunks/` or
-    `autosave/chunks/`) or wrote (`note_disk_chunk`); `partition_chunks_for_save`
-    queues an all-air chunk's file for deletion (the mined-out case, engine audit
-    2026-06-04 A) only for those. A file the session never read is unknown data and
+    `autosave/chunks/`) or wrote (`note_disk_chunk`). Only these coordinates can
+    enter `save::known_empty_chunks` for deletion or recovery (§8.2).
+    A file the session never read or wrote is unknown data and
     is left alone. The set survives a Workshop reset (same folder) and is forgotten
     on a world change. The delete is further gated on the chunk being `persist`
     (read from disk, or really edited): `World::set_block` creates an empty chunk
@@ -3487,7 +3565,15 @@ against the slice before allocating.
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
     3. Rename the undo directory back to the preparation name and sync the world folder.
-       Only then may cleanup remove the backups. The presence of `.save-undo/` always
+       The running session records the newly written sections as soon as the
+       rename succeeds. A failed final sync still reports a save error. Previously
+       a player who mined out a new section before retrying could keep the goods
+       and get the block back on reload. If `.save-preparing/` remains, sync
+       the world folder before selecting or publishing player records, setting
+       aside orphaned autosave files or reusing that directory. A sync of
+       `autosave/` alone cannot confirm the decision in its parent. Until this
+       succeeds, leave the records and backups in place and report the error.
+       The presence of `.save-undo/` always
        selects rollback, including after a second interruption. An ordinary open, lobby
        listing, metadata edit or later save completes recovery before using the world.
        Check all required entries and backup files before applying a recovered manifest.
@@ -3566,7 +3652,7 @@ and recorded development when the body exists; missing or inconsistent bodies
 remain honest same-marker stubs. Dedicated reads retain markers only. These
 records authorise no network Plan-body transfer. All startup/resume paths share
 saved-pet restoration, including the dedicated server. Joiners captured by a world save follow §8.2.1.
-A separate leave write can still get ahead of the next world save.
+The same commit includes players who disconnected since the previous save.
 
 ### 8.5 Sleeping Worlds (Personal Tier)
 

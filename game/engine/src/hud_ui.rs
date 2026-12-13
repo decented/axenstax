@@ -14,6 +14,9 @@ use crate::remote_client::RemoteIdentity;
 use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
+pub(crate) mod guide;
+pub(crate) mod touch_trial;
+
 /// Theme colours for the HUD.
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_unmultiplied_const(13, 27, 30, 220);
 const SLOT_BORDER: egui::Color32 = crate::brand::BORDER;
@@ -113,15 +116,6 @@ pub fn draw_sign_text(ctx: &egui::Context, viewport: &ViewportRect, text: &str) 
         });
 }
 
-/// #6 — corner minimap (north-up). Draws the last baked map texture in the
-/// top-right of this player's viewport with a heading arrow at the centre.
-/// `texture` is `None` until the first bake (or when the minimap is disabled /
-/// in the Workshop), in which case nothing draws. Waypoint markers land in a
-/// later increment. Feel (size, rotate-vs-north-up) = playtest.
-/// P8 — rain overlay. A faint overcast tint + animated diagonal streaks drawn
-/// in screen space (the engine has no 3D particle system yet) plus a small
-/// "Rain" indicator. `tick` drives the fall animation. Drawn over the world but
-/// under the HUD widgets (Background layer).
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the
 /// wall-vs-floor overload is unit-tested: right-click on a WALL face hangs
 /// the plan as a picture (and consumes it!), on the ground it opens the
@@ -134,15 +128,42 @@ pub fn plan_hint_text(aiming_at_wall: bool) -> &'static str {
     }
 }
 
-/// TB-10 — persistent bottom-centre hint while a Plan is the held item.
+fn touch_hint(vp: ViewportPts) -> (egui::Pos2, f32) {
+    let (anchor, width) = crate::touch_input::message_space(vp.width, vp.height);
+    (anchor + egui::vec2(vp.x, vp.y), (width - 34.0).max(64.0))
+}
+
+fn hint_position(vp: ViewportPts) -> (egui::Pos2, egui::Align2, f32) {
+    if crate::touch_input::is_touch_device() {
+        let (anchor, width) = touch_hint(vp);
+        (anchor, egui::Align2::CENTER_TOP, width)
+    } else {
+        let (anchor, width) = hotbar_hint_place(vp);
+        (anchor, egui::Align2::CENTER_BOTTOM, width)
+    }
+}
+
+fn held_plan_hint(aiming_at_wall: bool, touch: bool, guiding: bool) -> &'static str {
+    if !touch {
+        plan_hint_text(aiming_at_wall)
+    } else if aiming_at_wall {
+        "Place on a wall hangs the Plan as a picture. Aim at the ground to build."
+    } else if guiding {
+        "Select a block to build. Tap Steps for materials."
+    } else {
+        "Aim at the ground and tap Place to open the Plan."
+    }
+}
+
+/// TB-10 — persistent hint while a Plan is the held item.
 /// (The old guidance was a single 4-second toast at gift time — gone by the
 /// time a kid experimented; this stays up while the plan is in hand.)
-pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let (anchor, wrap_w) = hotbar_hint_place(vp);
+pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool, guiding: bool) {
+    let vp = ViewportPts::usable(ctx, viewport);
+    let (anchor, pivot, wrap_w) = hint_position(vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
         .fixed_pos(anchor)
-        .pivot(egui::Align2::CENTER_BOTTOM)
+        .pivot(pivot)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -152,7 +173,7 @@ pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index
                     ui.set_max_width(wrap_w);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(plan_hint_text(aiming_at_wall))
+                            egui::RichText::new(held_plan_hint(aiming_at_wall, crate::touch_input::is_touch_device(), guiding))
                                 .size(14.0)
                                 .color(egui::Color32::from_rgb(255, 220, 140)),
                         )
@@ -171,8 +192,8 @@ const HOTBAR_HINT_GAP: f32 = 6.0;
 /// Device check 2026-12-11: the wall warning wrapped to two lines from a fixed top and its second line
 /// covered the hotbar's top edge.
 fn hotbar_hint_place(vp: ViewportPts) -> (egui::Pos2, f32) {
-    let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
-    let anchor = egui::pos2(vp.x + vp.width / 2.0, hotbar_top - HOTBAR_HINT_GAP);
+    let top = hud_stack(vp, hud_scale(vp.width)).name_y;
+    let anchor = egui::pos2(vp.x + vp.width / 2.0, top - HOTBAR_HINT_GAP);
     let wrap_w = (vp.width - 32.0).clamp(160.0, 520.0);
     (anchor, wrap_w)
 }
@@ -210,12 +231,13 @@ pub fn draw_ghost_controls(
     player_index: usize,
     keys: &Bindings,
     quote_line: Option<&str>,
+    notice: Option<&str>,
 ) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let (anchor, wrap_w) = hotbar_hint_place(vp);
+    let vp = ViewportPts::usable(ctx, viewport);
+    let (anchor, pivot, wrap_w) = hint_position(vp);
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
         .fixed_pos(anchor)
-        .pivot(egui::Align2::CENTER_BOTTOM)
+        .pivot(pivot)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -225,12 +247,24 @@ pub fn draw_ghost_controls(
                     ui.set_max_width(wrap_w);
                     ui.add(
                         egui::Label::new(
-                            egui::RichText::new(ghost_controls_text(keys))
+                            egui::RichText::new(if crate::touch_input::is_touch_device() {
+                                "Turn the Plan, then tap Build or Cancel.".to_owned()
+                            } else {
+                                ghost_controls_text(keys)
+                            })
                                 .size(14.0)
                                 .color(egui::Color32::LIGHT_GRAY),
                         )
                         .wrap(),
                     );
+                    if let Some(message) = notice {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(message)
+                                .size(14.0)
+                                .color(egui::Color32::from_rgb(255, 202, 162)))
+                                .wrap(),
+                        );
+                    }
                     if let Some(line) = quote_line {
                         ui.add(
                             egui::Label::new(
@@ -245,11 +279,22 @@ pub fn draw_ghost_controls(
         });
 }
 
+/// Tint the world and, when particles are off, animate rain in screen space.
 pub fn draw_rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
     legacy_streaks: bool,
+) {
+    rain_overlay(ctx, viewport, tick, legacy_streaks, crate::touch_input::is_touch_device());
+}
+
+fn rain_overlay(
+    ctx: &egui::Context,
+    viewport: &ViewportRect,
+    tick: u64,
+    legacy_streaks: bool,
+    touch: bool,
 ) {
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
@@ -282,6 +327,11 @@ pub fn draw_rain_overlay(
         let y = vp.y + (((tick % (1 << 20)) as f32 * speed + seed) % span) - 12.0;
         painter.line_segment([egui::pos2(x, y), egui::pos2(x - 2.5, y + 13.0)], stroke);
     }
+    // The touch objective and the campfire reading share this spot. The
+    // moving drops already show that it is raining.
+    if touch {
+        return;
+    }
     // Indicator (plain text — the egui font may lack weather glyphs).
     painter.text(
         egui::pos2(vp.x + vp.width * 0.5, vp.y + 8.0),
@@ -292,6 +342,7 @@ pub fn draw_rain_overlay(
     );
 }
 
+/// Draw the last baked map in the top-right corner of this player's viewport.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_minimap(
     ctx: &egui::Context,
@@ -306,12 +357,14 @@ pub fn draw_minimap(
     let Some(tex) = texture else {
         return;
     };
-    let ppp = ctx.pixels_per_point();
-    let vp = ViewportPts::from_physical(viewport, ppp);
-    let size = crate::minimap::MINIMAP_DISPLAY_PTS;
-    let margin = 8.0;
-    let x = vp.x + vp.width - size - margin;
-    let y = vp.y + margin;
+    let vp = ViewportPts::usable(ctx, viewport);
+    let (x, y, size) = if crate::touch_input::is_touch_device() {
+        let rect = crate::touch_input::minimap_rect(vp.width, vp.height);
+        (vp.x + rect.left(), vp.y + rect.top(), rect.width())
+    } else {
+        let side = crate::minimap::MINIMAP_DISPLAY_PTS;
+        (vp.x + vp.width - side - 8.0, vp.y + 8.0, side)
+    };
     egui::Area::new(egui::Id::new(("minimap", pidx)))
         .order(egui::Order::Foreground)
         // Task 16 — display-only: keep out of egui hit-testing so hovering it
@@ -402,105 +455,56 @@ pub fn draw_build_choice(
     quote_line: Option<&str>,
     crew_line: Option<&str>,
 ) -> BuildChoice {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(vp.x, vp.y),
-        egui::vec2(vp.width, vp.height),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("build_choice_overlay", player_index)),
-    ))
-    .rect_filled(overlay_rect, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 170));
-
-    let panel_w = 460.0;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - panel_w / 2.0,
-        // Four buttons + the strapline — taller than the original two-button
-        // panel, so lift the origin to keep it centred.
-        vp.y + vp.height / 2.0 - 150.0,
-    );
+    let id = egui::Id::new(("build_choice", player_index));
     let mut choice = BuildChoice::None;
-    egui::Area::new(egui::Id::new(("build_choice", player_index)))
-        .fixed_pos(origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                ui.label(
-                    egui::RichText::new(format!("How do you want «{}» built?", crate::display_text::plan_name(plan_name)))
-                        .size(18.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(230, 220, 150)),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(
-                        "Have it built for you, or build it yourself with the guide showing \
-                         you every step.",
-                    )
-                    .size(12.0)
-                    .color(egui::Color32::from_rgb(190, 190, 200)),
-                );
-                // [D] (S3, review of C3c, 2026-11-19) — the quote this panel kept; "Build it automatically"
-                // takes exactly this, or asks again with the new one if the list has changed.
-                if let Some(line) = quote_line {
-                    ui.add_space(6.0);
-                    ui.label(
-                        egui::RichText::new(line)
-                            .size(13.0)
-                            .color(egui::Color32::from_rgb(230, 220, 150)),
-                    );
-                }
-                // Tier 3 S7 (T §8) — the place's crew: the member line, the guest line, or none.
-                if let Some(line) = crew_line {
-                    ui.add_space(4.0);
-                    ui.label(
-                        egui::RichText::new(line)
-                            .size(13.0)
-                            .color(egui::Color32::from_rgb(190, 220, 170)),
-                    );
-                }
-                ui.add_space(12.0);
-                let button = |ui: &mut egui::Ui, text: &str, fill: egui::Color32| -> bool {
-                    ui.add_sized(
-                        [300.0, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new(text).size(15.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(fill),
-                    )
-                    .clicked()
-                };
-                if button(ui, "Build it automatically", egui::Color32::from_rgb(60, 140, 70)) {
-                    choice = BuildChoice::Auto;
-                }
-                ui.add_space(8.0);
-                if button(
-                    ui,
-                    "Guide me — block by block",
-                    egui::Color32::from_rgb(70, 120, 160),
-                ) {
-                    choice = BuildChoice::GuideBlocks;
-                }
-                ui.add_space(8.0);
-                if button(
-                    ui,
-                    "Guide me — layer by layer",
-                    egui::Color32::from_rgb(70, 100, 170),
-                ) {
-                    choice = BuildChoice::GuideLayers;
-                }
-                ui.add_space(8.0);
-                if button(ui, "Cancel", egui::Color32::from_rgb(80, 80, 100)) {
-                    choice = BuildChoice::Cancel;
-                }
-                ui.add_space(14.0);
-            });
-        });
+    let cancelled = crate::craft_ui::panel::show(
+        ctx, viewport, id, "Build a Plan", "Cancel", egui::vec2(460.0, 384.0),
+        |ui| {
+            // Keep every material before the commitment. A changed quote
+            // starts at the top again, even after scrolling the previous one.
+            egui::ScrollArea::vertical()
+                .id_salt((id, plan_name, quote_line))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.add(egui::Label::new(
+                            egui::RichText::new(crate::display_text::plan_name(plan_name))
+                                .size(18.0).strong().color(egui::Color32::from_rgb(230, 220, 150)),
+                        ).wrap());
+                        if let Some(line) = quote_line {
+                            ui.add_space(6.0);
+                            ui.add(egui::Label::new(
+                                egui::RichText::new(line).size(14.0).color(egui::Color32::from_rgb(230, 220, 150)),
+                            ).wrap());
+                        }
+                        if let Some(line) = crew_line {
+                            ui.add_space(4.0);
+                            ui.add(egui::Label::new(
+                                egui::RichText::new(line).size(14.0).color(egui::Color32::from_rgb(190, 220, 170)),
+                            ).wrap());
+                        }
+                        ui.add_space(8.0);
+                        for (label, colour, action) in [
+                            ("Build it automatically", [45, 111, 58], BuildChoice::Auto),
+                            ("Guide me — block by block", [52, 94, 137], BuildChoice::GuideBlocks),
+                            ("Guide me — layer by layer", [52, 84, 137], BuildChoice::GuideLayers),
+                        ] {
+                            let width = ui.available_width().min(320.0);
+                            let [r, g, b] = colour;
+                            let button = egui::Button::new(
+                                egui::RichText::new(label).size(15.0).color(egui::Color32::WHITE),
+                            ).fill(egui::Color32::from_rgb(r, g, b));
+                            if ui.add_sized([width, 44.0], button).clicked() {
+                                choice = action;
+                            }
+                        }
+                    });
+                });
+        },
+    );
+    if cancelled {
+        return BuildChoice::Cancel;
+    }
     choice
 }
 
@@ -516,6 +520,16 @@ pub fn draw_trial_clock(
     blocks_done: u32,
     blocks_total: u32,
 ) {
+    if crate::touch_input::is_touch_device() {
+        let time = crate::trials::format_time(elapsed_ticks);
+        let label = if blocks_total > 0 {
+            format!("{time}   ·   {blocks_done}/{blocks_total} blocks")
+        } else {
+            time
+        };
+        touch_trial::draw(ctx, viewport, label);
+        return;
+    }
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
     egui::Area::new(egui::Id::new("trial_clock"))
@@ -571,135 +585,9 @@ pub fn draw_trial_clock(
         });
 }
 
-/// A finished trial's postcard on its completion card: the picture in a white
-/// border, or a held slot while it is being taken.
-fn draw_postcard_slot(ui: &mut egui::Ui, slot: crate::postcard_flow::PostcardSlot, size: egui::Vec2) {
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let painter = ui.painter();
-    let border = egui::CornerRadius::same(6);
-    painter.rect_filled(rect.translate(egui::vec2(0.0, 3.0)), border, egui::Color32::from_black_alpha(90));
-    painter.rect_filled(rect, border, egui::Color32::from_rgb(245, 240, 228));
-    let inner = rect.shrink(5.0);
-    match slot {
-        crate::postcard_flow::PostcardSlot::Ready(tex) => {
-            painter.add(egui::Shape::Rect(
-                egui::epaint::RectShape::filled(inner, egui::CornerRadius::same(3), egui::Color32::WHITE)
-                    .with_texture(tex, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0))),
-            ));
-        }
-        _ => {
-            painter.rect_filled(inner, egui::CornerRadius::same(3), egui::Color32::from_rgb(58, 66, 74));
-            painter.text(
-                inner.center(),
-                egui::Align2::CENTER_CENTER,
-                "Developing\u{2026}",
-                egui::FontId::proportional(14.0),
-                egui::Color32::from_rgb(190, 196, 200),
-            );
-        }
-    }
-}
-
-/// Trials — the "Well done!" completion panel for a finished Race. Celebrate the
-/// result, then head back to the Trials lobby (the trial's done) or re-run it.
-/// No "live here" option — a trial arena is throwaway, not one of your worlds.
-pub fn draw_trial_complete(
-    ctx: &egui::Context,
-    viewport: &ViewportRect,
-    name: &str,
-    headline: &str,
-    is_best: bool,
-    postcard: crate::postcard_flow::PostcardSlot,
-) -> crate::trials::TrialDoneAction {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    use crate::trials::TrialDoneAction;
-    let card_size = egui::vec2(288.0, 162.0);
-    let has_card = postcard != crate::postcard_flow::PostcardSlot::None;
-    let overlay = egui::Rect::from_min_size(
-        egui::pos2(vp.x, vp.y),
-        egui::vec2(vp.width, vp.height),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new("trial_done_overlay"),
-    ))
-    .rect_filled(overlay, 0.0, egui::Color32::from_rgba_premultiplied(0, 0, 0, 185));
-
-    let panel_w = 380.0;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - panel_w / 2.0,
-        vp.y + vp.height / 2.0
-            - 120.0
-            - if has_card { (card_size.y + 12.0) / 2.0 } else { 0.0 },
-    );
-    let mut action = TrialDoneAction::None;
-    egui::Area::new(egui::Id::new("trial_done"))
-        .fixed_pos(origin)
-        .order(egui::Order::Middle)
-        .interactable(true)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-            ui.vertical_centered(|ui| {
-                ui.add_space(14.0);
-                if has_card {
-                    draw_postcard_slot(ui, postcard, card_size);
-                    ui.add_space(12.0);
-                }
-                ui.label(
-                    egui::RichText::new("Well done!")
-                        .size(26.0)
-                        .strong()
-                        .color(egui::Color32::from_rgb(255, 220, 130)),
-                );
-                ui.add_space(6.0);
-                ui.label(
-                    egui::RichText::new(name)
-                        .size(15.0)
-                        .color(egui::Color32::from_rgb(180, 200, 255)),
-                );
-                ui.add_space(8.0);
-                ui.label(
-                    egui::RichText::new(headline)
-                        .size(22.0)
-                        .strong()
-                        .color(if is_best {
-                            egui::Color32::from_rgb(150, 255, 160)
-                        } else {
-                            egui::Color32::WHITE
-                        }),
-                );
-                ui.add_space(18.0);
-                if ui
-                    .add_sized(
-                        [280.0, 36.0],
-                        egui::Button::new(
-                            egui::RichText::new("← Back to Trials").size(16.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(50, 110, 70)),
-                    )
-                    .clicked()
-                {
-                    action = TrialDoneAction::BackToTrials;
-                }
-                ui.add_space(8.0);
-                if ui
-                    .add_sized(
-                        [280.0, 34.0],
-                        egui::Button::new(
-                            egui::RichText::new("↻ Try again").size(15.0).color(egui::Color32::WHITE),
-                        )
-                        .fill(egui::Color32::from_rgb(60, 80, 140)),
-                    )
-                    .clicked()
-                {
-                    action = TrialDoneAction::TryAgain;
-                }
-                ui.add_space(14.0);
-            });
-        });
-    action
-}
+#[path = "hud_ui_results.rs"]
+mod results;
+pub use results::{draw_scenario_end_screen, draw_trial_complete};
 
 /// Test Lab — a small top-centre banner keeping the active mission's "what to
 /// test" visible after the player closes Satoshi's dialogue. `title` is the
@@ -742,29 +630,9 @@ pub fn draw_build_guide_panel(
     inventory: Option<&crate::inventory::Inventory>,
 ) {
     let name = crate::display_text::plan_name(&guide.name);
-    let cells = guide.cells.as_slice();
-    let origin = guide.origin;
-    let statuses = guide.verify(|x, y, z| (world.get_block(x, y, z), world.meta_at(x, y, z)));
-    let (correct, missing, wrong) = crate::build_guide::summarize(&statuses);
-    let total = cells.len() as u32;
-    let remaining =
-        crate::build_guide::remaining_materials(cells, origin, |x, y, z| world.get_block(x, y, z));
-    // What this step alone still wants (stepped modes only). Empty in `Whole` mode.
-    let step_needs: Vec<(crate::block::BlockId, u32)> = guide
-        .steps
-        .get(guide.current_step)
-        .filter(|_| guide.mode.is_stepped())
-        .map(|step| crate::build_steps::step_materials(step, cells, &statuses))
-        .unwrap_or_default();
-    // [D] (S3, review of C3c, 2026-11-19) — the "go and gather" list counts only what the destinations COST
-    // (a cell in a Place that gives its material asks for none), plus one of a kind a free cell needs in hand.
-    let short = match inventory {
-        Some(inv) => crate::build_guide::gather_list(guide, world, |b| crate::plan::inventory_block_count(inv, b)),
-        None => Vec::new(),
-    };
-
-    let ppp = ctx.pixels_per_point();
-    let vp = ViewportPts::from_physical(viewport, ppp);
+    let guide::Report { correct, missing, wrong, total, step_needs, layer, short, remaining } =
+        guide::report(guide, world, inventory);
+    let vp = ViewportPts::usable(ctx, viewport);
     egui::Area::new(egui::Id::new("build_guide_panel"))
         .order(egui::Order::Foreground)
         // Task 16 — display-only: don't hit-test (see sign_readout).
@@ -808,9 +676,7 @@ pub fn draw_build_guide_panel(
                                 .color(egui::Color32::from_rgb(200, 215, 240)),
                         );
                     }
-                } else if let Some((idx, total_layers)) =
-                    crate::build_guide::layer_progress(&statuses)
-                {
+                } else if let Some((idx, total_layers)) = layer {
                     ui.label(
                         egui::RichText::new(format!(
                             "Layer {idx} of {total_layers} — place the glowing blocks"
@@ -885,6 +751,13 @@ struct ViewportPts {
 }
 
 impl ViewportPts {
+    /// A panel uses the intersection with the platform safe area. Full-screen
+    /// lens and weather effects still use the entire rendered viewport.
+    fn usable(ctx: &egui::Context, viewport: &ViewportRect) -> Self {
+        let rect = crate::craft_ui::viewport_points(ctx, viewport);
+        Self { x: rect.left(), y: rect.top(), width: rect.width(), height: rect.height() }
+    }
+
     fn from_physical(v: &ViewportRect, pixels_per_point: f32) -> Self {
         let ppp = pixels_per_point.max(1.0);
         Self {
@@ -942,7 +815,9 @@ impl HotbarGeom {
 }
 
 pub(crate) fn hotbar_geom(vp_x: f32, vp_y: f32, vp_w: f32, vp_h: f32) -> HotbarGeom {
-    let scale = hud_scale(vp_w);
+    // Even a narrow portrait viewport needs all nine slots and the off-hand
+    // on one line. Keep the middle slot centred on the view.
+    let scale = hud_scale(vp_w).min(((vp_w - 12.0) / 576.0).max(0.01));
     let slot = 48.0 * scale;
     let gap = 4.0 * scale;
     let total_w = 9.0 * slot + 8.0 * gap;
@@ -976,8 +851,7 @@ struct HudStack {
 }
 
 fn hud_stack(vp: ViewportPts, scale: f32) -> HudStack {
-    let bottom = vp.y + vp.height;
-    let hotbar_top = bottom - 16.0 - 48.0 * scale;
+    let hotbar_top = hotbar_geom(vp.x, vp.y, vp.width, vp.height).y;
     let icon = HUD_ICON * scale;
     let gap = 6.0 * scale;
     let hearts_y = hotbar_top - icon - gap;
@@ -1003,9 +877,17 @@ pub(crate) fn toast_lift(screen_w: f32, screen_h: f32) -> f32 {
 /// join toasts carry a full sentence (an address, or why hosting failed), which a fixed single line clipped.
 pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
     let screen = ctx.content_rect();
-    let wrap_w = (screen.width() - 64.0).clamp(240.0, 560.0);
+    let vp = ViewportPts { x: screen.left(), y: screen.top(), width: screen.width(), height: screen.height() };
+    let (anchor, pivot, wrap_w) = if crate::touch_input::is_touch_device() {
+        hint_position(vp)
+    } else {
+        let lift = toast_lift(screen.width(), screen.height());
+        (screen.center_bottom() - egui::vec2(0.0, lift), egui::Align2::CENTER_BOTTOM, (screen.width() - 64.0).clamp(240.0, 560.0))
+    };
     egui::Area::new(egui::Id::new("toast"))
-        .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -toast_lift(screen.width(), screen.height())))
+        .fixed_pos(anchor)
+        .pivot(pivot)
+        .order(egui::Order::Tooltip)
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -1033,7 +915,7 @@ const BUBBLE_EMPTY: egui::Color32 = egui::Color32::from_rgba_premultiplied(25, 4
 /// (`survival::show_breath_bar`); `bubbles` is `survival::breath_bubbles`.
 pub fn draw_breath(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, bubbles: u8) {
     let n = crate::survival::BREATH_BUBBLES as usize;
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
     let size = BUBBLE_ICON * scale;
     let gap = 3.0 * scale;
@@ -1045,6 +927,8 @@ pub fn draw_breath(ctx: &egui::Context, viewport: &ViewportRect, player_index: u
         .fixed_pos(egui::pos2(x, y))
         .interactable(false)
         .show(ctx, |ui| {
+            // A decorative row has no minimum button height on touch.
+            ui.spacing_mut().interact_size.y = size;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
                 for i in 0..n {
@@ -1220,18 +1104,20 @@ fn draw_armour_readout(
     if points == 0 {
         return;
     }
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
-    // Anchor on the hearts row (shared stack, #12), to the right of the hearts
-    // so it doesn't overlap them.
+    // The hearts can grow to twelve icons. Keep armour to their left and
+    // the free slot count to their right, even on a 4:3 tablet.
     let y = hud_stack(vp, scale).hearts_y;
-    let x = vp.x + vp.width / 2.0 + 120.0 * scale;
+    let x = vp.x + vp.width / 2.0 - 206.0 * scale;
     let origin = egui::pos2(x, y);
     egui::Area::new(egui::Id::new(("armour_readout", player_index)))
         .fixed_pos(origin)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
+            // A decorative row has no minimum button height on touch.
+            ui.spacing_mut().interact_size.y = 16.0 * scale;
             ui.horizontal(|ui| {
                 let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(16.0 * scale), egui::Sense::hover());
                 crate::inventory_art::paint(ui.painter(), rect, crate::inventory_art::HUD + 7);
@@ -1249,7 +1135,7 @@ pub fn draw_nostrich_vow_badge(
     player_index: usize,
     vow: Option<&crate::nostrich_vow::NostrichVow>,
 ) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let Some(v) = vow else { return };
     let origin = egui::pos2(
         vp.x + 16.0,
@@ -1292,7 +1178,7 @@ fn draw_hotbar(
     registry: &BlockRegistry,
     egui_integration: &EguiIntegration,
 ) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     // Shared with `touch_input::classify_zone` so the tappable slot rects line
     // up exactly with what's drawn here.
     let g = hotbar_geom(vp.x, vp.y, vp.width, vp.height);
@@ -1305,6 +1191,8 @@ fn draw_hotbar(
         .fixed_pos(egui::pos2(hotbar_x, hotbar_y))
         .interactable(false)
         .show(ctx, |ui| {
+            // A decorative row has no minimum button height on touch.
+            ui.spacing_mut().interact_size.y = slot_size;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
                 for i in 0..9 {
@@ -1338,7 +1226,19 @@ fn draw_hotbar(
                     OffhandBox::Holding(stack) => {
                         draw_stack_in_slot(ui, rect, stack, registry, egui_integration, vp.width);
                     }
-                    // A faint "F" names the key on an empty box.
+                    // Show the swap gesture on glass and the binding on a keyboard.
+                    OffhandBox::Empty if crate::touch_input::is_touch_device() => {
+                        let stroke = egui::Stroke::new(1.8_f32, crate::brand::LANTERN);
+                        let c = rect.center();
+                        let d = side * 0.21;
+                        for sign in [1.0, -1.0] {
+                            let tip = c + egui::vec2(sign * d, -sign * d * 0.4);
+                            ui.painter().line_segment([tip, tip - egui::vec2(sign * d * 2.0, 0.0)], stroke);
+                            for dy in [-0.4, 0.4] {
+                                ui.painter().line_segment([tip, tip - egui::vec2(sign * d * 0.4, d * dy)], stroke);
+                            }
+                        }
+                    }
                     _ => {
                         ui.painter().text(
                             rect.center(),
@@ -1491,7 +1391,7 @@ pub(crate) fn draw_stack_in_slot(
 /// Draw health hearts above the hotbar.
 fn draw_hearts(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, current_hp: f32, max_hp: f32) {
     let num_hearts = (max_hp / 2.0).ceil() as usize;
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
     let heart_size = HUD_ICON * scale;
     let gap = 3.0 * scale;
@@ -1504,6 +1404,8 @@ fn draw_hearts(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize
         .fixed_pos(egui::pos2(hearts_x, hearts_y))
         .interactable(false)
         .show(ctx, |ui| {
+            // A decorative row has no minimum button height on touch.
+            ui.spacing_mut().interact_size.y = heart_size;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
                 for i in 0..num_hearts {
@@ -1531,7 +1433,7 @@ fn draw_hunger(
     max_hunger: u8,
 ) {
     let num_icons = (max_hunger as f32 / 2.0).ceil() as usize;
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
     let icon_size = HUD_ICON * scale;
     let gap = 3.0 * scale;
@@ -1545,6 +1447,8 @@ fn draw_hunger(
         .fixed_pos(egui::pos2(icons_x, icons_y))
         .interactable(false)
         .show(ctx, |ui| {
+            // A decorative row has no minimum button height on touch.
+            ui.spacing_mut().interact_size.y = icon_size;
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, 0.0);
                 for i in 0..num_icons {
@@ -1566,11 +1470,11 @@ fn draw_hunger(
 
 /// The first free placement note for one viewport (T §11.4).
 pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, seat: usize, note: &str) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let stack = hud_stack(vp, hud_scale(vp.width));
+    let vp = ViewportPts::usable(ctx, viewport);
+    let (anchor, pivot, wrap_w) = hint_position(vp);
     egui::Area::new(egui::Id::new(("free_placement_note", seat)))
-        .pivot(egui::Align2::CENTER_BOTTOM)
-        .fixed_pos(egui::pos2(vp.x + vp.width * 0.5, stack.name_y - 8.0))
+        .pivot(pivot)
+        .fixed_pos(anchor)
         .interactable(false)
         .show(ctx, |ui| {
             egui::Frame::new()
@@ -1578,7 +1482,7 @@ pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, se
                 .corner_radius(egui::CornerRadius::same(8))
                 .inner_margin(egui::Margin::symmetric(12, 6))
                 .show(ui, |ui| {
-                    ui.set_max_width((vp.width - 40.0).clamp(80.0, 520.0));
+                    ui.set_max_width(wrap_w);
                     ui.add(egui::Label::new(note).wrap());
                 });
         });
@@ -1588,7 +1492,7 @@ pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, se
 /// (it stands in a place whose Food is Plentiful). No number and no words: the child sees a leaf.
 /// Survival only, as the bar itself; the caller passes `fed`.
 pub fn draw_fed_leaf(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, max_hunger: u8) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
     let icon = HUD_ICON * scale;
     let gap = 3.0 * scale;
@@ -1637,7 +1541,7 @@ fn draw_vital_counts(
     free_slots: usize,
     arrows: u32,
 ) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
     let font = egui::FontId::proportional(13.0 * scale);
     // Measure both labels before positioning the Area. right_to_left layout
@@ -1655,7 +1559,7 @@ fn draw_vital_counts(
             let colour = egui::Color32::from_rgb(230, 230, 235);
             rows.push((fonts.layout_no_wrap(format!("\u{27A4} {arrows}"), font.clone(), colour), colour));
         }
-        rows.push((fonts.layout_no_wrap(format!("\u{2756} {free_slots} free"), font, free_colour), free_colour));
+        rows.push((fonts.layout_no_wrap(format!("{free_slots} free"), font, free_colour), free_colour));
         rows
     });
     let gap = 2.0 * scale;
@@ -1676,6 +1580,7 @@ fn draw_vital_counts(
         .interactable(false)
         .show(ctx, |ui| {
             let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            ui.painter().rect_filled(rect.expand2(egui::vec2(4.0, 2.0)), 3.0, SLOT_BG);
             let mut y = rect.top();
             for (row, colour) in rows {
                 let row_height = row.size().y;
@@ -1694,28 +1599,56 @@ fn draw_block_name(
     selected_slot: usize,
     registry: &BlockRegistry,
 ) {
+    // An empty slot is already visible. Leave the crosshair unobstructed.
+    if inventory.hotbar_slot(selected_slot).is_none() {
+        return;
+    }
     let name = inventory.hotbar_item_name(selected_slot, registry);
     if name.is_empty() {
         return;
     }
 
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let scale = hud_scale(vp.width);
-    let galley = ctx.fonts_mut(|fonts| fonts.layout_no_wrap(
-        name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
-    ));
-    let size = galley.size() + egui::vec2(10.0, 4.0);
-    let name_x = vp.x + (vp.width - size.x) / 2.0;
-    let name_y = hud_stack(vp, scale).name_y;
+    let vp = ViewportPts::usable(ctx, viewport);
+    let view = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let aim = egui::pos2(view.x + view.width * 0.5, view.y + view.height * 0.5);
+    let (bounds, galley) = held_name_layout(ctx, vp, aim, name, crate::touch_input::is_touch_device());
 
     egui::Area::new(egui::Id::new(("block_name", player_index)))
-        .fixed_pos(egui::pos2(name_x, name_y))
+        .fixed_pos(bounds.min)
         .interactable(false)
         .show(ctx, |ui| {
-            let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+            let (rect, _) = ui.allocate_exact_size(bounds.size(), egui::Sense::hover());
             ui.painter().rect_filled(rect, 3.0, SLOT_BG);
             ui.painter().galley(rect.min + egui::vec2(5.0, 2.0), galley, crate::brand::STONE);
         });
+}
+
+/// A short landscape phone can put the held name across the very block
+/// being aimed at. Keep the breath row and slide the name to the left of
+/// the reticle there. Insets can shift the centre of the usable HUD.
+fn held_name_layout(
+    ctx: &egui::Context,
+    vp: ViewportPts,
+    aim: egui::Pos2,
+    name: String,
+    touch: bool,
+) -> (egui::Rect, std::sync::Arc<egui::Galley>) {
+    let scale = hud_scale(vp.width);
+    let stack = hud_stack(vp, scale);
+    let side = touch && stack.name_y < aim.y + 28.0 && stack.bubbles_y > aim.y - 28.0;
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
+    );
+    let right = aim.x - 28.0;
+    if side {
+        let stick = crate::touch_input::joystick_home(vp.width, vp.height);
+        let left = vp.x + stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
+        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 10.0).max(10.0));
+    }
+    let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
+    let size = galley.size() + egui::vec2(10.0, 4.0);
+    let x = if side { right - size.x } else { vp.x + (vp.width - size.x) * 0.5 };
+    (egui::Rect::from_min_size(egui::pos2(x, stack.name_y), size), galley)
 }
 
 /// Workshop edit controls hint — shown centred above the block-name row while at
@@ -2468,7 +2401,13 @@ pub fn draw_objective_panel(
     progress: &str,
     keys: &Bindings,
 ) {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
+    let vp = ViewportPts::usable(ctx, viewport);
+    if crate::touch_input::is_touch_device() {
+        let panel = crate::touch_input::objective_rect(vp.width, vp.height)
+            .translate(egui::vec2(vp.x, vp.y));
+        draw_touch_steps(ctx, panel, title, how_to, progress);
+        return;
+    }
     let w = 460.0_f32;
     let origin = egui::pos2(
         vp.x + vp.width / 2.0 - w / 2.0,
@@ -2509,6 +2448,39 @@ pub fn draw_objective_panel(
                             .color(egui::Color32::from_gray(170)),
                     );
                 });
+        });
+}
+
+/// Steps sit between the thumb controls. The dedicated Hide button and
+/// Android Back dismiss them, and a scroll here never becomes a look drag.
+fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &str, progress: &str) {
+    egui::Area::new(egui::Id::new("objective_panel"))
+        .fixed_pos(rect.min)
+        .default_size(rect.size())
+        .constrain(false)
+        .movable(false)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            ui.set_clip_rect(rect);
+            ui.set_min_size(rect.size());
+            ui.set_max_size(rect.size());
+            ui.painter().rect_filled(rect, 8.0, crate::brand::SURFACE);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
+                ui.style_mut().interaction.selectable_labels = false;
+                egui::ScrollArea::vertical()
+                    .id_salt(("objective_text", title))
+                    // Short material names occupy less than half the panel.
+                    // A thumb can still scroll from the blank space beside them.
+                    .auto_shrink([false, true])
+                    .max_height(ui.available_height())
+                    .show(ui, |ui| {
+                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
+                        if !progress.is_empty() {
+                            ui.label(egui::RichText::new(progress).strong().size(14.0).color(crate::brand::STONE));
+                        }
+                        ui.label(egui::RichText::new(steps).size(15.0).color(crate::brand::STONE));
+                    });
+            });
         });
 }
 
@@ -2636,6 +2608,12 @@ pub fn draw_scenario_hud(
     player_index: usize,
     scenario: &crate::scenario::ScenarioState,
 ) {
+    if crate::touch_input::is_touch_device() {
+        if let Some(label) = touch_trial::status(scenario) {
+            touch_trial::draw(ctx, viewport, label);
+        }
+        return;
+    }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     // The badge content depends on objective + state. Timed runs count DOWN and
     // hand off to a blocking modal on end; the Satori speedrun counts UP and ends
@@ -2787,122 +2765,6 @@ fn scenario_result_text(scenario: &crate::scenario::ScenarioState) -> (String, S
             scenario.display_name().to_string(),
         ),
     }
-}
-
-/// Goal 1 — scenario end-card overlay (centred modal). Shows the result + a
-/// Back-to-Menu button; returns true if it was clicked. Modelled on
-/// `draw_death_screen` (`interactable(true)` → captures clicks; the caller
-/// gates gameplay input while a scenario is ended).
-pub fn draw_scenario_end_screen(
-    ctx: &egui::Context,
-    viewport: &ViewportRect,
-    player_index: usize,
-    scenario: &crate::scenario::ScenarioState,
-    postcard: crate::postcard_flow::PostcardSlot,
-) -> ScenarioEndAction {
-    let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
-    let mut action = ScenarioEndAction::None;
-    let (headline, detail) = scenario_result_text(scenario);
-    let card_size = egui::vec2(300.0, 169.0);
-    let has_card = postcard != crate::postcard_flow::PostcardSlot::None;
-    // Coverage challenges are Trials (return to the Trials column + can retry);
-    // the official games/experiences keep the plain "Back to Menu".
-    let is_trial = scenario.def().kind == crate::scenario::ScenarioKind::Challenge;
-
-    let panel_w = 360.0_f32;
-    let panel_h = 200.0_f32
-        + if has_card { card_size.y + 14.0 } else { 0.0 }
-        + if scenario.place_recovery().is_some() { 230.0 } else { 0.0 };
-    let x = vp.x + vp.width / 2.0 - panel_w / 2.0;
-    let y = vp.y + vp.height / 2.0 - panel_h / 2.0;
-
-    egui::Area::new(egui::Id::new(("scenario_end", player_index)))
-        .fixed_pos(egui::pos2(x, y))
-        .interactable(true)
-        .order(egui::Order::Foreground)
-        .show(ctx, |ui| {
-            egui::Frame::new()
-                .fill(egui::Color32::from_rgba_premultiplied(20, 25, 45, 220))
-                .inner_margin(egui::Margin::same(30))
-                .corner_radius(egui::CornerRadius::same(8))
-                .show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        if has_card {
-                            draw_postcard_slot(ui, postcard, card_size);
-                            ui.add_space(14.0);
-                        }
-                        ui.label(
-                            egui::RichText::new(scenario.display_name())
-                                .size(20.0)
-                                .color(egui::Color32::from_rgb(180, 200, 255)),
-                        );
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(headline)
-                                .size(30.0)
-                                .color(egui::Color32::from_rgb(255, 210, 130))
-                                .strong(),
-                        );
-                        ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new(detail)
-                                .size(18.0)
-                                .color(egui::Color32::WHITE),
-                        );
-                        // A Place trial shows how the place came back: the flower, one
-                        // sentence, and Satoshi's end line.
-                        if let Some(rec) = scenario.place_recovery() {
-                            ui.add_space(10.0);
-                            let (_, _, end_line) = crate::scenario::trial_satoshi_lines_for_display(scenario.display_name());
-                            crate::place_trial_ui::draw_recovery(ui, &rec, end_line);
-                        }
-                        // An AnyOf trial names the way it was done.
-                        if let Some(route) = scenario.completed_route() {
-                            ui.add_space(6.0);
-                            ui.label(
-                                egui::RichText::new(format!("You did it by: {route}"))
-                                    .size(18.0)
-                                    .color(egui::Color32::from_rgb(170, 230, 170)),
-                            );
-                        }
-                        ui.add_space(18.0);
-                        if is_trial {
-                            if ui
-                                .button(
-                                    egui::RichText::new("← Back to Trials")
-                                        .size(18.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .clicked()
-                            {
-                                action = ScenarioEndAction::BackToTrials;
-                            }
-                            ui.add_space(8.0);
-                            if ui
-                                .button(
-                                    egui::RichText::new("↻ Try again")
-                                        .size(16.0)
-                                        .color(egui::Color32::WHITE),
-                                )
-                                .clicked()
-                            {
-                                action = ScenarioEndAction::TryAgain;
-                            }
-                        } else if ui
-                            .button(
-                                egui::RichText::new("Back to Menu")
-                                    .size(18.0)
-                                    .color(egui::Color32::WHITE),
-                            )
-                            .clicked()
-                        {
-                            action = ScenarioEndAction::BackToMenu;
-                        }
-                    });
-                });
-        });
-
-    action
 }
 
 /// What the player picked on the scenario end-card (Trials reuse this card for
@@ -3525,8 +3387,62 @@ mod tests {
 mod plan_hint_tests {
     use super::*;
 
+    #[test]
+    fn rain_keeps_the_touch_reading_clear_with_or_without_particles() {
+        for touch in [true, false] {
+            for streaks in [true, false] {
+                let ctx = egui::Context::default();
+                let viewport = ViewportRect::full(2297, 1080);
+                let out = ctx.run_ui(Default::default(), |ui| {
+                    rain_overlay(ui.ctx(), &viewport, 512, streaks, touch);
+                });
+                let mut tint = false;
+                let mut label = false;
+                let mut drops = 0;
+                for shape in &out.shapes {
+                    match &shape.shape {
+                        egui::Shape::Rect(r) if r.fill.a() == 26 => tint = true,
+                        egui::Shape::LineSegment { .. } => drops += 1,
+                        egui::Shape::Text(t) if t.galley.text() == "Rain" => label = true,
+                        _ => {}
+                    }
+                }
+                assert!(tint);
+                assert_eq!(label, streaks && !touch);
+                assert_eq!(drops, if streaks { 70 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn held_name_clears_the_target_on_short_phones_and_stays_centred_on_a_tablet() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run_ui(Default::default(), |_| {
+            for (width, height, aim, side) in [
+                (765.0, 344.0, egui::pos2(382.5, 180.0), true),
+                (640.0, 304.0, egui::pos2(336.0, 160.0), true),
+                (768.0, 576.0, egui::pos2(384.0, 288.0), false),
+            ] {
+                let vp = ViewportPts { x: 12.0, y: 0.0, width, height };
+                let stack = hud_stack(vp, hud_scale(width));
+                for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
+                    let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
+                    assert!(rect.bottom() <= stack.bubbles_y);
+                    assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
+                    if side {
+                        let stick = crate::touch_input::joystick_home(width, height);
+                        assert!(rect.left() > vp.x + stick.x + crate::touch_input::joy_radius(height));
+                        assert!(rect.right() <= aim.x - 27.0);
+                    } else {
+                        assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                    }
+                }
+            }
+        });
+    }
+
     /// Device check 2026-12-11: the wall warning wrapped from a fixed top and covered the hotbar. The hint box
-    /// is pinned by its bottom edge over the hotbar (so a wrap grows upward), below the held item's name row,
+    /// is pinned by its bottom edge above the name and vitals (so a wrap grows upward),
     /// centred, and wraps inside its viewport, on a phone, a desktop and a split-screen half.
     #[test]
     fn hotbar_hint_sits_over_the_hotbar_and_grows_upward() {
@@ -3536,7 +3452,7 @@ mod plan_hint_tests {
             let hotbar_top = vp.y + vp.height - 16.0 - 48.0 * hud_scale(vp.width);
             let stack = hud_stack(ViewportPts { ..vp }, hud_scale(vp.width));
             assert!(anchor.y < hotbar_top, "{w}x{h}: the hint's bottom is over the hotbar");
-            assert!(anchor.y > stack.name_y, "{w}x{h}: and under the held item's name row");
+            assert!(anchor.y < stack.name_y, "{w}x{h}: clear of the held item's name and vitals");
             assert!((anchor.x - (vp.x + vp.width / 2.0)).abs() < 0.01, "{w}x{h}: centred");
             assert!(wrap_w <= vp.width - 32.0 || wrap_w == 160.0, "{w}x{h}: it wraps inside the viewport");
         }
@@ -3546,6 +3462,11 @@ mod plan_hint_tests {
     fn plan_hint_warns_about_the_wall_overload() {
         assert!(plan_hint_text(true).contains("WALL"), "wall aim warns about hanging");
         assert!(plan_hint_text(false).contains("Right-click the ground"));
+        assert!(held_plan_hint(true, true, false).contains("wall"));
+        assert!(held_plan_hint(false, true, false).contains("tap Place"));
+        assert!(held_plan_hint(false, true, true).contains("Steps"));
+        assert!(held_plan_hint(true, true, true).contains("wall"));
+        assert_eq!(held_plan_hint(false, false, true), plan_hint_text(false));
     }
 }
 
@@ -3570,7 +3491,7 @@ mod phone_placement_tests {
         ctx.set_pixels_per_point(PPP);
         for _ in 0..6 {
             let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
-            ctx.run(input, |ctx| draw(ctx, &viewport));
+            let _ = ctx.run_ui(input, |ui| draw(ui.ctx(), &viewport));
         }
         ctx.memory(|m| m.area_rect(id)).unwrap_or_else(|| panic!("{id:?} was never drawn"))
     }
@@ -3624,7 +3545,8 @@ mod phone_placement_tests {
     /// "Foundation isn't! Railway Station : fill underneath". The toast now sits over the name row.
     #[test]
     fn the_toast_never_covers_the_held_items_name() {
-        let inventory = Inventory::new();
+        let mut inventory = Inventory::new();
+        inventory.set_slot(0, Some(crate::item::ItemStack::new_block(crate::block::STONE, 12)));
         let registry = BlockRegistry::new();
         for (screen, ppp) in [(egui::vec2(1920.0, 1028.0), 1.0), (egui::vec2(1280.0, 720.0), 1.0), (SCREEN, PPP), (egui::vec2(640.0, 360.0), 2.0)] {
             let ctx = egui::Context::default();
@@ -3632,7 +3554,8 @@ mod phone_placement_tests {
             let viewport = ViewportRect::full((screen.x * ppp) as u32, (screen.y * ppp) as u32);
             for _ in 0..4 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
-                ctx.run(input, |ctx| {
+                let _ = ctx.run_ui(input, |ui| {
+                    let ctx = ui.ctx();
                     draw_block_name(ctx, &viewport, 0, &inventory, 0, &registry);
                     draw_toast_box(ctx, crate::plan::placement_check_message(crate::plan::PlacementCheck::NotFlat));
                 });

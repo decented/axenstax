@@ -413,6 +413,26 @@ fn leave_labels() -> [String; 4] {
 }
 
 #[test]
+fn pause_keeps_the_sky_behind_a_full_backdrop_and_marks_the_selected_difficulty() {
+    for size in [ONEPLUS_LANDSCAPE, PIXEL_LANDSCAPE, egui::vec2(768.0, 552.0), DESKTOP] {
+        let mut rig = PauseRig::new(size, false);
+        for _ in 0..4 {
+            rig.frame(Vec::new());
+            assert!(rig.output.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r) if r.fill == PAUSE_SHADE
+                    && r.rect.intersect(s.clip_rect).contains_rect(screen_of(size).shrink(1.0)))
+            }), "the background shrank at {size:?}");
+        }
+        rig.reveal("Normal");
+        let normal = placed(&rig.output, "Normal").unwrap().0;
+        assert!(rig.output.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains_rect(normal)
+                && r.stroke == egui::Stroke::new(2.0_f32, brand::LANTERN))
+        }), "no selection outline at {size:?}");
+    }
+}
+
+#[test]
 fn every_leave_button_of_the_pause_menu_is_on_screen_with_no_scrolling_on_every_phone_size() {
     for size in PHONES {
         let rig = PauseRig::new(size, false);
@@ -502,8 +522,13 @@ fn the_switch_to_creative_prompt_is_on_screen_on_every_phone_size() {
 fn a_trials_pause_menu_is_on_screen_on_every_phone_size() {
     for size in PHONES {
         let rig = PauseRig::new(size, true);
-        for label in ["Resume", "\u{21bb} Try Again", "\u{2190} Leave", "Controls"] {
+        for label in ["Resume", "Try Again", "Leave", "Controls"] {
             assert!(rig.on_screen(label), "{label:?} is not on the {size:?} screen: {:?}", texts(&rig.output));
+        }
+        for (label, outcome) in [("Try Again", PAUSE_TRY_AGAIN), ("Leave", PAUSE_LEAVE_TRIAL)] {
+            let mut touch = PauseRig::phone(size, true);
+            touch.touch_tap(label);
+            assert_eq!(touch.clicked, outcome, "tap {label} at {size:?}");
         }
     }
 }
@@ -1110,4 +1135,184 @@ fn the_difficulty_buttons_are_centred_under_their_label() {
         let middle = (left + right) / 2.0;
         assert!((middle - label.center().x).abs() < 12.0, "{size:?}: the row's middle {middle} is not under the label's {}", label.center().x);
     }
+}
+
+// The inset OnePlus screenshot, a short landscape phone, portrait and both
+// orientations of a 4:3 screen. All dimensions are in egui points.
+const CARD_SIZES: [egui::Vec2; 6] = [
+    egui::vec2(766.0, 360.0),
+    egui::vec2(640.0, 320.0),
+    SMALL_PORTRAIT,
+    egui::vec2(360.0, 480.0),
+    egui::vec2(768.0, 576.0),
+    egui::vec2(768.0, 1024.0),
+];
+
+struct CardRig<F> {
+    ctx: egui::Context,
+    size: egui::Vec2,
+    output: egui::FullOutput,
+    draw: F,
+}
+
+impl<F: FnMut(&egui::Context)> CardRig<F> {
+    fn new(size: egui::Vec2, draw: F) -> Self {
+        let ctx = phone_ctx();
+        force_compact(&ctx, true);
+        let mut rig = Self { ctx, size, output: Default::default(), draw };
+        rig.play(Vec::new());
+        rig
+    }
+
+    fn play(&mut self, frames: Vec<Vec<egui::Event>>) {
+        for events in frames.into_iter().chain(std::iter::repeat_n(Vec::new(), 16)) {
+            let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
+            self.output = self.ctx.run(input, &mut self.draw);
+        }
+    }
+
+    fn visible(&self, text: &str) -> bool {
+        let safe = crate::ui_safe_area::safe_rect(screen_of(self.size));
+        placed(&self.output, text).is_some_and(|(label, clip)| safe.contains_rect(label) && clip.contains_rect(label))
+    }
+
+    fn centre(&self, text: &str) -> egui::Pos2 {
+        assert!(self.visible(text), "{text:?} clipped at {:?}: {:?}", self.size, texts(&self.output));
+        placed(&self.output, text).unwrap().0.center()
+    }
+
+    fn tap(&mut self, text: &str) {
+        self.play(touch_events::tap(self.centre(text)));
+    }
+
+    fn reach_bottom(&mut self, target: &str, pinned: &str) {
+        let header = self.centre(pinned);
+        for _ in 0..18 {
+            if self.visible(target) {
+                return;
+            }
+            let start = egui::pos2(self.size.x * 0.5, self.size.y * 0.77);
+            self.play(touch_events::drag(start, start - egui::vec2(0.0, self.size.y * 0.32), 10));
+            assert!(header.distance(self.centre(pinned)) < 1.0, "{pinned:?} moved while scrolling");
+        }
+        panic!("could not reach {target:?} at {:?}: {:?}", self.size, texts(&self.output));
+    }
+}
+
+#[test]
+fn controls_field_guide_scrolls_with_the_table_and_got_it_stays_tappable() {
+    let bindings = crate::keybindings::Bindings::defaults();
+    for size in CARD_SIZES {
+        let mut dismissed = false;
+        let mut rig = CardRig::new(size, |ctx| {
+            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings);
+        });
+        let button = rig.centre("Got it");
+        assert!(button.y < size.y * 0.25);
+        rig.centre("Left thumb stick");
+        rig.tap("Survival field guide");
+        rig.centre("Gather wood, make a crafting table and tools, then find stone and food.");
+        rig.reach_bottom("Chat button (top left)", "Got it");
+        rig.tap("Got it");
+        assert!(dismissed, "the pinned button did not dismiss Controls at {size:?}");
+    }
+}
+
+#[test]
+fn create_actions_are_reachable_above_the_normal_and_blank_canvas_forms() {
+    for size in CARD_SIZES {
+        for (world, button) in [("normal", "Create & Play"), ("flat", "Cancel")] {
+            let mut kind = world.to_string();
+            let (mut ground, mut time) = ("water".to_string(), "cycle".to_string());
+            let (mut creative, mut commands, mut mobs, mut depth, mut pace) = (false, true, false, 3, 2);
+            let mut action = PanelAction::None;
+            let mut rig = CardRig::new(size, |ctx| {
+                match draw_create_dialog(
+                    ctx, "Orchard", "4321", &mut creative, &mut commands, &mut kind,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace,
+                ) {
+                    DialogResult::Confirm(name, seed) => {
+                        assert_eq!((name.as_str(), seed.as_str()), ("Orchard", "4321"));
+                        action = PanelAction::Confirm;
+                    }
+                    DialogResult::Cancel => action = PanelAction::Dismiss,
+                    DialogResult::Update(_, _) => {}
+                }
+            });
+            rig.centre("Create New World");
+            rig.centre("World name (blank for auto-name)");
+            rig.centre("Seed (blank for random)");
+            rig.centre("Create & Play");
+            rig.centre("Cancel");
+            rig.reach_bottom("Commands", button);
+            rig.tap(button);
+            assert!(action == if world == "flat" { PanelAction::Dismiss } else { PanelAction::Confirm });
+            assert_eq!(kind, world, "a drag selected a different world type");
+            assert_eq!((creative, commands, mobs, depth, pace), (false, true, false, 3, 2));
+        }
+    }
+}
+
+#[test]
+fn wardrobe_actions_scroll_under_back_and_a_tap_returns_to_pause() {
+    let cells: Vec<_> = (1..=8).map(|id| WardrobeCell {
+        id,
+        name: format!("Traveller {id}"),
+        tex: egui::TextureId::Managed(0),
+        equipped: id == 1,
+        minecraft_handle: None,
+        arm_model: Default::default(),
+    }).collect();
+    for size in CARD_SIZES {
+        let mut state = SkinPanelState { open: true, selected: Some(1), ..Default::default() };
+        let mut action = SkinPanelAction::None;
+        let mut rig = CardRig::new(size, |ctx| {
+            let next = draw_skin_panel(ctx, &mut state, &cells);
+            if next != SkinPanelAction::None {
+                action = next;
+            }
+        });
+        rig.reach_bottom("Pink", "Back");
+        rig.tap("Back");
+        assert_eq!(action, SkinPanelAction::Back);
+    }
+}
+
+#[test]
+fn back_from_a_pending_import_cancels_it_before_leaving_your_look() {
+    for importing in [true, false] {
+        let mut state = SkinPanelState {
+            open: true, mc_import_open: importing, mc_import_busy: importing, ..Default::default()
+        };
+        let mut action = SkinPanelAction::None;
+        let mut rig = CardRig::new(SMALL_LANDSCAPE, |ctx| {
+            let next = draw_skin_panel(ctx, &mut state, &[]);
+            if next != SkinPanelAction::None {
+                action = next;
+            }
+        });
+        rig.centre(if importing { "Cancel" } else { "Back" });
+        rig.play(vec![vec![egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]]);
+        assert_eq!(action, if importing { SkinPanelAction::CancelMcImport } else { SkinPanelAction::Back });
+    }
+}
+
+#[test]
+fn a_world_description_prompt_belongs_to_its_original_world() {
+    let mut state = MenuState::new();
+    let edit = |world_idx, description: &str| MenuDialog::Edit {
+        world_idx, name: "Garden".to_owned(), description: description.to_owned(),
+    };
+    state.dialog = edit(0, "Home");
+    let owner = prompt_screen(&state);
+    state.dialog = edit(0, "Flowers");
+    assert_eq!(prompt_screen(&state), owner);
+    state.dialog = edit(1, "Flowers");
+    assert_ne!(prompt_screen(&state), owner);
 }

@@ -1704,14 +1704,26 @@ pub fn cards_in(category: RecipeCategory) -> impl Iterator<Item = &'static Recip
     CATALOGUE.iter().filter(move |c| c.category == category)
 }
 
-/// Case-insensitive name substring search.
+/// Explore and the Recipe Book share this filter. A builder searching for
+/// "wood" should find Oak Log and Birch Planks even though neither name
+/// contains that word. The query has already been trimmed and lowercased.
+pub(crate) fn matches_search(label: &str, item: &Item, query: &str) -> bool {
+    query.is_empty()
+        || label.to_lowercase().contains(query)
+        || (query == "wood"
+            && (crate::crafting::species_dependent_output(item)
+                || matches!(item, Item::Block(block::OAK_SIGN))
+                || crate::crafting::is_logish_slot(CraftSlot::from_item(item))))
+}
+
+/// Case-insensitive recipe search by name or output material.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn search(query: &str) -> Vec<&'static RecipeCard> {
     let q = query.trim().to_lowercase();
     if q.is_empty() {
         return Vec::new();
     }
-    CATALOGUE.iter().filter(|c| c.name.to_lowercase().contains(&q)).collect()
+    CATALOGUE.iter().filter(|c| matches_search(&c.name, &c.output.item, &q)).collect()
 }
 
 /// Does an inventory item satisfy this ingredient (honouring fuzzy sets)?
@@ -1769,7 +1781,11 @@ pub fn craftable_now(inv: &Inventory) -> Vec<&'static RecipeCard> {
 /// wherever that still makes the card's own output (`crafting::affordable_grid`;
 /// a tree-specific card such as an Oak Fence Post is not).
 pub fn can_craft(inv: &Inventory, card: &RecipeCard) -> bool {
-    card.ingredients.iter().all(|ing| available(inv, ing) >= ing.count as u32)
+    // A fuzzy bill alone can name the wrong result. A birch log meets
+    // "Any Log" but makes Birch Planks, so check the grid for such cards.
+    let needs_species = crate::crafting::species_dependent_output(&card.output.item)
+        && card.ingredients.iter().any(|ing| ing.fuzzy.is_some());
+    (!needs_species && card.ingredients.iter().all(|ing| available(inv, ing) >= ing.count as u32))
         || crate::crafting::affordable_grid(inv, &card.example_grid).is_some()
 }
 
@@ -1991,6 +2007,11 @@ mod tests {
         inv.set_slot(0, Some(ItemStack::new_block(block::OAK_LOG, 1)));
         let names: Vec<_> = craftable_now(&inv).iter().map(|c| c.name.clone()).collect();
         assert!(names.contains(&"Oak Planks".to_string()), "log should afford planks: {names:?}");
+        inv.set_slot(0, Some(ItemStack::new_block(block::BIRCH_LOG, 1)));
+        assert!(can_craft(&inv, card_named("Birch Planks")));
+        assert!(!can_craft(&inv, card_named("Oak Planks")));
+        inv.set_slot(0, Some(ItemStack::new_material(MaterialId::SeasonedLog, 1)));
+        assert!(can_craft(&inv, card_named("Oak Planks")));
 
         // Two planks afford Sticks (count threshold honoured: one plank doesn't).
         let mut inv1 = Inventory::new();

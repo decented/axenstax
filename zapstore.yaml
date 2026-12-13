@@ -1,0 +1,16 @@
+# Use the signed arm64 release built by tools/packaging/android/build-apk.sh.
+repository: https://github.com/decented/axenstax
+release_source: ./tools/packaging/android/out/axenstax.apk
+name: Axe'n'Stax
+summary: An open, self-hostable voxel sandbox
+description: |
+  Explore a block world you own. Find shelter, light a campfire and build a home.
+  Bring a mill to life and see what changes when the whole village has enough.
+  Leave a Plan for the next builder, or use one to put a bridge across the river.
+
+  Play on your own or build with friends in a world you host.
+license: MIT
+website: https://github.com/decented/axenstax
+tags: [game, multiplayer, nostr, sandbox, voxel]
+icon: ./tools/packaging/icons/icon-512.png
+metadata_sources: [github]

@@ -13,7 +13,7 @@
 //! - **Web:** `window.prompt()` at request time. It blocks the page, so the answer is
 //!   there on the very next poll (the same frame, since callers poll right after
 //!   asking): the same behaviour as before this broker existed.
-//! - **Android:** a dark AlertDialog with a one-line EditText, shown by
+//! - **Android:** an AlertDialog with a single-line or multiline EditText, shown by
 //!   `AxenstaxActivity.showTextPrompt` over JNI (`android_jni.rs`). The game thread
 //!   never waits for it: it asks, then polls a synchronized field on the activity,
 //!   and only while a prompt is open.
@@ -56,6 +56,8 @@ pub enum PromptKind {
     Chat,
     /// Plain text: a seed, a room code, an npub. No capitals, no suggestions.
     Plain,
+    /// A private draft that can contain line breaks. Enter adds a line.
+    Multiline,
 }
 
 impl PromptKind {
@@ -66,6 +68,7 @@ impl PromptKind {
             PromptKind::Name => 0,
             PromptKind::Chat => 1,
             PromptKind::Plain => 2,
+            PromptKind::Multiline => 3,
         }
     }
 
@@ -104,6 +107,66 @@ pub fn field_max_chars(caption: &str) -> usize {
         "World name" | "Rename skin" => NAME_MAX_CHARS,
         "Minecraft username" => MC_USERNAME_MAX_CHARS,
         _ => TEXT_MAX_CHARS,
+    }
+}
+
+/// Fields with an explicit publication step. The key names a field within
+/// the live editor, never the contents of the player's draft.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum DraftField {
+    WorldDescription,
+    Sign((i32, i32, i32)),
+    BookPage(usize),
+    BookTitle,
+    PlanCapture(usize),
+    PlanCopy(usize),
+}
+
+impl DraftField {
+    fn spec(self) -> (&'static str, PromptKind, usize) {
+        match self {
+            Self::WorldDescription => ("Edit description", PromptKind::Multiline, TEXT_MAX_CHARS),
+            Self::Sign(_) => ("Edit sign", PromptKind::Multiline, crate::sign::SIGN_MAX_CHARS),
+            Self::BookPage(_) => ("Edit page", PromptKind::Multiline, crate::book::PAGE_MAX_CHARS),
+            Self::BookTitle => ("Edit title", PromptKind::Plain, crate::book::TITLE_MAX_CHARS),
+            Self::PlanCapture(_) | Self::PlanCopy(_) => ("Edit Plan name", PromptKind::Plain, crate::plan_claim::PLAN_NAME_CHARS),
+        }
+    }
+
+    /// Android only. A returned answer changes the editor's buffer. It
+    /// never presses Done, Sign, Confirm, Save or Name your copy.
+    pub(crate) fn edit(self, ui: &mut egui::Ui, buf: &mut String) -> bool {
+        let (label, _, _) = self.spec();
+        let tapped = ui.add(egui::Button::new(label).min_size(egui::vec2(120.0, 44.0))).clicked();
+        let changed = with_broker(|b| b.draft(self, buf, tapped)).unwrap_or(false);
+        if !buf.is_empty() {
+            ui.add(egui::Label::new(buf.as_str()).wrap());
+        }
+        changed
+    }
+}
+
+/// A short window must still reach the page controls and publication
+/// buttons after a long draft is pasted or a narrow screen wraps its text.
+pub(crate) fn editor_window<'a>(ctx: &egui::Context, title: impl Into<egui::WidgetText>) -> egui::Window<'a> {
+    let bounds = ctx.content_rect();
+    let width = (bounds.width() - 32.0).clamp(96.0, 400.0);
+    let height = (bounds.height() - 72.0).max(60.0);
+    egui::Window::new(title)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .constrain_to(bounds)
+        .default_width(width)
+        .max_size(egui::vec2(width, height))
+        .resizable(false)
+        .collapsible(false)
+        .vscroll(true)
+}
+
+/// Opening another draft is a new owner even if the editor, site and
+/// starting text are identical and there was no intervening frame.
+pub(crate) fn invalidate_draft() {
+    if cfg!(target_os = "android") {
+        with_broker(|b| b.invalidate_draft());
     }
 }
 
@@ -282,6 +345,43 @@ impl<B: PromptBackend> PromptBroker<B> {
         if let Some(Some(text)) = self.take_if(&key, |ticket| ticket.initial == *buf) {
             *buf = text;
         }
+    }
+
+    fn invalidate_draft(&mut self) {
+        if self.open.as_ref().is_some_and(|t| t.key.starts_with("draft:")) {
+            // The platform still owns its dialog. Drain it as usual, but
+            // the ticket can never match this new editing session.
+            self.owner.entry = self.owner.entry.wrapping_add(1);
+        }
+        if self.answer.as_ref().is_some_and(|(t, _)| t.key.starts_with("draft:")) {
+            self.answer = None;
+        }
+    }
+
+    fn draft(&mut self, field: DraftField, buf: &mut String, tapped: bool) -> bool {
+        let key = format!("draft:{field:?}");
+        let (label, kind, cap) = field.spec();
+        if tapped {
+            // Android counts UTF-16 units. Preserve the prefill, including
+            // supplementary characters and older descriptions over the cap.
+            self.request(&key, label, buf, kind, cap.max(buf.encode_utf16().count()));
+        }
+        let Some(Some(answer)) = self.take_if(&key, |ticket| ticket.initial == *buf) else {
+            return false;
+        };
+        if answer == *buf {
+            return false;
+        }
+        let limit = if field == DraftField::WorldDescription { cap.max(buf.chars().count()) } else { cap };
+        let answer: String = answer.chars()
+            .filter(|&c| kind == PromptKind::Multiline || !matches!(c, '\r' | '\n'))
+            .take(limit)
+            .collect();
+        if answer == *buf {
+            return false;
+        }
+        *buf = answer;
+        true
     }
 
     /// Move a closed prompt's answer (or a gone prompt's cancel) out of the

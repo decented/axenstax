@@ -61,11 +61,12 @@ impl Default for WindmillView {
 ///
 /// One or two short, UK-English lines, no money/earning words — a kid
 /// looking at a device sees what it's doing without opening anything.
-pub fn power_hover_text(
+fn power_hover_for(
     device: &PowerDeviceData,
     block: BlockId,
     fed: bool,
     windmill: WindmillView,
+    touch: bool,
 ) -> String {
     match device.kind {
         PowerDeviceKind::SteamGenerator => {
@@ -80,6 +81,8 @@ pub fn power_hover_text(
                     line.push_str(&format!(" (+ {queued} more)"));
                 }
                 line
+            } else if touch {
+                "Steam · Tap Place with fuel".into()
             } else {
                 "Steam Generator — cold. Right-click with fuel.".to_string()
             }
@@ -96,6 +99,8 @@ pub fn power_hover_text(
         PowerDeviceKind::HandCrank => {
             if device.charge > 0 {
                 format!("Hand Crank — turning, {} s left", ceil_secs(device.charge))
+            } else if touch {
+                "Hand Crank · Tap Place".into()
             } else {
                 "Hand Crank — still. Right-click to crank.".to_string()
             }
@@ -249,19 +254,31 @@ pub fn draw_power_hover_label(
     windmill: WindmillView,
     registry: &BlockRegistry,
 ) {
-    let text = power_hover_text(device, block, fed, windmill);
+    let text = power_hover_for(device, block, fed, windmill, crate::touch_input::is_touch_device());
     let _ = registry; // reserved for future item-name display (unused today)
     draw_hover_lines(ctx, viewport, player_index, &text);
 }
 
+/// Preserve the seat's own heading. A guest has no power reading.
+fn touch_lines(text: &str) -> String {
+    match text.split_once('\n') {
+        Some((title, BLOOMERY_LINE)) => format!("{title}\nFuel above · Ingots below"),
+        Some((title, GAS_WORKS_LINE)) => format!("{title}\nFuel in chest above"),
+        _ => text.to_owned(),
+    }
+}
+
 /// The label itself: the first line as a heading, the rest below it.
 fn draw_hover_lines(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, text: &str) {
-    let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 150.0,
-        viewport.y as f32 + viewport.height as f32 / 3.0,
-    );
+    if crate::touch_input::is_touch_device() {
+        crate::hud_ui::touch_trial::draw(ctx, viewport, touch_lines(text));
+        return;
+    }
+    let view = crate::craft_ui::viewport_points(ctx, viewport);
     egui::Area::new(egui::Id::new(("power_hover", player_index)))
-        .fixed_pos(panel_origin)
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(view.center_top() + egui::vec2(0.0, view.height() / 3.0))
+        .constrain_to(view)
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -293,8 +310,32 @@ mod tests {
     use super::*;
     use crate::meta::Facing;
 
+    // These assertions exercise desktop wording irrespective of any
+    // concurrent test changing the device's touch flag.
+    fn power_hover_text(device: &PowerDeviceData, block: BlockId, fed: bool, windmill: WindmillView) -> String {
+        power_hover_for(device, block, fed, windmill, false)
+    }
     fn dev(kind: PowerDeviceKind) -> PowerDeviceData {
         PowerDeviceData::new(kind, Facing::North)
+    }
+
+    #[test]
+    fn touch_labels_name_place_and_keep_the_guests_view() {
+        for (kind, block) in [
+            (PowerDeviceKind::HandCrank, crate::block::HAND_CRANK),
+            (PowerDeviceKind::SteamGenerator, crate::block::STEAM_GENERATOR),
+        ] {
+            let text = power_hover_for(&dev(kind), block, false, WindmillView::default(), true);
+            assert!(text.contains("Tap Place") && !text.contains("click"), "{text}");
+        }
+        for reading in [bloomery_hover_text, gas_works_hover_text] {
+            for state in [None, Some(false), Some(true)] {
+                let long = reading(state);
+                let short = touch_lines(&long);
+                assert_eq!(short.lines().next(), long.lines().next());
+                assert!(short.len() < long.len() && short.contains("above"));
+            }
+        }
     }
 
     #[test]

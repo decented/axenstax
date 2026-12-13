@@ -18,8 +18,8 @@ use crate::item::MaterialId;
 /// Number of cooking slots on a single campfire — one per top-face quadrant.
 pub const CAMPFIRE_SLOTS: usize = 4;
 
-/// Ticks of cooking time per item to reach the cooked variant. 200 ticks
-/// = 10 s @ 20 TPS — kid-patience-friendly per the spec.
+/// The machine phase runs once every four game ticks. At 20 TPS these
+/// 200 cooking steps take 40 seconds. All four slots advance together.
 pub const COOK_TICKS_PER_ITEM: u32 = 200;
 
 /// A single cooking slot on a campfire — either empty or holding a raw
@@ -39,17 +39,14 @@ pub struct CookSlot {
 /// State stored per-campfire in `World::block_entities`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct CampfireData {
-    /// Ticks of fuel remaining. 0 = unlit (the block must be
-    /// `CAMPFIRE_UNLIT`). Decrements by 1 per engine tick while
-    /// the block is `CAMPFIRE`. When 0 and the block is `CAMPFIRE`,
-    /// the tick transitions it to `CAMPFIRE_UNLIT`. When > 0 and the
-    /// block is `CAMPFIRE_UNLIT`, the tick transitions to `CAMPFIRE`
-    /// (lit).
+    /// Machine steps of fuel remaining. A lit block burns one per step
+    /// and goes out on the first step with none left. An unlit block
+    /// can store fuel until the player lights it.
     pub fuel_ticks: u32,
     /// Cooking slots — up to CAMPFIRE_SLOTS in flight at once.
     pub slots: [CookSlot; CAMPFIRE_SLOTS],
     /// Ticks of smoke remaining. Bumped when leaves are added as fuel
-    /// (Wave 28). Decrements every engine tick. While > 0 AND the
+    /// (Wave 28). Decrements every machine step. While > 0 AND the
     /// campfire is lit, the tick renders a CAMPFIRE_SMOKE pillar above.
     /// Defaulted via `#[serde(default)]` for backward-compat with
     /// pre-Wave-28 saves.
@@ -59,7 +56,7 @@ pub struct CampfireData {
     /// While `> 0`, the campfire is visually unlit (block-id stays
     /// CAMPFIRE_UNLIT) but accepts fuel without re-ignition: dropping
     /// a fuel item in flips it straight back to lit. After this
-    /// counter hits 0 (default `SMOULDER_TICKS` = 600 = 30 s @ 20 TPS),
+    /// counter hits 0 (default `SMOULDER_TICKS` = 600 steps),
     /// the campfire is fully cold and requires friction or flint-
     /// and-steel to relight. Defaulted via `#[serde(default)]`.
     #[serde(default)]
@@ -75,8 +72,7 @@ pub struct CampfireData {
     pub raid_warning_active: bool,
 }
 
-/// Default smoulder duration after fuel runs out — 30 in-game seconds
-/// at 20 TPS. Tunable post-playtest per Spec 30 Open Question 1.
+/// The fire stays warm for two minutes at five machine steps per second.
 pub const SMOULDER_TICKS: u32 = 600;
 
 impl CampfireData {
@@ -120,9 +116,7 @@ impl CampfireData {
         None
     }
 
-    /// Add fuel ticks. Saturating add — overflow at u32::MAX is fine
-    /// (it would take ~6 years of in-game time to overflow, far past
-    /// any session).
+    /// Add fuel, saturating at the largest representable reserve.
     pub fn add_fuel(&mut self, ticks: u32) {
         self.fuel_ticks = self.fuel_ticks.saturating_add(ticks);
     }
@@ -170,39 +164,34 @@ pub fn friction_seed(tick: u64, cell: (i32, i32, i32)) -> u64 {
         ^ (cell.2 as u64).wrapping_mul(83492791)
 }
 
-/// Burn-time per fuel item, in 20-TPS ticks. Returns `None` if the
-/// material/block isn't a recognised fuel. Fuel ladder (Wave 17 + 29):
-/// leaves 1 s / sticks 2 s / green log 30 s (a legacy GreenLog stack, or any
-/// species' log block: a log is fresh wood) / planks 12 s / seasoned log 60 s
-/// / coal 240 s / kiln-dried log 120 s.
+/// Burn time in machine steps, or `None` for non-fuels. The original
+/// multiples of 20 are stored values. Each 20 lasts four seconds.
 pub fn fuel_value(material: Option<MaterialId>, block: Option<BlockId>) -> Option<u32> {
     if let Some(b) = block {
         return match b {
             // Every species' leaves and planks burn like oak's: mining and
             // chopping now give each tree its own blocks.
-            b if block::is_any_leaves(b) => Some(20),    // 1 s — fastest kindling
-            b if block::is_any_planks(b) => Some(12 * 20),   // 12 s — light fuel
+            b if block::is_any_leaves(b) => Some(20),       // 4 s
+            b if block::is_any_planks(b) => Some(12 * 20),  // 48 s
             // Logs keep their tree type (2026-11-15): mining drops the
             // species' log block, and a log block is fresh (green) wood in
-            // every species: 30 s and smoky, the same as a legacy GreenLog
-            // stack. (It used to be a 60 s clean oak-log arm; that made
-            // seasoning pointless once the drop became the block.)
-            b if block::is_any_log_block(b) => Some(30 * 20), // 30 s — fresh-cut
+            // every species, smoky like a legacy GreenLog stack.
+            b if block::is_any_log_block(b) => Some(30 * 20), // 2 min
             // Wooden slabs, stairs, doors, trapdoors and gates burn too.
             b => crate::building_variants::fuel_ticks(b),
         };
     }
     if let Some(m) = material {
         return match m {
-            MaterialId::Stick => Some(2 * 20),    // 2 s — kindling+
-            MaterialId::Coal => Some(240 * 20),   // 240 s — premium fuel
+            MaterialId::Stick => Some(2 * 20),    // 8 s on a lit fire
+            MaterialId::Coal => Some(240 * 20),   // 16 min
             // Wave 29 — log seasoning ladder. Green wood burns short +
             // smokes (see is_smoky_fuel); seasoned burns clean; kiln-dried
             // burns premium. The fuel-value table is the single source of
             // truth — Spec 20 Furnace will read it the same way.
-            MaterialId::GreenLog => Some(30 * 20),       // 30 s — fresh-cut, half a seasoned burn
-            MaterialId::SeasonedLog => Some(60 * 20),    // 60 s — same as old oak-log block-item
-            MaterialId::KilnDriedLog => Some(120 * 20),  // 120 s — kiln output (future production)
+            MaterialId::GreenLog => Some(30 * 20),       // 2 min
+            MaterialId::SeasonedLog => Some(60 * 20),    // 4 min
+            MaterialId::KilnDriedLog => Some(120 * 20),  // 8 min
             _ => None,
         };
     }
@@ -219,10 +208,8 @@ pub fn is_smoky_fuel(material: Option<MaterialId>, block: Option<BlockId>) -> bo
         || matches!(material, Some(MaterialId::GreenLog))
 }
 
-/// Smoke ticks added when a single green log (a log block of any species, or
-/// a legacy GreenLog stack) is burned as fuel. 1200 ticks
-/// = 60 s — 2× the log's 30 s burn so the smoke beacon outlives the flame,
-/// matching the precedent of leaves (1 s burn / 3 s smoke).
+/// A green log adds four minutes to the smoke reserve, twice its burn
+/// time. The smoke pillar is only visible while the fire is lit.
 pub const SMOKE_TICKS_PER_GREEN_LOG: u32 = 1200;
 
 /// Map a raw input material to its cooked / baked variant. Returns
@@ -273,9 +260,7 @@ pub struct CampfireTickOutcome {
     pub smoke_state: SmokeState,
 }
 
-/// How many engine ticks of smoke each OAK_LEAVES fuel-add grants. Leaves
-/// burn for ~1 s (20 ticks) but smoke lingers ~3 s (60 ticks) so the
-/// signal is actually readable.
+/// Leaves burn for four seconds and add twelve seconds to the smoke reserve.
 pub const SMOKE_TICKS_PER_LEAF: u32 = 60;
 
 /// Height of the smoke pillar in blocks above the campfire.
@@ -483,7 +468,7 @@ pub fn nearest_lit_campfire(
     best
 }
 
-/// Advance one campfire's state by one tick. Pure function: takes the
+/// Advance one campfire's state by one machine step. Pure function: takes the
 /// data mutably, returns the block-change decision. Callers iterate
 /// `world.block_entities` and apply the returned changes via
 /// `world.set_block` + the broadcast path.
@@ -493,14 +478,9 @@ pub fn nearest_lit_campfire(
 ///   fuel by 1; advance each non-empty slot's cook_progress by 1
 ///   (capped at COOK_TICKS_PER_ITEM).
 /// - If the block is `CAMPFIRE` (lit) and `fuel_ticks == 0`: extinguish
-///   to `CAMPFIRE_UNLIT`. The block stays unlit until the player
-///   friction-ignites or uses flint+steel.
+///   to `CAMPFIRE_UNLIT`. During smoulder, adding fuel relights it.
 /// - If the block is `CAMPFIRE_UNLIT`: fuel reserves DO NOT burn down
-///   and cooking does NOT progress. **Adding fuel does not auto-ignite**
-///   — players must friction-ignite (stick) or use flint+steel to
-///   start the fire. (Pre-2026-05-19 the unlit branch auto-lit on
-///   fuel-add, which made friction unreachable + sticks were
-///   silently consumed as 2-s fuel.)
+///   and cooking does NOT progress. A cold fire needs fuel and ignition.
 pub fn tick_one(data: &mut CampfireData, current_block: BlockId) -> CampfireTickOutcome {
     let mut block_change = None;
     // Track smoke before/after to decide On/Off/NoChange. Smoke is
@@ -563,8 +543,7 @@ mod tests {
         assert_eq!(fuel_value(None, Some(block::OAK_LEAVES)), Some(20));
         assert_eq!(fuel_value(Some(MaterialId::Stick), None), Some(40));
         assert_eq!(fuel_value(None, Some(block::OAK_PLANKS)), Some(240));
-        // A log block is fresh wood: 30 s (it was a clean 60 s before logs kept
-        // their tree type, which made seasoning pointless).
+        // A log block is fresh wood with half the burn of a seasoned log.
         assert_eq!(fuel_value(None, Some(block::OAK_LOG)), Some(600));
         assert_eq!(fuel_value(Some(MaterialId::Coal), None), Some(4800));
     }
@@ -586,9 +565,7 @@ mod tests {
 
     #[test]
     fn fuel_value_for_three_log_materials() {
-        // Wave 29 — log seasoning ladder. Green burns half a seasoned;
-        // seasoned matches the legacy block-item value (60 s); kiln-dried
-        // burns 2× seasoned.
+        // Each step up the seasoning ladder doubles the burn time.
         assert_eq!(fuel_value(Some(MaterialId::GreenLog), None), Some(30 * 20));
         assert_eq!(fuel_value(Some(MaterialId::SeasonedLog), None), Some(60 * 20));
         assert_eq!(fuel_value(Some(MaterialId::KilnDriedLog), None), Some(120 * 20));
@@ -630,8 +607,7 @@ mod tests {
 
     #[test]
     fn smoke_ticks_per_green_log_constant_outlives_burn() {
-        // Green logs burn 30 s = 600 ticks; the constant is 1200 (60 s)
-        // so smoke outlives the flame — matches the leaves precedent.
+        // Green logs burn for 600 machine steps and add 1200 steps of smoke.
         assert!(SMOKE_TICKS_PER_GREEN_LOG > fuel_value(Some(MaterialId::GreenLog), None).unwrap());
     }
 

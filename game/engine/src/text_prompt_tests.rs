@@ -194,8 +194,8 @@ fn field_kinds_follow_their_captions() {
     assert_eq!(PromptKind::for_field("Rename skin"), PromptKind::Name);
     assert_eq!(PromptKind::for_field("Seed (optional)"), PromptKind::Plain);
     assert_eq!(PromptKind::for_field("Minecraft username"), PromptKind::Plain);
-    let codes = [PromptKind::Name.code(), PromptKind::Chat.code(), PromptKind::Plain.code()];
-    assert_eq!(codes, [0, 1, 2], "AxenstaxActivity's KIND_* constants");
+    let codes = [PromptKind::Name.code(), PromptKind::Chat.code(), PromptKind::Plain.code(), PromptKind::Multiline.code()];
+    assert_eq!(codes, [0, 1, 2, 3], "AxenstaxActivity's KIND_* constants");
 }
 
 // ── Rule 5: a prompt belongs to the screen that asked ──────────────────────────
@@ -547,4 +547,113 @@ fn every_join_text_field_shares_the_one_4096_cap() {
     assert_eq!(field_max_chars("Room code"), 4096);
     assert_eq!(field_max_chars("Server address"), 4096);
     assert_eq!(field_max_chars("World name"), NAME_MAX_CHARS, "name fields keep their short cap");
+}
+
+#[test]
+fn a_native_draft_answer_changes_only_its_original_field_once() {
+    let mut b = PromptBroker::new(Fake::new());
+    let mut page = String::from("Once");
+    let edit = DraftField::BookPage(3);
+    assert!(!b.draft(edit, &mut page, true));
+    b.backend.next = PromptPoll::Answered(Some("Once\n\nupon a time…".into()));
+    for other in [
+        DraftField::BookPage(4),
+        DraftField::BookTitle,
+        DraftField::Sign((3, 4, 5)),
+        DraftField::PlanCapture(0),
+        DraftField::PlanCopy(0),
+        DraftField::WorldDescription,
+    ] {
+        assert!(!b.draft(other, &mut page, false));
+        assert_eq!(page, "Once");
+    }
+    assert!(b.draft(edit, &mut page, false));
+    assert_eq!(page, "Once\n\nupon a time…");
+    page = "Once".into();
+    assert!(!b.draft(edit, &mut page, false));
+    assert_eq!(page, "Once");
+}
+
+#[test]
+fn closing_and_reopening_the_same_site_cannot_accept_a_held_or_late_draft() {
+    for field in [
+        DraftField::Sign((1, 2, 3)),
+        DraftField::BookPage(0),
+        DraftField::BookTitle,
+        DraftField::PlanCapture(0),
+        DraftField::PlanCopy(0),
+    ] {
+        for held in [true, false] {
+            let mut b = PromptBroker::new(Fake::new());
+            let mut buf = String::new();
+            assert!(!b.draft(field, &mut buf, true));
+            b.backend.next = PromptPoll::Answered(Some("Not for this draft".into()));
+            if held {
+                assert_eq!(b.take(CHAT_KEY), None);
+                assert!(b.answer.is_some());
+            }
+            b.invalidate_draft();
+            assert!(!b.draft(field, &mut buf, false));
+            assert!(buf.is_empty());
+            assert!(!b.is_open());
+            assert!(b.answer.is_none());
+            assert!(!b.draft(field, &mut buf, true));
+            b.backend.next = PromptPoll::Answered(Some("For this draft".into()));
+            assert!(b.draft(field, &mut buf, false));
+            assert_eq!(buf, "For this draft");
+        }
+    }
+}
+
+#[test]
+fn cancel_gate_change_and_replaced_text_never_overwrite_the_current_draft() {
+    let mut b = PromptBroker::new(Fake::new());
+    let mut buf = String::from("First");
+    let field = DraftField::Sign((1, 2, 3));
+    b.draft(field, &mut buf, true);
+    b.backend.next = PromptPoll::Answered(None);
+    assert!(!b.draft(field, &mut buf, false));
+    assert_eq!(buf, "First");
+    b.draft(field, &mut buf, true);
+    buf = "Second".into();
+    b.backend.next = PromptPoll::Answered(Some("Late".into()));
+    assert!(!b.draft(field, &mut buf, false));
+    assert_eq!(buf, "Second");
+    b.draft(field, &mut buf, true);
+    b.enter_screen(screen_id("writing disabled"));
+    b.backend.next = PromptPoll::Answered(Some("Late".into()));
+    assert!(!b.draft(field, &mut buf, false));
+    assert_eq!(buf, "Second");
+    assert!(ask(&mut b, CHAT_KEY));
+    b.invalidate_draft();
+    b.backend.next = PromptPoll::Answered(Some("This belongs to Chat".into()));
+    assert_eq!(b.take(CHAT_KEY), Some(Some("This belongs to Chat".into())));
+}
+
+#[test]
+fn private_editors_keep_their_character_caps_and_only_multiline_fields_keep_returns() {
+    for (field, kind, cap) in [
+        (DraftField::WorldDescription, PromptKind::Multiline, TEXT_MAX_CHARS),
+        (DraftField::BookPage(7), PromptKind::Multiline, crate::book::PAGE_MAX_CHARS),
+        (DraftField::Sign((4, 5, 6)), PromptKind::Multiline, crate::sign::SIGN_MAX_CHARS),
+        (DraftField::BookTitle, PromptKind::Plain, crate::book::TITLE_MAX_CHARS),
+        (DraftField::PlanCapture(0), PromptKind::Plain, crate::plan_claim::PLAN_NAME_CHARS),
+        (DraftField::PlanCopy(0), PromptKind::Plain, crate::plan_claim::PLAN_NAME_CHARS),
+    ] {
+        let mut b = PromptBroker::new(Fake::new());
+        let mut buf = "🌳".repeat(cap);
+        assert_eq!(field.spec().1, kind);
+        b.draft(field, &mut buf, true);
+        assert_eq!(b.backend.caps, [2 * cap], "no truncated UTF-16 prefill");
+        b.backend.next = PromptPoll::Answered(Some(buf.clone()));
+        assert!(!b.draft(field, &mut buf, false));
+        assert_eq!(buf.chars().count(), cap);
+        buf.clear();
+        b.draft(field, &mut buf, true);
+        assert_eq!(b.backend.caps[1], cap);
+        b.backend.next = PromptPoll::Answered(Some(format!("A\nB{}", "🌳".repeat(cap))));
+        assert!(b.draft(field, &mut buf, false));
+        assert_eq!(buf.chars().count(), cap);
+        assert_eq!(buf.contains('\n'), kind == PromptKind::Multiline);
+    }
 }

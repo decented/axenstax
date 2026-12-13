@@ -154,7 +154,7 @@ fn game_harness_trials_island_doorway_launches_a_trial_and_comes_back_to_it() {
             let path = format!("{dir}/island-hero-card.png");
             for _ in 0..2 {
                 st.renderer.render_view_to_png(&path, 0, |ctx, _| {
-                    crate::trials_island_ui::draw_card(ctx, card, tex);
+                    crate::trials_island_ui::draw_card(ctx, card, tex, false);
                 });
             }
         }

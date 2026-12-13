@@ -540,6 +540,14 @@ how-to are non-empty for every entry in `challenge_listing()`.
 **Add:** `"<token>" => ("<Satoshi's intro line>", "<Satoshi's hint line>"),`
 **Failure mode if omitted:** `every_trial_has_satoshi_voice` (test) **fails**
 — every bundled challenge token needs a non-empty intro + hint.
+Keep the tagline and objective labels usable with any input. If the spoken
+lines give controls, add a pair under the same token in
+`game/engine/src/scenario/touch.rs`. Name the buttons shown by
+`touch_input.rs` without assuming a side of the screen. If an editor needs a
+keyboard, say so on the card and in Steps. An input-independent story can
+share its existing lines. The `scenario::touch::tests` checks cover the
+gallery, the in-game lookup and the task list.
+
 A `Place` trial also gets an end line under its flower: add the token to
 `trial_satoshi_end` (same file). It is optional for other trials.
 **COMPLIANCE (checked by this same surface, and by `trials_lint`):** never

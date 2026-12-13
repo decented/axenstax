@@ -22,7 +22,7 @@ Download the latest release from **[Releases](https://github.com/decented/axenst
 | Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
 | Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
-**For 0.5.4 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. If you want to subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
+**For 0.5.5 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
@@ -68,11 +68,30 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## What changes in 0.5.4
+## What changes in 0.5.5
 
-**Use 0.5.4 on every player and host.** Protocol 120 cannot join previous
-versions. Back up worlds before the first save in format 89. Keep the backup
-if you want to go back to an older build.
+Phones and 4:3 tablets get more room to play. The movement stick stays clear of
+the hand-swap box. All nine hotbar slots have a clear tap target. Double-tap
+Jump in Creative to fly. In a Trial, tap **Steps** to see the objective and
+**Hide** to put it away. The inventory has searchable **Explore** and **Recipe
+Book** panels. Android uses the system keyboard for signs and books.
+
+Native autosaves now keep track of mined-out sections when you recover a
+world. Saving the recovered world clears the old blocks from the manual copy.
+Earlier autosaves can lack the information needed for this repair.
+
+When a signed-in visitor leaves, the host keeps their bag with the running
+world until the next save. A crash can still lose unsaved progress. Reopening
+the last complete save brings the chests and visitors' bags back together.
+Save before handing a world to another host.
+
+**Both 0.5.4 and 0.5.5 use protocol 120 and save format 89.** Earlier builds
+need updating before they can join. Back up worlds before their first save in
+format 89. Keep the backup if you might return to an older build.
+
+See the [phone and tablet checks](docs/test-sheets/2026-12-12-mobile.md).
+
+## What changed in 0.5.4
 
 A working mill can keep helping the town when the chest is full. Leave the
 wood for the next visitor, give them a Plan and see what they make of it.

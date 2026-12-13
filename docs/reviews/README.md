@@ -1,8 +1,68 @@
 # Bugs and gaps
 
-**12 December 2026 · Review of v0.5.1 (`74080d47`) and changes in 0.5.4**
+**12 December 2026 · Review of v0.5.1 (`74080d47`) and changes through 0.5.5**
 
 The [original review](2026-12-12-code-review.md) records the failure scenarios and source locations at that revision. The [design reading](2026-12-12-design-reading.md) links the transition to abundance to the [AAA roadmap](../roadmap.md). This register tracks what changed and where evidence is still needed. The merged release uses protocol **120** and save format **89**. Use matching clients and hosts. The two earlier builds that used protocol 119 had different packet layouts. Both are refused at join.
+
+## Phone and tablet review for 0.5.5
+
+The [device sheet](../test-sheets/2026-12-12-mobile.md) covers a new world,
+an upgrade and a second visit. The [rendering](../spec/03-rendering.md) and
+[gameplay](../spec/05-gameplay-systems.md) specs describe the shared layout
+and input rules.
+
+| ID | Evidence on 0.5.4 or during the 0.5.5 device review | Change and checks |
+|---|---|---|
+| M1 · High | On a 1536 × 1152 Android 14 emulator at 2× density, Sneak covered the ninth slot. Tapping the slot centre at (1184, 1072) left slot two selected. | Size the hotbar and action group together. Test the painted slots at their centres and edges in both orientations. |
+| M2 · High | On a Pixel 8 and OnePlus 8T the stick covered the other hand. View and Zoom sat over the map. Empty hands showed an extra label. The phones handled the left cut-out differently. | Apply the window edges once to drawing and input, move the stick clear of the swap control, place the map beside the corner controls and show Zoom only when usable. |
+| M3 · High | Commands off still allowed a touch prompt in a local test world. The first shortcut skipped a permission check. No message was sent. | Check at entry, reply and dispatch. Exercise the pending reply and direct command paths with a live game state. Keep applicable room and guardian notices visible. |
+| M4 · Medium | Reading the code showed a short Jump could fall between two simulation ticks. A second finger could replace a held action. | Exercise the gesture and tick paths separately, including an interrupted double-tap, focus loss and handover. |
+| M5 · Medium | Items below a short window and actions bound only to keys made parts of crafting, building and Trials difficult to reach. | Drive the panels with touch press, drag and lift. Check the ninth column, searches, cancelled prompts, scrollable Plan costs, Steps and the route back through each layer. |
+| M6 · High | In an early 0.5.5 build the OnePlus opened First Light on a picture. It took four swipes to reach Play. The game then asked a touch player to press H. A long objective occupied the view by the map. | Put the objective first and keep Play and How it works below the scrolling text. Open Steps on entry and keep a short progress line when hidden. Test a swipe ending on Play, a second press of Enter, the timed clock and the actions after finishing. |
+| M7 · Medium | On the phone, Back from a recipe could dismiss the bag as well. Searching for “wood” missed logs and planks. Some arrows and clothing icons appeared as missing glyphs. | Close the guide first. Match the material and the recipe ingredients. Draw the affected marks with shapes or item art and inspect them on a device. |
+| M8 · Medium | The Pause background ended early on the wide phone. The difficulty selection and some loading tips were hard to read. | Shade the whole surface and keep the controls inside its clear area. Outline the selected difficulty. Exercise every loading tip at several densities. |
+| M9 · High | After completing Quarry Run on the OnePlus, **Try again** aborted the test app. The GPU rejected a draw that referenced the destroyed postcard texture. | Submit the frame before releasing images. Read back a cached and a newly uploaded image on the last draw, then check that each was released. Complete the Trial and exercise both exits. |
+| M10 · Medium | After two digs in First Light, Steps showed two blocks while the compact counter still read 0/4. Quarry Run could open facing leaves with the stone pile off to the side. | Count each action beside its instruction. Name ordered single steps and keep whole-step totals in the card. Let the two introductory digs specify their first touch view. |
+| M11 · Medium | The phone suggested pressing F5. A tick was missing from the next task message. During the browser download, every tip lost text and the progress bar collapsed at 766 × 336, 580 × 320 and 640 × 280. | Eleven touch instructions cover mining, flying, movement, inventory and menus. The step message uses words. A compact browser header leaves room for the complete tip. [Chrome checks](../../tools/smoke/loading-screen.mjs) cover 26 cards at seven sizes including 4:3, short landscape, portrait and desktop. |
+| M12 · High | At the last step of First Light on the OnePlus, a hungry player aimed at the fire and tapped Place twice. Both porkchops were eaten, leaving nothing to cook. | Let the campfire take raw food before the eating action. Check a cold and a lit fire, a last possible cook, a refused visitor action, eating elsewhere and the event on collection. |
+| M13 · High | The same fire asked for a right click over the last three slots. It counted 20 fuel units per second although the machine spends five. Other target panels also used screen pixels as interface points. | Use the space beside the map for the next touch action. Keep an empty slot available for collection. A plank lasts about 48 seconds and a portion takes about 40. Check desktop scaling and the visitor view separately. |
+| M14 · Medium | Following a Plan put a material list over the touch controls. A drag beside a short line of text did nothing on a 765 × 344 point screen. Rail Rider left the rider holding a spare cart at the boarding step. | Show progress above play and scroll the full width of Steps to the final material. Name the empty slot before boarding. |
+| M15 · High | The dispenser, repair bench and some trade windows could leave world controls active. Back could pause behind a workstation. | Share the per-seat dialog check and dismiss one panel at a time. Test the visible dispenser and dropper mirrors on both sides of a connection and keep the site preview interactive. |
+| M16 · Medium | On a OnePlus 8T in First Light, rain overprinted the cooking percentage and collection prompt. The held planks hid the campfire under the crosshair. | Keep the rain tint and drops. Leave the touch message clear and move the held name left of the target on short screens. |
+| M17 · High | Touching the Trials island briefing could act on the world behind it. A held stick could carry a player straight past the doorway. | [Doorway controls](../../game/engine/src/touch_input.rs) stop movement on entry. Pause and a fresh stick drag remain available. [Layout tests](../../game/engine/src/trials_gallery_ui/layout_tests.rs) exercise scrolling and Play on phones and tablets. |
+
+World play on the devices uses an isolated offline package with its own data.
+Its native library and Java bytecode come from the APK under test. The package
+name, manifest and test certificate differ. Use the original signed APK to
+check updates. An emulator can verify layout and input. Measure frame times
+on hardware.
+
+## Verified 0.5.5
+
+The [device report](2026-12-12-mobile.md) records the Android survey and
+checks on the final signed APK. All 14 default gates passed, with 11,409
+Rust tests passed and 511 skipped. A further 32 native graphics tests
+passed. The Debian package supplied the verified Linux binary and four
+lobby renders. The unsigned Windows installer and portable game were
+checked by extraction on Linux.
+
+The packaged browser build passed world creation, save refusal, retry,
+cold reopen and two concurrent restores. Both restored copies kept
+distinct names and the original was preserved. The compressed client
+measured 5.70 MiB Brotli, 718.5 KiB over target.
+
+## Published 0.5.4
+
+The [release at `ea2df8a1`](https://github.com/decented/axenstax/releases/tag/v0.5.4)
+includes the tester branch. All 14 checks passed. Rust reported 11,308 passed,
+0 failed and 500 ignored. Five graphics cases and 30 Signet tests passed
+separately. The downloaded files matched the local packages and GitHub
+digests. Android used the existing signing certificate. The Windows files
+were checked by extraction on Linux. The extracted browser package passed
+offline, smoke, save refusal, retry and concurrent restore checks. Its Brotli
+size was 5.67 MiB, 690 KiB above target. Apt stayed unchanged.
+The [website job](https://github.com/decented/axenstax/actions/runs/48977776663)
+built the browser client and failed to authenticate before synchronisation.
 
 ## Verification before integration on 12 December
 
@@ -46,7 +106,15 @@ The following checks were also run during development.
 ### Recovery limits
 
 - [Spec 02 §§8.2.1 and 8.4](../spec/02-world-format.md) describe the commit points. When an undo directory exists, use the writing build to recover before downgrading. Keep a separate private backup. A journal cannot reconstruct a mixed save or absent manual joiner baseline left by a previous version.
-- A joiner leaving can write a personal record independently of a world save. The game refuses an unsafe rewind when it detects a conflicting record. Test disconnects and independent transfers separately. The review does not establish general item conservation across every route.
+- **R13 · High.** A [regression test](../../game/engine/src/save_transaction_tests.rs) reproduced a stale mined-out section after recovery and an interrupted manual save on 0.5.4. This can return a block already in the player's bag. In 0.5.5 native autosaves retain known removals as ordinary empty sections. Older autosaves with missing evidence cannot identify the removed blocks.
+- **R14 · High.** In 0.5.4 a departing visitor could leave a personal record on disk ahead of the world and its chests. In 0.5.5 the [pending records](../../game/engine/src/joiner_save/departures.rs) stay with the running world until saved together or returned to an admitted player. The [disconnect checks](../../game/engine/src/hosted_server/departure_tests.rs) count planks and a marked Plan across a crash, a refused return and seat reuse. A crash can lose work since the last commit. Real travel and independent transfers still need separate proof.
+- **R15 · High.** When the final directory sync failed after renaming the journal, a new section was already visible on disk. Mining its last plank and retrying restored the plank alongside the one in the chest. The [regression](../../game/engine/src/save_transaction_tests.rs) failed on `7cf24d9d`. Track visible sections at the rename and still report the sync error. A retry must confirm the directory before reusing the backup. The test passes for manual saves, supersession, autosaves and dedicated worlds.
+- **R16 · High.** Two visitors can trade while the main world file stays identical. A failed first manual save could therefore apply its visitor records to a previous autosave. The [stage](../../game/engine/src/joiner_stage.rs) now identifies a first manual save explicitly. A previous stage that has only a digest is still ambiguous. [Tests](../../game/engine/src/joiner_stage/copy_tests.rs) cover a restart, a legacy autosave and repeated sync failure.
+- **R17 · High.** A second read error while applying committed [visitor records](../../game/engine/src/joiner_stage_tests.rs) could cause them to be discarded. The game now keeps the records for retry if it cannot read the marker or inspect a player file. A missing or malformed digest still counts as incomplete. The [recovery exercise](../../game/engine/src/joiner_stage/custody_tests.rs) counts one signed Plan and 60 paid planks across local bags, a chest, a placed block and two visitors.
+- **R18 · High.** In the 0.5.5 candidate a temporary read failure on return could block all later saves even after restoring the previous player file. A failed first read could admit a replacement bag that could never be saved. [Signed guest tests](../../game/engine/src/hosted_server/departure_tests.rs) cover both cases, including a foreign record, a truncated file and a restart. First reads now refuse admission for that player until reopening. A trusted pending bag survives a failed return. Saving it or rejoining requires a fresh check.
+- **R19 · High.** A restart could lose loose crafting items on a local seat with no personal record. Saves now return the grid and cursor to a copy of that seat's bag. If anything will not fit, make room and retry. [Recovery tests](../../game/engine/src/save_crafting_tests.rs) cover a process exit with two players, a full bag and a bound host whose personal record already keeps those items.
+- **R20 · High.** Two fast writes can have the same modification time. Recovery chose the old manual copy even if the newer autosave had committed. [Native transactions](../../game/engine/src/save_transaction.rs) now order the generation before committing and preserve older saves if they cannot order it. [Recovery tests](../../game/engine/src/joiner_stage_tests.rs) exercise a manual clock ahead of the autosave and interrupted publication.
+- Live and pending verified remote players share 256 places. Save to clear pending records before admitting a new identity at capacity, making a Keep checkpoint or changing host. An unreadable departing record holds its seat for retry. An identity conflict can require reopening the last complete save.
 - The tests interrupt actual file operations at controlled points. Real power loss, storage exhaustion, filesystems without hard links, large worlds and end-to-end recovery on another machine still require rehearsal. Measure disk headroom and save time, particularly when many sections change at once.
 
 ## Design and guide decisions

@@ -11,8 +11,14 @@ use crate::screen::ViewportRect;
 const DEVICES: [(egui::Vec2, f32); 2] = [(egui::vec2(800.0, 360.0), 3.0), (egui::vec2(914.0, 411.0), 2.625)];
 /// The smallest a slot may be drawn on a phone, in points.
 const THUMB: f32 = 28.0;
-/// What the three buttons of the window say.
-const BUTTON_LABELS: [&str; 3] = ["\u{2195} Sort", "\u{1F5D1} Trash", "\u{1F4D6} Recipe Book"];
+/// A four-to-three tablet in both orientations and at two display sizes.
+const TABLETS: [(egui::Vec2, f32); 4] = [
+    (egui::vec2(1024.0, 768.0), 2.0),
+    (egui::vec2(768.0, 1024.0), 2.0),
+    (egui::vec2(800.0, 600.0), 2.0),
+    (egui::vec2(600.0, 800.0), 2.0),
+];
+const BUTTON_LABELS: [&str; 4] = ["Explore", "\u{2195} Sort", "\u{1F5D1} Trash", "\u{1F4D6} Recipe Book"];
 
 fn screen_of(size: egui::Vec2) -> egui::Rect {
     egui::Rect::from_min_size(egui::Pos2::ZERO, size)
@@ -60,6 +66,10 @@ impl Rig {
             registry: BlockRegistry::new(),
             output: Default::default(),
         };
+        if touch {
+            // Enter by touch, as when tapping the inventory button.
+            rig.play(touch_events::tap(egui::pos2(1.0, 1.0)));
+        }
         // An opening Area spends a few frames sizing itself.
         for _ in 0..8 {
             rig.frame(vec![]);
@@ -115,13 +125,12 @@ impl Rig {
         out
     }
 
-    /// The rectangle of every button (Sort, Trash, Recipe Book) drawn this frame: the
-    /// 40-point-high rectangle behind each label.
+    /// The painted button rectangle behind each label.
     fn buttons(&self) -> Vec<egui::Rect> {
         fn walk(shape: &egui::epaint::Shape, texts: &[(String, egui::Rect)], out: &mut Vec<egui::Rect>) {
             match shape {
                 egui::epaint::Shape::Rect(r)
-                    if (r.rect.height() - 40.0).abs() < 0.5
+                    if r.rect.height() >= 39.0 && r.rect.height() <= 48.0
                         && texts.iter().any(|(t, tr)| BUTTON_LABELS.contains(&t.as_str()) && r.rect.contains_rect(*tr)) =>
                 {
                     out.push(r.rect)
@@ -163,7 +172,7 @@ impl Rig {
 
 #[test]
 fn every_slot_of_the_inventory_is_on_the_screen_at_once_on_a_phone() {
-    for (size, ppp) in DEVICES {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS) {
         let rig = Rig::new(size, ppp, true);
         let slots = rig.slots();
         // 4 armour + the off-hand + the 2 x 2 grid + its output + 27 bag slots + 9 hotbar slots.
@@ -173,7 +182,7 @@ fn every_slot_of_the_inventory_is_on_the_screen_at_once_on_a_phone() {
             assert!(clip.contains_rect(*rect), "a slot {rect:?} is cut off by its clip {clip:?} at {size:?}");
             assert!(rect.width() >= THUMB, "a slot is only {} points wide at {size:?}", rect.width());
         }
-        for label in ["\u{2195} Sort", "\u{1F5D1} Trash", "\u{1F4D6} Recipe Book"] {
+        for label in BUTTON_LABELS {
             assert!(rig.on_screen(label), "{label:?} is not on the {size:?} screen: {:?}", texts_of(&rig.output));
         }
     }
@@ -181,7 +190,7 @@ fn every_slot_of_the_inventory_is_on_the_screen_at_once_on_a_phone() {
 
 #[test]
 fn a_tap_on_a_slot_then_a_tap_on_another_moves_the_item_on_a_phone() {
-    for (size, ppp) in DEVICES {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS) {
         let mut rig = Rig::new(size, ppp, true);
         let map = rig.inventory_slot_rects();
         assert_eq!(map.keys().copied().collect::<Vec<_>>(), (0..36).collect::<Vec<_>>(), "a slot of the bag or hotbar cannot be tapped at {size:?}");
@@ -202,7 +211,7 @@ fn a_tap_on_a_slot_then_a_tap_on_another_moves_the_item_on_a_phone() {
 
 #[test]
 fn a_finger_that_drifts_a_few_points_while_tapping_still_taps() {
-    for (size, ppp) in DEVICES {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS) {
         let mut rig = Rig::new(size, ppp, true);
         let map = rig.inventory_slot_rects();
         let stone = ItemStack::new_block(crate::block::STONE, 5);
@@ -216,7 +225,7 @@ fn a_finger_that_drifts_a_few_points_while_tapping_still_taps() {
 
 #[test]
 fn the_carried_item_is_drawn_on_the_phone_screen_with_no_finger_down() {
-    for (size, ppp) in DEVICES {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS) {
         let mut rig = Rig::new(size, ppp, true);
         let map = rig.inventory_slot_rects();
         rig.inventory.set_slot(9, Some(ItemStack::new_block(crate::block::STONE, 5)));
@@ -260,7 +269,7 @@ fn the_floating_close_chip_clears_every_slot_and_button_of_the_window() {
         (egui::vec2(1280.0, 800.0), 1.0),
         (egui::vec2(1024.0, 768.0), 1.0),
     ];
-    for (size, ppp) in screens {
+    for (size, ppp) in screens.into_iter().chain(TABLETS) {
         let rig = Rig::new(size, ppp, true);
         let chip = crate::hud_ui::touch_close_chip_rect(screen_of(size));
         let rects: Vec<egui::Rect> = rig.slots().into_iter().map(|(r, _)| r).chain(rig.buttons()).collect();
@@ -271,6 +280,61 @@ fn the_floating_close_chip_clears_every_slot_and_button_of_the_window() {
         assert!(under.is_empty(), "at {size:?} the chip {chip:?} covers {under:?}");
         if let Some(panel) = rig.panel() {
             eprintln!("{size:?}: the window panel is {panel:?}");
+        }
+    }
+}
+
+#[test]
+fn explore_and_recipe_book_respond_on_both_grids_without_a_keyboard() {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS).chain([
+        (egui::vec2(360.0, 640.0), 3.0),
+        (egui::vec2(580.0, 320.0), 3.0),
+        (egui::vec2(480.0, 640.0), 2.0),
+        (egui::vec2(640.0, 480.0), 2.0),
+    ]) {
+        let mut rig = Rig::new(size, ppp, true);
+        for table in [None, Some([3, 4, 5])] {
+            rig.ui_state.table = table;
+            for _ in 0..4 {
+                rig.frame(vec![]);
+            }
+            for (rect, clip) in rig.slots() {
+                assert!(clip.contains_rect(rect) && screen_of(size).contains_rect(rect), "{size:?} {rect:?}");
+                assert!(!crate::hud_ui::touch_close_chip_rect(screen_of(size)).intersects(rect));
+            }
+            for (label, target) in [("Explore", ClickTarget::OpenExplorer), (BUTTON_LABELS[3], ClickTarget::OpenBook)] {
+                let (_, rect) = texts_of(&rig.output).into_iter().find(|(s, _)| s == label).unwrap();
+                assert!(screen_of(size).contains_rect(rect), "{size:?} {label}: {rect:?}");
+                assert!(!crate::hud_ui::touch_close_chip_rect(screen_of(size)).intersects(rect));
+                let actions: Vec<_> = rig.tap(rect.center()).into_iter().filter(|a| *a != ClickTarget::None).collect();
+                assert_eq!(actions, vec![target], "{size:?} {label}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_touch_guide_keeps_fill_back_and_hide_clear_of_the_floating_close() {
+    for (size, ppp) in DEVICES.into_iter().chain(TABLETS).chain([
+        (egui::vec2(360.0, 640.0), 3.0),
+        (egui::vec2(580.0, 320.0), 3.0),
+    ]) {
+        let mut rig = Rig::new(size, ppp, true);
+        rig.ui_state.pinned_recipe_stack = vec![0, 1];
+        for _ in 0..6 {
+            rig.frame(vec![]);
+        }
+        let chip = crate::hud_ui::touch_close_chip_rect(screen_of(size));
+        for (label, target) in [
+            ("⛏ Fill from bag", ClickTarget::FillPinned),
+            ("← Back", ClickTarget::PinnedBack),
+            ("Hide", ClickTarget::DismissPinned),
+        ] {
+            let (_, rect) = texts_of(&rig.output).into_iter().find(|(s, _)| s == label)
+                .unwrap_or_else(|| panic!("missing {label} at {size:?}"));
+            assert!(screen_of(size).contains_rect(rect) && !chip.intersects(rect), "{label} {rect:?} at {size:?}");
+            let actions: Vec<_> = rig.tap(rect.center()).into_iter().filter(|a| *a != ClickTarget::None).collect();
+            assert_eq!(actions, vec![target], "{size:?} {label}");
         }
     }
 }

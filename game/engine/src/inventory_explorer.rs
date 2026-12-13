@@ -2,7 +2,7 @@
 //!
 //! Full-screen pane separate from the hotbar + crafting inventory that
 //! enumerates every block, tool, and material registered in the engine.
-//! Filter by text (case-insensitive substring on the display name) +
+//! Filter by text (display name or the material word "wood") +
 //! by category (All / Blocks / Tools / Materials). In creative, click an
 //! entry to drop one onto the hotbar.
 //!
@@ -10,7 +10,7 @@
 //! new content up automatically because it enumerates the registry +
 //! the MaterialId / ToolType / ToolMaterial enums at runtime.
 //!
-//! Opens via the **B key**. Esc closes. Cursor releases while open;
+//! Opens from Explore or the B key. Back or Esc closes. Cursor releases while open;
 //! gameplay input (movement / break / place) is suppressed.
 
 use crate::block::{BlockId, BlockRegistry, AIR};
@@ -458,8 +458,7 @@ pub fn enumerate_all_items(registry: &BlockRegistry) -> Vec<ExplorerEntry> {
 // §3 — Filter
 // ============================================================================
 
-/// Apply search + category filter. Pure; `query` is matched
-/// case-insensitively as a substring of the display label. `category =
+/// Apply the same name and material search as the Recipe Book. `category =
 /// None` and `category = Some(All)` both mean "no category filter".
 pub fn filter_entries<'a>(
     entries: &'a [ExplorerEntry],
@@ -473,7 +472,7 @@ pub fn filter_entries<'a>(
             None | Some(ExplorerCategory::All) => true,
             Some(c) => e.category == c,
         })
-        .filter(|e| needle.is_empty() || e.label.to_lowercase().contains(&needle))
+        .filter(|e| crate::crafting_catalogue::matches_search(&e.label, &e.item, &needle))
         .collect()
 }
 
@@ -481,13 +480,8 @@ pub fn filter_entries<'a>(
 // §4 — egui draw
 // ============================================================================
 
-const OVERLAY_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 180);
-const TITLE_COLOR: egui::Color32 = egui::Color32::from_rgb(255, 195, 100);
-const SECTION_COLOR: egui::Color32 = egui::Color32::LIGHT_GRAY;
-
-/// Render the explorer modal and return the outcome. `is_creative`
-/// controls whether the entry buttons are clickable (creative spawns
-/// one of that item; survival shows the count as a tooltip line).
+/// Explore items with a shared search and category filter. Creative can
+/// request one item. Survival is read only and shows the number carried.
 pub fn draw_inventory_explorer(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
@@ -498,164 +492,56 @@ pub fn draw_inventory_explorer(
     state: &mut ExplorerState,
     entries: &[ExplorerEntry],
 ) -> ExplorerOutcome {
+    use crate::craft_ui::panel;
+
     let mut outcome = ExplorerOutcome::InProgress;
-
-    // The viewport is in physical pixels; egui places in points (a phone has 3 pixels to a point).
-    let area = crate::craft_ui::viewport_points(ctx, viewport);
-    let overlay_rect = area;
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("explorer_overlay", player_index)),
-    ))
-    .rect_filled(overlay_rect, 0.0, OVERLAY_BG);
-
-    // Esc is handled centrally in `main.rs` (EscAction::CloseExplorer) so it
-    // closes this overlay FIRST, leaving an open inventory behind it intact —
-    // one panel per Esc. Handling it here too would close both at once.
-
-    let panel_w = 560.0;
-    let panel_origin = egui::pos2(
-        area.center().x - panel_w / 2.0,
-        area.top() + 60.0,
-    );
-
-    egui::Area::new(egui::Id::new(("explorer_panel", player_index)))
-        .fixed_pos(panel_origin)
-        .interactable(true)
-        .order(egui::Order::Middle)
-        .show(ctx, |ui| {
-            ui.set_min_width(panel_w);
-            ui.set_max_width(panel_w);
-
-            egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.label(
-                        egui::RichText::new("Inventory Explorer")
-                            .size(22.0)
-                            .color(TITLE_COLOR)
-                            .strong(),
-                    );
-                });
-                ui.add_space(6.0);
-
-                // Search row.
-                ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new("Search:").color(SECTION_COLOR));
-                    let resp = ui.add(
-                        egui::TextEdit::singleline(&mut state.query)
-                            .desired_width(panel_w - 110.0)
-                            .hint_text("type to filter"),
-                    );
-                    if state.focus_search_this_frame {
-                        resp.request_focus();
-                        state.focus_search_this_frame = false;
-                    }
-                    if ui.small_button("Clear").clicked() {
-                        state.query.clear();
-                    }
-                });
-
-                ui.add_space(4.0);
-
-                // Category radio row.
-                ui.horizontal(|ui| {
-                    for cat in [
-                        ExplorerCategory::All,
-                        ExplorerCategory::Blocks,
-                        ExplorerCategory::Tools,
-                        ExplorerCategory::Materials,
-                    ] {
-                        let is_active = match (state.category, cat) {
-                            (None, ExplorerCategory::All) => true,
-                            (Some(c), other) => c == other,
-                            _ => false,
-                        };
-                        if ui
-                            .selectable_label(is_active, cat.label())
-                            .clicked()
-                        {
-                            state.category = if cat == ExplorerCategory::All {
-                                None
-                            } else {
-                                Some(cat)
-                            };
+    let back = panel::show(
+        ctx,
+        viewport,
+        egui::Id::new(("explorer_panel", player_index)),
+        "Inventory Explorer",
+        "Back",
+        egui::vec2(560.0, 660.0),
+        |ui| {
+            let reset = panel::search(ui, &mut state.query, "Search items", &mut state.focus_search_this_frame);
+            panel::scroll(ui, reset).show(ui, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    for cat in [ExplorerCategory::All, ExplorerCategory::Blocks, ExplorerCategory::Tools, ExplorerCategory::Materials] {
+                        let active = state.category.unwrap_or(ExplorerCategory::All) == cat;
+                        if ui.selectable_label(active, cat.label()).clicked() {
+                            state.category = (cat != ExplorerCategory::All).then_some(cat);
                         }
                     }
                 });
-
-                ui.separator();
-
-                // Filtered list.
                 let filtered = filter_entries(entries, &state.query, state.category);
-                ui.label(
-                    egui::RichText::new(format!(
-                        "{} of {} entries",
-                        filtered.len(),
-                        entries.len()
-                    ))
-                    .color(SECTION_COLOR),
-                );
-                ui.add_space(2.0);
-
-                egui::ScrollArea::vertical()
-                    .max_height(360.0)
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        for entry in &filtered {
-                            let count = if !is_creative {
-                                Some(count_in_inventory(inventory, &entry.item))
-                            } else {
-                                None
-                            };
-                            let label = match count {
-                                Some(n) if n > 0 => format!("{}  ×{}", entry.label, n),
-                                _ => entry.label.clone(),
-                            };
-                            let cat_tag = match entry.category {
-                                ExplorerCategory::Blocks => "[B]",
-                                ExplorerCategory::Tools => "[T]",
-                                ExplorerCategory::Materials => "[M]",
-                                ExplorerCategory::All => "[?]",
-                            };
-                            let row = format!("{cat_tag} {label}");
-                            // Creative: clickable button that gives one of the item.
-                            // Survival: read-only label (count already shown inline).
-                            ui.horizontal(|ui| {
-                                let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(22.0), egui::Sense::hover());
-                                crate::inventory_art::paint(ui.painter(), rect, crate::inventory_art::item_key(&entry.item));
-                                if is_creative {
-                                    let resp = ui.button(row);
-                                    if resp.clicked() {
-                                        outcome = ExplorerOutcome::GiveToInventory(stack_for(
-                                            &entry.item,
-                                        ));
-                                    }
-                                } else {
-                                    ui.label(row);
-                                }
-                            });
+                let hint = if is_creative {
+                    "Choose an item to add one to your bag."
+                } else {
+                    "The number shows how many you carry."
+                };
+                ui.label(format!("{} of {} items. {hint}", filtered.len(), entries.len()));
+                for entry in filtered {
+                    ui.horizontal(|ui| {
+                        let (icon, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::hover());
+                        if ui.is_rect_visible(icon) {
+                            crate::inventory_art::paint(ui.painter(), icon, crate::inventory_art::item_key(&entry.item));
+                        }
+                        if is_creative {
+                            let row = egui::Button::new(entry.label.as_str()).wrap()
+                                .min_size(egui::vec2(ui.available_width(), 44.0));
+                            if ui.add(row).clicked() {
+                                outcome = ExplorerOutcome::GiveToInventory(stack_for(&entry.item));
+                            }
+                        } else {
+                            let n = count_in_inventory(inventory, &entry.item);
+                            ui.add(egui::Label::new(format!("{}  ×{n}", entry.label)).wrap());
                         }
                     });
-
-                ui.add_space(6.0);
-                ui.horizontal(|ui| {
-                    if ui.button("Close (Esc)").clicked() {
-                        outcome = ExplorerOutcome::Closed;
-                    }
-                    ui.label(
-                        egui::RichText::new(if is_creative {
-                            "Creative: click an entry to add 1 to your inventory."
-                        } else {
-                            "Survival: ×N is what you currently hold."
-                        })
-                        .color(SECTION_COLOR)
-                        .small(),
-                    );
-                });
+                }
             });
-        });
-
-    outcome
+        },
+    );
+    if back { ExplorerOutcome::Closed } else { outcome }
 }
 
 /// Default "one of" stack for a given item — blocks/materials get a
@@ -728,9 +614,8 @@ mod tests {
             });
         }
         let rect = ctx.memory(|m| m.area_rect(egui::Id::new(("explorer_panel", 0usize)))).expect("the explorer panel was never drawn");
-        // Placed 560 wide, centred: its left edge is 120 points in. (Its height, a 360-point list
-        // plus the search and close rows, is more than a phone's 360 points, so egui moves it up
-        // to the top edge: that is left open, and not asserted.)
+        // Placed 560 wide, centred and fully within the short viewport.
+        assert!(rect.top() >= 0.0 && rect.bottom() <= screen.y, "{rect:?}");
         assert!((rect.left() - 120.0).abs() < 1.0, "the panel starts at x = {} instead of 120: {rect:?}", rect.left());
         assert!(rect.left() >= 0.0 && rect.right() <= screen.x, "the panel {rect:?} is not inside the {screen:?} screen");
     }
@@ -925,6 +810,27 @@ mod tests {
         assert_eq!(lo.len(), up.len());
         assert_eq!(lo.len(), mixed.len());
         assert!(lo.iter().any(|e| e.label.contains("Iron")));
+    }
+
+    #[test]
+    fn wood_finds_species_and_log_materials_within_the_selected_tab() {
+        use crate::block;
+        let entries = enumerate_all_items(&BlockRegistry::new());
+        let blocks = filter_entries(&entries, "  WoOd ", Some(ExplorerCategory::Blocks));
+        let found = |id| blocks.iter().any(|e| e.item == Item::Block(id));
+        for &s in block::ALL_WOOD_SPECIES {
+            assert!(found(block::log_block_for(s)) && found(block::planks_block_for(s)), "{s:?}");
+            assert!(found(block::fence_post_for_species(s)));
+            assert!(!found(block::leaves_block_for(s)));
+        }
+        assert!(found(block::OAK_DOOR) && found(block::OAK_SIGN) && found(block::RUBBER_LOG_TAPPED));
+        assert!(!found(block::STONE_SLAB));
+        assert!(blocks.iter().all(|e| e.category == ExplorerCategory::Blocks));
+        let materials = filter_entries(&entries, "wood", Some(ExplorerCategory::Materials));
+        assert!(materials.iter().any(|e| e.item == Item::Material(MaterialId::SeasonedLog)));
+        let tools = filter_entries(&entries, "wood", Some(ExplorerCategory::Tools));
+        assert!(!tools.is_empty() && tools.iter().all(|e| e.label.to_lowercase().contains("wood")));
+        assert!(!filter_entries(&entries, "woo", None).iter().any(|e| e.item == Item::Block(block::OAK_LOG)));
     }
 
     #[test]

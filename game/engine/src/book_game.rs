@@ -39,6 +39,7 @@ impl crate::GameState {
         }
         let session = crate::writing::WriteSession { seats: self.players.len(), me: crate::writing::writer_now() };
         self.players[pidx].open_sign = Some(pos);
+        crate::text_prompt::invalidate_draft();
         self.players[pidx].sign_draft = Some(crate::sign_ui::SignDraft { pos, data, session });
         if pidx == 0 {
             self.release_cursor();

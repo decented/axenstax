@@ -233,6 +233,9 @@ fn setup(
     pack_wait(&mut host, &mut hg, |_, game| {
         !game.state.pack_window_frozen(0) && game.state.joined_quest_open()
     });
+    assert!(hg.state.p0_ui_modal_open(), "Back must close the joined quest before pausing");
+    assert!(hg.state.touch_suspended(), "the quest owns the player's taps");
+    assert!(hg.state.cursor_must_be_free(), "the pointer stays free for the quest's buttons");
     // This explicit server-authored frozen item fixture covers a supported
     // non-Plan reward. Natural pools remain unchanged (currently no items).
     host.server.players[i]
@@ -305,6 +308,101 @@ fn setup(
     trace("kit physically applied", &host, &hg, i, target, &delivery);
     assert_eq!(bread(&hg.state.players[0].inventory), 0);
     (hg, host, i, delivery, target, view.incarnation, terms.id)
+}
+
+/// Drive the actual quest button without advancing the network. The host
+/// cannot answer a pending Close between the finger landing and lifting.
+fn tap_quest_close(hg: &mut HeadlessGame) {
+    let ctx = hg.state.renderer.egui.ctx.clone();
+    let viewport = crate::screen::ViewportRect::full(1280, 720);
+    let mut draw = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 720.0) / ctx.pixels_per_point(),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.run_ui(input, |_| hg.state.draw_joined_quest(&viewport))
+    };
+    for _ in 0..3 {
+        let _ = draw(vec![]);
+    }
+    let at = draw(vec![]).shapes.iter().find_map(|shape| {
+        let egui::Shape::Text(text) = &shape.shape else { return None };
+        (text.galley.text() == "Close").then(|| text.pos + text.galley.size() / 2.0)
+    }).expect("the joined quest offers Close even while waiting");
+    for events in crate::egui_integration::touch_events::tap(at) {
+        let _ = draw(events);
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_joined_quest_pending_close_leaves_pause_reachable() {
+    isolate_saves();
+    for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+        let (mut hg, mut host, i, delivery, ..) = setup(mode, "pending-close", false);
+        let before = physical_window(&hg);
+        let view = hg.state.remote_client.as_ref().unwrap().quest_view.clone();
+        assert!(view.is_some());
+        assert!(hg.state.close_topmost_ui_panel());
+        assert!(matches!(hg.state.mode, crate::GameMode::Playing));
+        assert!(hg.state.pack_window_frozen(0), "Back reserved the genuine Close");
+        let sent = delivery.lock().unwrap().actions.len();
+        for tap in [true, false] {
+            if tap {
+                tap_quest_close(&mut hg);
+            } else {
+                assert!(hg.state.close_topmost_ui_panel());
+            }
+            assert!(matches!(hg.state.mode, crate::GameMode::Paused { .. }));
+            assert!(!hg.state.input.cursor_captured);
+            assert_eq!(hg.state.remote_client.as_ref().unwrap().quest_view, view);
+            assert!(hg.state.pack_window_frozen(0));
+            assert_eq!(physical_window(&hg), before);
+            assert_eq!(delivery.lock().unwrap().actions.len(), sent, "no second action");
+            hg.state.mode = crate::GameMode::Playing;
+        }
+        pack_wait(&mut host, &mut hg, |server, game| {
+            !game.state.pack_window_frozen(0)
+                && !game.state.joined_quest_open()
+                && server.server.players[i].quest_session.is_none()
+        });
+        assert_eq!(physical_window(&hg), before);
+        assert_eq!(hg.state.players[0].quest_progress.accepted.len(), 1);
+    }
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_joined_quest_unavailable_close_keeps_the_private_plan() {
+    isolate_saves();
+    let (mut hg, _host, _, delivery, ..) = setup(InventoryMode::Strict, "unsent-close", false);
+    let mut body = crate::plan::PlanData::debug_3x3_stone();
+    body.name = "Held through a quest close".into();
+    // A directory at this test-only marker prevents the atomic body write.
+    let blocked = crate::plan_store::root_for_test().join(hex::encode(crate::plan::marker(&body)));
+    std::fs::create_dir_all(&blocked).unwrap();
+    let held = crate::item::ItemStack { item: crate::item::Item::Plan(body), count: 1 };
+    hg.state.players[0].crafting_ui.cursor_item = Some(held.clone());
+    let sent = delivery.lock().unwrap().actions.len();
+    tap_quest_close(&mut hg);
+    assert!(matches!(hg.state.mode, crate::GameMode::Paused { .. }));
+    assert!(hg.state.toast.as_ref().is_some_and(|(line, _)| line.contains("Plan")));
+    assert!(hg.state.joined_quest_open() && !hg.state.pack_window_frozen(0));
+    assert_eq!(hg.state.players[0].crafting_ui.cursor_item.as_ref(), Some(&held));
+    assert_eq!(delivery.lock().unwrap().actions.len(), sent);
+    std::fs::remove_dir(blocked).unwrap();
+
+    hg.state.mode = crate::GameMode::Playing;
+    hg.state.remote_client.as_mut().unwrap().disconnect();
+    assert!(hg.state.close_topmost_ui_panel());
+    assert!(matches!(hg.state.mode, crate::GameMode::Paused { .. }));
+    assert!(hg.state.joined_quest_open() && !hg.state.pack_window_frozen(0));
+    assert_eq!(hg.state.players[0].crafting_ui.cursor_item.as_ref(), Some(&held));
+    assert_eq!(delivery.lock().unwrap().actions.len(), sent);
 }
 
 fn replay(after_application: bool, full: bool) {

@@ -56,6 +56,7 @@ impl BookWindow {
         writer_name: Option<String>,
         book: &BookData,
     ) -> Self {
+        crate::text_prompt::invalidate_draft();
         let mut win = BookWindow {
             hand,
             hotbar,
@@ -139,11 +140,9 @@ pub fn show_book_window(ctx: &egui::Context, book: &BookData, win: &mut BookWind
     let shown = win.reader.shows_book(book);
     let heading = if book.is_signed() { "Written Book" } else { "Book and Quill" };
 
-    egui::Window::new(heading)
+    crate::text_prompt::editor_window(ctx, heading)
         .id(egui::Id::new("book_window"))
         .open(&mut window_open)
-        .resizable(false)
-        .collapsible(false)
         .show(ctx, |ui| {
             if !shown {
                 ui.label(OTHERS_HIDDEN);
@@ -176,13 +175,17 @@ pub fn show_book_window(ctx: &egui::Context, book: &BookData, win: &mut BookWind
                 let page = win.page;
                 let draft = win.draft.as_mut().expect("writes has a draft");
                 let mut buf = draft.page(page).to_string();
-                let resp = ui.add(
-                    egui::TextEdit::multiline(&mut buf)
-                        .desired_rows(8)
-                        .desired_width(260.0)
-                        .char_limit(PAGE_MAX_CHARS),
-                );
-                if resp.changed() {
+                let changed = if cfg!(target_os = "android") {
+                    crate::text_prompt::DraftField::BookPage(page).edit(ui, &mut buf)
+                } else {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut buf)
+                            .desired_rows(8)
+                            .desired_width(260.0)
+                            .char_limit(PAGE_MAX_CHARS),
+                    ).changed()
+                };
+                if changed {
                     let _ = draft.write_page(page, &buf, me.as_ref());
                 }
                 ui.label(RichText::new(format!("{}/{PAGE_MAX_CHARS}", draft.page(page).chars().count())).weak().size(11.0));
@@ -191,24 +194,34 @@ pub fn show_book_window(ctx: &egui::Context, book: &BookData, win: &mut BookWind
             }
 
             ui.add_space(6.0);
+            let turn = |mark| egui::Button::new(mark).min_size(egui::Vec2::splat(44.0));
+            let page = win.page;
             ui.horizontal(|ui| {
-                if ui.add_enabled(win.page > 0, egui::Button::new("<")).clicked() {
+                if ui.add_enabled(page > 0, turn("<")).clicked() {
                     win.page -= 1;
                 }
-                ui.label(format!("Page {} of {pages}", win.page + 1));
-                if ui.add_enabled(win.page + 1 < pages, egui::Button::new(">")).clicked() {
+                ui.label(format!("Page {} of {pages}", page + 1));
+                if ui.add_enabled(page + 1 < pages, turn(">")).clicked() {
                     win.page += 1;
                 }
             });
+            if page != win.page {
+                crate::text_prompt::invalidate_draft();
+                ui.scroll_to_cursor(Some(egui::Align::Max));
+            }
 
             if writes {
                 ui.add_space(8.0);
                 ui.separator();
                 ui.label("Sign it to finish. A signed book can be read but not changed.");
-                ui.horizontal(|ui| {
-                    ui.label("Title");
-                    ui.add(egui::TextEdit::singleline(&mut win.title).desired_width(160.0).char_limit(TITLE_MAX_CHARS));
-                });
+                if cfg!(target_os = "android") {
+                    crate::text_prompt::DraftField::BookTitle.edit(ui, &mut win.title);
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label("Title");
+                        ui.add(egui::TextEdit::singleline(&mut win.title).desired_width(160.0).char_limit(TITLE_MAX_CHARS));
+                    });
+                }
                 if ui.button("Sign").clicked() {
                     result.sign = Some(win.title.clone());
                 }

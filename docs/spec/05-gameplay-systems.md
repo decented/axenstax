@@ -259,7 +259,7 @@ Same two call sites as fall damage (§1.5). Server-side the breath pass runs in 
 
 ### 1.7 Creative Flight
 
-- Toggle: double-tap jump to enter/exit flight.
+- Toggle flight in Creative with two distinct Jump presses less than 450 ms apart, including touch.
 - While flying, the player hovers at current Y. Pressing jump ascends; pressing sneak descends.
 - Holding sprint doubles flight speed.
 - No gravity while in flight mode.
@@ -330,7 +330,7 @@ Movement is **predicted on the client and validated on the server**.
 
 **Persistence.** `GraphicsSettings::key_bindings: BTreeMap<String, String>` (action id → binding name such as `"KeyG"` or `"MouseBack"`), `#[serde(default)]`, in the per-device settings JSON (native `settings.json`, web localStorage `axenstax_gfx`). It is JSON, not the bincode save, so no save or wire format changes. **Only overrides are stored.** On load (`Bindings::from_overrides`) an unknown id or name, a fixed action or a fixed key is ignored, and any actions a bad file leaves sharing a binding inside one context go back to their defaults (repeated until no context has a clash), all logged in one line.
 
-**Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
+**Shown keys follow the bindings.** The controls card and the H help sheet (`controls.rs`) show each row's static text while its actions have their defaults (the shipped card is unchanged) and build the text from the live labels once one is rebound. Short hints use the plain modifier names ("Shift", "Ctrl", "Alt" for the left-hand keys). The in-game hints that name a rebindable key read it live: the plan ghost line, both Workshop edit hints, the skin paint panel's key labels, the objective panel and Satoshi's intro card ("Press H…"), the Trial-start and Satoshi toasts, the Wardrobe adoption line, the furnace ("Press E or Esc to close"; the inventory key closes the furnace whatever it is bound to), the Rig Studio and Challenges panels, and the Settings zoom and free-look labels. Still static: the desktop trial briefings in `scenario.rs`, the loading-screen tips (`assets/loading_tips.json`, also read by the website's loading screen), the `/scenario` chat reply, and the inventory screen's fixed chords (Shift-click, Alt-click lock, U for uses).
 
 
 ### 1.10 The Grappling Hook (Tier 3 S8g-1, local, 2026-12-03; S8g-2, joined, 2026-12-05)
@@ -718,7 +718,7 @@ If the tool is the wrong type for the block (e.g., pickaxe vs dirt), `tool_speed
 
 **Logs keep their tree type (as built, 2026-11-15; supersedes the species-neutral GreenLog drop of Wave 29 and Spec 28b).** The tester broke birch and oak and got the same olive "Green Log" from both, a placed "birch" came out oak, and oak took far longer to break than birch. Cause: every species' log mined to the one material `GreenLog`, which always placed as an oak log and crafted oak planks, and only `OAK_LOG` had a hardness entry. Now:
 - *Drops.* Breaking a log of any species, natural or placed, by any path (hand, tool, tree felling, explosions, a joiner's break the server judges) drops that species' log **block**, one per block (`BlockRegistry::mine_drop`: a log is a self-drop; a tapped rubber log drops the plain rubber log). Nothing drops `GreenLog` any more, a Drying Rack broken with logs on it spills oak log blocks (the rack is species-neutral), and there is no save or wire change: the `GreenLog`, `SeasonedLog` and `KilnDriedLog` materials stay, so a legacy `GreenLog` stack still places as oak, crafts oak planks, hangs on the rack and burns.
-- *A log block is fresh (green) wood.* `block::is_any_log_block` is the one predicate. The Drying Rack takes any species' log block or a legacy `GreenLog` and seasons it into the species-neutral `SeasonedLog` (`drying_rack::species_of_green_item`; the joiner block-use rule and its pay path use the same check). The campfire and furnace (`campfire::fuel_value`, which the furnace shares) burn any log block 30 s and smoky, the same as `GreenLog`; the old 60 s clean arm for the oak log block is gone, so seasoning keeps its point (`SeasonedLog` 60 s, `KilnDriedLog` 120 s unchanged). Recipes that take "any log" (the campfire, the 1x1 plank recipe, `crafting::is_logish_slot`) accept every species log block and the three materials; a species log block crafts its own species' planks (`block::species_for_log`, `planks_block_for`; rubber included). **The matcher's one wood rule (`crafting::match_recipe`).** The grid is matched exactly first, so a tree-specific recipe wins (birch planks make a birch fence post; a birch log makes its own planks). If nothing matches, it is matched again with every species' planks read as `OAK_PLANKS` and every species' log block as `OAK_LOG` (`materials_normalised`, which since pt1124 also applies the stone rule below), mixed species included, and that result is returned, unless it is species-dependent (any species' planks or log, a fence post, or a wooden slab, stairs, door, trapdoor or fence gate: `crafting::species_dependent_output`), in which case the grid makes nothing: those come from an exact match alone, so a mixed row of birch, spruce and birch planks is still rejected rather than read as oak slabs. So wherever the tree doesn't matter (wooden tools, a crafting table, sticks, a chest, a door...) any planks and any log work, and a birch-plank pickaxe is a wooden pickaxe; the three log materials keep their own rules (`is_logish_slot`). The recipe book's "can I craft this" (`crafting_catalogue::can_craft`) and Fill from bag share one test (`crafting::affordable_grid`), so all three agree. **"Fill from bag" substitutes the wood species** (`crafting::affordable_grid`): the exact card grid is tried first; if the bag can't pay for it, every `OAK_PLANKS` cell becomes one species' planks (or, last, planks taken species by species from a mixed bag) and every `OAK_LOG` cell that species' log block or one of the three log materials, in `ALL_WOOD_SPECIES` order (oak first), and the first grid the bag affords whose `match_recipe` output equals the card's output (item and count) is laid. So a bag of birch planks fills the Crafting Table card and a bag of birch logs or legacy Green Logs fills the Campfire card, while a species-specific card (Oak Fence Post) never quietly makes another species' item. It is deterministic from the example and the bag alone, so a joiner's client and the server's window choose the same grid (no wire change).
+- *A log block is fresh (green) wood.* `block::is_any_log_block` is the one predicate. The Drying Rack takes any species' log block or a legacy `GreenLog` and seasons it into the species-neutral `SeasonedLog` (`drying_rack::species_of_green_item`; the joiner block-use rule and its pay path use the same check). The campfire and furnace share `campfire::fuel_value`. A log block gives the same 600 machine steps as a `GreenLog`, half the fuel of a `SeasonedLog` and a quarter of a `KilnDriedLog` (§3.10). Fresh wood also makes the campfire smoke. Recipes that take "any log" (the campfire, the 1x1 plank recipe, `crafting::is_logish_slot`) accept every species log block and the three materials; a species log block crafts its own species' planks (`block::species_for_log`, `planks_block_for`; rubber included). **The matcher's one wood rule (`crafting::match_recipe`).** The grid is matched exactly first, so a tree-specific recipe wins (birch planks make a birch fence post; a birch log makes its own planks). If nothing matches, it is matched again with every species' planks read as `OAK_PLANKS` and every species' log block as `OAK_LOG` (`materials_normalised`, which since pt1124 also applies the stone rule below), mixed species included, and that result is returned, unless it is species-dependent (any species' planks or log, a fence post, or a wooden slab, stairs, door, trapdoor or fence gate: `crafting::species_dependent_output`), in which case the grid makes nothing: those come from an exact match alone, so a mixed row of birch, spruce and birch planks is still rejected rather than read as oak slabs. So wherever the tree doesn't matter (wooden tools, a crafting table, sticks, a chest, a door...) any planks and any log work, and a birch-plank pickaxe is a wooden pickaxe; the three log materials keep their own rules (`is_logish_slot`). The recipe book's "can I craft this" (`crafting_catalogue::can_craft`) and Fill from bag share one test (`crafting::affordable_grid`), so all three agree. **"Fill from bag" substitutes the wood species** (`crafting::affordable_grid`): the exact card grid is tried first; if the bag can't pay for it, every `OAK_PLANKS` cell becomes one species' planks (or, last, planks taken species by species from a mixed bag) and every `OAK_LOG` cell that species' log block or one of the three log materials, in `ALL_WOOD_SPECIES` order (oak first), and the first grid the bag affords whose `match_recipe` output equals the card's output (item and count) is laid. So a bag of birch planks fills the Crafting Table card and a bag of birch logs or legacy Green Logs fills the Campfire card, while a species-specific card (Oak Fence Post) never quietly makes another species' item. It is deterministic from the example and the bag alone, so a joiner's client and the server's window choose the same grid (no wire change).
 - *One hardness.* Every log block (any species, the tapped rubber log) breaks in oak's owner-tuned 4.5 s by hand and gets the same axe speed-up (`crafting::block_hardness` and `best_tool_for` over `is_any_log_block`). The "Wood (log) 2.0" row below is the original design number; 4.5 s is what is built. Every species' planks break like oak planks (2.0 s, axe) and every species' leaves like oak leaves (0.2 s), over `is_any_planks` / `is_any_leaves` (before 2026-11-15 they fell to the 1.0 s default).
 - *Icons.* The three log materials are no longer a flat colour swatch: the hotbar, off-hand box, inventory, crafting grid and cursor draw the oak log's icon with a per-stage tint (`item::log_material_icon`). The dropped or held 3D cube already used the oak log's bark and takes no tint. (pt1124) The same one painter (`item_icon::paint_item_icon`, Spec 03 §5.10) now draws tools as their held shape, armour as a per-slot silhouette in the material's colour, a Plan as a blueprint scroll, every other material as its own texture layer, and shaped blocks (slabs, stairs, doors, trapdoors, gates, walls, fence posts) as their shape: no slot shows a flat colour square and a letter any more.
 - *Pick block.* A carried birch log answers for a birch log (the exact item); the log materials remain alternates for an oak log, for legacy stacks.
@@ -1011,6 +1011,16 @@ also still exists for legacy cubes.
 
 ### 3.1 Inventory Layout
 
+In 0.5.5, touch players use **Explore** from the inventory on phones and tablets.
+Survival shows counts. In Creative a choice requests one item through the same
+path as the keyboard explorer. Selecting a recipe pins a guide. **Fill from bag**
+is a separate action. Search and Back stay visible. Back closes one layer.
+The grid’s Close button follows the same crafting reservation as Escape. A
+refused close keeps the grid open and its pointer free. A frozen session can
+still reach Pause. In a joined quest a refused Close also leaves Pause available,
+keeps the quest and any private Plan, and waits for the host’s reply.
+
+
 The player inventory is an ECS component (`Inventory`) on the player entity, containing:
 
 | Slot Group | Slot Count | Purpose |
@@ -1134,7 +1144,7 @@ struct Inventory {
 
 **Effective durability.** Whether a body can block is read from the shield's EFFECTIVE durability, never the raw one: the durability a block already owes comes off first. A `Guard` carries the guarding `hand` and that `durability`; `PlayerCombat::shield_blocks` refuses a block once the pass's own tally (`BlockTally::wear`) has used it up, and a shield with none effective blocks nothing, inside the old block window or after it. A local body wears at once, so its raw window is its effective one between hit passes. A joiner's server copy reads it from the window with its owed wear folded in (`ServerPlayer::effective_shield`: when ANY event is waiting (a wear, but also an item frame's `Take` of its only shield, a move or a drop), the window with every waiting event folded in, then this tick's blocks that are not queued yet, `ServerPlayer::shield_owed`; the raw shortcut is only for an empty queue), so a modified client that keeps `shield_raised` set and withholds the acknowledgement gets no protection from a shield owed broken, on a Mirror seat or a Strict one (up to 200 ticks of withholding were open before).
 
-**Tick order.** One raise state per tick. The raise latch and count are updated once per logical tick, before the first damage phase a shield can block (`GameServer::run_shield_phase`: a lent world runs it from its clock phase, ahead of the host's early machine blasts; an owned or dedicated world from `GameServer::tick`, right after the clock phase; a second call in the tick does nothing). Early machine blasts, species hits and hostile melee all read the same count, and a release (the flag down) is in force for all of them: the fifth raised tick blocks a sting, a bite and a blast alike, and the tick after a release none of them. (Lent host, two documented one-tick effects: its inputs are drained inside the server tick, after the early beat, so **a raise may count one tick late**, and **an early blast may still see the previous tick's raise**. A release is not late: `ServerPlayer::shield_guard` also requires the CURRENT latch, so a release already processed lowers the shield for every damage phase that runs after it, a species hit and a hostile melee hit included, though the tick's count was taken before it. The lent host's input drain is not reordered.) A block's wear is queued before the deaths settle (`HostedServer::queue_joiner_shield_wear`, ahead of `handle_joiner_deaths`), so a joiner who dies in the blocking tick has the wear in the window its grave is made from: a shield owed broken is not carried into the grave intact. The same wear is queued for a seat that LEAVES in the inbound pass after its blocking tick (a lent host's early blast, then the disconnect, before the end-of-tick queue): `settle_leaving_life` queues every seat's owed wear before it settles deaths, and `release_slot` queues the leaving seat's before its leave save, so neither a grave nor a surviving signed joiner's saved record carries the broken shield intact.
+**Tick order.** One raise state per tick. The raise latch and count are updated once per logical tick, before the first damage phase a shield can block (`GameServer::run_shield_phase`: a lent world runs it from its clock phase, ahead of the host's early machine blasts; an owned or dedicated world from `GameServer::tick`, right after the clock phase; a second call in the tick does nothing). Early machine blasts, species hits and hostile melee all read the same count, and a release (the flag down) is in force for all of them: the fifth raised tick blocks a sting, a bite and a blast alike, and the tick after a release none of them. (Lent host, two documented one-tick effects: its inputs are drained inside the server tick, after the early beat, so **a raise may count one tick late**, and **an early blast may still see the previous tick's raise**. A release is not late: `ServerPlayer::shield_guard` also requires the CURRENT latch, so a release already processed lowers the shield for every damage phase that runs after it, a species hit and a hostile melee hit included, though the tick's count was taken before it. The lent host's input drain is not reordered.) A block's wear is queued before the deaths settle (`HostedServer::queue_joiner_shield_wear`, ahead of `handle_joiner_deaths`), so a joiner who dies in the blocking tick has the wear in the window its grave is made from: a shield owed broken is not carried into the grave intact. The same wear is queued for a seat that LEAVES in the inbound pass after its blocking tick (a lent host's early blast, then the disconnect, before the end-of-tick queue): `settle_leaving_life` queues every seat's owed wear before it settles deaths, and `release_slot` queues the leaving seat's before capturing its pending record (Spec 02 §8.2.1), so neither a grave nor a surviving signed joiner's saved record carries the broken shield intact.
 
 - **Hostile melee has no attack cooldown** (only the victim's i-frame window limits it), so a mob standing in front would wear the shield every tick. A wearing block therefore opens a **block window** the length of the i-frame window (10 ticks, `PlayerCombat::shield_window`): a front hit inside it is still blocked, for free and silently. One mob in front costs one wear and one clack per half second.
 - **What it covers:** hostile melee (`combat::land_hostile_contacts`), species hits (bee sting, goat charge, shark bite: `SimEvent::Hit` now carries `from`, the attacker's position; `PlayerSlot::take_hit_from`, `GameServer::land_hit_on_joiner`) and blasts whose centre is in the front half (`explosion::apply_player_blast_damage` takes the blast's cell; `apply_joiner_blast_damage` already had it).
@@ -1252,7 +1262,7 @@ Non-player inventories (chests, furnaces, hoppers) are ECS components on their r
 
 **As built — one click rule, and shared containers for joiners (C3b-1, 2026-10-08, protocol v77; C3b-fix-a, v78; Spec 04 §4.2h).** Every move a chest, dispenser/dropper or furnace screen makes is one pure transition, `container_window::apply_container` over the inventory window plus the open container (`ContainerClick`: Withdraw a slot — click one, shift the stack; Deposit from an inventory slot; Sort; Dump matching; Restock; Take all; a furnace slot click, `SlotKind` × `ClickMode`, loaded from any inventory slot or taking back; Spec 05 §4.5). The chest and furnace dialogs only draw and report clicks; single-player and a host apply them to the real block entity, unchanged. A **joiner** opens the server's REAL container, never a private copy: its right-click asks (`OpenContainer`), the screen opens on the server's answer and draws from a mirror of it; each click is predicted on the mirror and mirrored on the server by the same rule; when the real container changes the outcome (another player got there first) it corrects just the slots involved, and other players', hoppers' and the furnace's changes reach the open screen live. Sharing is unlocked access with contention handled per click: two joiners racing for one stack end with one stack between them, and the loser gives back exactly what it predicted it gained (whatever else its slot held stays). A correction of the joiner's own window is the click re-run over what the joiner says those slots held before it (never over the server's copy of its inventory, which lags until local uses are mirrored, C3c: so an item the joiner caught or filled itself and puts in a chest reaches the chest and is not handed back), minus the joiner's own prediction on exactly the view of the container it clicked on. **C3b-fix-a (protocol v78):** that correction moves items, never sets a slot — "take 16 stone", "give 1 cobblestone" — resolved on the joiner's window when it arrives, so a click made while it was on its way keeps its effect; a stack the server already refused can't be deposited back for real while its correction is on its way, and a take that finds the item gone is owed against that click's own correction. So two players looting one chest as fast as they can click never duplicate or lose an item through the chest (a stack lost in a race but placed, dropped, eaten or crafted before its correction arrives is not covered until C3d; the server counts it, `correction_short`). **C3b-fix-c:** the correction's take looks where the joiner may have put the item meanwhile, armour included — a chestplate lost in a race and put on before the correction arrives is taken off again — and takes the exact item first wherever it is (durability included; C3b-fix-e: the slot it was predicted into is no exception), and only then one of its kind, so while the lost tool is still unchanged in its window a joiner never loses its own better one in its place. Items a joiner deposits that the server's copy of its inventory doesn't hold (a locally caught fish) are believed up to 64, refilling at 4 a second; past that the deposit is refused and handed back (a tool or armour piece counts as held only at its own durability, C3b-fix-c; one whose durability drifted from the server's copy — worn by a use the server doesn't mirror yet — is swapped for the copy's own piece, so nothing is duplicated, C3b-fix-e). A joined client's Bulk vendor pulls no stock from an adjacent chest. Breaking a chest, dispenser or furnace as a joiner spills its contents once: the server's real ones (the joiner's own copy is cleared without spilling). The screen closes when the container leaves reach or changes kind (the server's rule). **Plans stay with their holder:** a joiner can't put a Plan in a shared container ("Plans can't go in shared containers yet"), and a Plan the host put there shows as a placeholder it can't take. A worldgen loot chest a joiner opens shows the server's contents, so it can't be looted privately. A joined client runs no furnace sweep, hopper tick or chest autocollect: the server, or the lending host, runs them. Not yet shared (C3b-2): composter, drying rack, campfire, item frame, hive.
 
-**As built — composters, drying racks, campfires, item frames and bee hives for joiners (C3b-2, 2026-10-08, protocol v79; Spec 04 §4.2f "Block uses").** These five have no screen: a right-click does one thing, chosen by what is in hand. Each has ONE rule (`block_use`), and every path runs it: single-player and a host's own players apply it to their world exactly as before; a **joiner** asks the server, which applies it to the REAL block — there is no private copy on a joined client any more, so what one player puts in, everyone sees and anyone can take out. *Composter:* a compostable loads one; anything else (or an empty hand) collects what has aged. *Drying rack:* a green log (any species' log block, or a legacy Green Log) hangs in the first empty slot ("Rack full" when all eight are taken); an empty hand takes down the first seasoned log ("Not ready yet — N%" when none is). *Campfire:* fuel burns (a smouldering fire relights at once, and leaves or green logs smoke); raw food cooks in the first empty slot; an empty hand takes cooked food off. Lighting it (a stick, flint and steel) is unchanged. *Item frame:* an empty frame mounts one of what is in hand; a filled one turns it a step; breaking it drops the item. *Bee hive:* a bucket scoops a Honey Jar (the bucket is used up), shears cut three Honeycomb (they wear); either needs honey. Nothing changes on a joiner's screen until the server answers: then it pays (the item or the shears' wear), gains what the use gave, and hears the same sound and words single-player shows; a refusal says why (too far away, someone else's plot, rack full, no honey…). In single-player a seasoned log or cooked food that doesn't fit stays where it was ("Inventory full"); a joiner is given it anyway and what its inventory can't hold drops at its feet. Every joiner sees each of these blocks as the server holds it — a framed item and its turn, what is cooking on a fire and how much fuel is left, a rack's logs, a composter's fill, a hive's honey — whoever changed it (another joiner, the host, or the world's own cooking and ageing). A joiner can't use them with a Plan in hand ("Put the Plan away first."). Breaking one as a joiner drops what the server's held, once. **One break rule for every player (C3b-2-fix, 2026-10-08):** breaking a composter, drying rack or item frame drops what it held the same way in single-player, for a host and for a joiner (`block_use::take_on_break`): the frame's item and — new in single-player — **a broken composter's contents (what was ageing and what was ready) drop at the block**, in survival and creative; a drying rack's green logs go into the breaker's inventory in single-player (what doesn't fit drops at the block) and drop at the block for a joiner, and a creative break discards them for everyone (a creative joiner's server too). Every one of the five leaves no state behind, so a block placed there later starts empty (a re-placed composter or hive used to inherit the old one's state); a placed hive starts with an empty state of its own, so bees fill it again (C3b-fix-e, `World::set_block`). A use that does nothing (no honey, nothing ready, a full rack or fire) changes nothing at all. Single-player's fuel feed refills an emptied hotbar slot again when auto-refill is on (feeding the last plank or log of a slot pulls the next stack in, as placing it would). A joiner on a slow link can't place, sow or spend a block it just asked a frame, rack or fire to take: the hand waits for the answer, so one block can't end up in a frame and in the world. A joined client runs no composter, honey or seasoning tick of its own. Known limit: a dedicated server cooks and seasons nothing yet (its fires don't burn down and its racks don't season, tick parity D4); a LAN host does.
+**As built — composters, drying racks, campfires, item frames and bee hives for joiners (C3b-2, 2026-10-08, protocol v79; Spec 04 §4.2f "Block uses").** These five have no screen: a right-click does one thing, chosen by what is in hand. Each has ONE rule (`block_use`), and every path runs it: single-player and a host's own players apply it to their world exactly as before; a **joiner** asks the server, which applies it to the REAL block — there is no private copy on a joined client any more, so what one player puts in, everyone sees and anyone can take out. *Composter:* a compostable loads one; anything else (or an empty hand) collects what has aged. *Drying rack:* a green log (any species' log block, or a legacy Green Log) hangs in the first empty slot ("Rack full" when all eight are taken); an empty hand takes down the first seasoned log ("Not ready yet — N%" when none is). *Campfire:* fuel burns (a smouldering fire relights at once, and leaves or green logs smoke); raw food cooks in the first empty slot; an empty hand takes cooked food off. Lighting it (a stick, flint and steel) is unchanged. *Item frame:* an empty frame mounts one of what is in hand; a filled one turns it a step; breaking it drops the item. *Bee hive:* a bucket scoops a Honey Jar (the bucket is used up), shears cut three Honeycomb (they wear); either needs honey. Nothing changes on a joiner's screen until the server answers: then it pays (the item or the shears' wear), gains what the use gave, and hears the same sound and words single-player shows; a refusal says why (too far away, someone else's plot, rack full, no honey…). In single-player a seasoned log or cooked food that doesn't fit stays where it was ("Inventory full"); a joiner is given it anyway and what its inventory can't hold drops at its feet. Every joiner sees each of these blocks as the server holds it — a framed item and its turn, what is cooking on a fire and how much fuel is left, a rack's logs, a composter's fill, a hive's honey — whoever changed it (another joiner, the host, or the world's own cooking and ageing). A joiner can't use them with a Plan in hand ("Put the Plan away first."). Breaking one as a joiner drops what the server's held, once. **One break rule for every player (C3b-2-fix, 2026-10-08):** breaking a composter, drying rack or item frame drops what it held the same way in single-player, for a host and for a joiner (`block_use::take_on_break`): the frame's item and — new in single-player — **a broken composter's contents (what was ageing and what was ready) drop at the block**, in survival and creative; a drying rack's green logs go into the breaker's inventory in single-player (what doesn't fit drops at the block) and drop at the block for a joiner, and a creative break discards them for everyone (a creative joiner's server too). Every one of the five leaves no state behind, so a block placed there later starts empty (a re-placed composter or hive used to inherit the old one's state); a placed hive starts with an empty state of its own, so bees fill it again (C3b-fix-e, `World::set_block`). A use that does nothing (no honey, nothing ready, a full rack or fire) changes nothing at all. Single-player's fuel feed refills an emptied hotbar slot again when auto-refill is on (feeding the last plank or log of a slot pulls the next stack in, as placing it would). A joiner on a slow link can't place, sow or spend a block it just asked a frame, rack or fire to take: the hand waits for the answer, so one block can't end up in a frame and in the world. A joined client runs no composter, honey or seasoning tick of its own. Dedicated servers also cook and season under the shared machine rule (D4 slice 5).
 
 **As built — a joiner's block-edit uses, whole doors and check-first refusals (C3c-1, 2026-10-08, protocol v80; Spec 04 §4.2e "Block-edit uses").** The right-clicks that change one block and the hand together — filling a bucket at a source or emptying it, sowing a seed, planting a papyrus reed, bone meal on grass or a crop, fertiliser, salt, an Eraser on blueprint paper, tapping a rubber log with an empty bucket, tilling with a hoe — work as before for every player; each still acts at once on the player's screen. For a **joiner** the server now follows each one on its copy of the joiner's inventory (the item spent, the tool worn, the bucket, sheet or rubber gained), by the same rule the joiner's client ran; nothing is refused for it yet. Each rule is written once (`use_edits`: the seed a crop is sown from, bone meal on grass, the hoe, the Eraser and the door's top half moved out of the click code into shared rules). A joiner whose bag is full when a use gives something back (a filled or emptied bucket, rubber, a sheet) sees it drop at its feet from the server, as a real item everyone can see; in single-player a full bag still drops the bucket or rubber at the block, and still loses the Eraser's sheet. A tapped rubber log a joiner tapped regrows on the server's clock. **Doors are whole for joiners:** a joiner's door reaches the server and every other player as both halves (before, only the bottom half did, so everyone else saw half a door). Breaking one half as a joiner still leaves the other half standing for everyone else (open; closed by C3c-1-fix below). **Check first, single-player and joined alike:** a door with no room for its top half ("No room for the door — needs 2 blocks of height.") and a Plot Marker whose claim would overlap another player's plot ("Too close to another player's plot.") are refused before anything is taken: the item stays in hand untouched (it used to be placed, taken back and refunded, which could move it to another slot), no block flashes in and out, and no placing sound plays.
 
@@ -1405,7 +1415,7 @@ Mature crops leave air above the existing tilled soil, ready for replanting at t
 
 > **Status (2026-05-18):** Wave 27 DELIVERED on main, foundation `docs/foundations/2026-05-18-campfire.md` Phases 2-8. Phase 9 (playtest) is the remaining gate.
 
-The Campfire is Tier 1's cooking workstation. Pre-furnace (furnace lands in T1.5 with the broader workstation framework); wood-only fuel; doubles as a light source. Replaces the earlier `raw_meat + coal vertical` crafting-table hack — meat now cooks at a real workstation, not via a one-shot recipe.
+The Campfire is Tier 1's cooking workstation and doubles as a light source.
 
 **Blocks (ids 43, 44):**
 
@@ -1416,17 +1426,23 @@ The Campfire is Tier 1's cooking workstation. Pre-furnace (furnace lands in T1.5
 
 **Recipe:** 3 sticks across the top, 3 logs across the middle, 3 sticks across the bottom. Output is **unlit**.
 
-**Fuel ladder** (burn time per item, at 20 TPS):
+**Fuel and cooking times.** The authority advances the campfire once per machine phase (every four logical ticks, five steps per second at 20 TPS). Stored fuel, cooking, smoke and smoulder counters all count these steps. A lit fire consumes one unit of fuel per step. When it goes out, adding fuel during its 600-step smoulder window (about two minutes) relights it.
 
 | Fuel | Burn time | Role |
 |---|---:|---|
-| 1 leaf (any species) | 1 s | Kindling (smoky, 3 s of smoke) — leaves drop on direct break + at 25% on natural decay (Phase 2 added the drop) |
-| 1 stick | 2 s | Kindling+ |
-| 1 plank (any species) | 12 s | Light fuel (`block::is_any_planks`; birch, spruce, jungle, acacia, dark oak and rubber planks burn like oak's) |
-| 1 log (any species; fresh wood, smoky) | 30 s | Green wood: short burn, smoke pillar. A seasoned log (from the Drying Rack) burns 60 s clean, a kiln-dried log 120 s |
-| 1 coal | 240 s | Premium endurance fuel (4× a log) |
+| 1 leaf (any species) | 4 s | Adds 12 s to the smoke reserve |
+| 1 stick | 8 s | Fuel on a lit fire, friction ignition on an unlit one |
+| 1 plank (any species) | 48 s | Enough for a batch loaded before ignition |
+| 1 log (any species) or Green Log | 2 min | Adds 4 min to the smoke reserve |
+| 1 Seasoned Log | 4 min | Clean burn |
+| 1 Kiln-Dried Log | 8 min | Clean burn |
+| 1 coal | 16 min | Longest burn |
 
-**Cooking**: 10 s per meat at full burn. Up to 4 meats cooking simultaneously (one per top-face quadrant). Mature cooked items wait in the slot until the player picks them up (right-click empty hand).
+**Cooking (0.5.5).** Place / Use at a lit or unlit campfire takes the selected main hand, even when it is empty. For a recipe input (`campfire::is_raw_cookable`), `block_use::food_for_eating` passes the press to block use before the hunger, injury and bite cooldown checks. A successful press puts one item in the first empty slot. A full fire or refused request spends nothing and never falls back to a bite. Other food, including bread and cooked meat, follows the ordinary eating rule. A joiner asks for the same block use and waits for the usual server checks and outcome.
+
+All four slots advance together while the fire burns. Each item needs 200 steps (about 40 seconds). Partial progress survives the fire going out. An empty main hand takes the first ready item. Only successful collection fires `ChallengeEvent::CookAtCampfire`, including for First Light. Loading a porkchop before striking the flint leaves 40 steps of the kit plank's 240 after cooking.
+
+The initial chunk snapshot carries burn state. Joined players receive the slots with the server's block view. That view rounds remaining fuel, smoke and smoulder up and cooking progress down to multiples of 20 machine steps (about four seconds, or 10% of a recipe). The ready threshold is exact at 200. Clients wait for the next view and never advance cooking locally.
 
 **Block-entity state**: per-campfire `(fuel_ticks, [CookSlot; 4])` lives in `World::block_entities`. Saves/loads with the world. T1.5's full block-entity framework will absorb this in a one-line refactor.
 
@@ -1437,7 +1453,7 @@ The Campfire is Tier 1's cooking workstation. Pre-furnace (furnace lands in T1.5
 | Friction | Right-click hold with a stick on an unlit **fuelled** campfire | 5 s hold | 70% success per attempt (`campfire::friction_strikes`; a joiner's is rolled by the server, C3c-2). Stick consumed regardless. |
 | Flint and Steel | Right-click on an unlit campfire | Instant | 100%. Tool durability -1 per use (65 uses total). Refuses on unfuelled with toast. |
 
-**Ignition requires fuel (both methods).** Lighting an unfuelled campfire would extinguish on the very next fuel-burn tick (it's lit only while `fuel_ticks > 0`), so neither method lights a fuel-less fire. Striking an unfuelled campfire with a stick shows *"Add fuel first (wood), then strike to light."* — it does **not** start the 5-s friction hold and does **not** consume the stick (so the stick can't be silently spent as 2-s fuel by the fuel-add fall-through). Flint-and-steel behaves the same with its own toast. Gate helper: `campfire::can_ignite(Option<&CampfireData>)` — true iff `fuel_ticks > 0`. (2026-06-22 bugfix: the friction path had drifted from this spec and would light empty campfires that snuffed out instantly — "lit it, stayed cold". Now realigned.)
+**Ignition requires fuel (both methods).** Lighting an unfuelled campfire would extinguish on the very next fuel-burn tick (it's lit only while `fuel_ticks > 0`), so neither method lights a fuel-less fire. Striking an unfuelled campfire with a stick shows *"Add fuel first (wood), then strike to light."* — it does **not** start the 5-s friction hold and does **not** consume the stick (so the stick can't be silently spent as fuel by the fuel-add fall-through). Flint-and-steel behaves the same with its own toast. Gate helper: `campfire::can_ignite(Option<&CampfireData>)` — true iff `fuel_ticks > 0`. (2026-06-22 bugfix: the friction path had drifted from this spec and would light empty campfires that snuffed out instantly — "lit it, stayed cold". Now realigned.)
 
 **Hover panel states** (`campfire_ui::campfire_hover_text`, shown when the crosshair targets a campfire within reach). Four states walk the player through *add fuel → light → cook*:
 - **Lit** — fuel seconds left, heat radius, smoke, + per-slot cooking lines.
@@ -1446,7 +1462,7 @@ The Campfire is Tier 1's cooking workstation. Pre-furnace (furnace lands in T1.5
 - **Cold** *(no fuel)* — *"Add fuel (wood), then light…"*.
 - **Cooking lines** appear in every state (so meat on an unlit fire is never invisible): `Cooking: Raw Beef — 45%` while cooking, `Ready: Cooked Beef (empty hand to take)` once mature. Placing raw meat also toasts *"On the fire — cooking…"* (lit) or *"…light it to start cooking"* (unlit).
 
-**In multiplayer (FU3, 2026-10-07).** The world that holds the campfire runs its rules: the fuel burn, cooking and smoke-pillar sweep runs in the single-player or LAN-host client (on the world a host lends its server), never in a joiner (a joiner's sweep, on its own copy of a campfire's state, pushed lit/unlit flips and pillar cells as its own edits). When a joiner breaks, lights or puts out a campfire it sends the one block edit; the server runs `campfire::on_block_edit` on it — the rule the client's own break and light arms run (`cleanup_campfire`, `smoke_on_light`) — clearing a broken fire's smoke and spilling what was cooking, raising a smoky fire's pillar from the server's own campfire state, and broadcasting the cells. (The client used to send the campfire plus up to six pillar cells; the server's 4-edit budget refused three, and the refused smoke floated in the shared world for good, untargetable.) **A joiner's own pillar clear is skipped too (FU4b, L5):** a joined client whose edits reach the server breaks a campfire with `campfire::cleanup_campfire_keep_smoke` (the entry removed and the cook slots spilled, the smoke cells left), so a refused break (reach, plot) cannot leave a restored fire with no smoke on its screen; the server's derived clear arrives as block changes. **C3b-2 (v79):** a joiner's fuel, raw-food and cooked-pickup clicks are requests the server applies to its real campfire (§ shared containers above, "composters, drying racks, campfires…"), and every joiner sees the fire's fuel, smoke and cooking slots. Open: a dedicated server runs no campfire sweep at all, so its fires never burn down or cook (tick parity, D4).
+**In multiplayer (FU3, 2026-10-07).** The authority runs fuel burn, cooking and smoke in one shared machine phase. A joined client never runs that sweep. When a joiner breaks, lights or puts out a campfire it sends the one block edit; the server runs `campfire::on_block_edit` on it — the rule the client's own break and light arms run (`cleanup_campfire`, `smoke_on_light`) — clearing a broken fire's smoke and spilling what was cooking, raising a smoky fire's pillar from the server's own campfire state, and broadcasting the cells. (The client used to send the campfire plus up to six pillar cells; the server's 4-edit budget refused three, and the refused smoke floated in the shared world for good, untargetable.) **A joiner's own pillar clear is skipped too (FU4b, L5):** a joined client whose edits reach the server breaks a campfire with `campfire::cleanup_campfire_keep_smoke` (the entry removed and the cook slots spilled, the smoke cells left), so a refused break (reach, plot) cannot leave a restored fire with no smoke on its screen; the server's derived clear arrives as block changes. **C3b-2 (v79):** a joiner's fuel, raw-food and cooked-pickup clicks are requests the server applies to its real campfire (§ shared containers above, "composters, drying racks, campfires…"), and every joiner sees the fire's fuel, smoke and cooking slots.
 
 **Block drops** (Wave 27 additions):
 
@@ -1465,11 +1481,11 @@ The Campfire is Tier 1's cooking workstation. Pre-furnace (furnace lands in T1.5
 
 Three independent additions to the campfire:
 
-**Smoke signal pillar.** Burning leaves (any species) grants 60 ticks (~3 s) of smoke per leaf added. While the campfire is lit AND smoke_ticks > 0, a 6-block-tall pillar of `CAMPFIRE_SMOKE` (id 45) is rendered above the campfire — a non-solid, transparent, grey block visible from a long way off. Use case: a "I'm here!" signal for friends. The pillar is managed entirely by the campfire tick; on `campfire::cleanup_campfire` (called when the campfire block is broken or destroyed), the pillar is cleared.
+**Smoke signal pillar.** Burning leaves (any species) grants 60 machine steps (12 s) of smoke per leaf added. While the campfire is lit AND smoke_ticks > 0, a 6-block-tall pillar of `CAMPFIRE_SMOKE` (id 45) is rendered above the campfire — a non-solid, transparent, grey block visible from a long way off. Use case: a "I'm here!" signal for friends. The pillar is managed entirely by the campfire tick; on `campfire::cleanup_campfire` (called when the campfire block is broken or destroyed), the pillar is cleared.
 
 **Corn — new crop.** Single-block-tall stereotypical crop matching the Wheat/Carrot/Potato pattern. 4 growth stages (`CORN_STAGE_0..3` = ids 46..=49). Planted from `CornSeeds` on tilled soil; mature drops 1 `Corn` + 1-3 `CornSeeds` (wheat-style separate-seed pattern so the player can sustain a plot without grinding for seeds). Same 200-tick-per-stage timer + water-adjacency boost as the other Tier 1 crops.
 
-**Bakeable vegetables at the campfire.** `Potato → BakedPotato`, `Carrot → BakedCarrot`, `Corn → BakedCorn` (display "Corn on the Cob"). Same 10-s cook time per slot as cooked meat. Food values: Raw Corn 2.0, Baked Potato 5.0, Baked Carrot 4.0, Baked Corn 5.0. Closes the loop between Wave 26 farming (raw harvests) and Wave 27 cooking (campfire as the workstation).
+**Bakeable vegetables at the campfire.** `Potato → BakedPotato`, `Carrot → BakedCarrot`, `Corn → BakedCorn` (display "Corn on the Cob"). Each slot needs the same 200 machine steps as meat (§3.10). Food values: Raw Corn 2.0, Baked Potato 5.0, Baked Carrot 4.0, Baked Corn 5.0. Closes the loop between Wave 26 farming (raw harvests) and Wave 27 cooking (campfire as the workstation).
 
 **Mob behaviour — heat-aware beacon (Spec 18).** Replaces the lazy "fire deters mobs" Minecraft trope. Mobs see smoke + glow from a lit campfire and walk toward it from up to 12 blocks away. At the heat boundary (radius scaled by fuel: 2 blocks at 200 fuel → 6 blocks at 4800 fuel, log2 curve clamped) they hold position for ~10 s, then lose interest. Hostile-mob priority: a player closer than the campfire while a hostile mob is investigating switches the mob to Chase. The fire is a beacon — it tells the world where you are, but heat holds them at a distance.
 
@@ -1778,7 +1794,8 @@ The furnace is a block entity with three slots: input, fuel, and output. **Spec 
 3. The furnace burns fuel and smelts the input item over the defined `smelt_time`.
 4. Default smelt time: **10 seconds** (200 ticks at 20 TPS).
 5. The output item appears in the output slot. If the output slot is full or contains a different item, smelting pauses.
-6. Press **'E'** or **Esc** to close the UI (matches the inventory close-key idiom).
+6. Use **Close**, the inventory binding or **Esc**. On a short screen scroll to
+   the bottom row of the bag. The Close control stays above the scrolling body.
    **What the screen says and does (2026-11-25, `furnace_ui`, `furnace`).** The slots name the item as the inventory does ("Raw Iron", "Oak Planks"), never a Rust debug name or a registry id. **The whole inventory is the source** (pt1124; the old screen loaded only the item selected on the hotbar, said nothing when it refused, and a tester gave up the fuel test): a click on an inventory stack goes through `furnace::route_stack`, the one routing rule: only smeltable goes to Input, only fuel to Fuel, an item that is both goes to Input unless Input cannot take it (holds another material, or is full), then Fuel; an item that is neither is refused ("That can't be smelted or burned"). Smeltable stacks are tinted blue and fuel stacks orange. A click on Input or Fuel takes the contents back (`furnace::TAKE_BACK`); Output takes. The old "load from the selected hotbar item" path is gone, so there is one way. A click that moves nothing says why for three seconds and sends nothing: "That can't be smelted" (Input, not an ore), "That won't burn" (Fuel, not a fuel), "That slot is empty", "The Input/Fuel slot holds something else: take it out first", "The Input/Fuel slot is full", "There is nothing there to take", "Your inventory is full" (a take from Output, Input or Fuel when not even one unit fits: no free slot and no stack of it with room). `click_refusal` is pure and a test pins that it names a reason exactly when `apply_slot_click` returns `NoOp`. Taking from Output fires the Trials `SmeltItem` event only after the take really moved something (local and joined alike), so a full bag earns no smelting credit. Known gap (review 3 item 9, not fixed): a joined take is credited on its prediction, so when two joiners click Output for the last ingot before either sees the other's take, both are credited and the server's correction takes back the loser's ingot but not its credit (the fix: credit a joined take on the confirmed transfer, or reconcile the event when the prediction is reversed). The fuel bar reads "burning: N s left" (20 ticks a second). The panel is as tall as the window and scrolls on a short window (0.2.42 fix: an egui Area gives its content last frame's size, and 400 points on its first frame, so a scroll area that only filled the room it was given stayed 400 tall and cut the hotbar row off at y 420 of a 720 window; the panel now claims the window's height, and the layout test counts only slot rows painted whole inside their clip). No packet shape or save change: the click is still `ContainerClick::Furnace { kind, mode, from }`, whose last field was the held hotbar slot (0..9) and is now any inventory slot (0..36) or `TAKE_BACK` (255). The two builds would predict different moves from the same click, so the meaning change is protocol 102 and a 0.2.41 peer is refused at join (Spec 04 v102).
 7. **Mining the furnace spills its contents.** Breaking a furnace block spawns every
    item in its input, fuel, and output slots as item-drop entities and removes the
@@ -1807,7 +1824,8 @@ The furnace is a block entity with three slots: input, fuel, and output. **Spec 
 
 - Recipes unlock when the player picks up any ingredient for that recipe (matching Minecraft's advancement triggers).
 - Unlocked recipes can be clicked to auto-fill the crafting grid (if the player has the ingredients).
-- The recipe book is searchable by item name.
+- Explore and the Recipe Book match names by case-insensitive substring. A search for the whole word `wood` used to miss Oak Log and Oak Planks. It now also matches all species’ logs, planks, fence posts and wooden building variants, Oak Sign and the three log materials. Recipe search uses the output and keeps the existing catalogue order. It spans tabs and narrows any active “show uses” list. Explore keeps its category filter and remains read-only in Survival.
+- A green recipe now also says **Ingredients in bag**. The label checks the ingredients for that output. For example, a birch log supplies Birch Planks and does not light up Oak Planks. Choosing the row opens the guide. Grid size and room for the result are separate checks.
 - Server authoritative: the unlock state is stored per-player in the server's player data.
 
 **Divergence from Minecraft**: Axe'n'Stax shows **all recipes** by default (togglable). New players should not feel lost. The "unlocked" state controls a "new!" indicator, not visibility. This is a deliberate accessibility improvement — Genesis (the 12-year-old) already knows most recipes from Minecraft, but new players should not need a wiki open in another tab.
@@ -2085,8 +2103,8 @@ drives the `trade_value` default ladder. See §3.14 + foundation §6.
 | **Bread** | 5.0 | 6.0 | 1 | Crafted from 3 wheat. Staple food, kid-friendly survival arc. |
 | **Carrot** | 3.0 | 3.6 | 0 | Edible raw; doubles as a seed when planted on tilled soil. |
 | **Potato — raw** | 1.0 | 0.6 | 0 | Edible raw but low value; Baked Potato cooks at the Campfire (post-Spec-29 — see Spec 17). |
-| **Baked Potato** | 5.0 | 6.0 | 1 | Campfire 10 s; significantly upgrades the raw value. |
-| **Baked Carrot** | 4.0 | 4.8 | 1 | Campfire 10 s. |
+| **Baked Potato** | 5.0 | 6.0 | 1 | Campfire, 40 s. |
+| **Baked Carrot** | 4.0 | 4.8 | 1 | Campfire, 40 s. |
 | **Wheat** | — (inedible — bake it) | — | 0 | Not a food per Minecraft convention. Mill into Flour or craft to Bread. |
 | **Wheat Seeds** | — | — | 0 | Not a food. Plant on tilled soil. |
 | **Beetroot** | 1.0 | 1.2 | 0 | T1.5 raw root; primary input to Beetroot Soup. |
@@ -2299,7 +2317,8 @@ joiner any more (Spec 04 §4.2c).
   (the cooldown, or a joiner's request in flight) is swallowed. It never falls
   through to planting a carrot, opening a chest or crafting table, or going
   to bed between bites. With a full stomach food is not a meal, and the click
-  goes on as before.
+  goes on as before. Feast Tables and Markers keep their clicks. Cookable
+  inputs aimed at a campfire also bypass the bite gate (§3.10).
 - **A joiner sleeps by asking (C2a).** Right-clicking a bed sends an
   `ItemAction::Sleep`. The server checks the bed is real and in reach, that it
   is night by its clock (the rule the single-player bed uses) and that the
@@ -3171,7 +3190,17 @@ onward neighbour) — carts park at junctions in Phase 1 (no switching).
 - *Unload on arrival:* cart parking at a terminus with an adjacent chest dumps cargo into
   it. Overflow stays on the cart — freight is never silently lost.
 
+The **Rail Rider** touch tip asks for an empty slot after placing the first cart. The spare cart in the kit would otherwise dispatch the parked cart without boarding it. A fresh Jump gets a seated rider off. See `rail_rider_switches_to_an_empty_slot_before_boarding`.
+
 **Shared riding ticks (D2c-1, 2026-10-09).** Horses, donkeys, mules, Nostriches and carts share tick-based steering and seat follow across single-player, local host seats and joiners. Joiners mount by server request; the server moves and pins their bodies, ends rides on death or respawn, and broadcasts occupied seats (Spec 04 §4.2h). Horse-family steering is 0.3 blocks per tick along camera axes, with ground-only jumps and sneak dismount. Nostrich acceleration and turning run once per 20 TPS tick, using the existing constants: base-to-maximum acceleration now takes 2 seconds rather than approximately three times faster at 60 FPS. This intentional feel correction is not retuned. Nostrich sneak below the dismount speed and insufficient speed over water end the ride. Cart jump or arrival ends it. All seats release on a missing/dead mount or dead rider; dismount settles the body without accumulated fall damage. Joiner steed packs and villager quests remain unavailable.
+
+**Mount hints on touch.** Both a local mount and a joined mount confirmed
+by its host use `riding::mount_toast` with the rider's input layout. The
+stick steers. On a horse, donkey or mule, Jump leaps and holding Sneak
+dismounts. On a Nostrich, Sneak drifts at speed and dismounts below the
+dismount speed. On a blimp, Jump rises when there is enough gas and Sneak
+descends, then dismounts on the ground. Carts retain their separate Jump
+gesture. See `touch_mount_hints_use_the_riders_controls_and_the_right_way_off`.
 
 **Ride-along** — right-click a parked cart with an empty hand to mount. Camera follows
 the cart for the real transit duration. Rider cannot act at distance while in transit.
@@ -3400,6 +3429,30 @@ Completion is stored by display name, so a merged-away trial's tick, and the
 tick of a survivor whose premise text changed, is lost by decision (no alias
 table).
 
+#### Opening a Trial
+
+Selecting a picture opens its briefing. A separate Play press launches that
+card's scenario. The gallery gives Play keyboard focus on opening. Enter
+opens a selected card and a second press plays it. Back returns to the
+shelves. Frosted hints carry no launch action and rows containing only
+hints are skipped by keyboard navigation.
+
+On touch and in short or narrow panels the picture shares the top row with
+the title. The premise, steps or alternative routes, race details and
+Satoshi's advice scroll above a fixed action row. Wide panels put the first
+steps beside the picture. Narrow panels give them the full width below it.
+The available area excludes platform insets, the lobby margins and the
+header. Larger desktop panels retain the full-width picture. The island
+doorway reuses the briefing with Play alone and leaves keyboard focus free
+for movement (§8b.5).
+
+In the lobby, **How it works** opens the task groups and any recipe hints
+in a separate scrolling panel. Cancel and Play remain visible. Escape or a
+tap on the backdrop dismisses this panel without activating the card behind
+it. Race ghost actions stay with the race details. Headless tests in
+`trials_gallery_ui/layout_tests.rs` exercise touch, keyboard, safe areas,
+locked hints and the island doorway using disposable progress.
+
 ### 8b.2 Objectives
 
 `Action { event, count }`, `Sequence { steps }` (ordered), `Checklist { items }`
@@ -3432,6 +3485,19 @@ authored as a `/give` name (`"iron_pickaxe"`, `"orange_dye"`,
 typed `ItemKind`, and a bare `"CraftItem"` (every older def) still parses as
 `CraftItem { item: None }`. An unknown name is a parse error, never a silent
 "any". The craft fire site passes the crafted item's kind.
+
+**Touch guidance (0.5.5).** The gallery, opening speech and Steps use the
+touch introduction and tip from `scenario/touch.rs` for a bundled Trial on
+touch. First Light previously repeated desktop shortcuts in Steps. Its touch
+tip now describes Break, Inventory, Place and collecting the cooked meal
+with an empty hand. Races use the stick and look drag. Fresh Coat and Bouncer
+flag the keyboard needed to open the paint panel or Rig Studio. The objective
+list, routes, scoring and desktop lines stay the same.
+
+Challenge display names resolve by exact match through a shared index. It
+caches text and task lists only. Progress still comes from the current run.
+Races use their own ids. An unknown scenario keeps its own derived steps
+without a bundled tip.
 
 ### 8b.3 Unlock by doing
 
@@ -3490,6 +3556,13 @@ restoration).
   player's own world.
 - **`ArenaSetup.fills`** (box fills) and **`ArenaSetup.drained`** (grey starts,
   fresh-world launch only). One re-mesh per touched chunk, not per cell.
+- **`ArenaSetup.touch_focus`** is an optional spawn-relative cell in the
+  scenario JSON. At a fresh touch launch, face the centre of this cell once
+  after installing the arena. The offset must appear in `blocks`, stay within
+  32 blocks of spawn on every axis and give a horizontal direction. Ignore
+  other targets. Missing values keep the original camera. First Light aims
+  at the grass and Quarry Run at the stone. Natural terrain may still stand
+  between the player and the block. No terrain is cleared for the view.
 - **Unlock** `{ on: [PlaceWentGrey], after: ["generator"] }`: `on` and `after`
   were already either-or (`trials_unlock::rule_met` is `after || on`), so no
   any-of form was needed. A pin test records it.
@@ -3577,8 +3650,13 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   and closes when the feet leave its plinth. The card is the gallery's hero
   view (`trials_gallery_ui::draw_hero`, Play not focused, so the movement
   keys still move) in a panel on the right; the cursor is freed for Play
-  (`cursor_must_be_free`); Enter also plays. Opening a card clears its New
-  mark.
+  (`cursor_must_be_free`). Enter also plays. Opening a card clears its New
+  mark. On touch, entry releases held actions and movement. Only Pause and
+  the stick remain active beside the card, or above and below it on a narrow
+  phone. Start a fresh drag on the stick to step away. It continues as the
+  card closes. A finger reading the brief or tapping Play cannot also move,
+  look, select a slot or use an item, even if another finger walks out.
+  A modal or world handover takes priority over the card.
 - **Launch and return.** Play stands the player on the doorway's return spot
   (just in front of the arch, facing it), leaves the island with a save, and
   queues the trial's `PlayScenario` (not `launch_scenario_from_world`, which
@@ -3598,6 +3676,26 @@ doorways, launch and return), `trials_island_ui.rs` (the card).
   because right-click is dropped in the built area; the weather is not locked
   (no scenario runs on the island); on the web the cursor stays free after a
   card closes until the player clicks back into the game.
+
+### 8b.6 Results on short screens
+
+The Race and scenario result cards (`hud_ui_results.rs`) fit the seat's viewport intersected
+with the platform safe area, in egui points. Fixed card heights used to leave the last actions
+below the edge of a phone once a postcard or the recovery flower appeared.
+
+- Reserve the actions first. **Back to Trials** and **Try again** have plain text labels and
+  48-point targets. They stack if the content width falls below 266 points. A Race retries
+  the same Race, a Challenge retries its scenario, and returning follows the existing island
+  or lobby route. Other experiences offer only **Back to Menu**.
+- Hold the same 16:9 picture area while the postcard develops and when the picture arrives.
+  A capture failure leaves the result usable without a picture. Short wide screens put the
+  picture beside the result. Portrait screens put it above. On a seat with less than 144
+  points of body height the picture scrolls with the details.
+- Wrap and scroll the result separately from the actions. Keep the Race time, best and
+  rival verdict, a timed result, the completed route, or the Place flower, recovery
+  sentence and Satoshi's line as applicable. A new attempt starts at the top.
+- `hud_ui::results::tests` drives touches and scrolls against the painted controls with
+  safe-area insets, including 765 × 344, 866 × 387, 320 × 480 and both tablet orientations.
 
 ---
 
@@ -3876,18 +3974,24 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   prompt's cap is never below what its field already holds, so OK on an untouched
   prefill cannot cut it. Every lobby text field a phone can reach is this field (2026-12-11, after a phone playtest found Add a friend raised no keyboard): the sign-in window's bunker:// paste ("bunker:// link", 0.5.1), Add a friend ("Friend's address"), Your relays ("Relay address", in Settings and the sign-in window's Relays) and the Online port ("Port"); a field that reacts to edits compares its text before and after the draw, since the tap-to-type button reports no `changed()`. Chat is capped at `comms::MAX_CHAT_TEXT_LEN`. **Web:** `window.prompt()` at request time; the caller polls right after
   asking, so the answer lands on the tap's own frame, unchanged from before.
-  **Android:** `AxenstaxActivity.showTextPrompt` (JNI instance call, no
-  `FindClass`, no Java `native` methods) posts a dark AlertDialog with a one-line,
-  length-filtered EditText (Done key, keyboard shown at once) to the UI thread; its
-  dismiss listener is the one place that posts the answer (OK and Done/Enter the
-  text; Cancel, Back and a tap outside "cancelled"), into a synchronized field the
-  game polls only while a prompt is open. The game thread never waits on the UI
-  thread. The dialog takes window focus: the game only releases held keys on
-  `Focused(false)` (no pause), and touches already down stay with the game's
-  window until lifted, so no control sticks. A chat line that lands after the
-  world was left is dropped. Desktop keeps egui `TextEdit`s.
+  On **Android**, `AxenstaxActivity.showTextPrompt` opens an asynchronous
+  system dialogue. Search, names, book titles and chat use single-line input.
+  For signs, book pages and world descriptions, Enter adds a line and OK
+  returns the draft. The ordinary Done, Sign or Save action still commits the
+  change. Cancelling leaves the draft alone. The broker rejects stale answers
+  after switching screen, world, persona, catalogue, draft or page. Existing
+  writing and visibility permissions still apply. Losing focus clears active
+  touches. Desktop fields continue to use egui.
+- **Chat and commands.** Commands off hides the touch Chat button. Check again
+  when requesting text, accepting a reply and dispatching a command. A denied
+  reply leaves no command in history. Apply the ordinary sender checks. Where
+  applicable, the room-sharing notice and the guardian-copy notice occupy
+  separate lines above the Android text field. The closed touch log keeps
+  those notices after messages fade. It has no tap targets and sits above
+  the stick, clear of the controls and held item.
 - **Back = Escape.** Android's Back arrives as `PhysicalKey::Unidentified` +
-  `NamedKey::BrowserBack`; `lib.rs` maps it to `KeyCode::Escape`, so it runs the
+  `NamedKey::BrowserBack`. Map the raw key to Escape for egui as well as
+  mapping it to `KeyCode::Escape` in the engine. Drop repeats so it runs the
   same layered close (menu dialog → explorer → recipe book → inventory →
   villager → build choice → any open panel → pause; quit only from the lobby
   root). The manifest's `android:enableOnBackInvokedCallback="false"` is
@@ -3922,11 +4026,30 @@ Current world folder name stored in `Mutex<Option<String>>` static. Cursor captu
   panel is centred in points (`hud_ui::death_panel_centre`). The inventory window
   gets a "Close" chip (top right) because the Inventory button, its only touch
   way out, is hidden then.
-- **Jump is a held level.** The Jump button tracks its own finger
-  (`TouchInput::jump_down`) and `to_intent` sends it as `jump_held`, so holding
-  it swims up in water and keeps jumping on land, as Space does;
-  `jump_pressed` stays the one-frame edge. (It was sent as an edge only, with
-  `jump_held` always false, and physics reads only `jump_held`.)
+- **Jump and movement in 0.5.5.** A short press survives until the next
+  simulation tick. Holding continues to swim or jump. Releasing ends the hold.
+  A second finger cannot steal a held control or replace a look drag.
+  The first 12% of stick travel is a dead zone. Movement increases radially
+  and sprint starts above 92% of the drawn radius. Display scale is applied
+  once. Cancel, focus loss and suspension clear holds, motion and queued edges.
+  A host pause or handover clears gestures and keeps only Pause available in
+  the gameplay overlay. Resuming requires fresh presses.
+- **Context controls.** The off-hand box swaps items. Zoom takes touches only
+  with a spyglass or during painting. A grapple needs the hook in the off-hand.
+  During a Plan preview Turn rotates clockwise, Build requests the normal
+  placement check and Cancel dismisses the preview. Changing into or out of
+  the preview releases held touches. Cancel wins simultaneous presses.
+  Neither preview press reaches the simulation as a block action. The inventory action
+  cannot also fire. In a Trial use Steps or Hide for the objective. Back
+  dismisses it after higher-priority panels. The clock continues to run.
+  Touch labels the current step **Now** and completed steps **Done**. A race
+  clock, distance and any personal best are shown in the scrollable card.
+  A blocking result takes over all the gameplay touch targets, just as
+  the race finish does. A non-blocking celebration leaves movement available.
+- **Backing out of a recipe.** Back or Escape unwinds one ingredient at a
+  time, then closes the guide before the inventory. The Close button still
+  addresses the whole inventory. A frozen crafting window goes to Pause.
+  A refusal to return the grid keeps the player's items and controls in reach.
 
 #### Day-Night Cycle + Mob Spawning (Step 13)
 
@@ -4928,7 +5051,9 @@ Sound responsiveness is as important as visual responsiveness. These sounds must
 
 **Platform:** the touch table is used when `touch_input::is_touch_device()` is true (set from `navigator.maxTouchPoints` on the web, unconditionally on Android); keyboard + mouse otherwise. `TOUCH_PLATFORM` is deliberately not used — it is true for every web build, including a desktop with a mouse. **Gamepad is parked: the card makes no gamepad claim.**
 
-**Loading tips** (`assets/loading_tips.json`, shared by the engine and the web loader) no longer contain "New — tell us how it feels" cards or gamepad mentions: the game has no feedback channel (the native one was removed 2026-11-01), so no tip may ask for feedback (a unit test in `loading_screen.rs` enforces it).
+**Loading tips** (`assets/loading_tips.json`, shared by the engine and the web loader) no longer contain "New — tell us how it feels" cards or gamepad mentions: the game has no feedback channel (the native one was removed 2026-11-01), so no tip may ask for feedback (a unit test in `loading_screen.rs` enforces it). A card may supply `touch` wording. Android and browsers with touch points use it in place of the keyboard instructions, both while the browser downloads the game and when a world opens. A card without that field uses the same wording on every device.
+
+The in-game loading screen measures the wrapped title, body and optional signer message inside the usable display before sizing the header. On short phones the mountain mark and wordmark share a row. This keeps the entire tip clear of the navigation bar, where the previous fixed stack cut off its body. The plain **TIP** label works without an emoji font. The bar still shows completed column work and the signer message sits below it. Card rotation and the minimum reading time are unchanged.
 
 ---
 
@@ -5254,6 +5379,8 @@ Laying an `Item::Plan` is no longer a one-shot insta-build: it **branches on gam
 The step sequencer is a new pure module **`build_steps.rs`**: `StepMode::{Whole, BlockByBlock, Layers}`, `plan_steps` (cell indices per step; ordering mirrors `plan::order_cells_for_build`, so guided and automatic builds lay a plan in the same order), `step_complete`/`advance_step` (a step advances **only** when every cell in it verifies `Correct` — a `Wrong` block holds it, reusing `build_guide::verify`, no new validation), `step_of_cell`/`focus_of` (current / future for the ghost render), `step_materials` (what this step still wants) and `shortfall`. `BuildGuide` carries `mode`, `steps` and `current_step`; all three are **transient** on `GameState` — a guide re-lays in one click from the Plan item, so no `WorldSave` field was spent.
 
 Render (`game_loop::refresh_build_guide`): the live step's missing cells are **bright**, later steps **faint**, wrong cells **red**, and correct cells draw nothing (the placed block *is* the done state). HUD: **"Step N of M"** plus the per-step material line. Mode picker = the lay dialog, or `/buildguide mode <block|layer|whole>` on an active guide (`CommandResult::SetBuildGuideMode`); `/buildguide <plan> [mode]` takes a trailing mode word. Satoshi's gifted starter hut (`satoshi::starter_hut_plan`) runs this exact flow — the gift teaches building rather than handing over a house. Deferred (P4): smarter logical grouping (connected wall sections, roof as a unit), back-a-step, pacing tuning. Spec: `docs/superpowers/specs/2026-06-23-guided-build-along-schematics-spec.md`.
+
+On touch, **Follow the Plan** goes through **Place** on flat ground, **Place in world**, then **Build** and either **Guide me** choice. Turn rotates the preview. Selecting a material leaves the guide in view. A short block or layer cue uses the Trial status strip only when free. **Steps** opens the scrollable report in Trials and free play. It includes the plan name, mode, verified counts, current step, Survival shortfall and remaining materials, followed by the usual objectives or controls. The desktop panel and touch report share the same calculations. Closing Steps leaves the guide active. The closed card uses the ghost cursor without scanning the plan. Tests in `hud_ui::guide` cover the little hut and scrolling to the last material.
 
 ## 12.10 Blueprint build-guide (#9)
 

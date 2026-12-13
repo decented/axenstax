@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(gas_band(GAS_LOW), 0);
         assert_eq!(gas_band(GAS_LOW + 1), 1);
         assert_eq!(gas_band(GAS_FULL), 4);
-        assert_eq!(crate::riding::mount_toast(MobType::Blimp), MOUNT_HINT);
+        assert_eq!(crate::riding::mount_toast(MobType::Blimp, false), MOUNT_HINT);
     }
 
     // ---- P3: the grapple on the blimp ----

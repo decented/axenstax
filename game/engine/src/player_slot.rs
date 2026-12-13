@@ -493,13 +493,17 @@ impl PlayerSlot {
     /// progression (containers, signs, trades, bounties, crafting, Plans,
     /// the inventory explorer, villager and guide dialogue).
     pub fn hud_dialog_open(&self) -> bool {
+        // A hidden mirror awaiting its close and a commission awaiting a
+        // site still count for handover, even while the screen is clear.
+        self.local_dialog_open() || self.shared_container.is_some() || self.open_commission_villager.is_some()
+    }
+
+    fn local_dialog_open(&self) -> bool {
         self.crafting_ui.open
             || self.dialogue_villager.is_some()
             || self.dialogue_satoshi.is_some()
             || self.pending_build_choice.is_some()
-            || self.open_commission_villager.is_some()
             || self.open_vendor.is_some()
-            || self.shared_container.is_some()
             || self.open_furnace.is_some()
             || self.open_dispenser.is_some()
             || self.open_pack.is_some()
@@ -746,27 +750,38 @@ impl PlayerSlot {
     /// `GameState::seat_modal_open` that every seat shares (player 0's own extras,
     /// the Workshop, the Wardrobe and the rest, are asked there).
     pub fn own_panel_open(&self) -> bool {
-        self.crafting_ui.open
-            || self.dialogue_villager.is_some()
-            || self.dialogue_satoshi.is_some()
-            || self.pending_build_choice.is_some()
-            || self.pending_capture.is_some()
-            || self.pending_inspect.is_some()
-            || self.drafting_open()
-            || self.pending_plaque.is_some()
-            || self.open_furnace.is_some()
-            || self.open_vendor.is_some()
-            || self.open_chest.is_some()
-            || self.open_pack.is_some()
-            || self.open_sign.is_some()
-            || self.open_book.is_some()
-            || self.open_site_board.is_some()
-            || self.open_work_stone.is_some()
-            || self.open_work_plaque.is_some()
-            || self.open_joined_work.is_some()
-            || self.open_arch.is_some()
-            || self.open_hearth.is_some()
-            || self.explorer_state.is_some()
+        self.local_dialog_open() || self.commission_dialog_target().is_some()
+    }
+
+    /// Picking a site keeps the builder bound, but the ghost needs the
+    /// normal world controls until the player confirms or cancels the pick.
+    pub(crate) fn commission_dialog_target(&self) -> Option<hecs::Entity> {
+        self.open_commission_villager.filter(|_| self.ghost_state.is_none())
+    }
+
+    /// Back dismisses just one window. Like the dispenser's Close button,
+    /// clear the cell and let tick_shared_container close any joined mirror.
+    pub(crate) fn close_station_or_board(&mut self) -> bool {
+        if self.commission_dialog_target().is_some() {
+            self.open_commission_villager = None;
+            self.pending_commission = None;
+            return true;
+        }
+        for cell in [
+            &mut self.open_dispenser,
+            &mut self.open_bounty_board,
+            &mut self.open_tip_jar,
+            &mut self.open_repair_bench,
+            &mut self.open_market_hub,
+            &mut self.open_auction,
+            &mut self.open_bazaar,
+            &mut self.pending_bell,
+        ] {
+            if cell.take().is_some() {
+                return true;
+            }
+        }
+        false
     }
 
     /// Iterator over the four armour slots in canonical order
@@ -1125,6 +1140,58 @@ mod tests {
         slot.open_pack = None;
         slot.open_chest = Some((1, 2, 3));
         assert!(slot.own_panel_open());
+    }
+
+    #[test]
+    fn touch_back_dismisses_one_station_or_board_and_keeps_the_other_seat_free() {
+        type Open = fn(&mut PlayerSlot, Option<(i32, i32, i32)>);
+        let panels: [(&str, Open); 8] = [
+            ("dispenser or dropper", |s, c| s.open_dispenser = c),
+            ("bounty board", |s, c| s.open_bounty_board = c),
+            ("tip jar", |s, c| s.open_tip_jar = c),
+            ("repair bench", |s, c| s.open_repair_bench = c),
+            ("market hub", |s, c| s.open_market_hub = c),
+            ("auction", |s, c| s.open_auction = c),
+            ("bazaar", |s, c| s.open_bazaar = c),
+            ("village bell", |s, c| s.pending_bell = c),
+        ];
+        let other = fresh_slot();
+        let mut slot = PlayerSlot::new(1, Vec3::ZERO, 1.0);
+        for (name, open) in panels {
+            open(&mut slot, Some((2, 64, 0)));
+            assert!(slot.own_panel_open() && slot.hud_dialog_open(), "{name}");
+            assert!(!other.own_panel_open());
+            assert!(slot.close_station_or_board(), "{name}");
+            assert!(!slot.own_panel_open() && !slot.hud_dialog_open(), "{name}");
+            assert!(!slot.close_station_or_board(), "a second Back was consumed by {name}");
+        }
+        slot.open_dispenser = Some((1, 64, 0));
+        slot.open_repair_bench = Some((2, 64, 0));
+        assert!(slot.close_station_or_board());
+        assert!(slot.own_panel_open(), "one Back closed two windows");
+        assert!(slot.close_station_or_board());
+        assert!(!slot.own_panel_open());
+    }
+
+    #[test]
+    fn touch_back_leaves_the_site_preview_alone_then_drops_the_commission_draft() {
+        let mut slot = fresh_slot();
+        slot.open_commission_villager = Some(hecs::Entity::DANGLING);
+        slot.pending_commission = Some(crate::builder::CommissionDraft::new([1, 64, 0]));
+        assert!(slot.own_panel_open());
+        slot.ghost_state = Some(crate::plan::GhostState {
+            plan_hotbar_slot: 1,
+            rotations: 0,
+            anchor: (1, 64, 0),
+            toast_state: Default::default(),
+        });
+        assert!(slot.hud_dialog_open(), "handover still sees the commission");
+        assert!(!slot.own_panel_open(), "the preview needs world controls");
+        assert!(!slot.close_station_or_board());
+        slot.ghost_state = None;
+        assert!(slot.own_panel_open() && slot.pending_commission.is_some());
+        assert!(slot.close_station_or_board());
+        assert!(!slot.hud_dialog_open() && slot.pending_commission.is_none());
     }
 
     #[test]

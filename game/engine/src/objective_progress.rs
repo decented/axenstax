@@ -209,18 +209,25 @@ pub fn leaves_done(obj: &Objective, progress: &[u32]) -> (u32, u32) {
 /// Flat index of the step being worked on: the first unfinished leaf (for an
 /// `AnyOf`, inside the leading route). `None` when nothing is left.
 pub fn current_step(obj: &Objective, progress: &[u32]) -> Option<usize> {
+    current_step_status(obj, progress).map(|(index, _, _)| index)
+}
+
+/// The open leaf and its own count, kept together so a route change cannot
+/// pair the text of one task with the counter of a different one.
+pub(crate) fn current_step_status(obj: &Objective, progress: &[u32]) -> Option<(usize, u32, u32)> {
     let status = step_status(obj, progress);
     let first_open = |from: usize, len: usize| {
         (from..from + len).find(|&i| status[i].0 < status[i].1)
     };
-    match obj {
+    let index = match obj {
         Objective::AnyOf { .. } => {
             let i = leading_route(obj, progress)?;
             let (start, len) = route_spans(obj)[i];
             first_open(start, len)
         }
         _ => first_open(0, status.len()),
-    }
+    }?;
+    Some((index, status[index].0, status[index].1))
 }
 
 /// One open `Place` leaf of an objective: where its counter lives and what it
@@ -311,11 +318,23 @@ pub fn task_text(tasks: &crate::scenario::TaskList, status: &[(u32, u32)], curre
 /// [`task_text`] with a short state note after a line: `notes[i]` is appended
 /// to line `i` as " — <note>" (a `Place` leaf's stage phrase). Missing or
 /// `None` entries add nothing.
+#[cfg(test)]
 pub fn task_text_with_notes(
     tasks: &crate::scenario::TaskList,
     status: &[(u32, u32)],
     current: Option<usize>,
     notes: &[Option<String>],
+) -> String {
+    task_text_for_controls(tasks, status, current, notes, false)
+}
+
+/// Name the active line on touch. Some mobile fonts draw the arrow as an empty box.
+pub(crate) fn task_text_for_controls(
+    tasks: &crate::scenario::TaskList,
+    status: &[(u32, u32)],
+    current: Option<usize>,
+    notes: &[Option<String>],
+    touch: bool,
 ) -> String {
     let line = |i: usize, number: Option<usize>, indent: &str| -> String {
         let text = &match notes.get(i).and_then(|n| n.as_deref()) {
@@ -324,12 +343,12 @@ pub fn task_text_with_notes(
         };
         let (done, total) = status.get(i).copied().unwrap_or((0, 0));
         let complete = total > 0 && done >= total;
-        let marker = if complete {
-            "\u{2713}" // ✓
-        } else if Some(i) == current {
-            "\u{279C}" // ➜
-        } else {
-            "\u{2022}" // •
+        let marker = match (complete, Some(i) == current, touch) {
+            (true, _, true) => "Done",
+            (true, _, false) => "\u{2713}",
+            (_, true, true) => "Now",
+            (_, true, false) => "\u{279C}",
+            _ => "\u{2022}",
         };
         let count = if total > 1 && !complete { format!("  ({done}/{total})") } else { String::new() };
         match number {
@@ -461,7 +480,10 @@ mod tests {
         assert_eq!(leading_route(&obj, &p), Some(1));
         assert_eq!(leaves_done(&obj, &p), (1, 2));
         assert_eq!(current_step(&obj, &p), Some(4), "its eat step, as a flat index");
+        assert_eq!(current_step_status(&obj, &p), Some((4, 0, 1)));
         assert_eq!(step_status(&obj, &p)[5], (1, 3));
+        advance(&obj, &mut p, &ChallengeEvent::EatFood);
+        assert_eq!(current_step_status(&obj, &p), None);
     }
 
     #[test]

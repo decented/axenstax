@@ -469,6 +469,9 @@ enum Capture {
 /// capture only (`Capture::Fresh`): restore's canonical-bytes check of an
 /// image it already holds is never refused here.
 fn open_joined_exchange(server: &GameServer) -> Option<String> {
+    if server.departures.pending() {
+        return Some("save the world with departed players before taking a checkpoint".into());
+    }
     for (slot, sp) in server.players.iter().enumerate().filter(|(_, sp)| sp.server_simulated) {
         if sp.pack_flight.is_some() {
             return Some(format!("joined seat {slot} has a pack or quest action in flight"));

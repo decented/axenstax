@@ -400,34 +400,67 @@ fn the_host_and_the_client_say_the_same_signer_sentence() {
 }
 
 #[test]
+fn a_guest_record_cannot_be_retained_as_a_verified_player_for_slot_reuse() {
+    let _guard = crate::save::WorldsRootGuard::new("guest-mismatch");
+    let mut hs = start_open_server("guest-mismatch");
+    let (first, slot) = join_guest(&mut hs, "Guest");
+    // Deliberately corrupt only this field. Even a plausible key cannot
+    // turn the guest's installed personal record into a verified one.
+    let key = [0x31; 32];
+    hs.server.players[slot].verified_pubkey = Some(key);
+    drop(first);
+    hs.tick();
+    hs.tick();
+    assert!(hs.slot_is_free(slot), "the connection closed");
+    assert!(hs.server.departures.holds_slot(slot), "preserve the source of a refused capture");
+    let (_bob, new_slot) = join_guest(&mut hs, "Bob");
+    assert_ne!(new_slot, slot);
+    assert!(hs.server.departures.waiting(key));
+}
+
+#[test]
 fn a_kick_after_a_rejoin_hits_the_live_player() {
+    use crate::hosted_server::{pubkey_to_npub, tests};
+    let _guard = crate::save::WorldsRootGuard::new("kick-rejoin");
     let mut hs = start_open_server("kick");
-    let pk: [u8; 32] = {
-        let secp = secp256k1::Secp256k1::new();
-        let kp = secp256k1::Keypair::from_seckey_slice(&secp, &[0x31; 32]).unwrap();
-        kp.x_only_public_key().0.serialize()
+    // A real signed join installs the personal record that departure must
+    // retain. A guest with only its key overwritten leaves an incomplete
+    // record and the server must hold that seat until it can recover it.
+    let join_alice = |hs: &mut HostedServer, binding: u8| {
+        let binding = Some([binding; 32]);
+        let client = hs.attach_test_remote_with_binding(binding);
+        tests::send_signed_join(&client, [0x31; 32], binding);
+        hs.tick();
+        let slot = tests::join_installed(hs, &client, HostedServer::tick).player_index as usize;
+        settle_chunk_push(hs, &client, HostedServer::tick);
+        (client, slot)
     };
-    // Alice joins, leaves; Bob takes her old slot; Alice rejoins elsewhere.
-    let (alice1, slot_a1) = join_guest(&mut hs, "Alice");
-    hs.server.players[slot_a1].verified_pubkey = Some(pk);
+    let (alice1, slot_a1) = join_alice(&mut hs, 11);
+    let pk = hs.server.players[slot_a1].verified_pubkey.expect("signed first visit");
     drop(alice1);
     hs.tick();
     hs.tick(); // FU3 (N6): freed the tick after the one that saw the close
+    assert!(hs.server.departures.waiting(pk));
+    assert!(!hs.server.departures.holds_slot(slot_a1));
     let (bob, slot_b) = join_guest(&mut hs, "Bob");
     assert_eq!(slot_b, slot_a1);
-    let (alice2, slot_a2) = join_guest(&mut hs, "Alice");
-    hs.server.players[slot_a2].verified_pubkey = Some(pk);
+    let (alice2, slot_a2) = join_alice(&mut hs, 12);
+    assert_ne!(slot_a2, slot_b);
+    assert_eq!(hs.server.players[slot_a2].verified_pubkey, Some(pk));
+    assert!(!hs.server.departures.waiting(pk));
 
     let dir = std::env::temp_dir().join(format!("axenstax-kick-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    std::fs::write(dir.join("kick"), hex::encode(pk)).unwrap();
+    std::fs::write(dir.join("kick"), pubkey_to_npub(&pk)).unwrap();
     hs.process_pending_kicks(&dir);
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(hs.slot_is_free(slot_a2), "the live Alice is kicked");
     assert!(!hs.slot_is_free(slot_b), "Bob, in Alice's old slot, is untouched");
     assert!(got_reject(&alice2).is_some(), "the kicked player is told");
-    let _ = bob;
+    assert!(got_reject(&bob).is_none(), "Bob receives no rejection");
+    assert!(hs.server.departures.waiting(pk), "the kick retains the returning player's record");
+    assert!(!hs.server.departures.holds_slot(slot_a2));
 }
 
 // ── Review round (REVIEW-W1): live host state, exactly-once spill ─────────

@@ -30,7 +30,9 @@ The bell now sits in the world. Don't break it — the migration logic reads its
 
 ### The Houses tab
 
-Right-click an **already-placed** bell (rather than one in your hand) and you'll get a **Houses tab** — a list of the nearby architect-attributed houses in that village, one row per architect. Each row has a **Tip** button (records an in-game tip for that architect's npub; no real money moves today) plus a **Tip all** option to spread a payment across every listed architect at once.
+Aim at a placed bell and tap **Place** on touch or right-click with a mouse. Scroll through **Houses** to see the nearby homes and their architects. **Close** stays at the top. On Android you can also use **Back**.
+
+When tips are available, **Tip 1 sat** applies to one signed house. **Tip all architects** applies once per signed house in the list. These tips stay in the game.
 
 ## Wandering Villagers
 

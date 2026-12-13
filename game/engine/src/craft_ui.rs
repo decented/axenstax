@@ -50,6 +50,9 @@ impl IconSource for NoIcons {
 #[path = "craft_ui_compact.rs"]
 mod compact;
 
+#[path = "craft_ui_panel.rs"]
+pub(crate) mod panel;
+
 /// Theme colours for crafting UI.
 const OVERLAY_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 210);
 const SLOT_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(24, 24, 32, 255);
@@ -730,6 +733,7 @@ impl ClickTarget {
             ClickTarget::TrashCursor => WindowClick::Trash,
             ClickTarget::OffhandSlot(right) => WindowClick::Offhand { right },
             ClickTarget::None
+            | ClickTarget::OpenExplorer
             | ClickTarget::OpenBook
             | ClickTarget::FillPinned
             | ClickTarget::DismissPinned
@@ -763,6 +767,8 @@ pub enum ClickTarget {
     /// Recipe book (2026-06-12) — the "📖 Recipes" button was clicked; open
     /// the book panel.
     OpenBook,
+    /// Show the item catalogue over the grid. This has no window cost.
+    OpenExplorer,
     /// Placement guide (2026-06-12) — "Fill from bag" on the pinned recipe
     /// card; auto-fill the grid from inventory for the pinned recipe.
     FillPinned,
@@ -992,24 +998,16 @@ pub fn draw_crafting_ui(
     // `Sense::hover` Area with no widgets has zero layout size, which
     // clips ui.painter() to zero and silently swallows large `rect_filled`
     // calls (the original symptom — overlay invisible).
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
+    let screen_pts = viewport_points(ctx, viewport);
     ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new(("craft_overlay", player_index)),
     ))
-    .rect_filled(overlay_rect, 0.0, OVERLAY_BG);
+    .rect_filled(screen_pts, 0.0, OVERLAY_BG);
 
-
-    // The viewport is in physical pixels (it doubles as the wgpu scissor rect); egui draws in
-    // points. On a phone (3.0 points per pixel on a OnePlus 8T) the difference is the whole
-    // window: the 2400-pixel viewport used as 2400 points put the panel's origin off the screen.
-    let screen_pts = viewport_points(ctx, viewport);
-    let touch = ctx.input(|i| i.has_touch_screen());
+    let touch = panel::touch(ctx);
     let show_offhand = !matches!(offhand, crate::hud_ui::OffhandBox::Hidden);
-    if let Some(plan) = compact::compact_plan(screen_pts.size(), grid_size, show_offhand) {
+    if let Some(plan) = compact::plan_for_input(screen_pts.size(), grid_size, show_offhand, touch) {
         // A small screen: the whole window, laid out to fit (a touch screen cannot scroll it).
         let out = compact::draw_compact(ctx, screen_pts, plan, player_index, ui_state, inventory, armour_slots, offhand, registry, icons, touch);
         click_target = out.click;
@@ -1018,8 +1016,8 @@ pub fn draw_crafting_ui(
     } else {
     // Crafting panel centred within the viewport.
     let panel_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 300.0,
-        viewport.y as f32 + 30.0,
+        screen_pts.center().x - 300.0,
+        screen_pts.top() + 30.0,
     );
     egui::Area::new(egui::Id::new(("craft_panel", player_index)))
         .fixed_pos(panel_origin)
@@ -1096,7 +1094,7 @@ pub fn draw_crafting_ui(
                             } else if response.secondary_clicked() {
                                 click_target = ClickTarget::OffhandSlot(true);
                             }
-                            response.on_hover_text("Off-hand (F swaps it with your hand)");
+                            response.on_hover_text(offhand_hint(ctx));
                         });
                     }
 
@@ -1130,11 +1128,8 @@ pub fn draw_crafting_ui(
                     ui.add_space(12.0);
                     ui.vertical_centered(|ui| {
                         ui.add_space(grid_size as f32 * (slot_size + gap) / 2.0 - 10.0);
-                        ui.label(
-                            egui::RichText::new("→")
-                                .size(24.0)
-                                .color(LABEL_COLOR),
-                        );
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(24.0), egui::Sense::hover());
+                        paint_result_arrow(ui.painter(), rect);
                     });
                     ui.add_space(12.0);
 
@@ -1231,7 +1226,10 @@ pub fn draw_crafting_ui(
                 // gamepad cursor. Sort tidies the main 27-slot region; Trash bins
                 // whatever is on the cursor; Alt+click a slot to lock it.
                 ui.horizontal(|ui| {
-                    ui.add_space((ui.available_width() - 360.0).max(0.0) / 2.0);
+                    ui.add_space((ui.available_width() - 346.0).max(0.0) / 2.0);
+                    if ui.add(qol_button("Explore")).clicked() {
+                        click_target = ClickTarget::OpenExplorer;
+                    }
                     if ui.add(qol_button("↕ Sort")).clicked() {
                         click_target = ClickTarget::SortInventory;
                     }
@@ -1296,8 +1294,21 @@ pub fn draw_crafting_ui(
     if let (Some(gidx), Some(anchor)) = (ui_state.pinned_recipe(), result_rect)
         && let Some(card) = crate::crafting_catalogue::all_cards().get(gidx) {
             let has_parent = ui_state.pinned_recipe_stack.len() > 1;
+            let mut guide_bounds = screen_pts;
+            if touch {
+                let close = crate::hud_ui::touch_close_chip_rect(ctx.content_rect());
+                if guide_bounds.intersects(close) {
+                    // On short phones, keep Hide to the left of the floating
+                    // Close. A tall view has space below it instead.
+                    if close.left() - guide_bounds.left() >= 280.0 && guide_bounds.height() < 380.0 {
+                        guide_bounds.max.x = close.left() - 4.0;
+                    } else {
+                        guide_bounds.min.y = close.bottom() + 4.0;
+                    }
+                }
+            }
             if let Some(guide_action) = draw_placement_guide(
-                ctx, player_index, anchor, card, has_parent, registry, icons,
+                ctx, player_index, (anchor, guide_bounds), card, has_parent, registry, icons,
             ) {
                 click_target = guide_action;
             }
@@ -1323,7 +1334,7 @@ pub fn draw_crafting_ui(
 /// A viewport (physical pixels, as the game passes it) in egui points, clipped to the content
 /// area, so layout and hit-tests are in the units egui draws in.
 pub(crate) fn viewport_points(ctx: &egui::Context, viewport: &crate::screen::ViewportRect) -> egui::Rect {
-    let ppp = ctx.pixels_per_point().max(1.0);
+    let ppp = ctx.pixels_per_point().max(0.5);
     egui::Rect::from_min_size(
         egui::pos2(viewport.x as f32 / ppp, viewport.y as f32 / ppp),
         egui::vec2(viewport.width as f32 / ppp, viewport.height as f32 / ppp),
@@ -1452,21 +1463,7 @@ fn draw_armour_slot(
             ui.painter().rect_filled(fill_rect, 1.0, egui::Color32::from_rgb(50, 200, 50));
         }
     } else {
-        // Empty-slot glyph — single letter dimmed to ~40% so a player
-        // glances at the column and sees "H/C/L/B = head/chest/legs/boots".
-        let glyph = match slot_kind {
-            ArmSlot::Helmet => "H",
-            ArmSlot::Chestplate => "C",
-            ArmSlot::Leggings => "L",
-            ArmSlot::Boots => "B",
-        };
-        ui.painter().text(
-            icon_rect.center(),
-            egui::Align2::CENTER_CENTER,
-            glyph,
-            egui::FontId::proportional(18.0),
-            egui::Color32::from_rgb(90, 90, 100),
-        );
+        paint_equipment_outline(ui.painter(), rect, slot_kind);
     }
 
     response.on_hover_text(label_text)
@@ -1485,7 +1482,7 @@ fn draw_armour_slot(
 fn draw_placement_guide(
     ctx: &egui::Context,
     player_index: usize,
-    anchor: egui::Rect,
+    (anchor, bounds): (egui::Rect, egui::Rect),
     card: &crate::crafting_catalogue::RecipeCard,
     has_parent: bool,
     registry: &BlockRegistry,
@@ -1498,7 +1495,9 @@ fn draw_placement_guide(
     let origin = anchor.right_top() + egui::vec2(20.0, -28.0);
     let mut result = None;
 
+    let touch = panel::touch(ctx);
     egui::Area::new(egui::Id::new(("placement_guide", player_index)))
+        .constrain_to(bounds)
         .fixed_pos(origin)
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
@@ -1508,7 +1507,7 @@ fn draw_placement_guide(
                 .corner_radius(egui::CornerRadius::same(6))
                 .inner_margin(egui::Margin::same(10))
                 .show(ui, |ui| {
-                    ui.set_max_width(3.0 * (cell + gap) + 150.0);
+                    ui.set_max_width((3.0 * (cell + gap) + 150.0).min((bounds.width() - 24.0).max(1.0)));
                     // Header: [← Back] title … [✕]
                     ui.horizontal(|ui| {
                         if has_parent
@@ -1526,7 +1525,7 @@ fn draw_placement_guide(
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if ui
-                                .add(egui::Button::new(egui::RichText::new("✕").size(13.0))
+                                .add(egui::Button::new(egui::RichText::new(if touch { "Hide" } else { "✕" }).size(13.0))
                                     .fill(egui::Color32::from_rgb(46, 31, 31))
                                     .corner_radius(egui::CornerRadius::same(4)))
                                 .on_hover_text("Hide this guide")
@@ -1596,7 +1595,8 @@ fn draw_placement_guide(
                         // Arrow + output. The output is a "← Back" affordance
                         // when we drilled in from a parent recipe.
                         ui.add_space(6.0);
-                        ui.label(egui::RichText::new("→").size(20.0).color(LABEL_COLOR));
+                        let (rect, _) = ui.allocate_exact_size(egui::Vec2::splat(20.0), egui::Sense::hover());
+                        paint_result_arrow(ui.painter(), rect);
                         ui.add_space(6.0);
                         let (out_rect, _) = ui.allocate_exact_size(egui::vec2(cell, cell), egui::Sense::hover());
                         paint_item_icon(ui.painter(), out_rect, &card.output, registry, icons);
@@ -1692,8 +1692,59 @@ fn paint_mini_cell(
     }
 }
 
-/// A faint shield outline on an empty off-hand slot (the slot's hint, as
-/// Minecraft shows one on its off-hand slot).
+fn offhand_hint(ctx: &egui::Context) -> &'static str {
+    if panel::touch(ctx) {
+        "Other hand. Tap the two arrows beside the hotbar to swap."
+    } else {
+        "Off-hand (F swaps it with your hand)"
+    }
+}
+
+/// The phone font has no right arrow. Draw the same connector between
+/// ingredients and result in the inventory, at a table and on a guide.
+fn paint_result_arrow(painter: &egui::Painter, rect: egui::Rect) {
+    let c = rect.center();
+    let half = rect.width().min(rect.height()) * 0.43;
+    let tip = c + egui::vec2(half, 0.0);
+    let stroke = egui::Stroke::new(2.0_f32, crate::brand::STONE);
+    painter.line_segment([c - egui::vec2(half, 0.0), tip], stroke);
+    for side in [-1.0, 1.0] {
+        painter.line_segment([tip, tip + egui::vec2(-half * 0.72, side * half * 0.72)], stroke);
+    }
+}
+
+/// An empty slot shows the shape of the piece it takes. Keep the slot
+/// centre clear enough to distinguish the outline from an equipped item.
+fn paint_equipment_outline(painter: &egui::Painter, rect: egui::Rect, kind: ArmSlot) {
+    let points: &[(i8, i8)] = match kind {
+        ArmSlot::Helmet => &[
+            (-12, 9), (-12, -4), (-7, -10), (7, -10), (12, -4), (12, 9),
+            (7, 9), (7, 0), (-7, 0), (-7, 9),
+        ],
+        ArmSlot::Chestplate => &[
+            (-14, -7), (-6, -12), (-3, -7), (3, -7), (6, -12), (14, -7),
+            (14, 0), (9, 0), (9, 12), (-9, 12), (-9, 0), (-14, 0),
+        ],
+        ArmSlot::Leggings => &[
+            (-10, -12), (10, -12), (10, 12), (3, 12), (2, 0), (-2, 0), (-3, 12), (-10, 12),
+        ],
+        ArmSlot::Boots => &[
+            (-13, 9), (-13, 4), (-8, 1), (-8, -10), (-2, -10), (-2, 9),
+        ],
+    };
+    let draw = |mirror: f32| {
+        let outline = points.iter().map(|&(x, y)| {
+            rect.center() + egui::vec2(x as f32 * mirror, y as f32) * (rect.width() / 48.0)
+        }).collect();
+        painter.add(egui::Shape::closed_line(outline, egui::Stroke::new(1.5_f32, crate::brand::MUTED_TEXT)));
+    };
+    draw(1.0);
+    if matches!(kind, ArmSlot::Boots) {
+        draw(-1.0);
+    }
+}
+
+/// A shield marks the other hand while the slot is empty.
 fn paint_shield_silhouette(painter: &egui::Painter, rect: egui::Rect) {
     let c = rect.center();
     let u = rect.width() / 48.0;
@@ -1710,7 +1761,7 @@ fn paint_shield_silhouette(painter: &egui::Painter, rect: egui::Rect) {
     painter.add(egui::Shape::convex_polygon(
         outline,
         egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18),
-        egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 60)),
+        egui::Stroke::new(1.5_f32, crate::brand::MUTED_TEXT),
     ));
 }
 
@@ -2824,6 +2875,10 @@ mod tests {
 #[cfg(test)]
 #[path = "craft_ui_phone_tests.rs"]
 mod phone_tests;
+
+#[cfg(test)]
+#[path = "craft_ui_panel_tests.rs"]
+mod panel_tests;
 
 #[cfg(test)]
 mod icon_tests {

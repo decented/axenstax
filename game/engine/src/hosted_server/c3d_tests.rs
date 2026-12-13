@@ -114,6 +114,7 @@ fn c3d_strict_admission_refuses_a_record_that_owes() {
         |hs, i| {
             owe(&mut hs.server.players[i], crate::item::Item::Block(crate::block::STONE), 1);
             hs.release_slot(i, None);
+            hs.server.try_save().expect("publish the Mirror record with its world");
         },
         "still owes items from an earlier correction (1 kind)",
     );
@@ -125,6 +126,7 @@ fn c3d_strict_admission_refuses_a_v1_record() {
         "v1",
         |hs, i| {
             hs.release_slot(i, None);
+            hs.server.try_save().expect("publish the Mirror record with its world");
             // v2 = the v1 fields, then `owed` (an empty fixint Vec: 8 zero
             // bytes) and `obligation_history` (`Complete`: variant 0, 4 zero
             // bytes). Dropping both and writing version 1 is the v1 record.
@@ -161,6 +163,7 @@ fn c3d_strict_admission_refuses_an_overflowed_record() {
                 owe(&mut hs.server.players[i], crate::item::Item::Tool(tool), 1);
             }
             hs.release_slot(i, None);
+            hs.server.try_save().expect("publish the Mirror record with its world");
         },
         "lost track of some owed items",
     );
@@ -172,6 +175,7 @@ fn c3d_strict_admission_refuses_an_unreadable_record() {
         "unreadable",
         |hs, i| {
             hs.release_slot(i, None);
+            hs.server.try_save().expect("publish the Mirror record with its world");
             std::fs::write(record_path(hs, i), b"not a joiner save").unwrap();
         },
         "couldn't be read",

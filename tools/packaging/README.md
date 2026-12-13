@@ -1,5 +1,8 @@
 # Native packaging — installers from the engine binary
 
+See [Android releases](android/README.md) for the signed APK, upgrade checks
+and publishing the same file to Zapstore.
+
 Turns the self-contained `axenstax-engine` release binary into **download-and-run**
 installers on all three desktop OSes, via [`cargo-packager`](https://github.com/crabnebula-dev/cargo-packager).
 This is **Track A** of the native-build strategy

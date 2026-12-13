@@ -8,6 +8,7 @@
 //!
 //! Pure render — no state mutation.
 
+use crate::craft_ui::panel;
 use crate::screen::ViewportRect;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,11 +47,7 @@ pub struct RepairView<'a> {
     pub blocked_reason: Option<&'a str>,
 }
 
-const OVERLAY_BG: egui::Color32 = egui::Color32::from_rgba_premultiplied(0, 0, 0, 180);
-const TITLE_COLOUR: egui::Color32 = egui::Color32::from_rgb(180, 200, 230);
-const DIM_COLOUR: egui::Color32 = egui::Color32::LIGHT_GRAY;
-const DISABLED_COLOUR: egui::Color32 = egui::Color32::from_rgb(120, 120, 120);
-
+/// The quote and its action scroll together. Close stays in the header.
 pub fn draw_repair_ui(
     ctx: &egui::Context,
     viewport: &ViewportRect,
@@ -58,111 +55,46 @@ pub fn draw_repair_ui(
     view: &RepairView,
 ) -> RepairUiOutcome {
     let mut outcome = RepairUiOutcome::InProgress;
-
-    let overlay_rect = egui::Rect::from_min_size(
-        egui::pos2(viewport.x as f32, viewport.y as f32),
-        egui::vec2(viewport.width as f32, viewport.height as f32),
-    );
-    ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Background,
-        egui::Id::new(("repair_overlay", player_index)),
-    ))
-    .rect_filled(overlay_rect, 0.0, OVERLAY_BG);
-
-    let window_origin = egui::pos2(
-        viewport.x as f32 + viewport.width as f32 / 2.0 - 200.0,
-        viewport.y as f32 + viewport.height as f32 / 3.0,
-    );
-
-    egui::Area::new(egui::Id::new(("repair_window", player_index)))
-        .fixed_pos(window_origin)
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(18, 20, 24, 240))
+    let close = panel::show(
+        ctx,
+        viewport,
+        egui::Id::new(("repair_window", player_index)),
+        "Repair Bench",
+        "Close",
+        egui::vec2(440.0, 272.0),
+        |ui| {
+            panel::scroll(ui, false)
+                .id_salt(("repair_quote", view.tool_name))
                 .show(ui, |ui| {
-                    ui.set_min_width(400.0);
-                    ui.vertical(|ui| {
-                        ui.label(
-                            egui::RichText::new("Repair Bench")
-                                .size(20.0)
-                                .color(TITLE_COLOUR)
-                                .strong(),
-                        );
-                        ui.add_space(8.0);
-
-                        match view.tool_name {
-                            None => {
-                                ui.label(
-                                    egui::RichText::new(
-                                        "Hold a damaged tool (iron, diamond, or satori) to repair it.",
-                                    )
-                                    .size(13.0)
-                                    .color(DIM_COLOUR),
-                                );
-                            }
-                            Some(name) => {
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{name}  ·  {} / {} durability",
-                                        view.current, view.max,
-                                    ))
-                                    .size(15.0)
-                                    .color(TITLE_COLOUR),
-                                );
-                                ui.add_space(4.0);
-                                ui.label(
-                                    egui::RichText::new(format!(
-                                        "{}: {} available",
-                                        view.material_name, view.material_have,
-                                    ))
-                                    .size(12.0)
-                                    .color(DIM_COLOUR),
-                                );
-                                ui.add_space(6.0);
-
-                                if let Some(reason) = view.blocked_reason {
-                                    ui.label(
-                                        egui::RichText::new(reason)
-                                            .size(13.0)
-                                            .italics()
-                                            .color(DIM_COLOUR),
-                                    );
-                                } else {
-                                    // Live quote line.
-                                    let cost_str = if view.sats_chargeable {
-                                        format!("{} sats", view.sats_tax)
-                                    } else {
-                                        "free".to_string()
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Restore {} durability  ·  {} {}  ·  {}",
-                                            view.durability_restored,
-                                            view.material_consumed,
-                                            view.material_name,
-                                            cost_str,
-                                        ))
-                                        .size(13.0)
-                                        .color(TITLE_COLOUR),
-                                    );
-                                    ui.add_space(6.0);
-                                    if ui.button(
-                                        egui::RichText::new("Repair").color(egui::Color32::WHITE),
-                                    ).clicked() {
-                                        outcome = RepairUiOutcome::Repair;
-                                    }
-                                }
-                            }
-                        }
-
-                        ui.add_space(6.0);
-                        if ui.button("Close").clicked() {
-                            outcome = RepairUiOutcome::Closed;
-                        }
-                        let _ = DISABLED_COLOUR;
-                    });
+                    let Some(name) = view.tool_name else {
+                        ui.label("Hold a damaged tool (iron, diamond, or satori) to repair it.");
+                        return;
+                    };
+                    ui.label(
+                        egui::RichText::new(format!("{name} · {} / {} durability", view.current, view.max)).strong(),
+                    );
+                    ui.label(format!("{} × {} available", view.material_have, view.material_name));
+                    ui.separator();
+                    if let Some(reason) = view.blocked_reason {
+                        ui.label(egui::RichText::new(reason).italics());
+                        return;
+                    }
+                    let mut quote = format!(
+                        "Restore {} durability for {} × {}",
+                        view.durability_restored, view.material_consumed, view.material_name,
+                    );
+                    if view.sats_chargeable {
+                        quote.push_str(&format!(" and {} sats", view.sats_tax));
+                    }
+                    ui.label(egui::RichText::new(quote).color(crate::brand::LANTERN));
+                    if ui
+                        .add(egui::Button::new("Repair").min_size(egui::vec2(112.0, 44.0)))
+                        .clicked()
+                    {
+                        outcome = RepairUiOutcome::Repair;
+                    }
                 });
-        });
-
-    outcome
+        },
+    );
+    if close { RepairUiOutcome::Closed } else { outcome }
 }

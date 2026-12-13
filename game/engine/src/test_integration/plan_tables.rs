@@ -248,6 +248,44 @@ fn a_joined_capture_writes_no_maker_row() {
     assert_eq!(plan_tables::capture_marks(&w), None);
 }
 
+/// The first fixed-width maker table strictly past `limit`. Measure the map header and one
+/// entry once, then check the finished encoding instead of measuring every growing prefix.
+pub(crate) fn makers_past(limit: u64, drew: Drew) -> BTreeMap<DesignHash, MakerRow> {
+    let mut rows = BTreeMap::new();
+    let row = MakerRow { drew: Some(drew), holds: BTreeMap::new() };
+    let header = bincode::serialized_size(&rows).unwrap();
+    let per = bincode::serialized_size(&([0u8; 32], &row)).unwrap();
+    let count = (limit - header) / per + 1;
+    for i in 0..u32::try_from(count).unwrap() {
+        let mut design = [0u8; 32];
+        design[..4].copy_from_slice(&i.to_le_bytes());
+        rows.insert(design, row.clone());
+    }
+    let size = bincode::serialized_size(&rows).unwrap();
+    assert_eq!(size, header + count * per);
+    assert!(size > limit && size - per <= limit);
+    rows
+}
+
+/// Pad both tables' combined size to the first whole mark row at or above `target`.
+/// A claim fixture already contains its real maker and mark, so count them in the base.
+pub(super) fn pad_marks(t: &mut plan_tables::PlanTables, target: u64, tag: u8) -> u64 {
+    let row = |k| MarkRow { design_hash: k, sig: [1; 64], ancestors: Vec::new() };
+    let base = t.encoded_bytes();
+    let per = bincode::serialized_size(&(MarkKey([0; 32]), row([0; 32]))).unwrap();
+    let count = (target - base).div_ceil(per);
+    for i in 0..u32::try_from(count).unwrap() {
+        let mut k = [0u8; 32];
+        k[..4].copy_from_slice(&i.to_le_bytes());
+        k[31] = tag;
+        assert!(t.marks.insert(MarkKey(k), row(k)).is_none());
+    }
+    let size = t.encoded_bytes();
+    assert_eq!(size, base + count * per);
+    assert!(size >= target && size - per < target);
+    size
+}
+
 /// T9 — with both tables at the cap a capture still captures (a version-2 Plan in the bag) but gets no mark
 /// and no row, and the world saves and reopens with its full tables as they were.
 #[test]
@@ -256,13 +294,8 @@ fn a_capture_past_the_table_cap_is_unmarked_and_the_world_still_reopens() {
     let dir = root("cap");
     let mut h = fresh("w");
     let t = &mut h.server.world.plan_tables;
-    let mut i = 0u32;
-    while t.encoded_bytes() < MAX_TABLE_BYTES - 64 {
-        let mut k = [0u8; 32];
-        k[..4].copy_from_slice(&i.to_le_bytes());
-        t.marks.insert(MarkKey(k), MarkRow { design_hash: k, sig: [1; 64], ancestors: Vec::new() });
-        i += 1;
-    }
+    let size = pad_marks(t, MAX_TABLE_BYTES - 64, 0);
+    assert!(size <= MAX_TABLE_BYTES, "the full table still fits");
     let before = (t.makers.clone(), t.marks.clone());
     let pk = persona();
     let p = capture(&mut h.server.world, 0, block::STONE, &dir, Owner::Persona(pk));
@@ -570,17 +603,10 @@ fn both_capture_sites_mark_and_record() {
 /// decodes to what was saved, byte for byte the layout `bincode::serialize` writes.
 #[test]
 fn a_saved_table_past_the_cap_is_refused_by_the_limited_decode() {
-    use crate::plan_tables::{decode_table, Drew, MakerRow, MAX_TABLE_BYTES};
-    use std::collections::BTreeMap;
-    let mut rows: BTreeMap<[u8; 32], MakerRow> = BTreeMap::new();
-    let mut i = 0u32;
-    while bincode::serialized_size(&rows).unwrap() <= MAX_TABLE_BYTES {
-        let mut design = [0u8; 32];
-        design[..4].copy_from_slice(&i.to_le_bytes());
-        rows.insert(design, MakerRow { drew: Some(Drew::Anonymous), holds: BTreeMap::new() });
-        i += 1;
-    }
+    use crate::plan_tables::decode_table;
+    let mut rows = makers_past(MAX_TABLE_BYTES, Drew::Anonymous);
     let past = bincode::serialize(&rows).unwrap();
+    assert!(past.len() as u64 > MAX_TABLE_BYTES);
     assert!(decode_table::<BTreeMap<[u8; 32], MakerRow>>(&past).is_err(), "past the cap: refused");
     let last = *rows.keys().next_back().unwrap();
     rows.remove(&last);
