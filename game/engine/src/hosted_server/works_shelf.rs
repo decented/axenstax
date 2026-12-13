@@ -68,8 +68,12 @@ impl HostedServer {
         let library = self.library_at(cell).filter(|l| l.at.incarnation == incarnation).ok_or(ItemNote::LookAgain)?;
         let persona = self.server.players.get(i).and_then(|sp| sp.verified_pubkey).ok_or(ItemNote::SignInToHelp)?;
         let who = if self.owns_shelves(i) { library_shelf::Remover::Owner } else { library_shelf::Remover::Persona(persona) };
-        // Every press writes the world, so it costs what an upload does.
+        // Every press writes the world, so it costs what an upload does, and it waits its turn among every seat's. A
+        // press that came too soon is free.
         let now = self.server_tick;
+        if self.saves_its_own_world() && !self.plan_uploads.shelf_may_save(now) {
+            return Err(ItemNote::InAMoment);
+        }
         if !self.upload_seat(i).is_some_and(|s| s.bucket.try_take(1, now)) {
             return Err(ItemNote::InAMoment);
         }
@@ -77,12 +81,14 @@ impl HostedServer {
             ShelfRefusal::NotAllowed => ItemNote::NotYourDrawing,
             _ => ItemNote::LookAgain,
         })?;
-        if self.saves_its_own_world()
-            && let Err(why) = self.server.try_save()
-        {
-            log::error!("A drawing stays on its Library's shelf: the world was not saved: {why}");
-            library_shelf::put_back(&mut self.server.world, taken);
-            return Err(ItemNote::DrawingStays);
+        if self.saves_its_own_world() {
+            let saved = self.server.try_save();
+            self.plan_uploads.shelf_saved(now);
+            if let Err(why) = saved {
+                log::error!("A drawing stays on its Library's shelf: the world was not saved: {why}");
+                library_shelf::put_back(&mut self.server.world, taken);
+                return Err(ItemNote::DrawingStays);
+            }
         }
         Ok(())
     }

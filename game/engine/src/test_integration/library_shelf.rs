@@ -5,7 +5,7 @@
 use std::path::Path;
 
 use super::plan_keep_save::{fresh, open_as, reopen, saved, write_saved};
-use super::plan_tables::{capture, capture_row as drawn, checked_row, commit, lay, persona, root};
+use super::plan_tables::{capture, capture_row, checked_row, commit, lay, persona, root};
 use crate::block::{self, BlockId};
 use crate::persona_store::Owner;
 use crate::places::state::{PlaceKey, PlaceKind};
@@ -39,6 +39,11 @@ fn names(w: &World, library: &Library) -> Vec<String> {
 
 fn ask(w: &mut World, plan: &PlanData, pk: [u8; 32]) -> ShelfProof {
     proof::ask_to_leave(w, &ecs(), &LESSER, plan, pk).expect("a challenge")
+}
+
+/// A capture of a row of `n` blocks of `top` at `x0`, by the persona `pk`: each (n, top) is its own design.
+fn drawn(w: &mut World, x0: i32, n: i32, top: BlockId, dir: &Path, pk: [u8; 32]) -> PlanData {
+    capture_row(w, x0, n, top, dir, Owner::Persona(pk))
 }
 
 fn holds_bytes(hay: &[u8], needle: &[u8]) -> bool {

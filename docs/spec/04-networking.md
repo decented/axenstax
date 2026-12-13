@@ -4398,15 +4398,17 @@ a token as any head does, and the body goes up under §4.2k's caps and strikes. 
 refused marks about the mark and its ancestry, judges it as its sender's Master (`library_shelf::proof::ask_to_leave`)
 and answers `PlanUploadDown::Challenge { seq, proof }` (4). The client signs only a proof whose act is Leave and whose
 design, mark and persona are the ones it sent, and answers `PlanUploadUp::Prove { seq, sig }` (3, 72 bytes). One
-answer is heard for a challenge; one not answered in 200 ticks is forgotten (`Stale`). At the end of a tick the host
-takes the oldest answer, at most one a tick: verify, the mark's row, the drawing held back, `try_save`, then on the
+answer is heard for a challenge; one not answered in 200 ticks is forgotten (`Stale`). At the end of a tick, if at
+least 20 ticks (`SHELF_SAVE_TICKS`) have passed since the last save any shelf asked for on this server, the host takes
+the oldest answer (a signed drawing waits its turn and does not run out): verify, the mark's row, the drawing held back, `try_save`, then on the
 shelf and `Taken { seq }`. A failed save withdraws the drawing and the mark's row. A shelf's refusal is
 `UploadRefusal::Shelf` (18) with `detail` a `ShelfRefusal` code (0 to 15, append only). A new head, a cancel, a strike, a
 death, a disconnect or a handover freeze drops a drawing not yet saved.
 
 **Take down.** `WorkItemOp::TakeDown { offer, slot }` (tag 8) names a row of the open view's offer. The persona who left
 the drawing, or a dedicated server's paired operator (§1.8's channel-bound join), takes it down; anyone else hears
-`NotYourDrawing` (49). It costs an upload token, because it saves (`InAMoment`, 50, when there is none). A failed save puts
+`NotYourDrawing` (49). It saves, so it costs an upload token and keeps the same 20 ticks from the last shelf save: with no token, or too soon,
+it hears `InAMoment` (50), and a press too soon costs no token. A failed save puts
 the drawing back: `DrawingStays` (48). On a lending host the host's client saves the world, so the drawing comes down at
 once and goes into the next save, and leaving is refused.
 

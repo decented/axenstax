@@ -1106,7 +1106,8 @@ mod tests {
         assert_eq!(body.clone().fitted(&mut keys, 0), body);
         assert_eq!(keys.designs, designs);
         for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, long] {
-            assert_eq!(text(line).as_str(), Ok(line), "said whole");
+            let said: Line = text(line);
+            assert_eq!(said.as_str(), Ok(line), "said whole");
         }
         let t = WorkTarget::Shelf([1, 2, 3]);
         let mut c = WorkClient::default();

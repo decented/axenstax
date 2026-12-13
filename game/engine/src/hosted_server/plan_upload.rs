@@ -107,6 +107,10 @@ pub(crate) struct BuildOffer {
 /// A shelf's challenge not answered this many ticks after it was sent is forgotten.
 pub(crate) const PROVE_TICKS: u64 = 200;
 
+/// The fewest ticks between one save a Library's shelf asked for and the next, over the whole server: a save writes the
+/// world, and a seat's own bucket says nothing about the other seats.
+pub(crate) const SHELF_SAVE_TICKS: u64 = 20;
+
 /// A drawing judged fit for a Library's shelf, waiting for its maker's signature, then for its turn to be saved.
 #[derive(Clone, Debug)]
 pub(crate) struct Leaving {
@@ -196,10 +200,9 @@ impl UploadSeat {
                     _ => Gate::Drop,
                 }
             }
-            // The challenge is out: its one answer, or a change of mind.
-            2 | 3 if self.leaving.as_ref().is_some_and(|l| l.seq == seq && l.sig.is_none()) => {
-                if variant == 3 { Gate::Prove } else { Gate::Cancel }
-            }
+            // The challenge is out: its one answer, or a change of mind at any time before its save.
+            2 if self.leaving.as_ref().is_some_and(|l| l.seq == seq) => Gate::Cancel,
+            3 if self.leaving.as_ref().is_some_and(|l| l.seq == seq && l.sig.is_none()) => Gate::Prove,
             _ => Gate::Drop,
         }
     }
@@ -247,6 +250,11 @@ pub(crate) struct PlanUploads {
     host_scans: u32,
     /// The world's refused-marks list, read again at every judge (`refused_marks::Kept::now`).
     pub(crate) refused: crate::refused_marks::Kept,
+    /// When the last save a shelf asked for ended, committed or not.
+    last_shelf_save: Option<u64>,
+    /// Test only: the tick of each of them.
+    #[cfg(test)]
+    pub(crate) shelf_saves: Vec<u64>,
     /// Test only: capture volume scans run (plan final §R.4f).
     #[cfg(test)]
     pub(crate) scans_run: u32,
@@ -258,6 +266,24 @@ pub(crate) struct PlanUploads {
 }
 
 impl PlanUploads {
+    /// May a shelf save the world at `now` ([`SHELF_SAVE_TICKS`])?
+    pub(crate) fn shelf_may_save(&self, now: u64) -> bool {
+        self.last_shelf_save.is_none_or(|last| now.saturating_sub(last) >= SHELF_SAVE_TICKS)
+    }
+
+    /// A save a shelf asked for has ended at `now`.
+    pub(crate) fn shelf_saved(&mut self, now: u64) {
+        self.last_shelf_save = Some(now);
+        #[cfg(test)]
+        self.shelf_saves.push(now);
+    }
+
+    /// Test only: no shelf may save until [`SHELF_SAVE_TICKS`] after `tick`.
+    #[cfg(test)]
+    pub(crate) fn hold_shelf_saves(&mut self, tick: u64) {
+        self.last_shelf_save = Some(tick);
+    }
+
     /// The host's retained bytes (plan final §3.4, §R.A2): **an estimate of held allocations, not an encoded
     /// length alone** — a live or queued upload's declared `len` (its compressed buffer), an offer's `reserved`
     /// (the admitted body's bincode length plus [`QUOTE_ROW_CHARGE`] a quote row), and [`PENDING_CHARGE`] a

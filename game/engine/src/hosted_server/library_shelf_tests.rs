@@ -1,8 +1,6 @@
 //! A Library's shelf from a joined seat (Spec W §3.7a; `docs/testing/library-custody.md`), end to end: a real dedicated
 //! `HostedServer` that saves its own world, a real `RemoteClient`, and the same calls the window makes for a copy
 //! (`PlanTakes`) and for a drawing left (`works_shelf_client`). Sign-ins are each test's own publication.
-use super::c3d_client_edit_tests::{joined_in, Joined};
-use super::works_wire_tests::send_op_at;
 use super::*;
 use crate::action_identity::InventoryMode;
 use crate::block::{self, BlockId};
@@ -19,6 +17,7 @@ use crate::player_slot::PlayerSlot;
 use crate::remote_client::RequestOutcome;
 use crate::signet::native_signer::{Binding, Checked, Provenance, Publication};
 use crate::test_integration::plan_tables::{capture, persona, root};
+use crate::test_integration::push_joiner::Joiner;
 use crate::test_integration::works_build as fx;
 use crate::works::library_shelf::{self as shelf, proof, view, ShelfRefusal};
 use crate::works::{def, pick, raise};
@@ -39,7 +38,7 @@ fn with_library(size: u8) -> (World, Cell) {
     let row = pick::pick(&mut w, &crate::block::BlockRegistry::new(), &fx::actor(1, None), &request).expect("chosen on a Keep");
     let stages = u8::try_from(def::work(def::LIBRARY).unwrap().stages.len()).unwrap();
     assert!(w.works.grow(row, |r| {
-        (r.stage, r.step, r.size, r.finished_day) = (stages, 0, size, Some(9));
+        (r.stage, r.step, r.size, r.finished_day) = (stages - 1, 0, size, Some(9));
         r.raisings = vec![(9, size)];
         r.stage_anchor = None;
         r.stage_starter = None;
@@ -55,9 +54,23 @@ fn paper() -> Item {
     Item::Block(block::BLUEPRINT_PAPER)
 }
 
+/// A persona of the test's own joins `hs` by a signed join, as a player does.
+fn sign_in(hs: &mut HostedServer) -> (Joiner, [u8; 32]) {
+    let keys = nostr::Keys::generate();
+    (Joiner::join_signed(hs, 2, keys.secret_key().to_secret_bytes()), keys.public_key().to_bytes())
+}
+
+/// The server, and the first seat's connection to it.
+struct Link {
+    _g: crate::save::WorldsRootGuard,
+    hs: HostedServer,
+    rc: crate::remote_client::RemoteClient,
+    i: usize,
+}
+
 /// A joined seat 0 as the game holds it: its window, its takes, and a drawing on its way to the shelf.
 struct Seat {
-    j: Joined,
+    j: Link,
     publication: &'static Publication,
     /// Its signed-in persona and that persona's own files.
     key: Option<[u8; 32]>,
@@ -72,27 +85,38 @@ struct Seat {
 }
 
 impl Seat {
-    /// Joined to a server that saves its own world and runs a Library of `size`, with `papers` paper, its window shut.
-    fn new(tag: &str, mode: InventoryMode, key: Option<[u8; 32]>, size: u8, papers: u8) -> Self {
-        let items: Vec<(usize, ItemStack)> = (papers > 0).then(|| (3, ItemStack { item: paper(), count: papers })).into_iter().collect();
-        let mut j = joined_in(&format!("library-shelf-{tag}-{mode:?}"), &items, false, mode);
+    /// Signed in to a server that saves its own world and runs a Library of `size`, with `papers` paper, its window shut.
+    fn new(tag: &str, mode: InventoryMode, size: u8, papers: u8) -> Self {
+        let name = format!("library-shelf-{tag}");
+        let g = crate::save::WorldsRootGuard::new(&name);
+        let mut hs = super::tests::start_room_test_server(&name, 0);
+        hs.select_inventory_mode(mode).expect("a dedicated server selects the mode");
+        hs.server.column_streamer = None;
+        hs.server.column_refill_per_tick = 0;
+        hs.server.difficulty = crate::survival::Difficulty::Peaceful;
+        let (joiner, pk) = sign_in(&mut hs);
         let (world, plaque) = with_library(size);
-        j.hs.server.world = world;
-        j.hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+        hs.server.world = world;
+        hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
+        let mut j = Link { _g: g, hs, rc: joiner.rc, i: joiner.slot };
         for cx in -1..=1 {
             for cz in -1..=1 {
                 j.hs.server.loaded_columns.insert((cx, cz));
                 j.hs.hold_column_for_test(j.i, (cx, cz));
             }
         }
-        j.hs.server.players[j.i].verified_pubkey = key;
-        let p = &mut j.hs.server.players[j.i].player;
+        assert_eq!(j.hs.server.players[j.i].verified_pubkey, Some(pk));
+        let items: Vec<(usize, ItemStack)> = (papers > 0).then(|| (3, ItemStack { item: paper(), count: papers })).into_iter().collect();
+        let sp = &mut j.hs.server.players[j.i];
+        for (at, stack) in &items {
+            sp.inventory.set_slot(*at, Some(stack.clone()));
+        }
+        let p = &mut sp.player;
         p.pos = glam::Vec3::new(plaque.0 as f32 + 0.5, AT.1 as f32, plaque.2 as f32 - 1.5);
         (p.velocity, p.on_ground) = (glam::Vec3::ZERO, true);
+        let key = Some(pk);
         let publication: &'static Publication = Box::leak(Box::new(Publication::new()));
-        if let Some(pk) = key {
-            publication.publish(Binding { owner: hex::encode(pk), session: None, provenance: Provenance::Challenged });
-        }
+        publication.publish(Binding { owner: hex::encode(pk), session: None, provenance: Provenance::Challenged });
         let mut slot = PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
         slot.inventory = crate::inventory::Inventory::new();
         for (at, stack) in &items {
@@ -114,7 +138,7 @@ impl Seat {
     }
 
     fn maker(tag: &str) -> Self {
-        Self::new(tag, InventoryMode::Mirror, Some(persona()), raise::SIZE_LESSER, 0)
+        Self::new(tag, InventoryMode::Mirror, raise::SIZE_LESSER, 0)
     }
 
     fn world(&mut self) -> &mut World {
@@ -216,7 +240,8 @@ impl Seat {
     /// Send `sig` for upload `seq` and take the answer's words.
     fn prove(&mut self, seq: u32, sig: [u8; 64]) -> &'static str {
         self.j.rc.prove_drawing(seq, sig);
-        self.step(3);
+        // Past another shelf's save, if there was one just now.
+        self.step(super::plan_upload::SHELF_SAVE_TICKS as usize + 3);
         match self.j.rc.plan_upload_mut().take_answer(seq).expect("an answer") {
             crate::plan_upload_client::UploadAnswer::Refused { why, detail, .. } => maker::refusal_words(why, detail),
             crate::plan_upload_client::UploadAnswer::Taken { .. } => maker::LEFT,
@@ -281,6 +306,8 @@ impl Seat {
         for _ in 0..5 {
             for grant in std::mem::take(&mut self.j.rc.pending_grants) {
                 if let GrantFate::Plan(body) = self.takes.on_grant(&grant) {
+                    // The client has taken in both events, so the server's copy of its bag moves on past them.
+                    crate::window_events::apply_through(&mut self.j.hs.server.players[self.j.i], grant.window_event, 0);
                     return Ok((body, paper));
                 }
             }
@@ -294,8 +321,9 @@ impl Seat {
         let row = self.shelf().rows.as_slice().iter().position(|r| r.design == design).expect("on the shelf");
         let (opening, offer) = self.j.rc.work_opening_offer().expect("open");
         self.seq += 1;
-        let (mode, seq, at) = (self.j.rc.inventory_mode, 10_000 + self.seq, self.plaque);
-        send_op_at(&mut self.j, mode, seq, at, opening, WorkItemOp::TakeDown { offer, slot: row as u8 });
+        let seq = 10_000 + self.seq;
+        let action = protocol::ItemAction::Work { stone: self.plaque, opening, op: WorkItemOp::TakeDown { offer, slot: row as u8 } };
+        self.j.rc.send_item_action(&protocol::ItemActionPacket { seq, action, events_applied: u32::MAX, hand: crate::hands::Hand::Main });
         let out = self.outcome(seq);
         (out.accepted, out.note)
     }
@@ -304,6 +332,13 @@ impl Seat {
     fn held(&self, item: &Item) -> u32 {
         let bag = &self.j.hs.server.players[self.j.i].inventory;
         bag.slots_iter().flatten().filter(|s| s.item == *item).map(|s| u32::from(s.count)).sum()
+    }
+
+    /// How many of `plan` the server's copy of this joiner's bag holds: a stand-in by its marker, as no body crosses.
+    fn plans_held(&self, plan: &PlanData) -> usize {
+        let bag = &self.j.hs.server.players[self.j.i].inventory;
+        let same = |i: &Item| matches!(i, Item::Plan(p) if crate::plan::marker(p) == crate::plan::marker(plan));
+        bag.slots_iter().flatten().filter(|s| same(&s.item)).count()
     }
 }
 
@@ -330,7 +365,7 @@ fn a_joined_maker_leaves_a_drawing_and_takes_it_down_and_the_copies_stay() {
     let (copy, paper) = s.copy(design).expect("a copy");
     assert_eq!((copy.license, copy.is_master, copy.mark, paper), (PlanLicense::LibraryCopy, false, plan.mark, 0));
     assert_eq!(copy.cells, plan.cells, "the building itself");
-    assert_eq!(s.held(&Item::Plan(copy.clone())), 1, "the server's copy of the bag holds the same Plan");
+    assert_eq!(s.plans_held(&copy), 1, "the server's copy of the bag holds the same Plan");
     let folio = crate::folio::load(&s.dir, Owner::Persona(s.key.unwrap()));
     assert!(folio.entries().iter().any(|e| e.design_hash == design));
 
@@ -338,7 +373,7 @@ fn a_joined_maker_leaves_a_drawing_and_takes_it_down_and_the_copies_stay() {
     assert_eq!(s.take_down(design), (true, 0));
     assert!(s.designs().is_empty() && s.saved_designs().is_empty(), "down, and saved so");
     assert!(s.open().rows.as_slice().is_empty());
-    assert_eq!(s.held(&Item::Plan(copy)), 1, "a copy already taken stays");
+    assert_eq!(s.plans_held(&copy), 1, "a copy already taken stays");
     assert!(s.copy(design).is_err(), "and no new one is made");
     assert_eq!(s.leave(&plan, &home), maker::LEFT, "the maker may leave it again");
 }
@@ -369,7 +404,7 @@ fn a_stale_replayed_or_foreign_signature_leaves_nothing() {
     // The right answer, too late: the wrong one used the challenge up.
     let late = sign(&s, &asked);
     s.j.rc.prove_drawing(second, late);
-    s.step(3);
+    s.step(30);
     assert!(s.designs().is_empty());
 
     // Not answered in time.
@@ -449,7 +484,7 @@ fn a_client_signs_nothing_but_the_drawing_it_chose() {
 /// A quiet place keeps its drawings: a copy costs 1 Blueprint Paper and nothing new is taken.
 #[test]
 fn a_quiet_place_still_gives_copies_for_paper_and_takes_nothing_new() {
-    let mut s = Seat::new("quiet", InventoryMode::Mirror, Some(persona()), raise::SIZE_LESSER, 1);
+    let mut s = Seat::new("quiet", InventoryMode::Mirror, raise::SIZE_LESSER, 1);
     s.open();
     let (plan, home) = s.draw(block::OAK_PLANKS);
     let design = design_hash(&plan);
@@ -546,7 +581,7 @@ fn others_may_copy_and_not_take_down_and_a_guest_is_told_to_sign_in() {
 /// A Strict seat looks, and is told in one line that it takes and leaves nothing here; nothing it sends does either.
 #[test]
 fn a_strict_seat_looks_and_is_told_one_line() {
-    let mut s = Seat::new("strict", InventoryMode::Strict, Some(persona()), raise::SIZE_LESSER, 0);
+    let mut s = Seat::new("strict", InventoryMode::Strict, raise::SIZE_LESSER, 0);
     let shown = s.open();
     assert!(!shown.may_leave);
     assert_eq!(shown.note.as_ref().and_then(|l| l.as_str().ok()), Some(view::LOOK_ONLY));
@@ -587,4 +622,106 @@ fn a_drawing_made_on_a_visit_is_left_after_its_record_has_gone() {
     let (_, row) = maker::maker_row(&plan, &nothing.plan_tables, &s.dir, key).expect("from the folio");
     assert_eq!(row, home.plan_tables.marks[&mark]);
     assert_eq!(s.leave(&plan, &nothing), maker::LEFT);
+}
+
+/// Another seat beside the first, signed in, with a drawing of its own.
+struct Another {
+    rc: crate::remote_client::RemoteClient,
+    key: [u8; 32],
+    dir: PathBuf,
+    leaving: Option<Leaving>,
+    said: Option<&'static str>,
+}
+
+/// One tick for the first seat (whose own frame runs in it) and every other.
+fn step_all(s: &mut Seat, others: &mut [Another]) {
+    for o in others.iter_mut() {
+        o.rc.send_input(&protocol::InputPacket { health: 20.0, ..Default::default() });
+    }
+    s.step(1);
+    for o in others.iter_mut() {
+        o.rc.poll();
+        o.rc.plan_upload_frame_at(1);
+        if let Some(said) = maker::leaving_frame(&mut o.leaving, &mut o.rc, true, &o.dir) {
+            o.said = Some(said);
+        }
+    }
+}
+
+fn join_another(s: &mut Seat, tag: usize) -> Another {
+    let (joiner, key) = sign_in(&mut s.j.hs);
+    let at = s.j.hs.server.players[s.j.i].player.pos;
+    let sp = &mut s.j.hs.server.players[joiner.slot];
+    (sp.player.pos, sp.player.velocity, sp.player.on_ground) = (at, glam::Vec3::ZERO, true);
+    Another { rc: joiner.rc, key, dir: root(&format!("joined-shelf-many-{tag}")), leaving: None, said: None }
+}
+
+/// Every save a shelf asks for writes the world, so the whole server makes one in 20 ticks at most, however many ask.
+/// Signed drawings wait their turn and all get there; a press to take one down is told to wait, and costs nothing.
+#[test]
+fn many_seats_together_save_the_world_once_in_twenty_ticks() {
+    let mut s = Seat::maker("many");
+    s.open();
+    let (mine, home) = s.draw(block::OAK_PLANKS);
+    assert_eq!(s.leave(&mine, &home), maker::LEFT);
+    s.open();
+    let mut others: Vec<Another> = (0..4).map(|n| join_another(&mut s, n)).collect();
+    s.step(super::plan_upload::SHELF_SAVE_TICKS as usize);
+    s.j.hs.plan_uploads.shelf_saves.clear();
+
+    for (n, o) in others.iter_mut().enumerate() {
+        let mut theirs = World::new();
+        let top = [block::STONE, block::DIRT, block::COBBLESTONE, block::GLASS][n];
+        let plan = capture(&mut theirs, 0, top, &o.dir, Owner::Persona(o.key));
+        o.rc.open_work(WorkTarget::Shelf(s.plaque));
+        o.leaving = Some(maker::send_drawing(&mut o.rc, s.plaque, &plan, &theirs.plan_tables, &o.dir, o.key, 1).expect("sent"));
+    }
+    while s.j.hs.plan_uploads.shelf_saves.is_empty() {
+        step_all(&mut s, &mut others);
+        assert!(others.iter().all(|o| o.said.is_none_or(|w| w == maker::LEFT)));
+    }
+    // Somebody's has just been saved: the maker's press has to wait, and spends nothing.
+    let (i, design) = (s.j.i, design_hash(&mine));
+    let tokens = |s: &Seat| format!("{:?}", s.j.hs.plan_uploads.seats[&i].bucket);
+    let before = tokens(&s);
+    assert_eq!(s.take_down(design), no(ItemNote::InAMoment));
+    assert_eq!(tokens(&s), before, "a press too soon is free");
+    for _ in 0..100 {
+        step_all(&mut s, &mut others);
+    }
+    assert!(others.iter().all(|o| o.said == Some(maker::LEFT)), "{:?}", others.iter().map(|o| o.said).collect::<Vec<_>>());
+    let saves = &s.j.hs.plan_uploads.shelf_saves;
+    assert_eq!(saves.len(), 4, "one save a drawing, and none for the press that waited: {saves:?}");
+    assert!(saves.windows(2).all(|w| w[1] - w[0] >= super::plan_upload::SHELF_SAVE_TICKS), "{saves:?}");
+    assert_eq!(s.designs().len(), 5);
+    s.step(21);
+    s.open();
+    assert_eq!(s.take_down(design), (true, 0));
+}
+
+/// A signed drawing waits for its save past the time an unsigned one is forgotten, and can still be called back.
+#[test]
+fn a_signed_drawing_does_not_run_out_while_it_waits() {
+    let mut s = Seat::maker("waits");
+    s.open();
+    let (plan, home) = s.draw(block::OAK_PLANKS);
+    let hold = |s: &mut Seat, n: u64| {
+        let now = s.j.hs.server_tick;
+        s.j.hs.plan_uploads.hold_shelf_saves(now + n);
+    };
+    hold(&mut s, super::plan_upload::PROVE_TICKS + 50);
+    s.press(&plan, &home);
+    s.step(super::plan_upload::PROVE_TICKS as usize + 40);
+    assert!(s.leaving.is_some_and(|l| l.signed) && s.said.is_none() && s.designs().is_empty());
+    s.step(60);
+    assert_eq!((s.said.take(), s.designs().len()), (Some(maker::LEFT), 1));
+
+    let (second, home) = s.draw(block::DIRT);
+    hold(&mut s, 100);
+    s.press(&second, &home);
+    s.step(40);
+    assert!(s.leaving.take().is_some_and(|l| l.signed));
+    s.j.rc.cancel_plan_upload();
+    s.step(120);
+    assert_eq!(s.designs().len(), 1, "called back before its save");
 }

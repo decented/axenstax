@@ -3,7 +3,8 @@
 //! The body comes up as any upload does, under the same buckets, caps and strikes. It is judged, the maker's game is
 //! asked to sign a fresh challenge, and the signature that answers it is served at the end of a tick: the drawing is
 //! held back, the world is saved, and only then is it on the shelf and the maker told so. A save that fails withdraws it
-//! and takes back the mark's row with it. One upload token buys at most one save, and one drawing is saved a tick.
+//! and takes back the mark's row with it. One upload token buys at most one save, and the whole server's shelves save
+//! at most once in `SHELF_SAVE_TICKS`: a signed drawing waits its turn for as long as that takes.
 
 use super::super::super::HostedServer;
 use super::super::{Leaving, PROVE_TICKS};
@@ -71,7 +72,7 @@ impl HostedServer {
         }
     }
 
-    /// The end of a tick: forget challenges nobody answered, then serve the oldest answer.
+    /// The end of a tick: forget challenges nobody answered, then serve the oldest answer, once a shelf may save again.
     pub(super) fn tick_leaving(&mut self, now: u64) {
         let late: Vec<(usize, u32)> = self
             .plan_uploads
@@ -86,6 +87,9 @@ impl HostedServer {
             .collect();
         for (i, seq) in late {
             self.shelf_says(i, seq, ShelfRefusal::Stale);
+        }
+        if !self.plan_uploads.shelf_may_save(now) {
+            return;
         }
         let next = self
             .plan_uploads
@@ -128,11 +132,13 @@ impl HostedServer {
         let outcome = match proof::leave(world, &self.server.ecs, &library, &admitted.plan, persona, &p.nonce, &sig) {
             Ok(left) => match self.server.try_save() {
                 Ok(()) => {
+                    self.plan_uploads.shelf_saved(self.server_tick);
                     library_shelf::settle(&mut self.server.world, left);
                     return Ok(());
                 }
                 Err(why) => {
                     log::error!("A drawing was not left in its Library: the world was not saved: {why}");
+                    self.plan_uploads.shelf_saved(self.server_tick);
                     library_shelf::withdraw(&mut self.server.world, left);
                     ShelfRefusal::NotSaved
                 }

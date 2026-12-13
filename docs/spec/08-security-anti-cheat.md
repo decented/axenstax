@@ -1340,7 +1340,8 @@ Wire and order: Spec 04 §4.2l. The rules: Spec W §3.7a.
   nonce are the host's word: a dishonest host could keep the drawing somewhere the player did not mean, in a world it
   already runs, and it already holds the body it was sent.
 - **Saves are paid for.** Leaving and taking down each write the world, so each costs a token from the seat's upload bucket
-  (6, one back every 200 ticks), and one drawing is saved a tick. A drawing waiting for its signature counts against
+  (6, one back every 200 ticks), and the whole server's shelves save at most once in 20 ticks, however many seats ask. A
+  failed save counts. A drawing waiting for its signature counts against
   the host's 4 MiB, and for at most 200 ticks.
 - **Who may take a drawing down.** The persona recorded with it, proven at the join, or the owner. The server of a Keep is
   not told who owns it, so it grants nobody that control. A dedicated server's operator has it only over a join

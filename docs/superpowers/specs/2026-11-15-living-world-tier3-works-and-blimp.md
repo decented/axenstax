@@ -763,6 +763,8 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
 - **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
   visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
   there by its maker is saved with everything else at the next save.
+- **Known limit.** The Plan comparison window still asks for a Master, so it does not compare a building with a Library
+  copy.
 - **Not built.** Taking down by proof as a second persona is a rule of the authority's with no button and no message. The
   shelf says nothing about who thought of a design, and must never be described as if it did.
 
