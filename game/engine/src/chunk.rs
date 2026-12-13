@@ -68,6 +68,10 @@ pub struct Chunk {
     crops: u16,
     blighted: u16,
     saplings: u16,
+    /// How many cells hold a block that falls when unsupported (`block::falls`).
+    /// Kept like the counters above, so the falling-block pass reads only the
+    /// chunks that hold one.
+    falling: u16,
     /// Spec 30 — packed per-voxel light: `(sky_light << 4) | block_light`.
     /// Each nibble is 0..15. Initialised to 0 (dark); world-gen + place
     /// hooks fill in via the `lighting` BFS module. Not persisted on
@@ -107,6 +111,7 @@ impl Chunk {
             crops: 0,
             blighted: 0,
             saplings: 0,
+            falling: 0,
             light: [0; CHUNK_VOLUME],
             placed: [0; PLACED_WORDS],
             unclassified_leaves: None,
@@ -215,6 +220,7 @@ impl Chunk {
             crate::block::BLIGHTED_CROP => &mut self.blighted,
             b if crate::growth::is_crop(b) => &mut self.crops,
             b if crate::block::is_sapling_block(b) => &mut self.saplings,
+            b if crate::block::falls(b) => &mut self.falling,
             _ => return,
         };
         if add {
@@ -275,6 +281,13 @@ impl Chunk {
     #[inline]
     pub(crate) fn has_saplings(&self) -> bool {
         self.saplings != 0
+    }
+
+    /// Does this chunk hold at least one block that falls when unsupported
+    /// (`block::falls`)? O(1).
+    #[inline]
+    pub(crate) fn has_falling(&self) -> bool {
+        self.falling != 0
     }
 
     /// Full recount of (crops, blighted crops, saplings) — the oracle the
@@ -544,6 +557,7 @@ impl Chunk {
         let (mut commons, mut feast_markers) = (0u16, 0u16);
         let mut shelves = 0u16;
         let (mut crops, mut blighted, mut saplings) = (0u16, 0u16, 0u16);
+        let mut falling = 0u16;
         for (i, chunk) in data[..block_bytes].as_chunks::<2>().0.iter().enumerate() {
             blocks[i] = u16::from_le_bytes(*chunk);
             non_air += u16::from(blocks[i] != AIR);
@@ -557,6 +571,7 @@ impl Chunk {
                 crate::block::BLIGHTED_CROP => blighted += 1,
                 b if crate::growth::is_crop(b) => crops += 1,
                 b if crate::block::is_sapling_block(b) => saplings += 1,
+                b if crate::block::falls(b) => falling += 1,
                 _ => {}
             }
         }
@@ -578,6 +593,7 @@ impl Chunk {
             crops,
             blighted,
             saplings,
+            falling,
             light: [0; CHUNK_VOLUME],
             placed,
             unclassified_leaves: None,
@@ -981,6 +997,38 @@ mod tests {
         }
         assert_farming_exact(&d, "all wheat");
         assert_eq!(d.recount_farming().0, CHUNK_VOLUME);
+    }
+
+    #[test]
+    fn falling_count_matches_a_full_recount_after_random_edits() {
+        use crate::block::{GRAVEL, SAND, SAPLING_OAK};
+        let exact = |c: &Chunk, what: &str| {
+            let falling = c.blocks.iter().filter(|&&b| crate::block::falls(b)).count();
+            assert_eq!(usize::from(c.falling), falling, "{what}: falling counter");
+            assert_eq!(c.has_falling(), falling > 0, "{what}: has_falling");
+        };
+        let palette = [AIR, STONE, SAND, GRAVEL, SAPLING_OAK, DIRT];
+        let mut c = Chunk::new();
+        exact(&c, "new");
+        let mut rng = 0xFA11_1234_ABCD_9876u64;
+        for step in 0..20_000 {
+            let r = next(&mut rng);
+            let (x, y, z) = ((r & 15) as usize, ((r >> 4) & 15) as usize, ((r >> 8) & 15) as usize);
+            c.set(x, y, z, palette[((r >> 16) % palette.len() as u64) as usize]);
+            if step % 89 == 0 {
+                exact(&c, &format!("step {step}"));
+            }
+        }
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("round trip");
+        exact(&back, "from_wire_bytes");
+        assert_eq!(back.falling, c.falling);
+        let mut d = Chunk::new();
+        d.set(1, 1, 1, SAND);
+        d.set(1, 1, 1, GRAVEL);
+        exact(&d, "sand -> gravel");
+        d.set(1, 1, 1, STONE);
+        exact(&d, "gravel -> stone");
+        assert!(!d.has_falling());
     }
 
     // ── maintained piston / hopper counters ──────────────────────────

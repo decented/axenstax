@@ -614,9 +614,10 @@ What the raise costs an old world — nothing, by construction:
   a maximum height (`BiomeGenerator::max_generated_height`; v2: 95 = `world::V2_WORLD_TOP`) and the
   fill never visits sections above it. World-gen block writes above it are dropped
   (`World::worldgen_top`), so a v2 tree or village piece running off the old roof is clipped there
-  exactly as before. Top-down column scans (surface, spawn, falling blocks, fluid / fire source
+  exactly as before. Top-down column scans (surface, spawn, fluid / fire source
   registration, `highest_block`) start at `World::column_top_y`, the top of the column's highest
-  section that holds a block.
+  section that holds a block. The falling-block pass reads only sections whose counter says they
+  hold a block that falls (Spec 05 §7.2).
 - **Sky light.** The initial sky pass covers Y 0..=`World::light_top`: the top of the column's
   highest live section, never below 95 — so a v2 column gets exactly the six lit sections it always
   did and only a column built higher pays for more. An absent section reads as open sky

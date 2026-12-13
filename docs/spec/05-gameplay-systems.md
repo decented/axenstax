@@ -2675,6 +2675,22 @@ flow down first.
   Spec 02 §7.5 "What is a source", 2026-11-09)
 - Sand/gravel falling into water displaces it
 
+**Falling blocks (`falling_blocks.rs`).** Every 4 ticks, each sand or gravel block
+within 16 blocks of a player (a square, the full height) that has air or water
+under it moves down one cell. The order is by player, then x, z and y upwards,
+and each block moves once a pass.
+
+- **Cost (fixed 2026-12-13).** The pass used to read every cell of the 33 x 33
+  square, from the bottom to the top of the column, again for each player. Ten
+  players on a server with nothing falling spent most of the 50 ms budget on it five
+  times a second. Now each chunk counts the blocks it holds that fall
+  (`Chunk::has_falling`, over `block::falls`; runtime only, never saved), and
+  the pass reads only those chunks, once each however many players stand near.
+  The same blocks fall in the same order. Two tests hold this: one compares the
+  result with a full scan, one counts the chunks read for a crowd of ten.
+- A new falling block goes in both the registry's `gravity` flag and
+  `block::falls`; a test compares them.
+
 **Depth levels (2026-07-04).** Every flow cell carries a depth level 0–7 in the
 **meta AUX field** (bits 5–7, `meta.rs`): 0 = source or full falling water, 1–7 fades
 with horizontal distance. Worldgen ocean cells carry no meta entry (⇒ level 0) so the

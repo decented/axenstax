@@ -867,6 +867,8 @@ enum Side {
 /// and an all-air chunk carries no side data. **The anti-X-ray seam** (see
 /// the module docs).
 pub fn build_chunk_packets(world: &World, coord: ChunkCoord) -> Vec<Vec<u8>> {
+    #[cfg(test)]
+    crate::tick_laps::count("chunks encoded", 1);
     let (cx, cy, cz) = coord;
     let chunk = world.get_chunk(cx, cy, cz).filter(|c| !c.is_empty());
     let blocks = match chunk {
