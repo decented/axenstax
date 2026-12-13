@@ -55,3 +55,23 @@ seats. One later progression snapshot was applied. Four saves succeeded,
 including the final recovery point. Cold reopen and the next tick took
 1.71 seconds. The peak process memory was 300,812 KiB. The measured
 world used ext4 and the test ran with in-memory transports.
+
+## Native autosave phase timing
+
+One additional full route on optimised `04dcfa72` measured 9.49 ms at
+frame P95 and 11.96 ms at P99. The only frame over 100 ms was the
+313.87 ms frame at the five-minute autosave, during the build leg.
+The native save occupied 298.80 ms of that frame on ext4.
+
+| Save phase | Elapsed |
+|---|---:|
+| Compare sections | 0.20 ms |
+| Prepare the recovery journal | 28.58 ms |
+| Write replacements and sync live folders | 263.25 ms |
+| Finish the transaction | 6.41 ms |
+
+The replacement phase also includes preparing joiner recovery records
+and writing the world metadata. A more detailed trace can distinguish
+per-file data sync from directory sync and record how many files each
+phase handles. Any speed-up must keep the durability and rollback
+boundaries in [Spec 02 §8.4](../spec/02-world-format.md).
