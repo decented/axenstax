@@ -128,3 +128,35 @@ at 2.3% and 3.0%.
 This revision still read every cell round every guest for falling sand
 five times a second. The next section measures the replacement.
 A repeat of the full eight hours has not been run on it.
+
+## After the save and falling-block changes
+
+Revision `c8e22ad0` repeated the ten-minute route three times and the
+three-minute ten-guest run twice on the same machine and disk. No other
+project build ran. The load average was between 3.4 and 5.4 at the
+checks, so some other desktop work was present.
+
+| Route run | Frame P95 | Frame P99 | Longest frame | Native save | Tick P99 |
+|---|---:|---:|---:|---:|---:|
+| 1 | 9.73 ms | 11.99 ms | 78.9 ms | 66.0 ms | 0.77 ms |
+| 2 | 9.49 ms | 12.52 ms | 78.9 ms | 66.6 ms | 0.95 ms |
+| 3 | 9.93 ms | 12.96 ms | 79.2 ms | 66.5 ms | 0.93 ms |
+
+No frame passed 100 ms. The longest frame in each run was still the
+five-minute autosave, down from about 306 ms. Writing the replacements
+fell from 263 ms to about 31 ms. Preparing the recovery journal is now
+the larger single part of the remaining work at 28 ms.
+The route changes only a few sections. Time a save after a large
+build separately.
+
+| Ten guests, 3,600 paced ticks | Tick P95 | Tick P99 | Longest tick | Over 50 ms |
+|---|---:|---:|---:|---:|
+| Before, `04dcfa72` | 23.95 ms | 28.58 ms | 70.37 ms | 1 |
+| After, first run | 1.78 ms | 8.22 ms | 30.95 ms | 0 |
+| After, second run | 2.38 ms | 12.37 ms | 28.99 ms | 0 |
+
+Both runs passed three reconnects and a cold reopen. The dedicated
+save's own write took 75 to 137 ms, outside the timed tick, and the
+work cycle passed 50 ms three times in each run, at the saves. A guest
+can still notice that pause. The full eight hours has not been repeated
+on this revision.
