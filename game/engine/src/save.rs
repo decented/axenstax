@@ -1619,13 +1619,16 @@ pub(crate) fn with_worlds_root<T>(root: &std::path::Path, f: impl FnOnce() -> T)
 /// silently substituting default meta (seed 42, survival) — audit 2026-09-27.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    // Append ".tmp" to the full path (robust for any filename, unlike with_extension).
-    let tmp: PathBuf = {
-        let mut t = path.as_os_str().to_owned();
-        t.push(".tmp");
-        PathBuf::from(t)
-    };
-    write_atomic_via(path, bytes, &tmp, false)
+    write_atomic_via(path, bytes, &temp_beside(path), false)
+}
+
+/// The temporary name a replacement of `path` is written under: ".tmp" on the
+/// full name (robust for any filename, unlike `with_extension`).
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn temp_beside(path: &std::path::Path) -> PathBuf {
+    let mut t = path.as_os_str().to_owned();
+    t.push(".tmp");
+    PathBuf::from(t)
 }
 
 /// S11b, S11-09 — an exclusive advisory lock (the standard library's `File::lock`: `flock` on Unix) on the hidden
@@ -1675,27 +1678,76 @@ fn write_atomic_via(
     tmp: &std::path::Path,
     strict_mode: bool,
 ) -> Result<(), String> {
-    use std::io::Write as _;
-    // Handover late-save fence: nothing is written into a frozen world.
-    crate::save_fence::check(path)?;
-    let written = (|| {
-        {
-            let mut f = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), tmp)
-                .map_err(|e| format!("create {}: {e}", tmp.display()))?;
-            f.write_all(bytes).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-            crate::fsync::sync_written(&f).map_err(|e| format!("fsync {}: {e}", tmp.display()))?;
+    let staged = StagedFile::write_via(path, bytes, tmp.to_owned(), strict_mode)?;
+    sync_staged([&staged])?;
+    staged.commit()
+}
+
+/// A replacement written beside its live file and not yet durable. A save with
+/// many files stages several, makes them durable together ([`sync_staged`]) and
+/// only then renames each into place ([`StagedFile::commit`]): the order
+/// [`write_atomic`] keeps for one file. Dropped uncommitted, it leaves no temp.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct StagedFile {
+    path: PathBuf,
+    tmp: PathBuf,
+    file: Option<crate::fsync::Written>,
+    committed: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl StagedFile {
+    /// Write `bytes` to [`temp_beside`] `path`, with the mode of the file it will replace.
+    pub(crate) fn write(path: &std::path::Path, bytes: &[u8]) -> Result<Self, String> {
+        Self::write_via(path, bytes, temp_beside(path), false)
+    }
+
+    fn write_via(path: &std::path::Path, bytes: &[u8], tmp: PathBuf, strict_mode: bool) -> Result<Self, String> {
+        use std::io::Write as _;
+        // Handover late-save fence: nothing is written into a frozen world.
+        crate::save_fence::check(path)?;
+        let file = crate::fsync::open_written(fs::OpenOptions::new().create(true).truncate(true), &tmp)
+            .map_err(|e| format!("create {}: {e}", tmp.display()))?;
+        let mut staged = Self { path: path.to_owned(), tmp, file: Some(file), committed: false };
+        if let Some(f) = staged.file.as_mut() {
+            f.write_all(bytes).map_err(|e| format!("write {}: {e}", staged.tmp.display()))?;
         }
         if let Ok(replaced) = fs::metadata(path) {
-            keep_mode(tmp, &replaced.permissions(), strict_mode)?;
+            keep_mode(&staged.tmp, &replaced.permissions(), strict_mode)?;
         }
-        commit_rename(tmp, path)
-    })();
-    // S11b G1 (hazard H2) — a write that fails after the fence leaves no temp file behind, for every caller
-    // (S11-13 added this for the Plan bodies' unique temp names only).
-    if written.is_err() {
-        let _ = fs::remove_file(tmp);
+        Ok(staged)
     }
-    written
+
+    /// The open replacement, for a change that must be durable with it.
+    pub(crate) fn file(&self) -> Option<&fs::File> {
+        self.file.as_deref()
+    }
+
+    /// Rename into place. Only after [`sync_staged`] returned `Ok` for it.
+    pub(crate) fn commit(mut self) -> Result<(), String> {
+        // Closed first: some filesystems refuse to rename an open file.
+        self.file = None;
+        commit_rename(&self.tmp, &self.path)?;
+        self.committed = true;
+        Ok(())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.committed {
+            self.file = None;
+            let _ = fs::remove_file(&self.tmp);
+        }
+    }
+}
+
+/// Make every staged file durable before any of them is committed.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn sync_staged<'a>(staged: impl IntoIterator<Item = &'a StagedFile>) -> Result<(), String> {
+    let (tmps, files): (Vec<_>, Vec<_>) = staged.into_iter().filter_map(|s| Some((&s.tmp, s.file.as_ref()?))).unzip();
+    crate::fsync::sync_batch(&files).map_err(|(i, e)| format!("fsync {}: {e}", tmps[i].display()))
 }
 
 #[cfg(all(not(target_arch = "wasm32"), test))]
@@ -4694,8 +4746,13 @@ fn meta_write_blocked(dir: &std::path::Path) -> Option<String> {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_world_meta_file(dir: &std::path::Path, meta: &WorldMeta) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("mkdir: {e}"))?;
-    let json = serde_json::to_string_pretty(meta).map_err(|e| format!("serialize meta: {e}"))?;
-    write_atomic(&dir.join("world_meta.json"), json.as_bytes())
+    write_atomic(&dir.join("world_meta.json"), &world_meta_bytes(meta)?)
+}
+
+/// `world_meta.json` as every native writer stores it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn world_meta_bytes(meta: &WorldMeta) -> Result<Vec<u8>, String> {
+    serde_json::to_vec_pretty(meta).map_err(|e| format!("serialize meta: {e}"))
 }
 
 #[cfg(target_arch = "wasm32")]

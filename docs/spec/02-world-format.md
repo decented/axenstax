@@ -3752,6 +3752,15 @@ against the slice before allocating.
        chunks, the world record and metadata. A superseding save also removes
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
+       Stage up to 64 changed sections beside the files they replace, make all of them
+       durable, then rename them one at a time. The world record and its metadata form
+       the last group. The order for every file is still write, sync, rename. December
+       2026: a separate sync for each section held one frame for about 300 ms at the
+       five-minute autosave. Starting the writes together and waiting for them side by
+       side (`fsync::sync_batch`) lets the filesystem settle them in shared commits.
+       Never drop the syncs to save time. The undo directory is released on the promise
+       that every replacement is already on the disk. Set the world record's time
+       before its sync. Recovery removes any staged file an interrupted process left.
     3. Rename the undo directory back to the preparation name and sync the world folder.
        The running session records the newly written sections as soon as the
        rename succeeds. A failed final sync still reports a save error. Previously
