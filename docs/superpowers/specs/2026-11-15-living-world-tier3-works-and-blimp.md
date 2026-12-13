@@ -680,9 +680,15 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
    is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
 
-Still to settle in the build plan: how a Keep checks that the person at the Library is the maker, using the check that
-already credits a joined capture. A changed client can claim a drawing it did not make. Say so in the limits and never
-describe the shelf as proof of authorship.
+**How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
+keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
+"Show this is mine" does (`plan_claim`), under a message domain of its own so neither signature passes as the other.
+The Keep checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
+A copy does not carry the secret, so its holder cannot leave it. A Plan captured while signed out has no kept secret
+and cannot be left. Taking a drawing down asks for the same proof, or the persona recorded with the drawing.
+
+The limit: a key proves who captured this Plan, not who thought of the building. Anyone can measure a building they can
+reach and draw it themselves. Never describe the shelf as proof of an idea's origin.
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
 and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
