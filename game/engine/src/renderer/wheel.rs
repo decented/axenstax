@@ -26,7 +26,7 @@ fn moving_face(stock: &[u8], tick: usize) -> Vec<u8> {
     let mut pixels = stock.to_owned();
     let pitch = std::f32::consts::TAU / 8.0;
     let angle = pitch * tick as f32 / PADDLE_TICKS as f32;
-    for (i, pixel) in pixels.chunks_exact_mut(4).enumerate() {
+    for (i, pixel) in pixels.as_chunks_mut::<4>().0.iter_mut().enumerate() {
         let x = (i % SIZE as usize) as f32 - 7.5;
         let y = (i / SIZE as usize) as f32 - 7.5;
         let r = (x * x + y * y).sqrt();
@@ -82,17 +82,17 @@ impl super::Renderer {
     }
 
     pub(crate) fn show_paddles(&mut self, tick: Option<u64>) {
-        if self.block_tex_size == SIZE {
-            if let Some(pixels) = self.wheel.changed(tick) {
-                crate::mipmap::write_layer_with_mips(
-                    &self.queue,
-                    &self.block_texture,
-                    LAYER,
-                    pixels,
-                    SIZE,
-                    crate::mipmap::atlas_mip_levels(SIZE, self.block_mipmaps),
-                );
-            }
+        if self.block_tex_size == SIZE
+            && let Some(pixels) = self.wheel.changed(tick)
+        {
+            crate::mipmap::write_layer_with_mips(
+                &self.queue,
+                &self.block_texture,
+                LAYER,
+                pixels,
+                SIZE,
+                crate::mipmap::atlas_mip_levels(SIZE, self.block_mipmaps),
+            );
         }
     }
 }

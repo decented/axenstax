@@ -103,8 +103,8 @@ fn swatch(ui: &mut Ui, session: &mut SkinPaintSession, c: [u8; 4], name: &str, w
         Color32::WHITE,
     );
     if session.picked_color == Some(c) && session.tool != PaintTool::Eraser {
-        p.rect_stroke(rect, 5.0, Stroke::new(3.0, Color32::BLACK), egui::StrokeKind::Inside);
-        p.rect_stroke(rect, 5.0, Stroke::new(2.0, Color32::WHITE), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 5.0, Stroke::new(3.0_f32, Color32::BLACK), egui::StrokeKind::Inside);
+        p.rect_stroke(rect, 5.0, Stroke::new(2.0_f32, Color32::WHITE), egui::StrokeKind::Inside);
     }
 }
 
@@ -113,7 +113,7 @@ fn choice(ui: &mut Ui, label: &str, selected: bool, width: f32) -> bool {
     if selected {
         button = button
             .fill(crate::brand::FOREST)
-            .stroke(Stroke::new(2.0, crate::brand::LANTERN));
+            .stroke(Stroke::new(2.0_f32, crate::brand::LANTERN));
     }
     ui.add(button).clicked()
 }

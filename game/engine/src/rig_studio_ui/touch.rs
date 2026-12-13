@@ -18,7 +18,7 @@ pub(super) fn show(
     let size = safe.size().min(vec2(680.0, 540.0));
     let frame = egui::Frame::new()
         .fill(brand::DEEP_FRONTIER)
-        .stroke(egui::Stroke::new(1.0, brand::BORDER))
+        .stroke(egui::Stroke::new(1.0_f32, brand::BORDER))
         .corner_radius(egui::CornerRadius::same(10))
         .inner_margin(egui::Margin::same(10));
     let inner = size - frame.total_margin().sum();

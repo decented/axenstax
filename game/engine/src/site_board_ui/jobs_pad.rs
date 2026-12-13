@@ -54,7 +54,7 @@ impl JobFocus {
         let rect = drawn.get(row)?.tick;
         let visible = ui.clip_rect().contains_rect(rect);
         ui.painter().rect_stroke(
-            rect, 4.0, Stroke::new(2.0, Color32::from_rgb(235, 194, 111)), StrokeKind::Inside,
+            rect, 4.0, Stroke::new(2.0_f32, Color32::from_rgb(235, 194, 111)), StrokeKind::Inside,
         );
         if !visible {
             ui.scroll_to_rect(rect, Some(Align::Center));
