@@ -401,13 +401,21 @@ pub(crate) mod tests {
             rig.pass_with_pad(screen, vec![], Some(0.0));
         }
         let first_before = rig.drawn().jobs[0].tick.center().y;
-        for _ in 0..6 {
-            assert_eq!(rig.pass_with_pad(screen, vec![], Some(96.0)), SiteBoardUiOutcome::InProgress);
+        assert_eq!(rig.pass_with_pad(screen, vec![], Some(96.0)), SiteBoardUiOutcome::InProgress);
+        assert!(rig.drawn().jobs[0].tick.center().y < first_before, "one D-pad press moves the body");
+        // Use the stick to see each row in turn. A page jump can skip
+        // past the last row if there are controls below it.
+        let mut last_visible = false;
+        for _ in 0..24 {
+            assert_eq!(rig.pass_with_pad(screen, vec![], Some(16.0)), SiteBoardUiOutcome::InProgress);
+            let drawn = rig.drawn();
+            assert!(drawn.done.unwrap().bottom() <= screen.y);
+            if drawn.body.unwrap().contains(drawn.jobs.last().unwrap().tick.center()) {
+                last_visible = true;
+                break;
+            }
         }
-        let drawn = rig.drawn();
-        assert!(drawn.jobs[0].tick.center().y < first_before);
-        assert!(drawn.body.unwrap().contains(drawn.jobs.last().unwrap().tick.center()));
-        assert!(drawn.done.unwrap().bottom() <= screen.y);
+        assert!(last_visible, "could not reach the last row: {:?}", rig.drawn());
     }
 
     #[test]

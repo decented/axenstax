@@ -135,6 +135,9 @@ fn sign_readout_stays_in_each_seat_and_does_not_capture_the_pointer() {
     let out = ctx.run(raw, |ctx| {
         draw_sign_text(ctx, &first, 0, "To the bothy. Follow the old road past the turning wheel.", false);
         draw_sign_text(ctx, &second, 1, "To the quarry. Watch for the break in the rail before the pool.", true);
+        // Check while this pass still owns its available rectangle.
+        // Outside a pass egui has already reset that rectangle.
+        assert!(!ctx.egui_wants_pointer_input());
     });
     let labels: Vec<_> = out.shapes.iter().filter_map(|shape| {
         if let egui::Shape::Text(text) = &shape.shape {
@@ -148,7 +151,6 @@ fn sign_readout_stays_in_each_seat_and_does_not_capture_the_pointer() {
     assert!(content.contains_rect(left) && content.contains_rect(right));
     assert!(left.right() < right.left());
     assert!(right_height > left_height);
-    assert!(!ctx.wants_pointer_input());
 }
 
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the
