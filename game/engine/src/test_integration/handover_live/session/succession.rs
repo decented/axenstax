@@ -319,11 +319,13 @@ fn retire(src: &Profile, dst: &Profile) -> (String, String, PlanData) {
 
     let (mut send, mut recv) = visitor.freeze(src, dst, &mut hs, &mut host);
     settle(&mut send, &mut hs, &host, &mut local).unwrap();
-    assert!(plan_store::sweep_unheld(marker));
-    assert_eq!(plan_store::resolve(marker).as_ref(), Some(&body));
     assert_eq!(host.world.construction_anchors[&SITE].placed_index, 2);
     let fixed = now();
     offer(&mut send, &mut hs, &host, &local, fixed);
+    // The actual frozen capture restores and marks the body on disk.
+    // Check that an unrelated refused take can no longer remove it.
+    assert!(plan_store::sweep_unheld(marker));
+    assert_eq!(plan_store::resolve(marker).as_ref(), Some(&body));
     for _ in 0..10_000 {
         host.lend_tick(&mut hs);
         dst.run(|| {
