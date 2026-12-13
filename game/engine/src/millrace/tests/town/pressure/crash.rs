@@ -198,7 +198,20 @@ fn inspect(world: &Path, before: &Files, manual: bool, cut: Cut) -> Files {
     assert_eq!(world.join("autosave/world.dat").is_file(), !(manual && meta));
     assert_eq!(changed(&target.join("world.dat")), matches!(cut, Cut::Data | Cut::Meta | Cut::Committed));
     let chunks = target.join("chunks");
-    let written = after.keys().filter(|path| path.starts_with(&chunks) && changed(path)).count();
+    // Sections are staged together, so a stop after the first rename leaves the
+    // others beside their live files. `unchanged` then proves recovery swept them.
+    let staged = |path: &Path| path.extension().is_some_and(|ext| ext == "tmp");
+    let (waiting, written): (Vec<_>, Vec<_>) =
+        after.keys().filter(|path| path.starts_with(&chunks) && changed(path)).partition(|path| staged(path));
+    let written = written.len();
+    // Three sections gain something. A manual save deletes the one LATE emptied,
+    // and an autosave writes it as a fourth record.
+    let expected = match cut {
+        Cut::Replaced if manual => 2,
+        Cut::Replaced => 3,
+        _ => 0,
+    };
+    assert_eq!(waiting.len(), expected, "staged sections {waiting:?}");
     match cut {
         Cut::Pinned | Cut::Prepared | Cut::Deleted => assert_eq!(written, 0),
         Cut::Replaced => assert_eq!(written, 1),
