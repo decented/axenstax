@@ -36,3 +36,22 @@ Both cases exercised movement, streaming, departure, rejoin, periodic
 saves and a cold reopen. The eight-hour paced run is a separate check.
 These timings do not establish presentation latency on a real display
 or latency over a network.
+
+## Paced ten-guest follow-up
+
+The first eight-hour attempt ended about 92 seconds into the workload.
+The walking test client installed the initial progression snapshot and
+left a later snapshot pending. The server reached its delivery deadline
+and released the guest. The updated test client retains its actor,
+advances the corresponding numbered window event, installs the snapshot
+through the client inbox and sends the acknowledgement produced there.
+
+The optimised `04dcfa72` rehearsal completed 3,600 of 3,600 ticks in
+180.06 seconds on the same machine. Tick P95 was 23.95 ms, P99 was
+28.58 ms and the maximum was 70.37 ms. There was one host tick over
+50 ms and four work cycles over 50 ms, including client intake and
+save verification. Three guests disconnected and rejoined their freed
+seats. One later progression snapshot was applied. Four saves succeeded,
+including the final recovery point. Cold reopen and the next tick took
+1.71 seconds. The peak process memory was 300,812 KiB. The measured
+world used ext4 and the test ran with in-memory transports.
