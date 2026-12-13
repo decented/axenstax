@@ -317,7 +317,7 @@ fn exercise(step: &str) {
         };
         let path = save::world_dir(FOLDER).join(file);
         let why = std::io::Error::from_raw_os_error(libc::EFBIG);
-        assert_eq!(h.server.try_save().unwrap_err(), format!("write {}.tmp: {why}", path.display()));
+        assert_eq!(h.server.try_save().unwrap_err(), volume::refusal(&path, &why));
         check(&h, true, count);
     } else {
         assert_eq!(step, "retry");

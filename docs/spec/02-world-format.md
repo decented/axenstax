@@ -3743,23 +3743,33 @@ against the slice before allocating.
     1. Run the size, format, authority and handover checks and settle the previous save.
        Capture failures stop the new save. Hold the world's advisory lock for the transaction.
        Under `.save-preparing/`, keep a numbered hard link to each existing file about to
-       change. Fall back to a synced copy preserving the modification time where hard links
-       are unavailable. Record absent destinations too. The versioned, checksummed manifest names typed
+       change. A link is safe because no writer edits these files in place: each is
+       replaced by a rename or removed. Fall back to a copy preserving the modification
+       time where hard links are unavailable. Record absent destinations too. The versioned, checksummed manifest names typed
        records and chunk coordinates. The backup covers the target world record, changed
        and deleted sections, any metadata being written, joiner recovery data for an
        autosave, and the old autosave record when superseded.
-    2. Sync the manifest and directory, rename it to `.save-undo/` and sync the world
+    2. Sync the manifest together with any copied backups, then the directory. Rename it to
+       `.save-undo/` and sync the world
        folder before staging any new joiner records (§8.2.1). Apply deletions, changed
        chunks, the world record and metadata. A superseding save also removes
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
        Stage up to 64 changed sections beside the files they replace, make all of them
-       durable, then rename them one at a time. The world record and its metadata form
-       the last group. The order for every file is still write, sync, rename. December
+       durable, then rename them one at a time. The world record and its metadata join
+       the last group and are renamed after its sections. The order for every file is still write, sync, rename. December
        2026: a separate sync for each section held one frame for about 300 ms at the
        five-minute autosave. Starting the writes together and waiting for them side by
        side (`fsync::sync_batch`) lets the filesystem settle them in shared commits.
-       Never drop the syncs to save time. The undo directory is released on the promise
+       On Linux the data is written out and waited for before the first sync, so one
+       commit can cover the group. That wait takes the kernel's only report of a failed
+       write, so its error must stop the save.
+       The manifest is written under its own name, because nothing reads the preparation
+       directory before its rename. These two changes remove three waits from each save
+       (eight remain for an autosave without joiners, however many sections share a group).
+       Never drop the syncs to save time. Two orders must stay apart: the undo directory is
+       durable before the first live change, and every live change is durable before the
+       undo directory is released. The undo directory is released on the promise
        that every replacement is already on the disk. Set the world record's time
        before its sync. Recovery removes any staged file an interrupted process left.
     3. Rename the undo directory back to the preparation name and sync the world folder.

@@ -212,6 +212,9 @@ fn inspect(world: &Path, before: &Files, manual: bool, cut: Cut) -> Files {
         _ => 0,
     };
     assert_eq!(waiting.len(), expected, "staged sections {waiting:?}");
+    // The world record and its metadata are staged with the last sections.
+    assert_eq!(after.contains_key(&target.join("world.dat.tmp")), cut == Cut::Replaced);
+    assert_eq!(after.contains_key(Path::new("world_meta.json.tmp")), matches!(cut, Cut::Replaced | Cut::Data));
     match cut {
         Cut::Pinned | Cut::Prepared | Cut::Deleted => assert_eq!(written, 0),
         Cut::Replaced => assert_eq!(written, 1),
