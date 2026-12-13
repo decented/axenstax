@@ -24,7 +24,7 @@ Keep the console output locally with the revision, hardware, OS, power mode, fre
 
 ## What runs
 
-The dedicated host uses seed 4242, Peaceful, a clear sky, simulation radius eight and full chunk pushes (`--chunk-sync all`) at client radius three. Sixteen furnaces and sixteen hopper lines work alongside a raised walk. The fixture replenishes inputs and collects outputs every 400 ticks. Each guest is placed once on entry. Subsequent movement, turns and jumps use normal client inputs and server physics. The clients receive and acknowledge chunks and unload distant columns.
+The dedicated host uses seed 4242, Peaceful, a clear sky, simulation radius eight and full chunk pushes (`--chunk-sync all`) at client radius three. Sixteen furnaces and sixteen hopper lines work alongside a raised walk. The fixture replenishes inputs and collects outputs every 400 ticks. Each guest is placed once on entry. Subsequent movement, turns and jumps use normal client inputs and server physics. The clients receive and acknowledge chunks and unload distant columns. They retain their initial inventory window and apply later progression snapshots through the client inbox before acknowledging the matching frontier. The output counts those later installations.
 
 Initial joins and 48 further warm-up ticks are timed separately. After 50 measured ticks and every 1,200 ticks thereafter, one guest disconnects. Three ticks later a fresh guest joins through the normal handshake. The fixture checks that the freed slot is reused. Guest sessions carry no signed identity or persistent bag.
 

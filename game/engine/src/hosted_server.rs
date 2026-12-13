@@ -11816,22 +11816,31 @@ pub(crate) mod tests {
     /// install what its personal inbox holds through the applied window
     /// frontier (into a throwaway slot) and send each `Applied`.
     pub(crate) fn client_apply_personal(rc: &mut crate::remote_client::RemoteClient) {
+        let mut actor = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        client_apply_personal_to(rc, &mut actor);
+    }
+
+    /// Install only the snapshots whose numbered events this client has applied.
+    pub(crate) fn client_apply_personal_to(
+        rc: &mut crate::remote_client::RemoteClient,
+        actor: &mut crate::player_slot::PlayerSlot,
+    ) -> usize {
         if rc.initial_personal_window_waits() {
-            return;
+            return 0;
         }
         let events = rc.applied_window_event();
-        let Some(inbox) = rc.personal_inbox.as_mut() else { return };
+        let Some(inbox) = rc.personal_inbox.as_mut() else { return 0 };
         if inbox.pending_count() == 0 {
-            return;
+            return 0;
         }
-        let mut actor = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
-        let acks = inbox.apply(events, &mut actor).expect("the personal inbox applies");
-        for ack in acks {
-            rc.send_raw(&protocol::serialize_packet(
-                protocol::PacketType::PersonalSync,
-                &protocol::PersonalSyncPacket::Applied(ack),
-            ));
+        let batch = inbox
+            .prepare_apply(events, actor, (0, 0))
+            .expect("the personal inbox applies")
+            .commit();
+        for wire in batch.wires() {
+            rc.send_raw(wire);
         }
+        batch.count()
     }
 
     /// A test `RemoteClient`'s initial personal installation, as the game
@@ -11844,7 +11853,7 @@ pub(crate) mod tests {
         hs: &mut HostedServer,
         slot: usize,
         tick: impl FnOnce(&mut HostedServer),
-    ) {
+    ) -> crate::player_slot::PlayerSlot {
         use crate::remote_client::RequestOutcome;
         let sync = rc
             .pending_outcomes
@@ -11884,10 +11893,11 @@ pub(crate) mod tests {
         rc.note_initial_personal_window_applied(sync.window_event, sync.locks);
         rc.note_window_event(sync.window_event);
         rc.note_window_event(personal);
-        client_apply_personal(rc);
+        client_apply_personal_to(rc, &mut actor);
         assert!(rc.personal_ready(), "the client installed its personal state");
         tick(hs);
         assert!(hs.server.players[slot].personal_delivery.initialised, "the server took Applied");
+        actor
     }
 
     /// After the join's tick: collect the initial packets, install them

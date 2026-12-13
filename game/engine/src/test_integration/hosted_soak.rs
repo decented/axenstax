@@ -6,6 +6,7 @@ use crate::chest::ChestData;
 use crate::furnace::FurnaceData;
 use crate::hosted_server::{HostedServer, RemoteTransport};
 use crate::item::{ItemStack, MaterialId};
+use crate::remote_client::RequestOutcome;
 use crate::world::World;
 use crate::{block, save};
 use glam::Vec3;
@@ -154,6 +155,18 @@ impl Walker {
             j.rc.pending_life_events.is_empty() && j.rc.pending_grants.is_empty(),
             "an unexpected life or inventory change needs a client response"
         );
+        // The walking guest has no inventory operations. A personal update
+        // still needs its exact numbered fence and installed progression.
+        for outcome in std::mem::take(&mut j.rc.pending_outcomes) {
+            let RequestOutcome::PersonalSync { window_event, actor_respawns } = outcome else {
+                panic!("unexpected window outcome on a walking guest: {outcome:?}");
+            };
+            assert_eq!(actor_respawns, j.rc.applied_actor_respawns());
+            assert_eq!(window_event, j.rc.applied_window_event() + 1);
+            j.rc.note_window_event(window_event);
+        }
+        traffic.personal_updates +=
+            crate::hosted_server::tests::client_apply_personal_to(&mut j.rc, &mut j.actor);
         assert!(j.loaded.len() <= 256, "unbounded client columns");
         let sp = &hs.server.players[j.slot];
         let pos = sp.player.pos;
@@ -189,6 +202,7 @@ struct Traffic {
     bytes: u64,
     crossings: u64,
     drops: u64,
+    personal_updates: usize,
 }
 
 fn step(
@@ -316,8 +330,8 @@ fn exercise(players: usize) {
     }
     run.report();
     eprintln!(
-        "hosted_soak reconnects={reconnects} column_crossings={} client_unloads={} received_stream_B={}",
-        traffic.crossings, traffic.drops, traffic.bytes
+        "hosted_soak reconnects={reconnects} column_crossings={} client_unloads={} received_stream_B={} personal_updates_applied={}",
+        traffic.crossings, traffic.drops, traffic.bytes, traffic.personal_updates
     );
     // Take the final recovery point outside the measured interval.
     save_and_check(&hs, &mut run);
