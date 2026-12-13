@@ -157,11 +157,17 @@ impl Walker {
         assert!(j.loaded.len() <= 256, "unbounded client columns");
         let sp = &hs.server.players[j.slot];
         let pos = sp.player.pos;
+        let client = match &j.rc.state {
+            crate::remote_client::ConnectionState::Disconnected => "disconnected",
+            crate::remote_client::ConnectionState::Connecting => "connecting",
+            crate::remote_client::ConnectionState::Connected { .. } => "connected",
+            crate::remote_client::ConnectionState::Failed(reason) => reason.as_str(),
+        };
         assert!(
             sp.connected && !sp.combat.dead && pos.is_finite(),
-            "guest lane {} seat {} stopped at tick {}: connected={} position={pos:?} velocity={:?} health={} hunger={} last damage={:?} client={:?}",
+            "guest lane {} seat {} stopped at tick {}: connected={} position={pos:?} velocity={:?} health={} hunger={} last damage={:?} client={client}",
             self.lane, j.slot, hs.server.tick_counter, sp.connected, sp.player.velocity,
-            sp.combat.health, sp.combat.hunger, sp.combat.last_damage, j.rc.state,
+            sp.combat.health, sp.combat.hunger, sp.combat.last_damage,
         );
         assert!(
             pos.x.abs() < 43.0 && pos.y >= Y as f32,
