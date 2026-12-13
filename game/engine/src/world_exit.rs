@@ -507,6 +507,8 @@ impl crate::GameState {
     /// One preflight, capture and host commit path for both native writers.
     #[cfg(not(target_arch = "wasm32"))]
     fn write_native_save(&self, kind: NativeSave) -> Result<u64, String> {
+        #[cfg(test)]
+        let _save = crate::save_transaction::rehearsal_timing::span("native save");
         if self.handover_freezes_world() {
             return Err(crate::handover::live::copy::SAVE_PAUSED.to_string());
         }
