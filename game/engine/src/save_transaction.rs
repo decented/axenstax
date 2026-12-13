@@ -502,12 +502,18 @@ pub(crate) fn write(
     let apply = || -> Result<(), String> {
         #[cfg(test)]
         let _apply = rehearsal_timing::span("write replacement files");
+        #[cfg(test)]
+        let joiners = rehearsal_timing::span("prepare joiner recovery");
         before_commit(encoded)?;
         if target == Target::Autosave {
             joiner_stage::mark_autosave(root, encoded)?;
         }
         #[cfg(test)]
+        drop(joiners);
+        #[cfg(test)]
         interrupt(Cut::Prepared)?;
+        #[cfg(test)]
+        let chunks = rehearsal_timing::span("delete and replace sections");
         for key in deletes {
             let path = Entry::Chunk(key).path(root, target);
             save_fence::commit_quiet(&path, || remove(&path))?;
@@ -531,6 +537,10 @@ pub(crate) fn write(
                 interrupt(Cut::Chunk(written))?;
             }
         }
+        #[cfg(test)]
+        drop(chunks);
+        #[cfg(test)]
+        let record = rehearsal_timing::span("write world record and metadata");
         save::write_atomic(&dir.join("world.dat"), encoded)?;
         order_world_data(root, target, &dir.join("world.dat"))?;
         #[cfg(test)]
@@ -544,6 +554,10 @@ pub(crate) fn write(
         }
         #[cfg(test)]
         interrupt(Cut::Meta)?;
+        #[cfg(test)]
+        drop(record);
+        #[cfg(test)]
+        let _live_folders = rehearsal_timing::span("sync live folders");
         sync_live(root, target)
     };
     if let Err(e) = apply() {
