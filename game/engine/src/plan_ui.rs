@@ -156,6 +156,14 @@ pub fn show_capture_dialog(
             let body_h = (ui.available_height() - 44.0 - ui.spacing().item_spacing.y).max(1.0);
             panel::scroll(ui, false).max_height(body_h).show(ui, |ui| {
                 let plan = &mut pending.candidate.data;
+                // Open both drawings at the top of the scrollable body, where
+                // a short viewport has room below the comparison controls.
+                if let Some(matched) = pending.parent_match.as_ref() {
+                    crate::plan_drawing::compare(
+                        ui, egui::Id::new(("compare_capture", player_index)), matched.drawing(), plan,
+                        |block| registry.color(block),
+                    );
+                }
                 ui.label(format!(
                     "Footprint {} × {} × {} · {} blocks",
                     plan.width, plan.depth, plan.height, plan.cells.len()
@@ -168,14 +176,10 @@ pub fn show_capture_dialog(
                         .desired_width(ui.available_width().min(380.0))
                         .char_limit(crate::plan_claim::PLAN_NAME_CHARS));
                 }
-                if let Some(matched) = pending.parent_match.as_ref() {
+                if pending.parent_match.is_some() {
                     let parent = parent_name.map(crate::display_text::plan_name)
                         .unwrap_or_else(|| "an existing plan".to_string());
                     ui.checkbox(&mut pending.mark_as_derivative, format!("Mark as derivative of «{parent}»"));
-                    crate::plan_drawing::compare(
-                        ui, egui::Id::new(("compare_capture", player_index)), matched.drawing(), plan,
-                        |block| registry.color(block),
-                    );
                 }
                 ui.label(egui::RichText::new("Plan uses").strong());
                 for (id, n) in material_summary(plan) {

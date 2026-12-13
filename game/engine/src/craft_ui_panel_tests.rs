@@ -72,18 +72,25 @@ impl<T, F: FnMut(&egui::Context, &ViewportRect) -> T> Screen<F> {
         result.unwrap()
     }
 
+    fn drawn_text<'a>(&'a self, label: &'a str) -> impl Iterator<Item = (egui::Rect, egui::Rect)> + 'a {
+        self.out.shapes.iter().filter_map(move |shape| {
+            let egui::Shape::Text(text) = &shape.shape else { return None };
+            (text.galley.text() == label)
+                .then(|| (text.galley.rect.translate(text.pos.to_vec2()), shape.clip_rect))
+        })
+    }
+
     fn text(&self, label: &str) -> Option<egui::Pos2> {
-        self.out.shapes.iter().find_map(|s| {
-            let egui::Shape::Text(text) = &s.shape else { return None };
-            let rect = text.galley.rect.translate(text.pos.to_vec2());
-            (text.galley.text() == label && self.bounds.contains_rect(rect) && s.clip_rect.contains_rect(rect))
-                .then_some(rect.center())
+        self.drawn_text(label).find_map(|(rect, clip)| {
+            (self.bounds.contains_rect(rect) && clip.contains_rect(rect)).then_some(rect.center())
         })
     }
 
     fn shown(&self, label: &str) -> egui::Pos2 {
-        self.text(label)
-            .unwrap_or_else(|| panic!("missing or clipped {label:?} at {:?}", self.bounds))
+        self.text(label).unwrap_or_else(|| {
+            let drawn: Vec<_> = self.drawn_text(label).collect();
+            panic!("missing or clipped {label:?} at {:?}; drawn bounds and clip: {drawn:?}", self.bounds);
+        })
     }
 
     /// The scroll body includes the centre of these panels. Keep the
@@ -97,8 +104,13 @@ impl<T, F: FnMut(&egui::Context, &ViewportRect) -> T> Screen<F> {
             // On a tablet the capped Plan panel can be much shorter than
             // the screen. Start inside its body, away from the lower margin.
             let drag_height = self.bounds.height().min(520.0);
-            let from = centre + egui::vec2(0.0, drag_height * 0.24);
-            let to = centre - egui::vec2(0.0, drag_height * 0.16);
+            let distance = self.drawn_text(label).next().map_or(drag_height * 0.4, |(rect, clip)| {
+                // A previous swipe can leave the sought label above the clip.
+                // Scroll back towards its centre in that case.
+                ((rect.center().y - clip.center().y) * 0.6).clamp(-drag_height * 0.4, drag_height * 0.4)
+            });
+            let from = centre + egui::vec2(0.0, distance * 0.6);
+            let to = centre - egui::vec2(0.0, distance * 0.4);
             for events in touch_events::drag(from, to, 9) {
                 assert!(idle(&self.frame(events)), "drag triggered a row");
             }

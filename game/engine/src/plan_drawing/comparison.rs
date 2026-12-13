@@ -166,7 +166,9 @@ pub(crate) fn draw_pair(
     let width = ui.available_width();
     // Leave room for the counts on short phones. The enclosing scroll
     // area owns the clip even when the content grows taller than the pane.
-    let room = (ui.clip_rect().height() - controls_height - 38.0).max(94.0);
+    let caption_height = ui.text_style_height(&egui::TextStyle::Body).max(ui.spacing().interact_size.y);
+    let caption_room = caption_height + ui.spacing().item_spacing.y * 2.0;
+    let room = (ui.clip_rect().height() - controls_height - caption_room).max(94.0);
     let (area, _) = ui.allocate_exact_size(
         vec2(width, (width * 0.38).clamp(112.0, 176.0).min(room)),
         egui::Sense::hover(),
