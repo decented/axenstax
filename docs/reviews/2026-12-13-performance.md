@@ -119,7 +119,8 @@ and the longest tick 353.56 ms. The target is P99 below 50 ms. In all,
 | With other builds, from 13:11 UTC | 35,144 | 14.1% | 107 ms |
 
 Development builds and a short disk benchmark shared the machine from
-13:11 UTC. They account for much of the second row. The first row was
+13:11 UTC, and an unrelated endurance test joined them at about 15:03 UTC.
+That load coincides with the rise in the second row. The first row was
 over the 1% allowance without them. The first and third hours were
 inside it at 0.7% and 0.6%, and the second and fourth were outside it
 at 2.3% and 3.0%.
