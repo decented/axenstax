@@ -29,6 +29,8 @@ section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is 
   a rule, and villagers are drawn doing it where they exist.
 - **W15 [O]. The Library needs a Keep.** It is the first feature that fully depends on a player's own always-on
   hardware (between-worlds spec, B25).
+- **W16 [P]. A Library holds what people choose to leave** (2026-12-13, the owner left the choice open with the ethos
+  as the brief). This replaces "every Plan first drawn in the place is kept". Rules in §3.7a.
 - **W14 [O]. A Great Work comes in two sizes** (§3.5): a lesser one a player can raise alone, and the full one
   that needs at least two real players. A lesser Work can become the full one later.
 
@@ -614,8 +616,41 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | The place's Plans, open to all | a block where every Plan first drawn in the place is kept; anyone admitted may take a copy. Needs Plan bodies on the authority (same spec, §2). **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Site Board shows it greyed with "A Library needs a Keep to stand on." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
+
+#### 3.7a The Library's shelf (W16, not built)
+
+A plaque already lets anyone copy the Plan behind a building. It cannot outlast the building, and its copy cannot
+become the parent of a new drawing. The Library adds those two things. It takes nothing automatically.
+
+1. **Leaving is the maker's choice.** Only a Plan's maker can leave it, one drawing at a time, at the Library. The
+   window says before the press: "Anyone who comes here can copy this, build it and change it." That press is the
+   permission, so no record of who drew what first is needed. Keeping a drawing private, saving it to a file or
+   selling a Master stay as they are.
+2. **One meaning.** No licence is shown or chosen. A drawing left here may be copied, built and adapted. Someone who
+   wants it built but not adapted leaves it at its plaque.
+3. **A copy can be a parent.** A Library copy may be named as the parent of a new capture. The new drawing belongs
+   to whoever made it. They may leave it here in turn, keep it or use it elsewhere. Its history says which drawing it
+   came after. A plaque copy keeps its present limits.
+4. **No names and no numbers.** The shelf shows the drawing and its two-word name. It never shows who left it, how
+   often it was copied or an order of popularity. There is no thanks button and no prompt to contribute.
+5. **The maker can take it down.** New copies stop. Copies already taken, buildings and later drawings stay with the
+   people who have them, and the window says so before the press. The Keep's owner can also remove a drawing, because
+   it is their computer. Nobody else can, founders included.
+6. **Ideas travel and materials do not.** A copy carried to another world uses that world's blocks, prices and rules.
+   No world looks up or lists another world's shelf.
+7. **Knowledge outlasts a bad season.** While the place is alive a copy is free. While it is quiet a copy costs the
+   usual 1 Blueprint Paper, and nothing can be added. Drawings never disappear because a place went quiet. If the
+   Library is broken the shelf waits in the save for the next Library in that place.
+8. **Size.** A lesser Library holds 16 drawings and a full one 64, inside the world's existing share for kept Plans.
+   The bound protects the save file. Raising the lesser Work to a full one keeps the shelf.
+9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
+   is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
+
+Still to settle in the build plan: how a Keep checks that the person at the Library is the maker, using the check that
+already credits a joined capture. A changed client can claim a drawing it did not make. Say so in the limits and never
+describe the shelf as proof of authorship.
 
 Only the Lighthouse is fully specified for building now. Ids 2 to 4 are reserved; each gets its own definition file
 and a short spec when it is built. The Lighthouse's wider safety is a halo answered by `places::safe_at` (T §3.3),
