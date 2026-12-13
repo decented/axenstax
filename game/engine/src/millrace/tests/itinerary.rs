@@ -139,7 +139,7 @@ fn run(s: &mut GameState, deadlines: [u64; 3]) -> Value {
                     "frame": samples.len() + 1,
                     "start_ms": (last - start).as_secs_f64() * 1000.0,
                     "frame_ms": (now - last).as_secs_f64() * 1000.0,
-                    "leg": ["rain", "build", "cart"][leg],
+                    "leg": (["rain", "build", "cart"][leg]),
                     "tick": s.tick_counter,
                     "save_timings": save_timings,
                 }));
