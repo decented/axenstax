@@ -14,15 +14,21 @@ gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise
   one of its people.
 - Craft a **Cornerstone**: 4 cobblestone round 1 Blueprint Paper.
 - Pick the spot. Place the Cornerstone on the ground and Use it. Its window lists the Great Works with a
-  **Choose** button. The window says why a site will or won’t do. These are the Lighthouse’s requirements.
-  - **"It needs high ground."** The Cornerstone must be at least 12 blocks above sea level.
+  **Choose** button, and says what ground each one needs. If a site won't do, it says why. For the Lighthouse:
+  - **"It needs higher ground."** The Cornerstone must be at least 12 blocks above the sea.
   - **"It needs room above."** The Lighthouse is 40 blocks tall.
   - **"The whole site must stand inside the place."** All 13 x 13 blocks round the Cornerstone.
-  - **"It needs clear ground round it."** The 13 x 13 square must be empty up to 40 blocks high (grass, flowers and
-    snow are fine), and nothing in the 6 blocks round the square may stand higher than one block above the
-    Cornerstone.
+  - **"It needs clear ground."** The 13 x 13 square must be level and empty up to 40 blocks high (grass, flowers and
+    snow are fine), and nothing in the 6 blocks round the square may stand more than 2 blocks above the ground.
   - **"Walk closer so the whole site is in view."**
 - A place raises one Great Work at a time, and each kind once.
+- The Lighthouse's three built stages take **1,448 cobblestone** and **106 glass** between them: 543 and 2 for the
+  footing, 756 and 8 for the tower, 149 and 96 for the lamp room. The Keystones and the garden are extra. You pay for
+  one stage at a time.
+
+If you are visiting, the window says **"Only people of this place can choose a Great Work."** People join a place by
+helping there in different ways: building, planting, filling the [shelf](commons-shelf.md) or sharing a
+[Feast](the-feast.md). See [Guests and People of a Place](guests-and-people-of-a-place.md).
 
 You can still change your mind: breaking the Cornerstone during the first stage gives up the Work. After that it says
 **"The work is too far along to abandon."**
@@ -73,8 +79,8 @@ If the tower is in clear view but stays dark, check that the place is lively, th
 still stand and the lamp room has clear glass facing the road. Close to the Lantern you see its ordinary light.
 
 The lesser Lighthouse can signal out to 128 blocks and the full one to 256. Fog and your view distance
-can bring it out of sight sooner. Seeing it tells you where the tower is. Check [Quiet nights](quiet-nights.md)
-to tell where you are safe.
+can bring it out of sight sooner. Seeing it tells you where the tower is, which is not the same as standing where
+nights are quiet. [Quiet nights](quiet-nights.md) says how to tell.
 
 ## The Work Plaque
 
@@ -115,7 +121,8 @@ while its founder is away. Somebody new who has become one of the place's people
 **A different person for each Keystone.** Everyone at one computer who is not signed in counts as one person, the
 household, and on a world whose owner has signed in there the household is the owner. One screen sets one Keystone in a
 step, whoever signs in there. A friend on their own computer counts as themselves. If someone has already set theirs,
-the next one says **"Someone else must set this one."** and the Keystone stays in their bag.
+the next one says **"Someone else must set this one, or a villager's hand."** and the Keystone stays in their bag. A new
+day in a lively place can bring a villager's hand, and then the same person can set another.
 
 A guest who is not signed in is told **"Sign in to help raise it."** They can still leave a garland. A signed-in guest
 named for a stage (laying it, setting a Keystone or growing the garden) has lent the place a hand, one of the deeds
@@ -234,7 +241,7 @@ Use the plaque and press **Look at the drawings**. Each has a two-word name, and
   Library waits until the world is saved, then says "Your drawing is on the shelf."
 - **Take it down** shows on a drawing you left. Nobody can take a new copy after that. People keep the copies they
   already have. The world's owner can take any drawing down too, with the world open on their own computer. A Keep or a
-dedicated server doesn't know who its owner is while people are playing on it.
+  dedicated server doesn't know who its owner is while people are playing on it.
 
 Nothing gets here by itself, and the shelf never says who left a drawing or how many copies were taken. It can't tell
 you who thought of a building first either: anyone can measure one and draw it for themselves.

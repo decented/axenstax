@@ -221,7 +221,12 @@ fn a_member_starts_a_stage_build_and_the_crew_raises_it_at_four() {
     let mut inv = bag(545, 2);
     assert_eq!(start_as(&mut w, &actor(2, None), &mut inv, None), Err(StartRefusal::NotAMember));
     assert_eq!((held(&inv, block::COBBLESTONE), held(&inv, block::GLASS)), (545, 2), "nothing taken");
-    assert_eq!(StartRefusal::NotAMember.line(), "Only people of this place can start a stage.");
+    // It says how people join the place (the standing deeds), as the choice of a Work does, whole on a joined window.
+    for (line, what) in [(StartRefusal::NotAMember.line(), "start a stage"), (crate::works::site::SiteRefusal::NotMember.line(), "choose a Great Work")] {
+        assert!(line.starts_with(&format!("Only people of this place can {what}. ")), "{line}");
+        assert!(["build", "plant", "shelf", "Feast"].iter().all(|deed| line.contains(deed)), "{line}");
+        assert!(line.len() <= crate::works_wire::LINE_LEN, "{line}");
+    }
     // A member starts it: the anchor at the stage's own place, the lock taken, the starter recorded.
     let anchor = start_as(&mut w, &actor(1, None), &mut inv, None).expect("started");
     assert_eq!(anchor, ANCHOR);

@@ -19502,6 +19502,9 @@ impl super::GameState {
                                         let key = crate::places::standing::standing_key(crate::places::standing::Body::Seat(pidx as u8));
                                         crate::places_edit::apply(&mut self.world, edit, (place_x, place_y, place_z), key.as_ref(), self.is_creative);
                                     }
+                                    if let Some(line) = crate::places::hearth::no_pace_line(block_to_place, self.world.pace, &mut self.works_windows.told_no_pace) {
+                                        self.toast = Some((line.to_string(), Instant::now() + std::time::Duration::from_secs(8)));
+                                    }
                                     // A placed fluid is a source: its meta byte is 0
                                     // (`fluids::is_source_meta`), whatever was left there.
                                     // (The block went in above, flagged placed with its

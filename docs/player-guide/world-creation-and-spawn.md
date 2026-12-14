@@ -18,6 +18,7 @@ Click **Create Your First World** (or **+** if you already have worlds). The Cre
 - **World name** — display name. Leave blank for "New World 1, 2, …" auto-naming.
 - **Seed** — optional. Determines world layout (terrain, ores, village placement). Blank = random.
 - **Game mode** — **Survival** (default) or **Creative**. See **[Game Modes](game-modes.md)**.
+- **Pace** — how fast the world's [places](places.md) change: **Sprint** (an evening), **Steady** (a few weeks of evenings, the default) or **Saga** (months). **You cannot change it after creating the world**, so pick the one that suits how you'll play. Creative and Blank Canvas worlds don't ask, because they have no turn: a [Hearth](the-hearth.md) there is an ordinary block.
 
 Click **Create & Play**. The world generates, the menu closes, and you spawn in.
 

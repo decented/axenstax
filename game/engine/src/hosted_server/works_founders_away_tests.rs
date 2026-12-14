@@ -496,7 +496,7 @@ fn a_joined_choice_is_judged_where_and_when_it_is_made() {
 
         r.world().set_block(AT.0 + 3, AT.1, AT.2, ROCK);
         let body = r.open();
-        assert_eq!(refusal(&body, def::LIGHTHOUSE).as_deref(), Some(SiteRefusal::ClearGround.line()), "{mode:?}");
+        assert_eq!(refusal(&body, def::LIGHTHOUSE).as_deref(), Some(SiteRefusal::ClearGround.line_for(def::LIGHTHOUSE)), "{mode:?}");
         assert_eq!(r.ask(WorkItemOp::Pick(def::LIGHTHOUSE)), no(ItemNote::LookAgain), "{mode:?}");
         nothing(&r, "ground in the way");
         r.world().set_block(AT.0 + 3, AT.1, AT.2, AIR);
@@ -512,7 +512,7 @@ fn a_joined_choice_is_judged_where_and_when_it_is_made() {
         r.world().set_block(AT.0 + 3, AT.1, AT.2, ROCK);
         assert_eq!(r.ask(WorkItemOp::Pick(def::LIGHTHOUSE)), no(ItemNote::LookAgain), "{mode:?}");
         r.pump(1);
-        assert_eq!(refusal(&r.body(), def::LIGHTHOUSE).as_deref(), Some(SiteRefusal::ClearGround.line()), "{mode:?}: the row says why");
+        assert_eq!(refusal(&r.body(), def::LIGHTHOUSE).as_deref(), Some(SiteRefusal::ClearGround.line_for(def::LIGHTHOUSE)), "{mode:?}: the row says why");
         nothing(&r, "a changed site");
     }
 }

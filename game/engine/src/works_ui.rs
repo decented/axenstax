@@ -136,7 +136,7 @@ pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
 }
 
 /// The rule, under the count: each Keystone is set by a different person, or by a villager's hand beside one of theirs.
-pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one.";
+pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can bring a hand.";
 /// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
 pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
 
@@ -242,15 +242,17 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
             crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
             crate::works::def::LIBRARY => {
                 ui.label("Keep a shelf of drawings people choose to leave. Anyone who comes here can copy them, build them and change them.");
-                ui.label("Choose level ground at least two blocks above the sea. Allow 17 by 13 blocks and leave three clear all round. The door faces south.");
             }
             crate::works::def::AQUEDUCT => {
                 ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
-                ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
             }
             _ => {}
         }
         if let Some(def) = crate::works::def::work(c.id) {
+            ui.label(crate::works::site::needs_line(def));
+            if c.id == crate::works::def::LIBRARY {
+                ui.label("The door faces south.");
+            }
             for line in stage_lines(def) {
                 ui.label(egui::RichText::new(line).size(12.0));
             }

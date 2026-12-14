@@ -126,7 +126,7 @@ fn a_refused_keystone_takes_nothing_spends_no_hand_and_records_no_setter() {
     let before = (row(&w).sockets.clone(), hands(&w), w.works.rev(at(&w)));
     let r = arm(&mut w, 2, S[1], &mut inv, None);
     assert_eq!(r, Some(Err(Refusal::SomeoneElse)), "the home credit has set one and no hand is ready");
-    assert_eq!(r.unwrap().unwrap_err().line(), "Someone else must set this one.");
+    assert_eq!(r.unwrap().unwrap_err().line(), "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.");
     assert_eq!(held(&inv), 3, "nothing taken");
     assert_eq!(w.get_block(S[1].0, S[1].1, S[1].2), block::AIR, "nothing written");
     assert_eq!((row(&w).sockets.clone(), hands(&w), w.works.rev(at(&w))), before, "no setter, no hand, no write");
@@ -960,6 +960,7 @@ fn the_window_shows_a_hand_only_to_a_seat_that_can_use_it() {
     let lines = crate::works_ui::keystone_lines(&setter_view);
     assert_eq!(lines[0], "Keystones set: 1 of 4.", "a number about the Work");
     assert_eq!(lines[1], crate::works_ui::KEYSTONE_RULE_LINE);
+    assert!(lines.iter().all(|l| l.len() <= crate::works_wire::LINE_LEN), "a joined window cuts nothing off: {lines:?}");
     assert!(lines.contains(&crate::works_ui::KEYSTONE_HAND_LINE.to_string()), "the home credit has set one: the hand is its");
     let other = sockets::view(&w, at(&w), Some((&b, 0))).unwrap();
     assert!(!other.hand_ready, "B has set none: its next Keystone is a Person's");

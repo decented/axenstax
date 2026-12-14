@@ -65,7 +65,7 @@ use super::state::{SavedWork, Setter, WorkKey, MAX_DEEDS};
 /// Deed kind 2: "Set a keystone" (plan §5).
 pub const DEED_SET_KEYSTONE: u8 = 2;
 /// A participant who already set a Person Keystone, with no villager hand ready.
-pub const SOMEONE_ELSE: &str = "Someone else must set this one.";
+pub const SOMEONE_ELSE: &str = "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.";
 /// A Survival break of a Keystone in a Set or Frozen socket.
 pub const KEYSTONES_HOLD: &str = "The keystones hold the work now.";
 /// The window's line for an Occupied socket.

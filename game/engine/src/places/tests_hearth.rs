@@ -13,6 +13,23 @@ fn npub(n: &str) -> AuthorKey {
     AuthorKey::Npub(n.to_string())
 }
 
+/// A Hearth put down in a world with no pace says once that it is only a block, until the world changes. No other
+/// block, and no world with a pace, says anything.
+#[test]
+fn a_hearth_in_a_world_with_no_pace_says_so_once() {
+    use crate::block::{CAMPFIRE, HEARTH};
+    let mut told = false;
+    assert_eq!(no_pace_line(CAMPFIRE, 0, &mut told), None);
+    assert_eq!(no_pace_line(HEARTH, 2, &mut told), None);
+    assert!(!told);
+    assert_eq!(judge_placement(&Places::default(), 0, cell_in(0, 0), Some(&ME), 1, false), Ok(None), "an ordinary block");
+    assert_eq!(no_pace_line(HEARTH, 0, &mut told), Some(TOAST_NO_PACE));
+    assert_eq!(no_pace_line(HEARTH, 0, &mut told), None, "told already");
+    let mut windows = crate::works_game::WorksWindows { told_no_pace: told, ..Default::default() };
+    windows.new_visit();
+    assert!(!windows.told_no_pace, "another world is told again");
+}
+
 /// A Hearth cell in chunk column `(cx, cz)`.
 fn cell_in(cx: i32, cz: i32) -> Cell {
     (cx * 16 + 3, 64, cz * 16 + 5)

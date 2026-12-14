@@ -42,6 +42,9 @@ pub struct WorksWindows {
     /// S9-9 piece 3 — a joined client's last-seen Work states from `PlaceView.works` (stone, state), to see a Work
     /// turn raised (`works_join_game::newly_raised`). Bounded by the views in interest (four Works each).
     pub joined_seen: Vec<([i32; 3], u8)>,
+    /// A Hearth placed in this world has been told that the world has no pace (`places::hearth::no_pace_line`). Kept
+    /// here because a world change clears it.
+    pub told_no_pace: bool,
     /// Seat 0 at a Library's shelf: its own drawings, and one on its way there.
     #[cfg(not(target_arch = "wasm32"))]
     pub shelf: crate::works_shelf_client::ShelfDesk,
@@ -65,6 +68,7 @@ impl WorksWindows {
         self.joined_hold = None;
         self.joined_ribbon = None;
         self.joined_seen.clear();
+        self.told_no_pace = false;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.shelf = Default::default();
@@ -125,7 +129,7 @@ impl GameState {
         let standing = crate::authorship::AuthorKey::Local(seat);
         crate::works::def::bundled()
             .iter()
-            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line())))
+            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line_for(def.id))))
             .collect()
     }
 
@@ -306,7 +310,7 @@ impl GameState {
             }
             Err(why) => {
                 if let Some(w) = self.players[pidx].open_work_stone.as_mut() {
-                    w.note = Some(why.line());
+                    w.note = Some(why.line_for(id));
                 }
             }
         }

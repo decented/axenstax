@@ -223,7 +223,8 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 - A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
   because "Foundation Stone" is the Construction Anchor's name; as built: 4 cobblestone round 1 Blueprint Paper,
   shaped, cobblestone standing for the stone bricks the game does not have) on the ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
-  ("It needs high ground." / "It needs clear ground round it.").
+  (the first that fails, with the Work's own measure, e.g. "It needs higher ground. The Cornerstone must be at least 12
+  blocks above the sea.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
@@ -237,10 +238,11 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
   marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
   with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
   outside it (456 columns), checked in this order, the first failure shown:
-  - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
-  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above.");
+  - high ground: `b >= SEA_LEVEL + 12` (else "It needs higher ground. The Cornerstone must be at least 12 blocks above the sea.");
+  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above. It stands 40 blocks tall and would pass the top of the world here.");
   - the place: the stone's column is in a standing Place ("A Great Work is begun in a place."), the seat is one of
-    its people ("Only people of this place can choose a Great Work."), the Place is a Town ("A Great Work is begun
+    its people ("Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill
+    the shelf or share a Feast."), the Place is a Town ("A Great Work is begun
     when the place is a Town."), the whole footprint is inside it ("The whole site must stand inside the place."), no
     Work of this Place (this incarnation) is under way ("This place is already raising a Great Work.") and this Work
     was never chosen in it ("This place has raised this Work already.");
@@ -248,7 +250,9 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
     in view.");
   - clear ground: every footprint cell in `b ..= b + 39` except `s` is air, a snow layer or a living plant that is
     neither solid nor a fluid (never water), and every ring column's topmost solid block is at `y <= b + 1` (else "It
-    needs clear ground round it.").
+    needs clear ground: 13 by 13 blocks with nothing on them, and 6 more all round with nothing over 2 blocks high.").
+  The measures are the definition's (`SiteRefusal::line_for`), and the window lists them for every Work before a choice
+  (`site::needs_line`).
   The check and the insert are one call on one borrow (`works::pick::pick`), with the field-69 reservation: a full
   table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
   (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
@@ -303,7 +307,7 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
@@ -425,7 +429,7 @@ the cell:
 - **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
   inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
   first, `keys::acting`): a participant who has set none, at a seat that has set none, sets it as `Person`; else,
-  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one.") with nothing taken,
+  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.") with nothing taken,
   written or recorded. Last thing before the item is taken the arm asks `placement_refusal`, which re-checks the
   seat's sign-in against the judged one (S9-5 fix round, review blocker): a sign-in published since the judge (a
   native sign-in worker can publish at any moment) refuses the whole placement with the existing line "You signed in
@@ -439,7 +443,7 @@ the cell:
   placement, judged on the server as the joiner's verified npub before Mirror settles it or Strict stages it, and again
   right before the block is written; the setter is recorded right after, in the one shared world half of an edit, so
   the block and its setter land together or not at all. One each: a second Keystone from the same persona needs a ready
-  villager hand, else "Someone else must set this one." A set socket is refused, and a socket holding another block reads
+  villager hand, else "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one." A set socket is refused, and a socket holding another block reads
   "Clear this socket." No seat record is kept for a joiner (`socket_seats` is this machine's seats only). A keyless
   joiner is refused before it takes anything ("Sign in to help raise it.").
   **Custody.** A refusal of a Cornerstone or a Keystone, for any reason, costs nothing: the server's copy was never
@@ -482,7 +486,8 @@ the cell:
   every socket (each index below the Work's count) is Set: "Set a keystone" (deed 2) for each person who set one,
   never for a hand; the unspent hands go; a guest so named has lent the place a hand. Hands and setters are working
   figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
-  the rule "Each is set by a different person, or by a villager's hand once you have set one.", "A socket holds
+  the rule "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can
+  bring a hand.", "A socket holds
   something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
   when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
   one it can use. (Wording: owner-note candidates.)
@@ -712,8 +717,8 @@ windows, a roof; Build), **Clock tower** (a 5 x 5 tower on the roof, glass east 
 sockets north and south at Work layer 11), **Clock room** (a floor, the lamp's plinth, a glass room, a roof and a finial;
 Build, then **Raise 2**). The lamp (the hand Lantern) is set at `[0, 18, 0]`, the plaque at `[0, 1, 4]` inside the hall. The
 stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plans`) and pinned by
-`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line still reads
-"It needs high ground.") and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
+`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line gives that
+measure) and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
 `GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
 `places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.

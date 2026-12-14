@@ -69,6 +69,53 @@ fn check(w: &World, stone: Cell) -> Result<site::Site, SiteRefusal> {
     site::check(w, &BlockRegistry::new(), lighthouse(), stone, &AuthorKey::Local(0))
 }
 
+/// The measured words come from each Work's own definition, fit a joined window whole, and leave every other refusal,
+/// and a Work this game does not know, with the plain line.
+#[test]
+fn a_site_is_described_in_its_works_own_numbers() {
+    for d in def::bundled() {
+        let (x, z) = (d.footprint[0].to_string(), d.footprint[1].to_string());
+        let (high, tall, ring) = (d.site.min_height_above_sea.to_string(), d.height.to_string(), d.site.clear_radius.to_string());
+        let says = |line: &str, numbers: &[&String]| {
+            let found: Vec<&str> = line.split(|c: char| !c.is_ascii_digit()).filter(|w| !w.is_empty()).collect();
+            assert!(numbers.iter().all(|n| found.contains(&n.as_str())), "{}: {line}", d.name);
+            assert!(line.len() <= crate::works_wire::LINE_LEN, "{}: {line}", d.name);
+        };
+        says(SiteRefusal::HighGround.line_for(d.id), &[&high]);
+        says(SiteRefusal::RoomAbove.line_for(d.id), &[&tall]);
+        says(SiteRefusal::ClearGround.line_for(d.id), &[&x, &z, &ring]);
+        says(&site::needs_line(d), &[&high, &x, &z, &tall, &ring]);
+        assert_eq!(SiteRefusal::NotTown.line_for(d.id), SiteRefusal::NotTown.line());
+        assert_eq!(PickRefusal::Site(SiteRefusal::ClearGround).line_for(d.id), SiteRefusal::ClearGround.line_for(d.id));
+    }
+    assert_eq!(SiteRefusal::HighGround.line_for(99), SiteRefusal::HighGround.line());
+    let lighthouse = SiteRefusal::ClearGround.line_for(def::LIGHTHOUSE);
+    assert_eq!(lighthouse, "It needs clear ground: 13 by 13 blocks with nothing on them, and 6 more all round with nothing over 2 blocks high.");
+}
+
+/// A Hearth hints at a Great Work only where the Cornerstone's own place rule would allow one: in a Town, with none
+/// under way and one left to raise there.
+#[test]
+fn a_hearth_hints_only_at_a_great_work_its_place_could_begin() {
+    use crate::hearth_game::could_begin_a_work;
+    use crate::works_wire::{WorkView, STATE_RAISED_FULL, STATE_RAISED_LESSER, STATE_RAISING, STATE_UNDER_WAY, WORKS_PER_PLACE};
+    let town = Stage::Town as u8;
+    let view = |state| Some(WorkView { stone: [0; 3], state, flags: 0 });
+    let none = [None; WORKS_PER_PLACE];
+    assert!(could_begin_a_work(town, &none, false));
+    assert!((0..town).all(|stage| !could_begin_a_work(stage, &none, true)), "not a Town yet");
+    for state in [STATE_UNDER_WAY, STATE_RAISING] {
+        assert!(!could_begin_a_work(town, &[None, view(state), None, None], true), "one is under way");
+    }
+    let mut works = [view(STATE_RAISED_FULL), None, None, view(STATE_RAISED_LESSER)];
+    assert!(could_begin_a_work(town, &works, false), "a Station is left");
+    works[usize::from(def::STATION) - 1] = view(STATE_RAISED_FULL);
+    assert!(!could_begin_a_work(town, &works, false), "only a Library is left, in a world that stops with its game");
+    assert!(could_begin_a_work(town, &works, true), "a Library is left, in a world that stays on");
+    works[usize::from(def::LIBRARY) - 1] = view(STATE_RAISED_FULL);
+    assert!(!could_begin_a_work(town, &works, true), "every Work is raised");
+}
+
 fn req(stone: Cell, owner: Option<String>) -> Request {
     Request { id: def::LIGHTHOUSE, stone, owner, tick: 400, day: 3 }
 }

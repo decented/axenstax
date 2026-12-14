@@ -177,7 +177,7 @@ impl Site<'_> {
         self.put((-2, 3, 1), PAPER_LANTERN_ORANGE);
         self.sign(
             BOTHY_SIGN,
-            "Millrace Crossing\nBoards and bread by the fire.\nThe left bank goes round.",
+            "Millrace Crossing\nBoards and bread by the fire. The left bank goes round.\nTo settle, craft a Hearth and Use it.",
         );
     }
 
@@ -391,7 +391,7 @@ impl Site<'_> {
         );
         self.sign(
             (12, 2, 14),
-            "Quarry steps\nCobble gathers in the box\non top of the mill.",
+            "Quarry steps\nCobble gathers in the box\non top of the mill.\n8 round a campfire make a Hearth.",
         );
         // An open loading bay over the high box. Keep three cells free
         // over the end rail, with the quarry steps open on the mill side.

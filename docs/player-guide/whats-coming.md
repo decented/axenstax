@@ -3,11 +3,29 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. These notes cover version **0.5.4**, 12 December 2026. Older entries below describe the features as they arrived.
+The game is in **alpha**. These notes cover version **0.5.5**, 12 December 2026. Older entries below describe the features as they arrived.
 
-## Try in 0.5.4
+## In development for 0.6.0
 
-Back up your worlds before upgrading. Use 0.5.4 on all computers and phones that play together.
+These are not in the released game yet. If you try a test build, **keep a separate world for it**: 0.5.5 cannot open a world that 0.6.0 has saved, and the two cannot play together.
+
+- **[Millrace Crossing](millrace-crossing.md)** is a new place to start, beside a river with a broken bridge and a mill.
+- A Town can raise an **[Aqueduct](great-works.md#the-aqueduct)** to help other settlements grow enough food.
+- In a [world that stays on](keeps.md) when its owner is away, a Town can raise a **[Library](great-works.md#the-library)**, where people leave drawings for others to copy.
+- The Hearth, the Cornerstone and the field guide say more about what you can do next and what ground a Great Work needs.
+
+## New in 0.5.5
+
+Versions 0.5.4 and 0.5.5 can play together. Older versions need updating first.
+
+- Phones and tablets have more room to play. Double-tap Jump in Creative to fly, and tap **Steps** in a Trial to see what to do.
+- On a touchscreen the inventory has **Explore** and **Recipe Book** panels you can search. Android uses its own keyboard for signs and books.
+- A world brought back from an autosave remembers what was mined out.
+- When a signed-in visitor leaves, their bag is kept with the world and saved with it.
+
+## Try these too
+
+These arrived in 0.5.4. Back up your worlds before upgrading from anything older.
 
 - Start a new world to see the groves and dry caves. An old world keeps the landscape it grew up with.
 - Leave a powered [mill](sawmill-and-stone-mill.md) ready to work with a chest full of its output. The [Hearth](the-hearth.md) explains why it can keep helping while it rests.

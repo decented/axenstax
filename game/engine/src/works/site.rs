@@ -54,7 +54,7 @@ pub enum SiteRefusal {
 }
 
 impl SiteRefusal {
-    /// The line the stone window shows.
+    /// The line the stone window shows, with no Work's measure ([`Self::line_for`] has it).
     pub const fn line(self) -> &'static str {
         match self {
             SiteRefusal::NeedsAlwaysOn => "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server.",
@@ -62,12 +62,66 @@ impl SiteRefusal {
             SiteRefusal::RoomAbove => "It needs room above.",
             SiteRefusal::NoPlace => "A Great Work is begun in a place.",
             SiteRefusal::NotTown => "A Great Work is begun when the place is a Town.",
-            SiteRefusal::NotMember => "Only people of this place can choose a Great Work.",
+            SiteRefusal::NotMember => "Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
             SiteRefusal::AcrossEdge => "The whole site must stand inside the place.",
             SiteRefusal::OneUnderWay => "This place is already raising a Great Work.",
             SiteRefusal::AlreadyRaised => "This place has raised this Work already.",
             SiteRefusal::Unloaded => "Walk closer so the whole site is in view.",
             SiteRefusal::ClearGround => "It needs clear ground round it.",
+        }
+    }
+}
+
+/// A Work's refusals that its own numbers make plain, in [`SiteRefusal::line_for`].
+struct Measured {
+    high: String,
+    above: String,
+    clear: String,
+}
+
+/// Each bundled Work's measured lines, built once from its definition.
+static MEASURED: std::sync::LazyLock<Vec<(u8, Measured)>> = std::sync::LazyLock::new(|| {
+    super::def::bundled()
+        .iter()
+        .map(|def| {
+            let (high, tall, ring, ground) = (def.site.min_height_above_sea, def.height, def.site.clear_radius, ground_words(def));
+            let lines = Measured {
+                high: format!("It needs higher ground. The Cornerstone must be at least {high} blocks above the sea."),
+                above: format!("It needs room above. It stands {tall} blocks tall and would pass the top of the world here."),
+                // A ring column may hold solid blocks up to one above the stone's layer: two blocks on level ground.
+                clear: format!("It needs clear ground: {ground} with nothing on them, and {ring} more all round with nothing over 2 blocks high."),
+            };
+            (def.id, lines)
+        })
+        .collect()
+});
+
+/// The footprint in words, with its directions when they matter: "13 by 13 blocks".
+fn ground_words(def: &WorkDef) -> String {
+    let [x, z] = def.footprint;
+    if x == z { format!("{x} by {z} blocks") } else { format!("{x} blocks east to west by {z} north to south") }
+}
+
+/// What a site needs, for the Cornerstone window's list, from the definition's own numbers.
+pub fn needs_line(def: &WorkDef) -> String {
+    format!(
+        "Choose level, dry ground at least {} blocks above the sea. Allow {}, {} high, and leave {} clear all round.",
+        def.site.min_height_above_sea,
+        ground_words(def),
+        def.height,
+        def.site.clear_radius
+    )
+}
+
+impl SiteRefusal {
+    /// [`Self::line`] for Work `id`, with that Work's own measure where it has one.
+    pub fn line_for(self, id: u8) -> &'static str {
+        let measured = MEASURED.iter().find(|(work, _)| *work == id).map(|(_, m)| m);
+        match (self, measured) {
+            (SiteRefusal::HighGround, Some(m)) => &m.high,
+            (SiteRefusal::RoomAbove, Some(m)) => &m.above,
+            (SiteRefusal::ClearGround, Some(m)) => &m.clear,
+            _ => self.line(),
         }
     }
 }
