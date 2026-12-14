@@ -27,7 +27,7 @@ So a visitor can add to a place but cannot take apart what someone else built th
 
 By **deeds**, done in the place. There are five:
 
-- **Build.** Place **16 blocks** of your own that are still standing at the day mark.
+- **Build.** Place **16 blocks** of your own that are still standing at the day mark. A block that cost nothing to place does not count: where wood, stone or iron is free to place, build with something else, such as dirt, sand, wool or glass.
 - **Tend.** Plant **8 crops or saplings** of your own that are still there at the day mark.
 - **Give.** Put **at least 4 things** into the Commons Shelf in one day. What you take back out that day is taken off.
 - **Feast.** Share a **[Feast](the-feast.md)**: hold one, or be at the table when it is held and get a share.
