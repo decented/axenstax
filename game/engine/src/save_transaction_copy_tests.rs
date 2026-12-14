@@ -123,3 +123,52 @@ fn what_an_old_save_copy_notes_never_reaches_the_next_world() {
     copy.note_disk_chunk((9, 4, 9));
     assert!(!w.knows_disk_chunk((9, 4, 9)));
 }
+
+/// The copy shares its sections with the world until the world changes one.
+#[test]
+fn a_save_copy_keeps_its_moment_and_only_changed_sections_are_copied() {
+    let mut w = World::new();
+    w.generate_column(LIVE, 0, &BiomeGenerator::new(SEED, Generator::V2));
+    for cx in [LIVE, AWAY, MINED] {
+        place(&mut w, cell(cx, HIGH), true);
+        place(&mut w, cell(cx, HIGHER), false);
+    }
+    assert!(w.evict_column(AWAY, 0));
+    let copy = w.save_copy(save::ChunksToWrite::ChangedColumns, usize::MAX).unwrap();
+    let taken: BTreeMap<_, _> = copy.persistable_chunks().map(|(key, chunk)| (key, chunk.wire_bytes())).collect();
+    assert!(taken.contains_key(&(LIVE, 0, 0)), "a section nobody touched, in a changed column");
+    let shared = |w: &World| taken.keys().copied().filter(|&key| w.shares_section(&copy, key)).collect::<Vec<_>>();
+    assert_eq!(shared(&w).len(), taken.len(), "taking the moment copied a section");
+
+    // What play does to a section without changing it.
+    for &(cx, cy, cz) in taken.keys() {
+        let (x, y, z) = (cx * 16 + 1, cy * 16 + 1, cz * 16 + 1);
+        w.set_block_light_at(x, y, z, w.block_light_at(x, y, z));
+        w.set_sky_light_at(x, y, z, w.sky_light_at(x, y, z));
+    }
+    assert!(w.restore_column(AWAY, 0));
+    assert_eq!(shared(&w).len(), taken.len(), "a section that did not change was copied");
+
+    // A block, a placed bit, light alone, and a section out of range, each in a section of its own.
+    mine(&mut w, cell(LIVE, HIGH));
+    let (x, y, z) = cell(LIVE, HIGHER);
+    w.set_placed(x, y, z, false);
+    let (x, y, z) = cell(MINED, HIGH);
+    w.set_block_light_at(x, y, z, 9);
+    assert!(w.evict_column(AWAY, 0));
+    mine(&mut w, cell(AWAY, HIGH));
+    let changed = [(LIVE, HIGH, 0), (LIVE, HIGHER, 0), (MINED, HIGH, 0), (AWAY, HIGH, 0)];
+    for &key in taken.keys() {
+        assert_eq!(w.shares_section(&copy, key), !changed.contains(&key), "{key:?}");
+    }
+    for (key, chunk) in copy.persistable_chunks() {
+        assert!(chunk.wire_bytes() == taken[&key], "{key:?} changed under the save");
+    }
+    assert!(copy.persistable_free_mask((AWAY, HIGH, 0)).is_some(), "with the free cell it was taken with");
+
+    // Once the save is over the world owns its sections again: a change is made in place.
+    drop(copy);
+    let at = std::ptr::from_ref(w.persistable_chunk(MINED, HIGHER, 0).unwrap());
+    mine(&mut w, cell(MINED, HIGHER));
+    assert!(std::ptr::eq(at, w.persistable_chunk(MINED, HIGHER, 0).unwrap()));
+}

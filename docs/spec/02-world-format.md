@@ -3919,11 +3919,16 @@ against the slice before allocating.
   - **The autosave writes on its own thread** (2026-12-14, `background_save.rs`; native
     only, the browser's path is unchanged). It used to hold the game while it compared and wrote
     every saved section, which grew with the age of the world.
-    - *One moment.* In one call, with no tick inside it, the game thread copies every section the
+    - *One moment.* In one call, with no tick inside it, the game thread takes every section the
       save may write (`World::save_copy`), then builds, encodes and checks `world.dat`, finishes an
       earlier save's joiner stage, reads the metadata (`save::ready_autosave`) and takes the
       joiners' records. Bags, chests and blocks are all from that call. Nothing the thread writes
       comes from the live world.
+    - *Shared sections.* `World` holds each section behind an `Arc`, and the copy shares them. Every
+      write goes through `Arc::make_mut`, so a section is copied only if it changes while a save
+      still holds it, and the copy keeps its moment. Anything new that writes a section must do the
+      same, and should not take a section for writing when nothing in it changes. The copy keeps its
+      sections in its evicted store, whose columns a save always writes, pristine sections included.
     - *The same transaction.* The thread runs `save_transaction::write` on the copy, then publishes
       the joiners' records, in the order of §8.2.1. A crash at any point opens as the save before
       it or as the whole of this one.
@@ -3943,7 +3948,7 @@ against the slice before allocating.
       crossed off, because the next save compares with the files themselves. A departed player's
       record is let go only once a save that holds it has landed. If a manual save is what finds
       the failure, only its own result is shown.
-    - *Memory.* One copy at a time, of at most 8,192 sections (`MOST_SECTIONS`), about 105 MB.
+    - *Memory.* One copy at a time, of at most 8,192 sections (`MOST_SECTIONS`), about 105 MB if all change.
       Beside it the save holds `world.dat` (at most 64 MiB) and, on a host, at most 256 joiner
       records of 64 KiB, twice over. A world with more sections saves on the game thread, as before.
     - *Still on the game thread:* building and encoding the record, finishing a joiner stage an

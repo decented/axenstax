@@ -198,6 +198,8 @@ step 1 confirms this, share the per-section tables (`Arc`, cloned on change) and
 sections as `Arc<Chunk>` inside `world.rs` and clone on write. The map is private to that file, with about
 twenty places that change it. The copy would then take under 1 ms at any size. It also adds a check to
 every block and light write, so do it only if the measurement asks for it.
+*As built:* the measurement asked for it. Copying 2,000 sections took 10 to 16 ms, so `World` now holds
+its sections behind an `Arc` and the copy shares them.
 
 **Memory:** one copy at a time, at most 8,192 sections (about 105 MB, plus unused map space). A larger
 world saves on the game thread as now. The worker also holds `world.dat` (at most 64 MiB) and the rows.
