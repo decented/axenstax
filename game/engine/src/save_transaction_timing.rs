@@ -135,7 +135,7 @@ fn the_parts_of_a_save_that_must_stay_on_the_game_thread() {
         for run in 1..=RUNS {
             let before = load();
             let start = Instant::now();
-            let copy = w.save_copy();
+            let copy = w.save_copy(usize::MAX).unwrap();
             let copied = start.elapsed();
             let start = Instant::now();
             let record = save::try_build_world_save(&w, seats, 51, &[], &[], None, None).unwrap();

@@ -470,6 +470,8 @@ mod save_busy; // Whoever touches a world's folder waits for the thread saving i
 #[cfg(not(target_arch = "wasm32"))]
 mod save_transaction;
 #[cfg(not(target_arch = "wasm32"))]
+mod background_save; // The five-minute autosave, written on a thread of its own.
+#[cfg(not(target_arch = "wasm32"))]
 mod save_failure; // A save that returned an error: did world.dat commit all the same?
 mod saved_item_slot;
 mod personal_value;
@@ -2188,6 +2190,10 @@ pub(crate) struct GameState {
     /// guarding — a failed save, an autosave open, a failed close-save — so a
     /// "Quit without saving" or a second close keeps it (`world_exit`).
     pub(crate) session_saves: crate::world_exit::SessionSaves,
+    /// The autosave being written on another thread, if one is. Above `world_session`, so
+    /// that dropping the game waits for the save before letting go of the world.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) background_save: Option<crate::background_save::Running>,
     /// Held while a world of this machine's own is open: taken by `begin_load`, let go by
     /// `leave_world`. Empty in the lobby and in a joined session.
     #[cfg(not(target_arch = "wasm32"))]
@@ -2850,6 +2856,8 @@ impl GameState {
             island_arrival: None,
             live_world: None,
             session_saves: crate::world_exit::SessionSaves::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            background_save: None,
             #[cfg(not(target_arch = "wasm32"))]
             world_session: Default::default(),
             #[cfg(target_arch = "wasm32")]

@@ -252,6 +252,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]
     mod plan_maker;
+    // The autosave's own thread beside every way of saving and leaving (Spec 02 §8.4).
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "background_save.rs"]
+    mod background_save;
     // Spec W §3.7a: the Library shelf of this computer's own world after a save that failed.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "library_local.rs"]

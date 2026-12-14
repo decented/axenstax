@@ -281,6 +281,8 @@ impl super::GameState {
         // session opens none.
         #[cfg(not(target_arch = "wasm32"))]
         {
+            // Every way out of a world has waited for its last autosave already.
+            self.finish_background_save();
             self.world_session = Default::default();
             if self.persists_locally() {
                 match crate::world_session::open(&crate::save::world_dir(&self.world_name)) {

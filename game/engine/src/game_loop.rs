@@ -7958,8 +7958,14 @@ impl super::GameState {
         // Never for a joined session: the host owns that world, and a local
         // "remote_game" autosave used to seed the NEXT join with this one's
         // inventory and chunks.
+        // One due while the last is still being written stays due: it takes its
+        // own moment later, so a build captured meanwhile is in it.
         self.autosave_counter = self.autosave_counter.saturating_add(1);
-        if self.autosave_counter >= 6000 && self.persists_locally()
+        #[cfg(not(target_arch = "wasm32"))]
+        let still_saving = self.autosave_counter >= 6000 && self.background_save_running();
+        #[cfg(target_arch = "wasm32")]
+        let still_saving = false;
+        if self.autosave_counter >= 6000 && self.persists_locally() && !still_saving
             && !crate::sim_death::has_pending(&self.ecs) {
             self.autosave_counter = 0;
             self.autosave_live_world();
@@ -10166,6 +10172,8 @@ impl super::GameState {
         if self.poll_web_save() {
             return;
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.poll_background_save();
         // Touch: hide the buttons and drop held fingers while dead / in a menu.
         self.sync_touch_gate();
         // Settings → Controls: a capture or Reset all changed the stored

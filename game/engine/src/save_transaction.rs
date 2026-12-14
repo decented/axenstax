@@ -55,6 +55,15 @@ pub(crate) mod rehearsal_timing {
         }
     }
 
+    /// Add what another thread timed to this one's log, if it keeps one.
+    pub(crate) fn add(stages: Vec<serde_json::Value>) {
+        ACTIVE.with(|slot| {
+            if let Some(log) = slot.borrow_mut().as_mut() {
+                log.extend(stages);
+            }
+        });
+    }
+
     pub(crate) fn frame<T>(play: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
         ACTIVE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
         let result = play();

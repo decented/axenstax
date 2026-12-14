@@ -8,9 +8,6 @@
 //!
 //! Folders are compared as `save::world_dir` spells them.
 
-// Nothing but the tests saves on another thread yet.
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};

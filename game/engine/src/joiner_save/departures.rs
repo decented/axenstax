@@ -246,7 +246,6 @@ impl GameServer {
     /// `rows` are on the disk, saved while play went on. Let go of each departed
     /// player whose record is still the one saved. A player who left after the
     /// rows were taken, or came back and left again, waits for the next save.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn departures_saved(&self, rows: &[Row]) {
         let is_saved = |key: Key, held: &Held| {
             let name = Self::joiner_file_name(&key);

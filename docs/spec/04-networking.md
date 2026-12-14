@@ -6546,21 +6546,23 @@ host start, dedicated-server start), `refuse_write_over_newer_save`
 late save job therefore can't rewrite retired authority.
 
 The late-save fence (CP14; `save_fence`). Every writer into a world's folder
-runs synchronously on its caller's thread: the world save (`save_world`,
+but one runs synchronously on its caller's thread: the world save (`save_world`,
 `write_world_folder`, the first save's staged chunks and their publication),
-chunk files and chunk deletions, the five-minute `autosave_world` (which
-`GameState::tick` runs with no freeze check of its own) and its meta flush,
-`save_world_meta`, `clear_autosave`, joiner sidecars (`joiner_stage`, with the
+chunk files and chunk deletions, `save_world_meta`, `clear_autosave`, joiner sidecars (`joiner_stage`, with the
 matching world save), the exit save (`save_live_world`, which also refuses a
 frozen world itself), `GameServer::try_save`, and the damaged-file set-asides
 a load makes (`quarantine_corrupt`, `keep_damaged_copy_once`,
-`copy_damaged_aside`). There is no save worker, so no save is in flight on
-another thread at the freeze; the fence makes that structural.
+`copy_damaged_aside`). The exception is the client's five-minute autosave with
+its metadata and its joiners' sidecars, which writes on a thread of its own
+(Spec 02 §8.4, 2026-12-14). `poll_handover` finishes one under way before every
+pump while a handover is on, and `save_fence::raise` waits for the whole of it
+before it takes the commit lock. So no save is in flight on another thread at
+the freeze; the fence makes that structural.
 `HostedServer::handover_freeze(world_dir)` raises a per-world fence before
 the capture is taken; raising takes the commit lock, so a commit already
 under way finishes first and the capture reflects the last save that landed.
-The native undo journal and the private joiner recovery copies also run
-synchronously (Spec 02 §§8.2.1 and 8.4). Publishing or retiring the journal,
+The native undo journal and the private joiner recovery copies run on the
+thread that saves (Spec 02 §§8.2.1 and 8.4). Publishing or retiring the journal,
 restoring a previous file and selecting a joiner copy all respect the fence.
 Every commit, including atomic renames, staged publication, chunk and
 autosave deletions and set-asides, checks the fence under that lock

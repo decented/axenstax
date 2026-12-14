@@ -2,26 +2,39 @@
 //! it, and then does its own work in full.
 use super::*;
 use crate::save::{self, WorldsRootGuard};
+use crate::save_fence::hold::{Hold, hold};
 use crate::{block, world::World};
+use std::sync::Arc;
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 static WAITING: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
 static ARRIVED: Condvar = Condvar::new();
 
-pub(super) fn note_waiting(dir: &Path) {
+pub(crate) fn note_waiting(dir: &Path) {
     WAITING.lock().unwrap().push(dir.to_path_buf());
     ARRIVED.notify_all();
 }
 
 /// Has anyone waited for `dir`? Gives up after half a minute.
-pub(crate) fn someone_waits(dir: &Path) -> bool {
+fn someone_waits(dir: &Path) -> bool {
     let list = WAITING.lock().unwrap();
-    let (mut list, _) = ARRIVED
+    let (list, _) = ARRIVED
         .wait_timeout_while(list, Duration::from_secs(30), |list| !list.iter().any(|d| d == dir))
         .unwrap();
-    let seen = list.iter().any(|d| d == dir);
-    list.retain(|d| d != dir);
-    seen
+    list.iter().any(|d| d == dir)
+}
+
+/// Let `held` go on once something, from now, waits for the save into `dir`.
+/// The thread returned says whether anything did.
+pub(crate) fn release_once_waited(dir: &Path, held: Arc<Hold>) -> JoinHandle<bool> {
+    WAITING.lock().unwrap().retain(|d| d != dir);
+    let dir = dir.to_owned();
+    std::thread::spawn(move || {
+        let waited = someone_waits(&dir);
+        held.release();
+        waited
+    })
 }
 
 /// Run `save` on another thread, stopped where it first changes the folder, and
@@ -33,17 +46,15 @@ pub(crate) fn during_a_save<T>(
 ) -> (T, Result<(), String>) {
     let (root, dir) = (save::worlds_root(), save::world_dir(name));
     let busy = mark(&dir);
-    let held = crate::save_fence::hold::hold(&dir);
+    let held = hold(&dir);
     std::thread::scope(|threads| {
         let saving = threads.spawn(move || busy.run(|| save::with_worlds_root(&root, save)));
         assert!(held.wait_arrived(), "the save never reached its first change");
-        threads.spawn(|| {
-            let waited = someone_waits(&dir);
-            held.release();
-            assert!(waited, "nothing waited for the save");
-        });
+        let released = release_once_waited(&dir, held);
         let played = play();
-        (played, saving.join().unwrap())
+        let saved = saving.join().unwrap();
+        assert!(released.join().unwrap(), "nothing waited for the save");
+        (played, saved)
     })
 }
 
@@ -128,6 +139,24 @@ fn a_second_save_waits_its_turn() {
     let mut back = World::new();
     save::load_world("w", &mut back).unwrap();
     assert_eq!(back.get_block(1, 65, 1), block::DIRT);
+}
+
+/// A copy made during a save is of a whole one.
+#[test]
+fn a_fork_or_an_export_during_a_save_waits_for_it() {
+    let _root = WorldsRootGuard::new("busy-copies");
+    let world = built_on("w");
+    let (fork, saved) = during_a_save("w", move || autosave("w", &world), || save::fork_world("w", "Valley"));
+    saved.unwrap();
+    let mut back = World::new();
+    save::load_autosave(&fork.expect("the fork"), &mut back).unwrap();
+    assert_eq!(back.get_block(40, 65, 1), block::GLASS, "what that save wrote is in the fork");
+
+    let world = built_on("x");
+    let (export, saved) =
+        during_a_save("x", move || autosave("x", &world), || crate::native_world_io::export_world_native("x"));
+    saved.unwrap();
+    export.expect("the export");
 }
 
 /// A save that panics, and one whose thread never started.

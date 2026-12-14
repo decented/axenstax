@@ -2,6 +2,7 @@
 //! and sidecars, with no item duplicated or lost.
 
 use super::*;
+use crate::background_save::{Job, Running};
 use crate::chest::ChestData;
 use crate::item::ItemStack;
 use crate::joiner_save::JoinerSave;
@@ -50,8 +51,10 @@ enum Route {
     Server,
     /// A host's own save (`GameState::save_live_world`).
     HostSave,
-    /// A host's autosave.
+    /// A host's autosave, written on the game thread: a world too large to copy.
     HostAutosave,
+    /// A host's autosave as it usually is, on a thread of its own.
+    Background,
 }
 
 fn save_by(route: Route, s: &GameServer) -> Result<(), String> {
@@ -67,7 +70,24 @@ fn save_by(route: Route, s: &GameServer) -> Result<(), String> {
         Route::HostAutosave => s.save_with_joiners(preflight, |hook: &mut crate::save::BeforeCommit<'_>| {
             crate::save::autosave_world_with(NAME, &s.world, seats, 42, &[], &[], None, None, hook)
         }),
+        Route::Background => {
+            // A cut belongs to one thread, so carry this one's across.
+            let at = CUT.get();
+            crate::background_save::tests::first_on_the_save_thread(move || CUT.set(at));
+            let done = Running::start(taken(s))?.finish();
+            done.tell(s);
+            done.saved.map(|_| ())
+        }
     }
+}
+
+/// This moment of the host's world, its joiners' records included.
+fn taken(s: &GameServer) -> Job {
+    let slot = PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0);
+    let parts = crate::background_save::tests::parts();
+    crate::background_save::take(NAME, &s.world, std::slice::from_ref(&slot), 42, &parts, Some(s))
+        .unwrap()
+        .expect("a small world is copied")
 }
 
 fn saved_stone(key: [u8; 32]) -> u8 {
@@ -114,7 +134,7 @@ fn crash_at(route: Route, at: Cut, policy: AutosavePolicy, before: u8, after: u8
     let _root = WorldsRootGuard::new(&format!("stage-{route:?}-{at:?}"));
     let mut s = rig();
     hold(&mut s, before);
-    if route == Route::HostAutosave {
+    if matches!(route, Route::HostAutosave | Route::Background) {
         save_by(Route::HostSave, &s).expect("the last save");
         // Model a filesystem that reports the last manual save at the
         // same time or later than the autosave we are about to write.
@@ -154,9 +174,59 @@ fn a_hosts_save_cut_short_anywhere_loads_as_a_matching_pair() {
 
 #[test]
 fn a_hosts_autosave_cut_short_anywhere_loads_as_a_matching_pair() {
+    for route in [Route::HostAutosave, Route::Background] {
+        for at in CUTS {
+            crash_at(route, at, AutosavePolicy::Prefer, 0, 20);
+            crash_at(route, at, AutosavePolicy::Prefer, 20, 5);
+        }
+    }
+}
+
+/// Joiners go on moving stone, and one of them leaves, while the autosave writes.
+/// It holds the bags and the chest as they were taken, and the next holds the rest.
+#[test]
+fn what_joiners_do_during_a_background_save_is_whole_in_the_next() {
+    let _root = WorldsRootGuard::new("stage-background-play");
+    let mut s = rig();
+    hold(&mut s, 3);
+    save_by(Route::HostSave, &s).unwrap();
+    hold(&mut s, 20);
+    let (job, waits) = crate::fsync::tests::count_syncs(|| taken(&s));
+    assert_eq!(waits, 0, "the game thread waits for no disk");
+    let (running, held) = crate::background_save::tests::start_held(job);
+    hold(&mut s, 5);
+    s.retain_departure(0).unwrap();
+    s.players[0].connected = false;
+    held.release();
+    let done = running.finish();
+    done.tell(&s);
+    done.saved.unwrap();
+    assert!(s.departures.waiting(KEYS[0]), "left after the save was taken");
+    let name = s.joiner_path(KEYS[0]).file_name().unwrap().to_str().unwrap().to_owned();
+    let on_disk: [u8; 32] = Sha256::digest(fs::read(s.joiner_path(KEYS[0])).unwrap()).into();
+    assert_eq!(s.stored_records.joiner_digest(&name), Some(on_disk), "the server knows what landed");
+    assert_pair(load(AutosavePolicy::Prefer), 20, "the moment it was taken");
+    save_by(Route::Background, &s).unwrap();
+    assert!(!s.departures.waiting(KEYS[0]), "and saved now");
+    assert_pair(load(AutosavePolicy::Prefer), 5, "the next save");
+}
+
+/// A save that fails, or lands and then can't publish the bags, lets nobody go.
+#[test]
+fn a_background_save_cut_short_keeps_departed_players_for_the_next() {
     for at in CUTS {
-        crash_at(Route::HostAutosave, at, AutosavePolicy::Prefer, 0, 20);
-        crash_at(Route::HostAutosave, at, AutosavePolicy::Prefer, 20, 5);
+        let _root = WorldsRootGuard::new("stage-background-kept");
+        let mut s = rig();
+        hold(&mut s, 3);
+        save_by(Route::HostSave, &s).unwrap();
+        hold(&mut s, 20);
+        s.retain_departure(0).unwrap();
+        s.players[0].connected = false;
+        cut_short(at, || save_by(Route::Background, &s));
+        assert!(s.departures.waiting(KEYS[0]), "{at:?}");
+        save_by(Route::Background, &s).unwrap();
+        assert!(!s.departures.pending(), "{at:?}");
+        assert_pair(load(AutosavePolicy::Prefer), 20, &format!("after {at:?}"));
     }
 }
 
@@ -579,14 +649,14 @@ fn a_player_joining_during_a_save_is_admitted_with_what_it_saved() {
 /// would leave records ahead of the world after a power cut.
 #[test]
 fn a_publish_makes_the_commits_directory_durable_before_the_first_rename() {
-    for route in [Route::HostAutosave, Route::HostSave] {
+    for route in [Route::HostAutosave, Route::Background, Route::HostSave] {
         let _root = WorldsRootGuard::new(&format!("stage-dirsync-{route:?}"));
         let mut s = rig();
         hold(&mut s, 3);
         save_by(Route::HostSave, &s).unwrap();
         hold(&mut s, 20);
         cut_short(Cut::AfterCommit, || save_by(route, &s));
-        let dir = if route == Route::HostAutosave { world_dir(NAME).join("autosave") } else { world_dir(NAME) };
+        let dir = if matches!(route, Route::HostAutosave | Route::Background) { world_dir(NAME).join("autosave") } else { world_dir(NAME) };
         {
             let fault = crate::fsync::tests::fail_directory_on_match(&dir, 1);
             let settled = s.settle_joiner_stage();

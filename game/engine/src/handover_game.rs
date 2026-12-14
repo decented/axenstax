@@ -392,6 +392,7 @@ impl crate::GameState {
     /// Start a handover to the authenticated player in `slot`: re-read its
     /// seat now, derive lineage and authority from the invitation, propose.
     pub(crate) fn begin_handover_with(&mut self, drawn: (usize, u32, [u8; 32]), env: SourceEnv, now: u64) -> Result<(), String> {
+        self.finish_background_save();
         self.refuse_pending_gameplay_cut()?;
         let slot = drawn.0;
         if self.handover.is_some() {
@@ -470,6 +471,11 @@ impl crate::GameState {
             self.handover_action(a, now);
         }
         self.route_joined_handover_frames(now);
+        // The checks a handover makes before it freezes read the saved player records and
+        // refuse half a save. It may freeze on this very pump, so finish one here.
+        if self.handover.is_some() {
+            self.finish_background_save();
+        }
         self.pump_handover_source(now);
         self.pump_handover_recipient(now);
         if was_frozen && !self.handover_holds_play() {

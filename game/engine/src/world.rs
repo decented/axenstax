@@ -2009,13 +2009,17 @@ impl World {
     /// The sections are those of [`Self::saved_chunks`] that have a file to write
     /// or, mined out, one to replace. All are marked `persist`, so `saved_chunks`
     /// and `save::known_empty_chunks` name the same ones in the copy as here.
+    ///
+    /// `None`, with nothing copied, if there are more than `most` of them.
     #[cfg(not(target_arch = "wasm32"))]
-    #[cfg_attr(not(test), allow(dead_code))] // Only measured so far: docs/superpowers/plans/2026-12-14-background-save.md.
-    pub(crate) fn save_copy(&self) -> Self {
+    pub(crate) fn save_copy(&self, most: usize) -> Option<Self> {
         let kept: Vec<_> = self
             .saved_chunks()
             .filter(|(key, chunk)| !chunk.is_empty() || (chunk.persist() && self.knows_disk_chunk(*key)))
             .collect();
+        if kept.len() > most {
+            return None;
+        }
         let mut copy = Self::new();
         copy.disk_chunks = std::sync::Arc::clone(&self.disk_chunks);
         // The map holds its sections inline, so growing it would copy them again.
@@ -2028,7 +2032,7 @@ impl World {
                 copy.free_cells.insert(key, *mask);
             }
         }
-        copy
+        Some(copy)
     }
 
     /// Look up one chunk the way `persistable_chunks` sees it (evicted first).

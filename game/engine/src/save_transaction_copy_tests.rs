@@ -83,7 +83,7 @@ fn a_save_copy_writes_the_files_the_world_itself_would() {
     let record = save::try_build_world_save(&w, &seats(), SEED, &[], &[], None, None).unwrap();
     let encoded = crate::save_format::encode_world_save(&record).unwrap();
     let meta = save::WorldMeta::new("w");
-    let copy = w.save_copy();
+    let copy = w.save_copy(usize::MAX).unwrap();
     assert!(!w.knows_disk_chunk((LIVE, HIGHER, 0)));
     let save_as = |name: &str, w: &World| {
         let root = save::world_dir(name);
@@ -115,7 +115,7 @@ fn a_save_copy_writes_the_files_the_world_itself_would() {
 fn what_an_old_save_copy_notes_never_reaches_the_next_world() {
     let mut w = World::new();
     w.set_block(1, 65, 1, block::STONE);
-    let copy = w.save_copy();
+    let copy = w.save_copy(usize::MAX).unwrap();
     copy.note_disk_chunk((0, 4, 0));
     assert!(w.knows_disk_chunk((0, 4, 0)));
     w.forget_disk_chunks();

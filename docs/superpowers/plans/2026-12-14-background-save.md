@@ -103,6 +103,10 @@ there as `live_parts`. `joiner_stage::settle` already takes a closure that hears
 did not change. The settle of an earlier stage sits inside `ready_autosave`, after the size guard, and the
 joiner rows are taken after it.
 
+*As built:* the copy is taken **first**, not last. It is the only step that can say "too large", and by
+then nothing else has been done. The order makes no difference to the moment, as no tick runs between
+them. `background_save::take` is the whole of steps 1 to 5 after the session's own refusals.
+
 ### On the worker
 
 One thread per save, named `world-save`, owning its folder path, the copy, the bytes, the metadata and the rows:
@@ -125,16 +129,25 @@ passes the notes to `stored_records`, removes a departure only if it still equal
 copy of the departures list is kept), and calls `saved_size(bytes, true)` or `autosave_failed(why)` as now. `lock_unsaved` only changes the
 wording of an error, so leave it set.
 
-`finish_background_save()` is the same with a join first.
+`finish_background_save()` is the same with a join first. *As built:* `poll` is `finish` once the thread
+is over, so there is one way to settle a save.
 
 ### Waiting for a save in progress
 
 - **Explicit:** `finish_background_save()` runs first in `save_live_world`, `leave_then`,
-  `prepare_local_gameplay` and the start of a handover.
+  `prepare_local_gameplay` and the start of a handover. *As built:* also before each handover pump
+  (`poll_handover`), because the handover can freeze on any of them and its checks before that read
+  `joiners.new/`, and in `begin_load`, before the last world's session lock is let go. The field sits
+  above that lock in `GameState`, so dropping the game waits for the save first. `save_live_world`
+  now sorts its failures by what the disk holds (`SaveFailure`), so it joins a failed autosave without
+  showing it: the manual save's own answer is the one the player needs.
 - **Backstop:** a small list of busy folders with a condition variable (*as built:* its own file,
   `save_busy.rs`, as `save_transaction.rs` is already long). `recover`, `write`, `read_world_meta` and
   `save_fence::raise` wait on it. A thread-local flag exempts the worker. The mark is set before the thread starts and cleared by a drop
   guard, including on panic or if the thread cannot start.
+
+*As built:* `generic_copy_guard` waits as well, for fork and export. It would otherwise
+have refused a world with joiner records staged.
 
 The backstop covers every row in the second table without a list of call sites to keep up to date. The
 worker never waits for the game thread, so the two cannot deadlock. `raise` must wait **before** it takes
