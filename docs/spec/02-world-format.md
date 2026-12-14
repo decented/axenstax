@@ -2394,7 +2394,7 @@ Most blocks don't change at all between saves.
 **As built:** there is no dirty list. The client saves its whole world every 6,000 ticks
 (five minutes), into `autosave/`. It takes one moment of the world between two ticks and writes it
 on a thread of its own, so play goes on (§8.4, "The autosave writes on its own thread"). The
-dedicated server saves on its own thread, between ticks.
+dedicated server's periodic save does the same, into the world's own files.
 
 **On-demand saves**:
 - Explicit `/save` command triggers an immediate full save.
@@ -3659,7 +3659,7 @@ against the slice before allocating.
     - an autosave: `save::ready_autosave` builds, encodes and checks the record before it
       settles an earlier joiner stage, and returns what there is to write. A save thread is
       started only with that in hand, so a refusal starts none;
-    - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
+    - `GameServer::ready_save`, behind `save_in_background`, `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
     - `personal_adapter::write_world_snapshot` (the selected-player snapshot);
@@ -3946,12 +3946,25 @@ against the slice before allocating.
     - *Memory.* One copy at a time, of at most 8,192 sections (`MOST_SECTIONS`), about 105 MB.
       Beside it the save holds `world.dat` (at most 64 MiB) and, on a host, at most 256 joiner
       records of 64 KiB, twice over. A world with more sections saves on the game thread, as before.
+    - *The dedicated server.* Its periodic save (`GameServer::save_in_background`, every 60 seconds
+      by default) works the same way and writes what `try_save` writes: every held section, with
+      no metadata, and the exhibits file after the commit. `ready_save` makes both ready, size guard
+      and joiner records included. `server_main::run` settles a finished save on its next turn. One
+      save runs at a time, and one that falls due meanwhile is asked for again. A world's first save
+      is written on the server's thread. So is every save whose result the caller needs: the last
+      one as the server stops, a Keep checkpoint, a role cut and a change to a Library shelf. Each of
+      those waits for a save under way first, so it knows every file that one wrote. In the
+      eight-hour run of 14 December 2026, with ten guests, the once-a-minute save made the server
+      miss its 50 ms slot 112 times.
     - *Still on the game thread:* building and encoding the record, finishing a joiner stage an
       earlier save left, and making a held Plan or an imported world's proof durable where
       building the record needs it.
+    - *Who placed each block* is kept in cell order (`authorship::Cells`), so the record copies it.
+      Sorting every section again at each save took 24 to 36 ms for 2,000 sections with one cell
+      in eight placed by players.
     - Tests: `background_save_tests.rs` (no disk wait on the game thread, play during a save, a stop
       at every step of the writing, a failure after it landed, a thread that dies or can't start, the
-      bound), the `Background` route in `joiner_stage_tests.rs`, the order lint in
+      bound), the `Background` and `Dedicated` routes in `joiner_stage_tests.rs`, the order lint in
       `test_integration/save_guard.rs`, and on a local GPU
       `test_game_harness/tests/background_save.rs`, `library_local.rs` and
       `test_integration/handover_game.rs`.

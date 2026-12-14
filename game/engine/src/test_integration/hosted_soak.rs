@@ -331,6 +331,8 @@ fn exercise(players: usize) {
         0,
     ));
     town(&mut hs.server.world);
+    // As `server_main::run`, which saves before its first tick.
+    assert!(hs.server.save());
     let mut walkers = Vec::with_capacity(players);
     let mut warm = Traffic::default();
     for lane in 0..players {

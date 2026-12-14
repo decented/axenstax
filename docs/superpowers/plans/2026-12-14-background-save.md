@@ -193,6 +193,9 @@ sorts every placed cell on each autosave, and a host does it twice. A section pl
 0.4 s before any file is written. Moving the encode to the worker would not help. The live table cannot
 simply be copied instead: at about 40 KB for a full section it is three times the size of the section. If
 step 1 confirms this, share the per-section tables (`Arc`, cloned on change) and sort them on the worker.
+*As built:* step 1 measured 24 to 36 ms for 2,000 sections with one cell in eight placed, nearly all of it
+the sort. The table now keeps each section's cells in order (`authorship::Cells`), so there is nothing to
+sort, and the record stays on the game thread with the size guard where it was.
 
 **Budget:** the whole call within 25 ms at 2,000 sections, leaving half the tick. If it misses, store
 sections as `Arc<Chunk>` inside `world.rs` and clone on write. The map is private to that file, with about
@@ -239,8 +242,9 @@ check before settling, the settle before the thread starts. Keep its existing li
 
 ## Left out
 
-- Dedicated and Keep saves. They pause guests for 75 to 137 ms and could use the same worker later, but
-  the Keep checkpoint and the joined shelf both need the result in the same call.
+- Keep saves. The checkpoint and the joined shelf both need the result in the same call. *As built:* the
+  dedicated server's periodic save was left out too, and added the same night, because nothing in its loop
+  needs the result (`GameServer::save_in_background`). Its other saves finish one under way first.
 - Manual saves and quitting. The player is waiting for the answer.
 - Change tracking, a save queue, a permanent worker, a progress display, and linking from the manual save.
 - Any change to the save format, protocol, journal, order of syncs or browser save.
