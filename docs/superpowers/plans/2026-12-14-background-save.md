@@ -163,10 +163,15 @@ A `Chunk` is about 12.8 KB in memory (8 KB blocks, 4 KB light, 0.5 KB placed bit
 | 5,000 | 64 MB | 20 to 40 ms |
 | 10,000 | 128 MB | 45 to 75 ms |
 
-The estimate adds a cold memory copy to first use of the new pages. Reserve the map's capacity first, as it
-stores sections inline and growing it would copy them again. Building and encoding `world.dat` was under
-1 ms in the Millrace route, but that world is small. In a large player-made build it also carries
-authorship for each block.
+The estimate adds a cold memory copy to first use of the new pages. Building and encoding `world.dat` was
+under 1 ms in the Millrace route, but that world is small.
+
+**Who placed each block is the bigger risk** (found while writing step 1). `Authorship::to_saved` copies and
+sorts every placed cell on each autosave, and a host does it twice. A section players filled completely adds
+16 KB to `world.dat` and perhaps 0.1 to 0.2 ms *est.*, so 2,000 such sections could hold the game for 0.2 to
+0.4 s before any file is written. Moving the encode to the worker would not help. The live table cannot
+simply be copied instead: at about 40 KB for a full section it is three times the size of the section. If
+step 1 confirms this, share the per-section tables (`Arc`, cloned on change) and sort them on the worker.
 
 **Budget:** the whole call within 25 ms at 2,000 sections, leaving half the tick. If it misses, store
 sections as `Arc<Chunk>` inside `world.rs` and clone on write. The map is private to that file, with about
@@ -220,7 +225,7 @@ Each step passes its own tests and can be reviewed alone. Steps 1 to 4 change no
 
 | Step | Work | Size | Time |
 |---|---|---:|---:|
-| 1. Measure the copy | `Chunk: Clone`, shared `disk_chunks`, `save_copy`, test 1. Time copy, record build and encode at 500, 2,000, 5,000 and 10,000 sections, and in the largest real world to hand. Confirm `World` can move to a thread | 80 lines + 150 test | ½ day |
+| 1. Measure the copy | `Chunk: Clone`, shared `disk_chunks`, `save_copy`, test 1. Time copy, record build and encode at 500, 2,000, 5,000 and 10,000 sections, and with placed blocks. Confirm `World` can move to a thread | 80 lines + 150 test | ½ day |
 | 2. Make others wait | The busy list and its four waits. Tests 3 to 5, using a plain test thread | 60 + 150 | ½ day |
 | 3. Departures | Take and release exactly the captured rows. Test 6 | 50 + 80 | ½ day |
 | 4. One preparation | Split `autosave_world_with`, let `settle` hand back its notes, update the source guard. Behaviour unchanged | 80 + 40 | ½ day |
@@ -228,8 +233,8 @@ Each step passes its own tests and can be reviewed alone. Steps 1 to 4 change no
 | 6. Crash rehearsal | Tests 10 and 11, with play continuing | 150 test | ½ day |
 | 7. Measure and write up | See below. Update Spec 02 §§8.1, 8.2.1 and 8.4, and Spec 04 "The late-save fence", which states there is no save worker | docs | ½ day |
 
-**Stop after step 1** if the record build and encode alone exceed 25 ms in a real large world. Moving the
-encode to the worker is then the first job, and the size guard would run there before the settle.
+**Stop after step 1** if the record build and encode alone exceed 25 ms at one placed cell in eight. Moving
+that work to the worker is then the first job, and the size guard would run there before the settle.
 
 ## Measure before release
 

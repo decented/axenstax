@@ -30,6 +30,7 @@ pub(crate) fn full_scans_on_this_thread() -> usize {
 }
 
 /// A 16x16x16 sub-chunk of block data.
+#[derive(Clone)]
 pub struct Chunk {
     /// Flat array of block IDs. Index = x + z * 16 + y * 256.
     blocks: [BlockId; CHUNK_VOLUME],

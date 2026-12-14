@@ -1,18 +1,30 @@
 //! How long a save holds the game after a build of a given size. Opt in, on the disk worlds live on:
 //! see "Timing a save after a large build" in `docs/testing/storage-pressure.md`.
 use super::*;
-use crate::{block, player_slot::PlayerSlot, world::World};
+use crate::{authorship::AuthorKey, block, player_slot::PlayerSlot, world::World};
+use std::{collections::BTreeMap, ffi::OsString, time::{Duration, Instant, SystemTime}};
 
 const SIZES: [i32; 4] = [4, 64, 512, 2_000];
 const RUNS: usize = 5;
 /// Columns along one side of the build.
 const SIDE: i32 = 25;
+/// The same for a build of up to 10,000 sections, which would otherwise pass the world's top.
+const WIDE: i32 = 50;
+
+fn build(w: &mut World, sections: i32, turn: i32) {
+    build_on(w, SIDE, sections, turn);
+}
+
+/// The section `i` of a build `side` columns wide.
+fn section(side: i32, i: i32) -> (i32, i32, i32) {
+    (i % side, 4 + i / (side * side), i / side % side)
+}
 
 /// Rebuild `sections` whole sections, each unlike any other and unlike its last `turn`.
-fn build(w: &mut World, sections: i32, turn: i32) {
+fn build_on(w: &mut World, side: i32, sections: i32, turn: i32) {
     const KINDS: [u16; 5] = [block::STONE, block::GLASS, block::DIRT, block::COBBLESTONE, block::OAK_PLANKS];
     for i in 0..sections {
-        let (cx, cz, cy) = (i % SIDE, i / SIDE % SIDE, 4 + i / (SIDE * SIDE));
+        let (cx, cy, cz) = section(side, i);
         for n in 0..16 * 16 * 16_i32 {
             let pick = (n ^ (n >> 5)).wrapping_mul(7).wrapping_add(i + turn) % KINDS.len() as i32;
             w.set_block(cx * 16 + n % 16, cy * 16 + n / 256, cz * 16 + n / 16 % 16, KINDS[pick as usize]);
@@ -85,5 +97,122 @@ fn a_save_after_a_large_build() {
                 );
             }
         }
+    }
+}
+
+/// Say that players placed every `nth` cell of the build: a host and a visitor, section about.
+fn claim(w: &mut World, side: i32, sections: i32, nth: i32) {
+    let placers = [AuthorKey::Local(0), AuthorKey::Npub(crate::hosted_server::pubkey_to_npub(&[7; 32]))];
+    for i in 0..sections {
+        let (cx, cy, cz) = section(side, i);
+        let placer = &placers[i as usize % placers.len()];
+        for n in (0..16 * 16 * 16_i32).step_by(nth as usize) {
+            let (x, y, z) = (cx * 16 + n % 16, cy * 16 + n / 256, cz * 16 + n / 16 % 16);
+            w.set_placed(x, y, z, true);
+            w.record_author(x, y, z, Some(placer));
+        }
+    }
+}
+
+fn ms(time: Duration) -> f64 {
+    time.as_secs_f64() * 1000.0
+}
+
+/// The three parts of an autosave that must stay on the game's thread if the rest moves off it.
+/// Today all three run there already, and a host builds and encodes its record twice.
+#[test]
+#[ignore = "a timing, see docs/testing/storage-pressure.md"]
+fn the_parts_of_a_save_that_must_stay_on_the_game_thread() {
+    println!("HOLD sections placed_one_in record_bytes section_bytes run load copy_ms record_ms encode_ms");
+    // 0: nobody placed any of it.
+    for (sections, nth) in [(500, 0), (2_000, 0), (5_000, 0), (10_000, 0), (2_000, 8), (2_000, 1)] {
+        let mut w = World::new();
+        build_on(&mut w, WIDE, sections, 0);
+        if nth > 0 {
+            claim(&mut w, WIDE, sections, nth);
+        }
+        let seats = &[PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0)];
+        for run in 1..=RUNS {
+            let before = load();
+            let start = Instant::now();
+            let copy = w.save_copy();
+            let copied = start.elapsed();
+            let start = Instant::now();
+            let record = save::try_build_world_save(&w, seats, 51, &[], &[], None, None).unwrap();
+            let built = start.elapsed();
+            let start = Instant::now();
+            let encoded = crate::save_format::encode_world_save(&record).unwrap();
+            let encode = start.elapsed();
+
+            assert_eq!(copy.chunk_positions().count(), sections as usize);
+            let rows = record.block_authors.as_ref().map_or(0, |a| a.chunks.iter().map(|c| c.3.len()).sum::<usize>());
+            assert_eq!(rows, if nth == 0 { 0 } else { (sections * 4096 / nth) as usize });
+            crate::save_format::check_world_dat_size(&encoded).expect("a world the game would save");
+            println!(
+                "HOLD {sections} {nth} {} {} {run} {before} {:.1} {:.1} {:.1}",
+                encoded.len(),
+                sections as usize * size_of::<crate::chunk::Chunk>(),
+                ms(copied),
+                ms(built),
+                ms(encode)
+            );
+        }
+    }
+}
+
+/// When each section's file in the autosave was written.
+fn autosaved(root: &Path) -> BTreeMap<OsString, SystemTime> {
+    fs::read_dir(root.join("autosave/chunks"))
+        .into_iter()
+        .flatten()
+        .map(|f| f.unwrap())
+        .map(|f| (f.file_name(), f.metadata().unwrap().modified().unwrap()))
+        .collect()
+}
+
+/// A manual save drops the autosave it supersedes, so the next autosave has no files to match and
+/// writes every section the world has saved, however little changed.
+#[test]
+#[ignore = "a timing on a real disk, see docs/testing/storage-pressure.md"]
+fn the_first_autosave_after_a_manual_save() {
+    const SECTIONS: i32 = 2_000;
+    println!("FIRST autosave written run load total_ms stages_ms");
+    let _guard = save::WorldsRootGuard::new("first-autosave");
+    let root = save::world_dir("w");
+    let mut w = World::new();
+    build(&mut w, SECTIONS, 0);
+    let seats = &[PlayerSlot::new(0, glam::Vec3::new(0.0, 70.0, 0.0), 1.0)];
+    save::save_world("w", &w, seats, 51, &[], &[], None, None).unwrap();
+    #[cfg(target_os = "linux")]
+    on_a_disk(&root);
+
+    let mut changes = 0;
+    let mut one_block_then_autosave = |w: &mut World, kind: &str, run: usize| {
+        changes += 1;
+        w.set_block(0, 64, 0, if changes % 2 == 1 { block::OAK_LOG } else { block::STONE });
+        w.total_ticks += 1;
+        let before = autosaved(&root);
+        let busy = load();
+        let ((total, saved), stages) = rehearsal_timing::frame(|| {
+            let start = Instant::now();
+            let saved = save::autosave_world("w", w, seats, 51, &[], &[], None, None);
+            (start.elapsed(), saved)
+        });
+        saved.unwrap();
+        let after = autosaved(&root);
+        assert_eq!(after.len(), SECTIONS as usize);
+        let written = after.iter().filter(|(name, at)| before.get(*name) != Some(*at)).count();
+        let stages: Vec<String> = stages
+            .iter()
+            .map(|s| format!("{}={:.1}", s["stage"].as_str().unwrap(), s["elapsed_ms"].as_f64().unwrap()))
+            .collect();
+        println!("FIRST {kind} {written} {run} {busy} {:.1} {}", ms(total), stages.join("; "));
+        written
+    };
+    for run in 1..=RUNS {
+        save::save_world_superseding_autosave("w", &w, seats, 51, &[], &[], None, None).unwrap();
+        assert!(!root.join("autosave").exists());
+        assert_eq!(one_block_then_autosave(&mut w, "first", run), SECTIONS as usize);
+        assert_eq!(one_block_then_autosave(&mut w, "next", run), 1);
     }
 }

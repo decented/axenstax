@@ -675,5 +675,9 @@ pub(crate) fn write(
 mod tests;
 
 #[cfg(test)]
+#[path = "save_transaction_copy_tests.rs"]
+mod copy;
+
+#[cfg(test)]
 #[path = "save_transaction_timing.rs"]
 mod timing;

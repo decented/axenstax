@@ -623,9 +623,11 @@ pub struct World {
     /// case — only for a coordinate in here: a file this session never read is
     /// unknown data and is left alone, never deleted because the in-memory chunk
     /// there happens to be empty. Interior-mutable because the savers take
-    /// `&World`. Runtime-only; forgotten on a change of world folder.
+    /// `&World`, and shared with a [`World::save_copy`], so this session learns of
+    /// a section the moment a save of that copy makes it live. Runtime-only;
+    /// replaced on a change of world folder.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    disk_chunks: std::sync::Mutex<ahash::AHashSet<(i32, i32, i32)>>,
+    disk_chunks: std::sync::Arc<std::sync::Mutex<ahash::AHashSet<(i32, i32, i32)>>>,
     /// Per-block-position state for blocks that need it (Wave 27 campfires;
     /// Spec 20 furnaces; future brewing stands, signs, etc). Keyed by
     /// world-space block position. The value is the tagged
@@ -1063,6 +1065,13 @@ fn note_edit(
     }
 }
 
+/// A [`World::save_copy`] is written on another thread.
+#[cfg(not(target_arch = "wasm32"))]
+const _: () = {
+    const fn can_move_to_a_thread<T: Send + 'static>() {}
+    can_move_to_a_thread::<World>();
+};
+
 impl World {
     pub fn new() -> Self {
         Self {
@@ -1078,7 +1087,7 @@ impl World {
             support_sections: std::collections::BTreeSet::new(),
             support_rechecks: std::collections::BTreeSet::new(),
             attachment_log: None,
-            disk_chunks: std::sync::Mutex::new(ahash::AHashSet::new()),
+            disk_chunks: std::sync::Arc::default(),
             block_entities: AHashMap::new(),
             drying_racks: AHashMap::new(),
             village_anchors: AHashMap::new(),
@@ -1455,12 +1464,11 @@ impl World {
             .insert(key);
     }
 
-    /// Forget every known chunk file — on a change of world folder only.
+    /// Forget every known chunk file — on a change of world folder only. A new
+    /// set, not a cleared one: a save copy of the old world still holds the old
+    /// set, and what it notes there must not reach the next world.
     pub(crate) fn forget_disk_chunks(&mut self) {
-        self.disk_chunks
-            .get_mut()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clear();
+        self.disk_chunks = std::sync::Arc::default();
     }
 
     /// Whether this session read in or wrote the `.chunk` file for `key` — the
@@ -1992,6 +2000,35 @@ impl World {
         let mut changed: ahash::AHashSet<(i32, i32)> = self.evicted.keys().map(|&(cx, _, cz)| (cx, cz)).collect();
         changed.extend(self.chunks.iter().filter(|(_, c)| c.persist()).map(|(&(cx, _, cz), _)| (cx, cz)));
         self.persistable_chunks().filter(move |((cx, _, cz), _)| changed.contains(&(*cx, *cz)))
+    }
+
+    /// Spec 02 §8.4 — what a client save of this world would write, as a world of
+    /// its own that can be saved while this one plays on. It holds sections and
+    /// their free masks only: the caller encodes `world.dat` in the same tick.
+    ///
+    /// The sections are those of [`Self::saved_chunks`] that have a file to write
+    /// or, mined out, one to replace. All are marked `persist`, so `saved_chunks`
+    /// and `save::known_empty_chunks` name the same ones in the copy as here.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg_attr(not(test), allow(dead_code))] // Only measured so far: docs/superpowers/plans/2026-12-14-background-save.md.
+    pub(crate) fn save_copy(&self) -> Self {
+        let kept: Vec<_> = self
+            .saved_chunks()
+            .filter(|(key, chunk)| !chunk.is_empty() || (chunk.persist() && self.knows_disk_chunk(*key)))
+            .collect();
+        let mut copy = Self::new();
+        copy.disk_chunks = std::sync::Arc::clone(&self.disk_chunks);
+        // The map holds its sections inline, so growing it would copy them again.
+        copy.chunks.reserve(kept.len());
+        for (key, chunk) in kept {
+            let mut chunk = chunk.clone();
+            chunk.mark_persist();
+            copy.chunks.insert(key, chunk);
+            if let Some(mask) = self.free_cells.get(&key) {
+                copy.free_cells.insert(key, *mask);
+            }
+        }
+        copy
     }
 
     /// Look up one chunk the way `persistable_chunks` sees it (evicted first).
