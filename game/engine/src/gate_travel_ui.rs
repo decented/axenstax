@@ -39,7 +39,6 @@ pub const LINE_TO: &str = "The line runs to {}.";
 pub const LAMP_GREEN: &str = "The lamp is lit. Ride a cart through to travel.";
 /// Nobody in the book the line could run to.
 pub const NO_CONTACTS: &str = "Add a Kin or Kith contact first.";
-pub const DONE: &str = "Done";
 
 /// A press on the Travelling screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

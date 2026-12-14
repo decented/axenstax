@@ -187,7 +187,11 @@ impl Joiner {
             check_budget: usize::MAX,
         };
         j.take_in();
-        j.slot = j.rc.player_index().expect("joined") as usize;
+        j.slot = match &j.rc.state {
+            crate::remote_client::ConnectionState::Connected { player_index, .. } => *player_index as usize,
+            crate::remote_client::ConnectionState::Failed(why) => panic!("not joined: {why}"),
+            _ => panic!("not joined, and not refused"),
+        };
         j.actor =
             crate::hosted_server::tests::install_client_initial_personal(&mut j.rc, hs, j.slot, &mut tick);
         j

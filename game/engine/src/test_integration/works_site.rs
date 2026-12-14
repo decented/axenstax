@@ -298,7 +298,7 @@ fn the_stone_window_drops_when_b_signs_in_at_seat_0() {
     // Seat 1 has no persona: a sign-in at seat 0 is not its change.
     persona_bound::rebind(1, Some(A));
     let h1 = Holder::open(&w, 1, s, 2, 7);
-    assert_eq!(h1.key, WorkKey::Home);
+    assert_eq!(h1.key, WorkKey::Seat(1));
     persona_bound::rebind(2, Some(B));
     assert!(h1.holds(&w, 1, 7, false), "seat 1's window is not seat 0's sign-in");
     // The other drops: a world visit, the seat dead, the stone gone.

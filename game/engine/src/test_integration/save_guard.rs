@@ -19,6 +19,10 @@ fn tree(dir: &Path) -> BTreeMap<String, Vec<u8>> {
         let Ok(entries) = fs::read_dir(at) else { return };
         for e in entries.flatten() {
             let p = e.path();
+            // The lock beside a world's folder (`world_session`) stays, empty, and is no part of any world.
+            if at == root && e.file_name().to_string_lossy().ends_with(".session") && fs::metadata(&p).unwrap().len() == 0 {
+                continue;
+            }
             if p.is_dir() {
                 // An empty directory still counts: a refused save must not make one.
                 out.insert(format!("{}/", p.strip_prefix(root).unwrap().display()), Vec::new());

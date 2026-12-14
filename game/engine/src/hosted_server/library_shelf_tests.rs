@@ -97,7 +97,9 @@ impl Seat {
         hs.server.column_refill_per_tick = 0;
         hs.server.difficulty = crate::survival::Difficulty::Peaceful;
         let (joiner, pk) = sign_in(&mut hs);
-        let (world, plaque) = with_library(size);
+        let (mut world, plaque) = with_library(size);
+        // The world this join was saved in, as a later joiner is checked against it.
+        world.quest_scope = hs.server.world.quest_scope;
         hs.server.world = world;
         hs.server.set_play_mode(crate::play_mode::PlayMode::Survival);
         let mut j = Link { _g: g, hs, rc: joiner.rc, i: joiner.slot };

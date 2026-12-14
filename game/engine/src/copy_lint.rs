@@ -888,7 +888,6 @@ fn every_gate_line_is_reached_by_the_lint() {
         ui::LINE_TO,
         ui::LAMP_GREEN,
         ui::NO_CONTACTS,
-        ui::DONE,
         // The limit's words in the Grown-up panel.
         crate::capability::Limit::Railway.line(),
     ];

@@ -485,7 +485,7 @@ fn game_harness_the_arch_window_sets_and_clears_a_line() {
     click(s, ui::CLEAR_THE_LINE);
     assert!(s.world.gates.line_at(h.keystone).is_none(), "the press cleared the line");
     let _ = painted_until(s, &[ui::NO_LINE_SET]); // the window is laid out again without "Clear the line"
-    click(s, ui::DONE);
+    click(s, "Done");
     assert!(s.players[0].open_arch.is_none(), "Done closed the window");
     finish();
 }

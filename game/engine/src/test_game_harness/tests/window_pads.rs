@@ -258,7 +258,7 @@ fn game_harness_the_hearth_is_left_with_a_pad_and_its_press_seats_nobody() {
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_gate_arch_line_is_set_and_cleared_with_a_pad() {
-    use crate::gate_travel_ui::{ArchPress, CLEAR_THE_LINE, DONE, SET_A_LINE};
+    use crate::gate_travel_ui::{ArchPress, CLEAR_THE_LINE, SET_A_LINE};
     let mut h = super::gate_crossing::at_home("pad-arch");
     h.hg.state.press_arch(0, h.keystone, Some(ArchPress::Clear));
     h.hg.state.gamepad.pad_for_test(0);
@@ -274,7 +274,7 @@ fn game_harness_a_gate_arch_line_is_set_and_cleared_with_a_pad() {
     assert!(h.hg.state.world.gates.line_at(h.keystone).is_none(), "and cleared");
     tap_a(&mut h.hg, 0);
     assert!(h.hg.state.players[0].open_arch.is_some(), "Done took its place, and A does not press that");
-    walk_to(&mut h.hg, 0, DONE, |_| {});
+    walk_to(&mut h.hg, 0, "Done", |_| {});
     tap_a(&mut h.hg, 0);
     assert!(h.hg.state.players[0].open_arch.is_none());
     assert_eq!(h.hg.state.players.len(), 1);

@@ -6,7 +6,8 @@
 //! 1. the socket table (`SavedWork::sockets`) is written only by [`TABLE_WRITERS`]: `works::sockets::record` (the
 //!    body of `commit_setter`), `works::sockets::clear_setter` (the one setter clear, the body of the `World::set_block`
 //!    funnel's `keystone_left` and of the restore's `reconcile`), `works::save::wash` and `works::state::keys_mut` (the key rewrite of
-//!    `bind_home` and the handover's `neutralise`). A write is `&mut <..>.sockets`, an assignment or an index into it,
+//!    `bind_home` and the handover's `neutralise`) and `works::keys::seat_the_setters` (the restore's: whose setter, never
+//!    whether one is set). A write is `&mut <..>.sockets`, an assignment or an index into it,
 //!    or a mutating method on it;
 //! 2. `World::set_block` keeps its `works::sockets::keystone_left` and `works::build::cell_written` calls;
 //! 3. each mover in [`MOVERS`] (piston extend and retract, the Plan stamp loop, the Architect's Plaque search, a
@@ -25,6 +26,7 @@ const TABLE_WRITERS: &[(&str, &str, &str)] = &[
     ("works/sockets.rs", "clear_setter", "the one setter clear (fix round), called by keystone_left (the set_block funnel: a Keystone gone from a Set socket during the step) and reconcile (the restore: a Set socket whose cell lost its Keystone); gives a spent hand back"),
     ("works/save.rs", "wash", "fork, export, import: a Person setter becomes Washed"),
     ("works/state.rs", "keys_mut", "the key rewrite of bind_home and of the handover's neutralise"),
+    ("works/keys.rs", "seat_the_setters", "the restore's: an older row's setter becomes the split-screen seat its own seat record names; it fills no socket"),
 ];
 
 /// The movers: each calls `socket_refuses` before it writes (file, function).
