@@ -1343,6 +1343,14 @@ Wire and order: Spec 04 §4.2l. The rules: Spec W §3.7a.
   (6, one back every 200 ticks), and the whole server's shelves save at most once in 20 ticks, however many seats ask. A
   failed save counts. A drawing waiting for its signature counts against
   the host's 4 MiB, and for at most 200 ticks.
+- **One visitor cannot fill the world** (2026-12-14, Spec W §3.7a "The limits"). One persona may fill half of a shelf. The
+  shelves together may hold half of the 12 MiB for kept Plans, counted over every body a shelf names, so drawings
+  alone never stop a build. A drawing with two blocks at one position is refused, which stops a small building being padded into a
+  body of 1 MiB. A mark from elsewhere is refused once the Plan tables are past three quarters of their 2 MiB. Nothing
+  stops one person coming back as other personas: the shelf's own size and the shared half are the bound then, and the
+  owner can take drawings down.
+- **A hostile world file.** Field 71 can name one body from about 11,000 shelves inside its 1 MiB. Each body is inflated
+  and hashed once for each pass over the file, however many rows name it.
 - **Who may take a drawing down.** The persona recorded with it, proven at the join, or the owner. The server of a Keep is
   not told who owns it, so it grants nobody that control. A dedicated server's operator has it only over a join
   bound to its channel.

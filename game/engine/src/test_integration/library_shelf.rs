@@ -19,6 +19,8 @@ use crate::works::library_shelf::proof::{self, leave_as_local_seat};
 use crate::works::library_shelf::{self as shelf, Library, Price, Remover, ShelfAt, ShelfRefusal};
 use crate::world::World;
 
+mod limits;
+
 const AT: ShelfAt = ShelfAt { place: PlaceKey { cx: 2, cz: -3 }, incarnation: 4 };
 /// A raised lesser Library in a Place that is alive.
 const LESSER: Library = Library { at: AT, standing: true, alive: true, capacity: shelf::LESSER_DRAWINGS };
@@ -529,7 +531,7 @@ fn the_shelfs_words_pass_the_copy_rules() {
     let all = [
         R::NotKeptHere, R::NoLibrary, R::Quiet, R::Copy, R::NoMark, R::NotKeepable, R::AlreadyHere, R::ShelfFull,
         R::WorldFull, R::NotYours, R::Stale, R::Failed, R::NoNonce, R::NotOnShelf, R::NotAllowed,
-        R::NotSaved,
+        R::NotSaved, R::MakersShare, R::ShelvesFull, R::SharedSpot, R::MarksFull,
     ];
     use crate::item_actions::ItemNote as N;
     use shelf::view;

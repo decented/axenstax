@@ -26,11 +26,15 @@ use crate::plan_mark::MarkKey;
 use crate::plan_tables::DesignHash;
 use crate::world::World;
 
+pub(crate) mod limits;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod proof;
+mod refusal;
 pub mod save;
 pub(crate) mod take;
 pub(crate) mod view;
+
+pub use refusal::{ShelfRefusal, LEAVE_MEANS, STILL_HERE, TAKE_DOWN_MEANS};
 
 /// The drawings a lesser Library holds.
 pub const LESSER_DRAWINGS: usize = 16;
@@ -135,96 +139,6 @@ impl Shelves {
     }
 }
 
-/// Why a shelf did not do what it was asked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ShelfRefusal {
-    /// A joined client's world, or a two-world `--no-lend` host's.
-    NotKeptHere,
-    /// No raised Library stands in the Place.
-    NoLibrary,
-    /// The Place is quiet: nothing is added, and everything already here stays.
-    Quiet,
-    /// The Plan offered is a copy, not its maker's own.
-    Copy,
-    /// The Plan carries no mark.
-    NoMark,
-    /// Not a body this world can keep: damaged, or too long a history.
-    NotKeepable,
-    /// This design is already on this shelf.
-    AlreadyHere,
-    /// The shelf holds as many drawings as its Library can.
-    ShelfFull,
-    /// The world's share for kept Plans, or the field's cap, is spent.
-    WorldFull,
-    /// No secret for this mark is kept for this persona on this computer.
-    NotYours,
-    /// The challenge is not open: never opened, already used, or forgotten.
-    Stale,
-    /// The proof does not check out, or is for something else.
-    Failed,
-    /// No fresh challenge could be made.
-    NoNonce,
-    /// No such drawing here.
-    NotOnShelf,
-    /// Only its maker or the world's owner takes a drawing down.
-    NotAllowed,
-    /// The save after [`proof::leave`] failed, so the drawing was withdrawn.
-    NotSaved,
-}
-
-/// What the maker is told when the save after a drawing came down failed, so it was put back.
-pub const STILL_HERE: &str = "This world couldn't be saved, so the drawing is still on the shelf.";
-/// Shown before the press that leaves a drawing (rule 1).
-pub const LEAVE_MEANS: &str = "Anyone who comes here can copy this, build it and change it.";
-/// Shown before the press that takes one down (rule 5).
-pub const TAKE_DOWN_MEANS: &str =
-    "Nobody can take a new copy after this. Copies people already have, and what they built or drew from them, stay with them.";
-
-impl ShelfRefusal {
-    /// The wire's codes (`UploadRefusal::Shelf`'s detail), each refusal's place here. APPEND ONLY.
-    const CODES: [ShelfRefusal; 16] = {
-        use ShelfRefusal::*;
-        [
-            NotKeptHere, NoLibrary, Quiet, Copy, NoMark, NotKeepable, AlreadyHere, ShelfFull, WorldFull, NotYours, Stale, Failed, NoNonce,
-            NotOnShelf, NotAllowed, NotSaved,
-        ]
-    };
-
-    /// `self` as the wire carries it.
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the web build joins no world"))]
-    pub fn to_wire(self) -> u8 {
-        Self::CODES.iter().position(|r| *r == self).and_then(|i| u8::try_from(i).ok()).unwrap_or(u8::MAX)
-    }
-
-    /// An unknown code (a newer server) reads as [`ShelfRefusal::Failed`].
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code, reason = "the web build joins no world"))]
-    pub fn from_wire(code: u8) -> Self {
-        Self::CODES.get(usize::from(code)).copied().unwrap_or(ShelfRefusal::Failed)
-    }
-
-    /// What the player is told.
-    pub fn words(self) -> &'static str {
-        match self {
-            ShelfRefusal::NotKeptHere => "This world doesn't keep a shelf here.",
-            ShelfRefusal::NoLibrary => "There's no Library standing here.",
-            ShelfRefusal::Quiet => "This place is quiet. Nothing can be added until it wakes.",
-            ShelfRefusal::Copy => "This is a copy. Only the person who drew it can leave it here.",
-            ShelfRefusal::NoMark => "This drawing has no maker's mark, so it can't be left here.",
-            ShelfRefusal::NotKeepable => "This drawing can't be kept here.",
-            ShelfRefusal::AlreadyHere => "This drawing is already on the shelf.",
-            ShelfRefusal::ShelfFull => "The shelf is full.",
-            ShelfRefusal::WorldFull => "This world is keeping as many drawings as it can.",
-            ShelfRefusal::NotYours => "This drawing wasn't made by you on this computer.",
-            ShelfRefusal::Stale => "That check has run out. Try again.",
-            ShelfRefusal::Failed => "That didn't check out.",
-            ShelfRefusal::NoNonce => "That couldn't be checked just now. Try again.",
-            ShelfRefusal::NotOnShelf => "That drawing isn't on the shelf.",
-            ShelfRefusal::NotAllowed => "Only the person who left this, or this world's owner, can take it down.",
-            ShelfRefusal::NotSaved => "This world couldn't be saved, so your drawing wasn't left.",
-        }
-    }
-}
-
 /// The shelf is this world's to read and change, and a Library stands over it.
 fn open(world: &World, library: &Library) -> Result<(), ShelfRefusal> {
     if !world.plan_keep.keeps() {
@@ -244,7 +158,7 @@ struct Fit {
     bytes: Box<[u8]>,
 }
 
-/// Rules 1, 7 and 8 — may `plan` be left at `library` by `persona`, all but the proof? Asked when the challenge is
+/// Rules 1, 7 and 8 — may `plan` be left at `library` by `who`, all but the proof? Asked when the challenge is
 /// opened and again when it is answered.
 ///
 /// `plan` is the Plan its maker holds, as a Master. A body that arrived from a joined seat has no Master bit (it
@@ -255,7 +169,7 @@ fn judge(
     ecs: &hecs::World,
     library: &Library,
     plan: &PlanData,
-    persona: [u8; 32],
+    who: limits::Leaver,
 ) -> Result<Fit, ShelfRefusal> {
     open(world, library)?;
     if !library.alive {
@@ -269,6 +183,9 @@ fn judge(
     if plan.marker.is_some() || !crate::plan_wash::is_keepable(&award, crate::plan_wash::blocks()) {
         return Err(ShelfRefusal::NotKeepable);
     }
+    if !limits::one_block_a_spot(&award) {
+        return Err(ShelfRefusal::SharedSpot);
+    }
     let design = crate::plan_wash::design_hash(&award);
     let row = world.plan_tables.marks.get(&mark);
     if row.is_some_and(|row| row.design_hash != design) {
@@ -281,17 +198,21 @@ fn judge(
     if !has_room(world, library) {
         return Err(ShelfRefusal::ShelfFull);
     }
+    if !who.has_room(world, library) {
+        return Err(ShelfRefusal::MakersShare);
+    }
     crate::plan_keep::would_fit(world, ecs, plan).map_err(|r| match r {
         crate::plan_keep::KeepRefusal::KeepFull => ShelfRefusal::WorldFull,
         crate::plan_keep::KeepRefusal::DesignTooLong => ShelfRefusal::NotKeepable,
     })?;
     let parents = row.map_or_else(Vec::new, |row| row.ancestors.iter().flatten().map(|(hash, _)| *hash).collect());
     let body = crate::plan::marker(&award);
-    let drawing = Drawing { body, design, mark: Some(mark), maker: Some(persona), parents };
-    if !save::fits(shelves, library.at, &drawing) {
-        return Err(ShelfRefusal::WorldFull);
+    let drawing = Drawing { body, design, mark: Some(mark), maker: Some(who.persona()), parents };
+    let bytes = crate::plan_keep::bytes_for(&award, &body);
+    if !save::fits(shelves, library.at, &drawing) || !limits::shelves_have_room(world, &body, bytes.len() as u64) {
+        return Err(ShelfRefusal::ShelvesFull);
     }
-    Ok(Fit { drawing, bytes: crate::plan_keep::bytes_for(&award, &body) })
+    Ok(Fit { drawing, bytes })
 }
 
 /// A drawing [`proof::leave`] took that waits for its save. Hand it to [`settle`] or [`withdraw`] in the same tick.

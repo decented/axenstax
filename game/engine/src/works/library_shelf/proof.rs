@@ -11,6 +11,7 @@
 
 use std::collections::BTreeMap;
 
+use super::limits::Leaver;
 use super::{Left, Library, ShelfAt, ShelfRefusal, TakenDown};
 use crate::persona_store::Owner;
 use crate::plan::PlanData;
@@ -96,7 +97,7 @@ fn answered(
 }
 
 /// The authority's first half of leaving `plan` at `library`: every rule but the proof, then a challenge for
-/// `persona`, the key the authority verified for the seat asking. `plan` as [`super::judge`] takes it.
+/// `persona`, the key the authority verified for the visitor asking. `plan` as [`super::judge`] takes it.
 pub fn ask_to_leave(
     world: &mut World,
     ecs: &hecs::World,
@@ -104,7 +105,12 @@ pub fn ask_to_leave(
     plan: &PlanData,
     persona: [u8; 32],
 ) -> Result<ShelfProof, ShelfRefusal> {
-    let fit = super::judge(world, ecs, library, plan, persona)?;
+    ask(world, ecs, library, plan, Leaver::Visitor(persona))
+}
+
+fn ask(world: &mut World, ecs: &hecs::World, library: &Library, plan: &PlanData, who: Leaver) -> Result<ShelfProof, ShelfRefusal> {
+    let persona = who.persona();
+    let fit = super::judge(world, ecs, library, plan, who)?;
     let mark = fit.drawing.mark.ok_or(ShelfRefusal::NoMark)?;
     world.plan_keep.shelves_mut().desk.ask(ShelfProof {
         act: ShelfAct::Leave,
@@ -131,7 +137,19 @@ pub fn leave(
     sig: &[u8; 64],
 ) -> Result<Left, ShelfRefusal> {
     let p = answered(world, ShelfAct::Leave, persona, nonce, sig)?;
-    let fit = super::judge(world, ecs, library, plan, persona)?;
+    take_in(world, ecs, library, plan, Leaver::Visitor(persona), &p)
+}
+
+/// The half of [`leave`] after the answer `p` has checked out.
+fn take_in(
+    world: &mut World,
+    ecs: &hecs::World,
+    library: &Library,
+    plan: &PlanData,
+    who: Leaver,
+    p: &ShelfProof,
+) -> Result<Left, ShelfRefusal> {
+    let fit = super::judge(world, ecs, library, plan, who)?;
     let asked = ShelfAt { place: p.place, incarnation: p.incarnation };
     if asked != library.at || p.design_hash != fit.drawing.design || Some(p.mark) != fit.drawing.mark {
         return Err(ShelfRefusal::Failed);
@@ -185,7 +203,8 @@ pub fn take_down(
 }
 
 /// A local seat leaving a drawing: the challenge, the seat's signature and the check, in turn (the seat and the
-/// authority are one process). The save and [`super::settle`] are still the caller's.
+/// authority are one process). The computer is the one that keeps the world, so no half of the shelf binds this seat
+/// (`limits::Leaver::Here`). The save and [`super::settle`] are still the caller's.
 pub fn leave_as_local_seat(
     world: &mut World,
     ecs: &hecs::World,
@@ -195,9 +214,13 @@ pub fn leave_as_local_seat(
     plan: &PlanData,
 ) -> Result<Left, ShelfRefusal> {
     let Owner::Persona(persona) = owner else { return Err(ShelfRefusal::NotYours) };
-    let p = ask_to_leave(world, ecs, library, plan, persona)?;
+    let who = Leaver::Here(persona);
+    let p = ask(world, ecs, library, plan, who)?;
     match sign(root, owner, &p) {
-        Ok(sig) => leave(world, ecs, library, plan, persona, &p.nonce, &sig),
+        Ok(sig) => {
+            let p = answered(world, ShelfAct::Leave, persona, &p.nonce, &sig)?;
+            take_in(world, ecs, library, plan, who, &p)
+        }
         Err(refusal) => {
             // Nothing will answer this challenge.
             world.plan_keep.shelves_mut().desk.take(&p.nonce);

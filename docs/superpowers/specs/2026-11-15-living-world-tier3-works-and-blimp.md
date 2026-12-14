@@ -676,9 +676,13 @@ become the parent of a new drawing. The Library adds those two things. It takes 
    usual 1 Blueprint Paper, and nothing can be added. Drawings never disappear because a place went quiet. If the
    Library is broken the shelf waits in the save for the next Library in that place.
 8. **Size.** A lesser Library holds 16 drawings and a full one 64, inside the world's existing share for kept Plans.
-   The bound protects the save file. Raising the lesser Work to a full one keeps the shelf.
+   The bound protects the save file. Raising the lesser Work to a full one keeps the shelf. One visitor's drawings may
+   fill half of a shelf (8 or 32), so there is always room for somebody else's. The player on the computer that keeps
+   the world is not held to that. Every shelf in a world together may hold half of its share for kept Plans, so plaques
+   and buildings always have room.
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
-   is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
+   is on the shelf only after that save commits. A save that commits and fails at a later step has still left it (or
+   taken it down), and the maker is told so. An export keeps the drawings and drops every mark that names a maker.
 
 **How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
 keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
@@ -727,7 +731,26 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   design hash, the world session, the Place and its incarnation, and the persona. A wrong answer uses the nonce up.
   A persona has one challenge open at a time. The place, the Library and the shelf are judged again at the answer.
 - **The save.** `proof::leave` holds the drawing back, the caller saves in the same tick, then `settle` puts it on
-  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed.
+  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed. Both go by what is on disk
+  (`save_failure::SaveFailure`): a save has failed only if the next open would not find it. A directory sync or a
+  joiner's record that fails after the commit is logged, and the next save finishes it.
+- **The limits** (2026-12-14, `library_shelf/limits.rs`). Each is asked when a drawing is left, both before the
+  challenge and at the answer. None is asked of a save, an import or a handover, so a world past one keeps every
+  drawing it has.
+  - *Half a shelf for one visitor.* Counted by the persona recorded with each drawing. A local seat passes
+    (`Leaver::Here`); whoever joins does not, a paired operator included. The window says so before the press, without
+    a number: "The rest of this shelf is kept for other people's drawings. Take one of yours down to leave another."
+  - *Half of the keep's share for all shelves.* 6 MiB of the 12. Every body a shelf names counts, once, **whether or not
+    a plaque names it too**. Counting only the bodies no plaque names would let the total pass half later, when the
+    plaques come down. A body already on another shelf adds nothing.
+  - *One block at a spot.* A drawing with two blocks at one position, or more blocks than its box has positions, is
+    refused by the shelf alone. `plan_wash::is_sound` still allows it, because two shipped Plans are like that. No
+    capture is.
+  - *Marks.* A drawing from elsewhere brings a row to `plan_marks`. A new row is refused once the two Plan tables, which
+    share one 2 MiB cap, are past three quarters of it, so a capture made in the world still gets its mark. Taking a
+    drawing down leaves its row, because copies people hold are vouched for by it.
+- **Known limits.** A person with several personas has a half with each. A row in `plan_marks` is never freed, so a
+  world past three quarters takes drawings captured in it, and ones it has met, and no others.
 - **The parent right.** A Library copy carries `PlanLicense::LibraryCopy` in the licence field no window shows.
   `PlanData::may_be_parent` is a Master or a Library copy. Everything else still asks for a Master, so a Library
   copy is never sold as one and never left on a shelf. A building made from it is washed as any other, so that
@@ -749,9 +772,9 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   drawing for its body. The host judges the whole of it again at the take. The licence is not sent: the client asked a
   shelf, so it marks what arrives as a Library copy. It may then be the parent of a capture.
 - **Leaving** lists only the Masters in the bag that this persona drew on this computer, with rule 1's words above the
-  buttons, and nothing while the place is quiet or the shelf is full. The body goes up, the host sends its challenge, and
+  buttons, and nothing while the place is quiet, the shelf is full or their half of it is. The body goes up, the host sends its challenge, and
   the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
-  it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
+  it says "Your drawing is on the shelf." A save that changes nothing leaves no row, no body and no mark.
 - **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
 - **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
   server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world

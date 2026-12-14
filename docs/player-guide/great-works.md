@@ -237,7 +237,8 @@ Nothing gets here by itself, and the shelf never says who left a drawing or how 
 you who thought of a building first either: anyone can measure one and draw it for themselves.
 
 If the town goes quiet its drawings stay. A copy then takes **1 Blueprint Paper**, and nothing new can be left until the
-town wakes. A full shelf takes no more until one comes down.
+town wakes. A full shelf takes no more until one comes down. On a visit, your own
+drawings can fill half of a shelf, so there is always room for somebody else's.
 
 You don't need to sign in to take a copy, but you do to leave a drawing. When you play split-screen in someone else's
 world, the first player does the looking. In the browser you can look and take copies, and drawings are left from the

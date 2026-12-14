@@ -2,8 +2,8 @@
 //!
 //! The body comes up as any upload does, under the same buckets, caps and strikes. It is judged, the maker's game is
 //! asked to sign a fresh challenge, and the signature that answers it is served at the end of a tick: the drawing is
-//! held back, the world is saved, and only then is it on the shelf and the maker told so. A save that fails withdraws it
-//! and takes back the mark's row with it. One upload token buys at most one save, and the whole server's shelves save
+//! held back, the world is saved, and only then is it on the shelf and the maker told so. A save that changes nothing
+//! withdraws it and takes back the mark's row with it. One upload token buys at most one save, and the whole server's shelves save
 //! at most once in `SHELF_SAVE_TICKS`: a signed drawing waits its turn for as long as that takes.
 
 use super::super::super::HostedServer;
@@ -55,6 +55,9 @@ impl HostedServer {
         };
         if self.refuses_drawing(&admitted) {
             return self.upload_none(i, seq, UploadRefusal::RefusedMark, 0);
+        }
+        if !library_shelf::limits::mark_has_room(&self.server.world, &admitted) {
+            return self.shelf_says(i, seq, ShelfRefusal::MarksFull);
         }
         // The body came in the form every copy has. Its sender says it is their own, and the signature decides.
         admitted.plan.is_master = true;
@@ -126,11 +129,11 @@ impl HostedServer {
         let world = &mut self.server.world;
         // The mark's row goes in only for a signature that checks out, and comes out again if the drawing does not stay.
         let before = world.plan_tables.marks.get(&p.mark).cloned();
-        if crate::plan_mark::verify_shelf(&p, &sig) && !crate::plan_file::merge_mark_row(world, &admitted) {
-            return Err(no(ShelfRefusal::WorldFull));
+        if crate::plan_mark::verify_shelf(&p, &sig) {
+            library_shelf::limits::merge_mark_row(world, &admitted).map_err(no)?;
         }
         let outcome = match proof::leave(world, &self.server.ecs, &library, &admitted.plan, persona, &p.nonce, &sig) {
-            Ok(left) => match self.server.try_save() {
+            Ok(left) => match self.server.save_landed() {
                 Ok(()) => {
                     self.plan_uploads.shelf_saved(self.server_tick);
                     library_shelf::settle(&mut self.server.world, left);

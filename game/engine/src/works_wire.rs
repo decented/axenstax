@@ -1087,7 +1087,7 @@ mod tests {
     fn a_full_shelf_fits_one_body() {
         use crate::works::library_shelf::{view, ShelfRefusal, FULL_DRAWINGS};
         let name = |i: usize| crate::plan_wash::name_of(&[u8::try_from(i * 3 % 256).unwrap(); 32]);
-        let long = ShelfRefusal::ShelfFull.words();
+        let long = ShelfRefusal::MakersShare.words();
         let body = WorkBody::Shelf(Shelf {
             rows: BoundedList::new(
                 (0..FULL_DRAWINGS).map(|i| ShelfRow { design: [i as u8; 32], name: text(&name(i)), after: Some(text(&name(i + 1))), yours: true }).collect(),
@@ -1105,7 +1105,7 @@ mod tests {
         let mut keys = OfferKeys { designs: designs.clone(), ..OfferKeys::default() };
         assert_eq!(body.clone().fitted(&mut keys, 0), body);
         assert_eq!(keys.designs, designs);
-        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, long] {
+        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, ShelfRefusal::ShelfFull.words(), long] {
             let said: Line = text(line);
             assert_eq!(said.as_str(), Ok(line), "said whole");
         }

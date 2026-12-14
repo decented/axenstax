@@ -43,7 +43,8 @@ checked at phone, tablet and desktop sizes (`works_shelf_ui_tests.rs`). Every ro
 | Build on what they find | A capture with the Library copy as its parent is the visitor's own, records the parent and can be left in turn. A plaque copy offers no parent. | The comparison window beside a Library copy |
 | Change their mind | The maker by recorded persona, or by proof under another, and the owner can take it down. A founder cannot. Held copies and the building's plaque still work. The same from a joined seat, and a save that fails puts the drawing back. | The owner, on their own computer |
 | The last plaque | With every plaque gone and the world reopened, the body has the same design and a copy leaves it as it was. | A Keep restarted with the designer offline |
-| A lost or refused save | A refused save and a stop before the save both leave nothing. Nobody else can answer the old challenge. The maker tries again and there is one drawing. | A cut during the file write itself |
+| A lost or refused save | A refused save and a stop before the save both leave nothing. A save that commits and then fails is told as saved, and the next open finds it so. Nobody else can answer the old challenge. The maker tries again and there is one drawing. | A cut during the file write itself |
+| Room for everyone | One visitor fills half a shelf and the next still leaves a drawing. All the shelves hold half of the world's share for Plans, with a plaque standing or broken. A save past either keeps every drawing. | Several visitors over an evening |
 | Independent worlds | An export, an import and a fork keep the drawings and hold no maker's key or mark on the shelf. The owner's archive keeps them. | Prices and admission across a real line |
 
 ## Evidence needed before retaining drawings
