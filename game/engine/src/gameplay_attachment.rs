@@ -9,6 +9,8 @@ impl crate::GameState {
         if !self.persists_locally() {
             return Err("A joined session cannot create local world authority".into());
         }
+        // What follows reads the saved world back, then writes it.
+        self.finish_background_save();
         let existing = self
             .players
             .first()

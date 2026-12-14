@@ -13,6 +13,7 @@ fn game_harness_d2c3_native_preparation_early_fence_keeps_selected_bytes_and_clo
     game.state.save_live_world().unwrap();
     game.state.autosave_counter = 5999;
     game.ticks(1);
+    game.state.finish_background_save();
     let directory = crate::save::world_dir(name);
     assert!(directory.join("autosave").exists());
     assert!(game.state.leave_world(

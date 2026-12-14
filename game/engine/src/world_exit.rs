@@ -482,6 +482,16 @@ fn digest(world_dat: &[u8]) -> [u8; 32] {
     Sha256::digest(world_dat).into()
 }
 
+/// What a native save takes from the live session beside its world and players,
+/// once nothing forbids saving.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct LiveParts {
+    pub(crate) quest_world: Option<crate::quest_npcs::QuestWorldSave>,
+    pub(crate) clock: crate::sim_clock::SavedClock,
+    pub(crate) pets: Vec<crate::save::SavedTamedPet>,
+    pub(crate) carts: Vec<crate::save::SavedCart>,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 enum NativeSave {
     Manual,
@@ -504,6 +514,12 @@ impl crate::GameState {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn save_live_world_sorted(&mut self) -> Result<(), SaveFailure> {
+        // An autosave under way goes first, so this save knows every file it wrote. If it
+        // failed, this save's own answer is the one the player needs.
+        if let Some(Err(why)) = self.join_background_save() {
+            self.session_saves.note_save(false);
+            log::error!("The autosave before this save failed: {why}");
+        }
         self.write_native_save(NativeSave::Manual)
             .map(|bytes| self.saved_size(bytes, false))
             .inspect_err(|e| {
@@ -512,15 +528,39 @@ impl crate::GameState {
             })
     }
 
-    /// Background saves never clear a failed manual save's recovery guard.
+    /// Background saves never clear a failed manual save's recovery guard. Returns
+    /// once this moment is taken: the save goes on without the game
+    /// (`background_save.rs`), and how it went is told at a later frame.
     pub(crate) fn autosave_live_world(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
-        match self.write_native_save(NativeSave::Autosave) {
-            Ok(bytes) => self.saved_size(bytes, true),
-            Err(why) => self.autosave_failed(&String::from(why)),
+        match self.start_background_save() {
+            Ok(true) => {}
+            // Too large to copy, so the player waits for it, as they do for a manual save.
+            Ok(false) => match self.write_native_save(NativeSave::Autosave) {
+                Ok(bytes) => self.saved_size(bytes, true),
+                Err(why) => self.autosave_failed(&String::from(why)),
+            },
+            Err(why) => self.autosave_failed(&why),
         }
         #[cfg(target_arch = "wasm32")]
         self.request_web_save(crate::web_save::Request::Background);
+    }
+
+    /// The refusals every native save starts with, then its parts of this moment.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn live_parts(&self) -> Result<LiveParts, String> {
+        if self.handover_freezes_world() {
+            return Err(crate::handover::live::copy::SAVE_PAUSED.to_string());
+        }
+        // A handover retirement (or an unreadable record) forbids either writer.
+        crate::handover::live::authority::open_guard(&crate::save::world_dir(&self.world_name)).map_err(|r| r.0.to_string())?;
+        self.preflight_personal_local()?;
+        Ok(LiveParts {
+            quest_world: crate::quest_npcs::capture(self.world.quest_scope, &self.ecs)?,
+            clock: self.clock_to_save(),
+            pets: crate::save::tamed_mobs_to_saved(&self.ecs)?,
+            carts: crate::save::carts_to_saved(&self.ecs),
+        })
     }
 
     /// One preflight, capture and host commit path for both native writers. Only a manual save's failure is sorted by
@@ -530,16 +570,7 @@ impl crate::GameState {
     fn write_native_save(&self, kind: NativeSave) -> Result<u64, SaveFailure> {
         #[cfg(test)]
         let _save = crate::save_transaction::rehearsal_timing::span("native save");
-        if self.handover_freezes_world() {
-            return Err(crate::handover::live::copy::SAVE_PAUSED.to_string().into());
-        }
-        // A handover retirement (or an unreadable record) forbids either writer.
-        crate::handover::live::authority::open_guard(&crate::save::world_dir(&self.world_name)).map_err(|r| r.0.to_string())?;
-        self.preflight_personal_local()?;
-        let quest_world = crate::quest_npcs::capture(self.world.quest_scope, &self.ecs)?;
-        let clock = self.clock_to_save();
-        let pets = crate::save::tamed_mobs_to_saved(&self.ecs)?;
-        let carts = crate::save::carts_to_saved(&self.ecs);
+        let LiveParts { quest_world, clock, pets, carts } = self.live_parts()?;
         let sorts = matches!(kind, NativeSave::Manual);
         let writer = match kind {
             NativeSave::Manual => crate::save::save_world_superseding_autosave_with,
@@ -710,6 +741,10 @@ impl crate::GameState {
             self.request_web_save(crate::web_save::Request::Leave(to, Box::new(after)));
             return false;
         }
+        // Before anything is decided or torn down: whether an autosave failed says
+        // whether leaving without saving may delete the one there is.
+        #[cfg(not(target_arch = "wasm32"))]
+        self.finish_background_save();
         // CP7 review HIGH-1: a world this machine's handover retired is no
         // longer its to save: the leave writes nothing and touches nothing on
         // disk (`Abandon`, stricter than `Discard`, which deletes the
@@ -1480,6 +1515,7 @@ mod tests {
         state.save_live_world().unwrap();
         state.players[0].player.pos.x += 1.0;
         state.autosave_live_world();
+        state.finish_background_save();
         let recovery = crate::save::world_dir("valley").join("autosave/world.dat");
         let before = std::fs::read(&recovery).unwrap();
         assert_ne!(before, std::fs::read(crate::save::world_dir("valley").join("world.dat")).unwrap());
@@ -1496,11 +1532,13 @@ mod tests {
 
         state.local_personal = identity;
         state.autosave_live_world();
+        state.finish_background_save();
         assert!(state.kept_autosave_age().is_some(), "periodic success still needs protection");
         state.save_live_world().expect("retry with the original player");
         assert!(!state.session_saves.keeps_autosave());
         state.players[0].player.pos.x += 1.0;
         state.autosave_live_world();
+        state.finish_background_save();
         let before = std::fs::read(&recovery).unwrap();
         state.world.quest_scope = None;
         state.ecs.spawn((crate::quest_npcs::QuestNpcId([7; 16]),));

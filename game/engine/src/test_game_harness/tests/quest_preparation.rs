@@ -249,6 +249,7 @@ pub(super) fn native_scope_failure_tail(
     assert!(!autosave.exists());
     game.state.autosave_counter = 5999;
     game.ticks(1);
+    game.state.finish_background_save();
     assert_eq!(
         game.state.autosave_counter, 0,
         "an actual autosave boundary was reached"

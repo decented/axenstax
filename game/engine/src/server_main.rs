@@ -1402,10 +1402,9 @@ pub fn run(args: &[String]) {
             }
         }
 
-        if last_save.elapsed() >= autosave_dt {
-            if hs.server.save() {
-                log::info!("Autosaved '{}'", cfg.world);
-            }
+        // Written on a thread of its own, so nobody playing waits for the disk.
+        hs.server.poll_background_save();
+        if last_save.elapsed() >= autosave_dt && hs.server.save_in_background() {
             last_save = Instant::now();
         }
 

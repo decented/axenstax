@@ -259,6 +259,12 @@ pub(super) struct Run {
     saves: usize,
     write: Duration,
     worst_write: Duration,
+    /// What the game waited for a save to start and to settle.
+    held: Duration,
+    worst_held: Duration,
+    /// The test reading saves back. Left out of the schedule: no server does it.
+    checking: Duration,
+    pub(super) saving: Option<super::Saving>,
     phases: Phases,
     delivery: Delivery,
 }
@@ -283,6 +289,10 @@ impl Run {
             saves: 0,
             write: Duration::ZERO,
             worst_write: Duration::ZERO,
+            held: Duration::ZERO,
+            worst_held: Duration::ZERO,
+            checking: Duration::ZERO,
+            saving: None,
             phases: Phases::default(),
             delivery: Delivery::default(),
         }
@@ -321,6 +331,7 @@ impl Run {
     pub(super) fn saved(
         &mut self,
         write: Duration,
+        held: Duration,
         dat: u64,
         total: u64,
         reopened: bool,
@@ -329,11 +340,17 @@ impl Run {
         self.saves += 1;
         self.write += write;
         self.worst_write = self.worst_write.max(write);
+        self.held += held;
+        self.worst_held = self.worst_held.max(held);
+        self.checking += check;
+        self.start += check;
+        self.cycle += check;
         eprintln!(
-            "hosted_soak save={} tick={} write_ms={:.3} world_dat_B={dat} folder_B={total} verified_chunks={reopened} check_ms={:.3} process_peak_RSS_KiB={} tick_overruns={} first_tick={:?} gauges_now={:?} peaks={:?}",
+            "hosted_soak save={} tick={} write_ms={:.3} held_ms={:.3} world_dat_B={dat} folder_B={total} verified_chunks={reopened} check_ms={:.3} process_peak_RSS_KiB={} tick_overruns={} first_tick={:?} gauges_now={:?} peaks={:?}",
             self.saves,
             self.count(),
             ms(write),
+            ms(held),
             ms(check),
             peak_rss(),
             self.ticks_over.count,
@@ -387,10 +404,13 @@ impl Run {
             self.first_late
         );
         eprintln!(
-            "hosted_soak periodic_saves={} write_total_ms={:.3} write_max_ms={:.3} process_peak_RSS_KiB={}",
+            "hosted_soak periodic_saves={} write_total_ms={:.3} write_max_ms={:.3} held_total_ms={:.3} held_max_ms={:.3} check_total_ms={:.3} process_peak_RSS_KiB={}",
             self.saves,
             ms(self.write),
             ms(self.worst_write),
+            ms(self.held),
+            ms(self.worst_held),
+            ms(self.checking),
             peak_rss()
         );
         self.phases.report(n);

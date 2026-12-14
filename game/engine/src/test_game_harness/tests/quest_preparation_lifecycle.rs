@@ -47,6 +47,7 @@ fn game_harness_d2c3_first_native_preparation_refuses_a_replaced_bound_primary()
     clear_pad(&mut game, None);
     game.state.autosave_counter = 5999;
     game.ticks(1);
+    game.state.finish_background_save();
     assert!(!directory.join("autosave").exists());
     assert_eq!(primary(&directory), bound);
     assert_eq!(

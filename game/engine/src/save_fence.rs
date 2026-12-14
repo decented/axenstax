@@ -1,10 +1,11 @@
 //! The late-save fence (handover CP14; CP9 step 4).
 //!
 //! A source handover freezes its world, then captures it. Every writer into
-//! a world's folder runs synchronously on its caller's thread today (see
-//! the list in Spec 04 "The late-save fence"), so no save job is in flight
-//! on another thread at the freeze. The fence makes that structural rather
-//! than incidental:
+//! a world's folder runs synchronously on its caller's thread (see the list in
+//! Spec 04 "The late-save fence"), except the client's autosave
+//! (`background_save.rs`), which [`raise`] waits for. So no save job is in
+//! flight on another thread at the freeze. The fence makes that structural
+//! rather than incidental:
 //! - the freeze raises a per-world fence ([`raise`]). Raising takes the
 //!   commit lock, so a commit already under way on any thread finishes
 //!   first and the capture reflects the last save that landed;
@@ -50,8 +51,13 @@ fn covers(list: &[Fence], path: &Path) -> bool {
     list.iter().any(|f| path.starts_with(&f.dir))
 }
 
-/// Raise the fence over `dir`. Waits for a commit under way (the lock).
+/// Raise the fence over `dir`. Waits for a save on another thread to finish,
+/// then for a commit under way (the lock).
 pub(crate) fn raise(dir: &Path) {
+    // Before taking the lock, which every commit of that save needs. Raised
+    // between two commits, the fence would also refuse the save's own rollback.
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::save_busy::wait(dir);
     let mut list = fences();
     if !list.iter().any(|f| f.dir == dir) {
         list.push(Fence { dir: dir.to_path_buf(), retired: false });

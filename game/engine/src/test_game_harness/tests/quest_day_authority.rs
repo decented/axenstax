@@ -59,6 +59,7 @@ fn game_harness_d2c3_lent_reputation_uses_one_actual_native_day_for_each_current
     assert_eq!(rig.units, 47_996);
     let directory = crate::save::world_dir(&rig.game.state.world_name);
     let meta_path = directory.join("world_meta.json");
+    rig.game.state.finish_background_save();
     let good_meta = std::fs::read(&meta_path).unwrap();
     std::fs::write(&meta_path, b"{ torn").unwrap();
     let before_native = rig.native();
@@ -245,6 +246,7 @@ fn game_harness_d2c3_native_real_menu_reopen_keeps_the_partial_day() {
     let before = rig.native();
     assert!(before.quests.penalty_left > 0 && before.quests.penalty_left < 600);
     let meta_path = directory.join("world_meta.json");
+    rig.game.state.finish_background_save();
     let good_meta = std::fs::read(&meta_path).unwrap();
     std::fs::write(&meta_path, b"{ torn").unwrap();
     assert!(!rig.game.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));

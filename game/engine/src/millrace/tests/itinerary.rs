@@ -130,12 +130,16 @@ fn run(s: &mut GameState, deadlines: [u64; 3]) -> Value {
                 s.tick_counter - changed_at < 400,
                 "no progress on leg {leg} for 20 simulation seconds"
             );
+            // One frame takes the world's moment. A later one hears how the save
+            // thread got on, its stages named "save thread: ...".
             let attempted_autosave = s.autosave_counter < before;
+            let heard_back = !attempted_autosave && !save_timings.is_empty();
             draws += u64::from(s.renderer.last_draw_stats.draw_calls);
             culled += u64::from(s.renderer.last_draw_stats.culled);
             let now = Instant::now();
-            if attempted_autosave {
+            if attempted_autosave || heard_back {
                 autosaves.push(json!({
+                    "attempted": attempted_autosave,
                     "frame": samples.len() + 1,
                     "start_ms": (last - start).as_secs_f64() * 1000.0,
                     "frame_ms": (now - last).as_secs_f64() * 1000.0,
@@ -161,7 +165,7 @@ fn run(s: &mut GameState, deadlines: [u64; 3]) -> Value {
     assert!(draws > 0 && culled > 0, "missing world render or frustum culling");
     let mut report = s.play_timing.route.rehearsal_report(&samples, ends);
     report["actions"] = drive.evidence(deadlines == FULL);
-    report["autosave_counter_wraps"] = json!(autosaves.len());
+    report["autosave_counter_wraps"] = json!(autosaves.iter().filter(|save| save["attempted"] == true).count());
     report["autosave_attempts"] = json!(autosaves);
     report["draw_calls"] = json!(draws);
     report["culled"] = json!(culled);

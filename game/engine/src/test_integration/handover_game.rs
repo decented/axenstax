@@ -311,6 +311,29 @@ fn game_harness_handover_frozen_host_runs_no_tick_captures_the_real_seat_and_can
     assert!(far.dst.as_mut().unwrap().pump(now()).is_err(), "the far end heard the cancel");
 }
 
+/// The autosave a handover starts during is finished first, joiners' records and all: half of one
+/// would read as a world that can't be handed over, and the freeze would stop it partway.
+#[test]
+#[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+fn game_harness_handover_waits_for_an_autosave_under_way_then_freezes() {
+    let dir = Tmp::new("saving");
+    let mut released = None;
+    let (hg, _far) = frozen_after("saving", &dir, |hg| {
+        let folder = crate::save::world_dir(&hg.state.world_name);
+        let held = crate::save_fence::hold::hold(&folder);
+        hg.state.autosave_live_world();
+        assert!(held.wait_arrived(), "the autosave began: {:?}", hg.state.toast.as_ref().map(|t| &t.0));
+        released = Some(crate::save_busy::tests::release_once_waited(&folder, held));
+    });
+    assert!(released.unwrap().join().unwrap(), "the handover waited for it");
+    assert!(hg.state.background_save.is_none());
+    let folder = crate::save::world_dir(&hg.state.world_name);
+    assert!(crate::save::has_autosave(&hg.state.world_name));
+    for left in [".save-undo", "joiners.new"] {
+        assert!(!folder.join(left).exists(), "{left}");
+    }
+}
+
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
 fn game_harness_handover_frozen_host_refuses_saves_and_leaving_cancels_first() {
@@ -1252,6 +1275,7 @@ fn game_harness_handover_recipient_opens_and_hosts_the_activated_world_from_the_
     j.hg.state.world.chest_at_mut(chest).unwrap().slots[0]=Some(stack);
     j.hg.state.players[0].kill_counter.insert(crate::mob::MobType::Pig,23);
     j.hg.state.autosave_counter=5999; j.hg.ticks(1);
+    j.hg.state.finish_background_save();
     assert!(crate::save::has_autosave(&folder));
     assert!(j.hg.state.leave_world(crate::world_exit::SaveChoice::Discard,crate::world_exit::ExitTo::Lobby));
     open_from_lobby(&mut j.hg,&folder);
@@ -1804,6 +1828,7 @@ fn game_harness_handover_retained_source_native_save_discard_and_complete_direct
         .insert(crate::mob::MobType::Pig, 23);
     hg.state.autosave_counter = 5999;
     hg.ticks(1);
+    hg.state.finish_background_save();
     assert!(crate::save::has_autosave(&folder));
     assert!(hg.state.leave_world(
         crate::world_exit::SaveChoice::Discard,

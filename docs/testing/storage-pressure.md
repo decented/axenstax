@@ -103,6 +103,11 @@ Each attempt moves the other plank to a new section, changes the player’s
 position and selected slot, and repeats the chest transfers and two Millrace
 repairs above. These are fixture edits without travel or reach checks.
 
+The automatic run saves as the game does. It takes one moment, then loses the
+process on the save’s own thread while the first one goes on placing and
+removing planks and counting ticks. None of that later play may appear in
+either reopen.
+
 | Stop inside the writer | Expected on the next two fresh opens |
 | --- | --- |
 | Backups synced, before publication of the undo journal | Previous autosave |
@@ -129,7 +134,7 @@ On the new generation it also lifts the repairs in memory and checks the
 paid and free returns. A second reader must see the same stock and repairs.
 
 These Linux rehearsals use one local seat in an existing world. The process
-test exercises the client save functions and copy selection with a test
+test exercises the client save functions, the autosave’s thread included, and copy selection with a test
 seat. The kernel and storage device keep running. Physical power failure,
 other filesystems and the client’s recovery screens need separate checks.
 
@@ -152,3 +157,24 @@ cargo test --lib save_transaction::timing::a_save_after_a_large_build -- --exact
 It rebuilds 4, 64, 512 and 2,000 whole sections, five times each, and times the manual
 save, the autosave and the dedicated save. Each row gives the load average, the total
 and the time in each stage. Compare revisions only within one session.
+
+## Timing what an autosave leaves on the game's thread
+
+See [the plan](../superpowers/plans/2026-12-14-background-save.md). Both tests use
+generated worlds in a temporary folder and open no player's world. Run them in an
+optimised build, with nothing else heavy running. The first needs about 600 MB of memory.
+
+```sh
+cargo test --release --lib save_transaction::timing::the_parts_of_a_save_that_must_stay_on_the_game_thread -- --exact --ignored --nocapture --test-threads=1
+cargo test --release --lib save_transaction::timing::the_first_autosave_after_a_manual_save -- --exact --ignored --nocapture --test-threads=1
+```
+
+The first times the copy of the world's sections, the build of its record and the encoding
+of that record apart, at 500, 2,000, 5,000 and 10,000 sections nobody placed. It repeats
+2,000 sections with one cell in eight placed by players, and then with every cell placed.
+The last is an upper bound, since the record keeps who placed each block.
+
+The second saves a world of 2,000 sections by hand, changes one block and autosaves, then
+changes one more and autosaves again, five times over. Each row gives how many section files
+that autosave wrote, how long the game was held while it took the world's moment, how long until
+the save had landed, and each stage. A stage named `save thread: ...` ran beside the game. The test needs `TMPDIR` on a real disk, as above.

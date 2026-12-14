@@ -23,7 +23,7 @@ enum Held {
 
 #[derive(Default)]
 pub(crate) struct Departures {
-    // Only a complete save clears the set through a shared reference.
+    // Only a complete save lets players go through a shared reference.
     rows: RefCell<BTreeMap<Key, Held>>,
     conflict: bool,
 }
@@ -243,6 +243,23 @@ impl GameServer {
         Ok(())
     }
 
+    /// `rows` are on the disk, saved while play went on. Let go of each departed
+    /// player whose record is still the one saved. A player who left after the
+    /// rows were taken, or came back and left again, waits for the next save.
+    pub(crate) fn departures_saved(&self, rows: &[Row]) {
+        let is_saved = |key: Key, held: &Held| {
+            let name = Self::joiner_file_name(&key);
+            let Some(row) = rows.iter().find(|row| row.name == name) else { return false };
+            // As `append_departures` made the row. One that cannot be made now is kept.
+            self.departure(key, held)
+                .and_then(|saved| personal::encode_record(key, &saved))
+                .is_ok_and(|bytes| bytes == row.bytes)
+        };
+        self.departures.rows.borrow_mut().retain(|&key, held| !is_saved(key, held));
+    }
+
+    /// Every row was taken and published within one call, so nobody can have left
+    /// in between.
     pub(crate) fn joiners_published(&self) {
         self.departures.rows.borrow_mut().clear();
         for sp in &self.players {
@@ -309,5 +326,45 @@ mod tests {
         assert!(server.try_save().is_err());
         assert!(!crate::save::world_dir("w").join("world.dat").exists());
         assert!(server.departures.pending());
+    }
+
+    /// Play goes on while a save writes. Clearing everyone held once it finished
+    /// left a player who had since gone out of the next save.
+    #[test]
+    fn only_the_departures_a_save_took_are_let_go_when_it_finishes() {
+        let _root = WorldsRootGuard::new("departure-taken");
+        let mut server = GameServer::new(3, "w".into(), 42);
+        let [early, late, again]: [Key; 3] = [[1; 32], [2; 32], [3; 32]];
+        for (i, key) in [early, late, again].into_iter().enumerate() {
+            server.players[i] = seat(key);
+        }
+        let leave = |server: &mut GameServer, i: usize| {
+            server.retain_departure(i).unwrap();
+            server.players[i].connected = false;
+        };
+        leave(&mut server, 0);
+        leave(&mut server, 2);
+        let rows = server.joiner_rows().unwrap();
+        assert_eq!(rows.len(), 3, "two held and one still playing");
+
+        // While those are written, one player mines a stone and goes, and another
+        // comes back, mines one and goes again.
+        let stone = || Some(crate::item::ItemStack::new_block(crate::block::STONE, 1));
+        server.players[1].inventory.set_slot(0, stone());
+        leave(&mut server, 1);
+        server.departures.admitted(again);
+        server.players[2] = seat(again);
+        server.players[2].inventory.set_slot(0, stone());
+        leave(&mut server, 2);
+
+        server.departures_saved(&rows);
+        assert!(!server.departures.waiting(early), "saved as it was held");
+        for key in [late, again] {
+            assert!(server.departures.waiting(key), "changed since the rows were taken");
+        }
+        let next = server.joiner_rows().unwrap();
+        assert_eq!(next.len(), 2, "both are in the next save");
+        server.departures_saved(&next);
+        assert!(!server.departures.pending());
     }
 }

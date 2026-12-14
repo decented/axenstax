@@ -2391,6 +2391,11 @@ Most blocks don't change at all between saves.
   per tick (rate-limited to avoid I/O spikes).
 - On graceful shutdown, all DIRTY chunks are saved synchronously.
 
+**As built:** there is no dirty list. The client saves its whole world every 6,000 ticks
+(five minutes), into `autosave/`. It takes one moment of the world between two ticks and writes it
+on a thread of its own, so play goes on (§8.4, "The autosave writes on its own thread"). The
+dedicated server's periodic save does the same, into the world's own files.
+
 **On-demand saves**:
 - Explicit `/save` command triggers an immediate full save.
 - Snapshot requests (Section 8.3) trigger a full save first.
@@ -2611,7 +2616,7 @@ refuses a handover while a stage is there. A retired world is never settled (`op
 |---|---|---|
 | `GameServer::try_save` (dedicated server, `--keep-world`, role cut) | `world.dat`, first save included | Refuses the save before anything is touched; nothing is published |
 | `save_live_world` (a host's save, through `GameServer::save_with_joiners`) | `world.dat`, first save included | Refuse the entire save before any new world changes or joiner writes |
-| A host's autosave (`save_with_joiners`) | `autosave/world.dat` | Refuse the entire autosave and report the error |
+| A host's autosave (`background_save.rs`, or `save_with_joiners` in a world too large to copy) | `autosave/world.dat` | Refuse the entire autosave and report the error |
 
 Failing to write the stage itself stops the save before its commit on every path.
 
@@ -2670,7 +2675,10 @@ The ordinary identity, authority and admission checks still apply. Only
 keeps it pending. Manual saves, host autosaves, dedicated saves, the clean
 shutdown save and authority persistence all stage pending and live players
 together. They release pending records only after successful commit and
-publication. A failed attempt can be retried. A lending host uses its own
+publication. A save that finishes while play goes on releases a player only if the
+record still held is the one it saved (`departures_saved`). Someone who left after the
+rows were taken, or returned and left again, stays for the next save. A failed attempt
+can be retried. A lending host uses its own
 world and ECS, even between ticks. A fresh Keep checkpoint and handover
 wait for pending records to be saved. Handover then checks the saved
 participants for consent as usual.
@@ -3645,10 +3653,13 @@ against the slice before allocating.
     - a host's save and autosave: `GameServer::save_with_joiners` takes a preflight
       and runs it before it settles any pending joiner stage, and the game passes
       `save::check_world_save_size` (the writer then checks its own bytes again);
-    - `write_world_folder` (the imports), `autosave_world_with` (`autosave/`) and
+    - `write_world_folder` (the imports) and
       `write_first_save` (checked again on its own, as the server's first save calls
       it directly);
-    - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
+    - an autosave: `save::ready_autosave` builds, encodes and checks the record before it
+      settles an earlier joiner stage, and returns what there is to write. A save thread is
+      started only with that in hand, so a refusal starts none;
+    - `GameServer::ready_save`, behind `save_in_background`, `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
     - `personal_adapter::write_world_snapshot` (the selected-player snapshot);
@@ -3905,6 +3916,67 @@ against the slice before allocating.
     outstanding undo directory. Recover with the writing engine before downgrading.
     Required spare space includes the new changed files, the manifest and, on
     filesystems without hard links, copies of the replaced files.
+  - **The autosave writes on its own thread** (2026-12-14, `background_save.rs`; native
+    only, the browser's path is unchanged). It used to hold the game while it compared and wrote
+    every saved section, which grew with the age of the world.
+    - *One moment.* In one call, with no tick inside it, the game thread copies every section the
+      save may write (`World::save_copy`), then builds, encodes and checks `world.dat`, finishes an
+      earlier save's joiner stage, reads the metadata (`save::ready_autosave`) and takes the
+      joiners' records. Bags, chests and blocks are all from that call. Nothing the thread writes
+      comes from the live world.
+    - *The same transaction.* The thread runs `save_transaction::write` on the copy, then publishes
+      the joiners' records, in the order of §8.2.1. A crash at any point opens as the save before
+      it or as the whole of this one.
+    - *One at a time.* An autosave due while one is being written waits and takes its own later
+      moment, so a build captured meanwhile is in it. The copy shares the world's list of sections
+      known to be on the disk, noted as each generation lands, even if the last sync then fails.
+      The next save therefore knows every file this one wrote, and can record a section mined out
+      since as empty. Without that the block would be both in the bag and back in the world.
+    - *Who waits.* Save, Save and Quit, every other way out, closing the window, leaving or taking
+      down a Library drawing, preparing quests and handing the world over all finish the autosave
+      first (`finish_background_save`), then do what they always did, on the game thread. Fork and
+      export wait in `generic_copy_guard`, and the rest as in the next point. Dropping the game
+      waits too, before it lets go of the world's session lock. Nothing is cancelled. Save and Quit
+      can take up to twice as long if an autosave has just begun.
+    - *Failure.* A thread that can't start, dies, or meets a disk error is one failed autosave: the
+      player is told at the next frame, as before, and the last save stays. Nothing has been
+      crossed off, because the next save compares with the files themselves. A departed player's
+      record is let go only once a save that holds it has landed. If a manual save is what finds
+      the failure, only its own result is shown.
+    - *Memory.* One copy at a time, of at most 8,192 sections (`MOST_SECTIONS`), about 105 MB.
+      Beside it the save holds `world.dat` (at most 64 MiB) and, on a host, at most 256 joiner
+      records of 64 KiB, twice over. A world with more sections saves on the game thread, as before.
+    - *The dedicated server.* Its periodic save (`GameServer::save_in_background`, every 60 seconds
+      by default) works the same way and writes what `try_save` writes: every held section, with
+      no metadata, and the exhibits file after the commit. `ready_save` makes both ready, size guard
+      and joiner records included. `server_main::run` settles a finished save on its next turn. One
+      save runs at a time, and one that falls due meanwhile is asked for again. A world's first save
+      is written on the server's thread. So is every save whose result the caller needs: the last
+      one as the server stops, a Keep checkpoint, a role cut and a change to a Library shelf. Each of
+      those waits for a save under way first, so it knows every file that one wrote. In the
+      eight-hour run of 14 December 2026, with ten guests, the once-a-minute save made the server
+      miss its 50 ms slot 112 times.
+    - *Still on the game thread:* building and encoding the record, finishing a joiner stage an
+      earlier save left, and making a held Plan or an imported world's proof durable where
+      building the record needs it.
+    - *Who placed each block* is kept in cell order (`authorship::Cells`), so the record copies it.
+      Sorting every section again at each save took 24 to 36 ms for 2,000 sections with one cell
+      in eight placed by players.
+    - Tests: `background_save_tests.rs` (no disk wait on the game thread, play during a save, a stop
+      at every step of the writing, a failure after it landed, a thread that dies or can't start, the
+      bound), the `Background` and `Dedicated` routes in `joiner_stage_tests.rs`, the order lint in
+      `test_integration/save_guard.rs`, and on a local GPU
+      `test_game_harness/tests/background_save.rs`, `library_local.rs` and
+      `test_integration/handover_game.rs`.
+  - **Whoever touches a world's folder during a save waits for it** (2026-12-14,
+    `save_busy.rs`). Until then nothing in a process saved at the same time as
+    anything else, so a reader or writer that met the world's save lock was refused:
+    a first Satori was forgotten and a joining player turned away. A folder is marked
+    busy before a save thread starts and cleared when the mark is dropped, including
+    by a panic. `save_transaction::recover` and `write`, `save::read_world_meta` and
+    `save_fence::raise` wait for the mark first. The thread doing the save is exempt
+    and never waits for the game. Tests: `save_busy_tests.rs` and
+    `joiner_stage_tests::a_player_joining_during_a_save_is_admitted_with_what_it_saved`.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
     the lobby list (which shows only folders with a save to open and hides the

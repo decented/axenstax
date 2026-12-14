@@ -10,7 +10,7 @@ use crate::remote_client::RequestOutcome;
 use crate::world::World;
 use crate::{block, save};
 use glam::Vec3;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 mod measure;
 use measure::{Config, MINUTE, Run};
@@ -234,17 +234,62 @@ fn step(
     assert_eq!(hs.server.tick_counter, before + 1);
     if let Some(run) = run {
         run.record(hs, elapsed, laps, i32::from(VIEW));
+        // As `server_main::run`: the save is written beside the game.
+        if run.saving.is_some() {
+            settle_save(hs, run);
+        }
         if run.save_due() {
-            save_and_check(hs, run);
+            start_save(hs, run);
         }
         run.pace();
     }
 }
 
-fn save_and_check(hs: &HostedServer, run: &mut Run) {
+/// A save the server is writing, and the moment it holds.
+struct Saving {
+    started: Instant,
+    /// How long the game waited for it to start.
+    held: Duration,
+    clock: crate::sim_clock::SavedClock,
+    /// What the machines held, when this save is to be opened again in full.
+    machines: Option<Vec<u8>>,
+}
+
+fn saving(hs: &HostedServer, run: &Run) -> Saving {
+    // Avoid doubling the live world every minute. Check the complete first
+    // and hourly generations through the read-only opener, then boot the last.
+    let reopen = run.save_count() == 0 || (run.save_count() + 1).is_multiple_of(60);
+    Saving {
+        started: Instant::now(),
+        held: Duration::ZERO,
+        clock: hs.server.saved_clock(),
+        machines: reopen.then(|| machines(&hs.server.world)),
+    }
+}
+
+fn start_save(hs: &HostedServer, run: &mut Run) {
+    assert!(run.saving.is_none(), "a save took longer than a minute");
+    let mut saving = saving(hs, run);
     let at = Instant::now();
-    hs.server.try_save().expect("dedicated autosave");
-    let write = at.elapsed();
+    let (started, stages) = crate::save_transaction::rehearsal_timing::frame(|| hs.server.save_in_background());
+    saving.held = at.elapsed();
+    assert!(started && hs.server.background_save.borrow().is_some(), "written on a thread of its own");
+    eprintln!("hosted_soak save_start tick={} held_ms={:.3} stages={stages:?}", run.count(), saving.held.as_secs_f64() * 1000.0);
+    run.saving = Some(saving);
+}
+
+fn settle_save(hs: &HostedServer, run: &mut Run) {
+    let at = Instant::now();
+    hs.server.poll_background_save();
+    if hs.server.background_save.borrow().is_none() {
+        let saving = run.saving.take().expect("one under way");
+        check_save(run, saving, at.elapsed());
+    }
+}
+
+/// The save takes the moment it was started, however long it then took.
+fn check_save(run: &mut Run, saving: Saving, settle: Duration) {
+    let write = saving.started.elapsed();
     let at = Instant::now();
     let dir = save::world_dir(NAME);
     let bytes = std::fs::metadata(dir.join("world.dat")).unwrap().len();
@@ -252,18 +297,15 @@ fn save_and_check(hs: &HostedServer, run: &mut Run) {
         save::read_world_save_reporting(&std::fs::read(dir.join("world.dat")).unwrap()).unwrap();
     assert!(!partial, "dedicated save decoded only in part");
     assert_eq!(dat.seed, SEED);
-    assert_eq!(dat.authority_clock, Some(hs.server.saved_clock()));
-    // Avoid doubling the live world every minute. Check the complete first
-    // and hourly generations through the read-only opener, then boot the last.
-    let reopen = run.save_count() == 0 || (run.save_count() + 1).is_multiple_of(60);
-    if reopen {
+    assert_eq!(dat.authority_clock, Some(saving.clock));
+    if let Some(expected) = &saving.machines {
         let mut loaded = World::new();
         let (_, chunks) = save::load_world_writing_nothing(NAME, &mut loaded).unwrap();
         assert!(chunks > 0);
-        assert_eq!(machines(&loaded), machines(&hs.server.world));
+        assert_eq!(machines(&loaded), *expected);
     }
     let total = measure::dir_bytes(&dir);
-    run.saved(write, bytes, total, reopen, at.elapsed());
+    run.saved(write, saving.held + settle, bytes, total, saving.machines.is_some(), at.elapsed());
 }
 
 fn exercise(players: usize) {
@@ -289,6 +331,8 @@ fn exercise(players: usize) {
         0,
     ));
     town(&mut hs.server.world);
+    // As `server_main::run`, which saves before its first tick.
+    assert!(hs.server.save());
     let mut walkers = Vec::with_capacity(players);
     let mut warm = Traffic::default();
     for lane in 0..players {
@@ -343,7 +387,9 @@ fn exercise(players: usize) {
         traffic.crossings, traffic.drops, traffic.bytes, traffic.personal_updates
     );
     // Take the final recovery point outside the measured interval.
-    save_and_check(&hs, &mut run);
+    let last = saving(&hs, &run);
+    hs.server.try_save().expect("the server's last save");
+    check_save(&mut run, last, Duration::ZERO);
     let clock = hs.server.saved_clock();
     let expected = machines(&hs.server.world);
     drop((walkers, hs));

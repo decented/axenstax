@@ -520,9 +520,9 @@ fn every_writer_checks_before_its_first_destructive_step() {
     for (file, src, writer) in [
         ("save.rs", save_rs, "scrubbed_fork_saves"),
         ("save.rs", save_rs, "write_world_folder"),
-        ("save.rs", save_rs, "autosave_world_with"),
+        ("save.rs", save_rs, "ready_autosave"),
         ("save.rs", save_rs, "write_first_save"),
-        ("server.rs", server_rs, "try_save_sorted"),
+        ("server.rs", server_rs, "ready_save"),
         ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
@@ -533,6 +533,45 @@ fn every_writer_checks_before_its_first_destructive_step() {
                 assert!(check < at, "{file} {writer}: `{step}` runs before the save guard");
             }
         }
+    }
+    // An autosave is made ready, size guard and earlier joiner stage included, before it writes.
+    let b = body(save_rs, "autosave_world_with");
+    let ready = b.find("ready_autosave(").expect("autosave_world_with: no save guard");
+    for step in DESTRUCTIVE {
+        assert!(b.find(step).is_none_or(|at| ready < at), "autosave_world_with: `{step}` runs before the save guard");
+    }
+    let b = body(save_rs, "ready_autosave");
+    for step in ["save_transaction::write(", "before_commit("] {
+        assert!(!b.contains(step), "ready_autosave: `{step}` belongs to whoever writes it");
+    }
+    // A server's save, on either thread, is made ready first. The one written here waits for the one written there.
+    let b = body(server_rs, "try_save_sorted");
+    let ready = b.find("self.ready_save(").expect("try_save_sorted: no save guard");
+    assert!(b.find("finish_background_save()").expect("it waits for a save thread") < ready);
+    for step in DESTRUCTIVE {
+        assert!(b.find(step).is_none_or(|at| ready < at), "try_save_sorted: `{step}` runs before the save guard");
+    }
+    // So is the one a save thread writes, joiners' records included, before the thread starts.
+    let background = include_str!("../background_save.rs");
+    let b = body(background, "take");
+    assert!(b.find("ready_autosave(").unwrap() < b.find("joiner_rows").unwrap(), "rows are taken once settled");
+    for step in DESTRUCTIVE {
+        assert!(!b.contains(step), "take: `{step}` belongs on the save thread");
+    }
+    let b = body(background, "start_background_save");
+    let at = |step: &str| b.find(step).unwrap_or_else(|| panic!("start_background_save: no {step}"));
+    assert!(at("live_parts()?") < at("take(&") && at("take(&") < at("Running::start("));
+    // Whatever saves, leaves or hands over the world first waits for that thread.
+    for (src, entry, wait, next) in [
+        (include_str!("../world_exit.rs"), "save_live_world_sorted", "join_background_save()", "write_native_save("),
+        (include_str!("../world_exit.rs"), "leave_then", "finish_background_save()", "handover_on_leave()"),
+        (include_str!("../gameplay_attachment.rs"), "prepare_local_gameplay", "finish_background_save()", "confirm_durable("),
+        (include_str!("../handover_game.rs"), "begin_handover_with", "finish_background_save()", "prepare_local_gameplay()"),
+        (include_str!("../handover_game.rs"), "poll_handover", "finish_background_save()", "pump_handover_source("),
+    ] {
+        let b = body(src, entry);
+        let waits = b.find(wait).unwrap_or_else(|| panic!("{entry}: never waits for a save thread"));
+        assert!(waits < b.find(next).unwrap(), "{entry}: `{next}` runs during a save");
     }
     // `save_world_at` runs the read-only refusals and the recovery of a committed first save
     // first (they keep the last save as it is), then the guard, then its stale-chunk deletes.

@@ -10,8 +10,8 @@
 //! * **Identity.** [`AuthorKey`] is `Local(seat)` for a seat on this machine and
 //!   `Npub(bech32)` for a verified joiner (matching `PlotOwner`). A guest has no
 //!   key: its blocks are anonymous, like every block placed before this build.
-//! * **Store.** [`Authorship`]: per chunk, a sparse map from the cell (u16) to an
-//!   [`AuthorId`] (u16) into a world key table.
+//! * **Store.** [`Authorship`]: per chunk, the recorded cells (u16) in order, each with
+//!   an [`AuthorId`] (u16) into a world key table.
 //! * **One funnel.** The author entry of a cell goes on every
 //!   `World::set_placed` call (a break, a piston move, a falling block, and a
 //!   placement alike), and when a cell becomes AIR (`World::set_block`).
@@ -96,12 +96,50 @@ pub fn local_of(cell: u16) -> (usize, usize, usize) {
     (c % CHUNK_SIZE, c / (CHUNK_SIZE * CHUNK_SIZE), (c / CHUNK_SIZE) % CHUNK_SIZE)
 }
 
+/// One chunk's recorded cells, kept in cell order. A save copies them as they
+/// stand: sorting every chunk again at each autosave held the game up in a world
+/// with much building in it (Spec 02 §8.4).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Cells(Vec<(u16, AuthorId)>);
+
+impl Cells {
+    /// Where `cell` is, or where it belongs.
+    fn find(&self, cell: u16) -> Result<usize, usize> {
+        // A load, and a wall built row by row, mostly add at the end.
+        match self.0.last() {
+            Some(&(last, _)) if last >= cell => self.0.binary_search_by_key(&cell, |&(c, _)| c),
+            _ => Err(self.0.len()),
+        }
+    }
+
+    fn get(&self, cell: u16) -> Option<AuthorId> {
+        self.find(cell).ok().map(|i| self.0[i].1)
+    }
+
+    fn insert(&mut self, cell: u16, id: AuthorId) {
+        match self.find(cell) {
+            Ok(i) => self.0[i].1 = id,
+            Err(i) => self.0.insert(i, (cell, id)),
+        }
+    }
+
+    fn remove(&mut self, cell: u16) {
+        if let Ok(i) = self.find(cell) {
+            self.0.remove(i);
+        }
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(u16, AuthorId) -> bool) {
+        self.0.retain(|&(cell, id)| keep(cell, id));
+    }
+}
+
 /// The world's authorship table. Runtime form of [`SavedAuthorship`].
 #[derive(Clone, Debug, Default)]
 pub struct Authorship {
     keys: Vec<AuthorKey>,
     ids: AHashMap<AuthorKey, AuthorId>,
-    chunks: AHashMap<ChunkPos, AHashMap<u16, AuthorId>>,
+    chunks: AHashMap<ChunkPos, Cells>,
     /// Plan builds in progress: anchor position to the key of who started it.
     starters: AHashMap<(i32, i32, i32), Starter>,
     // Runtime only. A Stop offered for one job must never stop its replacement,
@@ -153,7 +191,7 @@ impl Authorship {
             return;
         };
         let map = self.chunks.entry(chunk).or_default();
-        if map.len() >= MAX_ENTRIES_PER_CHUNK && !map.contains_key(&cell) {
+        if map.0.len() >= MAX_ENTRIES_PER_CHUNK && map.get(cell).is_none() {
             return;
         }
         map.insert(cell, id);
@@ -162,8 +200,8 @@ impl Authorship {
     /// Drop the author of one cell (the clear funnel).
     pub fn clear_cell(&mut self, chunk: ChunkPos, cell: u16) {
         if let Some(map) = self.chunks.get_mut(&chunk) {
-            map.remove(&cell);
-            if map.is_empty() {
+            map.remove(cell);
+            if map.0.is_empty() {
                 self.chunks.remove(&chunk);
             }
         }
@@ -171,33 +209,33 @@ impl Authorship {
 
     /// The author of `cell`, if recorded.
     pub fn get(&self, chunk: ChunkPos, cell: u16) -> Option<&AuthorKey> {
-        let id = *self.chunks.get(&chunk)?.get(&cell)?;
+        let id = self.chunks.get(&chunk)?.get(cell)?;
         self.keys.get(id as usize)
     }
 
     /// Cells recorded in `chunk`.
     pub fn len_in_chunk(&self, chunk: ChunkPos) -> usize {
-        self.chunks.get(&chunk).map_or(0, |m| m.len())
+        self.chunks.get(&chunk).map_or(0, |m| m.0.len())
     }
 
     /// Total cells recorded (all chunks).
     #[cfg(test)]
     pub fn total(&self) -> usize {
-        self.chunks.values().map(|m| m.len()).sum()
+        self.chunks.values().map(|m| m.0.len()).sum()
     }
 
-    /// The recorded cells of one chunk, in no particular order.
+    /// The recorded cells of one chunk, in cell order.
     pub fn cells_in_chunk(&self, chunk: ChunkPos) -> impl Iterator<Item = (u16, AuthorId)> + '_ {
-        self.chunks.get(&chunk).into_iter().flat_map(|m| m.iter().map(|(&c, &a)| (c, a)))
+        self.chunks.get(&chunk).into_iter().flat_map(|m| m.0.iter().copied())
     }
 
     /// Drop every entry of `chunk` for which `keep(cell)` is false; returns how many went.
     pub fn retain_in_chunk(&mut self, chunk: ChunkPos, mut keep: impl FnMut(u16) -> bool) -> usize {
         let Some(map) = self.chunks.get_mut(&chunk) else { return 0 };
-        let before = map.len();
-        map.retain(|&cell, _| keep(cell));
-        let gone = before - map.len();
-        if map.is_empty() {
+        let before = map.0.len();
+        map.retain(|cell, _| keep(cell));
+        let gone = before - map.0.len();
+        if map.0.is_empty() {
             self.chunks.remove(&chunk);
         }
         gone
@@ -232,13 +270,13 @@ impl Authorship {
         let mut gone = 0usize;
         for pos in touched {
             let Some(map) = self.chunks.get_mut(&pos) else { continue };
-            let before = map.len();
-            map.retain(|&cell, a| {
+            let before = map.0.len();
+            map.retain(|cell, a| {
                 let (lx, _, lz) = local_of(cell);
-                !(*a == id && in_box(pos.0 * s + lx as i32, pos.2 * s + lz as i32))
+                !(a == id && in_box(pos.0 * s + lx as i32, pos.2 * s + lz as i32))
             });
-            gone += before - map.len();
-            if map.is_empty() {
+            gone += before - map.0.len();
+            if map.0.is_empty() {
                 self.chunks.remove(&pos);
             }
         }
@@ -306,7 +344,7 @@ impl Authorship {
         let mut seen: Vec<AuthorId> = Vec::with_capacity(cap);
         'outer: for chunk in chunks {
             let Some(map) = self.chunks.get(&chunk) else { continue };
-            for (&cell, &id) in map {
+            for &(cell, id) in &map.0 {
                 if seen.contains(&id) || !live(chunk, cell) {
                     continue;
                 }
@@ -339,7 +377,7 @@ impl Authorship {
             }
         };
         for map in self.chunks.values() {
-            for &id in map.values() {
+            for &(_, id) in &map.0 {
                 note(id);
             }
         }
@@ -347,17 +385,18 @@ impl Authorship {
             note(starter.id);
         }
         used.sort_unstable();
-        let remap = |id: AuthorId| -> AuthorId {
-            let key = &self.keys[id as usize];
-            used.binary_search(&key).expect("a used key is in the sorted table") as AuthorId
-        };
+        // One look-up per key, not per cell: a key is a string.
+        let table: Vec<AuthorId> = self
+            .keys
+            .iter()
+            .map(|key| used.binary_search(&key).map_or(AuthorId::MAX, |at| at as AuthorId))
+            .collect();
+        let remap = |id: AuthorId| table[id as usize];
         let mut chunks: Vec<(i32, i32, i32, Vec<(u16, AuthorId)>)> = self
             .chunks
             .iter()
             .map(|(&(cx, cy, cz), map)| {
-                let mut cells: Vec<(u16, AuthorId)> = map.iter().map(|(&c, &id)| (c, remap(id))).collect();
-                cells.sort_unstable();
-                (cx, cy, cz, cells)
+                (cx, cy, cz, map.0.iter().map(|&(c, id)| (c, remap(id))).collect())
             })
             .collect();
         chunks.sort_unstable_by_key(|c| (c.0, c.1, c.2));
@@ -451,8 +490,8 @@ impl SavedAuthorship {
             let to = (key == AuthorKey::Local(0)).then(|| table.intern(&mapped)).flatten();
             for map in table.chunks.values_mut() {
                 match to {
-                    Some(to) => map.values_mut().filter(|v| **v == id).for_each(|v| *v = to),
-                    None => map.retain(|_, v| *v != id),
+                    Some(to) => map.0.iter_mut().filter(|(_, v)| *v == id).for_each(|(_, v)| *v = to),
+                    None => map.retain(|_, v| v != id),
                 }
             }
             match to {
@@ -460,7 +499,7 @@ impl SavedAuthorship {
                 None => table.starters.retain(|_, v| v.id != id),
             }
         }
-        table.chunks.retain(|_, m| !m.is_empty());
+        table.chunks.retain(|_, m| !m.0.is_empty());
         *self = table.to_saved().unwrap_or_default();
     }
 }
@@ -857,6 +896,37 @@ mod tests {
             b.set((0, 0, 0), cell, Some(&AuthorKey::Local(0)));
         }
         assert_eq!(b.len_in_chunk((0, 0, 0)), 4096);
+    }
+
+    /// Placing, replacing and breaking in any order, against a plain sorted map.
+    #[test]
+    fn a_chunks_cells_stay_in_order_through_any_play() {
+        let mut a = Authorship::new();
+        let mut expected = std::collections::BTreeMap::new();
+        let at = (2, -1, 7);
+        let mut dice = 0x9E37_79B9_u32;
+        for step in 0..20_000 {
+            dice ^= dice << 13;
+            dice ^= dice >> 17;
+            dice ^= dice << 5;
+            let cell = (dice % 4096) as u16;
+            if dice & 0x3000_0000 == 0 {
+                a.clear_cell(at, cell);
+                expected.remove(&cell);
+            } else {
+                let seat = (dice >> 12) as u8 % 4;
+                a.set(at, cell, Some(&AuthorKey::Local(seat)));
+                expected.insert(cell, seat);
+            }
+            assert_eq!(a.get(at, cell), expected.get(&cell).map(|&seat| AuthorKey::Local(seat)).as_ref(), "{step}");
+        }
+        a.retain_in_chunk(at, |cell| cell % 3 != 0);
+        expected.retain(|cell, _| cell % 3 != 0);
+        assert_eq!(a.len_in_chunk(at), expected.len());
+        let saved = a.to_saved().unwrap();
+        let cells: Vec<_> = saved.chunks[0].3.iter().map(|&(cell, id)| (cell, saved.keys[id as usize].clone())).collect();
+        assert_eq!(cells, expected.into_iter().map(|(cell, seat)| (cell, AuthorKey::Local(seat))).collect::<Vec<_>>());
+        assert_eq!(Authorship::from_saved(&saved).to_saved(), Some(saved));
     }
 
     #[test]

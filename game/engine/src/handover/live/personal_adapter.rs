@@ -337,6 +337,8 @@ fn scan_bound_in(directory: &Path, imported_only: bool) -> Result<bool, String> 
 /// Generic archives/forks omit proofs and participant files. Keep the complete
 /// world directory for backup until a proof-preserving copy format exists.
 pub(crate) fn generic_copy_guard(world: &Path) -> Result<(), String> {
+    // A save under way has records staged, which would read as a refusal.
+    crate::save_busy::wait(world);
     if proof(world)?.is_some() || scan_bound_records(world, false)? {
         return Err("This transferred world cannot use archive/profile export or Fork. Copy the complete world directory to keep its authority and saved players.".into());
     }

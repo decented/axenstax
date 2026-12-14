@@ -2,6 +2,7 @@
 //! Only the disposable child can arm a cut. All inspection between processes
 //! is read-only, preserving the exact directory the next opener will see.
 use super::*;
+use crate::background_save;
 use crate::player_slot::PlayerSlot;
 use crate::save_transaction::{Cut, PROCESS_LOSS};
 use crate::world_open::{self, AutosavePolicy, OpenedFrom, OpenedWorld};
@@ -34,17 +35,48 @@ fn stop() -> ! {
 
 // The client uses a different save policy from the server. Adapt this one
 // local seat to its real writers, retaining the authority clock and Plan rows.
-fn write(h: &TestHost, manual: bool) {
-    let s = &h.server;
-    let player = &s.players[0];
+fn seat(h: &TestHost) -> PlayerSlot {
+    let player = &h.server.players[0];
     let mut slot = PlayerSlot::new(0, player.player.pos, 1.0);
     slot.inventory = player.inventory.clone();
     slot.hotbar_slot = player.hotbar_slot;
     slot.combat.health = player.combat.health;
     slot.combat.hunger = player.combat.hunger;
+    slot
+}
+
+fn write(h: &TestHost, manual: bool) {
+    let s = &h.server;
+    let slot = seat(h);
     let quests = crate::quest_npcs::capture(s.world.quest_scope, &s.ecs).unwrap();
     let writer = if manual { save::save_world_superseding_autosave } else { save::autosave_world };
     writer(FOLDER, &s.world, &[slot], SEED, &[], &[], quests.as_ref(), Some(&s.saved_clock())).unwrap();
+}
+
+/// The autosave as the game runs it: one moment taken, then written on a thread
+/// of its own, which loses the process at `cut`. This thread plays on until then,
+/// and nothing it does may be found afterwards.
+fn autosave_while_playing(h: &mut TestHost, cut: Cut) {
+    let s = &h.server;
+    let mut parts = background_save::tests::parts();
+    parts.quest_world = crate::quest_npcs::capture(s.world.quest_scope, &s.ecs).unwrap();
+    parts.clock = s.saved_clock();
+    let job = background_save::take(FOLDER, &s.world, &[seat(h)], SEED, &parts, None).unwrap().expect("a small world");
+    background_save::tests::first_on_the_save_thread(move || PROCESS_LOSS.set(Some((cut, stop))));
+    let running = background_save::Running::start(job).unwrap();
+    let cells = [EARLY, LATE, NEW].map(cell);
+    for turn in 0.. {
+        for (x, y, z) in cells {
+            let block = if turn % 2 == 0 { block::OAK_PLANKS } else { block::AIR };
+            h.server.world.set_block(x, y, z, block);
+            h.server.world.set_placed(x, y, z, block != block::AIR);
+        }
+        h.server.world.total_ticks += 1;
+        if running.is_over() {
+            break;
+        }
+    }
+    let _ = running.finish();
 }
 
 fn baseline() {
@@ -155,8 +187,12 @@ pub(super) fn exercise(action: &str) {
     h.server.players[0].hotbar_slot = 2;
     h.server.world.total_ticks += 1;
     check_generation(&h, true, count);
-    PROCESS_LOSS.set(Some((cut, stop)));
-    write(&h, manual);
+    if manual {
+        PROCESS_LOSS.set(Some((cut, stop)));
+        write(&h, true);
+    } else {
+        autosave_while_playing(&mut h, cut);
+    }
     panic!("save did not stop at {step}");
 }
 
