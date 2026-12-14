@@ -18,7 +18,7 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 KIT="${KIT:-$HERE/../../../forgesworn/nostr-release-kit}"
-KIT_REV="1c16b3e49433e635263b73e0efd600e8fbe647b3"
+KIT_REV="abaa7156233f8a6951a7fe2a06f23956b5ee2050"
 [ -f "$KIT/tools/publish-release.mjs" ] || { echo "ERROR: nostr-release-kit not found at $KIT (set KIT)" >&2; exit 1; }
 KIT_HEAD="$(git -C "$KIT" rev-parse HEAD 2>/dev/null || true)"
 [ "$KIT_HEAD" = "$KIT_REV" ] || { echo "ERROR: $KIT is at ${KIT_HEAD:-?}, this script pins nostr-release-kit $KIT_REV (git -C \"$KIT\" checkout $KIT_REV)" >&2; exit 1; }
