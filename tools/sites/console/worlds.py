@@ -443,7 +443,12 @@ def _install(world_id: str, axeworld_bytes: bytes) -> tuple[bool, str | None]:
             shutil.rmtree(superseded, ignore_errors=True)
             if published.exists():
                 os.replace(published, superseded)
-            os.replace(staging, published)
+            try:
+                os.replace(staging, published)
+            except OSError:
+                if superseded.exists():
+                    os.replace(superseded, published)
+                raise
             _sync(parent)
             shutil.rmtree(superseded, ignore_errors=True)
             return True, None

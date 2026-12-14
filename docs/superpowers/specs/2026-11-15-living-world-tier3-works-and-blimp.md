@@ -1110,7 +1110,8 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
 - **The joined wire (S9-9).** `PlaceView.works: [Option<WorkView>; 4]` (by Work id − 1: the stone, a state code,
   per-viewer flags; no name, key, count or progress); packet 85 (`WorkRequest` with a fresh `opening` at each
   open, `WorkReply` with labels only, at most 8 KiB, only to the asker, refreshed at most once per 20 ticks per
-  seat); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
+  seat; of the windows a seat opens in one tick the first 4 are read and the rest are answered with no body,
+  `works_wire::OPENS_PER_TICK`, because a stone's window prices a whole stage); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
   `HangRibbon` served, `Pick` and `BuildStage` served since protocol 121 (`NotYet` until then, and still on a sleeping
   host), and `RaiseAgain` refused (`NotAgain`); a joined hold is
   bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);

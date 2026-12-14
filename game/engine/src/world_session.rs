@@ -6,7 +6,7 @@
 //! `.<folder>.lock`, which a save holds only while it writes, and outside the folder, so
 //! deleting the world doesn't remove a file somebody holds. A world a home Keep has run
 //! already has a lock of its own (`keep_world::LOCK_FILE`); that one is taken instead, so
-//! no world ever has two. The operating system lets go when the process ends, however it
+//! the game never holds two. A starting Keep takes both ([`open_for_keep`]). The operating system lets go when the process ends, however it
 //! ends. The file stays, empty.
 use crate::handover::live::world_lock::{self, LiveLock, LockError};
 use std::path::{Path, PathBuf};
@@ -25,6 +25,10 @@ fn lock_path(dir: &Path) -> PathBuf {
     if keep.is_file() {
         return keep;
     }
+    session_path(dir)
+}
+
+fn session_path(dir: &Path) -> PathBuf {
     let root = dir.parent().unwrap_or(Path::new("."));
     let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     root.join(format!(".{}.session", dir.file_name().unwrap_or_default().to_string_lossy()))
@@ -38,8 +42,11 @@ pub(crate) fn open(dir: &Path) -> Result<WorldSession, String> {
         // The first world of all. A failure shows below.
         let _ = std::fs::create_dir_all(root);
     }
-    let path = lock_path(dir);
-    match world_lock::acquire_session(&path) {
+    hold(&lock_path(dir))
+}
+
+fn hold(path: &Path) -> Result<WorldSession, String> {
+    match world_lock::acquire_session(path) {
         Ok(lock) => Ok(WorldSession(Some(lock))),
         Err(LockError::HeldElsewhere) => Err(OPEN_ELSEWHERE.to_owned()),
         Err(why) => {
@@ -47,6 +54,12 @@ pub(crate) fn open(dir: &Path) -> Result<WorldSession, String> {
             Ok(WorldSession(None))
         }
     }
+}
+
+/// What a home Keep holds beside its own lock, taken before it: a game that opened this world before any Keep had run it
+/// holds only `.<folder>.session`, and the Keep's new lock file would not show that.
+pub(crate) fn open_for_keep(dir: &Path) -> Result<WorldSession, String> {
+    hold(&session_path(dir))
 }
 
 #[cfg(test)]
@@ -160,5 +173,15 @@ mod tests {
         assert!(keep.try_lock().is_err(), "a Keep can't start on a world open here");
         drop(held);
         assert!(!save::worlds_root().join(".w.session").exists());
+        drop(keep);
+
+        // The other way round: the game is in a world no Keep has run, so there is no lock file of the Keep's to meet.
+        saved("new to keeps");
+        let dir = world_dir("new to keeps");
+        let game = ChildHolder::hold_session(&dir);
+        assert_eq!(open_for_keep(&dir).err().as_deref(), Some(OPEN_ELSEWHERE));
+        assert!(!dir.join(crate::keep_world::LOCK_FILE).exists(), "and the Keep leaves no lock file behind");
+        game.kill();
+        assert!(open_for_keep(&dir).is_ok());
     }
 }

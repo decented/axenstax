@@ -3548,7 +3548,9 @@ against the slice before allocating.
   - **The console reads and replaces a world between saves** (2026-12-14,
     `tools/sites/console/worlds.py`). An export holds the engine's save lock
     (`.<folder>.lock`) while it reads the files and packs them after letting go. It waits up
-    to 10 seconds for a save, and refuses (HTTP 409) a folder with an undo journal or a first
+    to 10 seconds for a save. An autosave that meets the export fails and comes round again;
+    the save a server or Keep makes as it stops has no next time, so it waits for the lock for
+    up to 30 seconds (`save_transaction::last_save`). The export refuses (HTTP 409) a folder with an undo journal or a first
     save's `chunks.new/` still to be published, as its files are not one whole save. It
     never creates the lock file, which could end up owned by a user the engine can't share
     it with. A publish makes every staged file and folder durable, swaps the folders under
@@ -3571,8 +3573,9 @@ against the slice before allocating.
     world's folder, before it opens a world of its own, and lets go once it has left it; the
     dedicated server holds it until it exits. It is separate from `.<folder>.lock`, which a
     save holds only while it writes. A world a Keep has run is held by the Keep's own
-    `.keep-world.lock` instead, so no world has two. Both are only ever tried, never waited
-    for, and the session's is always taken first. The operating system lets go when a process
+    `.keep-world.lock` instead. A Keep that starts takes the session lock first and then its
+    own, so a game already in a world no Keep has run keeps it out. Both are only ever tried,
+    never waited for, and the session's is always taken before a save's. The operating system lets go when a process
     ends, so a crash leaves nothing to clear up. A second copy is refused with *"This world
     is open in another copy of the game, or on a server, on this device. Close it there
     first, then try again."*; so is a delete, rename, fork or export from the lobby, and the

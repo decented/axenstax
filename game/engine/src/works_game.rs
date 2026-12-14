@@ -191,7 +191,7 @@ impl GameState {
                     .works
                     .at_stone(w.holder.stone)
                     .and_then(|at| crate::works::raise::view(&self.world, at, self.tick_counter, &self.works_seat_bodies())),
-                note: w.note,
+                note: w.note.or((r.under_way() && self.world.places.creative).then_some(crate::works_ui::CREATIVE_WAITS)),
             },
             None => StoneView::Choose {
                 choices: w

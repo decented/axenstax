@@ -10,7 +10,7 @@ Up to **4 players** on one screen, each with their own viewport, their own inven
 
 A 3rd player presses A → 2×2 grid layout. A 4th → fills the bottom-right quadrant.
 
-If a controller disconnects mid-game, that player freezes in place. Reconnect the same controller → they resume. The split layout stays.
+If a controller disconnects mid-game, the game pauses for everyone. Reconnect the same controller and carry on. The split layout stays.
 
 ## Layouts
 

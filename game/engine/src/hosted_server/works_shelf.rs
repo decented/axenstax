@@ -84,8 +84,9 @@ impl HostedServer {
             _ => ItemNote::LookAgain,
         })?;
         if self.saves_its_own_world() {
+            let began = std::time::Instant::now();
             let saved = self.server.save_landed();
-            self.plan_uploads.shelf_saved(now);
+            self.plan_uploads.shelf_saved(now, began.elapsed());
             if let Err(why) = saved {
                 log::error!("A drawing stays on its Library's shelf: the world was not saved: {why}");
                 library_shelf::put_back(&mut self.server.world, taken);

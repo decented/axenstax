@@ -46,10 +46,17 @@ fn work_lines(world: &crate::world::World, at: usize, raw: Option<&WorkKey>) -> 
     if !w.under_way() {
         lines.push("Raised.".to_string());
     }
-    if let Some(k) = crate::works::sockets::view_joined(world, at, raw) {
+    let (keystones, garden) = (crate::works::sockets::view_joined(world, at, raw), crate::works::garden::view(world, at));
+    if w.under_way() && world.places.creative {
+        lines.push(crate::works_ui::CREATIVE_WAITS.to_string());
+    }
+    if w.under_way() && keystones.is_none() && garden.is_none() && let Some(line) = crate::works_ui::paper_line(w.id, w.stage) {
+        lines.push(line.to_string());
+    }
+    if let Some(k) = keystones {
         lines.extend(crate::works_ui::keystone_lines(&k));
     }
-    if let Some(g) = crate::works::garden::view(world, at) {
+    if let Some(g) = garden {
         lines.push(crate::works_ui::garden_line(&g));
     }
     (def.name.clone(), lines)

@@ -231,6 +231,8 @@ fn a_work_needs_a_town_place_and_a_member() {
     let mut w = site_world(far);
     w.places.places.clear();
     assert_eq!(check(&w, far), Err(SiteRefusal::NoPlace), "no Place");
+    w.pace = 0;
+    assert_eq!(check(&w, far), Err(SiteRefusal::NoPace), "and never one in a world with no turn");
     // A Removed Place is no Place.
     let mut w = site_world(s);
     w.places.remove_place(PLACE, 1);

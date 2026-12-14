@@ -233,6 +233,11 @@ pub(crate) fn end(ctx: &Context, seat: usize) {
     });
 }
 
+/// Is this window being drawn for a seat with a pad?
+pub(crate) fn driving(ui: &Ui) -> bool {
+    ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Option<Now>>(now_id()).is_some())
+}
+
 /// Inside the window's scroll area: move it with the right stick.
 pub(crate) fn scroll(ui: &Ui) {
     let by = ui.ctx().data_mut(|d| d.get_temp_mut_or_default::<Option<Now>>(now_id()).as_ref().map_or(0.0, |n| n.frame.scroll));

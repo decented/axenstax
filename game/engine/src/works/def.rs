@@ -250,10 +250,15 @@ pub fn fits_world(id: u8, stone: (i32, i32, i32)) -> bool {
     (0..3).all(|i| s[i] + i64::from(r.min[i]) >= low[i] && s[i] + i64::from(r.max[i]) <= high[i])
 }
 
-/// A bundled stage Plan by name, parsed.
+/// A bundled stage Plan by name. Each is parsed once: a stone's window reads its stage's price every time it opens.
 pub fn stage_plan(name: &str) -> Option<crate::plan::PlanData> {
-    let (_, json) = STAGE_PLAN_SOURCES.iter().find(|(n, _)| *n == name)?;
-    serde_json::from_str::<crate::plan_registry::BundledPlan>(json).ok().map(|b| b.plan)
+    static PLANS: LazyLock<Vec<(&str, Option<crate::plan::PlanData>)>> = LazyLock::new(|| {
+        STAGE_PLAN_SOURCES
+            .iter()
+            .map(|(n, json)| (*n, serde_json::from_str::<crate::plan_registry::BundledPlan>(json).ok().map(|b| b.plan)))
+            .collect()
+    });
+    PLANS.iter().find(|(n, _)| *n == name)?.1.clone()
 }
 
 #[cfg(test)]

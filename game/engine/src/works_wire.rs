@@ -546,12 +546,17 @@ impl OpenWork {
     }
 }
 
+/// How many windows one seat has read for it in a tick. Nobody opens more by hand, even after a lost connection.
+pub const OPENS_PER_TICK: u8 = 4;
+
 /// What the authority keeps per joiner connection: its one open view, the highest `opening` taken and the offer
 /// counter. Reset (`Default`) wherever the Hearth slot is, so a new connection starts again.
 #[derive(Debug, Default)]
 pub struct WorkSlot {
     open: Option<OpenWork>,
     highest: u32,
+    /// The last tick an `Open` was taken in, and how many it took.
+    opened: (u64, u8),
     offers: u32,
     sites: Option<SiteVerdicts>,
 }
@@ -622,6 +627,15 @@ impl WorkSlot {
         self.highest = opening;
         self.open = None;
         true
+    }
+
+    /// May the `Open` just taken at `tick` be read ([`OPENS_PER_TICK`])? Past that it is answered with no body.
+    pub fn open_due(&mut self, tick: u64) -> bool {
+        if self.opened.0 != tick {
+            self.opened = (tick, 0);
+        }
+        self.opened.1 = self.opened.1.saturating_add(1);
+        self.opened.1 <= OPENS_PER_TICK
     }
 
     /// The `Open` taken is answered with a body; returns the offer number it carries.
@@ -992,6 +1006,9 @@ mod tests {
         assert!(s.refresh_due(120));
         assert!(!s.push_window_open(119) && s.push_window_open(120));
         assert!(!s.take_open(1), "an opening at or below the highest is ignored");
+        let mut many = WorkSlot::default();
+        assert_eq!((0..10).filter(|_| many.open_due(7)).count(), usize::from(OPENS_PER_TICK), "a tick reads a few windows");
+        assert!(many.open_due(8), "and the next tick reads again");
         assert!(s.names_open(t, 1) && !s.names_open(t, 2) && !s.names_open(WorkTarget::Plaque([0, 0, 0]), 1));
         assert!(s.offer_stands(1, offer) && !s.offer_stands(1, offer + 1) && !s.offer_stands(2, offer));
         // New keys behind the slots make a new offer; the old one stops standing.

@@ -661,6 +661,21 @@ fn join_another(s: &mut Seat, tag: usize) -> Another {
     Another { rc: joiner.rc, key, dir: root(&format!("joined-shelf-many-{tag}")), leaving: None, said: None }
 }
 
+/// A big world's save takes a while, so its shelves wait longer for the next one.
+#[test]
+fn a_slow_save_keeps_the_shelves_waiting_longer() {
+    use super::plan_upload::{PlanUploads, SHELF_SAVE_TICKS, shelf_wait};
+    let ms = std::time::Duration::from_millis;
+    assert_eq!(shelf_wait(ms(5)), SHELF_SAVE_TICKS);
+    assert_eq!(shelf_wait(ms(50)), SHELF_SAVE_TICKS);
+    assert_eq!(shelf_wait(ms(500)), 200);
+    let mut uploads = PlanUploads::default();
+    uploads.shelf_saved(100, ms(0));
+    uploads.shelf_save_took = ms(500);
+    assert!(!uploads.shelf_may_save(299));
+    assert!(uploads.shelf_may_save(300));
+}
+
 /// Every save a shelf asks for writes the world, so the whole server makes one in 20 ticks at most, however many ask.
 /// Signed drawings wait their turn and all get there; a press to take one down is told to wait, and costs nothing.
 #[test]

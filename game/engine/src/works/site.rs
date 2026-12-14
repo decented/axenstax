@@ -47,6 +47,8 @@ pub enum SiteRefusal {
     OneUnderWay,
     /// This Work was already chosen in the Place (each Work is raised once in a Place).
     AlreadyRaised,
+    /// The world has no turn (`World::pace` 0), so it holds no places and never will.
+    NoPace,
     /// A chunk column under the footprint or the ring is not loaded.
     Unloaded,
     /// A footprint cell is not replaceable, or a ring column stands above `b + 1`.
@@ -60,6 +62,7 @@ impl SiteRefusal {
             SiteRefusal::NeedsAlwaysOn => "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server.",
             SiteRefusal::HighGround => "It needs high ground.",
             SiteRefusal::RoomAbove => "It needs room above.",
+            SiteRefusal::NoPace => "No Great Work can begin in this world, because it has no pace. You pick a pace when you make a new Survival world.",
             SiteRefusal::NoPlace => "A Great Work is begun in a place.",
             SiteRefusal::NotTown => "A Great Work is begun when the place is a Town.",
             SiteRefusal::NotMember => "Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
@@ -242,8 +245,11 @@ pub fn check_place(world: &World, def: &WorkDef, stone: Cell, standing: &AuthorK
     Ok(Site { place: place.key, incarnation: place.incarnation })
 }
 
-/// The whole rule, cheapest first: the Keep, height and room, then the Place, then loading and clear ground.
+/// The whole rule, cheapest first: a world with a turn, the Keep, height and room, then the Place, then loading and clear ground.
 pub fn check(world: &World, registry: &BlockRegistry, def: &WorkDef, stone: Cell, standing: &AuthorKey) -> Result<Site, SiteRefusal> {
+    if world.pace == 0 {
+        return Err(SiteRefusal::NoPace);
+    }
     check_always_on(world, def)?;
     check_height(def, stone.1)?;
     let site = check_place(world, def, stone, standing)?;

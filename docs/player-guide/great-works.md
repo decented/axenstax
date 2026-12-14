@@ -182,7 +182,7 @@ and need 12 clear above the ground. Leave two blocks clear all round so people c
 
 1. Read the price at the Cornerstone. When the Town supplies the wood and cobblestone, bring
    64 sandstone, 60 glass, 35 Blue Wallpaper and two Keystones. Use **Build** to set the blue blocks
-   into the walls. Applying wallpaper by hand can paint the face you touch.
+   into the walls. By hand, the first Use papers the wall you touch. Use it again on the same face to set the block.
 2. After the Arcade, stand to the south facing the middle arch. Look just above the sandstone surround
    on either side. Aim into the gaps at the cobblestone behind them. Set one Keystone each or wait for
    a village hand to help with the second.
@@ -222,7 +222,8 @@ of its own, so lay the one you want, level with the ground outside, before you b
 | Total | 583 | 105 | 84 | 29 | 119 | 24 | 2 |
 
 1. Read the price at the Cornerstone. When the Town supplies the wood and stone, bring 119 glass, the 24 Wallpaper,
-   2 Lanterns and two Keystones.
+   2 Lanterns and two Keystones. Use **Build** to set the books. If you lay them by hand, the first Use papers the
+   wall you touch. Use the wallpaper again on the same face to set the block.
 2. After the reading room, stand outside facing the door. There is a gap at eye level on each side of it. Set one
    Keystone each, or set one yourself and wait for a villager's hand to help with the other.
 3. Build the roof, then the lantern, and gather at the **Cornerstone** in the middle of the hall. Hold Use. Two hands

@@ -550,3 +550,23 @@ fn a_dedicated_save_shares_one_wait_between_changes_scattered_over_a_large_world
     };
     assert_eq!(waits(BATCH as i32), waits(1));
 }
+
+/// A console's export holds the world's save lock while it reads. An autosave comes round again, so it fails at once;
+/// the save a server makes as it stops waits for the export to finish.
+#[test]
+fn a_stopping_servers_last_save_waits_for_whoever_is_reading_the_world() {
+    let _g = save::WorldsRootGuard::new("last-save-waits");
+    let mut w = previous("w");
+    edit(&mut w);
+    let held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("nobody is saving");
+    assert!(write_as("w", &w, Target::Dedicated).unwrap_err().contains("world save in progress"));
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    last_save(|| write_as("w", &w, Target::Dedicated)).expect("saved once the reader let go");
+    reader.join().unwrap();
+    assert_eq!(loaded("w", Target::Dedicated).total_ticks, w.total_ticks);
+    let _held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("let go again");
+    assert!(write_as("w", &w, Target::Dedicated).is_err(), "and only that one save waits");
+}

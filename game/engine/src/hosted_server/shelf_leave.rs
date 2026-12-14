@@ -133,19 +133,19 @@ impl HostedServer {
             library_shelf::limits::merge_mark_row(world, &admitted).map_err(no)?;
         }
         let outcome = match proof::leave(world, &self.server.ecs, &library, &admitted.plan, persona, &p.nonce, &sig) {
-            Ok(left) => match self.server.save_landed() {
-                Ok(()) => {
-                    self.plan_uploads.shelf_saved(self.server_tick);
+            Ok(left) => {
+                let began = std::time::Instant::now();
+                let saved = self.server.save_landed();
+                self.plan_uploads.shelf_saved(self.server_tick, began.elapsed());
+                if let Err(why) = saved {
+                    log::error!("A drawing was not left in its Library: the world was not saved: {why}");
+                    library_shelf::withdraw(&mut self.server.world, left);
+                    ShelfRefusal::NotSaved
+                } else {
                     library_shelf::settle(&mut self.server.world, left);
                     return Ok(());
                 }
-                Err(why) => {
-                    log::error!("A drawing was not left in its Library: the world was not saved: {why}");
-                    self.plan_uploads.shelf_saved(self.server_tick);
-                    library_shelf::withdraw(&mut self.server.world, left);
-                    ShelfRefusal::NotSaved
-                }
-            },
+            }
             Err(why) => why,
         };
         match before {

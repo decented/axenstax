@@ -1340,7 +1340,7 @@ Wire and order: Spec 04 §4.2l. The rules: Spec W §3.7a.
   nonce are the host's word: a dishonest host could keep the drawing somewhere the player did not mean, in a world it
   already runs, and it already holds the body it was sent.
 - **Saves are paid for.** Leaving and taking down each write the world, so each costs a token from the seat's upload bucket
-  (6, one back every 200 ticks), and the whole server's shelves save at most once in 20 ticks, however many seats ask. A
+  (6, one back every 200 ticks), and the whole server's shelves save at most once in 20 ticks, or in twenty times the last such save's length if that is longer, however many seats ask. A
   failed save counts. A drawing waiting for its signature counts against
   the host's 4 MiB, and for at most 200 ticks.
 - **One visitor cannot fill the world** (2026-12-14, Spec W §3.7a "The limits"). One persona may fill half of a shelf. The

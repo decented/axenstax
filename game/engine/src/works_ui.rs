@@ -122,6 +122,17 @@ pub(crate) fn site_hint(id: u8, stage: u8) -> Option<&'static str> {
     }
 }
 
+/// Beside a stage whose Plan sets wallpaper, for whoever lays it by hand: the first Use papers the face (`game_loop`'s
+/// wallpaper rule), and the next on that papered face places the block the stage counts.
+pub(crate) fn paper_line(id: u8, stage: u8) -> Option<&'static str> {
+    let name = crate::works::def::work(id)?.stages.get(usize::from(stage))?.plan.as_deref()?;
+    let papers = crate::works::def::stage_plan(name)?.cells.iter().any(|c| crate::block::is_wallpaper(c.block_id));
+    papers.then_some("By hand, wallpaper first papers the wall you touch. Use it again on the same face to set the block.")
+}
+
+/// Under a Work that is under way in a Creative world (`works::phase::runs_here`).
+pub(crate) const CREATIVE_WAITS: &str = "Great Works wait while this world is in Creative.";
+
 /// The Keystones step's lines (S9-5, fix round): how many of the Work's sockets are set (a number about the Work, never
 /// about a person), the person-or-villager rule, a socket that needs clearing, and a villager hand only when the
 /// viewing seat can use it (`KeystonesView::hand_ready`).
@@ -330,8 +341,8 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
             ui.label(format!("Chosen on day {chosen_day}."));
             if !raised && let Some(line) = site_hint(*id, *stage) {
                 ui.label(line);
-                if *id == crate::works::def::AQUEDUCT && *stage > 0 && build.is_some() {
-                    ui.label("Use the Cornerstone build to set the blue blocks. By hand, Blue Wallpaper can paint the face instead.");
+                if keystones.is_none() && garden.is_none() && raise.is_none() && let Some(line) = paper_line(*id, *stage) {
+                    ui.label(line);
                 }
             }
             if let Some(def) = crate::works::def::work(*id) {
@@ -379,6 +390,9 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
                     for line in raise_lines(r) {
                         ui.label(line);
                     }
+                    if window_pad::driving(ui) {
+                        ui.label("Sneaking stays on until you press the right stick again. Turn it off before you hold Use.");
+                    }
                 }
             }
             if let Some(n) = note {
@@ -398,6 +412,19 @@ mod tests {
             egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, needle)),
             _ => None,
         }
+    }
+
+    /// Every stage whose Plan sets wallpaper says what laying it by hand does, and no other stage does.
+    #[test]
+    fn the_stages_with_wallpaper_say_how_to_lay_it_by_hand() {
+        use crate::works::def::{AQUEDUCT, LIBRARY, LIGHTHOUSE, STATION};
+        let said = |id: u8| (0..4).filter(|&stage| paper_line(id, stage).is_some()).collect::<Vec<u8>>();
+        assert_eq!((said(AQUEDUCT), said(LIBRARY)), (vec![1, 2], vec![0]));
+        assert!(said(LIGHTHOUSE).is_empty() && said(STATION).is_empty());
+        assert!(paper_line(LIBRARY, 0).unwrap().len() <= crate::works_wire::LINE_LEN, "a joiner reads it whole");
+        assert!(CREATIVE_WAITS.len() <= crate::works_wire::LINE_LEN);
+        let no_pace = crate::works::site::SiteRefusal::NoPace.line();
+        assert!(no_pace.len() <= crate::works_wire::LINE_LEN, "{}", no_pace.len());
     }
 
     /// The window opens at its full height: the list of every Work, in the right half of a split screen,

@@ -10,7 +10,7 @@ use crate::GameState;
 
 impl GameState {
     /// Local seat `pidx` leaves the Master in bag slot `at` on this world's own shelf: proved, saved, and only then there.
-    pub(super) fn leave_drawing_here(&mut self, pidx: usize, library: &Library, at: usize) -> Result<(), ShelfRefusal> {
+    pub(crate) fn leave_drawing_here(&mut self, pidx: usize, library: &Library, at: usize) -> Result<(), ShelfRefusal> {
         let owner = crate::plan_tables::seat_owner(pidx);
         let crate::persona_store::Owner::Persona(persona) = owner else { return Err(ShelfRefusal::NotYours) };
         let root = crate::data_dir::data_root();
@@ -42,7 +42,7 @@ impl GameState {
     }
 
     /// This world's owner takes the drawing of `design` down. What to tell them.
-    pub(super) fn take_drawing_down_here(&mut self, library: &Library, design: &[u8; 32]) -> &'static str {
+    pub(crate) fn take_drawing_down_here(&mut self, library: &Library, design: &[u8; 32]) -> &'static str {
         match library_shelf::take_down(&mut self.world, library.at, design, library_shelf::Remover::Owner) {
             Err(why) => why.words(),
             Ok(taken) => match self.save_live_world_landed() {
