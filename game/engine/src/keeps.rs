@@ -46,7 +46,7 @@ pub const NOT_A_KEEP_LINK: &str = "That isn't a Keep invite link.";
 pub const UNREACHABLE: &str = "Couldn't reach that Keep. The invite may have been used, expired or revoked, or the Keep is offline.";
 
 /// What Add a friend says to a pasted Keep link.
-pub const NOT_A_FRIEND_LINK: &str = "That's a Keep invite link. Paste it into Join Game instead.";
+pub const NOT_A_FRIEND_LINK: &str = "That's a Keep invite link. Open Play together and paste it under Join a game instead.";
 
 /// The question before a Keep that is not in My Keeps is dialled for the first time.
 pub const CONFIRM_TITLE: &str = "Join this Keep?";

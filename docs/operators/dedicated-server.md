@@ -90,12 +90,11 @@ Update later with `docker compose pull && docker compose up -d`.
 > account or token. They're rebuilt by the `publish-server-image.yml` workflow
 > (manual dispatch). You only need path **B** if you want to build from source.
 
-> **Protocol version warning.** The current game is **protocol v64**
-> (`PROTOCOL_VERSION` in `game/engine/src/protocol.rs`). The published `latest`
-> image was built **before v64**, so a current client will be refused with a
-> protocol-mismatch error when it joins it. Until the image is republished, build
-> from source (path **B**) so the server and clients match. The image you run is
-> built for one protocol version only; clients and server must be on the same one.
+> **Protocol version warning.** A server and everyone who joins it must be on the
+> same protocol version. Axe'n'Stax 0.6.0 is **protocol 121** (`PROTOCOL_VERSION` in
+> `game/engine/src/protocol.rs`). The published `latest` image can be older than the
+> game. If it is, joining fails with a protocol-mismatch error: build from source
+> (path **B**) at the same release as the game.
 
 ### B. Build from source *(developers)*
 
@@ -127,8 +126,9 @@ after any engine change.
 
 - **Web:** not supported. The browser build is an anonymous, offline sandbox with
   no multiplayer; only the native app joins servers.
-- **Native:** in the lobby choose **Join Game** and enter `ws://BOX:6767` (the Join
-  dialog accepts `ws://` / `wss://` URLs as well as the legacy `ip:port` form).
+- **Native:** on the first screen open **Play together** and, under **Join a game**, put
+  `ws://BOX:6767` in the **Room code** box and press **Connect** (it accepts `ws://` and
+  `wss://` URLs as well as the legacy `ip:port` form).
 
 > **Plain `ws://` is unencrypted.** The quick-start `ws://BOX:6767` socket carries
 > everything in clear text, including the sign-in auth event a signed-in player
