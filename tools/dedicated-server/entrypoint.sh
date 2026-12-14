@@ -17,6 +17,9 @@
 #     .identity/reset-world archives the world so it's recreated fresh in a newly
 #     chosen mode. Both are honoured here because the console runs in a SEPARATE
 #     container and can't `docker restart` the engine itself.
+#   • PUBLISHED WORLDS — the console leaves a published world whole as <id>.published,
+#     and it goes in here, while no engine runs: one still running would save the old
+#     world over it as it stopped.
 #   • ADDRESS GATE — the engine refuses to boot without the address players use
 #     (AXENSTAX_PUBLIC_HOST / AXENSTAX_DOMAIN), and an engine that exits takes the
 #     container with it. So with no address the box waits here, console up, until
@@ -28,6 +31,8 @@ set -uo pipefail
 WORLDS="${AXENSTAX_WORLDS_DIR:-/worlds}"
 IDDIR="$WORLDS/.identity"
 mkdir -p "$WORLDS" /certs "$IDDIR"
+# Tells the console that this entrypoint puts published worlds in (worlds.py).
+: > "$IDDIR/takes-published"
 
 # Pick the TLS front. With AXENSTAX_DOMAIN set (a VPS with a real DNS name),
 # use the ACME Caddyfile — Caddy fetches a real Let's Encrypt cert, no warning.
@@ -134,6 +139,31 @@ wait_for_public_address() {
     rm -f "$IDDIR/awaiting-public-host"
 }
 
+# ── put published worlds in ─────────────────────────────────────────────────────
+# Only with no engine running. The world each one replaces, as its engine last saved
+# it, is kept as <id>.bak until the next publish. Cut short between the two renames,
+# the next start finishes it.
+take_published() {
+    for new in "$WORLDS"/*.published; do
+        [ -f "$new/world.dat" ] || continue
+        slot="${new%.published}"
+        if [ -e "$slot" ]; then
+            rm -rf "$slot.bak"
+            if ! mv -T "$slot" "$slot.bak"; then
+                echo "[entrypoint] couldn't set ${slot} aside — the published world waits for the next start"
+                continue
+            fi
+        fi
+        if mv -T "$new" "$slot"; then
+            echo "[entrypoint] published world is in → ${slot}"
+        else
+            echo "[entrypoint] couldn't put the published world in — keeping the one that was there"
+            [ -e "$slot.bak" ] && mv -T "$slot.bak" "$slot"
+        fi
+        sync "$WORLDS" 2>/dev/null || true
+    done
+}
+
 # ── launch the engine (sourcing the wizard's chosen config) ─────────────────────
 launch_engine() {
     wait_for_public_address
@@ -149,7 +179,9 @@ launch_engine() {
             mv "$wdir" "${wdir}.archived-${ts}" 2>/dev/null || true
         fi
     fi
+    # Before the published worlds: a publish that lands after this asks again.
     rm -f "$IDDIR/restart"
+    take_published
     echo "[entrypoint] starting game server (gamemode=${AXENSTAX_GAMEMODE:-survival}, showcase=${AXENSTAX_SHOWCASE:-0})"
     axenstax-engine --server &
     SERVER_PID=$!

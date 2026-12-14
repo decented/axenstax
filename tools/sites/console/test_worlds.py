@@ -366,6 +366,28 @@ def test_install_is_durable_before_the_old_world_goes():
     check((slot / "world.dat").read_bytes() == b"NEW", "the new world is served")
 
 
+def test_a_publish_waits_for_the_entrypoint_that_takes_it():
+    print("test_a_publish_waits_for_the_entrypoint_that_takes_it")
+    worlds = fresh_env()
+    served_world(worlds, "src", b"NEW")
+    first = worlds.pack_world_dir("src")
+    served_world(worlds, "src", b"NEWER")
+    second = worlds.pack_world_dir("src")
+    slot = served_world(worlds, "dst")
+    marker = worlds.identity.identity_dir() / worlds._TAKES_PUBLISHED
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("")
+    waiting = slot.parent / "dst.published"
+    for blob, data in ((first, b"NEW"), (second, b"NEWER")):
+        ok, err = worlds.install_published_world("dst", blob)
+        check(ok, f"accepted ({err})")
+        check((waiting / "world.dat").read_bytes() == data, "the newest publish is the one waiting")
+        check((waiting / "chunks" / "0_0_0.chunk").read_bytes() == data, "and it is whole")
+        check((slot / "world.dat").read_bytes() == b"OLD", "the running server's world isn't touched")
+    left = sorted(p.name for p in slot.parent.glob("dst.*"))
+    check(left == ["dst.published"], f"nothing else is left beside it: {left}")
+
+
 def test_a_failed_install_leaves_the_old_world():
     print("test_a_failed_install_leaves_the_old_world")
     worlds = fresh_env()
@@ -470,6 +492,7 @@ def main():
               test_pop_secret_stripped_on_export_and_fresh_on_import,
               test_export_waits_for_a_save_and_refuses_one_cut_short,
               test_install_is_durable_before_the_old_world_goes,
+              test_a_publish_waits_for_the_entrypoint_that_takes_it,
               test_a_failed_install_leaves_the_old_world,
               test_dot_world_id_cannot_touch_the_volume):
         t()

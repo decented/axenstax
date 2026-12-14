@@ -188,6 +188,10 @@ class WorldBusy(Exception):
 # How long an export or a publish waits for the engine to finish a save.
 _SAVE_WAIT_SECS = 10.0
 
+# The server's entrypoint writes this when it puts published worlds in itself, between
+# stopping one engine and starting the next (`take_published` in entrypoint.sh).
+_TAKES_PUBLISHED = "takes-published"
+
 # One publish at a time: two would share a staging folder.
 _INSTALLING = threading.Lock()
 
@@ -391,9 +395,10 @@ def _install(world_id: str, axeworld_bytes: bytes) -> tuple[bool, str | None]:
     the swap itself is durable: an error before that puts it back. Returns (True, None) on
     success, else (False, err).
 
-    The caller drops the `restart` sentinel so the entrypoint cycles the engine
-    onto the new content; the autosave-vs-swap timing on a *running* engine is a
-    live-systems detail validated at playtest (build spec §9)."""
+    The swap is the entrypoint's where it says it makes it (`_TAKES_PUBLISHED`): a running
+    engine saves as it stops, and would write the old world over one swapped in here. The
+    world is then left whole as `<id>.published`. The caller drops the `restart` sentinel
+    either way. With an older server image the swap is made here, as before."""
     if not is_valid_world_id(world_id):
         return False, "bad-world-id"
     try:
@@ -431,6 +436,17 @@ def _install(world_id: str, axeworld_bytes: bytes) -> tuple[bool, str | None]:
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
         _sync_tree(staging)
+        if (identity.identity_dir() / _TAKES_PUBLISHED).exists():
+            # One still waiting is replaced by renames, so a start never finds half a world.
+            published = parent / f"{world_id}.published"
+            superseded = parent / f"{world_id}.superseded"
+            shutil.rmtree(superseded, ignore_errors=True)
+            if published.exists():
+                os.replace(published, superseded)
+            os.replace(staging, published)
+            _sync(parent)
+            shutil.rmtree(superseded, ignore_errors=True)
+            return True, None
         with _between_saves(slot):
             shutil.rmtree(backup, ignore_errors=True)
             had_old = slot.exists()

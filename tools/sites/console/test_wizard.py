@@ -553,7 +553,7 @@ def test_export_and_indented_lines_are_kept_and_skips_are_named():
           "an address write keeps them")
 
 
-def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None):
+def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None, engine=None):
     """Run the real entrypoint with stand-ins for Caddy and the engine: the engine
     records the address it was started with, and both just sit there. Exported shell
     functions, not scripts: a temp dir may well be mounted noexec."""
@@ -573,6 +573,8 @@ def run_entrypoint(worlds, compose_host="", stubborn_engine=None, stop_secs=None
         env["BASH_FUNC_axenstax-engine%%"] = (
             f'() {{ trap "" TERM; echo "$BASHPID" >> "{stubborn_engine}"; '
             f'while :; do sleep 0.2; done; }}')
+    if engine is not None:
+        env["BASH_FUNC_axenstax-engine%%"] = engine
     entrypoint = Path(__file__).parents[2] / "dedicated-server" / "entrypoint.sh"
     proc = subprocess.Popen(["bash", str(entrypoint)], env=env, stdout=subprocess.DEVNULL,
                             stderr=subprocess.DEVNULL)
@@ -662,6 +664,58 @@ def test_a_restart_does_not_wait_forever_for_a_stuck_engine():
         stop_entrypoint(proc)
 
 
+def test_a_published_world_is_not_saved_over_by_the_server_it_replaces():
+    print("test_a_published_world_is_not_saved_over_by_the_server_it_replaces")
+    import time
+    root = fresh_env()
+    slot = root / "my world"
+    slot.mkdir(parents=True)
+    (slot / "world.dat").write_text("FIRST\n")
+    starts = Path(tempfile.mkdtemp(prefix="wiz-entry-")) / "engine-starts"
+
+    def started(n):
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            if starts.exists() and len(starts.read_text().splitlines()) >= n:
+                break
+            time.sleep(0.05)
+        return starts.read_text().splitlines() if starts.exists() else []
+
+    def leave(text):
+        """As worlds.py leaves one: whole, under its waiting name."""
+        (root / "new").mkdir()
+        (root / "new" / "world.dat").write_text(text + "\n")
+        os.replace(root / "new", root / "my world.published")
+
+    # An engine that notes the world it opened, and saves its own over it when stopped.
+    engine = (f'() {{ trap \'echo SAVED-AT-STOP > "{slot}/world.dat"; exit 0\' TERM; '
+              f'cat "{slot}/world.dat" >> "{starts}"; while :; do sleep 0.1; done; }}')
+    proc, _ = run_entrypoint(root, compose_host="play.example.org", engine=engine)
+    try:
+        check(started(1) == ["FIRST"], "the engine opens the world that was there")
+        check((root / ".identity" / "takes-published").exists(), "the console is told to leave worlds")
+        for n, world in enumerate(("SECOND", "THIRD"), start=2):
+            leave(world)
+            (root / ".identity" / "restart").write_text("")
+            check(started(n)[-1:] == [world], f"the {world} world is the one opened next")
+            kept = root / "my world.bak" / "world.dat"
+            check(kept.is_file() and kept.read_text() == "SAVED-AT-STOP\n",
+                  "the world it replaced is kept, as its server last saved it")
+            check(not (root / "my world.published").exists(), "and none is left waiting")
+    finally:
+        stop_entrypoint(proc)
+    # Cut short between the two renames: only the waiting world and the kept one are left.
+    os.replace(slot, root / "my world.published")
+    (root / "my world.published" / "world.dat").write_text("FOURTH\n")
+    proc, _ = run_entrypoint(root, compose_host="play.example.org", engine=engine)
+    try:
+        check(started(4)[-1:] == ["FOURTH"], "a start finishes a swap that was cut short")
+        check((root / "my world.bak" / "world.dat").read_text() == "SAVED-AT-STOP\n",
+              "and still has the world it replaced")
+    finally:
+        stop_entrypoint(proc)
+
+
 def main():
     # Make local imports resolve when run from anywhere.
     sys.path.insert(0, str(Path(__file__).parent))
@@ -682,7 +736,8 @@ def main():
               test_export_and_indented_lines_are_kept_and_skips_are_named,
               test_the_entrypoint_waits_for_an_address_instead_of_looping,
               test_the_entrypoint_keeps_an_address_from_compose,
-              test_a_restart_does_not_wait_forever_for_a_stuck_engine):
+              test_a_restart_does_not_wait_forever_for_a_stuck_engine,
+              test_a_published_world_is_not_saved_over_by_the_server_it_replaces):
         t()
     print()
     if _fails:

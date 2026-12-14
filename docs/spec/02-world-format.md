@@ -3555,6 +3555,16 @@ against the slice before allocating.
     the same lock, and drops the old copy only once the swap is durable; an error before that
     puts the old world back. A swap cut short between its two renames leaves the world only
     as `<folder>.bak`, which the next publish puts back first.
+  - **A published world goes in while no engine runs** (2026-12-14, up to 0.5.5 it did
+    not). The console swapped it in under the running server and then asked for a restart;
+    the server saved as it stopped, so its old `world.dat` and changed chunks landed in the
+    new world, and the old copy was already gone. The console now leaves the world whole and
+    durable as `<folder>.published`, and the dedicated server's `entrypoint.sh`
+    (`take_published`) puts it in between stopping one engine and starting the next. The
+    world it replaces, with its last save, stays as `<folder>.bak` until the next publish. A
+    start finishes a swap cut short between its two renames. The entrypoint says it does
+    this by writing `.identity/takes-published`; with an older server image the console still
+    swaps the folders itself, as above, and the old fault remains until the image is updated.
   - **One process at a time has a world open** (2026-12-14, `world_session.rs`). Two copies
     of the game, or the game and a dedicated server, on one folder each saved over the
     other's changes. The game now takes an advisory lock on `.<folder>.session`, beside the
