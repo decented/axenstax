@@ -153,7 +153,7 @@ An **Aqueduct**: three stone arches with a glass channel on top. It does nothing
 - "Someone else must set this one, or a villager's hand.": this player has set theirs already. Hand it to the other player.
 - "It needs clear ground": something taller than 2 blocks is in the ring round the site, or there's a bump in the middle.
 - "A Great Work is begun when the place is a Town.": check the Hearth's title.
-- The wrong blue: the blue blocks go in with **Build**. Wallpaper put on by hand only paints a face.
+- The wrong blue: the blue blocks go in with **Build**. By hand, the first Use papers the wall. Use it again on the same face to set the block.
 - No water message at the second Hearth: the Town has gone quiet, its Cornerstone is gone, or the second Hearth is out of reach.
 
 ---
