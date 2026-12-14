@@ -499,9 +499,10 @@ impl Rng {
 
 /// One random write by the real writers; the invariant is asserted by the caller.
 fn random_write(t: &mut Works, r: &mut Rng) {
-    let key = |r: &mut Rng| match r.below(3) {
+    let key = |r: &mut Rng| match r.below(4) {
         0 => WorkKey::Home,
         1 => WorkKey::Someone,
+        2 => WorkKey::Seat(r.below(7) as u8 + 1),
         _ => testing::person(r.below(250) as u8 + 1),
     };
     if t.is_empty() || r.below(12) == 0 {
@@ -842,7 +843,7 @@ fn a_handover_keeps_npubs_makes_home_someone_and_the_receiver_refuses_what_it_di
     let rows = field_rows(&copy);
     let w = &rows[0];
     assert!(w.home_as.is_none() && w.stage_starter.is_none() && w.laid.is_empty() && w.planted.is_empty() && w.grown.is_empty());
-    assert!(!w.keys().contains(&&WorkKey::Home), "no Home left");
+    assert!(!w.keys().iter().any(|k| matches!(k, WorkKey::Home | WorkKey::Seat(_))), "no Home and no sofa seat left");
     assert!(w.keys().contains(&&WorkKey::Someone), "it became Someone");
     assert!(w.keys().contains(&&testing::person(1)), "npubs stay");
     assert_eq!(w.ribbons, full.ribbons, "Ribbons stay, by key");

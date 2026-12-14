@@ -136,7 +136,8 @@ pub const WORLD_SAVE_FIELD_COUNT: u32 = 71;
 /// block-state lane's unreleased commits, before the books joined it; it is kept, as every footer a
 /// commit wrote is.
 ///
-/// 20 (Great Work ids 4, the Aqueduct, and 3, the Library, which joined it before any release). The encoding of field 69 stays the same. A
+/// 20 (Great Work ids 4, the Aqueduct, and 3, the Library, which joined it before any release). The encoding of field 69 stays the same
+/// but for one appended key, a sofa seat (`works::state::WorkKey::Seat`), so every older row reads as it did. A
 /// format-89 keeper would reject the unknown id in `works::state::validate`,
 /// start with an empty Works table and save it back, losing even known Works.
 /// Protect every new write with footer 90 or later, including autosaves and archives.

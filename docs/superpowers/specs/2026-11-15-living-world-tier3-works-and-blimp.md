@@ -345,13 +345,14 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   this stage." when the place's crew raises it (`places::crews::boosted`), else "This stage is being built.".
   **Stop** ("Stop the build") belongs to the one who paid (S9-4 fix round, review major 2): it is shown, and
   accepted, only for the seat whose standing key is the anchor's recorded starter (`Authorship::starter`, saved
-  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats that are both the home credit are two
+  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats are two
   payers) and whose participant is the recorded `stage_starter` (so another person later at that seat is not the
   payer); anyone else reads "Only the one who started this build can stop it.". When a proven persona started the
   build (seat 0 with a live QR pairing or an answered challenge; the row's `stage_starter_proven`, S9-4 fix round 2,
   recheck major), Stop asks that the seat's persona proven **now** is that persona: a signed-out occupant of seat 0 is
   refused even when the home credit is bound to the starter's persona, at the window and at the commit, and a save
-  keeps it so. A build the home credit started keeps the seat rule above. A paid start whose anchor starter cannot be
+  keeps it so. A build the home credit started keeps the seat rule above, and a sofa seat (1 and up) stops what its
+  own seat paid for, also in a save from before it was a person of its own (the row then names `Home`). A paid start whose anchor starter cannot be
   recorded (the authorship key table is full, `Authorship::can_record`) is refused before anything is taken, with the
   generic line "Couldn't build that here.", so no build stands that nobody may Stop. A fork, an export, an archive
   import and a handover's copy drop the starter (`works::save::wash`, `neutralise`): in that copy nobody may Stop the
@@ -386,7 +387,8 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   (every restore path ends in `works::save::reconcile`).
 - **Laid.** An accepted hand placement of a block that settles as the planned block of a Build cell of the current
   stage puts that cell into its placer's participant's `laid` entry (the local arm, `after_local_placement`, with the
-  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit; a joiner's accepted
+  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit, and every other local
+  seat lays as itself; a joiner's accepted
   edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody). The record is of
   **distinct cells that still hold what that person laid** (S9-4 fix round, review major 3): any later write to a
   Build cell (`World::set_block` → `cell_written`: a break, a blast, a piston, a stamp, another's placement) takes the
@@ -450,12 +452,10 @@ the cell:
   after it, or the home credit signed out): it may still use a ready villager hand. The seat is kept beside its socket
   (`socket_seats: (index, seat)`, field 69, at most one entry per Person socket, seat below 8): never shown or sent,
   dropped at every boundary (wash, handover), cleared when the step completes, and it goes with its setter (a Removed
-  Person Keystone frees its seat). Different local seats stay different people (accepted): on A's world, B proven at
-  seat 0 and the home credit at seat 1 set two Person Keystones. **The participant rule stays as S9-3 designed it:**
-  the home credit is ONE participant, and on a world whose owner has bound it (the owner signed in, proven, at seat 0)
-  it IS the owner's persona, so a Keystone set at any other local seat, or at seat 0 signed out, credits the owner
-  ("Set a keystone" names the owner) even when someone else is holding that seat's controller. (Owner-note
-  candidate.)
+  Person Keystone frees its seat). Different local seats are different people, signed in or not: two
+  people on one sofa set two Person Keystones (the participant rule, §3.5). Seat 0 signed out is the home credit, and
+  on a world whose owner has bound it (the owner signed in, proven, at seat 0) it IS the owner's persona, so a Keystone
+  set there credits the owner; one set at a sofa seat credits that seat, "a home player".
 - **Breaks.** A Survival break of a Keystone in a Set or Frozen socket is refused ("The keystones hold the work
   now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too (so a player
   cannot take back and re-spend a Keystone by hand); `/we` and a Creative break still remove it, and a hand it spent
@@ -553,7 +553,8 @@ the cell:
   the authority reads its local, not server-simulated, players, a dedicated server has none); its seat's `Stamp::at`
   still the one it was taken under; and it belongs to the step current now (stage, step and the tick it began: every
   step change ends every hold). At most 8 holds a Work, one per participant, the participant recomputed at the beat
-  (so the home credit and its bound persona hold once).
+  (so the home credit and its bound persona hold once, and each sofa seat holds for itself, once however often it
+  lets go and holds again).
 - **The step completes** when distinct counted participants plus `hands_ready` reach `hands`, with at least one real
   holder. `hands_used_raise` records the hands used (`hands - holders`, at most those ready).
 - **Two sizes** (`raise::size_of`): full when distinct participants among the Keystone `Person` setters and the counted
@@ -609,14 +610,15 @@ replaced that with two sizes.)
 - A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
 - **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its proven
-  persona (seat 0 signed in, proven) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
+  persona (seat 0 signed in, proven), as `Home` (seat 0 without one) or as `Seat(n)` (every other local seat, see
+  "A sofa seat is a person" below); a joiner acts as `Npub` of its verified
   persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
-  signed in as the owner and seat 1 are one participant once `home_as` is bound to the owner; `Someone` (a carried
-  home credit) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
+  signed in as the owner and seat 0 signed out are one participant once `home_as` is bound to the owner; `Someone` (a
+  carried home credit or sofa seat) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
   seat 0's persona as `persona_bound::proven_persona` reads it (a live QR pairing or an answered challenge) inside
   the pick's commit (`persona_bound::commit_at`, under the publication's lock and the stamp's generation). An
-  offline cached identity, an unproven pasted pairing, seat 0 signed out and every other local seat count as no
-  persona: that seat plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
+  offline cached identity, an unproven pasted pairing and seat 0 signed out count as no
+  persona: seat 0 then plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
   has no saved owner or that persona **is** the saved owner (`WorldMeta.owner_pubkey`, `works::keys::home_for`);
   otherwise it leaves `home_as` unbound, so "Chose it" is `Home` (which names no one) or the proven persona itself.
   The saved owner is never bound on its own (owner-path fix: a world's first save claims whatever key is published,
@@ -630,6 +632,28 @@ replaced that with two sizes.)
   is recorded once, for the participant. The persona is read with its sign-in generation in one read
   (`persona_bound::Stamp::at`) and the commit re-checks that binding (`persona_bound::commit_at`), so a sign-in
   between the window's check and the write refuses the pick.
+- **A sofa seat is a person (as built, 2026-12-14).** Two people on one sofa are two people for everything a Work
+  counts: Keystones, the Raise, Laid, choosing, the garden, thanks and Ribbons. Until then every local seat but a
+  signed-in seat 0 was the one home credit, so two people side by side could only ever raise a lesser Work, and the
+  second read "Someone else must set this one.".
+  - **The key.** `WorkKey::Seat(n)`, n 1 to 7 (`keys::local`). Seat 0 is unchanged: it is the home credit and binds to
+    the owner's persona as above, so the owner signed out and then in, or joined from another machine with the same
+    persona, is still counted once. A `Seat` never binds to a persona.
+  - **It is the chair, not who sits in it.** It stays one participant when it changes hands, in a later step or a
+    later session: a second player at a seat that has set its Keystone, or given its thanks, has done so too. So
+    nobody is counted twice by swapping controllers at one seat. One person who plays at two seats counts as two, and
+    one person with a second controller can raise a full Work in their own world; that is accepted (it is their world,
+    and nothing is convertible). A player who leaves moves every later seat down one, as everywhere in split screen.
+  - **No name, no number.** It is "a home player", as the unbound home credit is, on every screen and to a joiner. The
+    picker for a thanks tells two of them apart only as "a home player (1)" and "(2)", the order on the list, the
+    people with names first.
+  - **Older saves.** A finished deed stays credited as it was. A Keystones step under way names the seat that set each
+    Person Keystone (`socket_seats`), so a sofa seat's goes back to that seat when the world opens
+    (`keys::seat_the_setters`), and the owner may then set one.
+  - **It never leaves the machine.** A fork, an export and an import drop it with every other person. A handover makes
+    it `Someone`, as the home credit; as several people are then one nobody, only their first thanks and its Ribbon go
+    along (`SavedWork::one_thanks_each`), and the receiver refuses a copy that still names a seat.
+  - **Not covered.** A visiting machine's second seat has no verified persona and still counts for nobody (§7).
 
 ### 3.6 Raising day
 When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present
@@ -852,15 +876,15 @@ they read the plaque, thank, hang Ribbons and leave garlands through packet 85 a
 - **No stored names.** Field 69 keeps `Thanks { from, to, part, day }` and Ribbon rows `(cell, giver)`: keys only
   (`field_69_holds_no_name`). Every name is drawn at display by one resolver, `works::names::label`: an npub is its
   live roster name, else its Place member or pending row's `last_name`, else "a traveller"; the unbound home credit
-  is "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
+  and a sofa seat are each "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
   window therefore shows the giver's name as it is now, not as it was on the day (the design text above said "as it
   was that day"; changed so no name is stored).
 - **The plaque** (`view_body`, the one body both routes will use): the Work's name, "Raised on day N." and a size
   line; "A work of the old builders"; a lesser Work adds "<chooser> and the hands of the village"; then one line per
   deed kind ("Laid the <stage>" one per stage), names in deed order, a person once a line, at most 16 names and then
   "and others". A washed Work (no deeds) reads "Raised by the people of this place." and names nobody.
-- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** (an npub) on the
-  list (never itself, never the unbound home credit or `Someone`), for one **part**: a stage of the Work ("the
+- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** on the
+  list, a home player among them (never itself, never `Someone`), for one **part**: a stage of the Work ("the
   footing", "the tower", "the garden", "the lamp room"; the design's deed-kind parts such as "the winch" are not
   offered). Final. Committed inside the seat's sign-in check against the row and `rev` the window opened on (refused
   "The plaque changed. Open it again." or "You signed in as someone else. Open it again."), and only if it fits field
@@ -893,9 +917,9 @@ hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), `socket_seats` (
 local seat)` beside each Person socket set at a local seat, at most eight entries, a seat below 8; this machine's
 own, never shown or sent, dropped by the wash and the handover's copy), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
 fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
-(`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
+(`Npub`, `Home`, `Someone`, `Seat`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
 (setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
-blocks as AIR); a handover's copy keeps npubs and makes `Home` into `Someone`. Not built in S9-2: the plaque view (a
+blocks as AIR); a handover's copy keeps npubs and makes `Home` and `Seat` into `Someone`. Not built in S9-2: the plaque view (a
 washed Work is meant to read "Raised by the people of this place.", S9-8) and garlands, which have no saved field at
 all (owner call 3: a runtime set for the session, S9-8). Opening a washed world restores its rows and shows nothing
 of them yet. The design text below is kept as written.
@@ -1063,5 +1087,6 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
 - **S9 merge review**: a leave releases its holds, the raising-day reach from the stone, the plaque's page turns at
   each opening, the toast by the op sent, the privacy and safety copy names the Ribbon: §7 and §5.
 - **What a joiner does and does not do**: §7.
+- **Each local seat is a person** (2026-12-14, after S9): §3.5 "A sofa seat is a person".
 - **Not built**: §7 ("Not drawn", "Not built in S9").
 

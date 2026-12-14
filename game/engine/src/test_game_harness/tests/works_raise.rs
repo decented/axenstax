@@ -157,11 +157,11 @@ fn game_harness_a_seat_raises_the_lesser_lighthouse_alone() {
     }
 }
 
-/// S9-7 — two couch seats, both signed out, are one person: with two villager hands ready their two holds are one
-/// hand and the Work waits; with a third hand ready it is raised, and lesser (one person).
+/// S9-7 — two sofa seats, both signed out, are two people: with one villager hand ready their two holds and the hand
+/// are three of four and the Work waits; with a second hand ready it is raised, and full.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
-fn game_harness_two_couch_seats_raise_a_lesser_lighthouse() {
+fn game_harness_two_sofa_seats_raise_a_full_lighthouse() {
     let _signed_out = crate::persona_bound::bound_as(1, None);
     let (mut hg, stone, key) = local_site("raise-couch", LocalRouting::Standalone);
     hg.state.world.places.places.get_mut(&key).unwrap().members.insert(
@@ -172,24 +172,27 @@ fn game_harness_two_couch_seats_raise_a_lesser_lighthouse() {
     hg.state.gamepad.pad_for_test(0);
     hg.frames(2);
     let tick = hg.state.tick_counter;
-    let at = put_at_raise(&mut hg.state.world, key, stone, tick, 2);
+    let at = put_at_raise(&mut hg.state.world, key, stone, tick, 1);
+    assert!(hg.state.world.works.grow(at, |r| {
+        r.sockets[1].1 = Setter::Person(WorkKey::Seat(1));
+        r.hands_used_keystones = 2;
+    }));
     aim(&mut hg, 0, centre(stone));
     aim(&mut hg, 1, centre(stone));
     pin_town(&mut hg.state.world, key);
     hold_use(&mut hg, true, 25);
     let held = crate::works::raise::view(&hg.state.world, at, hg.state.tick_counter, &hg.state.works_seat_bodies()).map(|v| v.holding);
-    assert_eq!(held, Some(1), "two signed-out seats are one hand");
-    assert!(work_row(&hg.state.world, stone).under_way(), "one person and two hands: the Work waits");
+    assert_eq!(held, Some(2), "two signed-out seats are two people");
+    assert!(work_row(&hg.state.world, stone).under_way(), "two people and one hand: the Work waits");
 
-    assert!(hg.state.world.works.grow(at, |r| r.hands_ready = 3));
+    assert!(hg.state.world.works.grow(at, |r| r.hands_ready = 2));
     aim(&mut hg, 0, centre(stone));
     aim(&mut hg, 1, centre(stone));
     pin_town(&mut hg.state.world, key);
     hold_use(&mut hg, true, 45);
     let row = work_row(&hg.state.world, stone);
-    assert!(!row.under_way(), "raised with the third hand");
-    assert_eq!(row.size, crate::works::raise::SIZE_LESSER, "a couch is one person: lesser");
-    assert_ne!(row.size, SIZE_FULL);
+    assert!(!row.under_way(), "raised with the second hand");
+    assert_eq!(row.size, SIZE_FULL, "two people and half the hands: full");
 }
 
 // ── S9-8: the Work Plaque at local seats ─────────────────────────────

@@ -233,7 +233,7 @@ fn game_harness_seat_one_closes_the_cornerstone_with_its_controller_back_and_cho
     let at = hg.state.world.works.at_stone(stone).expect("the Lighthouse is chosen by the button");
     let row = hg.state.world.works.get(at).unwrap().clone();
     assert_eq!((row.place, row.stage), (key, 0));
-    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Home)], "seat 1 chooses as the home credit");
+    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Seat(1))], "seat 1 chooses as itself");
     assert!(matches!(hg.state.work_stone_view(1), Some(crate::works_ui::StoneView::Chosen { stage: 0, .. })), "the window shows it");
 }
 

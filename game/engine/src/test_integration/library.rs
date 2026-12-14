@@ -79,7 +79,7 @@ fn a_library_goes_on_and_stands_when_its_world_is_opened_away_from_the_keep() {
     assert!(priced.iter().all(|id| dyed.contains(id) || [block::GLASS, block::LANTERN].contains(id)), "the lively Town supplies the rest {priced:?}");
     build_stage(&mut world, &mut bag, 0, 1_000);
     let sockets = [(5, BASE + 1, 13), (11, BASE + 1, 13)];
-    assert_eq!(arm(&mut world, 1, sockets[0], &mut bag, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut world, 1, sockets[0], &mut bag, None), Some(Ok(Setter::Person(WorkKey::Seat(1)))));
     world.places.places.get_mut(&PLACE).unwrap().day_marked = 4;
     beats(&mut world, 3_000, 1);
     assert_eq!(arm(&mut world, 1, sockets[1], &mut bag, None), Some(Ok(Setter::Hand)));

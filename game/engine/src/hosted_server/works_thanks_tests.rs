@@ -84,7 +84,7 @@ fn a_joined_thanks_and_ribbon_are_served_in_both_modes_on_a_dedicated_server() {
         let (mut j, plaque) = rig(&format!("wt-served-{mode:?}"), mode, Some(GIVER));
         let (opening, offer) = open_plaque(&mut j, plaque);
         let Some(WorkBody::Plaque { to, thanks, .. }) = j.rc.work_body().cloned() else { panic!("{mode:?}: the plaque's body") };
-        assert_eq!(to.as_slice().len(), 1, "{mode:?}: one person to thank");
+        assert_eq!(to.as_slice().len(), 2, "{mode:?}: the other person, then the host's home player");
         assert_eq!(thanks.as_slice().len(), 1, "{mode:?}: one thanks waiting");
         assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Thank { offer, to_slot: 0, part: 0 }), [(true, 0)], "{mode:?}: thanked");
         let r = row(&j);

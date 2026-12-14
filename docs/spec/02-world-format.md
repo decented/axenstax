@@ -3196,6 +3196,12 @@ against the slice before allocating.
         the drawings and drop `mark` and `maker`; only the world's owner can take those down.
       - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
         save has succeeded. A refused save withdraws it. Open challenges are never saved.
+    - **Field 69's `WorkKey::Seat(u8)` (inside the unreleased revision 20, no bump, 2026-12-14).** Split-screen seats
+      1 to 7 are people of their own in a Great Work (Spec W §3.5). The value is appended as tag 3 (one `u32` tag and
+      one byte) after `Npub` 0, `Home` 1 and `Someone` 2, so every row an older footer wrote decodes byte for byte as
+      before and `ROW_RESERVE` does not move (an npub is the longer key). An older reader cannot decode it, which is
+      why it belongs to a footer no release has written. A seat outside 1 to 7 fails `check_row`. At a load,
+      `keys::seat_the_setters` gives a Person setter recorded beside a sofa seat in `socket_seats` back to that seat.
     - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
       `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
       the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
@@ -3254,7 +3260,7 @@ against the slice before allocating.
         `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
         `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
-        `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
+        `Npub` (checked as a bech32 npub at every decode), `Home`, `Someone` or, since revision 20, `Seat(u8)` (below). No name, no runtime key, no number about a
         person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
         lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
         Work), at most 512 kinds in block-id order, each count above 0 and at most `MAX_SPILL_COUNT` (32,768, a stage
@@ -3314,7 +3320,7 @@ against the slice before allocating.
         is no byte-copy path), an export and an archive import wash the field: a `Person` setter becomes `Washed`;
         deeds, thanks, Ribbons, `home_as`, the starter and the working figures go; the Work, its progress, sizes, days,
         hands, filled sockets and raisings stay. An export also writes a Ribbon block as AIR and drops its meta; the
-        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` into `Someone` and drops `home_as`
+        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` and `Seat` into `Someone` (of their several thanks the first stays) and drops `home_as`
         and the figures; the receiver refuses a copy that still holds one, or a field past the cap or that does not read
         (no source sends either: `neutralise` drops a field it cannot read). A
         sleeping world (a `--no-lend` host) writes back what it loaded; a joined client's world writes none. The field

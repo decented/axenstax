@@ -100,10 +100,10 @@ pub(crate) fn actor(seat: u8, persona: Option<[u8; 32]>) -> Actor {
     Actor { key: keys::local(usize::from(seat), persona), standing: AuthorKey::Local(seat) }
 }
 
-/// The Lighthouse chosen at `STONE` by the home credit (seat 1): an unbound home credit, "Chose it" for Home.
+/// The Lighthouse chosen at `STONE` by the home credit (seat 0, signed out): an unbound home credit, "Chose it" for Home.
 pub(super) fn picked() -> (World, usize) {
     let mut w = site_world();
-    let at = pick::pick(&mut w, &BlockRegistry::new(), &actor(1, None), &Request { id: def::LIGHTHOUSE, stone: STONE, owner: None, tick: 400, day: 3 })
+    let at = pick::pick(&mut w, &BlockRegistry::new(), &actor(0, None), &Request { id: def::LIGHTHOUSE, stone: STONE, owner: None, tick: 400, day: 3 })
         .expect("picked");
     (w, at)
 }
@@ -229,7 +229,7 @@ fn a_member_starts_a_stage_build_and_the_crew_raises_it_at_four() {
     assert_eq!((locked(&w, anchor, block::COBBLESTONE), locked(&w, anchor, block::GLASS)), (543, 2));
     let r = row(&w);
     assert_eq!(r.stage_anchor, Some(ANCHOR));
-    assert_eq!(r.stage_starter, Some(WorkKey::Home), "the participant");
+    assert_eq!(r.stage_starter, Some(WorkKey::Seat(1)), "the participant");
     assert_eq!(w.authors.starter(ANCHOR), Some(&AuthorKey::Local(1)), "the anchor's starter, as any member's build");
     assert!(build::is_work_anchor(&w, ANCHOR));
     // A second start while it is under way is refused.
@@ -383,7 +383,7 @@ fn a_stage_build_completes_with_no_plaque_no_design_count_and_no_keep_binding() 
     assert_eq!(ground(&ecs, block::COBBLESTONE) + ground(&ecs, block::GLASS), 0, "every locked unit was used");
     let r = row(&w);
     assert_eq!(r.stage_anchor, None, "the anchor is gone");
-    assert_eq!(r.stage_starter, Some(WorkKey::Home), "the starter stays until the step completes");
+    assert_eq!(r.stage_starter, Some(WorkKey::Seat(1)), "the starter stays until the step completes");
     assert_eq!((r.stage, r.step), (0, 0), "the step completes by the scan");
     // Two beats read the 545 cells; the step completes, and the starter is credited.
     let t = beats(&mut w, 20, 1);
@@ -391,7 +391,7 @@ fn a_stage_build_completes_with_no_plaque_no_design_count_and_no_keep_binding() 
     beats(&mut w, t, 1);
     let r = row(&w);
     assert_eq!((r.stage, r.step), (1, 0), "the tower's Build step is next");
-    assert_eq!(laid_deeds(&w, 0), vec![WorkKey::Home]);
+    assert_eq!(laid_deeds(&w, 0), vec![WorkKey::Seat(1)]);
     assert_eq!(r.stage_starter, None);
     assert!(r.laid.is_empty());
 }
@@ -433,11 +433,11 @@ fn stop_refunds_to_the_starters_bag_and_spills_the_rest() {
 
 #[test]
 fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
-    // The owner O's world; the home credit (seat 1) starts the build, unbound (O never acted).
+    // The owner O's world; seat 1 starts the build as itself.
     let (mut w, _) = picked();
     let mut inv = bag(545, 2);
     start_as(&mut w, &actor(1, None), &mut inv, Some(O)).unwrap();
-    assert_eq!(row(&w).stage_starter, Some(WorkKey::Home));
+    assert_eq!(row(&w).stage_starter, Some(WorkKey::Seat(1)));
     let chest = (STONE.0 - 2, STONE.1 + 4, STONE.2);
     w.set_block(chest.0, chest.1, chest.2, block::CHEST);
     w.insert_chest(chest, crate::chest::ChestData::new());
@@ -449,9 +449,9 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
     assert_eq!(StopRefusal::NotTheStarter.line(), "Only the one who started this build can stop it.");
     assert!(w.construction_anchors.contains_key(&ANCHOR) && row(&w).stage_anchor == Some(ANCHOR));
     assert_eq!(held(&other, block::COBBLESTONE), 0);
-    // Seat 0 signed out is the home credit too, but it did not pay: neither its window nor its commit may stop
+    // Seat 0 signed out, the home credit, did not pay: neither its window nor its commit may stop
     // seat 1's build and take the refund (fix round, review major 2: Stop belongs to the paying seat).
-    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat that is Home too");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat");
     assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(true), "the seat that paid");
     {
         use crate::works::holder::Holder;
@@ -466,7 +466,7 @@ fn stop_is_refused_to_a_seat_that_is_not_the_starter() {
         assert!(build::commit_stop_local(&mut w, 1, &h1, &mut seat1).is_ok(), "the seat that paid stops it");
         assert!(held(&seat1, block::COBBLESTONE) > 0, "and the refund is its own");
     }
-    // A persona-started build: the home credit (another person) may not stop it.
+    // A persona-started build: seat 1 (another person) may not stop it.
     let (mut w, _) = picked();
     start_as(&mut w, &actor(0, Some(B)), &mut bag(545, 2), Some(O)).unwrap();
     assert_eq!(row(&w).stage_starter, Some(person(B)));
@@ -521,7 +521,7 @@ fn a_save_mid_stage_build_resumes_and_still_plants_no_plaque() {
     back.pace = 2;
     let r = row(&back);
     assert_eq!(r.stage_anchor, Some(ANCHOR));
-    assert_eq!(r.stage_starter, Some(WorkKey::Home));
+    assert_eq!(r.stage_starter, Some(WorkKey::Seat(1)));
     assert_eq!(back.construction_anchors[&ANCHOR].placed_index, placed);
     assert_eq!(locked(&back, ANCHOR, block::COBBLESTONE), cob, "the lock as saved");
     assert!(build::is_work_anchor(&back, ANCHOR));
@@ -573,7 +573,7 @@ fn restore_cancels_and_spills_the_anchor_of_a_dropped_work() {
     save::apply_world_save_state(&mut back, &s2);
     let r = back.works.get(0).expect("the Work stands").clone();
     assert_eq!(r.stage_anchor, None, "no anchor to point at");
-    assert_eq!(r.stage_starter, Some(WorkKey::Home), "the starter stays for the step");
+    assert_eq!(r.stage_starter, Some(WorkKey::Seat(1)), "the starter stays for the step");
 }
 
 // ── What a settled cell costs ───────────────────────────────────────────────────────────────
@@ -706,7 +706,7 @@ fn the_scan_waits_for_a_live_stage_build() {
     assert_eq!(ground(&ecs, block::COBBLESTONE), 543, "every cell was laid by hand: the whole lock comes back");
     beats(&mut w, t, 2);
     assert_eq!(row(&w).stage, 1, "then it completes");
-    assert_eq!(laid_deeds(&w, 0), vec![WorkKey::Home], "the starter");
+    assert_eq!(laid_deeds(&w, 0), vec![WorkKey::Seat(1)], "the starter");
 }
 
 #[test]
@@ -962,16 +962,17 @@ fn laid_counts_only_cells_that_settle_as_planned() {
 
 #[test]
 fn home_and_its_bound_persona_share_one_laid_count() {
+    let _g = crate::persona_bound::bound_as(1, None);
     let (mut w, _) = picked();
     let cells = footing_cells(&w);
     for (c, b) in cells.iter().take(20) {
         w.set_block(c.0, c.1, c.2, *b);
-        assert!(build::note_laid_local(&mut w, 1, *c, *b, || None), "seat 1 is the home credit");
+        assert!(build::note_laid_local(&mut w, 0, *c, *b, || None), "seat 0 signed out is the home credit");
     }
     let firsts: Vec<Cell> = cells.iter().take(20).map(|(c, _)| *c).collect();
     assert_eq!(row(&w).laid, vec![(WorkKey::Home, firsts.clone())]);
     // A signs in at seat 0 (proven) on this unowned world and lays: the home credit binds to A, one tally.
-    let _g = crate::persona_bound::bound_as(1, Some(A));
+    crate::persona_bound::rebind(2, Some(A));
     for (c, b) in cells.iter().skip(20).take(12) {
         w.set_block(c.0, c.1, c.2, *b);
         assert!(build::note_laid_local(&mut w, 0, *c, *b, || None));
@@ -979,11 +980,13 @@ fn home_and_its_bound_persona_share_one_laid_count() {
     assert_eq!(row(&w).home_as, Some(person(A)));
     let all32: Vec<Cell> = cells.iter().take(32).map(|(c, _)| *c).collect();
     assert_eq!(row(&w).laid, vec![(person(A), all32.clone())], "Home's 20 and A's 12, one entry");
-    // Seat 1 again: it counts as A, and the tally stays at its cap.
-    let (c, b) = cells[40];
-    w.set_block(c.0, c.1, c.2, b);
-    build::note_laid_local(&mut w, 1, c, b, || None);
-    assert_eq!(row(&w).laid, vec![(person(A), all32)], "the entry stays at its cap");
+    // Seat 0 signed out again: it counts as A, and the tally stays at its cap. Seat 1 lays for itself.
+    crate::persona_bound::rebind(3, None);
+    for (seat, (c, b)) in [(0, cells[40]), (1, cells[41])] {
+        w.set_block(c.0, c.1, c.2, b);
+        assert_eq!(build::note_laid_local(&mut w, seat, c, b, || None), seat == 1);
+    }
+    assert_eq!(row(&w).laid, vec![(person(A), all32), (WorkKey::Seat(1), vec![cells[41].0])], "A's entry stays at its cap");
     lay_all(&mut w, &[]);
     beats(&mut w, 20, 2);
     assert_eq!(laid_deeds(&w, 0), vec![person(A)], "one person, one deed");
@@ -1186,7 +1189,7 @@ fn the_under_way_line_names_the_crew_only_while_it_builds() {
 /// Minor 5 — the local arm's entry (`after_local_placement`, what `game_loop` calls after a seat's placement), with
 /// seat 0's persona from a real `Publication`: an offline cached or unproven sign-in is the home credit (it binds
 /// nothing and is named nowhere); a proven one is itself and binds the home credit on an unowned world; a joined
-/// client records nothing; seat 1 is the home credit.
+/// client records nothing; seat 1 is itself.
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn the_local_arm_credits_a_proven_persona_and_never_an_offline_cached_one() {
@@ -1212,7 +1215,7 @@ fn the_local_arm_credits_a_proven_persona_and_never_an_offline_cached_one() {
     }
     let me = WorkKey::Npub(npub(a));
     assert_eq!(lay_under(Provenance::Challenged), (Some(me.clone()), vec![(me, vec![c0])]), "a proven persona");
-    // The arm's own entry: a joined client records nothing (its server does); seat 1 is the home credit.
+    // The arm's own entry: a joined client records nothing (its server does); seat 1 is itself.
     let _g = crate::persona_bound::bound_as(1, None);
     let (mut w, _) = picked();
     let (c, b) = footing_cells(&w)[0];
@@ -1220,7 +1223,7 @@ fn the_local_arm_credits_a_proven_persona_and_never_an_offline_cached_one() {
     assert!(!build::after_local_placement(&mut w, true, 1, c, b, "nowhere"), "joined");
     assert!(row(&w).laid.is_empty());
     assert!(build::after_local_placement(&mut w, false, 1, c, b, "nowhere"), "standalone");
-    assert_eq!(row(&w).laid, vec![(WorkKey::Home, vec![c])]);
+    assert_eq!(row(&w).laid, vec![(WorkKey::Seat(1), vec![c])]);
 }
 
 /// Minor 5 — the joined arm, through a real `HostedServer` and a joiner's edit on the wire: a verified joiner's
@@ -1297,17 +1300,17 @@ fn a_signed_out_occupant_cannot_stop_a_proven_starters_build() {
     assert!(row(&back).stage_starter_proven, "the flag is saved");
     assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "after a reopen too");
     assert_eq!(build::may_stop(&back, STONE, &AuthorKey::Local(0), &keys::local(0, Some(A))), Some(true));
-    // The home credit (seat 1, signed out) starts on a Work whose home credit is bound to A: the exact-seat rule.
+    // The home credit (seat 0, signed out) starts on a Work whose home credit is bound to A: the exact-seat rule.
     let (mut w, at) = picked();
     assert!(keys::bind_home(&mut w.works, at, &npub(A)));
-    start_as(&mut w, &actor(1, None), &mut bag(545, 2), None).unwrap();
+    start_as(&mut w, &actor(0, None), &mut bag(545, 2), None).unwrap();
     assert_eq!(row(&w).stage_starter, Some(person(A)), "Home counts as A");
     assert!(!row(&w).stage_starter_proven, "but no persona started it");
-    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(true), "the seat that paid, signed out");
-    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(false), "another seat");
-    let mut seat1 = Inventory::new();
-    assert!(build::stop(&mut w, STONE, &AuthorKey::Local(1), &keys::local(1, None), &mut seat1).is_ok());
-    assert!(held(&seat1, block::COBBLESTONE) > 0, "the refund is the paying seat's");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(0), &keys::local(0, None)), Some(true), "the seat that paid, signed out");
+    assert_eq!(build::may_stop(&w, STONE, &AuthorKey::Local(1), &keys::local(1, None)), Some(false), "another seat");
+    let mut seat0 = Inventory::new();
+    assert!(build::stop(&mut w, STONE, &AuthorKey::Local(0), &keys::local(0, None), &mut seat0).is_ok());
+    assert!(held(&seat0, block::COBBLESTONE) > 0, "the refund is the paying seat's");
 }
 
 /// Recheck major — a paid start whose starter cannot be recorded (the authorship key table full) is refused
