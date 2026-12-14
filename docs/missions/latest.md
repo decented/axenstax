@@ -170,7 +170,7 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 2. Find the world's folder name in the `worlds` folder inside the game's data folder. Then, in a terminal on Linux:
    `axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
    For a server on another computer in the house, put that computer's address in place of `localhost`. Leave the window open; it saves every minute.
-3. In the game, **sign in**, then **Join Game** and type `ws://localhost:6767` (or the other computer's address). The world can't be opened at home while the server has it open. That's on purpose.
+3. In the game, **sign in**, then open **Play together**. Under **Join a game**, type `ws://localhost:6767` (or the other computer's address) in the **Room code** box and press **Connect**. The world can't be opened at home while the server has it open. That's on purpose.
 
 **The adventure.**
 
