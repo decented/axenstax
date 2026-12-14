@@ -75,7 +75,7 @@ The world chunks themselves load lazily — you'll see them stream in as the pla
 
 Three triggers save the world:
 
-1. **Auto-save** every 5 minutes while you play.
+1. **Auto-save** every 5 minutes while you play. It's written in the background, so you can carry on.
 2. **Pause menu → "Save"** when you want to commit a checkpoint before risky play.
 3. **Pause menu → "Save and Quit"** when you're done.
 

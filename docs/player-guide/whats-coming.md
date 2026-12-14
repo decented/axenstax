@@ -3,7 +3,15 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. These notes cover version **0.6.1**, 14 December 2026. Older entries below describe the features as they arrived.
+The game is in **alpha**. These notes cover version **0.6.2**, 15 December 2026. Older entries below describe the features as they arrived.
+
+## New in 0.6.2
+
+- **Smoother saves.** The automatic save every five minutes is now written in the background while you play on. A dedicated server does the same.
+- **A Go to menu on a controller.** Press **View** for the map, the list of every item, Swap hands, Challenges, Satoshi and a short list of commands. Each player on the sofa has their own. See [Controls](controls.md).
+- A controller can also **turn a Plan** with LB and RB, choose how to build it, and look after the jobs on a [Site Board](site-board.md).
+
+0.6.2 plays with 0.6.0 and 0.6.1 and opens the same worlds. Update the host or server too.
 
 ## Fixed in 0.6.1
 

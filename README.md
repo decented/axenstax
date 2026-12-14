@@ -68,7 +68,15 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## What changes in 0.6.1
+## What changes in 0.6.2
+
+The automatic save is written in the background, so the game no longer stops
+for it, and neither does a dedicated server. A controller has a menu of its own
+(press **View**) for the map, the list of every item, Challenges and commands.
+Worlds and multiplayer work between 0.6.0, 0.6.1 and 0.6.2. See the
+[0.6.2 notes](docs/reviews/2026-12-15-release-0.6.2.md).
+
+## What changed in 0.6.1
 
 A parrot on your shoulder no longer pushes you along, and you can get it down:
 sneak and right-click with an empty hand. The Cornerstone and the guides also
