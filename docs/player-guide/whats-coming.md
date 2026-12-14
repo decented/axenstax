@@ -3,16 +3,38 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. These notes cover version **0.5.5**, 12 December 2026. Older entries below describe the features as they arrived.
+The game is in **alpha**. These notes cover version **0.6.0**, 14 December 2026. Older entries below describe the features as they arrived.
 
-## In development for 0.6.0
+## New in 0.6.0
 
-These are not in the released game yet. If you try a test build, **keep a separate world for it**: 0.5.5 cannot open a world that 0.6.0 has saved, and the two cannot play together.
+**Copy your worlds first, then update every computer, phone and server together.** 0.6.0 can't play with 0.5.5 or anything older, and 0.5.5 can't open a world that 0.6.0 has saved, even by an autosave.
 
-- **[Millrace Crossing](millrace-crossing.md)** is a new place to start, beside a river with a broken bridge and a mill.
-- A Town can raise an **[Aqueduct](great-works.md#the-aqueduct)** to help other settlements grow enough food.
-- In a [world that stays on](keeps.md) when its owner is away, a Town can raise a **[Library](great-works.md#the-library)**, where people leave drawings for others to copy.
-- The Hearth, the Cornerstone and the field guide say more about what you can do next and what ground a Great Work needs.
+**Places to go and things to raise**
+
+- **[Millrace Crossing](millrace-crossing.md)** is a new place to start, beside a river with a broken bridge and a mill. Choose it under **World type** when you make a Survival world. Mend what you like and leave the rest.
+- A Town can raise an **[Aqueduct](great-works.md#the-aqueduct)**. It's a gift for the neighbours: other settlements within reach need less Food to thrive.
+- In a [world that stays on](keeps.md) when its owner is away, a Town can raise a **[Library](great-works.md#the-library)**. People choose which of their own drawings to leave there. Anyone can take a copy home, build it with what their own world has, and change it.
+- Two people on one sofa can now raise a **full** Great Work. Each split-screen player counts as a person of their own.
+- A [controller](controls.md#gamepad-controller) now works the Cornerstone, Work Plaque, Library, Hearth and Gate Arch windows. Each player uses their own pad in their own window.
+
+**Finding your way**
+
+- The [Hearth](the-hearth.md) says what a place is waiting for, and when all it needs is time. The Cornerstone says what ground each Great Work needs.
+- Carrying two finished building [Plans](build-schematics.md)? Hold one, open it and press **Study** to see them side by side. Put **Build a bridge** on a [Site Board](site-board.md) and **Compare crossings** shows two ways over.
+- A lit Lighthouse can be seen from far off. A finished Station tells visitors where to board.
+
+**Easier to see, hear and reach**
+
+- Settings has **Large guide text**, **Reduce motion**, **Sound captions** and, on a touchscreen, **Left-handed controls**.
+- The sun crosses the sky from east to west, and leafy trees turn with the seasons.
+
+**Looking after worlds**
+
+- A power cut soon after a new world's first save can no longer lose its blocks.
+- A world with only an automatic save shows in the list, marked **Recovered from an automatic save.**
+- A world can be open in only one copy of the game at a time.
+- Saving takes less time. A big world, or one with a lot of new building, can still pause for a moment.
+- The browser offers a backup of your worlds before it updates them. Once updated, the whole browser game can also start without a connection.
 
 ## New in 0.5.5
 

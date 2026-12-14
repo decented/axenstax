@@ -105,7 +105,7 @@ Click **Delete** on a world card → a box asks "Are you sure you want to delete
 ## Hosting + joining (multiplayer)
 
 - **Host** on any world card opens it for LAN play. Other players on the same network see it in their world list under a "remote" badge.
-- **Join Direct** in the menu lets you connect to a friend's IP address.
+- **Join Game** in the lobby lists games on your network and takes a room code, or the address of a [dedicated server](keeps.md#a-dedicated-server).
 - **Host online** opens the world to a friend in another house, by invite — a different
   setup from LAN. See **[Play with a friend online](play-with-a-friend-online.md)**.
 
