@@ -143,7 +143,7 @@ fn the_parts_of_a_save_that_must_stay_on_the_game_thread() {
             let encoded = crate::save_format::encode_world_save(&record).unwrap();
             let encode = start.elapsed();
 
-            assert_eq!(copy.chunk_positions().count(), sections as usize);
+            assert_eq!(copy.persistable_chunks().count(), sections as usize);
             let rows = record.block_authors.as_ref().map_or(0, |a| a.chunks.iter().map(|c| c.3.len()).sum::<usize>());
             assert_eq!(rows, if nth == 0 { 0 } else { (sections * 4096 / nth) as usize });
             crate::save_format::check_world_dat_size(&encoded).expect("a world the game would save");

@@ -8,6 +8,7 @@ use ahash::AHashMap;
 use crate::biome::{Biome, BiomeGenerator, LAVA_CAVE_LEVEL, SEA_LEVEL};
 use crate::block::{self, BlockId, AIR};
 use crate::chunk::{Chunk, CHUNK_SIZE};
+use std::sync::Arc;
 
 /// Highest chunk-section Y (`cy`) a world holds: sections `0..=MAX_CHUNK_Y`,
 /// cells Y `0..WORLD_HEIGHT` (0..=255, Spec 02 §3.1). Raised from 5 (a 96-block
@@ -541,10 +542,15 @@ thread_local! {
     pub(crate) static COLUMNS_GENERATED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
+/// Sections by position, each of which a save under way may also hold.
+type Sections = AHashMap<(i32, i32, i32), Arc<Chunk>>;
+
 pub struct World {
     /// Random durable gameplay authority scope, restored from the selected snapshot.
     pub(crate) quest_scope: Option<crate::progression::GameplayId>,
-    chunks: AHashMap<(i32, i32, i32), Chunk>,
+    /// Shared with a [`World::save_copy`] until that save is over. A write goes
+    /// through `Arc::make_mut`, so a section is copied only if it changes meanwhile.
+    chunks: Sections,
     /// Spec 02 §7.5 — the evicted-chunk store. A column streamed out of range
     /// whose chunks carry `persist` (edited after generation, or loaded from a
     /// save / the network) moves here instead of being dropped, so re-entry
@@ -552,7 +558,7 @@ pub struct World {
     /// and every save path still writes it (`persistable_chunks`). Whole-column
     /// granularity. In memory only (not paged to disk) so native and WASM behave
     /// the same. Bounded by the edited + saved columns the player has visited.
-    evicted: AHashMap<(i32, i32, i32), Chunk>,
+    evicted: Sections,
     /// Columns currently in `evicted` (a column can have evicted chunks at only
     /// some cys; a write to an absent cy of an evicted column still belongs in
     /// the store). Block reads/writes that miss `chunks` go through to the
@@ -627,7 +633,7 @@ pub struct World {
     /// a section the moment a save of that copy makes it live. Runtime-only;
     /// replaced on a change of world folder.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
-    disk_chunks: std::sync::Arc<std::sync::Mutex<ahash::AHashSet<(i32, i32, i32)>>>,
+    disk_chunks: Arc<std::sync::Mutex<ahash::AHashSet<(i32, i32, i32)>>>,
     /// Per-block-position state for blocks that need it (Wave 27 campfires;
     /// Spec 20 furnaces; future brewing stands, signs, etc). Keyed by
     /// world-space block position. The value is the tagged
@@ -1087,7 +1093,7 @@ impl World {
             support_sections: std::collections::BTreeSet::new(),
             support_rechecks: std::collections::BTreeSet::new(),
             attachment_log: None,
-            disk_chunks: std::sync::Arc::default(),
+            disk_chunks: Arc::default(),
             block_entities: AHashMap::new(),
             drying_racks: AHashMap::new(),
             village_anchors: AHashMap::new(),
@@ -1301,7 +1307,7 @@ impl World {
     }
 
     pub fn get_chunk(&self, cx: i32, cy: i32, cz: i32) -> Option<&Chunk> {
-        self.chunks.get(&(cx, cy, cz))
+        self.chunks.get(&(cx, cy, cz)).map(Arc::as_ref)
     }
 
     /// Kept for API symmetry with `get_chunk` — every current mutation path
@@ -1309,7 +1315,7 @@ impl World {
     /// setters rather than a raw `&mut Chunk`, so this has no caller yet.
     #[allow(dead_code)]
     pub fn get_chunk_mut(&mut self, cx: i32, cy: i32, cz: i32) -> Option<&mut Chunk> {
-        self.chunks.get_mut(&(cx, cy, cz))
+        self.chunks.get_mut(&(cx, cy, cz)).map(Arc::make_mut)
     }
 
     /// A joiner's live leaf edit. The renderer can decline to tint this cell without
@@ -1317,7 +1323,7 @@ impl World {
     pub(crate) fn preserve_leaf_colour(&mut self, x: i32, y: i32, z: i32) {
         let (key, idx) = free_index(x, y, z);
         if let Some(chunk) = self.chunks.get_mut(&key).or_else(|| self.evicted.get_mut(&key)) {
-            chunk.preserve_leaf_colour(idx);
+            Arc::make_mut(chunk).preserve_leaf_colour(idx);
         }
     }
 
@@ -1325,7 +1331,7 @@ impl World {
     /// makes: for the test that a checkpoint refuses one.
     #[cfg(all(test, not(target_arch = "wasm32")))]
     pub(crate) fn force_live_chunk(&mut self, cx: i32, cy: i32, cz: i32, chunk: Chunk) {
-        self.chunks.insert((cx, cy, cz), chunk);
+        self.chunks.insert((cx, cy, cz), Arc::new(chunk));
     }
 
     pub fn insert_chunk(&mut self, cx: i32, cy: i32, cz: i32, chunk: Chunk) {
@@ -1334,7 +1340,7 @@ impl World {
         if self.evicted.contains_key(&(cx, cy, cz)) {
             return;
         }
-        self.chunks.insert((cx, cy, cz), chunk);
+        self.chunks.insert((cx, cy, cz), Arc::new(chunk));
         // Tier 3 S9-4 — a stage volume's chunk arriving starts its pass again.
         if !self.works_cells.is_empty() {
             crate::works::build::volume_chunk_changed(self, cx, cz);
@@ -1357,7 +1363,7 @@ impl World {
         if self.evicted.contains_key(&key) {
             return;
         }
-        self.chunks.insert(key, chunk);
+        self.chunks.insert(key, Arc::new(chunk));
         if !self.works_cells.is_empty() {
             crate::works::build::volume_chunk_changed(self, cx, cz);
         }
@@ -1468,7 +1474,7 @@ impl World {
     /// set, not a cleared one: a save copy of the old world still holds the old
     /// set, and what it notes there must not reach the next world.
     pub(crate) fn forget_disk_chunks(&mut self) {
-        self.disk_chunks = std::sync::Arc::default();
+        self.disk_chunks = Arc::default();
     }
 
     /// Whether this session read in or wrote the `.chunk` file for `key` — the
@@ -1709,7 +1715,9 @@ impl World {
         let mut any = false;
         for cy in 0..=MAX_CHUNK_Y {
             if let Some(mut chunk) = self.evicted.remove(&(cx, cy, cz)) {
-                chunk.mesh_dirty = true;
+                if !chunk.mesh_dirty {
+                    Arc::make_mut(&mut chunk).mesh_dirty = true;
+                }
                 self.chunks.insert((cx, cy, cz), chunk);
                 // A support check its neighbours could not finish while it was
                 // out (a Keep load returns some columns straight to the store).
@@ -1786,7 +1794,7 @@ impl World {
     #[cfg(test)]
     pub(crate) fn forget_edits(&mut self) {
         for c in self.chunks.values_mut() {
-            c.clear_persist();
+            Arc::make_mut(c).clear_persist();
         }
     }
 
@@ -1796,13 +1804,13 @@ impl World {
     /// Creates the chunk if absent, as before.
     fn chunk_for_block_write(&mut self, cx: i32, cy: i32, cz: i32) -> &mut Chunk {
         if self.evicted_columns.contains(&(cx, cz)) {
-            self.evicted.entry((cx, cy, cz)).or_insert_with(Chunk::new)
+            Arc::make_mut(self.evicted.entry((cx, cy, cz)).or_insert_with(|| Arc::new(Chunk::new())))
         } else {
             if !self.chunks.contains_key(&(cx, cy, cz)) {
                 let fresh = self.conjured_chunk(cx, cy, cz);
-                self.chunks.insert((cx, cy, cz), fresh);
+                self.chunks.insert((cx, cy, cz), Arc::new(fresh));
             }
-            self.chunks.get_mut(&(cx, cy, cz)).expect("inserted above")
+            Arc::make_mut(self.chunks.get_mut(&(cx, cy, cz)).expect("inserted above"))
         }
     }
 
@@ -1812,7 +1820,7 @@ impl World {
     pub(crate) fn chunk_for_block_read(&self, cx: i32, cy: i32, cz: i32) -> Option<&Chunk> {
         match self.chunks.get(&(cx, cy, cz)) {
             Some(c) => Some(c),
-            None if !self.evicted.is_empty() => self.evicted.get(&(cx, cy, cz)),
+            None if !self.evicted.is_empty() => self.evicted.get(&(cx, cy, cz)).map(Arc::as_ref),
             None => None,
         }
     }
@@ -1949,15 +1957,16 @@ impl World {
                 let cy = LAYOUT_LOWEST_SECTION + bit as i32;
                 let bit = 1u32 << bit;
                 if c.evicted_sections & bit != 0 {
-                    let chunk = held.remove(&(cx, cy, cz)).unwrap_or_else(Chunk::new);
+                    let chunk = held.remove(&(cx, cy, cz)).unwrap_or_else(|| Arc::new(Chunk::new()));
                     self.evicted.insert((cx, cy, cz), chunk);
                 }
                 if c.live_sections & bit != 0 {
-                    let chunk = held.remove(&(cx, cy, cz)).unwrap_or_else(|| self.conjured_chunk(cx, cy, cz));
+                    let chunk = held.remove(&(cx, cy, cz)).unwrap_or_else(|| Arc::new(self.conjured_chunk(cx, cy, cz)));
                     self.chunks.insert((cx, cy, cz), chunk);
                 }
                 for store in [&mut self.chunks, &mut self.evicted] {
-                    if let Some(chunk) = store.get_mut(&(cx, cy, cz)) {
+                    if let Some(chunk) = store.get_mut(&(cx, cy, cz)).filter(|chunk| chunk.persist() != c.persist) {
+                        let chunk = Arc::make_mut(chunk);
                         if c.persist {
                             chunk.mark_persist();
                         } else {
@@ -1977,11 +1986,11 @@ impl World {
     /// position (the loaded one can only be world-gen spill from a neighbour).
     /// The all-air delete rule applies to both.
     pub fn persistable_chunks(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.evicted.iter().map(|(&k, c)| (k, c)).chain(
+        self.evicted.iter().map(|(&k, c)| (k, c.as_ref())).chain(
             self.chunks
                 .iter()
                 .filter(|(k, _)| !self.evicted.contains_key(k))
-                .map(|(&k, c)| (k, c)),
+                .map(|(&k, c)| (k, c.as_ref())),
         )
     }
 
@@ -2007,26 +2016,28 @@ impl World {
     /// their free masks only: the caller encodes `world.dat` in the same tick.
     ///
     /// The sections are those `which` names that have a file to write or, mined
-    /// out, one to replace. All are marked `persist`, so `save::chunks_to_write`
-    /// and `save::known_empty_chunks` name the same ones in the copy as here.
+    /// out, one to replace. They are shared, not copied: a section this world
+    /// changes while the copy holds it is copied then (`Arc::make_mut`), so the
+    /// copy keeps this moment. All go in the copy's evicted store, whose columns a
+    /// save always writes, so `save::chunks_to_write` and `save::known_empty_chunks`
+    /// name the same ones in the copy as here, pristine sections included.
     ///
-    /// `None`, with nothing copied, if there are more than `most` of them.
+    /// `None`, with nothing taken, if there are more than `most` of them.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn save_copy(&self, which: crate::save::ChunksToWrite, most: usize) -> Option<Self> {
         let kept: Vec<_> = crate::save::chunks_to_write(self, which)
             .filter(|(key, chunk)| !chunk.is_empty() || (chunk.persist() && self.knows_disk_chunk(*key)))
+            .map(|(key, _)| key)
             .collect();
         if kept.len() > most {
             return None;
         }
         let mut copy = Self::new();
-        copy.disk_chunks = std::sync::Arc::clone(&self.disk_chunks);
-        // The map holds its sections inline, so growing it would copy them again.
-        copy.chunks.reserve(kept.len());
-        for (key, chunk) in kept {
-            let mut chunk = chunk.clone();
-            chunk.mark_persist();
-            copy.chunks.insert(key, chunk);
+        copy.disk_chunks = Arc::clone(&self.disk_chunks);
+        copy.evicted.reserve(kept.len());
+        for key in kept {
+            let section = self.persistable_section(key).expect("named from these sections above");
+            copy.evicted.insert(key, Arc::clone(section));
             if let Some(mask) = self.free_cells.get(&key) {
                 copy.free_cells.insert(key, *mask);
             }
@@ -2034,9 +2045,19 @@ impl World {
         Some(copy)
     }
 
+    fn persistable_section(&self, key: (i32, i32, i32)) -> Option<&Arc<Chunk>> {
+        self.evicted.get(&key).or_else(|| self.chunks.get(&key))
+    }
+
+    /// Which sections this world and a save's copy of it still hold as one.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn shares_section(&self, other: &Self, key: (i32, i32, i32)) -> bool {
+        matches!((self.persistable_section(key), other.persistable_section(key)), (Some(a), Some(b)) if Arc::ptr_eq(a, b))
+    }
+
     /// Look up one chunk the way `persistable_chunks` sees it (evicted first).
     pub fn persistable_chunk(&self, cx: i32, cy: i32, cz: i32) -> Option<&Chunk> {
-        self.evicted.get(&(cx, cy, cz)).or_else(|| self.chunks.get(&(cx, cy, cz)))
+        self.persistable_section((cx, cy, cz)).map(Arc::as_ref)
     }
 
     /// Tier 3 S3 (T §11.2) — the free mask of the chunk at `key` as a save writes it: held means live
@@ -2558,7 +2579,7 @@ impl World {
     /// crop growth tick (Spec 16 Phase 6) and anything else that needs to
     /// scan world-state across all loaded chunks.
     pub fn iter_chunks(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.chunks.iter().map(|(&k, c)| (k, c))
+        self.chunks.iter().map(|(&k, c)| (k, c.as_ref()))
     }
 
     /// The loaded chunks that hold at least one piston (plain or sticky).
@@ -2569,25 +2590,25 @@ impl World {
     /// change, so chunk loads, restores, pushed chunks, paste and eviction
     /// cannot desynchronise it.
     pub(crate) fn chunks_with_pistons(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.chunks.iter().filter(|(_, c)| c.has_pistons()).map(|(&k, c)| (k, c))
+        self.chunks.iter().filter(|(_, c)| c.has_pistons()).map(|(&k, c)| (k, c.as_ref()))
     }
 
     /// The loaded chunks that hold at least one hopper (see
     /// [`Self::chunks_with_pistons`]).
     pub(crate) fn chunks_with_hoppers(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.chunks.iter().filter(|(_, c)| c.has_hoppers()).map(|(&k, c)| (k, c))
+        self.chunks.iter().filter(|(_, c)| c.has_hoppers()).map(|(&k, c)| (k, c.as_ref()))
     }
 
     /// The loaded chunks that hold a crop or a Blighted Crop (see
     /// [`Self::chunks_with_pistons`]): what the growth pass walks.
     pub(crate) fn chunks_with_crops(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.chunks.iter().filter(|(_, c)| c.has_crops() || c.has_blighted()).map(|(&k, c)| (k, c))
+        self.chunks.iter().filter(|(_, c)| c.has_crops() || c.has_blighted()).map(|(&k, c)| (k, c.as_ref()))
     }
 
     /// The loaded chunks that hold a planted sapling (see
     /// [`Self::chunks_with_pistons`]).
     pub(crate) fn chunks_with_saplings(&self) -> impl Iterator<Item = ((i32, i32, i32), &Chunk)> {
-        self.chunks.iter().filter(|(_, c)| c.has_saplings()).map(|(&k, c)| (k, c))
+        self.chunks.iter().filter(|(_, c)| c.has_saplings()).map(|(&k, c)| (k, c.as_ref()))
     }
 
     /// Note that a feast was held at `cell` for `guests` guests (see
@@ -2628,7 +2649,7 @@ impl World {
 
     fn commons_areas_in<'a>(
         &self,
-        sections: impl Iterator<Item = (&'a (i32, i32, i32), &'a Chunk)>,
+        sections: impl Iterator<Item = (&'a (i32, i32, i32), &'a Arc<Chunk>)>,
     ) -> Vec<crate::bloom::CommonsArea> {
         let mut out: Vec<(i32, i32)> = Vec::new();
         for (&(cx, _cy, cz), chunk) in sections.filter(|(_, c)| c.has_commons()) {
@@ -3228,9 +3249,9 @@ impl World {
         let chunk = if placed {
             Some(self.chunk_for_block_write(cx, cy, cz))
         } else if self.evicted_columns.contains(&(cx, cz)) {
-            self.evicted.get_mut(&(cx, cy, cz))
+            self.evicted.get_mut(&(cx, cy, cz)).map(Arc::make_mut)
         } else {
-            self.chunks.get_mut(&(cx, cy, cz))
+            self.chunks.get_mut(&(cx, cy, cz)).map(Arc::make_mut)
         };
         if let Some(c) = chunk {
             // Spec 02 §7.5 — the placed mask is saved, so flipping it is an edit.
@@ -3297,12 +3318,17 @@ impl World {
         if self.light_write_dropped(cx, cz) {
             return; // Spec 02 §7.5 — no light-only strays for evicted columns
         }
-        if !self.chunks.contains_key(&(cx, cy, cz)) {
-            let fresh = self.conjured_chunk(cx, cy, cz);
-            self.chunks.insert((cx, cy, cz), fresh);
+        let chunk = match self.chunks.get_mut(&(cx, cy, cz)) {
+            Some(chunk) => chunk,
+            None => {
+                let fresh = self.conjured_chunk(cx, cy, cz);
+                self.chunks.entry((cx, cy, cz)).or_insert_with(|| Arc::new(fresh))
+            }
+        };
+        // Light is often written as it already stands, which must not copy a section a save holds.
+        if chunk.block_light_at(lx, ly, lz) != v & 0x0F {
+            Arc::make_mut(chunk).set_block_light_at(lx, ly, lz, v);
         }
-        let chunk = self.chunks.get_mut(&(cx, cy, cz)).expect("inserted above");
-        chunk.set_block_light_at(lx, ly, lz, v);
     }
 
     /// Set sky-light at world position. Creates chunk if needed.
@@ -3316,12 +3342,17 @@ impl World {
         if self.light_write_dropped(cx, cz) {
             return; // Spec 02 §7.5 — no light-only strays for evicted columns
         }
-        if !self.chunks.contains_key(&(cx, cy, cz)) {
-            let fresh = self.conjured_chunk(cx, cy, cz);
-            self.chunks.insert((cx, cy, cz), fresh);
+        let chunk = match self.chunks.get_mut(&(cx, cy, cz)) {
+            Some(chunk) => chunk,
+            None => {
+                let fresh = self.conjured_chunk(cx, cy, cz);
+                self.chunks.entry((cx, cy, cz)).or_insert_with(|| Arc::new(fresh))
+            }
+        };
+        // Light is often written as it already stands, which must not copy a section a save holds.
+        if chunk.sky_light_at(lx, ly, lz) != v & 0x0F {
+            Arc::make_mut(chunk).set_sky_light_at(lx, ly, lz, v);
         }
-        let chunk = self.chunks.get_mut(&(cx, cy, cz)).expect("inserted above");
-        chunk.set_sky_light_at(lx, ly, lz, v);
     }
 
     /// Effective combined light (max of block_light and sky_light minus
