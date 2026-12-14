@@ -120,9 +120,8 @@ impl GameState {
     }
 
     /// Seat `pidx` pressed back/inventory (B on a controller, E on the keyboard): an open Hearth
-    /// window closes and the press is spent (it must not also open the inventory). The window has
-    /// no controller navigation of its own, so without this a controller seat could neither
-    /// dismiss it nor walk away.
+    /// window closes and the press is spent (it must not also open the inventory). Asked by
+    /// `place_windows_back`, which says whose press it is.
     pub(crate) fn hearth_back_press(&mut self, pidx: usize) -> bool {
         if self.players[pidx].open_hearth.is_none() {
             return false;

@@ -9842,7 +9842,7 @@ impl super::GameState {
     }
 
     /// A workstation window of player 0's that the Inventory press closes (a furnace, or a
-    /// Hearth: `hearth_back_press`). Both routing predicates for a rebound Inventory press ask
+    /// Hearth: `place_windows_back`). Both routing predicates for a rebound Inventory press ask
     /// this: the mouse path (`open_toggle_panels`) and the keyboard bypass when egui holds focus
     /// (`keybindings::workstation_close_passes`).
     pub(crate) fn p0_workstation_open(&self) -> bool {
@@ -13410,7 +13410,7 @@ impl super::GameState {
         // the framerate rather than the simulation tickrate. Cross-platform.
         // World handover: no frame-level gameplay (break, place, attack,
         // drops, panels) while play is held.
-        let frame_intents: Vec<PlayerIntent> = if self.handover_holds_play() {
+        let mut frame_intents: Vec<PlayerIntent> = if self.handover_holds_play() {
             Vec::new()
         } else {
             let mut kbm = self.input.to_intent();
@@ -13437,6 +13437,9 @@ impl super::GameState {
                 |idx| gamepad.to_intent(idx, frame_time.controls),
             )
         };
+
+        // A Great Work, Gate Arch or Hearth window takes its seat's Back first.
+        self.place_windows_back(&mut frame_intents);
 
         if crate::audio::footstep_due(&mut self.players, &frame_intents, now) {
             self.audio.play_footstep();
@@ -13764,27 +13767,21 @@ impl super::GameState {
             // Inventory toggle (E key or gamepad B). Check whether the
             // bag fits this seat's visible area before opening it.
             if intent.toggle_inventory {
-                // Tier 3 S1 — the Hearth window has no controller navigation: this seat's
-                // back/inventory press (B) closes it, before the workstation no-op below.
-                let closed_hearth = self.hearth_back_press(pidx);
-                // Tier 3 S6a — and the plaque window: the press is spent on it, closing it only
-                // when the press is the seat's own (`plaque_back_press`).
-                let closed_hearth = closed_hearth || self.plaque_back_press(pidx);
-                // Tier 3 S9-3 fix round — and the Cornerstone window, which has no controller navigation either.
-                let closed_hearth = closed_hearth || self.work_stone_back_press(pidx);
+                // Tier 3 S6a — the plaque window: the press is spent on it, closing it only
+                // when the press is the seat's own (`plaque_back_press`). The Great Work, Gate
+                // Arch and Hearth windows took theirs already (`place_windows_back`).
+                let closed_plaque = self.plaque_back_press(pidx);
                 // Spec 29 — 'E' inside a dedicated workstation UI (furnace
                 // / vendor) is consumed by that UI to close it; do NOT
                 // also open the crafting/inventory panel on the same press.
-                if closed_hearth
+                if closed_plaque
                     || self.players[pidx].open_furnace.is_some()
                     || self.players[pidx].open_vendor.is_some()
                     || self.players[pidx].open_chest.is_some()
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_book.is_some()
                     || self.players[pidx].open_site_board.is_some()
-                    || self.players[pidx].open_work_stone.is_some()
-                    || self.players[pidx].open_work_plaque.is_some()
-                    || self.players[pidx].open_arch.is_some()
+                    || self.place_window_open(pidx)
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.

@@ -373,6 +373,9 @@ mod tests {
     #[path = "works_raise.rs"]
     mod great_works_raise;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_back.rs"]
+    mod window_back;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
     #[cfg(not(target_arch = "wasm32"))]
