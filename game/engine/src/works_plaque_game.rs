@@ -84,13 +84,16 @@ impl GameState {
             self.close_work_plaque(pidx);
             return;
         }
-        let Some(win) = self.players[pidx].open_work_plaque.as_ref().map(|w| (**w).clone()) else { return };
+        let Some(mut win) = self.players[pidx].open_work_plaque.as_ref().map(|w| (**w).clone()) else { return };
         if win.shelf {
             return self.draw_local_shelf(pidx, win.plaque, win.note, viewport);
         }
         let Some(at) = plaque::at_plaque(&self.world, win.plaque) else { return };
         let viewer = self.plaque_viewer(pidx, at);
         let Some(body) = plaque::view_body(&self.world, at, viewer.as_ref(), Route::Local) else { return };
+        // A press is judged against the Work as it is drawn here, not as it was at the opening: raising day opens a
+        // window for every seat at once, and one seat's thanks changes the Work under the others' windows.
+        win.holder.rev = self.world.works.rev(at);
         let (x, y, z) = win.plaque;
         let guide = self.work_guide(pidx, crate::works_wire::WorkTarget::Plaque([x, y, z]));
         let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, win.note, guide.as_ref());
