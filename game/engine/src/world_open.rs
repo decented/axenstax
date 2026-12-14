@@ -362,7 +362,7 @@ pub(crate) const ARENA_HOLDS_A_HANDOVER: &str =
 /// and a Reuse arena in that state was never wiped, so it was refused on every
 /// launch. `Err` (the lobby notice) for a world this build must not open
 /// (`save::world_open_refusal`) or a folder that can't be checked — then
-/// nothing is wiped, created or entered. Reads only.
+/// nothing is wiped, created or entered. Changes nothing in the folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn plan_arena_folder(
     mode: crate::scenario::ArenaMode,
@@ -378,6 +378,8 @@ pub(crate) fn plan_arena_folder(
         log::warn!("Trial arena '{name}' carries handover records; the Trial won't open or wipe it");
         return Err(ARENA_HOLDS_A_HANDOVER.to_owned());
     }
+    // Nor one another copy of the game is in (a Reuse arena would be wiped under it).
+    crate::world_session::open(&crate::save::world_dir(name))?;
     let on_disk = !is_new_world(name).map_err(|why| crate::save_format::unopenable_message(&why))?;
     Ok(crate::scenario::plan_arena_launch(mode, on_disk))
 }

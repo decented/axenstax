@@ -52,6 +52,8 @@ fn read_exhibit_images_from_disk(name: &str, save: &WorldSave) -> Vec<ExhibitIma
 #[cfg(not(target_arch = "wasm32"))]
 pub fn export_world_native(name: &str) -> Result<Vec<u8>, String> {
     crate::handover::live::personal_adapter::generic_copy_guard(&crate::save::world_dir(name))?;
+    // Not while another process has it open and is changing it.
+    let _open = crate::world_session::open(&crate::save::world_dir(name))?;
     let meta = load_world_meta(name);
     let mut scratch = World::new();
     // A world whose only save is an automatic one is packed from that.

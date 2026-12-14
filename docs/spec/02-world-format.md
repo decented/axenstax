@@ -3534,6 +3534,22 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **One process at a time has a world open** (2026-12-14, `world_session.rs`). Two copies
+    of the game, or the game and a dedicated server, on one folder each saved over the
+    other's changes. The game now takes an advisory lock on `.<folder>.session`, beside the
+    world's folder, before it opens a world of its own, and lets go once it has left it; the
+    dedicated server holds it until it exits. It is separate from `.<folder>.lock`, which a
+    save holds only while it writes. A world a Keep has run is held by the Keep's own
+    `.keep-world.lock` instead, so no world has two. Both are only ever tried, never waited
+    for, and the session's is always taken first. The operating system lets go when a process
+    ends, so a crash leaves nothing to clear up. A second copy is refused with *"This world
+    is open in another copy of the game, or on a server, on this device. Close it there
+    first, then try again."*; so is a delete, rename, fork or export from the lobby, and the
+    launch of a Trial whose arena it is. One process shares its own lock, so a session can
+    export its own world, and a `--no-lend` host's two servers are one holder. A joined
+    session opens no world and takes none. Where the folder can't be locked (read-only, or a
+    filesystem without locks) the game logs a warning and opens the world as before. Builds
+    before 0.6 take no such lock, so it can't keep one of them out.
   - **A world whose only save is an autosave is a world like any other** (2026-12-14).
     A crash in a world's first session, before its first save, leaves `autosave/` and no
     `world.dat`. `open_world` always recovered one, but the lobby listed only folders

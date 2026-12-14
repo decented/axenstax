@@ -129,20 +129,21 @@ impl Target {
         })
     }
 
-    /// Hold the lock only for this action. A save in progress refuses the
-    /// click straight away. Never wait for the lock on the render thread.
-    fn checked(&self, current: Option<&WorldEntry>) -> Result<fs::File, String> {
+    /// Hold the world and its save lock only for this action. A world open in another
+    /// process, or a save in progress, refuses the click.
+    fn checked(&self, current: Option<&WorldEntry>) -> Result<(crate::world_session::WorldSession, fs::File), String> {
         if !current.is_some_and(|e| {
             e.folder_name == self.folder && e.lobby_stamp.as_ref() == Some(&self.stamp)
         }) {
             return Err(CHANGED.into());
         }
         let dir = world_dir(&self.folder);
+        let open = crate::world_session::open(&dir)?;
         let lock = super::try_lock_beside(&dir)
             .map_err(|_| "Could not lock this world. Check the folder permissions.")?
             .ok_or("This world is being saved. Try again once the save finishes.")?;
         self.check_disk(&dir)?;
-        Ok(lock)
+        Ok((open, lock))
     }
 
     fn check_disk(&self, dir: &Path) -> Result<(), String> {

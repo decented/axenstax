@@ -142,7 +142,7 @@ fn try_lock(file: &File, shared: bool) -> Result<(), TryLockError> {
 fn log_unsupported(key: &Path, e: &std::io::Error) {
     static LOGGED: Mutex<std::collections::BTreeSet<PathBuf>> = Mutex::new(std::collections::BTreeSet::new());
     if LOGGED.lock().unwrap_or_else(|e| e.into_inner()).insert(key.to_path_buf()) {
-        log::warn!("handover: {} can't be locked ({e}); this folder has no file locking, so no handover can start here", key.display());
+        log::warn!("{} can't be locked ({e}); this folder has no file locking, so no handover can start here and a second copy of the game can't be kept out", key.display());
     }
 }
 
@@ -333,6 +333,12 @@ pub fn acquire_import(imports: &Path, folder: &str, create: bool) -> Result<Live
 /// wait; the caller's 500 ms held retry tries again.
 pub fn try_import_once(imports: &Path, folder: &str) -> Result<LiveLock, LockError> {
     take_key_passes(import_lock_path(imports, folder), InProcess::Refuse, false, 1)
+}
+
+/// The lock on a world held open for a whole session (`world_session`), at `key`: shared by
+/// this process's holders, as `acquire`. A few passes only, as a lobby click waits for it.
+pub fn acquire_session(key: &Path) -> Result<LiveLock, LockError> {
+    take_key_passes(key.to_path_buf(), InProcess::Share, true, 10)
 }
 
 /// CP18: whether a holder in THIS process (a live session, the resumer's
@@ -527,6 +533,20 @@ pub(crate) mod tests {
         let _ = std::io::stdin().read_line(&mut line);
     }
 
+    const SESSION_CHILD_ENV: &str = "AXENSTAX_WORLD_SESSION_CHILD";
+
+    /// Not a test on its own: a second process with the world open.
+    #[test]
+    fn world_session_child_process() {
+        let Some(dir) = std::env::var_os(SESSION_CHILD_ENV) else { return };
+        let _session = crate::world_session::open(Path::new(&dir)).expect("the child opens the world");
+        println!("LOCKED");
+        use std::io::Write;
+        let _ = std::io::stdout().flush();
+        let mut line = String::new();
+        let _ = std::io::stdin().read_line(&mut line);
+    }
+
     /// A second game process holding `world`'s handover lock, until killed.
     pub(crate) struct ChildHolder(std::process::Child);
     impl ChildHolder {
@@ -537,6 +557,10 @@ pub(crate) mod tests {
         /// import folder `import` (`<imports>/<import>.lock`), until killed.
         pub(crate) fn hold_import(import: &Path) -> Self {
             Self::spawn("handover_import_lock_child_process", IMPORT_CHILD_ENV, import)
+        }
+        /// A second game process with `world` open, until killed.
+        pub(crate) fn hold_session(world: &Path) -> Self {
+            Self::spawn("world_session_child_process", SESSION_CHILD_ENV, world)
         }
         fn spawn(test: &str, env: &str, path: &Path) -> Self {
             use std::io::BufRead;

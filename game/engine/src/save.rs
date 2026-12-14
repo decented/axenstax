@@ -5088,6 +5088,8 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
         return Err(why.to_string());
     }
     crate::handover::live::personal_adapter::generic_copy_guard(&source_dir)?;
+    // Not while another process has it open and is changing it.
+    let _open = crate::world_session::open(&source_dir)?;
 
     // Load the source metadata to preserve integrity fields. Strictly: a source
     // whose info is damaged, or whose generator this build lacks, is refused,
