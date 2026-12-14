@@ -185,7 +185,7 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 **Co-host only: what to know.**
 - One person raises a lesser Library with a shelf for **16** drawings. Two people on two computers raise a full one with room for **64**. On somebody else's server, a second player on the same sofa isn't counted.
 - Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
-- A new drawing starts faint. To build from it, lay it on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
+- A new drawing starts faint, and nobody can build from a faint one. On the server it can't be laid out to turn blue: the game says **"Lay Plans flat in your own worlds."** It can still go on the shelf, and a copy from the shelf is blue at once. So is one drawn from the folio. In a world of their own, lay a faint one on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
 - The shelf never says who left a drawing or how many people copied it. It shows a two-word name.
 - Commands don't work for someone who has joined a server.
 - When the server has been stopped, the world opens at home again, with the Library still standing.
