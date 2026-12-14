@@ -154,7 +154,7 @@ An **Aqueduct**: three stone arches with a glass channel on top. It does nothing
 **Co-host only: what to know.**
 - A Keystone is 4 cobblestone, any dye, and a copper ingot, an amethyst or a diamond. Blue Wallpaper is 1 Papyrus Sheet and 1 Blue Dye, which makes 3; cornflowers make Blue Dye. Twelve lots make 36.
 - **With two people** it's a full Aqueduct: it reaches settlements up to **256 blocks** off, east or west and north or south, counted between the two centres. **Alone** it's a lesser one, reaching **192**. Both count.
-- **Alone**, set the first Keystone. Then wait for a villager's hand, which can come with a new day while the place is lively: up to **20 minutes** of play. The Raise takes another hand, so another wait. Good time for Episode 1's fishing.
+- **Alone**, set the first Keystone. Then wait for a villager's hand, which can come with a new day while the place is lively: up to **20 minutes** of play. Nobody sets the second one for you: when that day comes, **set it yourself**, and the villager's hand lets you. The Raise takes another hand, so another wait. Good time for Episode 1's fishing.
 - Breaking the Cornerstone in the first stage gives up the Work. After that it can't be called off.
 - The second player on the sofa can set a Keystone and hold the Raise even if they're new to the place. Choosing the Work and pressing Build take someone who is of it.
 
@@ -193,7 +193,7 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 
 **Co-host only: what to know.**
 - One person raises a lesser Library with a shelf for **16** drawings. Two people on two computers raise a full one with room for **64**. On somebody else's server, a second player on the same sofa isn't counted.
-- Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
+- Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. The hand doesn't set the Keystone by itself: after the new day, the same player **sets the second one too**. The Cornerstone's window says when a hand is ready. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
 - A new drawing starts faint, and nobody can build from a faint one. On the server it can't be laid out to turn blue: the game says **"Lay Plans flat in your own worlds."** It can still go on the shelf, and a copy from the shelf is blue at once. So is one drawn from the folio. In a world of their own, lay a faint one on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
 - The shelf never says who left a drawing or how many people copied it. It shows a two-word name.
 - Commands don't work for someone who has joined a server.

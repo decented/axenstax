@@ -43,7 +43,7 @@ The Cornerstone's window always shows the stages, with the one under way marked.
 2. **The tower.** Built the same way. Then the tower asks for **4 Keystones**, set in the 4 gaps marked near its
    top. Craft a Keystone from 4 cobblestone, any dye and a diamond, an amethyst or a copper ingot. Each Keystone is
    set by a different person. On your own, set one yourself, and each day the place stays lively a villager's hand
-   becomes ready to set another beside yours.
+   becomes ready. The hand doesn't set it for you: set the next one yourself, and the hand lets you.
 3. **The garden.** Grow 3 different living things (crops, trees and so on) over 24 columns of the ground round the
    Lighthouse. Only things that **grow** count: plant a sapling and let it become a tree, sow a crop and let it
    ripen. A placed leaf block does not count. The window shows how far the garden has grown.
@@ -184,8 +184,8 @@ and need 12 clear above the ground. Leave two blocks clear all round so people c
    64 sandstone, 60 glass, 35 Blue Wallpaper and two Keystones. Use **Build** to set the blue blocks
    into the walls. By hand, the first Use papers the wall you touch. Use it again on the same face to set the block.
 2. After the Arcade, stand to the south facing the middle arch. Look just above the sandstone surround
-   on either side. Aim into the gaps at the cobblestone behind them. Set one Keystone each or wait for
-   a village hand to help with the second.
+   on either side. Aim into the gaps at the cobblestone behind them. Set one Keystone each. On your own,
+   set one, wait for a new day to bring a villager's hand, then set the second yourself.
 3. Build the Channel and gather at the **Cornerstone below**. Hold Use. Two hands are enough.
    With the village’s help you can finish even when nobody else is playing. The lamp lights and the
    plaque appears on your left as you face north.
@@ -225,7 +225,8 @@ of its own, so lay the one you want, level with the ground outside, before you b
    2 Lanterns and two Keystones. Use **Build** to set the books. If you lay them by hand, the first Use papers the
    wall you touch. Use the wallpaper again on the same face to set the block.
 2. After the reading room, stand outside facing the door. There is a gap at eye level on each side of it. Set one
-   Keystone each, or set one yourself and wait for a villager's hand to help with the other.
+   Keystone each, or set one yourself, wait for a new day to bring
+   a villager's hand, and then set the other yourself too.
 3. Build the roof, then the lantern, and gather at the **Cornerstone** in the middle of the hall. Hold Use. Two hands
    are enough, and one of them can be the village's.
 4. The lamp lights overhead and the plaque appears on the lectern, in front of the north window.

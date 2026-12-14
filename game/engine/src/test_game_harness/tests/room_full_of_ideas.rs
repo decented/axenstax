@@ -157,9 +157,9 @@ impl Visit {
         self.until("placed", |v| v.at_server(c) == b);
     }
 
-    /// Press the drawn button `words`, scrolling its window down to it if it is out of sight.
+    /// Press the drawn button `words`, scrolling its window to it if it is out of sight: down to the end, then back up.
     fn press(&mut self, words: &str) {
-        for _ in 0..120 {
+        for turn in 0..240 {
             self.hg.tickless_frames(2);
             let at = shown_at(&self.hg, words);
             self.hg.tickless_frames(2);
@@ -171,7 +171,7 @@ impl Visit {
                 let middle = self.hg.state.renderer.egui.ctx.content_rect().center();
                 self.hg.state.renderer.egui.headless_events = vec![
                     egui::Event::PointerMoved(middle),
-                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -40.0), phase: egui::TouchPhase::Move, modifiers: Default::default() },
+                    egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, if turn < 120 { -40.0 } else { 40.0 }), phase: egui::TouchPhase::Move, modifiers: Default::default() },
                 ];
             }
             self.step(1);
@@ -225,7 +225,7 @@ impl Visit {
     }
 
     fn close(&mut self) {
-        self.press("Close");
+        self.press("Done");
         assert!(self.hg.state.players[0].open_joined_work.is_none());
     }
 
@@ -359,7 +359,7 @@ fn game_harness_the_room_full_of_ideas_from_home_to_a_server_and_home_again() {
     v.close();
     v.build("Build the reading room");
 
-    // ── From outside, a Keystone at eye level beside the door in the south wall. The other waits for a villager's hand.
+    // ── From outside, a Keystone at eye level beside the door in the south wall. The other waits until a villager's hand is ready.
     let sockets = [v.cell(3, 1, 5), v.cell(-3, 1, 5)];
     assert_eq!(sockets.map(|c| v.at_server(c)), [block::AIR; 2]);
     for y in 0..3 {
@@ -373,7 +373,12 @@ fn game_harness_the_room_full_of_ideas_from_home_to_a_server_and_home_again() {
     v.step(60);
     assert_eq!(v.at_server(sockets[1]), block::AIR, "nobody has come yet");
     v.next_day();
-    v.until("a villager's hand sets the other", |v| v.at_server(sockets[1]) == block::WORK_KEYSTONE);
+    v.until("a villager's hand is ready", |v| v.row().hands_ready == 1);
+    // The hand is help, not a builder: the same player sets the second Keystone with it.
+    v.stand(-2.5, 7.8);
+    let eye = v.hg.state.players[0].player.eye_pos();
+    v.use_at(Vec3::new(sockets[1].0 as f32 + 0.5, eye.y, sockets[1].2 as f32));
+    v.until("the second Keystone", |v| v.at_server(sockets[1]) == block::WORK_KEYSTONE);
     v.step(60);
 
     // ── The roof and the lantern, with the last of the chest's glass, wallpaper and lanterns.

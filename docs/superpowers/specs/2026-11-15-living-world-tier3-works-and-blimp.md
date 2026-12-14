@@ -488,7 +488,7 @@ the cell:
   figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
   the rule "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can
   bring a hand.", "A socket holds
-  something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
+  something else. Clear this socket." when one does, and "A villager's hand is ready: you can set the next Keystone yourself now." only
   when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
   one it can use. (Wording: owner-note candidates.)
 

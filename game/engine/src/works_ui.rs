@@ -150,7 +150,7 @@ pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
 /// The rule, under the count: each Keystone is set by a different person, or by a villager's hand beside one of theirs.
 pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can bring a hand.";
 /// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
-pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
+pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready: you can set the next Keystone yourself now.";
 
 /// The Grown step's line (S9-6 carry-in): the columns of the ring grown since the step began and the kinds among them,
 /// against what the step needs. Numbers about the Work, never about a person; each shown at most at its need (the

@@ -42,15 +42,20 @@ pub(super) fn framed_in(hg: &HeadlessGame, area: egui::Rect) -> Vec<String> {
     frames.iter().filter(|f| area.contains(f.center())).filter_map(|f| texts.iter().find(|(_, at)| f.contains(at.center()))).map(|(t, _)| t.clone()).collect()
 }
 
-/// Step down with pad `pad`'s D-pad until `words` is framed. `each` runs before every step.
+/// Step down with pad `pad`'s D-pad until `words` is framed, and back up from Done, the last, when it is above. `each`
+/// runs before every step.
 fn walk_to(hg: &mut HeadlessGame, pad: usize, words: &str, mut each: impl FnMut(&mut HeadlessGame)) {
     let mut seen = Vec::new();
+    let mut way = Button::DPadDown;
     for _ in 0..40 {
         each(hg);
-        tap(hg, pad, Button::DPadDown);
+        tap(hg, pad, way);
         let now = framed(hg);
         if now == [words.to_string()] {
             return;
+        }
+        if now == ["Done".to_string()] {
+            way = Button::DPadUp;
         }
         seen.push(now);
     }
@@ -142,12 +147,16 @@ fn game_harness_player_two_chooses_and_builds_a_great_work_with_their_own_pad() 
 fn game_harness_player_two_gives_thanks_with_their_own_pad() {
     let _signed_out = crate::persona_bound::bound_as(1, None);
     let (mut hg, stone, plaque, _) = local_raised("pad-thanks");
+    // Player two lent a hand too: only someone on the plaque may thank from it.
+    let works = &mut hg.state.world.works;
+    let at = works.at_stone(stone).unwrap();
+    assert!(works.grow(at, |r| r.deeds.push((crate::works::raise::DEED_AT_RAISING, 0, WorkKey::Seat(1)))));
     let beside = hg.state.players[0].player.pos + Vec3::new(1.0, 0.0, 0.0);
     second_seat_on_pad_one(&mut hg, beside);
     hg.state.open_work_plaque(1, plaque);
     hg.frames(3);
     walk_to(&mut hg, 1, "Give thanks", |_| {});
-    let given = |hg: &HeadlessGame| work_row(&hg.state.world, stone).thanks.iter().filter(|t| t.from == WorkKey::Home).count();
+    let given = |hg: &HeadlessGame| work_row(&hg.state.world, stone).thanks.iter().filter(|t| t.from == WorkKey::Seat(1)).count();
     tap_a(&mut hg, 0);
     assert_eq!(given(&hg), 0, "player one's A gives nothing for player two");
     tap_a(&mut hg, 1);
@@ -167,6 +176,9 @@ fn library(tag: &str) -> (HeadlessGame, Cell, Cell, PlaceKey) {
     row.id = crate::works::def::LIBRARY;
     row.incarnation = w.places.places[&key].incarnation;
     row.sockets.truncate(2);
+    // A Library has no garden, and the fixture's row is a Lighthouse's.
+    row.planted.clear();
+    row.grown.clear();
     let plaque = crate::works::plaque::plaque_cell(&row).expect("a plaque cell");
     w.works.pick(row).expect("the row fits");
     w.set_block(plaque.0, plaque.1, plaque.2, block::WORK_PLAQUE);

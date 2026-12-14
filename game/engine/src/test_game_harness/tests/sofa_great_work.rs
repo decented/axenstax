@@ -23,7 +23,7 @@ use crate::works::state::{Setter, Thanks, WorkKey, SIZE_FULL};
 use crate::works::{def, plaque};
 use crate::works_plaque_game::{HUNG_TOAST, THANKED_NOTE};
 use crate::works_ui::{BuildOffer, StoneView, STOP_LABEL};
-use gilrs::Button::{self, DPadDown, East, LeftTrigger2, RightThumb, South, Start};
+use gilrs::Button::{self, DPadDown, DPadUp, East, LeftTrigger2, RightThumb, South, Start};
 use glam::Vec3;
 use std::time::{Duration, Instant};
 
@@ -87,15 +87,20 @@ impl Sofa {
         shown_all(&self.hg, words).iter().any(|at| self.area(seat).contains(at.center()))
     }
 
-    /// Down the buttons of player `seat`'s window to `words`, with their own D-pad. The other player's window stays as
-    /// it was.
+    /// Down the buttons of player `seat`'s window to `words`, with their own D-pad, and back up from the last when it is
+    /// above: the frame keeps its place when the window's buttons change under it. The other player's window stays as it
+    /// was.
     fn walk_to(&mut self, seat: usize, words: &str) {
         let other = self.framed(1 - seat);
-        let mut seen = Vec::new();
+        let mut seen: Vec<Vec<String>> = Vec::new();
+        let mut way = DPadDown;
         while self.framed(seat) != [words.to_string()] {
             assert!(seen.len() < 40, "player {} never reached {words:?}: {seen:?}", seat + 1);
-            self.tap(seat, DPadDown);
+            self.tap(seat, way);
             seen.push(self.framed(seat));
+            if seen.last() == Some(&vec!["Done".to_string()]) {
+                way = DPadUp; // Done is the last of every window's buttons
+            }
             assert_eq!(self.framed(1 - seat), other, "player {}'s D-pad is not the other's", seat + 1);
         }
     }
