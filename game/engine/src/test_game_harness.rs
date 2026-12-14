@@ -373,6 +373,12 @@ mod tests {
     #[path = "works_raise.rs"]
     mod great_works_raise;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_back.rs"]
+    mod window_back;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_pads.rs"]
+    mod window_pads;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
     #[cfg(not(target_arch = "wasm32"))]
@@ -4409,7 +4415,8 @@ mod tests {
         assert_eq!(crate::plan::inventory_block_count(&server.server.players[slot].inventory, crate::block::STONE), 0, "the host's copy paid");
         assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE), 0, "the bag paid once");
         assert!(hg.state.players[0].pending_build_choice.is_none(), "the panel closed");
-        assert_eq!(toast_text(&hg).as_deref(), Some(format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)).as_str()));
+        // This client's screen is signed out, so it shows every Plan's name as "Plan".
+        assert_eq!(toast_text(&hg).as_deref(), Some("Building «Plan»…"));
         assert_eq!(hg.state.plan_builds_client.len(), 0, "the record settled");
     }
 

@@ -187,7 +187,9 @@ On the Controls card, scroll with the D-pad and close with **A** or **B** (circl
 
 In the inventory, move between slots with the D-pad. Use **A** for the whole stack and **X** (square) to split a stack or place one item. Close with **B**.
 
-**Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer and the Workshop editing keys. Use a keyboard for those.
+At a Cornerstone, a Work Plaque, a Library's shelf, a Hearth or a Gate Arch, press a direction on the D-pad to put the gold frame on a button, then **A** to press it. The right stick scrolls and **B** closes. To choose who to thank at a Work Plaque, put the frame on the name and press **Left** or **Right**. In split-screen each player uses their own controller in their own window.
+
+**Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer, the Workshop editing keys, and adding a job to a Site Board or taking one off. Use a keyboard or mouse for those.
 
 ## Touch on Android and the web
 

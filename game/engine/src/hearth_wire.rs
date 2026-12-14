@@ -51,7 +51,7 @@ pub const STATE_PLENTIFUL: u8 = 2;
 /// `GameServer::is_joiner_of_gen(slot, generation)` holds; a local seat's is `Seat { seat }`,
 /// valid while that seat is present and alive. The two kinds are told apart by the variant,
 /// never by a reserved generation number.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub enum GuestToken {
     Seat { seat: u8 },
     Joiner { slot: u8, generation: u32 },

@@ -11,6 +11,7 @@
 //! The window draws what it is handed ([`StoneView`]); the game decides (`works_game`). No text is typed here and
 //! no person is named.
 
+use crate::window_pad;
 use crate::works::def::{StepDef, WorkDef};
 
 pub(crate) mod guide;
@@ -186,9 +187,23 @@ pub(crate) fn work_window(
     ids: (&'static str, &'static str),
     body: impl FnOnce(&mut egui::Ui),
 ) -> bool {
+    work_window_with(ctx, viewport, player_index, title, ids, |_| {}, body)
+}
+
+/// [`work_window`], with `foot` drawn before Done on its line.
+pub(crate) fn work_window_with(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    title: &'static str,
+    ids: (&'static str, &'static str),
+    foot: impl FnOnce(&mut egui::Ui),
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let hint = window_pad::begin(ctx, player_index);
     let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let bounds = seat.intersect(ctx.content_rect());
-    let (width, height) = crate::hearth_ui::content_limits(ctx, &bounds, "");
+    let (width, height) = crate::hearth_ui::content_limits(ctx, &bounds, hint);
     let mut open = true;
     let mut closed = false;
     egui::Window::new(title)
@@ -206,11 +221,24 @@ pub(crate) fn work_window(
             egui::ScrollArea::vertical()
                 .id_salt((ids.1, player_index))
                 .max_height(height)
-                .min_scrolled_height(16.0)
-                .show(ui, body);
+                // As in `menu.rs`: a Window's UI may only use the size it had last frame. With a
+                // small floor a long list grew a little each frame and moved its buttons under
+                // the pointer. `height` already fits the seat.
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    window_pad::scroll(ui);
+                    body(ui);
+                });
             ui.add_space(6.0);
-            closed = ui.button("Done").clicked();
+            if !hint.is_empty() {
+                ui.label(egui::RichText::new(hint).size(12.0).weak());
+            }
+            ui.horizontal(|ui| {
+                foot(ui);
+                closed = window_pad::button(ui, "done", (), true, egui::Button::new("Done"));
+            });
         });
+    window_pad::end(ctx, player_index);
     closed || !open
 }
 
@@ -259,12 +287,12 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
         }
         match &c.refusal {
             None => {
-                if ui.button(format!("Choose {}", c.name)).clicked() {
+                if window_pad::button(ui, ("choose", c.id), (), true, egui::Button::new(format!("Choose {}", c.name))) {
                     chosen = Some(c.id);
                 }
             }
             Some(why) => {
-                ui.add_enabled(false, egui::Button::new(format!("Choose {}", c.name)));
+                window_pad::button(ui, ("choose", c.id), (), false, egui::Button::new(format!("Choose {}", c.name)));
                 ui.label(egui::RichText::new(why.as_ref()).weak());
             }
         }
@@ -277,7 +305,7 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
 pub(crate) fn draw_stage_start(ui: &mut egui::Ui, label: &str, price: &str, ready: bool) -> bool {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(price).size(12.0));
-    ui.add_enabled(ready, egui::Button::new(label)).clicked()
+    window_pad::button(ui, "build", (label, price), ready, egui::Button::new(label))
 }
 
 fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, outcome: &mut StoneOutcome) {
@@ -327,7 +355,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
                         ui.add_space(4.0);
                         ui.label(under_way_line(*crew));
                         if *may_stop {
-                            if ui.button(STOP_LABEL).clicked() {
+                            if window_pad::button(ui, "stop", (), true, egui::Button::new(STOP_LABEL)) {
                                 *outcome = StoneOutcome::Stop;
                             }
                         } else {
@@ -356,6 +384,52 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
             if let Some(n) = note {
                 ui.label(egui::RichText::new(*n).weak());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find(shape: &egui::Shape, needle: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, needle)),
+            _ => None,
+        }
+    }
+
+    /// The window opens at its full height: the list of every Work, in the right half of a split screen,
+    /// keeps its buttons still from the first frame a person can aim at, so a quick press lands.
+    #[test]
+    fn the_list_of_works_opens_at_its_full_height_and_a_quick_press_chooses() {
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let seat = crate::screen::ViewportRect { x: 640, y: 0, width: 640, height: 720 };
+        let choices = crate::works::def::bundled().iter().map(|d| Choice { id: d.id, name: d.name.clone(), refusal: None }).collect();
+        let view = StoneView::Choose { choices, note: None };
+        let words = format!("Choose {}", crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap().name);
+        let frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut outcome = StoneOutcome::InProgress;
+            let out = ctx.run_ui(raw, |ui| outcome = draw_stone_ui(ui.ctx(), &seat, 1, &view, None));
+            let at = out.shapes.iter().find_map(|s| find(&s.shape, &words).filter(|r| s.clip_rect.expand(1.0).contains_rect(*r)));
+            (outcome, at)
+        };
+        // The first two frames measure and place the window.
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let pos = frame(vec![]).1.expect("the button is drawn").center();
+        assert!(pos.x > 640.0, "in seat 1's half: {pos:?}");
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        let _ = frame(vec![button(true)]);
+        assert_eq!(frame(vec![button(false)]).0, StoneOutcome::Pick(crate::works::def::LIGHTHOUSE));
+        for i in 0..12 {
+            let now = frame(vec![]).1.expect("still drawn").center();
+            assert!(now.distance(pos) < 0.5, "frame {i}: the button moved from {pos:?} to {now:?}");
         }
     }
 }

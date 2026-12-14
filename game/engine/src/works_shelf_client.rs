@@ -73,7 +73,7 @@ impl ShelfDesk {
                 .1
                 .iter()
                 .filter(|(_, mark)| secrets.secret_for(mark).is_some())
-                .filter_map(|&(at, _)| Some(Own { slot: at, name: crate::display_text::plan_name(&plan_at(slot, at)?.name) }))
+                .filter_map(|&(at, mark)| Some(Own { slot: at, name: crate::display_text::plan_name(&plan_at(slot, at)?.name), mark: mark.0 }))
                 .collect();
             self.read_for = Some(key);
         }

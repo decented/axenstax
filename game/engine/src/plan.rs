@@ -3481,7 +3481,7 @@ mod tests {
         let registry = crate::block::BlockRegistry::new();
         for _ in 0..2 {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, &registry);
+                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, None, &registry);
             });
         }
         let result = commit_capture_with_paper(&mut world, &mut slot.inventory, &pending, None, true);

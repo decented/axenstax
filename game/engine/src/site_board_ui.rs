@@ -253,7 +253,8 @@ pub(crate) fn draw_site_board_ui_measured(
             let mut scroll_area = egui::ScrollArea::vertical()
                 .id_salt(salt)
                 .max_height(scroll_h)
-                .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
+                // Its full height at once, as `works_ui::work_window`: a long board must not slide under a press.
+                .min_scrolled_height(scroll_h)
                 .auto_shrink([true, true]);
             if let Some(delta) = reading.map(|p| p.scroll).filter(|delta| *delta != 0.0) {
                 let id = ui.make_persistent_id(egui::Id::new(salt));
