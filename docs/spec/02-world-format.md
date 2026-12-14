@@ -3534,6 +3534,16 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **The console reads and replaces a world between saves** (2026-12-14,
+    `tools/sites/console/worlds.py`). An export holds the engine's save lock
+    (`.<folder>.lock`) while it reads the files and packs them after letting go. It waits up
+    to 10 seconds for a save, and refuses (HTTP 409) a folder with an undo journal or a first
+    save's `chunks.new/` still to be published, as its files are not one whole save. It
+    never creates the lock file, which could end up owned by a user the engine can't share
+    it with. A publish makes every staged file and folder durable, swaps the folders under
+    the same lock, and drops the old copy only once the swap is durable; an error before that
+    puts the old world back. A swap cut short between its two renames leaves the world only
+    as `<folder>.bak`, which the next publish puts back first.
   - **One process at a time has a world open** (2026-12-14, `world_session.rs`). Two copies
     of the game, or the game and a dedicated server, on one folder each saved over the
     other's changes. The game now takes an advisory lock on `.<folder>.session`, beside the

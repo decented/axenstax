@@ -275,6 +275,155 @@ def test_exhibits_non_image_members_are_dropped():
     check(ok3 and (dst3 / "exhibits" / "ok.png").read_bytes() == real_png, "real PNG exhibit installs fine")
 
 
+def served_world(worlds, name, data=b"OLD"):
+    """A world on the volume, as the engine leaves one, and the archive of it."""
+    base = worlds.world_slot_dir(name)
+    (base / "chunks").mkdir(parents=True, exist_ok=True)
+    (base / "world_meta.json").write_text("{}", encoding="utf-8")
+    (base / "world.dat").write_bytes(data)
+    (base / "chunks" / "0_0_0.chunk").write_bytes(data)
+    return base
+
+
+def test_export_waits_for_a_save_and_refuses_one_cut_short():
+    print("test_export_waits_for_a_save_and_refuses_one_cut_short")
+    worlds = fresh_env()
+    import fcntl
+    import threading
+    base = served_world(worlds, "w")
+
+    def refused():
+        try:
+            worlds.pack_world_dir("w")
+            return None
+        except worlds.WorldBusy as e:
+            return str(e)
+
+    check(refused() is None, "a world never saved by an engine with the lock still exports")
+    lock = base.parent / ".w.lock"
+    check(not lock.exists(), "export makes no lock file of its own")
+
+    # What the engine holds for the length of one save (flock, as File::try_lock takes).
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        worlds._SAVE_WAIT_SECS = 0.2
+        check("being saved" in (refused() or ""), "a save in progress refuses the export")
+        worlds._SAVE_WAIT_SECS = 10.0
+        timer = threading.Timer(0.3, lambda: fcntl.flock(held, fcntl.LOCK_UN))
+        timer.start()
+        check(refused() is None, "the export goes on once the save is done")
+        timer.join()
+
+    (base / ".save-undo").mkdir()
+    check("cut short" in (refused() or ""), "an undo journal refuses the export")
+    (base / ".save-undo").rmdir()
+    (base / "chunks.new").mkdir()
+    check("cut short" in (refused() or ""), "a first save still to be published refuses it")
+    (base / "chunks.new").rmdir()
+    check(refused() is None, "a whole world exports again")
+    with open(lock) as probe:
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        check(True, "the lock is let go after an export")
+
+
+def test_install_is_durable_before_the_old_world_goes():
+    print("test_install_is_durable_before_the_old_world_goes")
+    worlds = fresh_env()
+    served_world(worlds, "src", b"NEW")
+    blob = worlds.pack_world_dir("src")
+    slot = served_world(worlds, "dst")
+    parent = slot.parent
+    staging, backup = parent / "dst.incoming", parent / "dst.bak"
+    steps = []
+    real_sync, real_replace, real_rmtree = worlds._sync, os.replace, worlds.shutil.rmtree
+
+    def sync(path):
+        real_sync(path)
+        steps.append(("sync", Path(path)))
+
+    def replace(a, b):
+        real_replace(a, b)
+        steps.append(("rename", Path(a)))
+
+    def rmtree(path, **kw):
+        if Path(path).exists():
+            steps.append(("drop", Path(path)))
+        real_rmtree(path, **kw)
+
+    worlds._sync, os.replace, worlds.shutil.rmtree = sync, replace, rmtree
+    try:
+        ok, err = worlds.install_published_world("dst", blob)
+    finally:
+        worlds._sync, os.replace, worlds.shutil.rmtree = real_sync, real_replace, real_rmtree
+    check(ok, f"installed ({err})")
+    moved = steps.index(("rename", slot))
+    for rel in ("world.dat", "world_meta.json", "chunks/0_0_0.chunk", "chunks", "."):
+        path = staging / rel
+        check(("sync", path) in steps[:moved], f"{rel} is on the disk before the swap")
+    swapped = steps.index(("rename", staging))
+    synced = steps.index(("sync", parent), swapped)
+    check(synced < steps.index(("drop", backup)), "the old copy goes after the swap is on the disk")
+    check((slot / "world.dat").read_bytes() == b"NEW", "the new world is served")
+
+
+def test_a_failed_install_leaves_the_old_world():
+    print("test_a_failed_install_leaves_the_old_world")
+    worlds = fresh_env()
+    served_world(worlds, "src", b"NEW")
+    blob = worlds.pack_world_dir("src")
+    slot = served_world(worlds, "dst")
+    parent = slot.parent
+    real_sync, real_replace = worlds._sync, os.replace
+
+    def failing(match):
+        def sync(path):
+            if match(Path(path)):
+                raise OSError("injected sync failure")
+            real_sync(path)
+        return sync
+
+    def install(name="dst"):
+        ok, err = worlds.install_published_world(name, blob)
+        check(not ok and "injected" in (err or ""), f"reported as failed ({err})")
+
+    for what, match in (
+        ("a staged section", lambda p: p.name == "0_0_0.chunk"),
+        ("the staged folder", lambda p: p.name == "dst.incoming"),
+        ("the swap", lambda p: p == parent),
+    ):
+        worlds._sync = failing(match)
+        install()
+        check((slot / "world.dat").read_bytes() == b"OLD", f"{what}: the old world is served")
+        check((slot / "chunks" / "0_0_0.chunk").read_bytes() == b"OLD", f"{what}: and whole")
+        check(not (parent / "dst.incoming").exists(), f"{what}: nothing is left staged")
+    worlds._sync = failing(lambda p: p == parent)
+    install("brand-new")
+    check(not worlds.world_slot_dir("brand-new").exists(), "a new slot is not left half installed")
+    worlds._sync = real_sync
+
+    def replace(a, b):
+        if Path(a).name == "dst.incoming":
+            raise OSError("injected rename failure")
+        real_replace(a, b)
+
+    os.replace = replace
+    try:
+        install()
+    finally:
+        os.replace = real_replace
+    check((slot / "world.dat").read_bytes() == b"OLD", "a failed second rename puts the old world back")
+
+    # A power cut between the two renames: the only copy is the backup.
+    real_replace(slot, parent / "dst.bak")
+    worlds._sync = failing(lambda p: p.name == "0_0_0.chunk")
+    install()
+    worlds._sync = real_sync
+    check((slot / "world.dat").read_bytes() == b"OLD", "the next install puts the backup back first")
+    ok, _ = worlds.install_published_world("dst", blob)
+    check(ok and (slot / "world.dat").read_bytes() == b"NEW", "and then installs")
+    check(not (parent / "dst.bak").exists(), "with no old copy left")
+
+
 def test_dot_world_id_cannot_touch_the_volume():
     print("test_dot_world_id_cannot_touch_the_volume")
     worlds = fresh_env()
@@ -319,6 +468,9 @@ def main():
               test_install_rejects_incomplete_and_unsafe,
               test_exhibits_non_image_members_are_dropped,
               test_pop_secret_stripped_on_export_and_fresh_on_import,
+              test_export_waits_for_a_save_and_refuses_one_cut_short,
+              test_install_is_durable_before_the_old_world_goes,
+              test_a_failed_install_leaves_the_old_world,
               test_dot_world_id_cannot_touch_the_volume):
         t()
     print()
