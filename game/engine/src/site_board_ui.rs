@@ -211,10 +211,10 @@ pub(crate) fn draw_site_board_ui_measured(
     let jobs = jobs_pad::JobFocus::for_pass(ctx, player_index, pad, &board.tasks, read_only);
     let reading = pad.filter(|_| jobs.is_none());
     let pad_hint = if jobs.is_some() {
-        "Up/down select · A tick · Y reading · B close"
-    } else if !read_only && !board.tasks.is_empty() && compare {
+        "Up/down select · A tick or add · X take off · Y reading · B close"
+    } else if !read_only && compare {
         "Up/down scroll · X compare crossings · Y jobs · B close"
-    } else if !read_only && !board.tasks.is_empty() {
+    } else if !read_only {
         "Up/down scroll · Y jobs · B close"
     } else if compare {
         "Up/down scroll · X compare crossings · B close"
@@ -262,9 +262,9 @@ pub(crate) fn draw_site_board_ui_measured(
                 scroll_area = scroll_area.vertical_scroll_offset((offset + delta).max(0.0));
             }
             let scroll = scroll_area.show(ui, |ui| {
-                draw_body(ui, player_index, board, (asks, closed), works, read_only, reading, &mut drawn);
+                draw_body(ui, player_index, board, (asks, closed), works, read_only, reading, jobs.is_some(), &mut drawn);
                 if let Some(job) = jobs
-                    && let Some(op) = job.paint(ui, &board.tasks, &drawn.jobs)
+                    && let Some(op) = job.paint(ui, &board.tasks, &drawn)
                     && drawn.outcome == SiteBoardUiOutcome::InProgress
                 {
                     drawn.outcome = SiteBoardUiOutcome::Op(op);
@@ -298,6 +298,7 @@ fn draw_body(
     works: &[(String, bool)],
     read_only: bool,
     pad: Option<BoardPad>,
+    jobs: bool,
     drawn: &mut DrawnBoard,
 ) {
     if !read_only {
@@ -347,7 +348,7 @@ fn draw_body(
             ui.label(egui::RichText::new(full).weak());
             drawn.lines.push(full);
         } else {
-            let header = egui::CollapsingHeader::new(ADD_JOB).id_salt(("site_board_add", player_index)).show(ui, |ui| {
+            let header = egui::CollapsingHeader::new(ADD_JOB).id_salt(("site_board_add", player_index)).open(jobs.then_some(true)).show(ui, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     for job in Job::ALL {
                         let pick = ui.button(job.label());
@@ -436,6 +437,40 @@ pub(crate) mod tests {
         rig.read_only = true;
         assert_eq!(rig.pass_board_pad(screen, vec![], Some(BoardPad { edit: true, ..BoardPad::default() })), SiteBoardUiOutcome::InProgress);
         assert_eq!(rig.pass_board_pad(screen, vec![], Some(BoardPad { confirm: true, ..BoardPad::default() })), SiteBoardUiOutcome::InProgress);
+    }
+
+    /// From an empty board, with a controller alone: every job can be reached and added until the board is full, and one
+    /// taken off again, in a small seat.
+    #[test]
+    fn site_board_controller_adds_jobs_and_takes_one_off() {
+        let screen = egui::vec2(320.0, 240.0);
+        let mut rig = Rig::new(ViewportRect::full(320, 240), 1.0, false, SiteBoard::default(), [0; 3], 0, false);
+        let idle = BoardPad::default();
+        let mut press = |rig: &mut Rig, pad: BoardPad| {
+            let did = rig.pass_board_pad(screen, vec![], Some(pad));
+            for _ in 0..30 {
+                assert_eq!(rig.pass_board_pad(screen, vec![], Some(idle)), SiteBoardUiOutcome::InProgress);
+            }
+            did
+        };
+        assert_eq!(press(&mut rig, BoardPad { edit: true, ..idle }), SiteBoardUiOutcome::InProgress);
+        assert_eq!(press(&mut rig, BoardPad { compare: true, ..idle }), SiteBoardUiOutcome::InProgress, "nothing to take off");
+        for job in Job::ALL {
+            if rig.board.tasks.len() == MAX_TASKS {
+                break;
+            }
+            let SiteBoardUiOutcome::Op(op) = press(&mut rig, BoardPad { confirm: true, ..idle }) else { panic!("{job:?}") };
+            assert_eq!(op, Op::add(job));
+            crate::site_board::apply(&mut rig.board, op).unwrap();
+            // The new job pushed the list down one, and the next to add is one further.
+            press(&mut rig, BoardPad { rows: 1, ..idle });
+            press(&mut rig, BoardPad { rows: 1, ..idle });
+        }
+        assert_eq!(rig.board.tasks.len(), MAX_TASKS.min(Job::ALL.len()));
+        for _ in 0..40 {
+            press(&mut rig, BoardPad { rows: -1, ..idle });
+        }
+        assert_eq!(press(&mut rig, BoardPad { compare: true, ..idle }), SiteBoardUiOutcome::Op(Op::remove(0, Job::ALL[0])));
     }
 
     #[test]

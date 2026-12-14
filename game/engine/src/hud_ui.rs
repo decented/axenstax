@@ -246,6 +246,9 @@ pub fn ghost_controls_text(keys: &Bindings) -> String {
     )
 }
 
+/// [`ghost_controls_text`] for a seat playing with a controller.
+pub const GHOST_CONTROLS_PAD: &str = "RT: build here  ·  LB/RB: rotate  ·  LT: cancel";
+
 /// "Left click" reads "Left-click" at the start of a hint line, as it always
 /// has; any other label is left as it is.
 fn sentence_case(label: &str) -> String {
@@ -266,7 +269,7 @@ pub fn draw_ghost_controls(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     player_index: usize,
-    keys: &Bindings,
+    controls_line: String,
     quote_line: Option<&str>,
     notice: Option<&str>,
 ) {
@@ -287,7 +290,7 @@ pub fn draw_ghost_controls(
                             egui::RichText::new(if crate::touch_input::is_touch_device() {
                                 "Turn the Plan, then tap Build or Cancel.".to_owned()
                             } else {
-                                ghost_controls_text(keys)
+                                controls_line
                             })
                                 .size(14.0)
                                 .color(egui::Color32::LIGHT_GRAY),
@@ -523,15 +526,20 @@ pub fn draw_build_choice(
 ) -> BuildChoice {
     let id = egui::Id::new(("build_choice", player_index));
     let mut choice = BuildChoice::None;
+    let pad = crate::window_pad::begin(ctx, player_index);
     let cancelled = crate::craft_ui::panel::show(
         ctx, viewport, id, "Build a Plan", "Cancel", egui::vec2(460.0, 384.0),
         |ui| {
+            if !pad.is_empty() {
+                ui.weak(pad);
+            }
             // Keep every material before the commitment. A changed quote
             // starts at the top again, even after scrolling the previous one.
             egui::ScrollArea::vertical()
                 .id_salt((id, plan_name, quote_line))
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    crate::window_pad::scroll(ui);
                     ui.vertical_centered(|ui| {
                         ui.add(egui::Label::new(
                             egui::RichText::new(crate::display_text::plan_name(plan_name))
@@ -559,8 +567,8 @@ pub fn draw_build_choice(
                             let [r, g, b] = colour;
                             let button = egui::Button::new(
                                 egui::RichText::new(label).size(15.0).color(egui::Color32::WHITE),
-                            ).fill(egui::Color32::from_rgb(r, g, b));
-                            if ui.add_sized([width, 44.0], button).clicked() {
+                            ).fill(egui::Color32::from_rgb(r, g, b)).min_size(egui::vec2(width, 44.0));
+                            if crate::window_pad::button(ui, label, quote_line, true, button) {
                                 choice = action;
                             }
                         }
@@ -568,6 +576,7 @@ pub fn draw_build_choice(
                 });
         },
     );
+    crate::window_pad::end(ctx, player_index);
     if cancelled {
         return BuildChoice::Cancel;
     }

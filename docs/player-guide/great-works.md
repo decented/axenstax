@@ -254,6 +254,6 @@ If the town goes quiet its drawings stay. A copy then takes **1 Blueprint Paper*
 town wakes. A full shelf takes no more until one comes down. On a visit, your own
 drawings can fill half of a shelf, so there is always room for somebody else's.
 
-You don't need to sign in to take a copy, but you do to leave a drawing. When you play split-screen in someone else's
-world, the first player does the looking. In the browser you can look and take copies, and drawings are left from the
+You don't need to sign in to take a copy, but you do to leave a drawing. A visit is one player per computer:
+split-screen is for your own worlds. In the browser you can look and take copies, and drawings are left from the
 desktop game.

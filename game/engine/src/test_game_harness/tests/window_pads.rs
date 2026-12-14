@@ -15,7 +15,7 @@ use gilrs::Button;
 use glam::Vec3;
 
 /// One press of `button` on pad `pad`, and two frames more.
-fn tap(hg: &mut HeadlessGame, pad: usize, button: Button) {
+pub(super) fn tap(hg: &mut HeadlessGame, pad: usize, button: Button) {
     hg.state.gamepad.button_for_test(pad, button, true);
     hg.frames(1);
     hg.state.gamepad.button_for_test(pad, button, false);
@@ -23,7 +23,7 @@ fn tap(hg: &mut HeadlessGame, pad: usize, button: Button) {
 }
 
 /// The words of every button in the gold frame now.
-fn framed(hg: &HeadlessGame) -> Vec<String> {
+pub(super) fn framed(hg: &HeadlessGame) -> Vec<String> {
     framed_in(hg, egui::Rect::EVERYTHING)
 }
 
@@ -44,7 +44,7 @@ pub(super) fn framed_in(hg: &HeadlessGame, area: egui::Rect) -> Vec<String> {
 
 /// Step down with pad `pad`'s D-pad until `words` is framed, and back up from Done, the last, when it is above. `each`
 /// runs before every step.
-fn walk_to(hg: &mut HeadlessGame, pad: usize, words: &str, mut each: impl FnMut(&mut HeadlessGame)) {
+pub(super) fn walk_to(hg: &mut HeadlessGame, pad: usize, words: &str, mut each: impl FnMut(&mut HeadlessGame)) {
     let mut seen = Vec::new();
     let mut way = Button::DPadDown;
     for _ in 0..40 {

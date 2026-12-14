@@ -105,7 +105,7 @@ impl GameState {
             };
             if self.seat_modal_open(seat)
                 || self.players[seat].is_dead()
-                || (seat == 0 && self.touch_suspended())
+                || (seat == 0 && (self.touch_suspended() || self.p0_ui_modal_open()))
             {
                 self.gamepad.consume_menu_actions(pad);
             }

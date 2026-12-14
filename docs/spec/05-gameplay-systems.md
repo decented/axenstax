@@ -5312,6 +5312,7 @@ the implementation:
 | D-pad left / right | Show or hide Steps / Advance to the next page in play (desktop, first seat) |
 | D-pad | Move crafting slot-cursor (inventory open) / navigate menus |
 | Start | Pause menu |
+| View / Share / minus (`Button::Select`, web button 8) | The seat's **Go to** menu in play (2026-12, below) |
 
 **Controller mapping matches Minecraft console standard**: RT = break (right index finger, dominant action), LT = place (left index finger). This was initially mapped backwards and caused confusion during testing.
 
@@ -5350,6 +5351,34 @@ confirmation or resumes from the bare Pause screen. Other layers such as
 Performance and Your look receive Escape. B never quits at Home. A consumed
 Back press cannot open the inventory. Focus on custom buttons is shown by
 `ui_safe_area::paint_focus_ring`.
+
+**The Go to menu and the panels it opens** (2026-12-14, `pad_menu.rs`,
+`window_pad.rs`, `window_pad_game.rs`). View opens a menu in the seat's own
+part of the screen (`PlayerSlot.pad_menu`, one of the seat's modal dialogs).
+Every seat has **Every item** and **Swap hands**. Seat 0 also has the Map,
+Challenges, Satoshi and, where typed commands are allowed, **Commands**: a
+short list of whole lines that run through `submit_command_line` as typed.
+Game mode is not among them because the pause menu asks first. The menu opens
+only where nothing else holds the seat, never for a dead seat or one placing a
+Plan. View closes what it opened. Over an open bag it opens the item list.
+- All are drawn with `window_pad`: the D-pad frames a button, A presses the
+  framed one, B goes back one layer and the opening press chooses nothing.
+  The Map (left stick pans half its width a second at any zoom, LB/RB zoom)
+  and the Challenges belong to seat 0's pad. The item list is long, so left
+  and right go ten rows and scrolling with the stick lets go of the framed
+  row: the D-pad goes on from what is in sight. LB/RB change its category.
+- While a pad drives one of these, its other buttons reach nothing behind it
+  (the hotbar, the camera, the hook, a drop), and its A can neither jump
+  after the panel closes nor seat a new player. Keyboard keys still close
+  them. With the Map or Challenges over another window of seat 0, neither
+  takes the pad until B closes the one on top.
+- The **Build a Plan** choice (automatic, or guided) takes the pad the same
+  way. While a Plan is being placed, LB/RB turn it instead of the hotbar.
+- At a Site Board, Y goes to the jobs: the D-pad goes through them and on to
+  the ones that can be added, A ticks or adds and X takes off. A press acts
+  only on a row that was shown, in sight, in the frame before it.
+- Not on a pad: free typing (chat, other commands, item search) and the
+  Workshop editing keys.
 
 **Inventory/crafting slot-cursor** (2026-06-12): with the crafting UI open,
 the d-pad moves a gold-highlighted slot cursor (`craft_ui::PadSlot`,

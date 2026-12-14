@@ -2,7 +2,7 @@
 
 use super::*;
 
-const DOWN: PadInput = PadInput { step: 1, turn: 0, press: false, scroll: 0.0 };
+const DOWN: PadInput = PadInput { step: 1, turn: 0, press: false, scroll: 0.0, tab: 0, pan: [0.0; 2], long_list: false };
 const UP: PadInput = PadInput { step: -1, ..DOWN };
 const RIGHT: PadInput = PadInput { step: 0, turn: 1, ..DOWN };
 const A: PadInput = PadInput { step: 0, press: true, ..DOWN };
@@ -215,9 +215,32 @@ fn a_pads_buttons_are_read_as_steps_and_presses() {
     let mut pad = crate::gamepad::GamepadState::new_connected();
     assert_eq!(PadInput::from_gamepad(&pad, 0.016), PadInput::default());
     (pad.dpad_down, pad.dpad_left, pad.a_pressed) = (true, true, true);
-    assert_eq!(PadInput::from_gamepad(&pad, 0.016), PadInput { step: 1, turn: -1, press: true, scroll: 0.0 });
+    assert_eq!(PadInput::from_gamepad(&pad, 0.016), PadInput { step: 1, turn: -1, press: true, ..IDLE });
     pad.b_pressed = true;
     assert!(!PadInput::from_gamepad(&pad, 0.016).press, "B closes the window: A with it does nothing");
     pad.right_y = 1.0;
     assert!(PadInput::from_gamepad(&pad, 0.5).scroll > 100.0, "stick up shows what is above");
+}
+
+/// A list of hundreds: left and right go ten rows, and after the stick the D-pad goes on from what is in sight.
+#[test]
+fn a_long_list_goes_ten_rows_at_a_time_and_on_from_where_it_was_scrolled_to() {
+    const NAMES: [&str; 30] = [
+        "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20",
+        "21", "22", "23", "24", "25", "26", "27", "28", "29",
+    ];
+    let rows = |sight: std::ops::Range<usize>| -> Vec<B> {
+        NAMES.iter().enumerate().map(|(i, name)| B(name, "", true, sight.contains(&i))).collect()
+    };
+    let mut win = Win::default();
+    win.frame(IDLE, &rows(0..8));
+    assert_eq!(win.frame(DOWN.for_long_list(), &rows(0..8)).1, Some("0"));
+    assert_eq!(win.frame(RIGHT.for_long_list(), &rows(0..8)), (None, Some("10"), true));
+    assert_eq!(win.frame(PadInput { turn: -1, ..RIGHT }.for_long_list(), &rows(3..11)).1, Some("0"));
+    let stick = PadInput { scroll: -5.0, ..IDLE };
+    assert_eq!(win.frame(stick.for_long_list(), &rows(12..20)).1, None, "the frame is let go of");
+    assert_eq!(win.frame(A.for_long_list(), &rows(12..20)), (None, None, false), "so A does nothing");
+    assert_eq!(win.frame(DOWN.for_long_list(), &rows(12..20)).1, Some("12"));
+    // In a short window the stick reads on and the frame stays.
+    assert_eq!(win.frame(stick, &rows(0..8)).1, Some("12"));
 }

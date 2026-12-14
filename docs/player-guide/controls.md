@@ -183,13 +183,27 @@ On the Controls card, scroll with the D-pad and close with **A** or **B** (circl
 | **Left stick click (L3)** | Toggle sprint |
 | **Right stick click (R3)** | Toggle sneak |
 | **Start** | Pause |
+| **View** (Share or Create on PlayStation, **−** on Switch) | Open the **Go to** menu |
 | **A double-tap** | Toggle flight (Creative) |
 
 In the inventory, move between slots with the D-pad. Use **A** for the whole stack and **X** (square) to split a stack or place one item. Close with **B**.
 
 At a Cornerstone, a Work Plaque, a Library's shelf, a Hearth or a Gate Arch, press a direction on the D-pad to put the gold frame on a button, then **A** to press it. The right stick scrolls and **B** closes. To choose who to thank at a Work Plaque, put the frame on the name and press **Left** or **Right**. In split-screen each player uses their own controller in their own window.
 
-**Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer, the Workshop editing keys, and adding a job to a Site Board or taking one off. Use a keyboard or mouse for those.
+**The Go to menu.** Press **View** (the small button left of centre). Choose with the D-pad and **A**, and go back with **B**.
+
+| Row | Who | What it does |
+|---|---|---|
+| **Every item** | Every player | The list of every block, tool and material. D-pad **Left** and **Right** jump ten rows, the right stick scrolls, and **LB / RB** switch between All, Blocks, Tools and Materials. In Creative, **A** puts one in your bag. With your bag open, **View** goes straight here. |
+| **Swap hands** | Every player | Swaps the item in your hand with your off-hand, such as a grappling hook or a Lantern. |
+| **Map** | Player one | The left stick moves the map and **LB / RB** zoom. The D-pad and **A** work the buttons, such as **Pin map centre**. |
+| **Challenges** | Player one | Pick one and press **A** on **Start**. |
+| **Call Satoshi, or send him home** | Player one | The same as **N** on a keyboard. |
+| **Commands** | Player one, in worlds with commands on | Morning, night, clear sky, rain, heal, wake up here and clear dropped items. Any other command needs a keyboard. |
+
+When you are placing a Plan, **LB / RB** turn it, **RT** builds and **LT** cancels. Then choose how to build it with the D-pad and **A**.
+
+**Not on the gamepad yet:** typed chat and other commands, searching the item list by name, and the Workshop editing keys. Use a keyboard or mouse for those.
 
 ## Touch on Android and the web
 
