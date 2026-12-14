@@ -8968,6 +8968,7 @@ mod tests {
         save.gates = None;
         save.works = None;
         save.sign_writers = Vec::new();
+        save.library_shelves = None;
         let mut old = bincode::serialize(&save).unwrap();
         crate::save::strip_sign_writers(&mut old); // field 70 (Tier 3 books): an older writer had none
         assert_eq!(old.pop(), Some(0), "the absent Works (field 69) are one None byte");

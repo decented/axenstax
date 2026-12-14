@@ -932,7 +932,7 @@ mod tests {
         // v121 — the Keystone refusals follow NoRoomForBuilder.
         assert_eq!((ItemNote::SomeoneElseSets.to_wire(), ItemNote::ClearSocket.to_wire()), (46, 47));
         assert_eq!((ItemNote::DrawingStays.to_wire(), ItemNote::NotYourDrawing.to_wire(), ItemNote::InAMoment.to_wire()), (48, 49, 50));
-        assert_eq!(ItemNote::from_wire(48), ItemNote::None);
+        assert_eq!(ItemNote::from_wire(51), ItemNote::None);
         // C3c-2 (v81) — the use-request codes follow InventoryFull, in order.
         assert_eq!(ItemNote::NoAmmo.to_wire(), 19);
         assert_eq!(ItemNote::NotDryEnough.to_wire(), 26);

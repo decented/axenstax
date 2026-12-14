@@ -426,5 +426,5 @@ fn ordered_park_a_cancel_behind_its_read_request_keeps_its_place() {
             _ => None,
         })
         .collect();
-    assert_eq!(plan, vec![16, 4], "the request (16 bytes) and then its cancel (4 bytes) both wait, in order");
+    assert_eq!(plan, vec![17, 4], "the request (17 bytes) and then its cancel (4 bytes) both wait, in order");
 }

@@ -13,6 +13,7 @@ pub(crate) const EMPTY: &str = "No drawings have been left here yet.";
 pub(crate) const WORDS: [&str; 10] =
     [TITLE, EMPTY, COPY, COPYING, LEAVE, LEAVING, TAKE_DOWN, TAKE_DOWN_NOW, KEEP, NONE_TO_LEAVE];
 const COPY: &str = "Take a copy";
+#[cfg(not(target_arch = "wasm32"))]
 const COPYING: &str = "Taking a copy...";
 const LEAVE: &str = "Leave it here";
 const LEAVING: &str = "Leaving it...";
@@ -29,7 +30,8 @@ pub(crate) enum Copies {
     None,
     /// A button each. `blocked`: why none of them can be pressed now.
     Offered { blocked: Option<&'static str> },
-    /// A copy of this drawing is on its way.
+    /// A copy of this drawing is on its way (a joined seat; the browser joins nobody).
+    #[cfg(not(target_arch = "wasm32"))]
     Taking([u8; 32]),
 }
 
@@ -118,6 +120,7 @@ fn draw_rows(ui: &mut egui::Ui, player_index: usize, view: &View<'_>, outcome: &
             ui.horizontal_wrapped(|ui| {
                 match view.copies {
                     Copies::None => {}
+                    #[cfg(not(target_arch = "wasm32"))]
                     Copies::Taking(design) => {
                         ui.add_enabled(false, egui::Button::new(if design == row.design { COPYING } else { COPY }));
                     }

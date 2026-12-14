@@ -4042,7 +4042,8 @@ Native only (`plan_body_wire.rs`, `hosted_server/plan_body.rs`, `hosted_server/p
 `NotNow`; a typed `PlanCopy` is refused as a world fact, `NotHere`).
 Since S6b-2 (v114) a plaque whose kept Plan carries a mark row the host vouches for is copied **marked**, under packet 81's `MarkedHead`; see §4.2k. Everything below still holds for the unmarked copy.
 
-**Packet 81 `PlanBody`, both ways.** Up: `PlanBodyRequest { seq: u32, cell: [i32; 3] }` (16 bytes),
+**Packet 81 `PlanBody`, both ways.** Up: `PlanBodyRequest { seq: u32, cell: [i32; 3], shelf: Option<[u8; 32]> }`
+(17 bytes at a plaque; 49 for a drawing on a Library's shelf, named by its design; protocol 121),
 `PlanBodyAck { seq: u32, index: u16 }` (6 bytes), or `PlanBodyCancel { seq: u32 }` (4 bytes, fix round 2). The
 server tells them apart by length alone (`safe_deserialize` refuses trailing bytes, so none decodes as another). Down: `PlanBodyReply::Head { seq, cell, marker, free, len,
 chunks }`, then `Chunk { seq, index, bytes }`, or `None { seq, why }` (`NoBody`: `NotNow` 0, `Busy`, `OutOfReach`,

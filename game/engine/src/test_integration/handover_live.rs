@@ -242,7 +242,7 @@ fn tag_81_request_then_cancel_in_a_guest_fill_keeps_order() {
             _ => None,
         })
         .collect();
-    assert_eq!(plan, vec![16, 4], "the request and then its cancel both wait, in order");
+    assert_eq!(plan, vec![17, 4], "the request and then its cancel both wait, in order");
     hs.handover_release();
 }
 
