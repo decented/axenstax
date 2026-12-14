@@ -59,9 +59,9 @@ pub struct Works {
     /// The stage-build locks waiting for the next machine sweep to spill them at their anchors (S9-4 fix round):
     /// part of the field, counted in `encoded` and `committed` like a row.
     spills: Vec<state::SavedSpill>,
-    /// Does this world live on a Keep (W15)? The session's, never saved: only a Keep's own server sets it
-    /// ([`Works::set_on_keep`]), so the same world opened anywhere else reads `false`.
-    on_keep: bool,
+    /// Does this world stay on without its owner (W15)? The session's, never saved: only a Keep's or a dedicated server
+    /// sets it ([`Works::set_always_on`]), so the same world opened anywhere else reads `false`.
+    always_on: bool,
 }
 
 impl Default for Works {
@@ -75,27 +75,27 @@ impl Default for Works {
             carried_anchors: Vec::new(),
             carried_sockets: Vec::new(),
             spills: Vec::new(),
-            on_keep: false,
+            always_on: false,
         }
     }
 }
 
 impl Works {
-    /// Empty (a world change). `rev` keeps counting, so no later row reuses a value a window still holds. Living on
-    /// a Keep is the server's, not the world's contents, and stays.
+    /// Empty (a world change). `rev` keeps counting, so no later row reuses a value a window still holds. Staying
+    /// on without its owner is the server's, not the world's contents, and stays.
     pub fn clear(&mut self) {
-        let (next_rev, on_keep) = (self.next_rev, self.on_keep);
-        *self = Self { next_rev, on_keep, ..Self::default() };
+        let (next_rev, always_on) = (self.next_rev, self.always_on);
+        *self = Self { next_rev, always_on, ..Self::default() };
     }
 
-    /// This world is served by a Keep (`HostedServer::start_keep_world`).
-    pub(crate) fn set_on_keep(&mut self) {
-        self.on_keep = true;
+    /// This world's server runs it without its owner: a Keep's or a dedicated one (`HostedServer::start_inner`).
+    pub(crate) fn set_always_on(&mut self) {
+        self.always_on = true;
     }
 
-    /// Does this world live on a Keep?
-    pub const fn on_keep(&self) -> bool {
-        self.on_keep
+    /// Does this world stay on when its owner is away?
+    pub const fn always_on(&self) -> bool {
+        self.always_on
     }
 
     /// The stage anchors of the carried field (a sleeping world's), empty otherwise.

@@ -28,8 +28,9 @@ The Lighthouse, `game/engine/assets/works/lighthouse.json`:
   "site": { "kind": "HighGround",            // the only site kind
             "min_height_above_sea": 12,      // the stone's layer at least this far above sea level
             "clear_radius": 6 },             // the ring of columns round the footprint that must be clear
-                                             // ("needs_keep": true, the Library's alone: begun only in a world that
-                                             // lives on a Keep. It gates the choice, never a Work already there.)
+                                             // ("needs_always_on": true, the Library's alone: begun only in a world
+                                             // that stays on without its owner, on a Keep or a dedicated
+                                             // server. It gates the choice, never a Work already there.)
   "footprint": [13, 13],                     // x and z, centred on the stone
   "height": 40,                              // layers from the stone's own layer up that must be clear
   "stages": [                                // in order; one is under way at a time
@@ -120,7 +121,7 @@ save layout revision (`save_format::SAVE_LAYOUT_REVISION`) unless the current on
   would drop at the next support pass, which is why the Lighthouse's lamp room has a cobblestone plinth);
 - a missing gift size (both `gift_lesser` and `gift_full` are required), a gift kind on the wrong Work, or a number that
   is not its kind's own;
-- `needs_keep` anywhere but on the Library;
+- `needs_always_on` anywhere but on the Library;
 - a money word, or "safe", in the Work's name or a stage name;
 - `Stamp::now` or `current_owner_pubkey` named in code under `works/` (a Work reads a persona only through
   `persona_bound::Stamp::at`).

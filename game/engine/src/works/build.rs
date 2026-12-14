@@ -597,7 +597,7 @@ impl StartRefusal {
             StartRefusal::LookAgain => LOOK_AGAIN,
             StartRefusal::NotNow => "There is nothing to build for this Work now.",
             StartRefusal::UnderWay => "This stage is already being built.",
-            StartRefusal::NotAMember => "Only people of this place can start a stage.",
+            StartRefusal::NotAMember => "Only people of this place can start a stage. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
             StartRefusal::SignedIn => SIGNED_IN_AGAIN,
             StartRefusal::Unrecorded => COULD_NOT_BUILD,
             StartRefusal::Start(BuildStartError::Placement(check)) => plan::placement_check_message(*check),

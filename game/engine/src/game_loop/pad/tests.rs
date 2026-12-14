@@ -246,7 +246,7 @@ fn exercise_controls_card(large: bool) {
             };
             t.galley.text().starts_with(prefix) && shape.clip_rect.expand(1.0).contains_rect(t.galley.rect.translate(t.pos.to_vec2()))
         });
-        (closed, visible("A / B"), visible("Check the Hearth"), visible("Moving and building"))
+        (closed, visible("A / B"), visible("With plenty of all five"), visible("Moving and building"))
     };
     for _ in 0..4 {
         assert!(!frame(None).0);

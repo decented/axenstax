@@ -16,7 +16,7 @@ impl HostedServer {
     /// Does this server save the world itself, so that it can tell a visitor their drawing is in the save? A Keep and a
     /// dedicated server do. A host's world is saved by its own client, in its own time.
     pub(super) fn saves_its_own_world(&self) -> bool {
-        self.host_world == HostWorld::Owned && self.num_local_players == 0
+        stays_on_without_its_owner(self.host_world, self.num_local_players)
     }
 
     /// The shelf of the Library whose plaque is at `cell`, as joiner `i` sees it, with the offer behind its rows and the
@@ -33,16 +33,17 @@ impl HostedServer {
             barred: if strict {
                 Some(view::LOOK_ONLY)
             } else {
-                (!self.saves_its_own_world()).then_some(view::LEAVE_ON_THE_KEEP)
+                (!self.saves_its_own_world()).then_some(view::LEAVE_WHERE_ALWAYS_ON)
             },
         };
         let (shelf, designs) = view::shelf(&self.server.world, &library, &who).ok()?;
         Some((WorkBody::Shelf(shelf), OfferKeys { designs, ..OfferKeys::default() }, library.at.incarnation))
     }
 
-    /// Is joiner `i` this world's owner, as this server knows it? Only a dedicated server paired with its operator can
-    /// tell (a join bound to its channel, `has_operator_privileges`). A Keep is never told whose it is, so there the
-    /// owner takes a drawing down on their own computer.
+    /// Is joiner `i` this world's owner, as this server knows it? Only a server paired with its operator can tell, and
+    /// only over a join bound to its channel (`has_operator_privileges`). A dedicated server takes WebSocket joins, which
+    /// carry no such binding, and a Keep is never told whose it is. So today neither knows its owner in play: the owner
+    /// takes a drawing down with the world open on their own computer.
     #[cfg(not(target_arch = "wasm32"))]
     fn owns_shelves(&self, i: usize) -> bool {
         self.operator_pubkey().is_some_and(|op| self.has_operator_privileges(i, op))

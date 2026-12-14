@@ -33,9 +33,9 @@ fn with_library(size: u8) -> (World, Cell) {
     let mut w = World::new();
     w.pace = 2;
     fx::site_at(&mut w, AT, fx::PLACE);
-    w.works.set_on_keep();
+    w.works.set_always_on();
     let request = pick::Request { id: def::LIBRARY, stone: AT, owner: None, tick: 400, day: 3 };
-    let row = pick::pick(&mut w, &crate::block::BlockRegistry::new(), &fx::actor(1, None), &request).expect("chosen on a Keep");
+    let row = pick::pick(&mut w, &crate::block::BlockRegistry::new(), &fx::actor(1, None), &request).expect("chosen in a world that stays on");
     let stages = u8::try_from(def::work(def::LIBRARY).unwrap().stages.len()).unwrap();
     assert!(w.works.grow(row, |r| {
         (r.stage, r.step, r.size, r.finished_day) = (stages - 1, 0, size, Some(9));

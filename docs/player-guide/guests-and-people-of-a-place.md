@@ -25,12 +25,13 @@ So a visitor can add to a place but cannot take apart what someone else built th
 
 ## How a guest becomes of the place
 
-By **deeds**, done in the place. There are four you can do today:
+By **deeds**, done in the place. There are five:
 
 - **Build.** Place **16 blocks** of your own that are still standing at the day mark.
 - **Tend.** Plant **8 crops or saplings** of your own that are still there at the day mark.
 - **Give.** Put **at least 4 things** into the Commons Shelf in one day. What you take back out that day is taken off.
 - **Feast.** Share a **[Feast](the-feast.md)**: hold one, or be at the table when it is held and get a share.
+- **Lend a hand.** Be named for a stage of one of the place's [Great Works](great-works.md): lay its blocks, set a Keystone or help grow its garden.
 
 Doing the same kind twice counts once. A guest needs **two different kinds** to become of the place. The person running the world can change that to any number from 1 to 4.
 
@@ -42,6 +43,7 @@ It is judged **once a day, at the day mark**, and it is judged whether you are t
 
 A person of the place can **Welcome** a guest who is there. Open the Hearth window. It lists guests who can still receive a Welcome, by name, each with a **Welcome** button. A visitor who joined without signing in or who has already been welcomed is left off the list.
 
+- The Hearth says it under "Guests here": "Welcome a guest to make it easier for them to become one of your people. They still help out here first."
 - A welcomed guest needs **one deed fewer**, and never fewer than one. With the usual two, a welcomed guest needs one kind.
 - Each guest can be welcomed once in a place, by anyone of the place. It cannot be taken back.
 - A Welcome does not make anyone of the place by itself. The guest still has to do a deed, and still waits for the day mark.

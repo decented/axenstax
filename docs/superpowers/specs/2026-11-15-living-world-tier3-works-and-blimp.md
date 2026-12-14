@@ -27,7 +27,8 @@ section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is 
   present at a step). Nothing is self-reported.
 - **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
   a rule, and villagers are drawn doing it where they exist.
-- **W15 [O]. The Library needs a Keep.** It is the first feature that fully depends on a player's own always-on
+- **W15 [O]. The Library needs a world that stays on without its owner.** A Keep or an ordinary dedicated server
+  (widened from a Keep alone, 2026-12-14). It is the first feature that fully depends on a player's own always-on
   hardware (between-worlds spec, B25).
 - **W16 [P]. A Library holds what people choose to leave** (2026-12-13, the owner left the choice open with the ethos
   as the brief). This replaces "every Plan first drawn in the place is kept". Rules in §3.7a.
@@ -222,7 +223,8 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 - A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
   because "Foundation Stone" is the Construction Anchor's name; as built: 4 cobblestone round 1 Blueprint Paper,
   shaped, cobblestone standing for the stone bricks the game does not have) on the ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
-  ("It needs high ground." / "It needs clear ground round it.").
+  (the first that fails, with the Work's own measure, e.g. "It needs higher ground. The Cornerstone must be at least 12
+  blocks above the sea.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
@@ -236,10 +238,11 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
   marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
   with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
   outside it (456 columns), checked in this order, the first failure shown:
-  - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
-  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above.");
+  - high ground: `b >= SEA_LEVEL + 12` (else "It needs higher ground. The Cornerstone must be at least 12 blocks above the sea.");
+  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above. It stands 40 blocks tall and would pass the top of the world here.");
   - the place: the stone's column is in a standing Place ("A Great Work is begun in a place."), the seat is one of
-    its people ("Only people of this place can choose a Great Work."), the Place is a Town ("A Great Work is begun
+    its people ("Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill
+    the shelf or share a Feast."), the Place is a Town ("A Great Work is begun
     when the place is a Town."), the whole footprint is inside it ("The whole site must stand inside the place."), no
     Work of this Place (this incarnation) is under way ("This place is already raising a Great Work.") and this Work
     was never chosen in it ("This place has raised this Work already.");
@@ -247,7 +250,9 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
     in view.");
   - clear ground: every footprint cell in `b ..= b + 39` except `s` is air, a snow layer or a living plant that is
     neither solid nor a fluid (never water), and every ring column's topmost solid block is at `y <= b + 1` (else "It
-    needs clear ground round it.").
+    needs clear ground: 13 by 13 blocks with nothing on them, and 6 more all round with nothing over 2 blocks high.").
+  The measures are the definition's (`SiteRefusal::line_for`), and the window lists them for every Work before a choice
+  (`site::needs_line`).
   The check and the insert are one call on one borrow (`works::pick::pick`), with the field-69 reservation: a full
   table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
   (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
@@ -302,7 +307,7 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
@@ -424,7 +429,7 @@ the cell:
 - **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
   inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
   first, `keys::acting`): a participant who has set none, at a seat that has set none, sets it as `Person`; else,
-  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one.") with nothing taken,
+  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.") with nothing taken,
   written or recorded. Last thing before the item is taken the arm asks `placement_refusal`, which re-checks the
   seat's sign-in against the judged one (S9-5 fix round, review blocker): a sign-in published since the judge (a
   native sign-in worker can publish at any moment) refuses the whole placement with the existing line "You signed in
@@ -438,7 +443,7 @@ the cell:
   placement, judged on the server as the joiner's verified npub before Mirror settles it or Strict stages it, and again
   right before the block is written; the setter is recorded right after, in the one shared world half of an edit, so
   the block and its setter land together or not at all. One each: a second Keystone from the same persona needs a ready
-  villager hand, else "Someone else must set this one." A set socket is refused, and a socket holding another block reads
+  villager hand, else "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one." A set socket is refused, and a socket holding another block reads
   "Clear this socket." No seat record is kept for a joiner (`socket_seats` is this machine's seats only). A keyless
   joiner is refused before it takes anything ("Sign in to help raise it.").
   **Custody.** A refusal of a Cornerstone or a Keystone, for any reason, costs nothing: the server's copy was never
@@ -481,7 +486,8 @@ the cell:
   every socket (each index below the Work's count) is Set: "Set a keystone" (deed 2) for each person who set one,
   never for a hand; the unspent hands go; a guest so named has lent the place a hand. Hands and setters are working
   figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
-  the rule "Each is set by a different person, or by a villager's hand once you have set one.", "A socket holds
+  the rule "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can
+  bring a hand.", "A socket holds
   something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
   when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
   one it can use. (Wording: owner-note candidates.)
@@ -648,7 +654,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that stays on without its owner**, on a Keep or a dedicated server (W15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 #### 3.7a The Library's shelf (W16; built, "As built" at the end of §3.7 and here)
@@ -668,7 +674,7 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 4. **No names and no numbers.** The shelf shows the drawing and its two-word name. It never shows who left it, how
    often it was copied or an order of popularity. There is no thanks button and no prompt to contribute.
 5. **The maker can take it down.** New copies stop. Copies already taken, buildings and later drawings stay with the
-   people who have them, and the window says so before the press. The Keep's owner can also remove a drawing, because
+   people who have them, and the window says so before the press. The world's owner can also remove a drawing, because
    it is their computer. Nobody else can, founders included.
 6. **Ideas travel and materials do not.** A copy carried to another world uses that world's blocks, prices and rules.
    No world looks up or lists another world's shelf.
@@ -680,10 +686,10 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
    is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
 
-**How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
-keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
+**How the host knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
+keeps the secret (B §3.2). To leave a drawing the maker's game signs the host's fresh challenge with that secret, as
 "Show this is mine" does (`plan_claim`), under a message domain of its own so neither signature passes as the other.
-The Keep checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
+The host checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
 A copy does not carry the secret, so its holder cannot leave it. A Plan captured while signed out has no kept secret
 and cannot be left. Taking a drawing down asks for the same proof, or the persona recorded with the drawing.
 
@@ -711,8 +717,8 @@ windows, a roof; Build), **Clock tower** (a 5 x 5 tower on the roof, glass east 
 sockets north and south at Work layer 11), **Clock room** (a floor, the lamp's plinth, a glass room, a roof and a finial;
 Build, then **Raise 2**). The lamp (the hand Lantern) is set at `[0, 18, 0]`, the plaque at `[0, 1, 4]` inside the hall. The
 stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plans`) and pinned by
-`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line still reads
-"It needs high ground.") and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
+`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line gives that
+measure) and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
 `GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
 `places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
@@ -753,15 +759,18 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
   it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
 - **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
-- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
-  server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world
-  on their own computer, or pairs. Nothing on the wire says who the owner is.
+- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. **A server that
+  stays on does not know its owner in play today.** A Keep is started without being told whose it is. A dedicated server
+  knows its paired operator, but grants them anything only over a join bound to its channel, and it takes WebSocket joins,
+  which have no such binding (Spec 08 §9.0.5). So there only the maker takes a drawing down in play, and the owner opens
+  the world on their own computer. Nothing on the wire says who the owner is.
 - **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
   Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
   "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
   leaves nothing.
-- **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
-  visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
+- **Where the host's own client saves the world** (a Library raised on a Keep or a dedicated server and then opened at home with
+  visitors), a visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on a Keep or a dedicated
+  server." A drawing taken down
   there by its maker is saved with everything else at the next save.
 - **Known limit.** The Plan comparison window still asks for a Master, so it does not compare a building with a Library
   copy.
@@ -780,15 +789,18 @@ the shelf's window are §3.7a's.
 - **Where the shelf is read.** The plaque is set at `[0, 1, -3]`, on a lectern in front of the north window, the first
   thing seen from the door. `works::library_gen` makes the Plans (`#[ignore] regenerate_library_plans`), and its tests walk
   a visitor in.
-- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_keep`. The lint allows `needs_keep` on the Library
+- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_always_on`. The lint allows `needs_always_on` on the Library
   alone, because the refusal names it.
-- **On a Keep.** Only the server a Keep runs (`--keep-world`, `HostedServer::start_keep_world`) marks its world
-  (`Works::on_keep`). The mark is never saved or sent. `site::check` asks first, so `works::pick`, the local window and the
-  joined one (packet 85's `choices`) all answer "A Library needs a Keep to stand on." A guest is told that too, not to sign
-  in, which would not help.
-- **The same world opened elsewhere.** Only beginning a Library asks for a Keep. One under way goes on and one raised
-  stands, with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone there, another
-  cannot be begun until the world is back on a Keep.
+- **In a world that stays on.** A server that owns its world and has no local seat marks it (`Works::always_on`, set in
+  `HostedServer::start_inner` by `stays_on_without_its_owner`): a Keep's (`--keep-world`) and a dedicated one. These are
+  also the servers that save their own world, so a visitor can leave a drawing on either. A lending host, `--solo-hosted`,
+  a `--no-lend` host and the browser never mark it. The mark is never saved or sent. `site::check` asks first, so
+  `works::pick`, the local window and the joined one (packet 85's `choices`) all answer "A Library stands in a world that
+  stays on when its owner is away. That means a Keep or a dedicated server." A guest is told that too, not to sign in,
+  which would not help.
+- **The same world opened elsewhere.** Only beginning a Library asks this. One under way goes on and one raised stands,
+  with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone in an ordinary game,
+  another cannot be begun until the world is back on a server that stays on.
 - **The shelf's room.** Gift kind **`Shelf`**, `drawings` 16 (lesser) and 64 (full). `works::library::standing(world,
   place)` gives `Shelf { capacity, alive }` for the Library that stands, and `None` when none does. A quiet place changes
   only `alive` (rule 7). `None` is never a reason to drop a kept drawing: the Library may be broken, or its Cornerstone's

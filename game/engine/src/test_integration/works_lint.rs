@@ -88,8 +88,8 @@ fn check_gifts(w: &WorkDef) -> Result<(), String> {
         return Err(format!("{}: no WorkView slot for {}", w.name, w.id));
     }
     // W15: the refusal's line names the Library, so no other Work may ask for a Keep.
-    if w.site.needs_keep != (w.id == def::LIBRARY) {
-        return Err(format!("{}: only the Library needs a Keep", w.name));
+    if w.site.needs_always_on != (w.id == def::LIBRARY) {
+        return Err(format!("{}: only the Library needs a world that stays on", w.name));
     }
     for gift in [lesser, full] {
         // The numbers of a gift, in field order: exactly its kind's own are set.
@@ -326,7 +326,7 @@ fn works_lint_fails_a_gift_on_the_wrong_work_or_with_the_wrong_reach() {
     w.gift_lesser.as_mut().unwrap().reach_chunks = 12;
     assert!(check_gifts(&w).unwrap_err().contains("Shelf"));
     let mut w = library.clone();
-    w.site.needs_keep = false;
+    w.site.needs_always_on = false;
     assert!(check_gifts(&w).unwrap_err().contains("only the Library"));
     let mut lighthouse = lighthouse();
     lighthouse.gift_lesser.as_mut().unwrap().reach_chunks = 16;

@@ -96,6 +96,14 @@ impl PickRefusal {
             PickRefusal::LookAgain => LOOK_AGAIN,
         }
     }
+
+    /// [`Self::line`] for a pick of Work `id`: a site's refusal says that Work's own measure.
+    pub fn line_for(self, id: u8) -> &'static str {
+        match self {
+            PickRefusal::Site(why) => why.line_for(id),
+            why => why.line(),
+        }
+    }
 }
 
 /// What is picked, where, and when.

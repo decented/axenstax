@@ -85,7 +85,7 @@ impl HostedServer {
         let (world, registry) = (&self.server.world, &self.server.registry);
         let rows = crate::works::def::bundled()
             .iter()
-            .map(|def| (def.id, crate::works::site::check(world, registry, def, cell, &actor.standing).err().map(|why| why.line())))
+            .map(|def| (def.id, crate::works::site::check(world, registry, def, cell, &actor.standing).err().map(|why| why.line_for(def.id))))
             .collect();
         self.work_slots[i].keep_sites(SiteVerdicts { stone, tick, rows });
     }
@@ -111,7 +111,7 @@ impl HostedServer {
                 crate::works::def::bundled()
                     .iter()
                     // Signing in would not help with a Work this world can never begin.
-                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_keep(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
+                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_always_on(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
                     .collect()
             } else {
                 let sites = self.work_slots.get(i).and_then(|s| s.sites_at(stone));
@@ -208,8 +208,8 @@ impl HostedServer {
                 Ok(())
             }
             Err(why) => {
-                self.work_slots[i].refuse_site(stone, id, why.line());
-                self.tell_stone_view(i, Some(why.line()));
+                self.work_slots[i].refuse_site(stone, id, why.line_for(id));
+                self.tell_stone_view(i, Some(why.line_for(id)));
                 Err(ItemNote::LookAgain)
             }
         }

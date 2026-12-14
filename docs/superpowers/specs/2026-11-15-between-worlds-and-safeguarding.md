@@ -72,7 +72,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   features may depend on having a Keep**,
   on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
-  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; carrying your
+  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a
+  world that stays on, on a Keep or a dedicated server (W15); carrying your
   profile and grants to someone else's machine needs a Keep (§7.6); the railway does not, and gains an
   always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.

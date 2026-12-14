@@ -12,7 +12,7 @@ pub const QUIET: &str = "This place is quiet. Every drawing stays, and a copy ta
 /// Said to someone who is not signed in.
 pub const SIGN_IN_TO_LEAVE: &str = "Sign in to leave a drawing of your own.";
 /// Said to a visitor in a world whose host saves it, not its server: nothing could tell them their drawing was kept.
-pub const LEAVE_ON_THE_KEEP: &str = "Visitors leave drawings here while this world runs on its Keep.";
+pub const LEAVE_WHERE_ALWAYS_ON: &str = "Visitors leave drawings here while this world runs on a Keep or a dedicated server.";
 /// Said to a seat that can look, and take and leave nothing (a Strict seat).
 pub const LOOK_ONLY: &str = "Copies and drawings here are for the host's own screen for now.";
 

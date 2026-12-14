@@ -64,9 +64,9 @@ pub struct SiteDef {
     pub min_height_above_sea: u8,
     /// The ring round the footprint that must be clear, in columns.
     pub clear_radius: u8,
-    /// W15: begun only in a world that lives on a Keep (the Library), which is there when its owner is not.
+    /// W15: begun only in a world that stays on without its owner, on a Keep or a dedicated server (the Library).
     #[serde(default)]
-    pub needs_keep: bool,
+    pub needs_always_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,7 +163,8 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
 pub const LIGHTHOUSE: u8 = 1;
 /// The Station's id (Spec W §3.7, Tier 3 S12b): its gift makes its place a junction of Gate lines.
 pub const STATION: u8 = 2;
-/// The Library (Spec W §3.7a): its gift is a shelf for drawings. Begun only in a world that lives on a Keep.
+/// The Library (Spec W §3.7a): its gift is a shelf for drawings. Begun only in a world that stays on when
+/// its owner is away.
 pub const LIBRARY: u8 = 3;
 /// The Aqueduct helps neighbouring places to grow.
 pub const AQUEDUCT: u8 = 4;

@@ -2,7 +2,7 @@
   "id": 3,
   "name": "The Library",
   "needs_stage": "Town",
-  "site": { "kind": "HighGround", "min_height_above_sea": 2, "clear_radius": 3, "needs_keep": true },
+  "site": { "kind": "HighGround", "min_height_above_sea": 2, "clear_radius": 3, "needs_always_on": true },
   "footprint": [17, 13],
   "height": 20,
   "stages": [

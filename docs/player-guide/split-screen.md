@@ -4,8 +4,8 @@ Up to **4 players** on one screen, each with their own viewport, their own inven
 
 ## How players join
 
-1. The host (player 1, on keyboard + mouse) starts a world normally.
-2. A second player picks up a **controller** and **presses A** (Xbox) or **X** (PlayStation).
+1. Player 1 starts a world, with the mouse or with a controller.
+2. A second player picks up **another controller** and **presses A** (Xbox) or **X** (PlayStation).
 3. The screen splits — player 1 keeps their view; player 2 gets a new viewport.
 
 A 3rd player presses A → 2×2 grid layout. A 4th → fills the bottom-right quadrant.
@@ -15,7 +15,7 @@ If a controller disconnects mid-game, that player freezes in place. Reconnect th
 ## Layouts
 
 - **1 player** — full-screen viewport.
-- **2 players** — horizontal split (top / bottom).
+- **2 players** — side by side.
 - **3 players** — 2×2 grid; the bottom-right quadrant shows a "Press A to join" prompt.
 - **4 players** — 2×2 grid.
 
@@ -40,9 +40,9 @@ They share:
 
 ## Controllers vs keyboard
 
-- **Player 1** always controls the keyboard + mouse. Always.
-- **Players 2–4** use controllers.
-- If player 1 also plugs in a controller, the controller input merges into their keyboard input automatically — useful for "I want to look around with the stick but still use 1–9 keys for hotbar". There's no settings toggle for this; it just kicks in whenever you're playing solo with an unclaimed gamepad plugged in.
+- **Player 1** is whoever starts the world. Press Play with the mouse and player 1 has the keyboard and mouse. Press Play with a controller and player 1 has that controller. The keyboard and mouse still work for player 1 too.
+- **Players 2–4** each use a controller of their own.
+- On your own with the keyboard, a plugged-in controller also works for you, so you can look around with the stick and still use the 1–9 keys. When a second player joins, that first controller is theirs, unless you started the world with it.
 
 ## Performance
 
@@ -70,6 +70,6 @@ A 2-player save can be loaded as a 2-player session OR as a 1-player session (pl
 
 ## Tips
 
-- **Pair a young kid (P2) with a parent (P1).** Parent runs the keyboard for menus + crafting; kid runs a controller for movement + interact.
+- **Pair a young kid (P2) with a parent (P1).** Start the world with the mouse, so the parent has the keyboard for menus + crafting; kid runs a controller for movement + interact.
 - **Don't kill villagers in front of your co-op partner's village.** Reputation hits the killing player, not the partner — but the village's villager-count drops for everyone.
 - **Quadrant assignment is deterministic by join order**. P1 = top-left, P2 = top-right, P3 = bottom-left, P4 = bottom-right. Know your corner.
