@@ -396,6 +396,30 @@ mod tests {
         plan_for_input(screen, grid, offhand, false)
     }
 
+    #[test]
+    fn inventory_fits_the_actual_split_in_points() {
+        use crate::screen::ViewportRect;
+        let ctx = egui::Context::default();
+        for scale in [1.0, 2.0] {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1024.0, 768.0))),
+                ..Default::default()
+            };
+            input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap().native_pixels_per_point = Some(scale);
+            let _ = ctx.run(input, |ctx| {
+                assert_eq!(ctx.pixels_per_point(), scale);
+                for (x, w, h, fits) in [
+                    (0, 512, 768, true), (512, 512, 768, true), (0, 640, 360, true),
+                    (0, 480, 270, false), (0, 640, 180, false), (870, 512, 768, false),
+                ] {
+                    let px = |v: u32| (v as f32 * scale) as u32;
+                    let viewport = ViewportRect { x: px(x), y: 0, width: px(w), height: px(h) };
+                    assert_eq!(crate::craft_ui::inventory_fits(ctx, &viewport), fits, "{viewport:?}");
+                }
+            });
+        }
+    }
+
     const ONEPLUS: egui::Vec2 = egui::vec2(800.0, 360.0);
     const PIXEL: egui::Vec2 = egui::vec2(914.0, 411.0);
     const PIXEL_PORTRAIT: egui::Vec2 = egui::vec2(412.0, 915.0);

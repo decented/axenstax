@@ -4,7 +4,7 @@
 //! (`plan::settles_as`), however its cells got there: a stage build the place's crew stamps, blocks laid by hand, or
 //! both.
 //!
-//! - **The stage build** ([`start_stage_build`]): a local member seat, from the Cornerstone window, starts the
+//! - **The stage build** ([`start_stage_build`]): a member, from the Cornerstone window, starts the
 //!   stage's bundled Plan at the stage's own anchor through `plan::start_quoted_build_for` with
 //!   [`PlacementRule::Work`] (no flat check; a cell already laid as designed may stand). The anchor and the
 //!   starter (`keys::acting`, the participant) are recorded in the row in the same call, and the crew is granted
@@ -159,6 +159,8 @@ pub struct CellIndex {
     guarded: ahash::AHashSet<Cell>,
     /// S9-6 — the garden's index (`works::garden::GardenIndex`): the Works in their Grown step.
     pub garden: super::garden::GardenIndex,
+    /// Raised Aqueducts. Independent of the busy check for block writes.
+    pub(super) irrigation: super::irrigation::Index,
 }
 
 impl CellIndex {
@@ -234,7 +236,8 @@ pub fn reindex(world: &mut World) {
     let (next, last_reads) = (world.works_cells.next, world.works_cells.last_reads);
     let guarded = super::sockets::guarded_cells(world);
     let garden = std::mem::take(&mut world.works_cells.garden);
-    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default() };
+    let irrigation = super::irrigation::Index::new(world);
+    world.works_cells = CellIndex { columns, scans, next, last_reads, guarded, garden: Default::default(), irrigation };
     // S9-6 — and the garden's (a Work still in its Grown step keeps its verified bits).
     super::garden::reindex(world, garden);
     // S9-7 — and the halos of the raised Works (the gift), with their bucket index.
@@ -450,8 +453,8 @@ pub(super) fn place_day(world: &World, w: &SavedWork) -> u32 {
     world.places.places.get(&w.place).filter(|p| p.incarnation == w.incarnation).map_or(0, |p| p.day_marked)
 }
 
-/// The guests among `who` have lent the place a hand (T §7.2, `DEED_LENT_A_HAND`). A `Home` participant is the
-/// machine's own seats, never a guest row.
+/// The guests among `who` have lent the place a hand (T §7.2, `DEED_LENT_A_HAND`). A `Home` or `Seat`
+/// participant is the machine's own, never a guest row.
 pub(super) fn lent_a_hand(world: &mut World, place: PlaceKey, incarnation: u32, who: &[WorkKey]) {
     let lived_day = world.use_record.lived_day();
     let names: Vec<(crate::authorship::AuthorKey, String)> = who
@@ -594,7 +597,7 @@ impl StartRefusal {
             StartRefusal::LookAgain => LOOK_AGAIN,
             StartRefusal::NotNow => "There is nothing to build for this Work now.",
             StartRefusal::UnderWay => "This stage is already being built.",
-            StartRefusal::NotAMember => "Only people of this place can start a stage.",
+            StartRefusal::NotAMember => "Only people of this place can start a stage. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
             StartRefusal::SignedIn => SIGNED_IN_AGAIN,
             StartRefusal::Unrecorded => COULD_NOT_BUILD,
             StartRefusal::Start(BuildStartError::Placement(check)) => plan::placement_check_message(*check),
@@ -636,8 +639,8 @@ pub fn stage_quote(world: &World, stone: Cell) -> Option<Vec<(BlockId, u32)>> {
     Some(plan::quote_rows(&crate::places::paid_cells_for(world, &data, anchor, 0, PlacementRule::Work)))
 }
 
-/// Start the stage build of the Work at `s.stone` for the local seat `actor` (plan §S9-4): Works awake, a Build step
-/// under way with no stage anchor, the seat one of the place's people; then `plan::start_quoted_build_for` with the
+/// Start the stage build of the Work at `s.stone` for `actor` (plan §S9-4), a local seat or a joiner: Works awake, a
+/// Build step under way with no stage anchor, the actor one of the place's people; then `plan::start_quoted_build_for` with the
 /// Work rule (the quote compared, the lock taken); then, in the same call, the anchor's starter and crew as for any
 /// member's build, and `stage_anchor` and `stage_starter` (the participant, `keys::acting`) in the row.
 pub fn start_stage_build(
@@ -672,7 +675,7 @@ pub fn start_stage_build(
         .map_err(StartRefusal::Start)?;
     world.authors.set_starter(anchor, Some(&actor.standing));
     crate::places::crews::grant_after_start(world, anchor, Some(&actor.standing));
-    let starter = keys::acting(&mut world.works, at, &actor.key, true, s.owner.as_deref());
+    let starter = keys::acting(&mut world.works, at, &actor.key, actor.at_home(), s.owner.as_deref());
     let proven = matches!(actor.key, WorkKey::Npub(_)) && starter.as_ref() == Some(&actor.key);
     world.works.grow(at, |row| {
         row.stage_anchor = Some(anchor);
@@ -734,7 +737,7 @@ impl StopRefusal {
 }
 
 /// The payer key of local seat `seat`: the anchor starter a local start records (`AuthorKey::Local(seat)`), so two
-/// seats that are both the home credit are still two payers.
+/// seats are two payers.
 pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
     u8::try_from(seat).ok().map(crate::authorship::AuthorKey::Local)
 }
@@ -745,7 +748,9 @@ pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
 /// into the bag that paid, never another seat's that is also the home credit; and `raw`'s participant is the
 /// recorded `stage_starter`, so another person later at the same seat is not the payer. When a proven persona
 /// started it (`stage_starter_proven`, fix round 2), `raw` must be that persona itself, proven at the seat now: the
-/// home credit bound to it is not (a signed-out occupant of seat 0). A starter neither record holds (a carried home
+/// home credit bound to it is not (a signed-out occupant of seat 0). A sofa seat has no second record to match: the
+/// anchor's starter names the seat itself, also on a build it started before it was a person of its own (the row then
+/// says `Home`). A starter neither record holds (a carried home
 /// credit, a handover's or a wash's copy) can stop nothing.
 fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, raw: &WorkKey) -> bool {
     let Some(anchor) = w.stage_anchor else { return false };
@@ -755,6 +760,8 @@ fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, 
     }
     if w.stage_starter_proven {
         raw == starter
+    } else if let WorkKey::Seat(seat) = raw {
+        *payer == crate::authorship::AuthorKey::Local(*seat)
     } else {
         keys::participant(w, raw).as_ref() == Some(starter)
     }

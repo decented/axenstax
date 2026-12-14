@@ -614,9 +614,10 @@ What the raise costs an old world — nothing, by construction:
   a maximum height (`BiomeGenerator::max_generated_height`; v2: 95 = `world::V2_WORLD_TOP`) and the
   fill never visits sections above it. World-gen block writes above it are dropped
   (`World::worldgen_top`), so a v2 tree or village piece running off the old roof is clipped there
-  exactly as before. Top-down column scans (surface, spawn, falling blocks, fluid / fire source
+  exactly as before. Top-down column scans (surface, spawn, fluid / fire source
   registration, `highest_block`) start at `World::column_top_y`, the top of the column's highest
-  section that holds a block.
+  section that holds a block. The falling-block pass reads only sections whose counter says they
+  hold a block that falls (Spec 05 §7.2).
 - **Sky light.** The initial sky pass covers Y 0..=`World::light_top`: the top of the column's
   highest live section, never below 95 — so a v2 column gets exactly the six lit sections it always
   did and only a column built higher pays for more. An absent section reads as open sky
@@ -1582,6 +1583,16 @@ under it and no tree stands within 30 blocks of the anchor.
 spawn (`V4_MAPS_OUT=<dir>`); the GPU harness `game_harness_terrain_v4_shots`
 (`TERRAIN_SHOTS_OUT=<dir>`) shoots both at noon from above the start.
 
+#### 5.3.11 Millrace Crossing, an optional start after generation
+
+**Create.** The local Survival choice in Spec 05 §16.14 selects v4 seed 5, a wooded bank with the natural surface at (200, 67, −200). The saved meta is an ordinary `normal` Survival world with the player's pace and command setting, cycling time, mobs enabled, ordinary deaths and no Satoshi onboarding. The choice overrides the spawn dropdown for this entry. It travels only in memory as `SpawnPref::Millrace`, absent from the dropdown itself. Neither the seed nor the world name requests a site.
+
+**First load.** `GameState::begin_load` consumes the choice once, even on a refused load. Only a genuinely fresh local Survival start can install the crossing. After the usual nine spawn columns are generated and before they are lit, `millrace::install` checks the seed, generator, spawn, columns, natural support under the Stone Mill and absence of block entities in the edited area. A failed check leaves the generated landscape alone. On success, two grass terraces put the player’s feet at y = 70 on that same column through the usual surface search. The terrain generator, its frozen outputs and the protocol fingerprint are unchanged.
+
+**Foreshore.** Torn Sail uses the two existing spawn columns (11, −12) and (11, −13). Its edits are above sea level at y = 63 to 74. The pier meets an existing v4 beach. The sand below the hatch, the water at y = 62 and the sea floor are untouched. Only tests sample the more distant ocean. The top-mounted oak hatch uses the ordinary facing and state bits. The sailmaker’s beds beside the path occupy five by six cells at y = 63 and 64 in (11, −13). Four ordinary water sources fill the channel. The grey stem is a Blighted Crop with the existing hemp kind byte. Its neighbours, the sign and any later repairs use the usual block and block entity records.
+
+**Later loads.** The site uses ordinary block edits, including the sections' persistence marks, block entities, the Works machine record and a saved cart. Nothing identifies the Crossing as a special case in the save or on the wire. The normal column load registers the pool and the spring. Export and import use the existing archive rules. A joined player receives the owner's edited chunks. Resuming, importing, forking or joining never installs the site or replaces a broken block, a moved cart or a taken item.
+
 ### 5.4 Parallelization
 
 ```
@@ -2184,23 +2195,93 @@ seam on the newcomer's side (a generated column and a restored one alike).
 **Status**: Active for Phase 1α. Single-player only, no cloud sync.
 
 Rust calls the IndexedDB bridge in `tools/sites/game/static/world_store.js` via
-`wasm-bindgen`. Database `axenstax_worlds` version 1 has one store, `worlds`.
+`wasm-bindgen`. Database `axenstax_worlds` version 2 has one store, `worlds`.
 Records contain `key` (`<pubkey>:<world_name>`), `pubkey` (`local` for guests),
 `name`, `blob` (a tar + gzip archive as a `Uint8Array`), `meta` (world metadata),
-`size` in bytes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
+`size` in bytes, a local `revision` for new writes and `last_saved` in Unix seconds. The `by_pubkey` index scopes
 the list to one namespace. Records are unencrypted on this device.
 
-The browser exposes these methods on `window`.
+The browser exposes these methods on `window`. The engine requires
+`axenstax_store_version = 2`. A cached bridge predating conditional writes
+cannot safely accept a save. The game checks the bridge before starting
+and again at the point of use.
 
-- `axenstax_save_world(pubkey, name, bytes, meta_json) → Promise<void>`
+- `axenstax_save_world(pubkey, name, bytes, meta_json, base) → Promise<{name, card, revision}>`
 - `axenstax_create_world(pubkey, name, bytes, meta_json) → Promise<boolean>`
 - `axenstax_load_world(pubkey, name) → Promise<Uint8Array | null>`
+- `axenstax_load_world(pubkey, name, true) → Promise<{blob, card, revision} | null>`
+- `axenstax_edit_world(pubkey, name, title, description, stamp) → Promise<void>`
 - `axenstax_list_worlds(pubkey) → Promise<LocalWorldEntry[]>`
-- `axenstax_delete_world(pubkey, name) → Promise<void>`
+- `axenstax_delete_world(pubkey, name, stamp) → Promise<void>`
+
+**Updating from 0.5.5.** Save and close older tabs before opening the new
+game, including any unsaved first visit. A populated version 1 database
+requires an explicit **Update and play**. The initial check counts rows
+under the upgrade lock and aborts before prompting. **Not now** or Escape
+leaves it at version 1. A blocked upgrade refuses and aborts even if the
+blocking tab releases its handle later. Empty and new databases start
+directly. The change advances the database version only. Every stored
+record, metadata field, index and namespace stays in place.
+
+Before confirming, **Back up to a file** opens version 1 for read-only
+guest listing and loading. It uses the same sanitised Rust profile export
+as **Your worlds → Save everything to a file**, including Trials and the
+usual Plan, privacy and size checks. Player writing in books and signs is
+removed from this file. The upgrade backup uses the same strict chunk
+decoder as play. One unreadable chunk or world refuses the entire
+download with a count of affected worlds. Check the downloaded file before
+proceeding. Restore it in desktop 0.6 or later. This is a guest export,
+excluding other namespaces, secrets and unsaved play. It does not hold a
+snapshot across tabs, so finish saving in older tabs first.
+
+The version applies to the entire game origin in this browser profile.
+Afterwards 0.5.5 cannot read or modify any world there, even after a site
+downgrade. Its explicit version 1 opens fail with `VersionError`, including
+an old tab's unconditional writes and deletes. Already running tabs cannot
+be patched. They may report a storage failure and unsaved changes there
+cannot be transferred by the update. Reopen a compatible game online.
+Clearing site data can destroy the only copy.
+
+**Offline launch.** The server stamps script and stylesheet URLs and their
+integrity hashes on the page itself, including the first new page served
+through an older worker. A worker installs a single verified set of page,
+scripts, Trunk glue and WASM, loading tips, manifest and icons atomically.
+A failed installation leaves the active worker in place. An update waits
+for the last game window to close and never reloads a running game.
+For an offline restart, allow installation to finish first. The worker
+uses only its own game cache. Optional local texture packs are cached on
+demand. API, login and skin lookups stay out of these caches. A missing
+installation needs a connection to repair. This does not recover deleted
+IndexedDB data. See the [browser upgrade drill](../testing/browser-update.md).
+
+**Opening, editing and deleting.** A missing bridge, invalid response or
+aborted read is a refusal. A fresh world requires an explicit absent result
+and a creation request. If a previously listed card vanished, or another tab
+claimed the requested name, stay in the lobby and offer a refresh. Each list
+entry carries a stamp. The edit or delete dialogue keeps the stamp of the
+card it showed. Compare it again inside the write transaction. A changed,
+replaced or missing record requires a refresh and a new decision. Editing
+patches only the title and description and updates the card stamp. The
+gameplay revision stays valid. A deletion changes the cache after commit.
+An old archive without either stamp uses a local SHA-256 digest followed by
+an exact byte comparison inside the transaction. If the digest is unavailable
+the player must open and save this world before editing or deleting its card.
+Play and export read the current label and archive together. Only the two
+label fields travel through export. Normal scrubbing still applies.
+
+Ordinary names stay outside the reserved `exp-` family. The lobby retains
+keys even for hidden Trial cards. Reuse reads and validates the previous
+arena and checks the expected title before starting fresh. The first save
+compares the revision it read. There is no earlier delete. A failed read
+disarms the pending Trial or Workshop reset. A copy recovered from a Trial
+uses `exp_` so that a player can find it among ordinary worlds.
 
 **Import safety.** Import validates and repacks the picked archive with a
 fresh proof-of-play secret. A failed or malformed listing stops the import.
 The same rule prevents a profile backup from silently omitting all worlds.
+An aborted read or a missing record after listing also stops the download.
+An unreadable archive that was fetched successfully can still be skipped
+with an explicit count. A Plan export or size refusal stops the whole export.
 A successful listing suggests the first free name. IndexedDB `add` then
 claims the name atomically. Only a duplicate key returns `false` and permits
 trying a suffix, up to 16 attempts in all. The chosen suffix also appears in
@@ -2208,7 +2289,25 @@ the title in both the card and the stored archive. Each retry starts from the
 original title. Failure to open the store, a missing
 bridge, quota exhaustion or another abort ends the import with an error. An
 import can never replace a world, even when two tabs pick the same name.
-Normal play uses `put` to update the current world.
+
+**Two tabs playing the same world.** A visit keeps the local revision it
+opened. Each gameplay write gets a new random revision, independent of the
+one-second clock and the archive's version number. It stays in this browser.
+An older record without a revision uses its exact archived bytes for the first
+comparison. A new visit expects no record. In one read/write transaction
+compare the visit's base with the current record. An unchanged record can be
+updated with `put`, including any title or description edited during play.
+An empty name is reserved with `add`.
+
+If the record was replaced, saved in another tab or deleted, keep that
+decision intact. Save this visit as a separate local copy with the suffix
+` (recovered)` on the folder and the visible title, then ` (recovered 2)`
+up to ` (recovered 16)`. Reserve the first free key with `add`. The
+receipt names the copy, its current card and its revision. Only after commit
+does play follow that name and show a recovery notice. A failed reservation
+leaves play open and the previous saves intact. Worlds never merge. A tab
+running an older engine and bridge can still overwrite a later save. Close
+older tabs before playing the same world in two windows.
 
 **Saving and leaving.** Manual saves, periodic saves and exits that save
 share one transaction at a time in a tab. Requests in the same frame take
@@ -2385,7 +2484,8 @@ Mitigation:
   (audit 2026-09-27). `world_meta.json`, each `chunks/<cx>_<cy>_<cz>.chunk`, and the
   profile blobs (`profile/skins.blob`, `profile/wardrobe.blob`) are written tmp + rename.
   The native writer syncs `world.dat`, metadata, profile blobs and every changed
-  chunk in a later save. The first save stages its chunks separately (§8.4).
+  chunk, in a first save (§8.4), a later save and a fork alike. Syncing a folder
+  makes its names durable, never what its files hold.
   A write that replaces a file gives the temp
   file the replaced file's mode, and only when the two differ. If the mount refuses that
   change, a world save still goes ahead with a warning; a policy file's write
@@ -2551,6 +2651,10 @@ If a departure itself violates the reservation or collides with an existing
 departure, the session cannot save or admit another verified player. Reopen
 the last complete save in that case.
 
+Ordinary first reads and pending reads both require a bounded regular
+file. If an existing file cannot be read at all, it might contain a
+bound record. The host preserves it and refuses that admission.
+
 Every attempted return or disk save of a pending player rechecks the
 previous record and its authority. A visitor may have left before
 their first sidecar existed. A present file must be a bounded regular
@@ -2574,7 +2678,12 @@ participants for consent as usual.
 A crash before the next commit reopens the previous world and bags together.
 Unsaved progress can still be lost. Keep the complete saved world directory
 for a backup, including its recovery files. Generic exports omit private
-sidecars. The change cannot repair a split created by an older build.
+sidecars. Personal records can hold only a marker for a private Plan. Each
+player should also back up their own `plan_store` folder privately, including
+its held marks. A retained world can prove its owner on another installation
+and still lack that drawing. The Plan body and public mark do not restore a
+signing secret. See [host succession](../testing/host-succession.md).
+The change cannot repair a split created by an older build.
 Regression coverage includes `hosted_server::departure_tests`,
 `joiner_save::departures::tests` and
 `disconnected_rows_survive_refusal_and_retry_in_every_world_writer`.
@@ -2677,17 +2786,18 @@ against the slice before allocating.
       have made new saves unreadable to shipped builds, and a 4-byte header magic
       collides with a legacy save's leading `seed: u32`; an 8-byte trailing magic
       at the very end of a footer-less save is not a realistic collision.
-    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (70 since Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
+    - **`SAVE_FORMAT_VERSION`** = `WORLD_SAVE_FIELD_COUNT` (71 since the Libraries' `library_shelves` field, 70 from Tier 3 books' `sign_writers` field, 69 from Tier 3 S9-2's `works` field,
       2026-11-24: `quest_world` was 54, `worldgen_version` 55, `authority_clock` 56,
       `block_authors` 57, `region_use` 58, `plan_builds` 59, `plot_succession` 60, `site_boards` 61,
-      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70) +
-      `SAVE_LAYOUT_REVISION` (19 today, one revision for two unreleased lanes: Plans carrying block state (a version-3 `PlanData` appends one state byte per cell after its mark, a nested change as 14 was) and Tier 3 books (the item row `SavedSlot::Book { data }` appended and material 170 `Book`, with field 70); footer 88, 69 fields and revision 19, was written only by the block-state lane's unreleased commits and is still opened; above 18, Tier 3 S8b P1's blimp, the pet row `SavedTamedPetData::Blimp { gas }` appended and material 169 `BlimpEnvelope`, no new field, above 17, Tier 3 S9's Great Works blocks, 389 to 392, with field 69, above 16, Tier 3 S8a's Gas Works, block 388, with `PowerDeviceKind::GasWorks` appended as tag 18 and no new field, above 15, Tier 3 S12a's Gate Arch and Signal Lamp, blocks 386 and 387, above 14, Tier 3 S11's mark key on a version-2 Plan and a plaque row, a nested change above 13, main 0.2.42's Cobbled Deepslate, block 385, merged above Tier 3's blocks; see the block-ids bullets below) = 89. The current `SAVE_FORMAT_VERSION` is `89` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
+      `weather_clear_until` 62, `player_offhands` 63, `places` 64, `plan_keep` 65, `plan_makers` 66, `plan_marks` 67, `gates` 68, `works` 69, `sign_writers` 70, `library_shelves` 71) +
+      `SAVE_LAYOUT_REVISION` (20 for the Aqueduct in field 69) = 91.
+      The current `SAVE_FORMAT_VERSION` is `91` (a test, `save_format::tests::spec_02_states_the_current_save_format_version`, fails if this sentence and the constant disagree, so a bump must edit this line). Two tripwire tests stop drift: serde's field list
       for `WorldSave` must equal `WORLD_SAVE_FIELD_COUNT` (so appending a field
       without bumping the version fails), and the tolerant reader must consume every
       byte of a current save (so a field listed in its struct literal without a read
-      fails). A wire change that is **not** an appended field (a field or enum variant
-      inside a nested saved type, a retype) is invisible to both tripwires and must
-      bump `SAVE_LAYOUT_REVISION` by hand.
+      fails). Incompatible nested changes are invisible to both tripwires. Bump
+      `SAVE_LAYOUT_REVISION` by hand for new fields or variants inside a saved type,
+      retypes and ids that older builds would discard.
     - **Layout revision 5 (format 61, living world S3, 2026-11-08): block ids 373..=375.**
       `FEAST_TABLE` (373), `FEAST_MARKER` (374) and `COMMONS_STONE` (375) follow the
       building variants (320..=372). Like revision 4, a build that does not know a block id
@@ -3069,6 +3179,59 @@ against the slice before allocating.
       two cases that need a peer or a durable receipt from such a build without the never-item fix (a same-version peer
       desync, an upgrade invalidating a pre-fix receipt) are accepted: revision 17 lands, and S9 merges whole, before
       any release.
+    - **Field 71, `library_shelves` (format 91, the Library's shelf, Spec W §3.7a, 2026-12-13).** Appended after
+      `sign_writers`, inside the unreleased revision 20, so the footer is 71 fields + 20 = 91. Footer 90 was written
+      only by unreleased commits; its row `(90, [70])` stays and `(91, [71])` is added. The same footer covers the
+      appended `PlanLicense` value `LibraryCopy` (a copy taken from a shelf), which an older reader cannot decode.
+      - **Shape.** `Option<SavedTable>`: `None` when no shelf holds anything, else one blob, the bincode of every
+        shelf in order: `(Place key, incarnation)`, then its drawings by design hash, each `{ body marker, design
+        hash, mark, maker, parent design hashes }`. At most 1 MiB, 64 drawings a shelf and 32 parents a drawing.
+        The bodies are field 65's, so a drawing shares its body with any plaque of the same Plan and counts once
+        against the 12 MiB share. A body is kept while a plaque **or** a shelf names it.
+      - **Reading.** The field is washed against a washed field 65 (`works::library_shelf::save::wash_at_rest`),
+        before unnamed bodies are pruned: a row whose body is missing, fails the copy check or is another design is
+        dropped alone. A field past its cap, or that cannot be decoded, is dropped whole with a warning. The world
+        always opens. A sleeping world (`--no-lend`) writes the field back as it came; a joined client's has none.
+      - **Who sees the maker.** `maker` is the x-only persona key of whoever left the drawing. It is in the owner's
+        own save and goes with a handover, so the maker can still take it down. An export, an import and a fork keep
+        the drawings and drop `mark` and `maker`; only the world's owner can take those down.
+      - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
+        save has succeeded. A refused save withdraws it. Open challenges are never saved. A save that returns an error
+        after its commit (a directory sync, a joiner's record) has succeeded for this purpose:
+        `save_failure::SaveFailure` tells the two apart by what is on disk, with no undo folder waiting and
+        `world.dat` the bytes this save wrote.
+      - **Limits are asked of new drawings only** (Spec W §3.7a "The limits"). Reading never drops a row for being past
+        one. `sound` checks each body once, however many rows name it.
+    - **Field 69's `WorkKey::Seat(u8)` (inside the unreleased revision 20, no bump, 2026-12-14).** Split-screen seats
+      1 to 7 are people of their own in a Great Work (Spec W §3.5). The value is appended as tag 3 (one `u32` tag and
+      one byte) after `Npub` 0, `Home` 1 and `Someone` 2, so every row an older footer wrote decodes byte for byte as
+      before and `ROW_RESERVE` does not move (an npub is the longer key). An older reader cannot decode it, which is
+      why it belongs to a footer no release has written. A seat outside 1 to 7 fails `check_row`. At a load,
+      `keys::seat_the_setters` gives a Person setter recorded beside a sofa seat in `socket_seats` back to that seat.
+    - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
+      `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
+      the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
+      Work fails validation of the entire table. A keeping world would start with no Works and write that
+      loss back on the next save. Every new `world.dat` therefore carries footer 90 or later (91 now), even without
+      either. `FOOTER_FIELD_COUNTS` retains `(89, [70])` and adds `(90, [70])`. Both require all 70
+      fields with the same encoding and bounds. The earlier footer rows and legacy reader stay in place.
+      - **Upgrade and recovery.** Desktop, Android and dedicated servers check both the manual and
+        crash-recovery footers before choosing a copy. A damaged format-90 autosave can fall back to a
+        good format-89 manual save. An unsupported footer on either copy blocks opening and writing,
+        even when that copy looks stale. A format-89 build therefore refuses the folder as soon as
+        either copy reaches 90. Browser play checks the same footer inside the local archive.
+      - **Backups.** Before opening in the new build, close the old game or server and keep a private
+        copy of the complete world folder where accessible. Preserve the original format-89 copy for
+        rollback. On the web, download and check the backup in the old build first, then close all
+        old tabs. The footer guards reads. It cannot stop a tab already playing the world on an older
+        storage script from overwriting the record. Newly packed `.axeworld` files and worlds in a
+        new `.axeprofile` use 90 even when the source was 89. These shareable copies retain the
+        existing privacy removals. They omit hosted player records and authority proofs. The profile
+        container remains at version 1 (§9.5).
+      - **Host transfer.** Finish any pending handover on matching builds before upgrading. A new
+        handover requires both the exact current manifest member schema and the exact current
+        `world.dat` footer. A signed format-89 member cannot be relabelled or used as a format-90
+        checkpoint. The ordinary local reader still opens a valid format-89 world.
     - **Layout revision 19 and field 70, `sign_writers` (format 89, Plans carrying block state and Tier 3 books,
       2026-12-11).** One revision carries two unreleased lanes, merged before any release: a version-3 Plan's
       block-state bytes (see the Plan bullets), and the books. For the books the revision moves
@@ -3084,13 +3247,12 @@ against the slice before allocating.
       the writer rows. Exports and live handovers remove persona keys. An external file import (a native or web
       `.axeworld`, or a world in an `.axeprofile`) removes every sign writer row, including `Game`. The text stays
       subject to the reading rule for unknown writers. Trials restores its own signs and their `Game` marks from
-      the local island layout on each visit. A footer-87 world opens with no writers and is written back at 89.
+      the local island layout on each visit. A footer-87 world opens with no writers and is saved at the current format.
     - **Layout revision 17 and field 69, `works` (format 86, Tier 3 S9-2, 2026-12-04).** The revision moves for blocks
       389 to 392 (above) and the field is appended in the same step, so the footer is 86 = 69 fields + revision 17;
       footer 85 was written by none. `FOOTER_FIELD_COUNTS` gains `(86, [69])`. A footer-84 world opens with no Work and
-      is written back at 86 (`a_genuine_footer_84_world_opens_and_writes_back_86`); the handover's exact checkpoint reader
-      admits only the current footer, so a footer-84 member is refused once 86 is current (the tolerant native reader
-      still opens it).
+      is saved at the current format. The handover's exact checkpoint reader admits only the current footer,
+      so it refuses a footer-84 member even though the native reader still opens it.
       - *Shape.* One blob, `Option<SavedWorksBlob { rows: Vec<u8> }>`, the bincode of
         `SavedWorks { works: Vec<SavedWork>, spills: Vec<SavedSpill> }` (`works::state`), so a decoder that charges a nested value by its parts charges it as bytes. A row: `id`, `place`
         (the Place key's two `i32`s), `incarnation`, `stone`, `stage`, `step`, `step_started_tick`, `started_day`,
@@ -3104,7 +3266,7 @@ against the slice before allocating.
         `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
         `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
-        `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
+        `Npub` (checked as a bech32 npub at every decode), `Home`, `Someone` or, since revision 20, `Seat(u8)` (below). No name, no runtime key, no number about a
         person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
         lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
         Work), at most 512 kinds in block-id order, each count above 0 and at most `MAX_SPILL_COUNT` (32,768, a stage
@@ -3164,7 +3326,7 @@ against the slice before allocating.
         is no byte-copy path), an export and an archive import wash the field: a `Person` setter becomes `Washed`;
         deeds, thanks, Ribbons, `home_as`, the starter and the working figures go; the Work, its progress, sizes, days,
         hands, filled sockets and raisings stay. An export also writes a Ribbon block as AIR and drops its meta; the
-        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` into `Someone` and drops `home_as`
+        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` and `Seat` into `Someone` (of their several thanks the first stays) and drops `home_as`
         and the figures; the receiver refuses a copy that still holds one, or a field past the cap or that does not read
         (no source sends either: `neutralise` drops a field it cannot read). A
         sleeping world (a `--no-lend` host) writes back what it loaded; a joined client's world writes none. The field
@@ -3372,9 +3534,8 @@ against the slice before allocating.
     not a newer build's), the other is opened instead: a damaged autosave folder
     is renamed to `autosave.corrupt-<ts>`, so neither the next autosave nor the
     leave-time `clear_autosave` can destroy it; a damaged `world.dat` newer than
-    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place (the lobby
-    lists only folders with a `world.dat`), because the session's next save
-    overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
+    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place, because the
+    session's next save overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
     copy the player got (an autosave recovery is announced too). If that rename or
     copy fails, or the other copy fails too, the world is refused. An autosave the world opened FROM is kept until a
     save lands (review 2026-10-06): it used to be deleted as soon as the world
@@ -3384,6 +3545,60 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **The console reads and replaces a world between saves** (2026-12-14,
+    `tools/sites/console/worlds.py`). An export holds the engine's save lock
+    (`.<folder>.lock`) while it reads the files and packs them after letting go. It waits up
+    to 10 seconds for a save. An autosave that meets the export fails and comes round again;
+    the save a server or Keep makes as it stops has no next time, so it waits for the lock for
+    up to 30 seconds (`save_transaction::last_save`). The export refuses (HTTP 409) a folder with an undo journal or a first
+    save's `chunks.new/` still to be published, as its files are not one whole save. It
+    never creates the lock file, which could end up owned by a user the engine can't share
+    it with. A publish makes every staged file and folder durable, swaps the folders under
+    the same lock, and drops the old copy only once the swap is durable; an error before that
+    puts the old world back. A swap cut short between its two renames leaves the world only
+    as `<folder>.bak`, which the next publish puts back first.
+  - **A published world goes in while no engine runs** (2026-12-14, up to 0.5.5 it did
+    not). The console swapped it in under the running server and then asked for a restart;
+    the server saved as it stopped, so its old `world.dat` and changed chunks landed in the
+    new world, and the old copy was already gone. The console now leaves the world whole and
+    durable as `<folder>.published`, and the dedicated server's `entrypoint.sh`
+    (`take_published`) puts it in between stopping one engine and starting the next. The
+    world it replaces, with its last save, stays as `<folder>.bak` until the next publish. A
+    start finishes a swap cut short between its two renames. The entrypoint says it does
+    this by writing `.identity/takes-published`; with an older server image the console still
+    swaps the folders itself, as above, and the old fault remains until the image is updated.
+  - **One process at a time has a world open** (2026-12-14, `world_session.rs`). Two copies
+    of the game, or the game and a dedicated server, on one folder each saved over the
+    other's changes. The game now takes an advisory lock on `.<folder>.session`, beside the
+    world's folder, before it opens a world of its own, and lets go once it has left it; the
+    dedicated server holds it until it exits. It is separate from `.<folder>.lock`, which a
+    save holds only while it writes. A world a Keep has run is held by the Keep's own
+    `.keep-world.lock` instead. A Keep that starts takes the session lock first and then its
+    own, so a game already in a world no Keep has run keeps it out. Both are only ever tried,
+    never waited for, and the session's is always taken before a save's. The operating system lets go when a process
+    ends, so a crash leaves nothing to clear up. A second copy is refused with *"This world
+    is open in another copy of the game, or on a server, on this device. Close it there
+    first, then try again."*; so is a delete, rename, fork or export from the lobby, and the
+    launch of a Trial whose arena it is. One process shares its own lock, so a session can
+    export its own world, and a `--no-lend` host's two servers are one holder. A joined
+    session opens no world and takes none. Where the folder can't be locked (read-only, or a
+    filesystem without locks) the game logs a warning and opens the world as before. Builds
+    before 0.6 take no such lock, so it can't keep one of them out.
+  - **A world whose only save is an autosave is a world like any other** (2026-12-14).
+    A crash in a world's first session, before its first save, leaves `autosave/` and no
+    `world.dat`. `open_world` always recovered one, but the lobby listed only folders
+    with a `world.dat`, so the player could not reach it and their work looked lost.
+    `save::world_record_in` now decides what makes a folder a world: its `world.dat`,
+    else a non-empty `autosave/world.dat`. The lobby list, "last played", the world's
+    info when its meta is missing or torn, and the export all use it. The lobby stamp
+    records which of the two is there, so rename, delete and fork check the same file
+    (`save_lobby.rs`). The world's page says *"Recovered from an automatic save."* until
+    it has a save. The fork of such a world is one too. A folder with neither save is
+    still not listed, nor is one holding `handover/` records without a `world.dat`, and
+    the Workshop and the Trial arenas stay hidden. Listing finishes an interrupted save
+    first: undoing a world's first autosave leaves nothing to open, so it is not listed.
+    The dedicated server still refuses such a folder, as above; opening the world once in
+    the game and saving it makes it servable.
   - **A save never deletes a chunk file it didn't read or write.** `World` tracks the
     coordinates whose `.chunk` file this session read in (`chunks/` or
     `autosave/chunks/`) or wrote (`note_disk_chunk`). Only these coordinates can
@@ -3402,6 +3617,19 @@ against the slice before allocating.
     `write_world_folder` run the newer/unreadable check AND the damaged-meta check
     (`meta_write_blocked`) first — before the stale-chunk deletes, chunk writes and
     `world.dat`.
+  - **Native lobby changes.** A card records its exact folder and file details
+    for that folder, the autosave folder and both copies of `world.dat` and
+    `world_meta.json`. Edit and Delete check these when opened and again under
+    the journal's non-blocking lock at confirmation. A moved card, a detected
+    replacement or a busy lock stops the action. Edit checks the current
+    metadata and changes only the two labels, preserving the PoP secret and
+    other fields. Only genuine legacy saves get defaults. Delete can still
+    remove an unchanged damaged or newer world by explicit confirmation.
+    These checks run at listing and on demand. They use file types, lengths,
+    timestamps and, on Unix, device and inode numbers. They do not hash chunks
+    or exclude external writers that ignore the lock. Identical file details
+    on a coarse filesystem or a replacement after the last check can escape
+    detection. No new record is stored in the world.
   - **The save guard: a world too big to reopen is never written** (As built,
     2026-12-10). A dedicated server, a host and a handover read `world.dat` whole
     under one bound, `handover::checkpoint::WORLD_DATA_BYTES` (64 MiB, inclusive),
@@ -3420,7 +3648,7 @@ against the slice before allocating.
     - `write_world_folder` (the imports), `autosave_world_with` (`autosave/`) and
       `write_first_save` (checked again on its own, as the server's first save calls
       it directly);
-    - `GameServer::try_save_returning` (the dedicated server, first save included;
+    - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
     - `personal_adapter::write_world_snapshot` (the selected-player snapshot);
@@ -3435,19 +3663,61 @@ against the slice before allocating.
     entry no longer clears an autosave older than `world.dat` at the open
     (`AutosavePolicy::PreferKeepStale`): `chunk_stream` clears it
     (`world_open::clear_stale_autosave`) only after its selected-player writes land,
-    so an entry the guard refuses there keeps it. The refusal starts *"This world is
-    too big to save: its world.dat would be N MiB, over the 64.0 MiB a world can open
-    with. Nothing was written"* (`save_format::TOO_BIG_TO_SAVE`). On native the toast
-    shows it as it is, ending *"Your last save is safe."*, and the session keeps
-    running (a failed Save & Quit stays in the world, as for any failed save, and
-    "Quit without saving" then keeps the autosave); the five-minute background
-    autosave shows the same toast once every 10 minutes while the world stays too big
-    (`GameState::autosave_failed`, `SessionSaves::too_big_told`) and tries again each
-    time. The dedicated server keeps running and every autosave tries again (the
-    first that fits lands); its log line is rate-limited to once every 10 minutes
-    (`server::TOO_BIG_LOG_EVERY`, `GameServer::too_big_logged`), it logs "Autosaved"
-    only when the save landed, and a save that lands after a refusal says so once. No
-    save format or protocol change.
+    so an entry the guard refuses there keeps it.
+
+    **Warning and recovery.** A successful local save at 90% or more of
+    the reader's limit shows the remaining space and recommends saving
+    after small changes. It shows bytes below one MiB and rounds larger
+    amounts down to tenths of a MiB. An exact fit saves with zero bytes
+    left. The figure describes the last completed save. A single large
+    change can cross the limit before any warning.
+
+    - On desktop and Android the native writer counts the exact encoded
+      `world.dat`, including its footer, at the existing pre-commit hook.
+      Only a successful commit, including hosted player records, publishes
+      the count. The dedicated server reads the same length after publishing
+      and warns the operator once on entering the last tenth. A successful
+      smaller save below 90% re-arms the warning.
+    - In the browser the opener limits the **uncompressed archive** to
+      `MAX_IMPORT_DECOMPRESSED_BYTES` (512 MiB). The packer's existing
+      counter includes headers, chunks, images, padding and the trailer.
+      The count travels with the pending save until IndexedDB commits.
+      The archive writer stops at the limit, so its refusal names the cap
+      without estimating the unbuilt remainder. Browser quota and free
+      disk space are separate limits. Neither warning measures them.
+    - The pause menu keeps the warning in its scrolling section on phones
+      and tablets so the save buttons stay in reach. A periodic save updates
+      the figure quietly within the warning range. The first exact fit also
+      gets a toast. A manual save repeats the warning, including on a return
+      to the lobby if no higher priority notice needs that space. Every
+      visit starts with no size estimate. Measurement requires no extra
+      snapshot, file or network request.
+
+    A native size refusal says how many **bytes over** the limit the
+    record would be. A failed Save and Quit stays in the world. Keep it
+    open while retrying. Player one's pack is saved in both the legacy
+    inventory and the players table. Its off-hand uses a single entry
+    in `player_offhands`. If that hand is empty, the game can point to
+    the largest unlocked Plan or book in the pack and suggest moving it
+    there before retrying. On refusal only, it measures the candidate
+    payloads and allows for the off-hand table and web tar padding.
+    The player makes the move with the usual inventory controls. The game
+    never discards or moves anything to make a save fit. This can recover
+    a small overrun without sacrificing the item. It cannot guarantee that
+    the next save will fit. With no candidate, the guidance warns about
+    losing unsaved changes and suggests reversing a recent addition only
+    where safe. Quitting after refusal keeps the last committed native
+    autosave if present. A first save may have no earlier copy to return to.
+
+    Native autosaves retry at each interval. The size refusal toast
+    repeats at most once every 10 minutes until a save fits again
+    (`GameState::autosave_failed`, `SessionSaves::too_big_told`). The
+    dedicated server keeps running and retries at every autosave. It
+    rate-limits the refusal log to once every 10 minutes
+    (`server::TOO_BIG_LOG_EVERY`, `GameServer::too_big_logged`), logs
+    "Autosaved" only when the save lands and reports a successful retry.
+    Keep a private backup of the complete world. A shared export can omit
+    private records. No save format or protocol change.
 
     Tests: `test_integration/save_guard.rs` lowers the bound per thread
     (`save_format::with_world_dat_cap`) and checks each writer refuses one byte over
@@ -3459,6 +3729,11 @@ against the slice before allocating.
     runs the guard before its first destructive step.
     `joiner_stage_tests::a_host_save_too_big_to_save_leaves_a_pending_stage_untouched`
     runs the real hosted save and autosave over a stage cut short after its commit.
+    `save_headroom` and `save_guard` check the threshold and retries, including
+    a marked Plan, a paid stack and the unchanged earlier saves.
+    `world_archive` checks the measured tar against decompression and reopens
+    a book after an off-hand retry. `menu_phone_panels_tests` checks the
+    warning and Save on phones and a 4:3 tablet.
 
     **Known limits:** opening a world with a selected player
     (`personal_adapter::load_or_bootstrap`) may replace a frozen joiner seed sidecar
@@ -3466,15 +3741,13 @@ against the slice before allocating.
     near-limit `world.dat` past the bound (the entry then fails; the autosave is
     kept); a retained handover copy refused the same way reports uncertain durability
     rather than the guard's words. The order lint reads fixed function bodies and
-    spellings, so it catches a moved step, not every bypass. The web save (IndexedDB,
-    `wasm_save::pack_world`) is not guarded, as no web opener reads with this bound;
-    the guard counts `world.dat` only (chunk files, sidecars and `exhibits.json` are
-    separate files with their own reads); `.axeworld` export
-    (`world_archive::pack_world`) is not refused, but importing such an archive is
-    (`write_world_folder`); and a world that has grown past the bound cannot be saved
-    until something in it is removed, so play since the last save is lost if the
-    player then quits without saving (the autosave is guarded too, so it holds only
-    what fitted).
+    spellings, so it catches a moved step, not every bypass. The native
+    guard counts `world.dat` only. Chunk files, sidecars and `exhibits.json`
+    have separate reads. A browser save or export may fit its archive
+    limit and still exceed the native limit on import (`write_world_folder`).
+    Every native save, including the autosave, must fit the same record
+    bound. There is no general way to shrink every oversized world. Leaving
+    without another successful save loses any changes since the last one.
   - **A world's first save stages its chunks, commits with `world.dat`, then
     publishes** (`save::write_first_save`; `save::is_first_save`: no `world.dat` and
     no `chunks/*.chunk` yet; used by `write_world_folder`, so `save_world` and the
@@ -3484,25 +3757,44 @@ against the slice before allocating.
     holes — and writing `world.dat` first (the previous rule) still left holes. The
     order now:
     1. every non-empty chunk is written into `chunks.new/` (one left by an earlier
-       first save cut short is cleared first — it was never committed), then one
-       directory fsync;
-    2. `world.dat` is written atomically — the commit point — then
-       `world_dat_committed`: one directory fsync of the world folder (so the
-       rename in step 3 can never be durable without `world.dat`), the live
-       session's save drops the autosave (below), and the staged chunks are noted
-       as on disk (`note_disk_chunk`) — all before anything that can still fail.
-       Noted only after step 3 (the previous rule), a publish that failed (a
+       first save cut short is cleared first — it was never committed), up to 128
+       at a time: each group is written, made durable together
+       (`save::sync_staged`), then renamed. Then three folder syncs: `chunks.new/`,
+       the world folder, which names it, and the worlds folder, which names a new
+       world;
+    2. `world.dat` is written, given a modification time later than any
+       `autosave/world.dat` (`save_transaction::order_world_data`), made durable
+       and renamed — the commit point. The staged chunks are noted as on disk
+       (`note_disk_chunk`) at once, before anything that can still fail. Then
+       `world_dat_committed`: the world folder's sync (so the rename in step 3 can
+       never be durable without `world.dat`), and only after it the live session's
+       save drops the autosave (below). Noted only after step 3 (the previous rule), a publish that failed (a
        Windows antivirus lock on the rename) left the next save to publish them
        without knowing they were on disk, so a chunk mined out since came back;
     3. `chunks.new/` is renamed to `chunks/` (`publish_staged_chunks`): an empty
        `chunks/` is removed first, one holding anything else (a stray `.tmp`) is
        kept aside whole as `chunks.corrupt-<ts>`, and it never publishes over a
-       saved chunk.
+       saved chunk. The world folder is synced once more, and again after the world's
+       info is written.
 
-    A chunk that can't be written fails the save before `world.dat`. Cut short
-    before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
-    still new (`chunks.new/` does not count as saved), and the next save is a first
-    save again. Cut short after step 2, the next native load of `world.dat`
+    **Every sync in a first save returns its error** (2026-12-14). Until then the
+    chunk files were never synced, only their folder, and a failed folder sync was
+    logged and ignored — and then the live session's save deleted the autosave. A
+    power cut within about half a minute of a world's first save could leave
+    `world.dat` beside empty chunks, with the only good copy gone. An import and the
+    dedicated server's first save went the same way. Killing the process cannot show
+    this, as the kernel still holds the bytes, so the tests (`save_first_tests.rs`)
+    record the order of the syncs and renames and fail the syncs one at a time.
+    Where a folder can't be opened for a sync (Windows), `fsync::sync_dir` skips it,
+    as before; the files are synced everywhere.
+
+    A chunk that can't be written or synced fails the save before `world.dat`. Cut
+    short before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
+    still new, or still its autosave (`chunks.new/` does not count as saved), and the
+    next save is a first save again. A sync that fails after the rename of `world.dat`
+    reports the save as failed and keeps the autosave, which is the older copy: the
+    next open takes `world.dat`, finishes step 3 and then clears the autosave. Cut
+    short after step 2, the next native load of `world.dat`
     (`load_world`, after the decode) or the next save (`save_world`,
     `write_world_folder`, `GameServer::try_save`) finishes step 3
     (`finish_staged_first_save`), before anything is read or deleted; a
@@ -3516,6 +3808,13 @@ against the slice before allocating.
     every chunk boundary and just before the publish (`save::FIRST_SAVE_CUT`) and
     check that the folder is new or whole — and one lets the next SAVE, with no
     open in between, finish the publish and delete a chunk mined out since.
+  - **A fork is durable before it is reported done** (2026-12-14, `save::fork_world`).
+    Its chunks and player records are synced in the same groups and their folders
+    after them, then its info is written, then its saves (the autosave before
+    `world.dat`, each given its source's time before its sync), then the fork's folder
+    and the worlds folder are synced. `world.dat` goes in last, so a fork cut short is
+    a folder the lobby does not take for a world with holes in it. Any error, a failed
+    sync included, removes the part copy and is reported.
   - **A failed save is never silent (review 2026-10-06).** Pause → Save clears the
     crash-recovery autosave only once the save landed (it was cleared after a
     failed save too); any failed save shows *"Couldn't save: <reason>. Your last
@@ -3554,16 +3853,34 @@ against the slice before allocating.
     1. Run the size, format, authority and handover checks and settle the previous save.
        Capture failures stop the new save. Hold the world's advisory lock for the transaction.
        Under `.save-preparing/`, keep a numbered hard link to each existing file about to
-       change. Fall back to a synced copy preserving the modification time where hard links
-       are unavailable. Record absent destinations too. The versioned, checksummed manifest names typed
+       change. A link is safe because no writer edits these files in place: each is
+       replaced by a rename or removed. Fall back to a copy preserving the modification
+       time where hard links are unavailable. Record absent destinations too. The versioned, checksummed manifest names typed
        records and chunk coordinates. The backup covers the target world record, changed
        and deleted sections, any metadata being written, joiner recovery data for an
        autosave, and the old autosave record when superseded.
-    2. Sync the manifest and directory, rename it to `.save-undo/` and sync the world
+    2. Sync the manifest together with any copied backups, then the directory. Rename it to
+       `.save-undo/` and sync the world
        folder before staging any new joiner records (§8.2.1). Apply deletions, changed
        chunks, the world record and metadata. A superseding save also removes
        `autosave/world.dat`. Sync affected directories. A failure restores the backups
        and removes files that were previously absent.
+       Stage up to 128 changed sections beside the files they replace, make all of them
+       durable, then rename them one at a time. The world record and its metadata join
+       the last group and are renamed after its sections. The order for every file is still write, sync, rename. December
+       2026: a separate sync for each section held one frame for about 300 ms at the
+       five-minute autosave. Starting the writes together and waiting for them side by
+       side (`fsync::sync_batch`) lets the filesystem settle them in shared commits.
+       Up to 64 threads wait at once, because the kernel merges drive flushes that wait
+       together: 64 small files took 24 ms with 8 threads and 10 ms with 64.
+       The manifest is written under its own name, because nothing reads the preparation
+       directory before its rename. These two changes save two filesystem commits,
+       about 13 ms a save on the reference laptop. Five remain for a small save.
+       Never drop the syncs to save time. Two orders must stay apart: the undo directory is
+       durable before the first live change, and every live change is durable before the
+       undo directory is released. The undo directory is released on the promise
+       that every replacement is already on the disk. Set the world record's time
+       before its sync. Recovery removes any staged file an interrupted process left.
     3. Rename the undo directory back to the preparation name and sync the world folder.
        The running session records the newly written sections as soon as the
        rename succeeds. A failed final sync still reports a save error. Previously
@@ -3590,7 +3907,7 @@ against the slice before allocating.
     filesystems without hard links, copies of the replaced files.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
-    the lobby list (which shows only folders with a `world.dat` and hides the
+    the lobby list (which shows only folders with a save to open and hides the
     Workshop), so they can't write into the native Workshop, a chunks-only or
     autosave-only folder, or over a stray file; `write_unpacked_world` also refuses
     an existing folder outright. An import that fails part-way removes the folder
@@ -3602,8 +3919,7 @@ against the slice before allocating.
     is never written.
   - **Trial arenas** are planned from the disk BEFORE anything is wiped or written
     (`world_open::plan_arena_folder`, native): `world_open_refusal` first, then
-    `is_new_world` — anything saved counts, not just a folder the lobby lists
-    (one with a `world.dat`). A refused arena is neither wiped, re-created nor
+    `is_new_world` — anything saved counts, not just a folder the lobby lists. A refused arena is neither wiped, re-created nor
     entered. A Resume arena holding chunks but no `world.dat` is resumed (and so
     refused by the open, untouched) — it used to get a fresh meta written over its
     real one first; a Reuse arena in that state is wiped and regenerated instead of
@@ -3614,8 +3930,8 @@ against the slice before allocating.
     with `world_archive::unpack_world_to_play`, which refuses a damaged chunk rather
     than skipping it — skipped, the chunk would regenerate and the next save would
     repack the record without the original (the web has no side file to keep it
-    in). Import, backup download and replay stay lenient (the archive itself is
-    untouched there).
+    in). The upgrade backup also refuses damaged chunks. Import, ordinary
+    lobby backup and replay stay lenient (the original is untouched).
   - **Remaining limits.** Old mixed saves lack the information needed to recover
     a previous generation. Keep the legacy repair and provenance tests.
     `World::set_block` still
@@ -3646,13 +3962,30 @@ Cargo uses the existing sidecar's exact SavedSlot/Plan-marker encoding, extracte
 without changing its enum/field order or golden bytes. Ordinary counts, metadata
 and slot positions must round-trip exactly; malformed/clamped values refuse the
 capture. A local Plan body is checked into the private Plan store before any
-marker-only world write; store failure fails manual save, autosave or dedicated
-capture without discarding the held body. Local reads resolve the same marker
-and recorded development when the body exists; missing or inconsistent bodies
-remain honest same-marker stubs. Dedicated reads retain markers only. These
+marker-only world write. Native capture uses the same `plan_store::keep_held`
+lock as accepted Plan copies. For each actual body it checks the bounded file
+against the marker, repairs missing or damaged bytes from the held Plan and
+records the existing permanent `.held` flag. A refused copy elsewhere can no
+longer sweep that file. This costs a checked read and directory syncs where
+supported. The flag can outlive the world, including a later failed world
+commit. Failure to retain the Plan refuses capture before the world write and
+leaves the held body available for retry. A marker alone never creates a body
+or a flag. The web taster keeps its existing IndexedDB path.
+
+Local reads resolve the same marker and recorded development when the body
+exists. Missing or inconsistent bodies remain stubs with that marker.
+Dedicated reads retain markers only. These
 records authorise no network Plan-body transfer. All startup/resume paths share
 saved-pet restoration, including the dedicated server. Joiners captured by a world save follow §8.2.1.
 The same commit includes players who disconnected since the previous save.
+
+Before sending a native pack press other than Close, the visitor also uses
+`keep_held` on the complete private Plans already in their own window (Spec 04
+§4.2h.1). A Close that moves every held Plan intact requires no new file.
+A pack reply that would discard a body first rechecks its file, including on
+Close. The visitor's files stay on that device. Their host record can only
+restore such a Plan by marker. Losing the visitor's store after the check, or
+returning on another device without the file, can still leave a stub.
 
 ### 8.5 Sleeping Worlds (Personal Tier)
 

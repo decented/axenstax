@@ -13,6 +13,9 @@ use crate::plan_upload_wire::{chunk_len, head_in_bounds, PlanUploadDown, PlanUpl
 use crate::protocol::{self, PacketType};
 
 
+#[path = "shelf_leave.rs"]
+mod shelf_leave;
+
 /// The outcome of the head checks that stop.
 type Stop = (u32, UploadRefusal, bool /*strike*/);
 
@@ -34,6 +37,7 @@ impl HostedServer {
                 seat.retire(seq);
             }
             seat.offer = None;
+            seat.leaving = None;
             seat.pending.clear();
         }
         Some(seat)
@@ -41,7 +45,7 @@ impl HostedServer {
 
     /// The upload's NotNow (§3.2 step 3, without the capture check): not server-simulated, or a seat that may not
     /// read a Plan now (not alive, Spectator, Strict, blocked, frozen for a handover).
-    pub(super) fn upload_not_now(&self, i: usize) -> bool {
+    pub(in crate::hosted_server) fn upload_not_now(&self, i: usize) -> bool {
         !self.server.players.get(i).is_some_and(|sp| sp.server_simulated) || self.plan_read_not_now(i)
     }
 
@@ -106,6 +110,15 @@ impl HostedServer {
                 Some(PlanUploadUp::Cancel { seq: s }) if s == seq => {
                     if let Some(seat) = self.plan_uploads.seats.get_mut(&i) {
                         seat.retire(seq);
+                        seat.leaving = None;
+                    }
+                }
+                _ => self.upload_strike(i, seq, UploadRefusal::Malformed),
+            },
+            Gate::Prove => match self.decode_up(payload) {
+                Some(PlanUploadUp::Prove { seq: s, sig }) if s == seq => {
+                    if let Some(l) = self.plan_uploads.seats.get_mut(&i).and_then(|s| s.leaving.as_mut()) {
+                        l.sig = Some(sig);
                     }
                 }
                 _ => self.upload_strike(i, seq, UploadRefusal::Malformed),
@@ -120,6 +133,7 @@ impl HostedServer {
         // A head drops the seat's offer (one in flight) and its bytes.
         if let Some(seat) = self.plan_uploads.seats.get_mut(&i) {
             seat.offer = None;
+            seat.leaving = None;
         }
         // Step 3.
         if self.upload_not_now(i) {
@@ -139,6 +153,9 @@ impl HostedServer {
             if !self.server.world.authors.can_record(&key) {
                 return Err((seq, UploadRefusal::NoRoomForBuilder, false));
             }
+        }
+        if let UploadPurpose::Leave { plaque } = head.purpose {
+            self.may_leave_here(i, plaque).map_err(|why| (seq, why, false))?;
         }
         // Step 5: from here a head spends a token.
         let in_fifo = self.plan_uploads.fifo.iter().any(|c| c.slot == i);
@@ -224,6 +241,7 @@ impl HostedServer {
         for (i, seq) in timed_out {
             self.upload_none(i, seq, UploadRefusal::TimedOut, 0);
         }
+        self.tick_leaving(now);
         let mut admitted = 0;
         while admitted < ADMIT_PER_TICK {
             let Some(c) = self.plan_uploads.fifo.pop_front() else { break };
@@ -293,6 +311,7 @@ impl HostedServer {
                 }
                 self.upload_reply(i, &PlanUploadDown::Taken { seq });
             }
+            UploadPurpose::Leave { plaque } => self.ask_for_proof(i, seq, c.who, plaque, admitted, now),
             UploadPurpose::Build { anchor, rot, hotbar_slot } => match self.judge_build(i, anchor, rot, hotbar_slot, &admitted) {
                 Err((why, detail)) => self.upload_none(i, seq, why, detail),
                 Ok((rows, creative)) => {
@@ -350,6 +369,9 @@ impl HostedServer {
             }
             if let Some(o) = seat.offer.take() {
                 told.push((i, o.upload_seq));
+            }
+            if let Some(l) = seat.leaving.take() {
+                told.push((i, l.seq));
             }
             seat.pending.clear();
         }

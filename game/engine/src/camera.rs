@@ -5,6 +5,9 @@
 
 use glam::{Mat4, Vec3, Vec4};
 
+mod sky;
+pub(crate) use sky::Sky;
+
 /// A view frustum as 6 inward-pointing plane equations `ax + by + cz + d = 0`
 /// (stored as `Vec4{x:a, y:b, z:c, w:d}`). A point is inside the frustum when it
 /// is on the positive side of all 6 planes. Spec 03 §5.2.
@@ -577,7 +580,7 @@ impl Camera {
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub camera_pos: [f32; 4], // xyz = position, w = underwater flag
-    pub sun_dir: [f32; 4],    // xyz = sun direction (normalized), w = sky brightness 0-1
+    pub sun_dir: [f32; 4],    // xyz = sun or moon light, w = brightness including lightning
     /// Spec 39 — distance fog, derived from the live render distance.
     /// xy = terrain fog (start, end); zw = water fog (start, end).
     pub fog: [f32; 4],
@@ -589,11 +592,11 @@ pub struct CameraUniform {
     /// live loop sets x from `graphics.brightness`; other paths default to 1.0.
     pub params: [f32; 4],
     /// Particle billboarding (2026-07-05): the camera's world-space RIGHT
-    /// vector (xyz; w unused). Per-player, so split-screen billboards face
+    /// vector (xyz, w = solar X). Per-player, so split-screen billboards face
     /// each eye correctly — nothing else in the engine had true camera-facing
     /// quads (exhibits bake corners CPU-side for player 0 only).
     pub cam_right: [f32; 4],
-    /// Camera world-space UP vector (xyz; w unused).
+    /// Camera world-space UP (xyz), w = clarity (+sun, −moon, 0 for plain sky).
     pub cam_up: [f32; 4],
     /// Living-world bloom (spec 2026-11-08 §2): the grid's min corner x and z,
     /// the cell size (16; `0` means the grid is off, so nothing is graded and
@@ -603,10 +606,10 @@ pub struct CameraUniform {
     /// x, packed four to a vec4 (`bloom::present::pack_grid`).
     pub bloom_grid: [[f32; 4]; 64],
     /// Carried light (off-hand plan slice 4, Spec 03 §4.7a): element 0 holds the
-    /// number of lights in `x` (0 to 8), elements 1 to 8 the lights as
-    /// `(world x, y, z, level 0 to 15)`. All zero on every path with no carried
-    /// light, and always on the viewmodel pass (its `world_pos` is view space; the
-    /// first-person hand is lit on the CPU instead).
+    /// number of lights in `x` (0 to 8) and the seasonal leaf phases in `yzw`
+    /// (oak, birch, dark oak). Elements 1 to 8 hold the lights as
+    /// `(world x, y, z, level 0 to 15)`. The viewmodel pass uses all zeros.
+    /// Its `world_pos` is in view space and the CPU lights the first-person hand.
     pub carried: [[f32; 4]; 9],
 }
 
@@ -674,29 +677,11 @@ pub fn fog_disabled() -> [f32; 4] {
     [1.0e9, 1.0e9, 1.0e9, 1.0e9]
 }
 
-/// Compute sun direction and sky brightness from world time.
-///
-/// World time: 0 = midnight, ~6000 = sunrise (elevation 0, dim), 12000 = noon
-/// (peak brightness), ~18000 = sunset, full cycle = 24000 ticks. Confirmed by
-/// the math: `elevation = sin((t/24000)·τ − π/2)`, so t=0 → −1 (deep night)
-/// and t=12000 → +1 (peak day). The earlier docstring's "0 = sunrise" was
-/// wrong; spawning::tests pin the actual semantics (NIGHT=0, DAY=12000).
+/// The key light and natural brightness. Midnight at 0, dawn at 6,000,
+/// noon at 12,000 and dusk at 18,000. Lightning only affects presentation.
 pub fn compute_sun(world_time: u32) -> (Vec3, f32) {
-    let t = (world_time as f32 / 24000.0) * std::f32::consts::TAU;
-    // Sun elevation: peaks at noon (12000 ticks), below horizon at night
-    let elevation = (t - std::f32::consts::FRAC_PI_2).sin(); // noon=1, midnight=-1
-    let azimuth = t.cos();
-
-    let sun_dir = Vec3::new(azimuth * 0.5, elevation.max(0.05), 0.3).normalize();
-
-    // Sky brightness: 1.0 at noon, transitions to 0.15 at night
-    let brightness = if elevation > 0.0 {
-        0.15 + 0.85 * elevation
-    } else {
-        0.15 + 0.15 * elevation.max(-1.0) // Dim moonlight
-    };
-
-    (sun_dir, brightness.clamp(0.05, 1.0))
+    let sky = Sky::at(world_time);
+    (sky.light, sky.brightness)
 }
 
 /// Compute sky clear color from brightness.

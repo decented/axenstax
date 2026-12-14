@@ -47,13 +47,11 @@ and it gets stronger the higher up you build. A Windmill needs at least a
 **fresh** breeze to start turning, and only stops once it drops back to
 **light**, so it doesn't flicker on and off in a lull.
 
-> ⚠️ **Copper is currently a dead end in Survival.** Cable and almost every
-> device on this page needs Copper Ingot somewhere in its recipe (directly,
-> or via Cable/Copper Cable) — but Copper Ore doesn't generate underground
-> yet, so there's no mining, mob-drop, or `/give` route to raw Copper in a
-> normal playthrough. Lever, Button, and Pressure Plate are the only sources
-> you can craft from scratch right now. In **Creative**, press **B** and
-> click Copper Ingot in the Inventory Explorer to unblock everything else.
+> **Where copper comes from.** Nearly every device on this page needs a Copper
+> Ingot. Dig **Copper Ore** out of stone between height 30 and about seven blocks
+> above the sea (**F3** shows your height), with a stone pickaxe or better. Smelt
+> it in a furnace.
+> Lever, Button and Pressure Plate need no copper at all.
 
 ## Consumers — they *use* power
 

@@ -1,0 +1,27 @@
+{
+  "id": 3,
+  "name": "The Library",
+  "needs_stage": "Town",
+  "site": { "kind": "HighGround", "min_height_above_sea": 2, "clear_radius": 3, "needs_always_on": true },
+  "footprint": [17, 13],
+  "height": 20,
+  "stages": [
+    {
+      "name": "Reading room",
+      "plan": "library_room",
+      "offset": [-8, 0, -6],
+      "steps": [{ "kind": "Build" }, { "kind": "Keystones", "count": 2, "sockets": [[-3, 1, 5], [3, 1, 5]] }]
+    },
+    { "name": "Roof", "plan": "library_roof", "offset": [-8, 6, -6], "steps": [{ "kind": "Build" }] },
+    {
+      "name": "Lantern",
+      "plan": "library_lantern",
+      "offset": [-8, 13, -6],
+      "steps": [{ "kind": "Build" }, { "kind": "Raise", "hands": 2 }]
+    }
+  ],
+  "lamp": [0, 14, 0],
+  "plaque": [0, 1, -3],
+  "gift_lesser": { "kind": "Shelf", "drawings": 16 },
+  "gift_full": { "kind": "Shelf", "drawings": 64 }
+}

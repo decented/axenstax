@@ -9,9 +9,8 @@
 //! Every row cites the real binding it documents in `source` (a file + symbol,
 //! not a line number — lines drift). **Do not add a row without a binding**: the
 //! unit tests below press the documented keys on a real [`crate::input::InputState`]
-//! and assert the resulting flag, and a text guard keeps feedback / gamepad
-//! wording out (the game has no feedback channel, and gamepad support is parked
-//! — no parity is claimed).
+//! and assert the resulting flag. Native pad tests use the same input handlers
+//! as gilrs. A controller card covers the bindings that exist today.
 //!
 //! Keys follow the live bindings (Settings → Controls, `keybindings.rs`): a row
 //! names the [`Action`]s it documents, shows its static text while they all have
@@ -22,7 +21,8 @@
 //! device (`touch_input::is_touch_device`, set from `navigator.maxTouchPoints`
 //! on the web and unconditionally on Android) and the keyboard table otherwise.
 //! `TOUCH_PLATFORM` is deliberately NOT used: it is true for every web build,
-//! including a desktop with a mouse.
+//! including a desktop with a mouse. A desktop player who started the world
+//! on a pad sees its bindings on the controls card while it is connected.
 
 use crate::keybindings::{Action, Bindings};
 use egui::RichText;
@@ -32,6 +32,7 @@ use egui::RichText;
 pub enum ControlsLayout {
     Keyboard,
     Touch,
+    Pad,
 }
 
 impl ControlsLayout {
@@ -182,7 +183,7 @@ pub const KEYBOARD_SECTIONS: &[ControlSection] = &[
         in_help_sheet: true,
         rows: &[
             row("Esc", "Pause menu (also closes an open panel)", "lib.rs KeyCode::Escape"),
-            bound("H", "This help / your current objective", "input.rs press_action Help -> help_panel", &[Action::Help], first),
+            bound("H", "Show or hide Steps (your objective or this help)", "input.rs press_action Help -> help_panel", &[Action::Help], first),
             bound("M", "Full-screen map", "input.rs press_action Map -> map_toggle", &[Action::Map], first),
             bound("J", "Challenges (Trials)", "input.rs press_action Challenges -> challenge_board_toggle", &[Action::Challenges], first),
             bound("N", "Call Satoshi over (press again to send him home)", "input.rs press_action Satoshi -> satoshi_summon", &[Action::Satoshi], first),
@@ -206,7 +207,8 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
         title: "Moving",
         in_help_sheet: true,
         rows: &[
-            row("Left thumb stick", "Drag to walk. Push to the edge to sprint.", "touch_input.rs joystick (sprint at mag > 0.92)"),
+            row("Thumb stick", "Drag to walk. Push to the edge to sprint.", "touch_input.rs joystick (sprint at mag > 0.92)"),
+            row("Left-handed controls", "In Pause, open Settings to put the stick on the right and actions on the left.", "touch_input.rs TouchLayout"),
             row("Drag anywhere else", "Look around", "touch_input.rs TouchZone::Look"),
             row("Jump button", "Tap to jump. Hold to swim up. In Creative, double-tap to start or stop flying and hold to rise.", "touch_input.rs ButtonKind::Jump"),
             row("Sneak button (hold)", "Creep to a ledge without falling, or descend while flying.", "touch_input.rs ButtonKind::Sneak"),
@@ -224,16 +226,45 @@ pub const TOUCH_SECTIONS: &[ControlSection] = &[
             row("Number slots along the bottom", "Choose the item in your hand", "touch_input.rs TouchZone::Hotbar"),
             row("Inventory button", "Open your inventory and crafting", "touch_input.rs ButtonKind::Inventory"),
             row("Plan preview", "Turn rotates the Plan. Build confirms the site. Cancel puts the Plan away.", "touch_input.rs positioning_plan"),
-            row("Off-hand box (left of the number slots)", "Tap to swap it with the item in your hand", "touch_input.rs TouchZone::Offhand"),
+            row("Off-hand box beside the number slots", "Tap to swap it with the item in your hand", "touch_input.rs TouchZone::Offhand"),
         ],
     },
     ControlSection {
         title: "Menus",
         in_help_sheet: true,
         rows: &[
-            row("Steps / Hide", "Read the Trial objective or put it away.", "touch_input.rs ButtonKind::Objective"),
-            row("Pause button (top left)", "Pause menu", "touch_input.rs ButtonKind::Pause"),
-            row("Chat button (top left)", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
+            row("Steps / Hide", "Read or hide the Trial objective. Open Rig Studio in Bouncer or Paint in Fresh Coat.", "touch_input.rs ButtonKind::Objective"),
+            row("Pause button", "Pause menu", "touch_input.rs ButtonKind::Pause"),
+            row("Chat button", "Chat and commands (in worlds with commands on)", "touch_input.rs ButtonKind::Chat"),
+        ],
+    },
+];
+
+/// Only offered when the first player used a connected pad to play.
+const PAD_SECTIONS: &[ControlSection] = &[
+    ControlSection {
+        title: "Moving and building",
+        in_help_sheet: true,
+        rows: &[
+            row("Left stick / Right stick", "Move / Look around", "gamepad.rs state_to_intent"),
+            row("A", "Jump. In Creative, double-tap to start or stop flying.", "gamepad.rs on_a_pressed"),
+            row("Press left / right stick", "Toggle sprint / sneak", "gamepad/native.rs handle_button_press"),
+            row("RT / LT", "Break or attack / Place or use", "gamepad.rs state_to_intent"),
+            row("LB / RB", "Previous / next hotbar slot", "gamepad.rs state_to_intent"),
+            row("D-pad up / down", "Grapple or release / Drop one item", "gamepad.rs state_to_intent"),
+            row("D-pad left / right", "Show or hide Steps / Next page (wraps to the first)", "game_loop/pad.rs pad_steps"),
+            row("X / Y", "Change view / Toggle debug display", "gamepad.rs state_to_intent"),
+        ],
+    },
+    ControlSection {
+        title: "Inventory and menus",
+        in_help_sheet: true,
+        rows: &[
+            row("B", "Open or close your inventory", "gamepad.rs state_to_intent"),
+            row("D-pad", "Move between slots or menu buttons", "game_loop.rs inject_gamepad_nav and pad_move"),
+            row("A / X", "Move a stack / Split a stack or place one", "game_loop.rs pad_move"),
+            row("Start", "Pause or resume play", "game_loop.rs start_pressed"),
+            row("A / B", "Choose / Go back in menus", "game_loop.rs inject_gamepad_nav"),
         ],
     },
 ];
@@ -251,6 +282,7 @@ pub fn sections(layout: ControlsLayout) -> &'static [ControlSection] {
     match layout {
         ControlsLayout::Keyboard => KEYBOARD_SECTIONS,
         ControlsLayout::Touch => TOUCH_SECTIONS,
+        ControlsLayout::Pad => PAD_SECTIONS,
     }
 }
 
@@ -280,43 +312,73 @@ pub fn help_sheet_text(layout: ControlsLayout, bindings: &Bindings) -> String {
 fn intro(layout: ControlsLayout) -> &'static str {
     match layout {
         ControlsLayout::Keyboard => {
-            "For this guide, press Esc and choose Controls."
+            "Scroll with the wheel or Page Up and Page Down. To return, press Esc and choose Controls."
         }
         ControlsLayout::Touch => {
             "To open this guide again, tap Pause, then Controls."
         }
+        ControlsLayout::Pad => {
+            "Scroll with the D-pad. Press A or B to close. To return, press Start and choose Controls."
+        }
     }
 }
 
+/// Only the reading surfaces use this scale. Keep the surrounding controls,
+/// pointer coordinates and viewports at their usual sizes.
+pub(crate) fn guide_size(large: bool, points: f32) -> f32 {
+    if large { (points * 1.4).round() } else { points }
+}
+
 /// Draw the controls card, its keys as bound. Returns `true` on the frame the
-/// player dismisses it ("Got it" or Enter). Esc is handled by the main loop's
+/// player dismisses it ("Got it", Enter or A/B). Esc is handled by the main loop's
 /// panel-closing chain (`GameState::close_topmost_ui_panel`), which is why it
 /// is not read here.
-pub fn show_controls_card(ctx: &egui::Context, layout: ControlsLayout, bindings: &Bindings) -> bool {
+pub fn show_controls_card(
+    ctx: &egui::Context,
+    layout: ControlsLayout,
+    bindings: &Bindings,
+    pad: Option<&crate::gamepad::GamepadState>,
+    large: bool,
+) -> bool {
+    let size = |points| guide_size(large, points);
     let action = crate::menu::scrolling_panel(ctx, "Controls", "Got it", None, |ui| {
-        ui.label(RichText::new(intro(layout)).size(15.0).color(crate::brand::MUTED_TEXT));
-        egui::CollapsingHeader::new(RichText::new("Survival field guide").size(16.0).strong())
-            .default_open(false)
-            .show(ui, |ui| {
-                for line in [
-                    "Gather wood, make a crafting table and tools, then find stone and food.",
-                    "In a Survival world with a pace, craft a Hearth from a campfire surrounded by eight cobblestone. Place it away from other Hearths and villages. Use it to read what your place needs.",
-                    "Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.",
-                    "For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.",
-                    "Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.",
-                    "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.",
-                ] {
-                    ui.label(RichText::new(line).size(15.0));
-                }
-            });
+        let up = pad.is_some_and(|p| p.dpad_up) || ctx.input(|i| i.key_pressed(egui::Key::PageUp));
+        let down = pad.is_some_and(|p| p.dpad_down) || ctx.input(|i| i.key_pressed(egui::Key::PageDown));
+        if down != up {
+            let step = size(116.0).min(ui.clip_rect().height() * 0.75);
+            let delta = egui::vec2(0.0, if down { -step } else { step });
+            ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
+        }
+        ui.label(RichText::new(intro(layout)).size(size(15.0)).color(crate::brand::MUTED_TEXT));
+        let guide = |ui: &mut egui::Ui| {
+            egui::CollapsingHeader::new(RichText::new("Survival field guide").size(size(16.0)).strong())
+                .id_salt(("field_guide", layout == ControlsLayout::Pad))
+                .default_open(layout == ControlsLayout::Pad)
+                .show(ui, |ui| {
+                    for line in [
+                        "Gather wood, make a crafting table and tools, then find stone and food.",
+                        "In a Survival world with a pace, craft a Hearth from a campfire surrounded by eight cobblestone. Place it away from other Hearths and villages. Use it to read what your place needs.",
+                        "Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.",
+                        "For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.",
+                        "Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.",
+                        "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone, Iron and Air.",
+                        "With plenty of all five, your settlement is a Town. Its people can raise a Great Work, beginning with a Cornerstone on open ground.",
+                    ] {
+                        ui.label(RichText::new(line).size(size(15.0)));
+                    }
+                });
+        };
+        if layout != ControlsLayout::Pad {
+            guide(ui);
+        }
         for section in sections(layout) {
             ui.add_space(4.0);
-            ui.label(RichText::new(section.title).size(17.0).strong().color(crate::brand::LANTERN));
+            ui.label(RichText::new(section.title).size(size(17.0)).strong().color(crate::brand::LANTERN));
             for row in section.rows.iter().filter(|r| row_visible(r)) {
-                let key = RichText::new(row.keys_text(bindings)).size(15.0).strong().color(crate::brand::STONE);
-                let action = RichText::new(row.action).size(15.0).color(crate::brand::MUTED_TEXT);
+                let key = RichText::new(row.keys_text(bindings)).size(size(15.0)).strong().color(crate::brand::STONE);
+                let action = RichText::new(row.action).size(size(15.0)).color(crate::brand::MUTED_TEXT);
                 let width = ui.available_width();
-                if width < 460.0 {
+                if width < size(460.0) {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 2.0;
                         ui.label(key);
@@ -339,8 +401,13 @@ pub fn show_controls_card(ctx: &egui::Context, layout: ControlsLayout, bindings:
                 }
             }
         }
+        if layout == ControlsLayout::Pad {
+            guide(ui);
+        }
     });
-    action == crate::menu::PanelAction::Dismiss || ctx.input(|i| i.key_pressed(egui::Key::Enter))
+    action == crate::menu::PanelAction::Dismiss
+        || ctx.input(|i| i.key_pressed(egui::Key::Enter))
+        || pad.is_some_and(|p| p.a_pressed || p.b_pressed)
 }
 
 #[cfg(test)]
@@ -355,7 +422,7 @@ mod tests {
 
     #[test]
     fn every_row_is_filled_in_and_cites_a_binding() {
-        for layout in [ControlsLayout::Keyboard, ControlsLayout::Touch] {
+        for layout in [ControlsLayout::Keyboard, ControlsLayout::Touch, ControlsLayout::Pad] {
             assert!(!sections(layout).is_empty());
             for s in sections(layout) {
                 assert!(!s.title.is_empty());
@@ -385,13 +452,12 @@ mod tests {
 
     #[test]
     fn no_row_promises_feedback_gamepad_or_money() {
-        // The game has no feedback channel; gamepad is parked; the play
-        // surface never says money.
+        // Keep these instructions about the actual buttons on this device.
         let banned = [
             "feedback", "/bug", "/idea", "tell us", "report", "gamepad", "controller",
         ];
         let mut texts: Vec<String> = Vec::new();
-        for layout in [ControlsLayout::Keyboard, ControlsLayout::Touch] {
+        for layout in [ControlsLayout::Keyboard, ControlsLayout::Touch, ControlsLayout::Pad] {
             for r in all_rows(layout) {
                 texts.push(format!("{} {}", r.keys, r.action).to_lowercase());
             }

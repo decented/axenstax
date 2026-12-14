@@ -53,6 +53,31 @@ fn edit(w: &mut World) {
 
 #[test]
 fn interrupted_later_save_recovers_one_generation_including_removals_and_metadata() {
+    every_interruption_recovers();
+}
+
+/// Links are refused while the save runs and again while it is undone.
+#[test]
+fn a_filesystem_without_links_recovers_the_same_way_from_copies() {
+    let refused = without_links(every_interruption_recovers);
+    assert!(refused > 100, "{refused}");
+}
+
+/// Every link `f` asks for is refused. How many it asked for.
+fn without_links(f: impl FnOnce()) -> usize {
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            REFUSED_LINKS.set(None);
+        }
+    }
+    let _restore = Restore;
+    REFUSED_LINKS.set(Some(0));
+    f();
+    REFUSED_LINKS.get().unwrap()
+}
+
+fn every_interruption_recovers() {
     for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
         for step in [
             Cut::Prepared,
@@ -69,6 +94,8 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
             let records =
                 || ["world.dat", "world_meta.json", "autosave/world.dat"].map(|p| fs::read(root.join(p)).unwrap());
             let old = records();
+            let times = || ["world.dat", "autosave/world.dat"].map(|p| fs::metadata(root.join(p)).unwrap().modified().unwrap());
+            let saved_at = times();
             edit(&mut w);
             CUT.set(Some(step));
             let result = write_as(name, &w, target);
@@ -82,6 +109,9 @@ fn interrupted_later_save_recovers_one_generation_including_removals_and_metadat
                 assert_eq!(back.get_block(65, 65, 1), block::AIR);
                 assert!(back.chest_at((66, 65, 1)).is_none());
                 assert_eq!(records(), old);
+                // The newer of the two copies is the one a world opens from.
+                assert_eq!(times(), saved_at, "{target:?} {step:?}");
+                assert_eq!(temporaries(&root), Vec::<PathBuf>::new(), "{target:?} {step:?}");
                 assert!(!pending(&root).unwrap());
             }
             write_as(name, &w, target).unwrap();
@@ -362,4 +392,181 @@ fn lobby_finishes_a_second_interruption_during_rollback_before_editing_meta() {
     save::save_world_meta("w", &meta).unwrap();
     assert_eq!(loaded("w", Target::Manual).get_block(1, 65, 1), block::STONE);
     assert_eq!(save::try_load_world_meta("w").unwrap().display_name, "Now edited");
+}
+
+/// A world's first save of any kind is an automatic one, cut short. Undone, there is nothing to
+/// open, so no card; committed, the world is listed.
+#[test]
+fn an_interrupted_first_autosave_is_listed_only_once_it_committed() {
+    for (cut, listed) in [(Cut::Prepared, false), (Cut::Data, false), (Cut::Meta, false), (Cut::Committed, true)] {
+        let _guard = save::WorldsRootGuard::new("undo-first-autosave");
+        let root = save::world_dir("w");
+        save::save_world_meta("w", &save::WorldMeta::new("w")).unwrap();
+        let mut w = World::new();
+        w.set_block(1, 65, 1, block::STONE);
+        CUT.set(Some(cut));
+        let result = write_as("w", &w, Target::Autosave);
+        CUT.set(None);
+        assert!(result.unwrap_err().contains("interrupted"), "{cut:?}");
+        assert_eq!(save::list_world_entries().len(), usize::from(listed), "{cut:?}");
+        assert!(!pending(&root).unwrap() && root.join("world_meta.json").is_file(), "{cut:?}");
+        write_as("w", &w, Target::Autosave).unwrap();
+        assert_eq!(save::list_world_entries().len(), 1, "{cut:?}");
+        assert_eq!(loaded("w", Target::Autosave).get_block(1, 65, 1), block::STONE);
+    }
+}
+
+fn wide(w: &mut World, sections: i32, block: u16) {
+    for i in 0..sections {
+        w.set_block(i * 16 + 3, 65, 3, block);
+    }
+}
+
+fn temporaries(root: &Path) -> Vec<PathBuf> {
+    ["", "chunks", "autosave", "autosave/chunks"]
+        .iter()
+        .filter_map(|at| fs::read_dir(root.join(at)).ok())
+        .flatten()
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|x| x == "tmp"))
+        .collect()
+}
+
+#[test]
+fn a_file_that_cannot_be_made_durable_undoes_the_whole_save_wherever_it_falls() {
+    every_failed_sync_is_undone(0);
+}
+
+#[test]
+fn a_copied_backup_that_cannot_be_made_durable_stops_the_save_before_it_changes_anything() {
+    // Each section and the world record is also copied into the journal.
+    without_links(|| every_failed_sync_is_undone(6));
+}
+
+fn every_failed_sync_is_undone(copies: i32) {
+    const SECTIONS: i32 = 5;
+    for target in [Target::Manual, Target::Supersede, Target::Autosave, Target::Dedicated] {
+        let _guard = save::WorldsRootGuard::new("undo-batch-sync");
+        let root = save::world_dir("w");
+        let mut w = World::new();
+        wide(&mut w, SECTIONS, block::STONE);
+        write_as("w", &w, Target::Manual).unwrap();
+        write_as("w", &w, Target::Autosave).unwrap();
+        wide(&mut w, SECTIONS, block::GLASS);
+        w.total_ticks += 7;
+        let mut failures = 0;
+        for nth in 1.. {
+            assert!(nth < 40, "{target:?}: the save never ran out of files to sync");
+            fsync::tests::fail_batched_sync(Some(nth));
+            let result = write_as("w", &w, target);
+            if !fsync::tests::fail_batched_sync(None) {
+                result.unwrap();
+                break;
+            }
+            let error = result.unwrap_err();
+            assert!(error.contains("injected file sync failure"), "{target:?} {nth}: {error}");
+            failures += 1;
+            assert!(!pending(&root).unwrap(), "{target:?} {nth}");
+            assert_eq!(temporaries(&root), Vec::<PathBuf>::new(), "{target:?} {nth}");
+            let back = loaded("w", target);
+            for i in 0..SECTIONS {
+                assert_eq!(back.get_block(i * 16 + 3, 65, 3), block::STONE, "{target:?} {nth} section {i}");
+            }
+        }
+        // The manifest, every section and the world record each had a turn.
+        assert!(failures >= SECTIONS + 2 + copies, "{target:?}: {failures}");
+        assert_eq!(loaded("w", target).get_block(3, 65, 3), block::GLASS);
+    }
+}
+
+#[test]
+fn a_save_stopped_in_its_second_batch_recovers_every_section_and_sweeps_its_temporaries() {
+    let sections = BATCH as i32 + 6;
+    let _guard = save::WorldsRootGuard::new("undo-two-batches");
+    let root = save::world_dir("w");
+    let mut w = World::new();
+    wide(&mut w, sections, block::STONE);
+    write_as("w", &w, Target::Manual).unwrap();
+    wide(&mut w, sections, block::GLASS);
+    CUT.set(Some(Cut::Chunk(BATCH + 2)));
+    let result = write_as("w", &w, Target::Manual);
+    CUT.set(None);
+    assert!(result.unwrap_err().contains("interrupted"));
+    assert!(pending(&root).unwrap());
+    // A lost process leaves what it staged. Unwinding here already removed it.
+    let key = format!("{}_4_0.chunk", sections - 1);
+    let stray = root.join("chunks").join(format!("{key}.tmp"));
+    assert!(root.join("chunks").join(key).is_file());
+    fs::write(&stray, b"half a section").unwrap();
+    let back = loaded("w", Target::Manual);
+    for i in 0..sections {
+        assert_eq!(back.get_block(i * 16 + 3, 65, 3), block::STONE, "section {i}");
+    }
+    assert_eq!(temporaries(&root), Vec::<PathBuf>::new());
+    write_as("w", &w, Target::Manual).unwrap();
+    let back = loaded("w", Target::Manual);
+    assert!((0..sections).all(|i| back.get_block(i * 16 + 3, 65, 3) == block::GLASS));
+}
+
+#[test]
+fn a_bigger_change_does_not_make_the_autosave_wait_more_often() {
+    let waits = |sections: i32| {
+        let _guard = save::WorldsRootGuard::new("undo-waits");
+        let mut w = World::new();
+        wide(&mut w, sections, block::STONE);
+        write_as("w", &w, Target::Manual).unwrap();
+        write_as("w", &w, Target::Autosave).unwrap();
+        wide(&mut w, sections, block::GLASS);
+        let (result, waits) = fsync::tests::count_syncs(|| write_as("w", &w, Target::Autosave));
+        result.unwrap();
+        waits
+    };
+    let small = waits(2);
+    // The journal's files, its folder and the world folder. The replacements. The
+    // three live folders. The release.
+    assert_eq!(small, 8);
+    assert_eq!(waits(BATCH as i32), small);
+    assert_eq!(waits(BATCH as i32 + 1), small + 1);
+    // Copied backups share waits too.
+    without_links(|| {
+        assert_eq!(waits(2), small);
+        assert_eq!(waits(2 * BATCH as i32), small + 3);
+    });
+}
+
+#[test]
+fn a_dedicated_save_shares_one_wait_between_changes_scattered_over_a_large_world() {
+    let waits = |gap: i32| {
+        let _guard = save::WorldsRootGuard::new("undo-scattered");
+        let mut w = World::new();
+        wide(&mut w, 3 * BATCH as i32, block::STONE);
+        write_as("w", &w, Target::Dedicated).unwrap();
+        for i in 0..3 {
+            w.set_block(i * gap * 16 + 3, 65, 3, block::GLASS);
+        }
+        let (result, waits) = fsync::tests::count_syncs(|| write_as("w", &w, Target::Dedicated));
+        result.unwrap();
+        waits
+    };
+    assert_eq!(waits(BATCH as i32), waits(1));
+}
+
+/// A console's export holds the world's save lock while it reads. An autosave comes round again, so it fails at once;
+/// the save a server makes as it stops waits for the export to finish.
+#[test]
+fn a_stopping_servers_last_save_waits_for_whoever_is_reading_the_world() {
+    let _g = save::WorldsRootGuard::new("last-save-waits");
+    let mut w = previous("w");
+    edit(&mut w);
+    let held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("nobody is saving");
+    assert!(write_as("w", &w, Target::Dedicated).unwrap_err().contains("world save in progress"));
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    last_save(|| write_as("w", &w, Target::Dedicated)).expect("saved once the reader let go");
+    reader.join().unwrap();
+    assert_eq!(loaded("w", Target::Dedicated).get_block(32, 65, 1), block::STONE, "the edit is in it");
+    let _held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("let go again");
+    assert!(write_as("w", &w, Target::Dedicated).is_err(), "and only that one save waits");
 }

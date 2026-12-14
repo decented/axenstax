@@ -18,19 +18,19 @@ use crate::works::testing::{self, person};
 use crate::works_wire::WorkTarget;
 use glam::Vec3;
 
-fn aim(hg: &mut HeadlessGame, seat: usize, at: Vec3) {
+pub(super) fn aim(hg: &mut HeadlessGame, seat: usize, at: Vec3) {
     let d = (at - hg.state.players[seat].player.eye_pos()).normalize();
     let cam = &mut hg.state.players[seat].camera;
     cam.yaw = (-d.x).atan2(-d.z);
     cam.pitch = d.y.asin();
 }
 
-fn centre(c: Cell) -> Vec3 {
+pub(super) fn centre(c: Cell) -> Vec3 {
     Vec3::new(c.0 as f32 + 0.5, c.1 as f32 + 0.5, c.2 as f32 + 0.5)
 }
 
 /// Keep the Town a Town in `w` (the Places step recounts it as play goes on).
-fn pin_town(w: &mut crate::world::World, key: PlaceKey) {
+pub(super) fn pin_town(w: &mut crate::world::World, key: PlaceKey) {
     let p = w.places.places.get_mut(&key).expect("the Town stands");
     for r in &mut p.rungs {
         *r = RungState { progress: FULL, plentiful: true };
@@ -43,11 +43,22 @@ fn pin_town(w: &mut crate::world::World, key: PlaceKey) {
 
 /// A local game on `routing`: a flat, clear site 20 above sea level round seat 0, a Town round it (seat 0 its
 /// founder), and the Foundation Stone at the site's centre. Seat 0 stands three blocks south of the stone.
-fn local_site(tag: &str, routing: LocalRouting) -> (HeadlessGame, Cell, PlaceKey) {
+pub(super) fn local_site(tag: &str, routing: LocalRouting) -> (HeadlessGame, Cell, PlaceKey) {
     isolate_saves();
     let name = format!("{tag}-{routing:?}-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-").to_lowercase();
     let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
     let mut hg = HeadlessGame::boot_into_world_routed(&name, routing);
+    let (stone, key) = town_site(&mut hg, (8, 0));
+    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, stone.1 as f32, stone.2 as f32 + 3.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    hg.frames(2);
+    (hg, stone, key)
+}
+
+/// The site of [`local_site`] in the world `hg` is playing, with its Town and no stone: the Hearth `hearth` columns
+/// (x, z) from the site's centre. Returns the stone's cell and the Place.
+pub(super) fn town_site(hg: &mut HeadlessGame, hearth: (i32, i32)) -> (Cell, PlaceKey) {
     hg.state.difficulty = "peaceful".into();
     hg.state.ecs.clear();
     hg.state.set_play_mode(PlayMode::Survival);
@@ -64,16 +75,12 @@ fn local_site(tag: &str, routing: LocalRouting) -> (HeadlessGame, Cell, PlaceKey
             }
         }
     }
-    let hearth = (stone.0 + 8, base, stone.2);
+    let hearth = (stone.0 + hearth.0, base, stone.2 + hearth.1);
     let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
     hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
     pin_town(&mut hg.state.world, key);
-    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
-    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
-    hg.state.players[0].player.velocity = Vec3::ZERO;
-    hg.frames(2);
-    (hg, stone, key)
+    (stone, key)
 }
 
 /// The Lighthouse at `stone` in `key`'s Place of `w`, in its Raise step from `tick`: one Person Keystone (the home
@@ -122,7 +129,7 @@ fn hold_use(hg: &mut HeadlessGame, seat_one: bool, ticks: u32) {
     hg.frames(1);
 }
 
-fn work_row(w: &crate::world::World, stone: Cell) -> crate::works::state::SavedWork {
+pub(super) fn work_row(w: &crate::world::World, stone: Cell) -> crate::works::state::SavedWork {
     w.works.get(w.works.at_stone(stone).expect("the Work")).expect("the row").clone()
 }
 
@@ -157,11 +164,11 @@ fn game_harness_a_seat_raises_the_lesser_lighthouse_alone() {
     }
 }
 
-/// S9-7 — two couch seats, both signed out, are one person: with two villager hands ready their two holds are one
-/// hand and the Work waits; with a third hand ready it is raised, and lesser (one person).
+/// S9-7 — two sofa seats, both signed out, are two people: with one villager hand ready their two holds and the hand
+/// are three of four and the Work waits; with a second hand ready it is raised, and full.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
-fn game_harness_two_couch_seats_raise_a_lesser_lighthouse() {
+fn game_harness_two_sofa_seats_raise_a_full_lighthouse() {
     let _signed_out = crate::persona_bound::bound_as(1, None);
     let (mut hg, stone, key) = local_site("raise-couch", LocalRouting::Standalone);
     hg.state.world.places.places.get_mut(&key).unwrap().members.insert(
@@ -172,31 +179,34 @@ fn game_harness_two_couch_seats_raise_a_lesser_lighthouse() {
     hg.state.gamepad.pad_for_test(0);
     hg.frames(2);
     let tick = hg.state.tick_counter;
-    let at = put_at_raise(&mut hg.state.world, key, stone, tick, 2);
+    let at = put_at_raise(&mut hg.state.world, key, stone, tick, 1);
+    assert!(hg.state.world.works.grow(at, |r| {
+        r.sockets[1].1 = Setter::Person(WorkKey::Seat(1));
+        r.hands_used_keystones = 2;
+    }));
     aim(&mut hg, 0, centre(stone));
     aim(&mut hg, 1, centre(stone));
     pin_town(&mut hg.state.world, key);
     hold_use(&mut hg, true, 25);
     let held = crate::works::raise::view(&hg.state.world, at, hg.state.tick_counter, &hg.state.works_seat_bodies()).map(|v| v.holding);
-    assert_eq!(held, Some(1), "two signed-out seats are one hand");
-    assert!(work_row(&hg.state.world, stone).under_way(), "one person and two hands: the Work waits");
+    assert_eq!(held, Some(2), "two signed-out seats are two people");
+    assert!(work_row(&hg.state.world, stone).under_way(), "two people and one hand: the Work waits");
 
-    assert!(hg.state.world.works.grow(at, |r| r.hands_ready = 3));
+    assert!(hg.state.world.works.grow(at, |r| r.hands_ready = 2));
     aim(&mut hg, 0, centre(stone));
     aim(&mut hg, 1, centre(stone));
     pin_town(&mut hg.state.world, key);
     hold_use(&mut hg, true, 45);
     let row = work_row(&hg.state.world, stone);
-    assert!(!row.under_way(), "raised with the third hand");
-    assert_eq!(row.size, crate::works::raise::SIZE_LESSER, "a couch is one person: lesser");
-    assert_ne!(row.size, SIZE_FULL);
+    assert!(!row.under_way(), "raised with the second hand");
+    assert_eq!(row.size, SIZE_FULL, "two people and half the hands: full");
 }
 
 // ── S9-8: the Work Plaque at local seats ─────────────────────────────
 
 /// A raised Lighthouse at the site (the home credit on its deed list with a thanks from `person(2)` waiting, no
 /// Ribbon hung; `person(1)` listed), its plaque standing; seat 0 one block south of the plaque, facing it.
-fn local_raised(tag: &str) -> (HeadlessGame, Cell, Cell, PlaceKey) {
+pub(super) fn local_raised(tag: &str) -> (HeadlessGame, Cell, Cell, PlaceKey) {
     let (mut hg, stone, key) = local_site(tag, LocalRouting::Standalone);
     let mut row = testing::raised(key, stone);
     row.incarnation = hg.state.world.places.places[&key].incarnation;
@@ -307,14 +317,14 @@ fn game_harness_another_seats_window_keeps_the_arm_and_the_sky_puts_it_away() {
 // ── S9-9: joined ─────────────────────────────────────────────────────
 
 /// `id` at `c` in both the joined client's world and its server's.
-fn both(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, c: Cell, id: block::BlockId) {
+pub(super) fn both(hg: &mut HeadlessGame, server: &mut crate::hosted_server::HostedServer, c: Cell, id: block::BlockId) {
     hg.state.world.set_block(c.0, c.1, c.2, id);
     server.server.world.set_block(c.0, c.1, c.2, id);
 }
 
 /// A joined seat on a dedicated server, its verified key `[key; 32]`, on a clear pad; the Foundation Stone two
 /// blocks north of its feet in both worlds. Returns the game, the server, the joiner's slot and the stone.
-fn joined_site(tag: &str, key: u8) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, Cell) {
+pub(super) fn joined_site(tag: &str, key: u8) -> (HeadlessGame, crate::hosted_server::HostedServer, usize, Cell) {
     isolate_saves();
     let (mut hg, mut server, slot) = joined_window_client(tag);
     let feet = clear_pad(&mut hg, Some(&mut server));

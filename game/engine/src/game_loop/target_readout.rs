@@ -3,6 +3,8 @@
 
 use crate::{block, power, power_ui, screen::ViewportRect};
 
+mod field;
+
 impl crate::GameState {
     pub(super) fn draw_target_readout(&self, pidx: usize, viewport: &ViewportRect) -> bool {
         let Some([x, y, z]) = self.players[pidx].target_block else {
@@ -63,6 +65,26 @@ impl crate::GameState {
                 let text = power_ui::gas_works_hover(&self.world, cell, self.joined());
                 power_ui::draw_hover_label(ctx, viewport, pidx, &text);
             }
+            // Read only the crop the player is studying. A hoe makes
+            // this optional, and the Trial keeps its own instructions.
+            _ if id == block::BLIGHTED_CROP || crate::growth::is_crop(id) => {
+                let seat = &self.players[pidx];
+                if self.is_creative || self.scenario.is_some() || self.active_trial.is_some()
+                    || !seat.inventory.hotbar_slot(seat.hotbar_slot).is_some_and(|stack| {
+                        matches!(stack.item, crate::item::Item::Tool(tool) if tool.tool_type == crate::crafting::ToolType::Hoe)
+                    })
+                {
+                    return false;
+                }
+                let weather =
+                    (!self.joined()).then_some(self.tick_counter < self.weather_rain_until);
+                let Some(label) = field::reading(&self.world, cell, weather) else {
+                    return false;
+                };
+                crate::hud_ui::aim::draw(ctx, viewport, pidx, label);
+            }
+            // The mill reading also covers full and idle stores.
+            block::STONE_MILL | block::SAWMILL => return false,
             _ if block::is_power_block(id) => {
                 let Some(device) = self.world.power_device_at(cell) else {
                     return false;

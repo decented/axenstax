@@ -1,8 +1,8 @@
 //! Tier 3 S9-3 — the client's half of the Foundation Stone window (plan §S9-3): opening it from a local seat's Use,
 //! keeping it its seat's while it is open (`works::holder::Holder`), the pick, and closing it.
 //!
-//! Only a local seat opens it (standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat is told
-//! "Great Works are raised on the host's own screen for now." (`works::joined_use_refusal`) until S9-9. The window
+//! Only a local seat opens it (standalone, a host's own seats, `--solo-hosted`, split-screen). A joined seat's window is
+//! `works_join_game`'s. The window
 //! reads the world it plays in (the host's lent world on a lending host, which is the authority's) and writes the
 //! pick there through `works::pick::commit_local`.
 
@@ -42,6 +42,12 @@ pub struct WorksWindows {
     /// S9-9 piece 3 — a joined client's last-seen Work states from `PlaceView.works` (stone, state), to see a Work
     /// turn raised (`works_join_game::newly_raised`). Bounded by the views in interest (four Works each).
     pub joined_seen: Vec<([i32; 3], u8)>,
+    /// A Hearth placed in this world has been told that the world has no pace (`places::hearth::no_pace_line`). Kept
+    /// here because a world change clears it.
+    pub told_no_pace: bool,
+    /// Seat 0 at a Library's shelf: its own drawings, and one on its way there.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub shelf: crate::works_shelf_client::ShelfDesk,
 }
 
 /// A joined seat's armed Ribbon (S9-9 piece 2b): dropped when its view's opening or offer changes, at death, at a
@@ -62,6 +68,11 @@ impl WorksWindows {
         self.joined_hold = None;
         self.joined_ribbon = None;
         self.joined_seen.clear();
+        self.told_no_pace = false;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.shelf = Default::default();
+        }
     }
 }
 
@@ -118,7 +129,7 @@ impl GameState {
         let standing = crate::authorship::AuthorKey::Local(seat);
         crate::works::def::bundled()
             .iter()
-            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line())))
+            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line_for(def.id))))
             .collect()
     }
 
@@ -148,17 +159,6 @@ impl GameState {
         if self.players[pidx].open_work_stone.take().is_some() && pidx == 0 {
             self.capture_cursor();
         }
-    }
-
-    /// Seat `pidx`'s back/inventory press (a controller's B, or E): its open Cornerstone window closes (fix round,
-    /// review major 4: a split-screen seat's B was spent on the workstation no-op and left the window open). True
-    /// when a window was open, so the press opens nothing else.
-    pub(crate) fn work_stone_back_press(&mut self, pidx: usize) -> bool {
-        if self.players[pidx].open_work_stone.is_none() {
-            return false;
-        }
-        self.close_work_stone(pidx);
-        true
     }
 
     /// Does seat `pidx`'s window still belong to it this frame (`Holder::holds`), and is its stone still in reach?
@@ -191,13 +191,13 @@ impl GameState {
                     .works
                     .at_stone(w.holder.stone)
                     .and_then(|at| crate::works::raise::view(&self.world, at, self.tick_counter, &self.works_seat_bodies())),
-                note: w.note,
+                note: w.note.or((r.under_way() && self.world.places.creative).then_some(crate::works_ui::CREATIVE_WAITS)),
             },
             None => StoneView::Choose {
                 choices: w
                     .sites
                     .iter()
-                    .filter_map(|&(id, refusal)| crate::works::def::work(id).map(|d| Choice { id, name: d.name.clone(), refusal }))
+                    .filter_map(|&(id, refusal)| crate::works::def::work(id).map(|d| Choice { id, name: d.name.clone(), refusal: refusal.map(Into::into) }))
                     .collect(),
                 note: w.note,
             },
@@ -299,7 +299,7 @@ impl GameState {
             }
             Err(why) => {
                 if let Some(w) = self.players[pidx].open_work_stone.as_mut() {
-                    w.note = Some(why.line());
+                    w.note = Some(why.line_for(id));
                 }
             }
         }
@@ -313,7 +313,11 @@ impl GameState {
             return;
         }
         let Some(view) = self.work_stone_view(pidx) else { return };
-        match crate::works_ui::draw_stone_ui(&self.renderer.egui.ctx, viewport, pidx, &view) {
+        let guide = self.players[pidx].open_work_stone.as_ref().and_then(|window| {
+            let (x, y, z) = window.holder.stone;
+            self.work_guide(pidx, crate::works_wire::WorkTarget::Stone([x, y, z]))
+        });
+        match crate::works_ui::draw_stone_ui(&self.renderer.egui.ctx, viewport, pidx, &view, guide.as_ref()) {
             StoneOutcome::InProgress => {}
             StoneOutcome::Closed => self.close_work_stone(pidx),
             StoneOutcome::Pick(id) => {

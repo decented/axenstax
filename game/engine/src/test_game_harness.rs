@@ -190,6 +190,11 @@ impl HeadlessGame {
 
 #[cfg(test)]
 mod tests {
+    #[path = "controller.rs"]
+    mod controller;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "sound_captions.rs"]
+    mod sound_captions;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "quest_baseline.rs"]
     mod quest_baseline;
@@ -240,10 +245,17 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plaque_window.rs"]
     mod plaque_window;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "plan_study.rs"]
+    mod plan_study;
     // Tier 3 S11 H2 — the maker lines on the plaque and inspect windows, "Show this is mine", "Name your copy".
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]
     mod plan_maker;
+    // Spec W §3.7a: the Library shelf of this computer's own world after a save that failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "library_local.rs"]
+    mod library_local;
     // Tier 3 S11 H3b-2 — the Drafting Table window: "Draw from your folio" with no Builder, by the pointer.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "drafting_table.rs"]
@@ -364,6 +376,18 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "works_raise.rs"]
     mod great_works_raise;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_back.rs"]
+    mod window_back;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_pads.rs"]
+    mod window_pads;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "sofa_great_work.rs"]
+    mod sofa_great_work;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "room_full_of_ideas.rs"]
+    mod room_full_of_ideas;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
@@ -858,6 +882,35 @@ mod tests {
             crate::raid::DEFENDER_REP_GAIN,
             crate::raid::KILLING_BLOW_REP_BONUS
         );
+    }
+
+    /// One process at a time has a world open: held while it is played, let go on leaving, and
+    /// refused in the lobby, with the line, while another process has it.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_world_is_open_in_one_process_at_a_time() {
+        isolate_saves();
+        let name = "harness-one-process";
+        let mut hg = HeadlessGame::boot_into_world(name);
+        let dir = crate::save::world_dir(name);
+        let lock = crate::save::worlds_root().join(format!(".{name}.session"));
+        let free = || std::fs::File::options().read(true).write(true).open(&lock).unwrap().try_lock().is_ok();
+        assert!(!free(), "held while it is played");
+        assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+        assert!(free(), "let go on leaving");
+
+        let before = std::fs::read(dir.join("world.dat")).unwrap();
+        let other = crate::handover::live::world_lock::tests::ChildHolder::hold_session(&dir);
+        hg.state.world_name = name.to_string();
+        hg.state.loaded_columns.clear();
+        assert!(!hg.state.begin_load());
+        let GameMode::Menu(menu) = &hg.state.mode else { panic!("back in the lobby") };
+        assert_eq!(menu.notice.as_deref(), Some(crate::world_session::OPEN_ELSEWHERE));
+        assert!(hg.state.live_world.is_none());
+        assert_eq!(std::fs::read(dir.join("world.dat")).unwrap(), before);
+        other.kill();
+        hg.reopen_world(name);
+        assert!(!free());
     }
 
     /// Spec 02 §8.4 — the REAL client world entry never replaces a world that
@@ -4401,7 +4454,8 @@ mod tests {
         assert_eq!(crate::plan::inventory_block_count(&server.server.players[slot].inventory, crate::block::STONE), 0, "the host's copy paid");
         assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE), 0, "the bag paid once");
         assert!(hg.state.players[0].pending_build_choice.is_none(), "the panel closed");
-        assert_eq!(toast_text(&hg).as_deref(), Some(format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)).as_str()));
+        // This client's screen is signed out, so it shows every Plan's name as "Plan".
+        assert_eq!(toast_text(&hg).as_deref(), Some("Building «Plan»…"));
         assert_eq!(hg.state.plan_builds_client.len(), 0, "the record settled");
     }
 
@@ -5177,6 +5231,55 @@ mod tests {
             pack_wait(&mut server, &mut hg, |server, hg| !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none() && server.server.ecs.get::<&crate::horse_ai::HorseData>(steed).is_ok_and(|data| data.pack.is_none()));
             assert!(hg.state.players[0].shared_container.is_none());
             assert_eq!(hg.state.players[0].inventory.slots_iter().flatten().filter(|stack| stack.item == crate::item::Item::Block(crate::block::CHEST)).map(|stack| u32::from(stack.count)).sum::<u32>(), 1);
+        }
+    }
+
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas"]
+    fn game_harness_d2c2_blocked_close_retains_the_plan_and_releases_both_sides() {
+        use crate::{action_identity::InventoryMode, container_window::ContainerTarget, pack_wire::PackOperation};
+        use crate::{item::{Item, ItemStack}, plan::PlanData, plan_store};
+        isolate_saves();
+        for mode in [InventoryMode::Mirror, InventoryMode::Strict] {
+            let (mut hg, mut server, slot) = joined_window_client_mode(&format!("pack-close-{mode:?}"), mode);
+            clear_pad(&mut hg, Some(&mut server));
+            let at = server.server.players[slot].player.pos + glam::Vec3::new(0.0, 0.0, -2.0);
+            let steed = crate::entity::spawn_mob(&mut server.server.ecs, crate::mob::MobType::Donkey, at);
+            {
+                let mut data = server.server.ecs.get::<&mut crate::horse_ai::HorseData>(steed).unwrap();
+                data.keeper = Some(crate::horse_ai::SteedKeeper::LegacyLocal(0));
+                data.pack = Some(crate::chest::ChestData::new());
+            }
+            pack_wait(&mut server, &mut hg, |server, hg| server.server.ecs.get::<&crate::entity::ProtocolId>(steed).is_ok_and(|key| hg.state.remote_mobs.position_of(key.0).is_some()));
+            aim_at(&mut hg, at + glam::Vec3::Y * 0.7);
+            pack_wait(&mut server, &mut hg, |server, hg| (server.server.players[slot].yaw - hg.state.players[0].camera.yaw).abs() < 0.01);
+            let target = ContainerTarget::Entity(server.server.ecs.get::<&crate::entity::ProtocolId>(steed).unwrap().0);
+            let mut body = PlanData::debug_3x3_stone();
+            body.name = format!("Pack close {mode:?}");
+            let marker = crate::plan::marker(&body);
+            let allocation = body.cells.as_ptr();
+            hg.state.players[0].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(body), count: 1 }));
+            server.server.players[slot].inventory.set_slot(7, Some(ItemStack { item: Item::Plan(PlanData::marker_placeholder(marker, true)), count: 1 }));
+            assert!(hg.state.request_pack_action(0, target, PackOperation::Open));
+            pack_wait(&mut server, &mut hg, |server, hg| hg.state.players[0].shared_container.is_some() && !hg.state.pack_window_frozen(0) && server.server.players[slot].pack_flight.is_none());
+
+            // Removing a file after a successful Open forces an actual repair
+            // attempt at the next press. Keep it blocked through the Close ACK.
+            let path = plan_store::root_for_test().join(hex::encode(marker));
+            std::fs::remove_file(&path).unwrap();
+            std::fs::create_dir(&path).unwrap();
+            let session = hg.state.players[0].shared_container.as_ref().unwrap().pack_session.unwrap();
+            assert!(!hg.state.request_pack_action(0, target, PackOperation::Remove { incarnation: session.incarnation, revision: session.revision }));
+            assert!(!hg.state.pack_window_frozen(0));
+            hg.state.request_pack_close(0);
+            assert!(hg.state.pack_window_frozen(0));
+            pack_wait(&mut server, &mut hg, |server, hg| hg.state.players[0].shared_container.is_none() && !hg.state.pack_window_frozen(0)
+                && server.server.players[slot].pack_session.is_none() && server.server.players[slot].pack_flight.is_none());
+            assert!(server.server.ecs.get::<&crate::horse_ai::HorseData>(steed).unwrap().pack.is_some());
+            let Item::Plan(kept) = &hg.state.players[0].inventory.slot(7).unwrap().item else { panic!("lost the held Plan") };
+            assert_eq!(crate::plan::marker(kept), marker);
+            assert_eq!(kept.cells.as_ptr(), allocation);
+            std::fs::remove_dir(path).unwrap();
         }
     }
 

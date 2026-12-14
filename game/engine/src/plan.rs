@@ -34,6 +34,10 @@ pub enum PlanLicense {
     Ccbysa,
     #[serde(rename = "CCBYND")]
     Ccbynd,
+    /// A copy taken from a Library's shelf (Spec W §3.7a rule 3): its maker said anyone may copy, build and adapt
+    /// it. Written only by `works::library_shelf::copy_source`, never shown or chosen. It makes the copy a parent
+    /// for a new capture ([`PlanData::may_be_parent`]) and nothing more: the copy is still not a Master.
+    LibraryCopy,
 }
 
 /// Spec 38 (Blueprint / Cyanotype, 2026-05-27) — captured-plan develop
@@ -278,6 +282,12 @@ impl PlanData {
         if self.cells.iter().any(|c| c.meta != 0) {
             self.version = self.version.max(META_PLAN_VERSION);
         }
+    }
+
+    /// May a new capture name this Plan as the one it came after? A Master may, and so may a copy its maker left in
+    /// a Library. A plaque copy, a bought licence and a Plan from a file may not.
+    pub fn may_be_parent(&self) -> bool {
+        self.is_master || self.license == PlanLicense::LibraryCopy
     }
 
     /// Does any cell carry a block state?
@@ -620,10 +630,8 @@ pub struct CommitResult {
     /// didn't change, and attachments don't sync as block changes — same
     /// posture as wallpaper).
     pub tile_positions: Vec<(i32, i32, i32)>,
-    /// `true` if the new `Item::Plan(_)` fit into the player's
-    /// inventory. `false` = full inventory; caller shows a toast and
-    /// the tiles are already-consumed (paper is locked in regardless —
-    /// see Spec 24 §"Paper economy"). The plan is dropped.
+    /// A refused capture leaves the paper on the floor. The caller must
+    /// only store, mark and announce a Plan that entered the bag.
     pub plan_inserted: bool,
 }
 
@@ -635,8 +643,7 @@ pub struct CommitResult {
 ///
 /// `parent_plan` is `Some(_)` only when the user has the "Mark as
 /// derivative" checkbox ticked AND a parent was detected at capture
-/// time — caller looks the plan up from inventory at the
-/// `pending.parent_match` hotbar slot.
+/// time. The caller checks the original Master against the bag again.
 #[cfg(test)]
 fn commit_capture(
     world: &mut World,
@@ -678,21 +685,20 @@ pub fn commit_capture_with_paper(
         plan_hash: hash,
     });
 
-    // Consume the BlueprintBlank top-attachment from each tile, leaving
-    // the player's floor block intact. No refund (paper locked in per
-    // the 2026-05-20 amendment + Spec 24 §"Paper economy").
-    if consume_paper { remove_capture_paper(world, &pending.candidate.tile_positions); }
-
-    // Insert plan into inventory.
+    // A Plan occupies one slot. Only spend the laid paper once the bag
+    // has accepted the whole item, even if a caller skipped the room check.
     let stack = crate::item::ItemStack {
         item: crate::item::Item::Plan(data.clone()),
         count: 1,
     };
     let inserted = inventory.add_item(stack).is_none();
+    if inserted && consume_paper {
+        remove_capture_paper(world, &pending.candidate.tile_positions);
+    }
 
     CommitResult {
         committed_plan: data,
-        tile_positions: pending.candidate.tile_positions.clone(),
+        tile_positions: if inserted { pending.candidate.tile_positions.clone() } else { Vec::new() },
         plan_inserted: inserted,
     }
 }
@@ -725,6 +731,28 @@ pub struct PlanCaptureCandidate {
     pub tile_positions: Vec<(i32, i32, i32)>,
 }
 
+/// The parent the player actually saw. A slot can change while a modal
+/// is open, and even two Plans with the same design hash can have different
+/// marks and ancestors. Keep one bounded snapshot until Confirm.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptureParent {
+    slot: usize,
+    original: Box<PlanData>,
+}
+
+impl CaptureParent {
+    pub fn drawing(&self) -> &PlanData {
+        &self.original
+    }
+
+    fn still_held(&self, inventory: &crate::inventory::Inventory) -> bool {
+        matches!(
+            inventory.slot(self.slot).map(|s| &s.item),
+            Some(crate::item::Item::Plan(plan)) if plan.may_be_parent() && plan == self.original.as_ref()
+        )
+    }
+}
+
 /// Spec 24 Phase 5 — transient state for the Capture egui dialog. Lives
 /// on `PlayerSlot.pending_capture: Option<PendingCapture>` between the
 /// right-click that triggers capture and the player's Confirm/Cancel on
@@ -732,14 +760,46 @@ pub struct PlanCaptureCandidate {
 #[derive(Clone, Debug)]
 pub struct PendingCapture {
     pub candidate: PlanCaptureCandidate,
-    /// Save-As parent detected from the player's inventory at capture
-    /// time. `Some((hotbar_slot, kind))` means a Master plan in the
-    /// player's inventory is a content-hash or 50%-block match.
-    pub parent_match: Option<(usize, ParentMatchKind)>,
+    /// Save As parent matched once, when the naming dialog opened.
+    pub parent_match: Option<CaptureParent>,
     /// Whether the player has the "Mark as derivative of «name»"
     /// checkbox checked. Defaults to `true` whenever `parent_match` is
     /// `Some`; ignored when no parent matched.
     pub mark_as_derivative: bool,
+}
+
+impl PendingCapture {
+    pub fn begin(candidate: PlanCaptureCandidate, inventory: &crate::inventory::Inventory) -> Self {
+        let plans = inventory.slots_iter().enumerate().filter_map(|(i, slot)| {
+            match &slot?.item {
+                crate::item::Item::Plan(plan) => Some((i, plan)),
+                _ => None,
+            }
+        });
+        let parent_match = detect_parent(&candidate.data, plans).and_then(|(slot, _)| {
+            let crate::item::Item::Plan(plan) = &inventory.slot(slot)?.item else { return None };
+            Some(CaptureParent { slot, original: Box::new(plan.clone()) })
+        });
+        Self { candidate, mark_as_derivative: parent_match.is_some(), parent_match }
+    }
+
+    /// Once the choice disappears, putting the old Plan back cannot opt
+    /// the author in again behind their back.
+    pub fn parent_for_display(&mut self, inventory: &crate::inventory::Inventory) -> Option<String> {
+        if let Some(parent) = &self.parent_match && parent.still_held(inventory) {
+            return Some(parent.original.name.clone());
+        }
+        self.parent_match = None;
+        self.mark_as_derivative = false;
+        None
+    }
+
+    /// A slot can also change in the frame of the press, before a redraw.
+    pub fn take_parent(&mut self, inventory: &crate::inventory::Inventory) -> Option<PlanData> {
+        self.parent_match.take()
+            .filter(|parent| self.mark_as_derivative && parent.still_held(inventory))
+            .map(|parent| *parent.original)
+    }
 }
 
 /// Why a capture refused.
@@ -1415,7 +1475,8 @@ pub fn rotate_cells(cells: &[CapturedCell], rotations: u8, width: u8, depth: u8)
         .collect()
 }
 
-/// Save-As detection: scan the player's inventory for a Master plan
+/// Save-As detection: scan the player's inventory for a Plan that may be a parent
+/// ([`PlanData::may_be_parent`]: a Master, or a copy from a Library's shelf)
 /// whose content-hash matches OR whose cells overlap the candidate's
 /// at ≥50%. Returns the index of the matching slot + match kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1438,10 +1499,9 @@ pub fn detect_parent<'a>(
     let total = candidate.cells.len() as u32;
     let mut best: Option<(usize, ParentMatchKind)> = None;
     for (slot, parent) in inventory_plans {
-        if !parent.is_master {
-            // Vision §5.3: Licence-tier holders can't Save-As. v1 has
-            // is_master=true on every captured plan, so this guard is
-            // dormant; it's wired now for Spec 25.
+        if !parent.may_be_parent() {
+            // Vision §5.3: Licence-tier holders can't Save-As, nor can the
+            // holder of a plaque copy. A Library copy can (Spec W §3.7a).
             continue;
         }
         if content_hash(parent) == candidate_hash {
@@ -3376,6 +3436,36 @@ mod tests {
         PendingCapture { candidate, parent_match: None, mark_as_derivative: false }
     }
 
+    #[test]
+    fn capture_parent_is_the_master_shown_even_with_an_identical_design_hash() {
+        let candidate = make_pending(&mut World::new()).candidate;
+        let mut master = candidate.data.clone();
+        master.name = "Old crossing".into();
+        master.derivation_chain = PlanData::debug_3x3_stone().derivation_chain;
+        let mut other = master.clone();
+        other.derivation_chain[0].plan_name = "Another bridge".into();
+        assert_eq!(content_hash(&master), content_hash(&other));
+        let stack = |plan: &PlanData| Some(crate::item::ItemStack { item: crate::item::Item::Plan(plan.clone()), count: 1 });
+        let mut bag = crate::inventory::Inventory::new();
+        bag.set_slot(32, stack(&master));
+        let mut shown = PendingCapture::begin(candidate, &bag);
+        assert_eq!(shown.parent_for_display(&bag).as_deref(), Some("Old crossing"));
+        assert!(shown.mark_as_derivative);
+        assert_eq!(shown.clone().take_parent(&bag), Some(master.clone()));
+        let mut declined = shown.clone();
+        declined.mark_as_derivative = false;
+        assert!(declined.take_parent(&bag).is_none());
+
+        bag.set_slot(32, stack(&other));
+        bag.set_slot(1, stack(&master));
+        assert!(shown.clone().take_parent(&bag).is_none(), "a swap on the Confirm frame");
+        assert!(shown.parent_for_display(&bag).is_none(), "a swap before the next redraw");
+        assert!(!shown.mark_as_derivative);
+        bag.set_slot(32, stack(&master));
+        assert!(shown.parent_for_display(&bag).is_none());
+        assert!(shown.take_parent(&bag).is_none());
+    }
+
     /// Tier 3 S6a (decision 11) — a new capture carries `PlanLicense::default()` whatever the slot last chose:
     /// the naming dialog has no picker any more (two frames of it are drawn here) and nothing reads the slot's
     /// old choice.
@@ -3391,7 +3481,7 @@ mod tests {
         let registry = crate::block::BlockRegistry::new();
         for _ in 0..2 {
             let _ = ctx.run(egui::RawInput::default(), |ctx| {
-                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, &registry);
+                crate::plan_ui::show_capture_dialog(ctx, &viewport, 0, &mut pending, None, None, &registry);
             });
         }
         let result = commit_capture_with_paper(&mut world, &mut slot.inventory, &pending, None, true);
@@ -3468,7 +3558,6 @@ mod tests {
         let mut world = World::new();
         let mut pending = make_pending(&mut world);
         pending.mark_as_derivative = true;
-        pending.parent_match = Some((0, ParentMatchKind::ContentHash));
 
         // Parent has two chain links — when derivative is committed,
         // the new plan should have 3 chain entries.
@@ -3504,7 +3593,6 @@ mod tests {
         let mut world = World::new();
         let mut pending = make_pending(&mut world);
         pending.mark_as_derivative = false;
-        pending.parent_match = Some((0, ParentMatchKind::ContentHash));
         let parent = PlanData::debug_3x3_stone();
         let mut inventory = crate::inventory::Inventory::new();
         let result = commit_capture(&mut world, &mut inventory, &pending, Some(&parent));
@@ -3525,15 +3613,25 @@ mod tests {
             );
         }
         let result = commit_capture(&mut world, &mut inventory, &pending, None);
-        // Attachment is still consumed — paper is gone regardless — but
-        // the player's floor block survives (R3b floor fix).
-        assert_eq!(world.get_block(0, 70, 0), block::DIRT);
-        assert_eq!(
-            world.face_attachment_at((0, 70, 0), crate::mesh::Face::Top.index()),
-            None
-        );
-        // Plan was not inserted.
         assert!(!result.plan_inserted);
+        assert!(result.tile_positions.is_empty());
+        let top = crate::mesh::Face::Top.index();
+        for &pos in &pending.candidate.tile_positions {
+            assert_eq!(world.get_block(pos.0, pos.1, pos.2), block::DIRT);
+            assert!(matches!(world.face_attachment_at(pos, top), Some(crate::world::FaceAttachment::BlueprintBlank)));
+        }
+        inventory.set_slot(35, None);
+        let candidate = capture(&world, (0, 70, 0), "survival").expect("paper can still be stamped");
+        let retry = PendingCapture { candidate, ..pending };
+        let saved = commit_capture(&mut world, &mut inventory, &retry, None);
+        assert!(saved.plan_inserted);
+        assert_eq!(saved.tile_positions.len(), 2);
+        for &pos in &saved.tile_positions {
+            assert_eq!(world.face_attachment_at(pos, top), None);
+            assert_eq!(world.get_block(pos.0, pos.1, pos.2), block::DIRT);
+        }
+        assert_eq!(inventory.slot(35).unwrap().item, crate::item::Item::Plan(saved.committed_plan));
+        assert!(capture(&world, (0, 70, 0), "survival").is_err());
     }
 
     // ─── Spec 24 Phase 9 — placement validation ──────────────────────

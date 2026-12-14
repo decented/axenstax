@@ -11,8 +11,11 @@ use crate::texture_gen;
 use crate::egui_integration::EguiIntegration;
 
 mod postcard_capture;
+mod wheel;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod view_shot;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod rehearsal;
 pub use postcard_capture::PostcardPoll;
 
 /// Per-chunk GPU buffers.
@@ -391,10 +394,13 @@ pub struct PlayerGpuResources {
     pub beam_vertex_count: u32,
     /// Tier 3 S12a (D5, R-J3b2-3, J4) — the Signal Lamps this player sees lit: a coloured glass over each
     /// lamp block (`gate_lamp::colour` of its `Look`), per viewer, drawn on the wire pipeline. The lamps last
-    /// set (to skip an unchanged upload, and for tests); a dark lamp is never in the list.
+    /// set to skip an unchanged upload and guide Station visitors. Dark lamps are absent.
     pub gate_lamp_buffer: Option<wgpu::Buffer>,
     pub gate_lamp_vertex_count: u32,
     pub gate_lamps: Vec<(crate::gates::Cell, crate::gate_lamp::Look)>,
+    /// A separate dynamic batch in the same lamp pass. Keep both buffers for reuse.
+    lighthouse_buffer: Option<wgpu::Buffer>,
+    pub(crate) lighthouse_vertices: Vec<WireVertex>,
     /// Skin-painter precision aids (2026-09-06) — the texel GRID on the blown-up
     /// Workshop mannequin plus the hover FOOTPRINT box showing where the next
     /// click lands. Geometry comes from `skin_grid`; both sets share one buffer
@@ -599,7 +605,7 @@ pub struct Renderer {
     /// `resize` when reconfiguring; changed live via `set_present_mode`.
     pub present_mode: wgpu::PresentMode,
     pub render_pipeline: wgpu::RenderPipeline,
-    /// One camera-bound atmospheric triangle before terrain, per viewport.
+    /// One atmospheric triangle per viewport after the opaque depth writes.
     sky_pipeline: wgpu::RenderPipeline,
     pub depth_texture_view: wgpu::TextureView,
     pub camera_bind_group_layout: wgpu::BindGroupLayout,
@@ -614,6 +620,9 @@ pub struct Renderer {
     block_texture: wgpu::Texture,
     /// Atlas resolution (square side) of `block_texture`, for per-layer uploads.
     block_tex_size: u32,
+    /// Decide which leaf layers are stock once per atlas, including pack swaps.
+    pub(crate) canopy: crate::canopy::Stock,
+    wheel: wheel::Paddles,
     /// Spec 39 A6 — whether `block_texture` carries a mip chain and
     /// `block_sampler` filters with it. Driven by the Graphics "Mipmaps" dial
     /// via [`Renderer::set_mipmaps`]; false (today's look) until turned on.
@@ -652,6 +661,8 @@ pub struct Renderer {
     pixel_budget: Option<u32>,
     /// What kind of adapter this is (first-run default detection).
     adapter_device_type: wgpu::DeviceType,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) rehearsal_adapter: wgpu::AdapterInfo,
     /// Offscreen world target (color view, depth view) + the blit bind group,
     /// present only when `render_scale < 1.0`.
     offscreen_color_view: Option<wgpu::TextureView>,
@@ -1619,6 +1630,8 @@ impl Renderer {
             texture_bind_group,
             block_sampler,
             texture_bind_group_layout,
+            canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,
@@ -1695,6 +1708,8 @@ impl Renderer {
                 gate_lamp_buffer: None,
                 gate_lamp_vertex_count: 0,
                 gate_lamps: Vec::new(),
+                lighthouse_buffer: None,
+                lighthouse_vertices: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -1713,6 +1728,8 @@ impl Renderer {
             requested_render_scale: 1.0,
             pixel_budget: None,
             adapter_device_type,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            rehearsal_adapter: adapter.get_info(),
             offscreen_color_view: None,
             offscreen_depth_view: None,
             offscreen_bind_group: None,
@@ -1912,6 +1929,16 @@ impl Renderer {
         self.adapter_device_type
     }
 
+    /// Physical pixels drawn before the UI. Share the offscreen target's
+    /// rounding with the optional local performance report.
+    pub(crate) fn world_render_size(&self) -> (u32, u32) {
+        if self.render_scale >= 0.999 {
+            return (self.width, self.height);
+        }
+        let scaled = |n: u32| (n as f32 * self.render_scale).round().max(1.0) as u32;
+        (scaled(self.width), scaled(self.height))
+    }
+
     /// (Re)build the offscreen world target to match the current size + scale.
     /// At scale 1.0 the offscreen is dropped (direct-to-surface path). Called on
     /// scale change and on resize.
@@ -1922,8 +1949,7 @@ impl Renderer {
             self.offscreen_bind_group = None;
             return;
         }
-        let w = ((self.width as f32) * self.render_scale).round().max(1.0) as u32;
-        let h = ((self.height as f32) * self.render_scale).round().max(1.0) as u32;
+        let (w, h) = self.world_render_size();
         let (cv, dv, bg) = create_offscreen_target(
             &self.device,
             self.format,
@@ -2010,6 +2036,8 @@ impl Renderer {
             gate_lamp_buffer: None,
             gate_lamp_vertex_count: 0,
             gate_lamps: Vec::new(),
+            lighthouse_buffer: None,
+            lighthouse_vertices: Vec::new(),
             paint_aid_buffer: None,
             paint_aid_vertex_count: 0,
             viewmodel_buffer: None,
@@ -2209,6 +2237,9 @@ impl Renderer {
     /// micro shell geometry is not per-section; see [`Self::clear_micro_geo`].
     pub fn clear_world_meshes(&mut self) {
         per_section_mesh_maps!(self, |m| m.clear());
+        for gpu in &mut self.player_gpu {
+            gpu.lighthouse_vertices.clear();
+        }
         self.chunk_mesh_epoch += 1;
     }
 
@@ -2764,6 +2795,32 @@ impl Renderer {
         }
     }
 
+    pub(crate) fn update_lighthouses(
+        &mut self,
+        player_index: usize,
+        view: &CameraUniform,
+        sky: f32,
+        scene: crate::lighthouse_light::Scene<'_>,
+    ) {
+        let Some(gpu) = self.player_gpu.get_mut(player_index) else { return };
+        scene.paint(
+            view,
+            sky,
+            self.chunk_draw_columns,
+            |key| self.transparent_meshes.contains_key(&key),
+            &mut gpu.lighthouse_vertices,
+        );
+        if !gpu.lighthouse_vertices.is_empty() {
+            write_dynamic_vbuf(
+                &self.device,
+                &self.queue,
+                &mut gpu.lighthouse_buffer,
+                "lighthouse_buffer",
+                bytemuck::cast_slice(&gpu.lighthouse_vertices),
+            );
+        }
+    }
+
     /// Tier 3 S12a (D5, R-J3b2-3, J4) — the Signal Lamps player `player_index` sees lit (`gate_lamp`): each
     /// drawn as a glass a little larger than its block, coloured by its `Look`; a dark lamp is left out of
     /// `lamps`. Unchanged lamps are not uploaded again.
@@ -2789,8 +2846,7 @@ impl Renderer {
     }
 
     /// The Signal Lamps last set lit for player `player_index` ([`Self::set_gate_lamps`]).
-    #[cfg(test)]
-    pub fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gate_lamp::Look)] {
+    pub(crate) fn gate_lamps(&self, player_index: usize) -> &[(crate::gates::Cell, crate::gate_lamp::Look)] {
         self.player_gpu.get(player_index).map_or(&[], |gpu| gpu.gate_lamps.as_slice())
     }
 
@@ -3205,6 +3261,32 @@ impl Renderer {
             ..Default::default()
         });
 
+        let encoder = self.encode_world(&view, screens);
+        // --- egui pass (full screen, all UI: hotbar, hearts, menus, crafting, debug) ---
+        let screen_descriptor = egui_wgpu::ScreenDescriptor {
+            size_in_pixels: [self.width, self.height],
+            pixels_per_point: self.egui.ctx.pixels_per_point(),
+        };
+        self.egui.end_frame(
+            &self.device,
+            &self.queue,
+            encoder,
+            &view,
+            screen_descriptor,
+            window,
+        );
+        output.present();
+
+        Ok(())
+    }
+
+    /// All world passes, including the optional scale blit. The caller keeps
+    /// this encoder through the HUD pass and submits the frame together.
+    fn encode_world(
+        &mut self,
+        view: &wgpu::TextureView,
+        screens: &[crate::screen::Screen],
+    ) -> wgpu::CommandEncoder {
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -3235,7 +3317,7 @@ impl Renderer {
                     self.offscreen_depth_view.as_ref().unwrap(),
                 )
             } else {
-                (&view, &self.depth_texture_view)
+                (view, &self.depth_texture_view)
             };
             let s = if scaled { self.render_scale } else { 1.0 };
 
@@ -3364,7 +3446,7 @@ impl Renderer {
                     label: Some("blit_pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                             depth_slice: None,
-                        view: &view,
+                        view,
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
@@ -3380,23 +3462,7 @@ impl Renderer {
             }
         }
         self.last_draw_stats = frame_stats;
-
-        // --- egui pass (full screen, all UI: hotbar, hearts, menus, crafting, debug) ---
-        let screen_descriptor = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [self.width, self.height],
-            pixels_per_point: self.egui.ctx.pixels_per_point(),
-        };
-        self.egui.end_frame(
-            &self.device,
-            &self.queue,
-            encoder,
-            &view,
-            screen_descriptor,
-            window,
-        );
-        output.present();
-
-        Ok(())
+        encoder
     }
 
     /// The texture-array layer ceiling this device granted. The adopt guard
@@ -3527,6 +3593,8 @@ impl Renderer {
         self.block_texture = block_texture;
         self.block_tex_size = tex_size;
         self.animated_textures = Self::load_active_animations(tex_size);
+        self.canopy = crate::canopy::Stock::from_atlas(&base_textures, &self.animated_textures);
+        self.wheel = wheel::Paddles::from_atlas(&base_textures, &self.animated_textures);
         self.animated_last_frame = vec![u32::MAX; self.animated_textures.len()];
         true
     }
@@ -4093,6 +4161,8 @@ impl Renderer {
             texture_bind_group,
             block_sampler,
             texture_bind_group_layout,
+            canopy: crate::canopy::Stock::from_atlas(textures, &animated_textures),
+            wheel: wheel::Paddles::from_atlas(textures, &animated_textures),
             animated_last_frame: vec![u32::MAX; animated_textures.len()],
             animated_textures,
             block_texture,
@@ -4169,6 +4239,8 @@ impl Renderer {
                 gate_lamp_buffer: None,
                 gate_lamp_vertex_count: 0,
                 gate_lamps: Vec::new(),
+                lighthouse_buffer: None,
+                lighthouse_vertices: Vec::new(),
                 paint_aid_buffer: None,
                 paint_aid_vertex_count: 0,
                 viewmodel_buffer: None,
@@ -4187,6 +4259,8 @@ impl Renderer {
             requested_render_scale: 1.0,
             pixel_budget: None,
             adapter_device_type,
+            #[cfg(all(test, not(target_arch = "wasm32")))]
+            rehearsal_adapter: adapter.get_info(),
             offscreen_color_view: None,
             offscreen_depth_view: None,
             offscreen_bind_group: None,
@@ -4265,10 +4339,8 @@ impl Renderer {
                 ..Default::default()
             });
 
-            render_pass.set_pipeline(&self.sky_pipeline);
-            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
-            render_pass.draw(0..3, 0..1);
             render_pass.set_pipeline(&self.render_pipeline);
+            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
             render_pass.set_bind_group(1, &self.texture_bind_group, &[]);
 
             for gpu_mesh in self.chunk_meshes.values() {
@@ -4286,6 +4358,10 @@ impl Renderer {
                 render_pass.set_index_buffer(gpu_mesh.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
                 render_pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
             }
+            // Only clear depth remains sky. Glass, water and other blends follow.
+            render_pass.set_pipeline(&self.sky_pipeline);
+            render_pass.set_bind_group(0, &self.player_gpu[0].camera_bind_group, &[]);
+            render_pass.draw(0..3, 0..1);
         }
 
         // --- Micro-models (owner-inbox #18) — draw baked shells so headless
@@ -4766,10 +4842,8 @@ fn render_world_viewport(
 
         pass.set_viewport(vx, vy, vw, vh, 0.0, 1.0);
         pass.set_scissor_rect(viewport.x, viewport.y, viewport.width, viewport.height);
-        pass.set_pipeline(sky_pipeline);
-        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
-        pass.draw(0..3, 0..1);
         pass.set_pipeline(render_pipeline);
+        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
         pass.set_bind_group(1, texture_bind_group, &[]);
 
         // Nearest section first (Perf B2): the depth test then rejects the
@@ -4818,6 +4892,10 @@ fn render_world_viewport(
             pass.draw_indexed(0..gpu_mesh.index_count, 0, 0..1);
             stats.draw_calls += 1;
         }
+        // Only clear depth remains sky. Glass, water and other blends follow.
+        pass.set_pipeline(sky_pipeline);
+        pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
+        pass.draw(0..3, 0..1);
     }
 
     // --- Pass 1.2: Instanced plants (cross billboards, alpha cutout) ---
@@ -5413,8 +5491,8 @@ fn render_world_viewport(
         pass.draw(0..gpu.build_guide_vertex_count, 0..1);
     }
 
-    // --- Tier 3 S12a (D5): the Signal Lamps' glass, per viewer ---
-    if let Some(lamp_buf) = gpu.gate_lamp_buffer.as_ref() {
+    // Signal Lamps and the Lighthouse glass share one depth-tested pass per viewer.
+    if gpu.gate_lamp_buffer.is_some() || !gpu.lighthouse_vertices.is_empty() {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("gate_lamp_pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -5441,8 +5519,14 @@ fn render_world_viewport(
         pass.set_scissor_rect(viewport.x, viewport.y, viewport.width, viewport.height);
         pass.set_pipeline(wire_pipeline);
         pass.set_bind_group(0, &gpu.camera_bind_group, &[]);
-        pass.set_vertex_buffer(0, lamp_buf.slice(..));
-        pass.draw(0..gpu.gate_lamp_vertex_count, 0..1);
+        if let Some(lamp_buf) = gpu.gate_lamp_buffer.as_ref() {
+            pass.set_vertex_buffer(0, lamp_buf.slice(..));
+            pass.draw(0..gpu.gate_lamp_vertex_count, 0..1);
+        }
+        if !gpu.lighthouse_vertices.is_empty() && let Some(buffer) = gpu.lighthouse_buffer.as_ref() {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+            pass.draw(0..gpu.lighthouse_vertices.len() as u32, 0..1);
+        }
     }
 
     // --- Spec 48 Phase 2: visible IR beams (Beam Sensor) ---
@@ -5846,7 +5930,8 @@ fn build_blit_resources(
     (pipeline, sampler, bgl)
 }
 
-/// Sky uses only the existing camera binding and never writes terrain depth.
+/// Terrain uses Less against clear depth 1. The sky triangle has z = w = 1
+/// so early depth can skip all covered pixels. It never writes depth.
 fn create_sky_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
@@ -5881,7 +5966,7 @@ fn create_sky_pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
             depth_write_enabled: Some(false),
-            depth_compare: Some(wgpu::CompareFunction::Always),
+            depth_compare: Some(wgpu::CompareFunction::Equal),
             stencil: wgpu::StencilState::default(),
             bias: wgpu::DepthBiasState::default(),
         }),
@@ -6830,6 +6915,7 @@ mod shader_tests {
             .map(|(_, f)| f)
             .expect("the shared body shade_block");
         assert!(!may_discard(&module, &entry(&chunk[0]).body), "{} (terrain) must never discard", chunk[0]);
+        assert!(!may_discard(&module, &entry("fs_sky").body), "keep early depth for the sky");
         assert!(!may_discard(&module, &shared.body), "shade_block must never discard");
         assert!(may_discard(&module, &entry("fs_main_cutout").body), "fs_main_cutout cuts out item sprites");
         for name in ["fs_main", "fs_main_cutout"] {

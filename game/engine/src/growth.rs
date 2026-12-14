@@ -153,6 +153,25 @@ fn water_within_radius(world: &World, x: i32, y: i32, z: i32) -> bool {
     false
 }
 
+/// The local hoe reading and the next growth pass must agree. Rain
+/// replaces irrigation throughout this world. It cannot replace light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Conditions {
+    TooDark,
+    Ordinary,
+    Watered,
+}
+
+pub(crate) fn conditions(world: &World, (x, y, z): (i32, i32, i32), raining: bool) -> Conditions {
+    if world.effective_light_at(x, y, z) < 9 {
+        Conditions::TooDark
+    } else if raining || water_within_radius(world, x, y, z) {
+        Conditions::Watered
+    } else {
+        Conditions::Ordinary
+    }
+}
+
 /// Try to advance every crop block in `crops` according to the current
 /// tick + per-position water-adjacency multiplier. Returns the list of
 /// block changes that actually fired this call.
@@ -230,13 +249,11 @@ where
         // a torch nearby. Effective-light uses max(block, sky-4) so
         // overnight crops sky-light is exactly 11 → still ≥ 9 → growth
         // continues through the night (good kid-game ergonomics).
-        if world.effective_light_at(x, y, z) < 9 {
-            continue;
-        }
-        // P8 — rain waters every crop (the light gate above still applies, so
-        // dark indoor crops don't grow just because it's raining outside).
-        let has_water = raining || water_within_radius(world, x, y, z);
-        let advance = if has_water { fast_fire } else { base_fire };
+        let advance = match conditions(world, (x, y, z), raining) {
+            Conditions::TooDark => continue,
+            Conditions::Ordinary => base_fire,
+            Conditions::Watered => fast_fire,
+        };
         if advance {
             if let Some(m) = blight
                 && let Some(kind) = crate::blight::kind_of_block(blk)

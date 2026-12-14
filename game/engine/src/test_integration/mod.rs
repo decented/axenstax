@@ -31,6 +31,7 @@ mod plan_builds; // Living world Tier 2 S4 — Plan build counts: completion on 
 mod plan_keep; // Tier 3 S6a — the washed Plan behind every plaque: binding, retiring, the sweep, the lookup.
 mod plan_keep_budget; // Tier 3 S6a — the keep's share, applied where a build begins (decision 5).
 mod plan_keep_save; // Tier 3 S6a — the keep in a save (WorldSave field 65): capture, restore, migration, asleep, at use.
+mod library_shelf; // Spec W §3.7a: who may leave a drawing in a Library, take one down or draw from it, and the shelf in a save.
 mod plan_claim; // Tier 3 S11 H2 — "Show this is mine": a claim in a second world, a reused proof, a signed-out capture, a claim before a capture, the cap.
 mod folio; // Tier 3 S11 H3b-1 — the folio (captures, gifts, plaque copies) and "Draw from your folio" at a Drafting Table, with no Builder.
 mod plan_file_action; // Tier 3 S11 H3b-2 — the Plan file actions checked when they happen: the picker's request, the worker's check, the two limits, a derivative through file and folio, a named copy.
@@ -41,10 +42,13 @@ pub(crate) mod gate_join; // Tier 3 S12a J2 — a Gate join at the far host: who
 mod letters; // Tier 3 S13 — letters at the Gate: a holder may be named by a line and ride in; torn up, refused at once.
 mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
 mod station; // Tier 3 S12b — the Station Work and its gift: more working arches in its place.
+mod aqueduct;
+mod library; // W §3.7a: the Library, begun only where the world stays on, standing wherever its world is opened, and its shelf's room.
 mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).
 pub(crate) mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
 mod plan_keep_export; // Tier 3 S6a — the keep at the export funnel: the author preflight, the rewrite, export and import.
+mod plan_study; // Two paid copies in one bag, after the plaques are gone.
 mod plan_copy; // Tier 3 S6a step F3a — taking a copy by the rule: `plan_copy::quote` and `take_local` (decisions 7 to 9).
 mod plan_copy_price; // Tier 3 S6a — what a copy costs at a plaque: `places::copy_is_free` (decision 8).
 mod plot_succession; // Living world Tier 2 S5 — joiners' Plots, last seen and succession: claims, protection, pass-on, save.
@@ -151,6 +155,7 @@ mod chunk_record_lint; // Tier 3 S3 C4 — a chunk file is read and written thro
 mod chunk_records; // Tier 3 S3 C4 — free provenance in every chunk file: the writers, readers, binders, interrupted saves.
 pub(crate) mod places; // Tier 3 S1 — the Hearth on the authority: founding, restoring, the break rule, the protection table.
 pub(crate) mod places_system; // Tier 3 S1 — the Places system on the authority and in the lend window: scans, Life, recounts, villages, expiry, Creative.
+mod irrigation; // W §3.7 — a live Aqueduct helps its neighbours through a crop loss and a restart.
 mod places_deeds; // Tier 3 S2 B4a — the deeds Built and Tended: the seen set, kept credit, the day mark and admission.
 mod free_provenance; // Tier 3 S3 C3 — free placement, free break, lifetime of the free bit on the local paths.
 mod plan_paid_cells; // Tier 3 S3 C3b — a Plan build pays per cell: the list, the stamp, the cancel and the slip.
@@ -183,6 +188,8 @@ mod hand_strike_input; // Tier 3 S2 B1 — the hand strike follows Action::Use r
 mod places_state_joined; // Tier 3 S1 — packet 80 PlaceState: the snapshot, changes, gone, the client's map rule, the keyless rule, the lend window.
 mod places_save; // Tier 3 S1 — WorldSave field 64: old saves, a torn meta, export, handover, Shelf baselines, lifetime.
 pub(crate) mod tick_bench; // Keep slice 1 — #[ignore] release bench of GameServer::tick (handoff §8).
+#[cfg(not(target_arch = "wasm32"))]
+mod hosted_soak; // Opt-in full hosted tick and recovery exercise. See docs/testing/hosted-soak.md.
 pub mod clock_save; // Keep slice 2a: the authority clock and joiner position across a restart.
 pub(crate) mod authority_checkpoint; // Keep slice 2b: checkpoint and restore of the authority.
 mod authority_checkpoint_refusals; // Keep slice 2b: what they refuse, under which code.
@@ -201,9 +208,9 @@ mod authority_checkpoint_rope; // Tier 3 S8g-2 step 5: the rope and the queued g
 mod grapple_authority; // Tier 3 S8g-2 step 2: the server's authority over a joiner's rope.
 mod grapple_joined; // Tier 3 S8g-2 step 3: a joined seat's rope, client and server together.
 mod grapple_peers; // Tier 3 S8g-2 step 4: other players' ropes and the host's seats' ropes.
-mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
-mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
-mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
+pub(crate) mod works_build; // Tier 3 S9-4: stage builds, the settled-cell cost, the Build step scan and the Laid tally.
+pub(crate) mod works_keystones; // Tier 3 S9-5: Keystones and sockets: the judge and the commit, hands, the lifecycle, the movers.
+pub(crate) mod works_garden; // Tier 3 S9-6: the garden (Grown step): growth events, the planter, the funnel, the recheck, completion.
 mod garden_lint; // Tier 3 S9-6: every growth write site calls the garden's hook.
 mod socket_lint; // Tier 3 S9-5: only a judged commit counts a socket; every mover asks socket_refuses.
 mod works_blocks; // Tier 3 S9-1: the Great Works blocks keyed, never items, tossed by a dispenser.
@@ -212,5 +219,6 @@ mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted lik
 mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
 mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
 pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
+mod works_sofa; // Tier 3: each local seat is a person of its own in a Great Work (Keystones, holds, thanks, saves, boundaries).
 mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.
 mod save_guard; // The save guard: every world.dat writer refuses a world too big for its opener, before touching anything (Spec 02 §8.4, the save guard).

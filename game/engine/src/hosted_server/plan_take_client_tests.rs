@@ -44,7 +44,7 @@ fn now_checked(publication: &'static Publication) -> Checked {
 /// `generation`.
 fn verify(hs: &mut HostedServer, a: &mut Reader, cell: (i32, i32, i32), generation: u64, opening: u64) {
     a.client_acks_only();
-    assert!(a.j.rc.open_plan_read_in([cell.0, cell.1, cell.2], generation, opening));
+    assert!(a.j.rc.open_plan_read_in([cell.0, cell.1, cell.2], None, generation, opening));
     for _ in 0..300 {
         run(hs, &mut [&mut *a], 1);
         if a.j.rc.plan_read().verified().is_some() {

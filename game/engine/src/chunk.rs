@@ -47,6 +47,9 @@ pub struct Chunk {
     /// `machine_counts_*` tests pin both against a full recount.
     pistons: u16,
     hoppers: u16,
+    /// Local audio only. Skip every section without a turning wheel.
+    /// Derived alongside the machine counts, never serialised.
+    turning_wheels: u16,
     /// Living world S3 — how many cells hold a Commons Stone, and how many a
     /// Feast Marker. Maintained exactly like the machine counters, so the
     /// bloom feed and the Plot/Commons overlap checks skip every chunk that
@@ -65,6 +68,10 @@ pub struct Chunk {
     crops: u16,
     blighted: u16,
     saplings: u16,
+    /// How many cells hold a block that falls when unsupported (`block::falls`).
+    /// Kept like the counters above, so the falling-block pass reads only the
+    /// chunks that hold one.
+    falling: u16,
     /// Spec 30 — packed per-voxel light: `(sky_light << 4) | block_light`.
     /// Each nibble is 0..15. Initialised to 0 (dark); world-gen + place
     /// hooks fill in via the `lighting` BFS module. Not persisted on
@@ -76,6 +83,9 @@ pub struct Chunk {
     /// world-gen blocks have the bit clear and earn work normally.
     /// Persisted alongside `blocks`; absent in pre-feature saves (all-natural).
     placed: [u64; PLACED_WORDS],
+    /// Joined rendering only. A bare leaf delta has no placement bit. Preserve its colour
+    /// until the next complete section replaces it with known provenance.
+    unclassified_leaves: Option<Box<[u64; PLACED_WORDS]>>,
     /// True if the mesh needs rebuilding.
     pub mesh_dirty: bool,
     /// Spec 02 §7.5 — "this chunk must survive an unload": it differs from pure
@@ -94,14 +104,17 @@ impl Chunk {
             non_air: 0,
             pistons: 0,
             hoppers: 0,
+            turning_wheels: 0,
             commons: 0,
             feast_markers: 0,
             shelves: 0,
             crops: 0,
             blighted: 0,
             saplings: 0,
+            falling: 0,
             light: [0; CHUNK_VOLUME],
             placed: [0; PLACED_WORDS],
+            unclassified_leaves: None,
             mesh_dirty: true,
             persist: false,
         }
@@ -200,12 +213,14 @@ impl Chunk {
         let counter = match block {
             crate::block::PISTON | crate::block::STICKY_PISTON => &mut self.pistons,
             crate::block::HOPPER => &mut self.hoppers,
+            crate::block::WATER_WHEEL_TURNING => &mut self.turning_wheels,
             crate::block::COMMONS_STONE => &mut self.commons,
             crate::block::FEAST_MARKER => &mut self.feast_markers,
             crate::block::COMMONS_SHELF => &mut self.shelves,
             crate::block::BLIGHTED_CROP => &mut self.blighted,
             b if crate::growth::is_crop(b) => &mut self.crops,
             b if crate::block::is_sapling_block(b) => &mut self.saplings,
+            b if crate::block::falls(b) => &mut self.falling,
             _ => return,
         };
         if add {
@@ -225,6 +240,11 @@ impl Chunk {
     #[inline]
     pub(crate) fn has_hoppers(&self) -> bool {
         self.hoppers != 0
+    }
+
+    #[inline]
+    pub(crate) fn has_turning_wheels(&self) -> bool {
+        self.turning_wheels != 0
     }
 
     /// Does this chunk hold at least one Commons Stone? O(1).
@@ -261,6 +281,13 @@ impl Chunk {
     #[inline]
     pub(crate) fn has_saplings(&self) -> bool {
         self.saplings != 0
+    }
+
+    /// Does this chunk hold at least one block that falls when unsupported
+    /// (`block::falls`)? O(1).
+    #[inline]
+    pub(crate) fn has_falling(&self) -> bool {
+        self.falling != 0
     }
 
     /// Full recount of (crops, blighted crops, saplings) — the oracle the
@@ -353,6 +380,17 @@ impl Chunk {
     pub fn is_placed(&self, x: usize, y: usize, z: usize) -> bool {
         let idx = Self::index(x, y, z);
         (self.placed[idx / 64] >> (idx % 64)) & 1 == 1
+    }
+
+    pub(crate) fn preserve_leaf_colour(&mut self, idx: usize) {
+        let mask = self.unclassified_leaves.get_or_insert_with(|| Box::new([0; PLACED_WORDS]));
+        mask[idx / 64] |= 1 << (idx % 64);
+    }
+
+    pub(crate) fn natural_leaf(&self, x: usize, y: usize, z: usize) -> bool {
+        let idx = Self::index(x, y, z);
+        let unknown = self.unclassified_leaves.as_ref().map_or(0, |mask| mask[idx / 64]);
+        (self.placed[idx / 64] | unknown) & (1 << (idx % 64)) == 0
     }
 
     /// Mark / unmark the block at (x, y, z) as player-placed.
@@ -515,22 +553,25 @@ impl Chunk {
         };
         let mut blocks = [AIR; CHUNK_VOLUME];
         let mut non_air = 0u16;
-        let (mut pistons, mut hoppers) = (0u16, 0u16);
+        let (mut pistons, mut hoppers, mut turning_wheels) = (0u16, 0u16, 0u16);
         let (mut commons, mut feast_markers) = (0u16, 0u16);
         let mut shelves = 0u16;
         let (mut crops, mut blighted, mut saplings) = (0u16, 0u16, 0u16);
+        let mut falling = 0u16;
         for (i, chunk) in data[..block_bytes].as_chunks::<2>().0.iter().enumerate() {
             blocks[i] = u16::from_le_bytes(*chunk);
             non_air += u16::from(blocks[i] != AIR);
             match blocks[i] {
                 crate::block::PISTON | crate::block::STICKY_PISTON => pistons += 1,
                 crate::block::HOPPER => hoppers += 1,
+                crate::block::WATER_WHEEL_TURNING => turning_wheels += 1,
                 crate::block::COMMONS_STONE => commons += 1,
                 crate::block::FEAST_MARKER => feast_markers += 1,
                 crate::block::COMMONS_SHELF => shelves += 1,
                 crate::block::BLIGHTED_CROP => blighted += 1,
                 b if crate::growth::is_crop(b) => crops += 1,
                 b if crate::block::is_sapling_block(b) => saplings += 1,
+                b if crate::block::falls(b) => falling += 1,
                 _ => {}
             }
         }
@@ -545,14 +586,17 @@ impl Chunk {
             non_air,
             pistons,
             hoppers,
+            turning_wheels,
             commons,
             feast_markers,
             shelves,
             crops,
             blighted,
             saplings,
+            falling,
             light: [0; CHUNK_VOLUME],
             placed,
+            unclassified_leaves: None,
             mesh_dirty: true,
             // From a save or the network — never regenerate over it.
             persist: true,
@@ -564,6 +608,27 @@ impl Chunk {
 mod tests {
     use super::*;
     use crate::block::{STONE, DIRT, GRASS};
+
+    #[test]
+    fn turning_wheel_count_follows_swaps_and_both_chunk_layouts() {
+        use crate::block::{WATER_WHEEL, WATER_WHEEL_TURNING};
+        let mut c = Chunk::new_open_sky();
+        c.set(0, 0, 0, WATER_WHEEL);
+        assert!(!c.has_turning_wheels());
+        for x in [0, 15, 0] {
+            c.set(x, 0, 0, WATER_WHEEL_TURNING);
+        }
+        assert_eq!(c.turning_wheels, 2);
+        let bytes = c.wire_bytes();
+        for layout in [&bytes[..], &bytes[..CHUNK_VOLUME * 2]] {
+            let mut back = Chunk::from_wire_bytes(layout).unwrap();
+            assert_eq!(back.turning_wheels, 2);
+            back.set(0, 0, 0, WATER_WHEEL);
+            assert!(back.has_turning_wheels());
+            back.set(15, 0, 0, AIR);
+            assert!(!back.has_turning_wheels());
+        }
+    }
 
     #[test]
     fn new_is_all_air_and_empty() {
@@ -932,6 +997,38 @@ mod tests {
         }
         assert_farming_exact(&d, "all wheat");
         assert_eq!(d.recount_farming().0, CHUNK_VOLUME);
+    }
+
+    #[test]
+    fn falling_count_matches_a_full_recount_after_random_edits() {
+        use crate::block::{GRAVEL, SAND, SAPLING_OAK};
+        let exact = |c: &Chunk, what: &str| {
+            let falling = c.blocks.iter().filter(|&&b| crate::block::falls(b)).count();
+            assert_eq!(usize::from(c.falling), falling, "{what}: falling counter");
+            assert_eq!(c.has_falling(), falling > 0, "{what}: has_falling");
+        };
+        let palette = [AIR, STONE, SAND, GRAVEL, SAPLING_OAK, DIRT];
+        let mut c = Chunk::new();
+        exact(&c, "new");
+        let mut rng = 0xFA11_1234_ABCD_9876u64;
+        for step in 0..20_000 {
+            let r = next(&mut rng);
+            let (x, y, z) = ((r & 15) as usize, ((r >> 4) & 15) as usize, ((r >> 8) & 15) as usize);
+            c.set(x, y, z, palette[((r >> 16) % palette.len() as u64) as usize]);
+            if step % 89 == 0 {
+                exact(&c, &format!("step {step}"));
+            }
+        }
+        let back = Chunk::from_wire_bytes(&c.wire_bytes()).expect("round trip");
+        exact(&back, "from_wire_bytes");
+        assert_eq!(back.falling, c.falling);
+        let mut d = Chunk::new();
+        d.set(1, 1, 1, SAND);
+        d.set(1, 1, 1, GRAVEL);
+        exact(&d, "sand -> gravel");
+        d.set(1, 1, 1, STONE);
+        exact(&d, "gravel -> stone");
+        assert!(!d.has_falling());
     }
 
     // ── maintained piston / hopper counters ──────────────────────────

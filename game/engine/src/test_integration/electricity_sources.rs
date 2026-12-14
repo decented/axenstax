@@ -73,8 +73,15 @@ fn a_wheel_beside_a_real_stream_turns_and_stops_when_it_dries_up() {
     h.place_power_block(4, Y, 2, block::CABLE, Facing::Up);
     h.place_power_block(4, Y, 3, block::ELECTRIC_LAMP, Facing::Up);
 
+    let mut wheel = crate::audio::wheel::WheelSound::default();
+    let columns = ahash::AHashSet::from_iter([(0, 0)]);
+    let mut hear = |h: &TestHost, dt| {
+        let eye = Vec3::new(4.5, Y as f32 + 1.5, 3.5);
+        wheel.advance(h.world(), &columns, std::iter::once(eye), dt)
+    };
     h.tick(4);
     assert!(!h.device_on(4, Y, 1), "a dry wheel is idle");
+    assert_eq!(hear(&h, 0.25), 0.0);
     assert_eq!(h.get_block(4, Y, 1), block::WATER_WHEEL);
 
     // Pour it in at the top and let the water find its own way down.
@@ -88,6 +95,7 @@ fn a_wheel_beside_a_real_stream_turns_and_stops_when_it_dries_up() {
         .expect("a current beside the wheel turns it");
     assert!(turning <= 4, "the wheel picks the current up on the next device sweep");
     assert_eq!(h.get_block(4, Y, 1), block::WATER_WHEEL_TURNING, "it swaps to its turning face");
+    assert!(hear(&h, 0.25) > 0.9, "the current can be heard");
     assert_eq!(h.get_block(4, Y, 2), block::CABLE_LIT, "and drives the run");
     assert_eq!(h.get_block(4, Y, 3), block::ELECTRIC_LAMP_LIT);
 
@@ -96,6 +104,7 @@ fn a_wheel_beside_a_real_stream_turns_and_stops_when_it_dries_up() {
     tick_until(&mut h, 800, |h| !h.device_on(4, Y, 1))
         .expect("the wheel stops once the stream dries up");
     assert_eq!(h.get_block(4, Y, 1), block::WATER_WHEEL, "back to its idle face");
+    assert_eq!(hear(&h, 0.01), 0.0, "the first frame after the stall is silent");
     h.tick(2);
     assert_eq!(h.get_block(4, Y, 2), block::CABLE, "the cable settles dark");
     assert_eq!(h.get_block(4, Y, 3), block::ELECTRIC_LAMP, "and so does the lamp");

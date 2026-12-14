@@ -72,18 +72,25 @@ impl<T, F: FnMut(&egui::Context, &ViewportRect) -> T> Screen<F> {
         result.unwrap()
     }
 
+    fn drawn_text<'a>(&'a self, label: &'a str) -> impl Iterator<Item = (egui::Rect, egui::Rect)> + 'a {
+        self.out.shapes.iter().filter_map(move |shape| {
+            let egui::Shape::Text(text) = &shape.shape else { return None };
+            (text.galley.text() == label)
+                .then(|| (text.galley.rect.translate(text.pos.to_vec2()), shape.clip_rect))
+        })
+    }
+
     fn text(&self, label: &str) -> Option<egui::Pos2> {
-        self.out.shapes.iter().find_map(|s| {
-            let egui::Shape::Text(text) = &s.shape else { return None };
-            let rect = text.galley.rect.translate(text.pos.to_vec2());
-            (text.galley.text() == label && self.bounds.contains_rect(rect) && s.clip_rect.contains_rect(rect))
-                .then_some(rect.center())
+        self.drawn_text(label).find_map(|(rect, clip)| {
+            (self.bounds.contains_rect(rect) && clip.contains_rect(rect)).then_some(rect.center())
         })
     }
 
     fn shown(&self, label: &str) -> egui::Pos2 {
-        self.text(label)
-            .unwrap_or_else(|| panic!("missing or clipped {label:?} at {:?}", self.bounds))
+        self.text(label).unwrap_or_else(|| {
+            let drawn: Vec<_> = self.drawn_text(label).collect();
+            panic!("missing or clipped {label:?} at {:?}; drawn bounds and clip: {drawn:?}", self.bounds);
+        })
     }
 
     /// The scroll body includes the centre of these panels. Keep the
@@ -97,8 +104,13 @@ impl<T, F: FnMut(&egui::Context, &ViewportRect) -> T> Screen<F> {
             // On a tablet the capped Plan panel can be much shorter than
             // the screen. Start inside its body, away from the lower margin.
             let drag_height = self.bounds.height().min(520.0);
-            let from = centre + egui::vec2(0.0, drag_height * 0.24);
-            let to = centre - egui::vec2(0.0, drag_height * 0.16);
+            let distance = self.drawn_text(label).next().map_or(drag_height * 0.4, |(rect, clip)| {
+                // A previous swipe can leave the sought label above the clip.
+                // Scroll back towards its centre in that case.
+                ((rect.center().y - clip.center().y) * 0.6).clamp(-drag_height * 0.4, drag_height * 0.4)
+            });
+            let from = centre + egui::vec2(0.0, distance * 0.6);
+            let to = centre - egui::vec2(0.0, distance * 0.4);
             for events in touch_events::drag(from, to, 9) {
                 assert!(idle(&self.frame(events)), "drag triggered a row");
             }
@@ -164,7 +176,7 @@ fn touch_chest_transfers_from_the_ninth_column_in_both_directions_without_a_stop
     inv.set_slot(35, Some(ItemStack::new_material(MaterialId::Coal, 9)));
     for (size, ppp) in SCREENS {
         let mut screen = Screen::new(size, ppp, |ctx, vp| {
-            crate::chest_ui::show_chest_dialog(ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None)
+            crate::chest_ui::show_chest_dialog(ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None, None)
         });
         let close = screen.shown("Close");
         let whole = screen.shown("Move whole stacks");
@@ -301,6 +313,95 @@ fn wood_is_read_only_in_survival_and_the_recipe_stock_label_fits_on_touch_screen
 }
 
 #[test]
+fn plan_study_touch_switches_partners_and_layers_and_back_only_closes_one_page() {
+    use crate::item::{Item, ItemStack};
+    use crate::plan::PlanData;
+    use crate::plan_ui::{InspectDialogOutcome, InspectMaker, NameDraft};
+
+    let reg = BlockRegistry::new();
+    let left = crate::plan_wash::washed(&PlanData::debug_3x3_stone());
+    let mut raised = left.clone();
+    raised.height = 2;
+    raised.cells[0].ry = 1;
+    let mut bag = Inventory::new();
+    for (slot, plan) in [(2, left.clone()), (10, raised), (35, left.clone())] {
+        bag.set_slot(slot, Some(ItemStack { item: Item::Plan(plan), count: 1 }));
+    }
+    for (size, ppp) in SCREENS {
+        let mut draft = None;
+        let mut study = None;
+        let mut screen = Screen::new(size, ppp, |ctx, vp| {
+            let draft = NameDraft::for_window(&mut draft, crate::persona_bound::Stamp::of(0, None, 0), 2);
+            crate::plan_ui::show_inspect_dialog(ctx, vp, 0, &left, &bag, false, &reg,
+                &InspectMaker::default(), draft, &mut study, None)
+        });
+        let idle = |result: &InspectDialogOutcome| *result == InspectDialogOutcome::InProgress;
+        for (action, label) in [
+            ("Study", "Slot 11"), ("Next", "Slot 36"), ("Previous", "Slot 11"),
+            ("Turn both", "Slot 3"), ("Layers", "Up"), ("Up", "Empty"),
+        ] {
+            let at = screen.reveal(action, idle);
+            assert!(idle(&screen.tap(at)), "{action} at {size:?}");
+            // Let a newly opened egui area finish its sizing pass.
+            screen.frame(vec![]);
+            screen.shown(label);
+            screen.shown("Back");
+            assert!(screen.text("Place in world").is_none());
+        }
+        screen.reveal("0 kept · 0 changed · 1 added · 0 removed", idle);
+        assert!(idle(&screen.tap(screen.shown("Back"))));
+        screen.frame(vec![]);
+        screen.shown("Place in world");
+        assert_eq!(screen.tap(screen.shown("Close")), InspectDialogOutcome::Closed);
+    }
+}
+
+#[test]
+fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_plan() {
+    use crate::item::{Item, ItemStack};
+    use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
+    use crate::plan_ui::CaptureDialogOutcome::{Cancelled, InProgress};
+
+    let reg = BlockRegistry::new();
+    let mut master = PlanData::debug_3x3_stone();
+    master.name = "Ferry pier".to_string();
+    let mut sketch = master.clone();
+    sketch.name = "Shelter".to_string();
+    sketch.height = 2;
+    sketch.cells[3].ry = 1;
+    let mut inventory = crate::inventory::Inventory::new();
+    inventory.set_slot(5, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+
+    for (size, ppp) in SCREENS {
+        let candidate = PlanCaptureCandidate { data: sketch.clone(), tile_positions: vec![(4, 7, 9)] };
+        let mut pending = PendingCapture::begin(candidate, &inventory);
+        let mut panel = Screen::new(size, ppp, |ctx, vp| {
+            let name = pending.parent_for_display(&inventory);
+            crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, name.as_deref(), None, &reg)
+        });
+        for action in ["Compare drawings", "Turn both", "Layers", "Up"] {
+            let at = panel.reveal(action, |out| *out == InProgress);
+            assert_eq!(panel.tap(at), InProgress, "{action} at {size:?}");
+            if action == "Compare drawings" {
+                // Keep the actions and the tops of both drawings in view.
+                // On a short screen a flick used to jump over this row.
+                for label in ["Turn both", "Layers", "Master", "New"] {
+                    panel.shown(label);
+                }
+            }
+            panel.shown("Confirm");
+            panel.shown("Cancel");
+        }
+        panel.reveal("0 kept · 0 changed · 1 added · 0 removed", |out| *out == InProgress);
+        assert_eq!(panel.tap(panel.shown("Cancel")), Cancelled);
+        drop(panel);
+        assert_eq!(pending.candidate.data, sketch);
+        assert_eq!(pending.candidate.tile_positions, vec![(4, 7, 9)]);
+        assert_eq!(pending.take_parent(&inventory).as_ref(), Some(&master));
+    }
+}
+
+#[test]
 fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
     use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
     use crate::plan_ui::CaptureDialogOutcome;
@@ -324,10 +425,53 @@ fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
                 mark_as_derivative: false,
             };
             let mut panel = Screen::new(size, ppp, |ctx, vp| {
-                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, &reg)
+                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, None, &reg)
             });
             assert_eq!(panel.tap(panel.shown(label)), outcome, "{size:?}");
         }
+    }
+}
+
+/// A screen that may not type a name is told why where the field would be, and can still keep the capture.
+#[test]
+fn plan_capture_says_why_a_name_cannot_be_typed_and_still_confirms() {
+    use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
+    use crate::plan_ui::CaptureDialogOutcome;
+    use crate::writing::{PLAN_NAME_JOINED, WRITING_OFF, WRITING_OFF_SHARED};
+    let reg = BlockRegistry::new();
+    for (size, ppp) in SCREENS {
+        for why in [WRITING_OFF, WRITING_OFF_SHARED, PLAN_NAME_JOINED] {
+            let mut data = PlanData::debug_3x3_stone();
+            data.name = "The given name".into();
+            let mut pending = PendingCapture {
+                candidate: PlanCaptureCandidate { data, tile_positions: vec![] },
+                parent_match: None,
+                mark_as_derivative: false,
+            };
+            let mut panel = Screen::new(size, ppp, |ctx, vp| {
+                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, Some(why), &reg)
+            });
+            panel.reveal(why, |out| *out == CaptureDialogOutcome::InProgress);
+            assert!(panel.text("The given name").is_none(), "no field at {size:?}");
+            assert_eq!(panel.tap(panel.shown("Confirm")), CaptureDialogOutcome::Confirmed, "{size:?}");
+        }
+    }
+}
+
+#[test]
+fn touch_mill_store_keeps_the_reading_and_first_nine_slots_in_reach() {
+    let chest = ChestData::for_tier(ChestTier::Satori);
+    let inv = Inventory::new();
+    for (size, ppp) in SCREENS {
+        let mut screen = Screen::new(size, ppp, |ctx, vp| {
+            crate::chest_ui::show_chest_dialog(
+                ctx, &chest, &inv, (5, 65, 7), 0, vp, &[], None, Some("Sawmill · one whole tree at a time"),
+            )
+        });
+        let heading = screen.shown("Sawmill · one whole tree at a time\nSatori Chest — take from here (72 slots)");
+        let slot = screen.last_column(true);
+        assert!(slot.y > heading.y);
+        assert!(screen.tap(screen.shown("Close")).close_requested);
     }
 }
 

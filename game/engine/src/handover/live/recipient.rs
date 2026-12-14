@@ -34,6 +34,20 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
 
+/// A real socket is mandatory in the game. Renderer-free session tests can
+/// explicitly exercise the two installations without opening a listener.
+pub(crate) enum Reservation {
+    Network(std::net::UdpSocket),
+    #[cfg(test)]
+    Offline,
+}
+
+impl From<std::net::UdpSocket> for Reservation {
+    fn from(socket: std::net::UdpSocket) -> Self {
+        Self::Network(socket)
+    }
+}
+
 /// M1: what the import worker hands back: its generation, the transfer it
 /// imported, and the durable checkpoint (or why not).
 /// The import's lock refused as a plain line.
@@ -197,7 +211,7 @@ pub struct RecipientSession {
     proposal: Proposal,
     challenge: Id,
     acceptance: String,
-    socket: Option<std::net::UdpSocket>,
+    socket: Option<Reservation>,
     manifest: Vec<u8>,
     import: Option<Import>,
     received: u64,
@@ -582,7 +596,7 @@ impl RecipientSession {
     }
 
     fn prepare_acceptance(&mut self, c: RecipientConsent,
-        listen: std::net::UdpSocket, now: u64,
+        listen: impl Into<Reservation>, now: u64,
     ) -> Result<Frame, Refusal> {
         let p = &self.proposal;
         if self.stage != RecipientStage::AwaitingConsent
@@ -611,7 +625,7 @@ impl RecipientSession {
         self.acceptance = acceptance;
         self.last_heard = now;
         self.consented_at = now;
-        self.socket = Some(listen);
+        self.socket = Some(listen.into());
         Ok(accept)
     }
 
@@ -1190,8 +1204,13 @@ impl RecipientSession {
         // Waiting on the host starts again now (the import was this side's).
         self.last_heard = now;
         self.checkpoint = Some(checkpoint);
-        let socket = self.socket.take().ok_or(Refusal("No listening socket."))?;
-        self.listener = Some(LatchedListener::bind(socket).map_err(|_| Refusal("This device couldn't open its listener."))?);
+        match self.socket.take().ok_or(Refusal("No listening socket."))? {
+            Reservation::Network(socket) => {
+                self.listener = Some(LatchedListener::bind(socket).map_err(|_| Refusal("This device couldn't open its listener."))?);
+            }
+            #[cfg(test)]
+            Reservation::Offline => {}
+        }
         let p = &self.proposal;
         let core = self.core.as_ref().ok_or(Refusal("No certificate."))?;
         let ready = pollster::block_on(crate::handover::crypto::sign_ready(&self.identity.runtime, core, p.challenge))

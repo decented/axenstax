@@ -18,7 +18,7 @@ const ONEPLUS_LANDSCAPE: egui::Vec2 = egui::vec2(800.0, 360.0);
 /// Every phone size, with the one the device test failed on.
 const TOUCH_PHONES: [egui::Vec2; 5] = [PIXEL_PORTRAIT, SMALL_PORTRAIT, PIXEL_LANDSCAPE, SMALL_LANDSCAPE, ONEPLUS_LANDSCAPE];
 /// What the pause menu scrolls (everything but the buttons that leave it).
-const REST_LABELS: [&str; 6] = ["Peaceful", "Hard", "Controls", "Settings", "Your look", "Switch to Creative"];
+const REST_LABELS: [&str; 7] = ["Peaceful", "Hard", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"];
 
 /// The compact layout, forced on: on Android it is always on, whatever the height (a Pixel in
 /// portrait is 412 x 915 points), but a Linux test only gets it under 620 points tall.
@@ -55,6 +55,8 @@ fn tap_events(at: egui::Pos2) -> [Vec<egui::Event>; 3] {
 struct SettingsRig {
     ctx: egui::Context,
     size: egui::Vec2,
+    touch_controls: bool,
+    trial: bool,
     state: SettingsPanelState,
     gfx: crate::graphics_settings::GraphicsSettings,
     action: SettingsPanelAction,
@@ -73,19 +75,22 @@ fn phone_ctx() -> egui::Context {
 
 impl SettingsRig {
     fn new(size: egui::Vec2, compact: Option<bool>) -> SettingsRig {
-        SettingsRig::build(egui::Context::default(), size, compact)
+        SettingsRig::build(egui::Context::default(), size, compact, false, false)
     }
 
     /// The Settings panel as a phone draws it: the touch style, compact layout.
     fn phone(size: egui::Vec2) -> SettingsRig {
-        SettingsRig::build(phone_ctx(), size, Some(true))
+        SettingsRig::build(phone_ctx(), size, Some(true), true, false)
     }
 
-    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>) -> SettingsRig {
+    fn build(ctx: egui::Context, size: egui::Vec2, compact: Option<bool>, touch_controls: bool, trial: bool) -> SettingsRig {
         if let Some(on) = compact {
             force_compact(&ctx, on);
         }
-        let mut rig = SettingsRig { ctx, size, state: SettingsPanelState::default(), gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default() };
+        let mut rig = SettingsRig {
+            ctx, size, touch_controls, trial, state: SettingsPanelState { open: true, ..Default::default() },
+            gfx: Default::default(), action: SettingsPanelAction::None, changed_seen: false, output: Default::default(),
+        };
         for _ in 0..6 {
             rig.frame(vec![]);
         }
@@ -96,7 +101,7 @@ impl SettingsRig {
         let input = egui::RawInput { screen_rect: Some(screen_of(self.size)), events, ..Default::default() };
         let (state, gfx, action) = (&mut self.state, &mut self.gfx, &mut self.action);
         self.output = self.ctx.run(input, |ctx| {
-            *action = draw_settings_panel(ctx, state, gfx);
+            *action = draw_settings_panel(ctx, state, gfx, self.touch_controls, self.trial);
         });
         if self.action == SettingsPanelAction::Changed {
             self.changed_seen = true;
@@ -143,6 +148,28 @@ impl SettingsRig {
         self.frame(vec![]);
     }
 }
+
+#[test]
+fn left_handed_controls_are_touch_only_and_reachable_without_scrolling() {
+    let label = "Left-handed controls";
+    for size in [SMALL_PORTRAIT, egui::vec2(580.0, 320.0), ONEPLUS_LANDSCAPE, egui::vec2(768.0, 576.0)] {
+        assert!(!SettingsRig::new(size, Some(true)).on_screen(label));
+        let mut rig = SettingsRig::phone(size);
+        let original = rig.gfx.clone();
+        for enabled in [true, false] {
+            assert!(rig.on_screen(label) && rig.on_screen("Back"), "{size:?}");
+            rig.changed_seen = false;
+            let point = placed(&rig.output, label).unwrap().0.center();
+            rig.play(touch_events::tap(point));
+            assert!(rig.changed_seen, "no persistence action at {size:?}");
+            assert_eq!(rig.gfx.left_handed_touch, enabled);
+        }
+        assert_eq!(rig.gfx, original);
+    }
+}
+
+#[path = "menu_motion_tests.rs"]
+mod motion_tests;
 
 #[test]
 fn settings_back_is_on_screen_with_no_scrolling_on_every_phone_size() {
@@ -242,6 +269,7 @@ fn settings_scrolls_and_keeps_back_reachable_on_a_desktop_window_of_every_size()
     for size in DESKTOP_SIZES {
         let mut rig = SettingsRig::new(size, None);
         assert!(screen_of(size).contains_rect(rig.window()), "the Settings window {:?} runs off the {size:?} screen", rig.window());
+        assert!(rig.on_screen("Large guide text"), "comfort options must be visible at {size:?}");
         assert!(rig.on_screen("Back"), "Back is not on the {size:?} screen: {:?}", texts(&rig.output));
         rig.scroll_to_end();
         assert!(rig.on_screen(&last), "the last line did not scroll into view at {size:?}: {:?}", texts(&rig.output));
@@ -278,6 +306,7 @@ struct PauseRig {
     confirm_creative: bool,
     difficulty: String,
     is_trial: bool,
+    size_notice: Option<String>,
     clicked: i32,
     output: egui::FullOutput,
 }
@@ -298,7 +327,7 @@ impl PauseRig {
 
     fn build(ctx: egui::Context, size: egui::Vec2, is_trial: bool, compact: bool) -> PauseRig {
         force_compact(&ctx, compact);
-        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), is_trial, clicked: -1, output: Default::default() };
+        let mut rig = PauseRig { ctx, size, confirm_quit: false, confirm_creative: false, difficulty: "normal".into(), is_trial, size_notice: None, clicked: -1, output: Default::default() };
         for _ in 0..4 {
             rig.frame(vec![]);
         }
@@ -310,7 +339,7 @@ impl PauseRig {
         let mut clicked = -1;
         let (cq, cc, diff, trial) = (&mut self.confirm_quit, &mut self.confirm_creative, &mut self.difficulty, self.is_trial);
         self.output = self.ctx.run(input, |ctx| {
-            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None, None);
+            clicked = draw_pause_menu(ctx, "The Workshop", cq, cc, diff, false, false, 1, trial, None, self.size_notice.as_deref(), None);
         });
         if clicked != -1 {
             self.clicked = clicked;
@@ -413,6 +442,24 @@ fn leave_labels() -> [String; 4] {
 }
 
 #[test]
+fn save_limit_guidance_wraps_without_displacing_retry_on_phones_and_tablets() {
+    for size in [SMALL_LANDSCAPE, SMALL_PORTRAIT, egui::vec2(1024.0, 768.0)] {
+        let mut rig = PauseRig::phone(size, false);
+        let warning = crate::save_headroom::Notice::refused(&[]).message();
+        rig.size_notice = Some(warning.clone());
+        for _ in 0..4 {
+            rig.frame(vec![]);
+        }
+        assert!(rig.on_screen(&warning), "warning clipped at {size:?}");
+        for label in leave_labels() {
+            assert!(rig.on_screen(&label), "{label:?} displaced at {size:?}");
+        }
+        rig.touch_tap("Save");
+        assert_eq!(rig.clicked, PAUSE_SAVE);
+    }
+}
+
+#[test]
 fn pause_keeps_the_sky_behind_a_full_backdrop_and_marks_the_selected_difficulty() {
     for size in [ONEPLUS_LANDSCAPE, PIXEL_LANDSCAPE, egui::vec2(768.0, 552.0), DESKTOP] {
         let mut rig = PauseRig::new(size, false);
@@ -488,6 +535,72 @@ fn a_phone_taps_save_and_quit_and_resume() {
         rig.reveal("Settings");
         rig.tap("Settings");
         assert_eq!(rig.clicked, PAUSE_OPEN_SETTINGS, "Settings at {size:?}");
+    }
+}
+
+#[test]
+fn phone_and_four_by_three_performance_controls_are_reachable_without_a_keyboard() {
+    use crate::play_timing::PlayTiming;
+    use web_time::{Duration, Instant};
+    for size in [egui::vec2(766.0, 336.0), SMALL_PORTRAIT, egui::vec2(640.0, 480.0), egui::vec2(480.0, 640.0)] {
+        let mut rig = PauseRig::phone(size, false);
+        rig.reveal_by_touch("Performance");
+        rig.touch_tap("Performance");
+        assert_eq!(rig.clicked, PAUSE_OPEN_PERFORMANCE);
+
+        let ctx = phone_ctx();
+        let frame = |timing: &mut PlayTiming, events| {
+            let input = egui::RawInput { screen_rect: Some(screen_of(size)), events, ..Default::default() };
+            let mut clicked = -1;
+            let output = ctx.run(input, |ctx| {
+                if let Some(action) = timing.route.panel(ctx).filter(|&action| action != -1) {
+                    clicked = action;
+                }
+            });
+            (output, clicked)
+        };
+        let tap = |timing: &mut PlayTiming, label: &str| {
+            let (out, _) = frame(timing, vec![]);
+            assert!(on_screen(&out, size, label), "{label} at {size:?} in {:?}", texts(&out));
+            let at = placed(&out, label).unwrap().0.center();
+            let mut clicked = -1;
+            for events in touch_events::tap(at) {
+                let (_, action) = frame(timing, events);
+                if action != -1 {
+                    clicked = action;
+                }
+            }
+            clicked
+        };
+        let mut timing = PlayTiming::default();
+        timing.route.inspect();
+        let (intro, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&intro, size, "Back"));
+        assert_eq!(tap(&mut timing, "Start 10 min run"), PAUSE_START_RUN);
+        timing.reset();
+        timing.route.start();
+        timing.route.display((2400, 1080), (1600, 720));
+        let now = Instant::now();
+        timing.frame(now);
+        timing.tick(Duration::from_millis(43), true);
+        timing.frame(now + Duration::from_millis(125));
+        timing.route.interrupt();
+        timing.route.inspect();
+        let (report, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&report, size, "New 10 min run"));
+        assert!(on_screen(&report, size, "Partial run · 0.125 s"));
+        assert_eq!(tap(&mut timing, "View 1 frame over 100 ms"), -1);
+        let (details, _) = frame(&mut timing, vec![]);
+        assert!(on_screen(&details, size, "Frames over 100 ms"));
+        assert!(on_screen(&details, size, "#1    0.000 s    125.000000 ms"));
+        // The controller's B button and Android Back also arrive here.
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default(),
+        };
+        frame(&mut timing, vec![escape]);
+        assert!(timing.route.open);
+        assert_eq!(tap(&mut timing, "Back"), -1);
+        assert!(!timing.route.open && !timing.route.running());
     }
 }
 
@@ -574,7 +687,7 @@ fn a_tall_window_keeps_the_pause_menu_as_it_was() {
 #[test]
 fn every_control_of_the_pause_menu_is_reached_by_a_touch_drag_on_every_phone_size() {
     for size in TOUCH_PHONES {
-        for label in ["Peaceful", "Controls", "Settings", "Your look", "Switch to Creative"] {
+        for label in ["Peaceful", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"] {
             let mut rig = PauseRig::phone(size, false);
             for leave in leave_labels() {
                 assert!(rig.on_screen(&leave), "{leave:?} is not on the {size:?} screen before any scrolling: {:?}", texts(&rig.output));
@@ -670,7 +783,7 @@ fn the_create_dialog_claims_no_online_saving() {
         for _ in 0..3 {
             let input = egui::RawInput { screen_rect: Some(screen_of(egui::vec2(1280.0, 2400.0))), ..Default::default() };
             output = ctx.run(input, |ctx| {
-                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace);
+                let _ = draw_create_dialog(ctx, "", "", &mut creative, &mut commands, &mut world_type, &mut ground, &mut water, &mut time_lock, &mut mobs, &mut pace, false);
             });
         }
         let seen = texts(&output);
@@ -690,10 +803,10 @@ fn settings_reach(rig: &mut SettingsRig, label: &str) {
         if rig.on_screen(label) {
             return;
         }
-        rig.frame(wheel(at, -30.0));
-        for _ in 0..4 {
-            rig.frame(vec![]);
-        }
+        // The extra touch setting can put the first slider just below
+        // the fold. Let the wheel finish scrolling before measuring what
+        // the next, independent finger gesture moves.
+        rig.play(vec![wheel(at, -30.0)]);
     }
     panic!("{label:?} never came on screen at {:?}: {:?}", rig.size, texts(&rig.output));
 }
@@ -988,7 +1101,7 @@ impl HostingRig {
                 let seen = drawn.intersect(ui.clip_rect());
                 panel = (seen.is_positive()).then_some(seen);
             };
-            let c = draw_pause_menu(ctx, "The Workshop", &mut cq, &mut cc, &mut diff, false, false, 1, false, None, Some(&mut draw));
+            let c = draw_pause_menu(ctx, "The Workshop", &mut cq, &mut cc, &mut diff, false, false, 1, false, None, None, Some(&mut draw));
             if c != -1 {
                 clicked = c;
             }
@@ -1009,7 +1122,7 @@ impl HostingRig {
     /// 260 x 42 button, the difficulty buttons in a 60 x 30 one), cut to what clips it.
     fn buttons(&self) -> Vec<(String, egui::Rect)> {
         let mut labels: Vec<String> = leave_labels().to_vec();
-        labels.extend(["Peaceful", "Easy", "Normal", "Hard", "Controls", "Settings", "Your look", "Switch to Creative"].map(String::from));
+        labels.extend(["Peaceful", "Easy", "Normal", "Hard", "Controls", "Settings", "Your look", "Performance", "Switch to Creative"].map(String::from));
         labels
             .into_iter()
             .filter_map(|label| {
@@ -1202,20 +1315,58 @@ impl<F: FnMut(&egui::Context)> CardRig<F> {
 #[test]
 fn controls_field_guide_scrolls_with_the_table_and_got_it_stays_tappable() {
     let bindings = crate::keybindings::Bindings::defaults();
-    for size in CARD_SIZES {
+    for (size, large) in CARD_SIZES.into_iter().flat_map(|size| [(size, false), (size, true)]) {
         let mut dismissed = false;
         let mut rig = CardRig::new(size, |ctx| {
-            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings);
+            dismissed |= crate::controls::show_controls_card(ctx, crate::controls::ControlsLayout::Touch, &bindings, None, large);
         });
         let button = rig.centre("Got it");
         assert!(button.y < size.y * 0.25);
-        rig.centre("Left thumb stick");
+        rig.centre("Thumb stick");
         rig.tap("Survival field guide");
-        rig.centre("Gather wood, make a crafting table and tools, then find stone and food.");
-        rig.reach_bottom("Chat button (top left)", "Got it");
+        let first = "Gather wood, make a crafting table and tools, then find stone and food.";
+        rig.centre(first);
+        let font = rig.output.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == first => Some(t.galley.job.sections[0].format.font_id.size),
+            _ => None,
+        });
+        assert_eq!(font, Some(if large { 21.0 } else { 15.0 }));
+        rig.reach_bottom("Chat button", "Got it");
         rig.tap("Got it");
         assert!(dismissed, "the pinned button did not dismiss Controls at {size:?}");
     }
+}
+
+#[test]
+fn large_controls_card_pages_in_both_directions_with_the_keyboard() {
+    let keys = crate::keybindings::Bindings::defaults();
+    let ctx = egui::Context::default();
+    crate::egui_integration::configure_style_for(&ctx, false);
+    let size = egui::vec2(580.0, 320.0);
+    let frame = |key: Option<egui::Key>| {
+        let events = key.into_iter().flat_map(|key| [true, false].map(|pressed| egui::Event::Key {
+            key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::NONE,
+        })).collect();
+        ctx.begin_pass(egui::RawInput { events, screen_rect: Some(screen_of(size)), ..Default::default() });
+        let dismissed = crate::controls::show_controls_card(&ctx, crate::controls::ControlsLayout::Keyboard, &keys, None, true);
+        let out = ctx.end_pass();
+        (dismissed, out)
+    };
+    for _ in 0..5 {
+        assert!(!frame(None).0);
+    }
+    let first = "Survival field guide";
+    assert!(on_screen(&frame(None).1, size, first));
+    for _ in 0..6 {
+        let (closed, out) = frame(Some(egui::Key::PageDown));
+        assert!(!closed && on_screen(&out, size, "Got it"));
+    }
+    assert!(!on_screen(&frame(None).1, size, first));
+    for _ in 0..8 {
+        assert!(!frame(Some(egui::Key::PageUp)).0);
+    }
+    assert!(on_screen(&frame(None).1, size, first));
+    assert!(frame(Some(egui::Key::Enter)).0);
 }
 
 #[test]
@@ -1229,7 +1380,7 @@ fn create_actions_are_reachable_above_the_normal_and_blank_canvas_forms() {
             let mut rig = CardRig::new(size, |ctx| {
                 match draw_create_dialog(
                     ctx, "Orchard", "4321", &mut creative, &mut commands, &mut kind,
-                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace, false,
                 ) {
                     DialogResult::Confirm(name, seed) => {
                         assert_eq!((name.as_str(), seed.as_str()), ("Orchard", "4321"));
@@ -1249,6 +1400,61 @@ fn create_actions_are_reachable_above_the_normal_and_blank_canvas_forms() {
             assert!(action == if world == "flat" { PanelAction::Dismiss } else { PanelAction::Confirm });
             assert_eq!(kind, world, "a drag selected a different world type");
             assert_eq!((creative, commands, mobs, depth, pace), (false, true, false, 3, 2));
+        }
+    }
+}
+
+#[test]
+fn millrace_can_be_selected_with_a_finger_without_replacing_a_typed_seed() {
+    for size in CARD_SIZES {
+        let mut kind = String::from("normal");
+        let (mut ground, mut time) = ("grass".to_owned(), "cycle".to_owned());
+        let (mut creative, mut commands, mut mobs, mut depth, mut pace) = (false, false, true, 3, 2);
+        for (choice, expected) in [
+            (crate::millrace::NAME, crate::millrace::OPTION),
+            ("Normal", "normal"),
+            (crate::millrace::NAME, crate::millrace::OPTION),
+            ("Creative", "normal"),
+        ] {
+            let mut confirmed = false;
+            let fixed_seed = kind == crate::millrace::OPTION;
+            let mut rig = CardRig::new(size, |ctx| {
+                if let DialogResult::Confirm(name, seed) = draw_create_dialog(
+                    ctx, "Valley", "4321", &mut creative, &mut commands, &mut kind,
+                    &mut ground, &mut depth, &mut time, &mut mobs, &mut pace, false,
+                ) {
+                    assert_eq!((name.as_str(), seed.as_str()), ("Valley", "4321"));
+                    confirmed = true;
+                }
+            });
+            if fixed_seed {
+                rig.centre("Fixed for Millrace Crossing");
+                assert!(!rig.visible("4321"));
+            } else {
+                rig.centre("4321");
+            }
+            // These rows are half way down the form. A fling to the end
+            // can skip them altogether on a short phone. Pause before lift.
+            for _ in 0..15 {
+                if rig.visible(choice) {
+                    break;
+                }
+                let from = egui::pos2(size.x * 0.5, size.y * 0.7);
+                let to = from - egui::vec2(0.0, 52.0);
+                let mut drag = touch_events::drag(from, to, 10);
+                let lift = drag.pop().unwrap();
+                drag.extend(std::iter::repeat_n(Vec::new(), 10));
+                drag.push(lift);
+                rig.play(drag);
+                rig.centre("Create & Play");
+            }
+            rig.tap(choice);
+            rig.tap("Create & Play");
+            assert!(confirmed);
+            assert_eq!(kind, expected, "{size:?} {choice}");
+            assert_eq!(creative, choice == "Creative");
+            assert!(!commands);
+            assert_eq!(pace, 2);
         }
     }
 }

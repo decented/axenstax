@@ -93,11 +93,11 @@ pub fn hosting_toast(access: &HostAccess, code: &str, has_relays: bool) -> Strin
             .to_string();
     }
     if !has_relays {
-        return "Hosting on your network. Friends on the same Wi-Fi pick this world under Join Game."
+        return "Hosting on your network. Friends on the same Wi-Fi pick this world under Play together."
             .to_string();
     }
     format!(
-        "Hosting on your network. Friends on the same Wi-Fi pick this world under Join Game; \
+        "Hosting on your network. Friends on the same Wi-Fi pick this world under Play together; \
          the room code is {code} (pause to see it again). Share it only with people you know."
     )
 }
@@ -227,12 +227,12 @@ mod tests {
     fn toasts_name_the_address_or_the_problem() {
         let a = HostAccess { addresses: vec![ip(192, 168, 1, 23)] };
         let t = hosting_toast(&a, "KMT RWX", true);
-        assert!(t.contains("KMT RWX") && t.contains("Join Game"), "got {t}");
+        assert!(t.contains("KMT RWX") && t.contains("Play together"), "got {t}");
         let none = HostAccess { addresses: vec![] };
         assert!(hosting_toast(&none, "KMT RWX", true).contains("no network connection"));
         // No relays: the code can't be used, so the toast leaves it out.
         let no_relays = hosting_toast(&a, "KMT RWX", false);
-        assert!(!no_relays.contains("KMT RWX") && no_relays.contains("Join Game"), "got {no_relays}");
+        assert!(!no_relays.contains("KMT RWX") && no_relays.contains("Play together"), "got {no_relays}");
 
         let f = host_failure_toast("port 7700 is already in use.");
         assert!(f.contains("already in use") && f.contains("solo play"), "got {f}");

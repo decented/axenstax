@@ -11,6 +11,37 @@ use crate::chunk::CHUNK_SIZE;
 use crate::mesh::build_chunk_meshes;
 use crate::world::World;
 
+/// The one-cell neighbourhood of an edit can touch up to seven other
+/// sections. Without contact shading only face neighbours need refreshing.
+/// Use the same rule for player edits, received changes and simulation.
+pub(crate) fn mesh_seams(
+    (x, y, z): (i32, i32, i32),
+    corners: bool,
+    mut visit: impl FnMut((i32, i32, i32)),
+) {
+    let cs = CHUNK_SIZE as i32;
+    let offset = |v: i32| match v.rem_euclid(cs) {
+        0 => -1i32,
+        edge if edge == cs - 1 => 1,
+        _ => 0,
+    };
+    let (dx, dy, dz) = (offset(x), offset(y), offset(z));
+    if (dx, dy, dz) == (0, 0, 0) {
+        return;
+    }
+    let (cx, cy, cz) = World::block_to_chunk(x, y, z);
+    for i in dx.min(0)..=dx.max(0) {
+        for j in dy.min(0)..=dy.max(0) {
+            for k in dz.min(0)..=dz.max(0) {
+                let axes = i.abs() + j.abs() + k.abs();
+                if axes == 1 || (corners && axes > 1) {
+                    visit((cx + i, cy + j, cz + k));
+                }
+            }
+        }
+    }
+}
+
 /// Task 8 — a companion wolf's `AttackTarget` reach. Loosely mirrors
 /// `HOSTILE_MELEE_RANGE` in combat.rs (the same "close enough to bite"
 /// distance mobs use against players).
@@ -303,31 +334,7 @@ impl super::GameState {
         self.renderer.upload_chunk((cx, cy, cz), &meshes);
         self.dirty_mesh_chunks.remove(&(cx, cy, cz));
 
-        let cs = CHUNK_SIZE as i32;
-        let lx = bx.rem_euclid(cs);
-        let ly = by.rem_euclid(cs);
-        let lz = bz.rem_euclid(cs);
-
-        // Boundary neighbours: hidden-face culling on the seam may have changed,
-        // but it's not visually urgent — defer to the budgeted pass.
-        if lx == 0 {
-            self.mark_chunk_dirty((cx - 1, cy, cz));
-        }
-        if lx == cs - 1 {
-            self.mark_chunk_dirty((cx + 1, cy, cz));
-        }
-        if ly == 0 {
-            self.mark_chunk_dirty((cx, cy - 1, cz));
-        }
-        if ly == cs - 1 {
-            self.mark_chunk_dirty((cx, cy + 1, cz));
-        }
-        if lz == 0 {
-            self.mark_chunk_dirty((cx, cy, cz - 1));
-        }
-        if lz == cs - 1 {
-            self.mark_chunk_dirty((cx, cy, cz + 1));
-        }
+        mesh_seams((bx, by, bz), self.registry.contact_shading(), |pos| self.mark_chunk_dirty(pos));
     }
 
     /// Spec 30 bugfix — every chunk within the lighting BFS blast radius
@@ -458,6 +465,24 @@ mod tests {
     use crate::combat::Health;
     use crate::entity::{self, Velocity};
     use crate::mob::MobType;
+
+    #[test]
+    fn contact_shading_queues_only_sections_that_can_sample_the_edit() {
+        let collect = |cell, shade| {
+            let mut v = Vec::new();
+            mesh_seams(cell, shade, |s| v.push(s));
+            v.sort();
+            v
+        };
+        assert!(collect((4, 6, 7), true).is_empty());
+        assert_eq!(collect((4, 6, -1), true), [(0, 0, 0)]);
+        assert_eq!(collect((0, 6, -1), true), [(-1, 0, -1), (-1, 0, 0), (0, 0, 0)]);
+        assert_eq!(collect((-16, 31, 15), false), [(-2, 1, 0), (-1, 1, 1), (-1, 2, 0)]);
+        assert_eq!(collect((-16, 31, 15), true), [
+            (-2, 1, 0), (-2, 1, 1), (-2, 2, 0), (-2, 2, 1),
+            (-1, 1, 1), (-1, 2, 0), (-1, 2, 1),
+        ]);
+    }
 
     /// Task 8 — a wolf 5 blocks from its Brigand target should steer toward
     /// it (velocity direction, not just magnitude) even though it's out of

@@ -64,7 +64,8 @@ quick first-five-minutes summary.
 - **[Sawmill and Stone Mill](sawmill-and-stone-mill.md)** — build, power and place both mills
 - **[Places and the Turn](places.md)** — pace, short and plentiful, and food that fills more in a place that has plenty
 - **[The Hearth](the-hearth.md)** — found a place with a Hearth and read its window
-- **[Great Works: the Lighthouse and the Station](great-works.md)** — raise a big build with your place, stage by stage, and what the Lighthouse and the Station give
+- **[Great Works](great-works.md)** — raise a Lighthouse, open more lines at a Station, build a Library in a world that stays on or use an Aqueduct to water a neighbour’s fields
+- **[Keeps and Worlds That Stay On](keeps.md)** — worlds that keep running when their owner is away: what a Keep is, and what you can set up today
 - **[Quiet nights](quiet-nights.md)** — what a Hamlet changes about monsters, raids and coming back at the Hearth
 - **[Guests and People of a Place](guests-and-people-of-a-place.md)** — who is of a place, how a guest becomes one, the Welcome, and what a place spares
 - **[The Tally](the-tally.md)** — the off-by-default grown-ups' panel
@@ -76,6 +77,7 @@ quick first-five-minutes summary.
 - **[Trade Value & the In-Game Economy](trade-value.md)** — the complexity ladder, server economy modes, the Genesis Block
 - **[Game Modes](game-modes.md)** — Survival vs Creative
 - **[World Creation & Spawn](world-creation-and-spawn.md)** — picking where to start
+- **[Millrace Crossing](millrace-crossing.md)** — mend a bridge, turn the wheel and decide where the cart should go
 - **[Moving Your Worlds](cloud-and-stash.md)** — save a world to a file, bring worlds in, and take your browser worlds to the desktop app (`.axeworld` / `.axeprofile`)
 - **[Maps & Coordinates](maps-and-coords.md)** — reading your F3 position and finding your way
 - **[Chat & Commands](chat-and-commands.md)** — the in-game console and `/` commands

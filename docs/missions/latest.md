@@ -1,34 +1,34 @@
-# Axe'n'Stax playtest missions for build 0.5.5
+# Axe'n'Stax playtest missions for build 0.6.0
 
-## A station, a book and a new kind of world
+## A broken bridge, a gift of water and a room full of ideas
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.5.5** at the foot of **Esc → Settings** (it reads **AxeNStax v0.5.5**), on every computer and phone that plays. **0.5.5 can't play with 0.5.1**: every computer and phone in the game needs 0.5.5.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.0**), on every computer that plays. **0.6.0 can't play with 0.5.5 or anything older**: every computer, phone and server in the game needs 0.6.0.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
 **Chatty**, take that handoff in whatever words the tester uses. Answer straight away with the opening line of the first unfinished episode, then give the tester a moment to act. Everything below marked **Co-host only** is for you: use it to answer questions and to keep notes. Never read it out as a list, never turn it into a checklist, and never quiz the tester.
 
-**What this build brings.** A ready-made **Railway Station** Plan: draw it at a Drafting Table and the game builds a whole country station, with its Gate Arch, track and lamp already laid right. Plans now keep which way **stairs and doors** face. **Books and quills** to write in and sign. **Clearer, bluer water.** New worlds grow on **new terrain**: fewer, clumped trees, open meadows and villages in clearings. Riding the line is smoother: you arrive at the lamp and stay in your seat until you jump out.
+**What this build brings.** A new place to start, **Millrace Crossing**, with a broken bridge and a wheel that isn't turning. Two new Great Works for a Town: an **Aqueduct**, which helps the neighbours, and a **Library**, where people leave drawings for others. Two people on **one sofa** can raise a full Great Work together, each with a controller. Underneath it all is one idea. When a place has plenty, people get their time back, and then somebody has to decide what's worth doing. Ideas can travel anywhere. Materials stay home.
 
 ---
 
 ## Test-world shortcuts
 
-For a quick go at building the arch without the mining, make a separate test world (Survival, commands on) and type these in chat (**T** or **/**). Keep commands off in the real worlds.
+Episodes 1 and 2 need no commands at all. For a quick go at a Great Work, make a **separate** test world: **Survival**, pace **Sprint**, **Commands** on. Press **/** and type. Keep commands off in the real worlds.
 
 | Command | What it does |
 |---|---|
-| `/gm c` | Creative: fly, and every block to hand |
-| `/gm s` | Back to Survival |
-| `/give gate_arch` | One Gate Arch |
-| `/give signal_lamp` | One Signal Lamp |
-| `/give track 32` | 32 Track (enough for a run-up and a few spare) |
-| `/give cart` | One Wood Cart |
-| `/give blueprint_paper 9` / `/give drafting_stamp` / `/give drafting_table` | What you need to capture a Plan |
-| `/time set day` | Daytime (a Plan only develops in daylight) |
-| `/give station_plan` | The Railway Station Plan |
+| `/gm c` then `/gm s` | Creative to build quickly, then back to Survival. **A place stands still in Creative, so always come back to `/gm s`** |
+| `/time set day` | Daytime |
+| `/give hearth` | A Hearth, to start a place |
+| `/give wheat_stage_3 16` | 16 grown wheat. Also `carrot_stage_3`, `potato_stage_3`, `corn_stage_3`. They stand on `/give tilled_soil 64` |
+| `/place cow` | A cow that stays. Also `pig`, `sheep`, `chicken` |
+| `/give sawmill` / `stone_mill` / `bloomery` / `gas_works` | The four machines |
+| `/give lever 10` / `/give chest 16` / `/give coal 64` | Power, boxes and fuel for them |
+| `/give cornerstone` / `/give keystone 2` | To begin a Great Work, and its two special stones |
+| `/give sandstone 64` / `/give glass 64` / `/give wallpaper_blue 35` | What a Town still needs you to bring for the Aqueduct |
 
-Press **Tab** to finish an item name.
+One command gives 64 at most. Press **Tab** to finish an item name.
 
 ---
 
@@ -38,110 +38,187 @@ Press **Tab** to finish an item name.
 
 | Episode | Needs | Time |
 |---|---|---|
-| 1. The Station | One computer. Creative is quick; Survival needs a lot of blocks | 10 minutes in Creative; several sittings in Survival |
-| 2. All aboard | **Two computers**, a friend playing at the other one | 20 to 30 minutes |
-| 3. A book of our own | One computer | 15 minutes, plus a cow for leather |
-| 4. A brand-new world | One computer | As long as they like |
+| 1. The broken bridge | One computer, a new world | One evening |
+| 2. Wake the wheel | The same world | 20 to 30 minutes |
+| 3. The long way to plenty | The same world, at the Sprint pace | Several sittings. At least 50 minutes of play after the machines are in, and often nearer two hours |
+| 4. Water for the neighbours | A Town. **Best with two people on one sofa and two controllers** | 45 minutes, or longer alone |
+| 5. The room full of ideas | A Town, a grown-up to start a server, and the tester signed in | 20 minutes of setup off camera, then one or two sittings |
 | Free play | Anything | As long as they like |
 
-**There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day in the same world: the arch, its line, the track and the carts are saved with the world. Even a tester who stops while visiting a friend's world can come home another day (Episode 3).
+**Co-host only: the first session.** Nobody has played this build yet, so start with the parts everybody will meet. Go in this order and stop whenever the tester has had enough.
 
-**Co-host only: the railway needs two computers.** State it plainly at setup. Both computers run the **desktop app 0.5.5**, each **signed in** with its own Signet persona, and the two personas are **in each other's friends list**. If there is no second computer and friend today, do Episodes 1, 3 and 4, and save Episode 2 for another day.
+1. **Episode 1**, alone or with two on the sofa. Leave the world with **Save and Quit** once, open it again, and look for the bridge and the chest as they were left.
+2. **Episode 2**, in the same world. The wheel, the lamp and the cart are the things to watch.
+3. **A second player on the sofa**, any time. Both open a window at once, such as their bags, each with their own controller. Each pad should move only its own gold frame.
+4. **Free play**, whatever they fancy.
 
-**Getting the two computers ready (once, off camera).** Read this to the grown-up if they ask.
-1. On each computer: lobby → **Friends & servers**. Your own address (an `npub`) is at the top of the Friends column with a **Copy** button.
-2. Each player adds the other: **Add a friend**, paste the other's address, **Add**. Added both ways, they are each other's **Kith**.
-3. Then each player visits the other's world once, in that order (friends first, then the visit). The friend opens a world, presses **Host online** and sends the invite link privately; the tester pastes it into **Add a friend**. Then swap round. After this the game knows how to reach each of them, **Join** works with no link, and the lamps can go green.
-4. If a grown-up looks after Axe'n'Stax on either computer (grown-up controls are set up there), that grown-up must say yes to the friend on their grown-ups page, and must not have turned **railway travel** off.
+Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those for another day. If the game closes by itself, or a world doesn't come back as it was left, stop there: write down what was happening and the time, leave that world alone and tell the grown-up. Never read this out as a list.
 
-**Co-host only: links and codes stay off camera.** Invite links and addresses are sent privately between the grown-ups or players, never read out or shown on the recording.
+**There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day. The bridge, the fields, the machines, the place's progress and a half-built Great Work are all saved with the world. A place holds still while nobody is in it, so nothing is lost by being away.
+
+**Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
+
+**Co-host only: the second player.** Player 1 can use the mouse and keyboard or a pad. Another player picks up another controller and presses **A** (cross on a PlayStation pad), and the screen splits. They don't need to sign in. Each person has their own bag, their own windows and their own gold frame.
+
+**Co-host only: addresses stay off camera.** A server's address is typed in by the grown-up. It's never read out or shown on the recording.
 
 ---
 
-## Episode 1 — The Station
+## Episode 1: The broken bridge
 
-**Opening line.** "Last time we built a gate out of bare blocks. Today we build a proper station: platform, waiting room, the lot."
+**Opening line.** "We've come down to a river. There's a fire in the bothy, a cart sitting on the rails, and a bridge that stops halfway. Nobody's said we have to fix it."
 
-1. **A Drafting Table** (a papyrus sheet and 3 planks in a square). Use it and open **Ready-made Plans**. The **Railway Station** is there. Press **Draw**: it costs **1 Blueprint Paper** (nothing in Creative).
-2. **Find a spot.** It needs flat, open ground about **8 blocks wide and 20 long**, and **10 high**. Clear, flat grass is easiest.
-3. **Place it.** Hold the Plan, right-click, choose **Place in world**. A ghost shows the station. **Q** and **E** turn it. Green means it fits; left-click to confirm.
-4. **Build it.** In Creative, choose **Build it automatically** and watch it go up. In Survival with everything in the bag, the same. Without everything, the game makes it a **build guide**: a ghost with a "Go and gather" list.
-5. **Set the line.** Use the Gate Arch in the station's front (right-click), and under **Set a line** pick the friend. Put a **Wood Cart** on the track by the lamp.
+**Make the world.** **Create New World → Survival**. Under **World type** pick **Millrace Crossing**. Pick the pace **Sprint** ("An evening. Things change fast."): it can't be changed later, and Episode 3 needs it to fit into a few sittings. Then **Create & Play**.
 
-**What success looks like.** A small country station: an arch with two towers, a platform with benches under a pitched roof, a waiting room with a door and a ticket desk, and the lamp lit beside the track. The stairs, benches and door all face the right way, whichever way it was turned.
+1. **Look in the bothy.** The chest under the orange light has **10 oak planks, 6 track, a stone pickaxe, 2 bread and a fishing rod**. That's everything. Where the planks go is the whole story of the evening.
+2. **Get across, or don't.** There are three ways to go about it:
+   - **A quick footbridge:** **2 boards** end to end in the middle, just left of the rails. Aim at the edge of a board to add the next.
+   - **A proper wide walk:** **5 more boards** fill the ragged left edge, and another strip under the rails takes the **2 missing pieces of track**.
+   - **The old steps:** on the left bank, down the pale stones past the reeds. **3 blocks** from the lowest step close the gap to the landing. Leave the gap open and it's the best fishing spot on the river.
+3. **Find the torn sail.** Go through the doorway beside the fire and turn left down the steps, to the pier. A red sail has a strip of white across it and a piece missing. The hatch in the middle of the walkway opens with an empty hand and **Use**, and drops you two blocks to the beach.
 
-**Co-host only: what it costs in Survival.** 528 blocks. The big ones: **160 cobblestone, 103 oak planks, 72 spruce stairs, 50 stone, 34 spruce planks, 19 gravel, 17 Track** (so **13 iron ingots** for track and arch), plus 1 Gate Arch, 1 Signal Lamp, 1 spruce door, 10 glass panes and 9 lanterns. That's a long project; in Survival it's fine to build part of it and carry on another day. A place where materials are plentiful makes some of it free.
+**What success looks like.** They're standing somewhere they couldn't reach before, by a route they chose. If they left the bridge broken and went fishing, that counts.
+
+**Co-host only: mending the sail, if they want to.** It takes cloth and a colour. On the way to the pier there are beds of hemp and poppies. One hemp plant has gone grey with blight. Pull it out before it spreads to its neighbour, which takes about 45 seconds. **4 Hemp Fibre** in a square make 1 Canvas, **1 poppy** makes Red Dye, and dye above canvas above a stick makes the sail. A new crop beside the water ripens in about 15 seconds of daylight.
 
 **Co-host only: if it does not work.**
-- The ghost stays red: the ground isn't flat, something's in the way, or someone is standing inside it. Every column needs solid ground at the same level.
-- The lamp stays dark after building: something has been put in the two cells under the arch, or the track has been changed. If the tester uses the arch, it lists what's wrong.
-- "No line runs from this arch yet.": step 5 hasn't happened; that's normal.
+- "I've run out of planks": 10 is one short of doing everything once sticks are made for the sail. One log makes 4 more.
+- The cart won't cross: both missing track pieces have to be down, with a board under each.
+- The world doesn't look like this: the **World type** was left on Normal. Make another one.
 
 ---
 
-## Episode 2 — All aboard (two computers)
+## Episode 2: Wake the wheel
 
-**Opening line.** "We've got a station. Our friend's got one too. Time for the first proper journey."
+**Opening line.** "Hear that? No? That's the problem. There's a great big wheel up on that bank and it isn't turning. Let's go and wake it up."
 
-This is the ride from last time, smoother. The friend builds a station (or an arch) too, sets its line to the tester, opens their world and presses **Host online**.
+1. **Free the water.** Climb the right bank to the wheel under the steep slate roof and look down into the channel. A **single cobblestone** is holding the spring back. Break it. Water runs, the wheel turns, the lamp above it lights, and a cable carries the power down into the cutting.
+2. **Watch it work.** Down the steps, the chest **on top of the Stone Mill** gets **1 cobblestone about every 5 seconds**. Leave the natural rock under the mill where it is.
+3. **Send the cart somewhere.** At the far end of the bridge there's a pale board on each side of the last rail. Track on the **left** board takes the cart to the fishing landing. Track on the **right** takes it to the loading bay above the mill. Both, or neither, and it stops at the fork. With an **empty hand**, press **Use** on the rail under the cart to ride. **Holding something** sends the cart off alone.
+4. **Start a home.** Wait about **40 seconds** for **8 cobblestone**, put them round a **campfire** on a crafting table, and that's a **Hearth**. Place it near the bothy. From now on the 144 by 144 blocks round it are **a place**, and it has a name for itself: Wild.
 
-1. At the tester's station: empty hand, stand at the **lamp's end** of the track, face the arch, right-click the cart. It rolls to the arch.
-2. The tester's world is saved, "Riding the line to …" shows, and they roll out of the friend's arch **still in the cart**. The cart **stops at the friend's lamp** and the tester stays in their seat.
-3. **Jump** to get out of the cart.
-4. Play together. To go home, get back in the cart at the friend's lamp and ride into their arch.
+**What success looks like.** The wheel turning, the lamp lit, a cart going where they decided, and a Hearth window that says what this place is short of.
 
-**What success looks like.** In the friend's world, sitting in a cart by the lamp, not on foot, and not stuck somewhere odd. Home again the same way.
+**Co-host only: what to know.** The campfire for the Hearth is crafted: **3 logs in the middle row and 6 sticks round them**. The bothy's own campfire can stay put. Carts pick up from the box beside their starting rail and unload into the box beside the last one, if there's room. Nobody has to use them: the shelter, the mill and the landing are all walkable.
 
 **Co-host only: if it does not work.**
-- "Start from the lamp to ride the line.": the tester got in partway along. Walk to the lamp end and try again.
-- "Jump to get out of the cart.": that's the hint for leaving the seat after arriving.
-- Everything else (red lamp, "didn't answer", "The line closed. Your world is saved."): the notes from last time still hold. The friend must be online with the world hosted, both must be each other's friends, and both computers' **Your relays** lists must share a relay.
+- The mill has stopped: look at it. **No power** means the wheel isn't turning or the cable has been broken. **Resting** means its chest is full, which is fine.
+- "This land is claimed.": a village or another Hearth is too close. Move along the bank and try again.
 
 ---
 
-## Episode 3 — A book of our own
+## Episode 3: The long way to plenty
 
-**Opening line.** "Every station needs a timetable. Let's make a book and write one."
+This one is for several days. Play it in whatever bits they like.
 
-1. **A Book:** 3 Papyrus Sheets over 1 Leather at a crafting table.
-2. **A Book and Quill:** the Book, a Feather and an Ink Sac (or Black Dye) in one row.
-3. Hold it and right-click. Write: a timetable, a story, a map of the line. **<** and **>** turn the pages. Press **Done** to keep the words.
-4. To finish it: type a **title** and press **Sign**. It becomes a **Written Book** that anyone can read and nobody can change.
-5. Leave it somewhere in the station for visitors: in a chest in the waiting room, or in an item frame by the ticket desk.
+**Opening line.** "Right now every plank costs a tree. One day this whole valley will have so much that building here costs nothing. Let's find out what you'd do with that."
 
-**What success looks like.** A signed book with the tester's title, and "Written by" their name when it's opened.
+The Hearth says what the place is waiting for. It climbs a step at a time, **Food, Wood, Stone, Iron, Air**, and only while somebody is standing in it.
+
+1. **Food → Camp.** Plant **16 or more** of each kind you grow: wheat, carrots, potatoes, corn. Three kinds can be enough at Sprint and four is comfortable. A campfire or furnace within **8 blocks** of a chest with food in it counts as a kitchen. Two cows, sheep, pigs or chickens help as well. At Camp, food fills you half as much again.
+2. **Wood → then Stone → Hamlet.** A **Sawmill** needs power, a chest below it and **4 trees or saplings of one kind within 6 blocks**. The valley's own Stone Mill already counts; add one or two more on natural rock with a chest on top. Once Wood is Plentiful, **planks and logs placed here cost nothing**. Then stone does the same.
+3. **Iron → Village.** A **Bloomery** within 16 blocks of a Stone Mill, fuel in a chest on top, a chest below, and power. Two is usually right at Sprint.
+4. **Air → Town.** A **Gas Works** with fuel in a chest on top, and power. The first charge takes about 100 seconds. One can be enough at Sprint; build two to be sure.
+
+A **Lever** (a stick on a cobblestone) next to a machine and switched on is all the power it needs.
+
+**What success looks like.** The moment they place a block and the number in their hand doesn't go down. Watch what they do next: that's the episode. After that, the Hearth's title reads **Town**.
+
+**Co-host only: how long it really takes at Sprint.** From a planted field to a Town is roughly **50 minutes to 1 hour 40 of play** with somebody in the place, once the machines are running. About 12 minutes each for Food and Wood, 18 for Stone, 24 for Iron and 30 for Air with just enough supply, and half that with twice as much as it needs. Building the machines is on top. The Hearth says **"Give this place time as you play."** when nothing more is needed. That's the cue to go fishing, build something silly or come back tomorrow.
+
+**Co-host only: if it does not work.**
+- Nothing is moving: check the pause menu says Survival. In Creative a place stands still.
+- "This place has gone quiet.": it has been stripped bare. Plant trees and crops and it wakes up while someone is there.
+- The Sawmill won't cut: it needs four of one kind of tree near it and room in the chest for a whole tree.
+- A step is short even with everything built: each machine has to have made something, or be full and ready with the power on.
+- They want the Great Work today: use a separate test world and the shortcuts at the top. The waiting is the same 50 minutes or more, so start it before recording.
+
+---
+
+## Episode 4: Water for the neighbours
+
+**Opening line.** "We've got plenty. So here's a strange idea: let's build the biggest thing we've ever built, and give what it does to somebody else."
+
+An **Aqueduct**: three stone arches with a glass channel on top. It does nothing at all for the Town that builds it. Other settlements nearby need a quarter less Food to thrive.
+
+1. **Pick the ground.** A dry, level patch **25 blocks east to west and 11 north to south**, at least 2 blocks above the sea and inside the place. Put the **Cornerstone** in the middle: 4 cobblestone round 1 Blueprint Paper. **Sneak and Use** opens its window, which says what the ground needs.
+2. **Choose the Aqueduct**, then **Build the footings**. In a Town the stone and wood cost nothing, so over the whole build they only need to bring **64 sandstone, 60 glass and 35 Blue Wallpaper**. The place's builders put it up while you watch.
+3. **Build the arcade**, then set the **2 Keystones**. Stand on the south side facing the middle arch and look just above the sandstone, left and right. **One player sets one, the other player sets the other.**
+4. **Build the channel**, then **raise it together**: both stand within **12 blocks** and **hold Use on the Cornerstone**. On a controller, Use is the **left trigger**.
+5. **Walk along the top.** Go round to the north side and up the steps at either corner. You can walk on the blue water.
+
+**What success looks like.** The lamp lights, a plaque appears with a home player's part in it, and two people on one sofa did it. Then the best bit: go **144 blocks** due east, west, north or south of the first Hearth, place a new Hearth on open land, and open it. It says **"A neighbour's Aqueduct waters this place. It needs less Food to thrive while someone is here."**
+
+**Co-host only: using a controller in these windows.** Press a direction on the **D-pad** and a gold frame appears on a button. **A** presses it, the **right stick** scrolls and **B** closes. **R3** (press the right stick in) is sneak: press it once to turn it on and again to turn it off. Nothing is framed until the D-pad is touched. Each player's pad only works their own window.
 
 **Co-host only: what to know.**
-- Signs and books follow the same rules as typed chat on that computer. If a grown-up has turned typed chat off, the game says "Writing is off on this computer." That's working as meant; don't help get round it.
-- A book can only be written in a world on the tester's own computer, not while visiting a friend ("Signs and books are written on the host's own screen.").
-- If a guest who isn't signed in is playing split screen, nobody on that screen can write.
-- A friend visiting by the railway sees the book, but its pages stay on the computer where it was written.
-- If a grown-up gets a copy of the tester's chat, they get a copy of what's written too, when the tester presses **Done** or **Sign**.
+- A Keystone is 4 cobblestone, any dye, and a copper ingot, an amethyst or a diamond. Blue Wallpaper is 1 Papyrus Sheet and 1 Blue Dye, which makes 3; cornflowers make Blue Dye. Twelve lots make 36.
+- **With two people** it's a full Aqueduct: it reaches settlements up to **256 blocks** off, east or west and north or south, counted between the two centres. **Alone** it's a lesser one, reaching **192**. Both count.
+- **Alone**, set the first Keystone. Then wait for a villager's hand, which can come with a new day while the place is lively: up to **20 minutes** of play. The Raise takes another hand, so another wait. Good time for Episode 1's fishing.
+- Breaking the Cornerstone in the first stage gives up the Work. After that it can't be called off.
+- The second player on the sofa can set a Keystone and hold the Raise even if they're new to the place. Choosing the Work and pressing Build take someone who is of it.
+
+**Co-host only: if it does not work.**
+- "Someone else must set this one, or a villager's hand.": this player has set theirs already. Hand it to the other player.
+- "It needs clear ground": something taller than 2 blocks is in the ring round the site, or there's a bump in the middle.
+- "A Great Work is begun when the place is a Town.": check the Hearth's title.
+- The wrong blue: the blue blocks go in with **Build**. By hand, the first Use papers the wall. Use it again on the same face to set the block.
+- No water message at the second Hearth: the Town has gone quiet, its Cornerstone is gone, or the second Hearth is out of reach.
 
 ---
 
-## Episode 4 — A brand-new world
+## Episode 5: The room full of ideas
 
-**Opening line.** "The world's grown since we last made a new one. Let's go and see what's out there."
+**Opening line.** "You can't post a bridge to a friend. But you can draw one. Today we build the place where the drawings live."
 
-Make a **new world**. New worlds grow on new terrain. Worlds made before stay exactly as they were.
+A **Library**: a tall hall with bookcases and a lantern on the roof. People choose which of their **own** drawings to leave. Anyone who comes by can take a copy, build it somewhere else with whatever that world has, and change it. Nothing gets on the shelf by itself.
 
-- **Fewer trees, in clumps.** Plains open into meadows; forests come in groves with clearings.
-- **Villages stand in clearings** on level ground, so they can be seen from a distance. There are fewer of them, so finding one is an expedition.
-- **Clearer water.** Seas and rivers are a lighter blue, and underwater fades blue rather than dark. Dive in and look at the seabed.
-- **No dry air pockets** under the sea any more.
+**Co-host only: why this one needs a server.** A Library can only be **begun** in a world that stays on when its owner is away. Today that means a **dedicated server**, which is the same game started without a window. It can run on the same computer. A grown-up does this once, off camera.
 
-**What success looks like.** Whatever the tester notices. Let them explore; good spot for a station by a river.
+1. In the Town's world, at home, put a chest near a level spot of **23 by 19 blocks** (the long side east to west), at least 2 blocks above the sea. Lay a floor **17 by 13** in the middle, level with the grass: the hall has none of its own. In the chest: **1 Cornerstone, 2 Keystones, 119 glass, 9 Red, 8 Green and 7 Blue Wallpaper, 2 Lanterns, 1 Drafting Stamp and 16 Blueprint Paper**. (A world with commands on can use `/give`; the wallpapers are `wallpaper_red`, `wallpaper_green` and `wallpaper_blue`.) **Save and Quit.** A bag doesn't travel to the server, so anything left out of the chest stays behind.
+2. Find the world's folder name in the `worlds` folder inside the game's data folder. Then, in a terminal on Linux:
+   `axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
+   For a server on another computer in the house, put that computer's address in place of `localhost`. Leave the window open; it saves every minute.
+3. In the game, **sign in**, then open **Play together**. Under **Join a game**, type `ws://localhost:6767` (or the other computer's address) in the **Room code** box and press **Connect**. The world can't be opened at home while the server has it open. That's on purpose.
 
-**Co-host only:** if they find something odd, a strange-looking village or a hole under the sea, note the world's name and roughly where (the **F3** overlay shows the position).
+**The adventure.**
+
+1. **Become one of this place's people.** On the server the tester arrives as a newcomer, even in a Town they built. Build something of **16 blocks** or plant **8 crops** inside the place, and stay until the next game day begins (up to **20 minutes**). Then the game says **"You are of this place now."** Build with blocks that get used up: **dirt, sand, wool or glass**. In a Town, wood and stone cost nothing to place, so they don't count. Stopping the server before that day begins means building it again.
+2. **Raise the hall.** Cornerstone in the middle of the floor, **Choose** the Library, **Build the reading room**. The door faces south. Go outside and set a Keystone at eye level beside the door. The roof and the lantern follow, then hold **Use** on the Cornerstone.
+3. **Draw something.** Build anything small: a bench, a well, a daft statue. Lay the Blueprint Paper flat on the ground first, **one sheet for each block of ground it will cover** with every sheet touching the next. Build on top of the paper. Then **right-click the build with the Drafting Stamp** and confirm. 16 sheets cover 4 by 4.
+4. **Leave it, if they want to.** Use the plaque on the lectern, press **Look at the drawings**, and find **Leave it here** beside their drawing. It says, **"Anyone who comes here can copy this, build it and change it."** The choice is theirs, and **Take it down** is there if they change their mind.
+5. **Take one home.** **Take a copy** costs nothing while the Town is lively. Being signed in, they also have it in their **folio**: in any world of their own, a **Drafting Table** lists it under **Draw from your folio** for 1 Blueprint Paper. Build it there, change something and capture it again. That new drawing is theirs.
+
+**What success looks like.** **"Your drawing is on the shelf."** And later, the same bench standing in a different world, made of something else.
+
+**Co-host only: what to know.**
+- One person raises a lesser Library with a shelf for **16** drawings. Two people on two computers raise a full one with room for **64**. On somebody else's server, a second player on the same sofa isn't counted.
+- Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
+- A new drawing starts faint, and nobody can build from a faint one. On the server it can't be laid out to turn blue: the game says **"Lay Plans flat in your own worlds."** It can still go on the shelf, and a copy from the shelf is blue at once. So is one drawn from the folio. In a world of their own, lay a faint one on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
+- The shelf never says who left a drawing or how many people copied it. It shows a two-word name.
+- Commands don't work for someone who has joined a server.
+- When the server has been stopped, the world opens at home again, with the Library still standing.
+
+**Co-host only: if it does not work.**
+- "A Library stands in a world that stays on…": they're playing at home, not on the server.
+- "Only people of this place can choose a Great Work.": the deed hasn't been counted yet. Wait for the next day.
+- "To leave a drawing, bring the Master of a building you captured on this computer.": the drawing is a copy, or was captured while signed out.
+- The server window says **refusing to start**: it gives the reason on the same line.
+- Joining is refused: the game and the server are different versions, or the tester isn't signed in.
+- "This world is open in another copy of the game, or on a server, on this device.": stop the server first (**Ctrl+C** in its window saves and closes it).
 
 ---
 
 ## Free play
 
-**Opening line.** "The line's open and the world's new. Where do we go from here?"
+**Opening line.** "The wheel's turning, the neighbours have water and there's room on the shelf. What's worth doing now?"
 
-Let the tester choose: a second station, a long line through the new countryside, a book left for the friend to find, a signed Plan of their own station. Follow them.
+Let the tester choose, and follow them. Some ways it could go:
+
+- A second person rebuilds the bridge their own way, and you argue about which is better.
+- A town gets a **Station** as well: a place can raise each Great Work once, one at a time.
+- Look at two drawings side by side: carry both, open one and press **Study**.
+- Ride the **railway** to a friend's world. Both computers need 0.6.0, and the old arches and lines still work.
 
 ---
 
@@ -149,43 +226,49 @@ Let the tester choose: a second station, a long line through the new countryside
 
 Don't ask these as questions. Notice them as they happen, and write them down afterwards.
 
-- Whether the station looks good to the tester, and whether they changed it.
-- Whether placing and turning the Plan made sense.
-- Whether the ride felt better: arriving at the lamp, staying seated, jumping out.
-- What they wrote in the book, roughly, and whether signing made sense.
-- What they said about the new terrain and the water. Too few trees? Villages too hard to find?
-- On a phone: whether the pause menu works (the **Hosting settings** fold opens and shuts, Back closes the menu).
-- Anything slow, laggy or confusing (ask for **F3**: FPS, Frame, Tick and Draws).
+- What they did with the ten planks, and whether leaving the bridge broken ever felt like a real choice.
+- Whether they found the cobblestone in the channel without help.
+- What they did in the first ten minutes after building stopped costing anything.
+- Whether giving the water away felt good, pointless or funny.
+- Two on one sofa: who led, whether both windows and both pads did what each person expected, and any moment the wrong player's window moved.
+- What they chose to leave on the shelf, and what they kept back.
+- Which bits of waiting were dull, and what they filled them with.
+- Anything slow, laggy or confusing (ask for **F3**: FPS, Frame, Tick and Draws). A small pause every five minutes is the autosave.
 
 ## Co-host only: fixed since last time
 
-- On a phone, the pause menu could be covered by the hosting panel with no way out. Now the hosting settings fold away, and the phone's Back button closes the menu.
-- Arriving by the railway, the cart sometimes rolled past the lamp and tipped the rider out, or a held Jump threw them straight out of the next cart. Now the cart stops at the lamp and only a fresh Jump gets out.
-- A second player can't send off a cart someone is sitting in.
-- Plans forgot which way stairs and doors faced. Now they keep it, and it turns with the Plan.
-- The water looked dark and murky.
-- In "Add a friend" on a phone, the keyboard didn't come up.
+- A power cut or crash soon after a new world's first save could lose its blocks. The whole first save is now on the disk before the game relies on it.
+- A world that only had an automatic save was missing from the list. It now shows, marked "Recovered from an automatic save."
+- The same world could be open in two copies of the game at once on one computer, and one could save over the other. Now the second copy is turned away.
+- Publishing a world from the operator console to a running server could have the old world saved over it. The new one now goes in while the server is stopped.
+- A controller couldn't press the buttons in the Cornerstone, Work Plaque, Hearth and Gate Arch windows.
+- Saving takes less time, so the pause at an autosave is shorter.
 
 ## Co-host only: known, not worth reporting
 
-- The book's picture in the bag is a stand-in (it looks like leather).
+- A big world, or one with a lot of new building, still pauses for a moment when it saves.
+- When visiting somebody else's world, only the first player on the sofa can look at Great Works.
+- A Great Work stage started by someone who has joined can't be stopped from their computer. Check the price first.
+- A Drafting Table doesn't open in somebody else's world. It says shops and markets work in your own worlds for now.
+- A drawing's history isn't a record of who thought of it first. Anyone can measure a building and draw it themselves.
+- The map, commands and the Inventory Explorer aren't on the controller yet.
 - The railway is desktop only: not in the browser or on a phone, and never to or from a dedicated server.
-- Only one arch per world works unless a Station (the Great Work) stands.
-- There is no Stop for an Auto build.
-- A friend who joined can't read the pages of a book written in the host's world.
+- The book's picture in the bag is a stand-in (it looks like leather). A visitor can't read the pages of a book written in the host's world.
 
 ---
 
 ## Keys used in these missions
 
-| Key | What it does |
-|---|---|
-| **Right-click** | Use the arch; place a cart on Track; with an empty hand, get in a cart and send it rolling the way you face |
-| **T** or **/** | Chat and commands |
-| **Tab** | Finish a command or item name |
-| **E** | Inventory |
-| **F3** | Debug overlay, including **FPS** |
-| **Esc** | Pause menu (Settings and Save and Quit are in it) |
+| Key | Controller | What it does |
+|---|---|---|
+| **Right-click** | **LT** | Use or place. With an empty hand on the rail under a cart: ride it |
+| **Left-click** | **RT** | Break |
+| **Sneak + right-click** | **R3**, then **LT** | Open the Cornerstone's window |
+| **E** | **B** | Inventory |
+| Mouse | **D-pad**, then **A** | Choose and press a button in a window |
+| **/** | not on a pad | Commands, in a test world |
+| **F3** | **Y** | Debug overlay, including **FPS** |
+| **Esc** | **Start** | Pause menu (Settings and Save and Quit are in it) |
 
 ---
 
@@ -194,11 +277,12 @@ Don't ask these as questions. Notice them as they happen, and write them down af
 At wrap-up, Chatty writes the report in the shape the co-host instructions give. For this build, also note:
 
 ```
-Build on each computer and phone (bottom of Settings) / one or two computers:
-Episode 1 the Station: Creative or Survival / built how far / did it look right:
-Episode 2 all aboard: arrived seated by the lamp? / jumped out OK / way home:
-Episode 3 the book: written / signed / any "Writing is off" message:
-Episode 4 the new world: trees / villages / water, in the tester's words:
+Build on each computer (bottom of Settings) / players on the sofa / pads or keyboard:
+Episode 1 the bridge: which way across, or left broken / anything they went looking for:
+Episode 2 the wheel: found the cobblestone alone? / where the cart went:
+Episode 3 plenty: stage reached / days played / what they did once building cost nothing:
+Episode 4 the Aqueduct: alone or together / full or lesser / second Hearth message seen:
+Episode 5 the Library: server set up OK? / what was left on the shelf / copy rebuilt where:
 Free play: what they chose to do:
 Anything the tester did without being asked / anything boring, annoying, confusing or great:
 Lag: better / same / worse. If laggy: where, and F3 numbers (FPS, Frame, Tick, Draws):
@@ -208,5 +292,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.5.5. The public missions page can be on a different build.
-- Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the railway: `the-railway.md`; books: `books-and-signs.md`).
+- This mission text covers build 0.6.0. The public missions page can be on a different build.
+- Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the start: `millrace-crossing.md`; places: `places.md`; Great Works, the Aqueduct and the Library: `great-works.md`; worlds that stay on: `keeps.md`; controllers: `controls.md`).

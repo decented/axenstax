@@ -230,7 +230,7 @@ fn tag_81_request_then_cancel_in_a_guest_fill_keeps_order() {
     let (guest, guest_slot, _, _) = signed_join_lent(&mut hs, &mut host, [0x5f; 32]);
     let _lease = hs.handover_bind(slot, generation, key, T).unwrap();
     hs.handover_freeze(None).unwrap();
-    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0] };
+    let request = crate::plan_body_wire::PlanBodyRequest { seq: 1, cell: [0, 64, 0], shelf: None };
     let cancel = crate::plan_body_wire::PlanBodyCancel { seq: 1 };
     guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &request));
     guest.send_to_server(&protocol::serialize_packet(protocol::PacketType::PlanBody, &cancel));
@@ -242,7 +242,7 @@ fn tag_81_request_then_cancel_in_a_guest_fill_keeps_order() {
             _ => None,
         })
         .collect();
-    assert_eq!(plan, vec![16, 4], "the request and then its cancel both wait, in order");
+    assert_eq!(plan, vec![17, 4], "the request and then its cancel both wait, in order");
     hs.handover_release();
 }
 
@@ -509,6 +509,7 @@ fn handover_refuses_a_participant_whose_obligations_are_not_proven_zero() {
 mod session {
     use super::*;
     mod ordered_park;
+    mod succession;
     use crate::handover::{
         context::RootContext,
         durable::{MarkerKind, MarkerStore},

@@ -11,6 +11,7 @@
 //! pure functions below), on the real chest or on a joiner's mirror of the
 //! server's.
 
+mod pad;
 mod stop;
 
 use egui::RichText;
@@ -57,15 +58,28 @@ pub fn show_chest_dialog(
     viewport: &crate::screen::ViewportRect,
     stops: &[Stop],
     pad: Option<&crate::gamepad::GamepadState>,
+    store_note: Option<&'static str>,
 ) -> ChestUiResult {
     let title = chest.tier.display_name();
     let caption = format!("{} ({}, {}, {})", title, pos.0, pos.1, pos.2);
+    // Keep the store reading with the visible slots in the scroll body.
+    // The title bar and pinned controls stay the same height on a phone.
+    let heading = store_note.map(|note| format!("{note}\n{title}"));
+    let title = heading.as_deref().unwrap_or(title);
     let controls = Some(stop::Controls { choices: stops, pad, seat: pidx, viewport });
-    let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, egui::Id::new(("block-container", pidx, pos)), false, true, controls);
+    let id = egui::Id::new(("block-container", pidx, pos));
+    let mut result = show_container_dialog_inner(ctx, title, chest, inventory, caption, id, false, true, controls);
     if pad.is_some_and(|p| p.b_pressed) {
         result.close_requested = true;
     }
-    if result.close_requested { result.stop = None; }
+    if result.close_requested {
+        stop::dismiss(ctx, id);
+        pad::dismiss(ctx, id);
+        result.stop = None;
+        if pad.is_some_and(|p| p.b_pressed) {
+            result.clicks.clear();
+        }
+    }
     result
 }
 
@@ -120,6 +134,12 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
     let icons = ChestIcons(crate::egui_integration::block_texture_handles(ctx));
     let tier_name = title;
     let tier_rows = chest.slots.len().div_ceil(9);
+    let mut pad_grid = stops.as_ref().and_then(|controls| {
+        controls.pad.map(|pad| pad::Grid::start(
+            ctx, id, pad, chest.slots.len() + inventory.raw_slots().len(), !controls.choices.is_empty(),
+        ))
+    });
+    let slots_focused = pad_grid.as_ref().is_some_and(pad::Grid::has_focus);
 
     // A Stop offer only adds controls. Ordinary chests, dispensers and
     // packs need the same bounds and scrolling even without an offer.
@@ -156,13 +176,29 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
             // reach even at the last inventory row of a Satori chest.
             panel::scroll(ui, false).auto_shrink([false, true]).show(ui, |ui| {
                 if let Some(controls) = &stops && !controls.choices.is_empty() {
-                    result.stop = controls.show(ui, id);
+                    let choices = stop::Controls {
+                        choices: controls.choices,
+                        pad: controls.pad.filter(|_| !slots_focused),
+                        seat: controls.seat,
+                        viewport: controls.viewport,
+                    };
+                    result.stop = choices.show(ui, id);
                 }
                 if !enabled { ui.label("Waiting for the host…"); }
                 ui.add_enabled_ui(enabled, |ui| {
                     let slot = panel::nine_columns(ui, if touch { 44.0 } else { SLOT_SIZE });
                     // A finger scrolling past a slot must never generate an item move.
                     let wheel_moves = !touch && height >= (tier_rows as f32 + 4.0) * (slot + ui.spacing().item_spacing.y) + 180.0;
+                    if pad_grid.is_some() {
+                        if slots_focused {
+                            ui.label("D-pad to select · A to move a stack · B to close");
+                            if stops.as_ref().is_some_and(|c| !c.choices.is_empty()) {
+                                ui.label("Y to return to Stop Auto");
+                            }
+                        } else {
+                            ui.label("D-pad up or down to select chest slots");
+                        }
+                    }
                     if !touch {
                         ui.label("Click an item to move one, or Shift-click for its whole stack.");
                     }
@@ -175,13 +211,18 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
                                 let idx = row * 9 + col;
                                 if idx >= chest.slots.len() { continue; }
                                 let stack = &chest.slots[idx];
-                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, false, false);
-                                if resp.clicked() {
+                                let at = idx;
+                                let focused = pad_grid.as_ref().is_some_and(|grid| grid.slot_is_focused(at));
+                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, focused, false);
+                                let pad_pressed = pad_grid.as_mut().is_some_and(|grid| grid.visit(ui, at, &resp));
+                                if pad_pressed {
+                                    result.clicks.push(pad::transfer(at, chest.slots.len()));
+                                } else if resp.clicked() {
                                     result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
                                 }
                                 // #45 P3 — scroll over a chest slot pulls one item out to
                                 // the inventory per tick (shift = whole stack).
-                                if wheel_moves && resp.hovered() {
+                                if !pad_pressed && wheel_moves && resp.hovered() {
                                     for _ in 0..scroll_ticks(ui) {
                                         result.clicks.push(ContainerClick::Withdraw { slot: idx, all: shift });
                                     }
@@ -198,13 +239,18 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
                                 let idx = row * 9 + col;
                                 if idx >= 36 { continue; }
                                 let stack = &inventory.raw_slots()[idx];
-                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, false, false);
-                                if resp.clicked() {
+                                let at = chest.slots.len() + idx;
+                                let focused = pad_grid.as_ref().is_some_and(|grid| grid.slot_is_focused(at));
+                                let resp = crate::craft_ui::draw_item_slot(ui, stack, registry, &icons, slot, false, focused, false);
+                                let pad_pressed = pad_grid.as_mut().is_some_and(|grid| grid.visit(ui, at, &resp));
+                                if pad_pressed {
+                                    result.clicks.push(pad::transfer(at, chest.slots.len()));
+                                } else if resp.clicked() {
                                     result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
                                 }
                                 // #45 P3 — scroll over an inventory slot stashes one item
                                 // into the chest per tick (shift = whole stack).
-                                if wheel_moves && resp.hovered() {
+                                if !pad_pressed && wheel_moves && resp.hovered() {
                                     for _ in 0..scroll_ticks(ui) {
                                         result.clicks.push(ContainerClick::Deposit { slot: idx, all: shift });
                                     }
@@ -250,6 +296,9 @@ fn show_container_dialog_inner(ctx: &egui::Context, title: &str, chest: &ChestDa
             });
         });
 
+    if let Some(grid) = pad_grid {
+        grid.store(ctx, id);
+    }
     if !enabled { result.clicks.clear(); result.remove_pack_requested = false; }
     if !window_open {
         result.close_requested = true;

@@ -690,6 +690,18 @@ fn an_existing_keep_world_ignores_the_pace_flag() {
     assert_eq!(prepare_world("old", None), Ok(None), "no pace asked: nothing to say");
 }
 
+// --- the Library (W15) ---
+
+/// A Keep's server says its world stays on without its owner, through a world reset too. (The other servers:
+/// `hosted_server::block_machine_flag_tests`.)
+#[test]
+fn a_keeps_server_says_its_world_stays_on() {
+    let mut rig = rig("library");
+    assert!(rig.hs.server.world.works.always_on());
+    rig.hs.server.world.clear();
+    assert!(rig.hs.server.world.works.always_on());
+}
+
 // --- standing_deeds (Tier 3 T §7.2) ---
 
 /// A Keep's server starts its `standing_deeds` from `--standing-deeds`, else `AXENSTAX_STANDING_DEEDS`

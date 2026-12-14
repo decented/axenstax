@@ -203,6 +203,9 @@ pub fn pack_snapshot(
     control: &PackControl,
 ) -> Result<PackedCheckpoint> {
     crate::plan_keep_save::rewrite_for_export(&mut snapshot.save.plan_keep);
+    // The Libraries' shelves name those bodies: one whose body was dropped goes too. A maker's key travels with the
+    // world, as a Work's does, so the maker can still take a drawing down.
+    crate::works::library_shelf::save::wash_at_rest(&mut snapshot.save.library_shelves, &snapshot.save.plan_keep);
     let rows: Vec<ParticipantMember<'_>> = snapshot
         .participants
         .iter()
@@ -252,6 +255,9 @@ fn pack_parts(
     // marker. The session's pack washes first (`pack_snapshot`); a save handed here unwashed is refused.
     if !crate::plan_keep_save::is_washed(&source.save.plan_keep) {
         return Err(Error::Invalid("unwashed plan keep"));
+    }
+    if !crate::works::library_shelf::save::is_washed(&source.save.library_shelves, &source.save.plan_keep) {
+        return Err(Error::Invalid("unwashed library shelf"));
     }
     if source.participants.len() > 8192 || source.save.exhibits.len() > 1024 {
         return Err(Error::Limit("supplied member count"));

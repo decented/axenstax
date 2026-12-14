@@ -59,6 +59,8 @@ pub(super) fn start_dedicated(tag: &str) -> HostedServer {
 /// A joined client as the game loop runs one, minus the renderer.
 pub(crate) struct Joiner {
     pub rc: RemoteClient,
+    /// Retained client actor from the join’s canonical window and personal state.
+    pub actor: crate::player_slot::PlayerSlot,
     pub world: World,
     pub loaded: ahash::AHashSet<(i32, i32)>,
     pub intake: ChunkIntake,
@@ -168,6 +170,7 @@ impl Joiner {
         tick(hs);
         let mut j = Joiner {
             rc,
+            actor: crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0),
             world: World::new(),
             loaded: ahash::AHashSet::new(),
             intake: ChunkIntake::default(),
@@ -185,7 +188,8 @@ impl Joiner {
         };
         j.take_in();
         j.slot = j.rc.player_index().expect("joined") as usize;
-        crate::hosted_server::tests::install_client_initial_personal(&mut j.rc, hs, j.slot, &mut tick);
+        j.actor =
+            crate::hosted_server::tests::install_client_initial_personal(&mut j.rc, hs, j.slot, &mut tick);
         j
     }
 

@@ -72,7 +72,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   features may depend on having a Keep**,
   on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
-  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; carrying your
+  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a
+  world that stays on, on a Keep or a dedicated server (W15); carrying your
   profile and grants to someone else's machine needs a Keep (§7.6); the railway does not, and gains an
   always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.
@@ -391,8 +392,8 @@ which this section summarises and which wins where they differ.
   written; the binding goes when the plaque block goes (`World::set_block`, and a sweep of loaded cells).
 - **A world's share of designs is 12 MiB** of deflated bodies, applied where a build begins (a local seat's
   auto-build and a commission's Confirm, before any lock or fee). A build that would pass it is refused with
-  "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no
-  build left."
+  "This world is keeping as many different designs as it can. Room comes back when a design has no plaque, no
+  build and no place on a shelf."
 - **Take a copy** (B2): an Architect Plaque's window gains the button for a **local seat** that is alive, not a
   Spectator and in reach. The source is the plaque, and later the Library; a laid blueprint is not a source. It
   costs 1 Blueprint Paper; it is free in Creative, and free where Wood is free at the plaque's cell [D, E13 in T
@@ -425,7 +426,7 @@ which this section summarises and which wins where they differ.
 - **The licence is gone from every screen** (the capture picker, the first-time screen, the Inspect line, each chain row);
   `PlanLicense` stays in the data.
 - **A build the world has no room for** is refused with "This world is keeping as many different designs as it can. Room comes back
-  when a design has no plaque and no build left.", and a design whose history passed 1 MiB with "This design's history is
+  when a design has no plaque, no build and no place on a shelf.", and a design whose history passed 1 MiB with "This design's history is
   too long to keep, so it cannot be built.".
 
 **S6b: the wire (its own evidence pass and plan review before any code).** One exchange carrier that takes
@@ -1206,6 +1207,20 @@ world keeps its one line. An arch outside the Station's place is never one of it
   drawn once, for the first arch that claims it (line order on the host's machine, keystone order on a joined client),
   so it never shows two looks; the second arch's rider reads the first arch's colour there (a known limit; give each arch
   its own lamp).
+- *Finding the platform.* A visitor using a finished Station's Cornerstone or Work Plaque can read **Boarding**.
+  It explains the full or lesser allowance and whether the town is quiet. It gives the boarding gesture, including
+  Place on touch. The web taster explains that travel needs the native game. The windows scroll inside the seat's
+  safe area with Done kept in reach. Waiting, refused and unfinished views have no boarding guide. A joined guide
+  needs the server's open Work body and a current Place view with the raised Station at the matching stone.
+  A plaque still shows any waiting thanks first.
+- *A direction without relying on colour.* In native single-seat play, a non-spectator may also read the distance and
+  direction to a green Signal Lamp relative to their facing. The guide takes the nearest green candidate in the first
+  64 lamps already painted for this seat, within render distance and 48 blocks, at most two blocks up or down.
+  It checks the loaded lamp, the one adjoining track cell and its single flat link along the track, then follows
+  at most 64 cells to a terminus. The lamp, track and arch must be in this Place and the ordinary D11 validator
+  must put the first run-up cell there. A shared lamp, through track, missing block or uncertain route gets the
+  general instructions only. A direction is no promise of a cart, a successful crossing or a friend being there.
+  No map marker, contact lookup, destination, visitor list, journey record or change to authority, wire or save.
 - *An older build opening a world with a Station* (review known limit): a pre-S12b build does not know Work id 2, refuses
   the whole field 69 at load and saves the world with no Works, the Lighthouse included. Open a Station world only in
   S12b or later.

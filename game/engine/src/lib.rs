@@ -60,6 +60,7 @@ mod biome;
 mod bloom;
 mod block;
 mod camera;
+mod canopy; // Seasonal colour of sky-lit, natural deciduous leaves.
 mod chunk;
 mod chunk_record;
 mod meta;
@@ -130,6 +131,8 @@ mod weather;
 mod wind;
 mod dispenser;
 mod particles;
+mod rain;
+mod sound_captions;
 mod postcard;
 mod postcard_flow;
 mod fluids;
@@ -370,14 +373,21 @@ mod plan_copy; // Tier 3 S6a — where a plaque's kept Plan is looked up (decisi
 mod plan_body_wire; // Tier 3 S6b-1 — packet 81 PlanBody: a joined seat's read of a plaque's Plan, exact chunks, bounded before allocation. Native only.
 #[cfg(not(target_arch = "wasm32"))]
 mod plan_upload_wire; // Tier 3 S6b-2 — packet 86 PlanUpload: a joined Mirror seat's Plan body in file form (build quote or capture credit), exact chunks under the host's acks. Native only.
+mod window_pad; // The controller's focus in those windows: which button is framed, and what a press of A may do.
+mod window_pad_game; // Back and the controller in a seat's Great Work, Gate Arch and Hearth windows.
 mod works_game; // Tier 3 S9-3 — the Foundation Stone window's game half: open, hold, pick, close.
 mod works_plaque_game; // Tier 3 S9-8 — the Work Plaque window's game half: thanks, garlands, Ribbons, the light.
 mod works_plaque_ui; // Tier 3 S9-8 — the Work Plaque window's egui.
+mod works_shelf_game; // A Library shelf's window in play: a joined seat's and a local seat's.
+mod works_shelf_ui; // A Library shelf's window (egui).
+#[cfg(not(target_arch = "wasm32"))]
+mod works_shelf_client; // A maker's own side of leaving a drawing: their Masters, the mark sent, the signature.
 mod works_join_game; // Tier 3 S9-9 — the joined Great Works window: opened by a joined seat's Use, drawn from the server's body (packet 85).
 mod works_ui; // Tier 3 S9-3 — the Foundation Stone window (egui).
 pub mod works; // Tier 3 S9 — Great Works: the blocks' rules (keyed, never an item, joined refusals), the definitions and stage Plans (S9-1).
 pub(crate) mod gates; // Tier 3 S12a — WorldSave field 68: each Gate Arch's line (destination persona, ordinal) and the one working arch (D4, D14, D15).
 mod gate_checklist; // Rail polish — the arch window's checklist (by layout_of's rules) and the part-way ride note (client-side, no wire).
+mod lighthouse_light; // The raised Lighthouse’s night signal on the lamp room glass.
 mod gate_lamp; // Tier 3 S12a J3b-4 — the Signal Lamp drawn per viewer (D5, R-J3b2-3): Dark, Lit, LitForYou; no block light.
 mod gates_wire; // Tier 3 S12a — packet 83 GateState: per-viewer lamp and has_line per arch, never a persona or key (D5).
 mod gate_travel; // Tier 3 S12a J3b — riding a line out and home: the departure check (D1, D2, D9, D10) and the Transit (D8). Native only.
@@ -457,6 +467,8 @@ mod joiner_save;
 mod joiner_stage;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_transaction;
+#[cfg(not(target_arch = "wasm32"))]
+mod save_failure; // A save that returned an error: did world.dat commit all the same?
 mod saved_item_slot;
 mod personal_value;
 pub(crate) mod progression;
@@ -515,6 +527,7 @@ mod plan_stop; // Auto jobs and the unused materials a starter can return to an 
 mod plan_mint; // C3c-3a — a joiner's Plans on the server's copy of its inventory, by marker.
 mod plan_registry;
 mod plan_ui;
+mod plan_drawing;
 mod latent_print;
 mod blueprint_attach;
 mod tether;
@@ -569,6 +582,7 @@ mod reputation;
 mod reputation_day;
 mod economy;
 mod raid;
+mod millrace;
 mod spawn_pref;
 mod spawn_protection;
 mod spawn_safety;
@@ -615,7 +629,11 @@ mod bounded;
 // S11b G3b (hazard F1, helper H4): who a window, draft or request belongs to (persona + sign-in).
 mod persona_bound;
 mod save_format;
+mod save_headroom;
 mod world_open;
+// One process at a time has a world open (Spec 02 §8.4). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod world_session;
 mod data_dir;
 // Transport, server sim, and HostedServer are cross-platform so single-player
 // (alpha PWA target) can route through a local in-process HostedServer. The
@@ -795,6 +813,8 @@ mod test_harness;
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
 mod test_integration;
+#[cfg(test)]
+mod tick_laps;
 // Tier 3 S10a (decision 11): the web build has no network join (reads the engine's own source).
 #[cfg(test)]
 #[cfg(not(target_arch = "wasm32"))]
@@ -1126,7 +1146,7 @@ impl SkinPaintSession {
 mod skin_paint_session_tests {
     use super::SkinPaintSession;
 
-    fn session(fill: u8) -> SkinPaintSession {
+    pub(crate) fn session(fill: u8) -> SkinPaintSession {
         SkinPaintSession {
             project_id: 0,
             editing_id: Default::default(),
@@ -1423,6 +1443,10 @@ pub(crate) struct GameState {
     /// Particle framework (2026-07-05) — client-side visual pool (never
     /// touches save/protocol/server). Simulated per-FRAME with real dt.
     pub(crate) particles: crate::particles::ParticleSystem,
+    /// Local shelter cues and the shared speaker mix, independent of particle quality.
+    pub(crate) rain: crate::rain::Rain,
+    pub(crate) wheel_sound: crate::audio::wheel::WheelSound,
+    pub(crate) sound_captions: crate::sound_captions::Captions,
     /// Scratch instance vec reused every frame (no steady-state allocs).
     pub(crate) particle_instances: Vec<crate::mesh::ParticleInstance>,
     /// Frame clock for the particle sim's dt.
@@ -1497,11 +1521,14 @@ pub(crate) struct GameState {
     /// NON-blocking overlay (the game + any race clock keep running behind it),
     /// so you can glance at "what to do + progress" and dismiss with H.
     pub(crate) show_objective: bool,
+    /// A solo player can alternate keyboard and pad. Remember which opened
+    /// Steps so its help table and dismiss hint follow that choice.
+    pub(crate) steps_with_pad: bool,
     /// Trials — Satoshi's spoken intro card for the trial that just started:
     /// `(title, intro, expiry)`. Shown as a non-blocking Satoshi speech card at
     /// the top of the screen for a few seconds on trial start (his `intro` from
-    /// `scenario::trial_satoshi`), then auto-clears at `expiry`. Pressing H (the
-    /// objective pop-up) or starting a new trial clears it early. `None` = no card.
+    /// `scenario::trial_satoshi`). The opening Steps card keeps the line
+    /// until dismissed. Standalone notices auto-clear at `expiry`.
     pub(crate) satoshi_brief: Option<(String, String, Instant)>,
     /// #19 Rig Studio authoring state (selected skeleton + per-part block assignments).
     pub(crate) rig_studio: rig_studio_ui::RigStudioState,
@@ -2159,8 +2186,16 @@ pub(crate) struct GameState {
     /// guarding — a failed save, an autosave open, a failed close-save — so a
     /// "Quit without saving" or a second close keeps it (`world_exit`).
     pub(crate) session_saves: crate::world_exit::SessionSaves,
+    /// Held while a world of this machine's own is open: taken by `begin_load`, let go by
+    /// `leave_world`. Empty in the lobby and in a joined session.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) world_session: crate::world_session::WorldSession,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_save: crate::web_save::WebSave<crate::web_save::AfterLeave>,
+    /// Local revision from the same read as this visit's world. Older
+    /// archives use their bytes until the first successful save.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) web_revision: wasm_bindgen::JsValue,
     /// One-shot menu action fired on the lobby's next frame — an in-world
     /// arena launch (J board / `/scenario`) leaves the world and then runs the
     /// Trials menu's own `PlayScenario` path through this. Stamped with when
@@ -2534,6 +2569,9 @@ impl GameState {
             lava: crate::lava::LavaSystem::new(),
             fire: crate::fire::FireSystem::new(),
             particles: crate::particles::ParticleSystem::new(),
+            rain: Default::default(),
+            wheel_sound: Default::default(),
+            sound_captions: Default::default(),
             particle_instances: Vec::new(),
             last_particle_frame: Instant::now(),
             particle_ambient_accum: 0.0,
@@ -2566,6 +2604,7 @@ impl GameState {
             challenge_board_open: false,
             controls_card_open: false,
             show_objective: false,
+            steps_with_pad: false,
             satoshi_brief: None,
             rig_studio_open: false,
             rig_studio: rig_studio_ui::RigStudioState::default(),
@@ -2809,8 +2848,12 @@ impl GameState {
             island_arrival: None,
             live_world: None,
             session_saves: crate::world_exit::SessionSaves::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            world_session: Default::default(),
             #[cfg(target_arch = "wasm32")]
             web_save: Default::default(),
+            #[cfg(target_arch = "wasm32")]
+            web_revision: wasm_bindgen::JsValue::NULL,
             pending_menu_action: None,
             region_broadcast_queue: Default::default(),
             pending_skin_adopt: None,
@@ -2879,6 +2922,7 @@ impl GameState {
         self.input.key_pressed(key);
         if self.touch_suspended() {
             self.input.grapple = false;
+            self.input.help_panel = false;
         }
     }
 
@@ -2902,6 +2946,7 @@ impl GameState {
     /// dialog's eventual text answer belongs to its broker.
     fn release_unfocused_inputs(&mut self) {
         self.play_timing.reset();
+        self.gamepad.release_unfocused();
         interrupt_input(&mut self.input, &mut self.touch);
         if self.input.cursor_captured {
             self.release_cursor();
@@ -2915,6 +2960,10 @@ impl GameState {
     /// pause and an Esc resume both before the next frame let a press through). The one way in
     /// for Esc, Start, a lost controller and a frozen crafting window.
     pub(crate) fn pause_game(&mut self) {
+        self.silence_ambience();
+        self.gamepad.consume_all_menu_actions();
+        self.play_timing.route.interrupt();
+        self.play_timing.route.open = false;
         self.release_cursor();
         self.touch.set_suspended(true);
         self.skin_panel.open = false;
@@ -3241,6 +3290,7 @@ impl ApplicationHandler for App {
         log::info!("Android: suspended — dropping the wgpu surface");
         if let Some(state) = self.state.as_mut() {
             state.release_unfocused_inputs();
+            state.silence_ambience();
             state.renderer.surface = None;
         }
     }
@@ -3481,6 +3531,7 @@ impl ApplicationHandler for App {
 
             WindowEvent::Focused(focused) => {
                 if !focused {
+                    state.silence_ambience();
                     // Focus lost (alt-tab / switching windows or tabs). The OS/browser
                     // silently drops the pointer grab and stops sending key-up events, so:
                     //   • held movement keys would stay latched (stuck WASD on return)
@@ -3535,6 +3586,13 @@ impl ApplicationHandler for App {
                 // voice-feedback modal) has focus. feedback.js handles F6,
                 // Space, and Escape itself while open.
                 if crate::input::dom_overlay_blocks_input() {
+                    return;
+                }
+                // The modal Controls card owns Page Up and Page Down for
+                // scrolling. Preserve releases for held, rebound actions.
+                if state.controls_card_open && key_state == ElementState::Pressed
+                    && matches!(key, KeyCode::PageUp | KeyCode::PageDown)
+                {
                     return;
                 }
                 // Chat overlay swallows keyboard while open. egui (via
@@ -3628,8 +3686,8 @@ impl ApplicationHandler for App {
                                         crate::menu::LobbyEscape::Quit => EscAction::Quit,
                                     }
                                 }
-                                // Your look owns Back, including its nested import.
-                                GameMode::Paused { .. } if state.skin_panel.open => EscAction::Ignore,
+                                // These panels own Back, including their nested pages.
+                                GameMode::Paused { .. } if state.skin_panel.open || state.play_timing.route.open => EscAction::Ignore,
                                 GameMode::Paused { .. } => EscAction::Resume,
                                 GameMode::Playing => {
                                     // Layered close: Esc closes the item-search
@@ -4373,6 +4431,7 @@ fn sample_menu_state() -> crate::menu::MenuState {
             folder_name: crate::save::sanitize_folder_name(name),
             meta,
             last_played: std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago),
+            lobby_stamp: None,
             size_bytes: size,
             cloud_only: false,
         }
@@ -4857,18 +4916,10 @@ fn run_screenshot(args: &[String]) {
     let proj = glam::camera::rh::proj::directx::perspective(70.0_f32.to_radians(), aspect, 0.1, 300.0);
     let view_proj = proj * view;
 
-    let sun = if args.iter().any(|a| a == "--time") {
-        let (direction, brightness) = crate::camera::compute_sun(world_time);
-        let (r, g, b) = crate::camera::sky_color(brightness);
-        renderer.sky_color = [r as f32, g as f32, b as f32];
-        [direction.x, direction.y, direction.z, brightness]
-    } else {
-        [0.3, 1.0, 0.5, 1.0]
-    };
     let mut camera_uniform = CameraUniform {
         view_proj: view_proj.to_cols_array_2d(),
         camera_pos: [eye.x, eye.y, eye.z, 0.0],
-        sun_dir: sun,
+        sun_dir: [0.3, 1.0, 0.5, 1.0],
         fog: crate::camera::default_fog(),
         params: [1.0, 0.0, 0.0, 0.0],
         cam_right: [1.0, 0.0, 0.0, 0.0],
@@ -4877,6 +4928,12 @@ fn run_screenshot(args: &[String]) {
         bloom_grid: crate::camera::BLOOM_GRID_NEUTRAL,
         carried: crate::camera::CARRIED_LIGHTS_OFF,
     };
+    if args.iter().any(|a| a == "--time") {
+        let sky = crate::camera::Sky::at(world_time);
+        let (r, g, b) = crate::camera::sky_color(sky.brightness);
+        renderer.sky_color = [r as f32, g as f32, b as f32];
+        sky.apply(&mut camera_uniform, sky.brightness, 1.0);
+    }
     // Test hook: `--bloom <level>` forces every bloom cell to that level
     // (0 = grey, 1 = vivid) so the colour grade can be looked at.
     if let Some(level) = args

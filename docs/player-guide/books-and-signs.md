@@ -53,7 +53,7 @@ When typed chat is off for you, words other players wrote on signs and in books 
 
 When typed chat is set to friends only, you see the words of a player whose chat you would hear: a friend a grown-up has said yes to. Words from anyone else, or from someone the game can't tell, are hidden in the same way.
 
-When typed chat is off, Plan names are hidden too: every Plan shows as "Plan", and you can't give a Plan a name of your own.
+When typed chat is off, Plan names are hidden too: every Plan shows as "Plan", and you can't give a Plan a name of your own. You can't name one you capture in a world you joined either. The "Plan captured" window tells you why, and the Plan keeps the name the game gave it.
 
 ## When a grown-up can read your writing
 

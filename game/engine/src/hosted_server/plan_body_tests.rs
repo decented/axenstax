@@ -134,7 +134,7 @@ impl Reader {
         self.seq
     }
     fn read_as(&mut self, seq: u32, cell: (i32, i32, i32)) {
-        let req = PlanBodyRequest { seq, cell: [cell.0, cell.1, cell.2] };
+        let req = PlanBodyRequest { seq, cell: [cell.0, cell.1, cell.2], shelf: None };
         self.j.rc.send_raw(&protocol::serialize_packet(PacketType::PlanBody, &req));
     }
     fn take(&self) -> Vec<PlanBodyReply> {
@@ -266,7 +266,7 @@ fn a_read_gets_a_head_then_exact_chunks_of_the_canonical_copy_then_an_offer() {
     assert_eq!(body, canonical, "the canonical unmarked copy");
     assert!(crate::plan_copy::is_canonical_copy(&body));
     let offer = hs.plan_offer(a.j.slot).expect("the offer opens at the last chunk");
-    assert_eq!((offer.read_seq, offer.cell, offer.id.marker, offer.free), (seq, [cell.0, cell.1, cell.2], m, false));
+    assert_eq!((offer.read_seq, offer.of.cell, offer.id.marker, offer.free), (seq, [cell.0, cell.1, cell.2], m, false));
     assert_eq!(offer.source, marker(&kept), "the bound source marker");
     assert_eq!(hs.plan_live_bytes(), 0, "its bytes are freed");
     assert!(nones(&replies).is_empty());

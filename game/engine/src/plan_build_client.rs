@@ -188,6 +188,13 @@ impl crate::GameState {
         let (frontier, installs) = (self.window_inbox.canonical_frontier, self.window_inbox.canonical_installs);
         let answered = self.plan_builds_client.on_outcome(out, &mut self.players[0].inventory, frontier, installs);
         self.joined_build_answered(out.seq, &answered);
+        // A Great Work's stage, started from the joined stone window: that window is where its refusal is read.
+        if let BuildAnswered::Refused { note, .. } = &answered
+            && matches!(self.joiner_actions.kind_of(out.seq), Some(crate::joiner_actions::Asked::Work { .. }))
+            && let Some(line) = crate::works_join_game::work_note_toast(*note, false)
+        {
+            self.toast = Some((line.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(2)));
+        }
         settle_ledger(&answered, &mut self.joiner_actions, out.seq)
     }
 
@@ -206,6 +213,28 @@ impl crate::GameState {
     /// it does, F2a). The request's seq, or `None` (nothing sent).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn send_plan_build(&mut self, upload_seq: u32, anchor: [i32; 3], rot: u8, marker: [u8; 32], hotbar_slot: u8, rows: Vec<(BlockId, u32)>) -> Option<u32> {
+        let quote = crate::plan_upload_wire::quote_digest(&rows);
+        let action = crate::protocol::ItemAction::PlanBuild { upload_seq, anchor, rot, marker, hotbar_slot, quote };
+        self.send_locked_build(crate::joiner_actions::Asked::PlanBuild { anchor }, anchor, hotbar_slot, rows, action)
+    }
+
+    /// Start the stage build that the open window of the Foundation Stone at `stone` offers, at the price it showed: the
+    /// same record as a Plan build's, so the blocks leave the bag at the press, and come back if the host says no. The
+    /// request's seq, or `None` (nothing sent, [`Self::stage_build_may_go`]).
+    pub(crate) fn send_stage_build(&mut self, stone: [i32; 3], opening: u32, offer: u32, rows: Vec<(BlockId, u32)>) -> Option<u32> {
+        let action = crate::protocol::ItemAction::Work { stone, opening, op: crate::works_wire::WorkItemOp::BuildStage { offer } };
+        let hotbar_slot = u8::try_from(self.players.first()?.hotbar_slot).unwrap_or(0);
+        self.send_locked_build(crate::joiner_actions::Asked::Work { stone, plaque: false }, stone, hotbar_slot, rows, action)
+    }
+
+    /// May a stage build go on the link now (as a Plan build, [`build_may_go`])?
+    pub(crate) fn stage_build_may_go(&self) -> bool {
+        self.plan_builds_client.len() < MAX_BUILD_RECORDS
+            && !self.pack_window_frozen(0)
+            && self.remote_client.as_ref().is_some_and(|rc| build_may_go(rc, !self.pending_block_changes.is_empty()))
+    }
+
+    fn send_locked_build(&mut self, kind: crate::joiner_actions::Asked, anchor: [i32; 3], hotbar_slot: u8, rows: Vec<(BlockId, u32)>, action: crate::protocol::ItemAction) -> Option<u32> {
         if self.players.is_empty() || self.plan_builds_client.len() >= MAX_BUILD_RECORDS {
             return None;
         }
@@ -217,7 +246,7 @@ impl crate::GameState {
         }
         let p = &mut self.players[0];
         let pending = crate::joiner_actions::Pending {
-            kind: crate::joiner_actions::Asked::PlanBuild { anchor },
+            kind,
             mob: None,
             hotbar_slot: usize::from(hotbar_slot),
             held: None,
@@ -227,8 +256,6 @@ impl crate::GameState {
         for logged in p.crafting_ui.ops.take_before(None) {
             rc.send_window_op(logged);
         }
-        let quote = crate::plan_upload_wire::quote_digest(&rows);
-        let action = crate::protocol::ItemAction::PlanBuild { upload_seq, anchor, rot, marker, hotbar_slot, quote };
         rc.send_request(crate::remote_client::Request::Item(crate::protocol::ItemActionPacket { seq, action, events_applied: 0, hand: crate::hands::Hand::Main }));
         let (generation, _) = crate::signet::native_signer::binding_at();
         let (connection, installs) = (rc.connection_serial(), self.window_inbox.canonical_installs);

@@ -1,6 +1,6 @@
 //! Tier 3 S9-9 piece 1 (plan §S9-9) — packet 85 and `ItemAction::Work` on a real dedicated `HostedServer` and a real
 //! `RemoteClient`, in both inventory modes: the view goes only to the asker, under its opening; a refresh is bounded per
-//! seat; a joined Pick or stage build is refused `NotYet`; an op naming a stale opening or offer is answered
+//! seat; a keyless joined Pick or stage build is refused; an op naming a stale opening or offer is answered
 //! `LookAgain`; Mirror and Strict reach the one authority function through their production dispatchers, and Strict's
 //! legacy packet stays rejected.
 use super::c3d_client_edit_tests::{joined_in, Joined};
@@ -43,7 +43,7 @@ pub(super) fn send_op(j: &mut Joined, mode: InventoryMode, seq: u32, opening: u3
 }
 
 /// [`send_op`] for the Work whose stone is at `stone`.
-fn send_op_at(j: &mut Joined, mode: InventoryMode, seq: u32, stone: [i32; 3], opening: u32, op: WorkItemOp) {
+pub(super) fn send_op_at(j: &mut Joined, mode: InventoryMode, seq: u32, stone: [i32; 3], opening: u32, op: WorkItemOp) {
     let action = protocol::ItemAction::Work { stone, opening, op };
     if mode == InventoryMode::Mirror {
         j.rc.send_item_action(&protocol::ItemActionPacket { seq, action, events_applied: u32::MAX, hand: crate::hands::Hand::Main });
@@ -85,9 +85,10 @@ fn the_work_view_goes_only_to_the_asker() {
         for _ in 0..3 {
             j.pump();
         }
-        let Some(WorkBody::Stone { name, lines }) = j.rc.work_body().cloned() else { panic!("{mode:?}: the stone's body arrives") };
+        let Some(WorkBody::Stone { name, lines, choices, build, .. }) = j.rc.work_body().cloned() else { panic!("{mode:?}: the stone's body arrives") };
         assert_eq!(name.as_str().unwrap(), "The Lighthouse");
-        assert!(lines.as_slice().iter().any(|l| l.as_str().unwrap() == "Raised."), "{mode:?}: the read-only stone lines");
+        assert!(lines.as_slice().iter().any(|l| l.as_str().unwrap() == "Raised."), "{mode:?}: the stone's lines");
+        assert!(choices.as_slice().is_empty() && build.is_none(), "{mode:?}: nothing left to begin");
         assert_eq!(j.rc.work_replies_seen(), 1);
         // The plaque: labels only, no npub anywhere in what was sent.
         j.rc.open_work(WorkTarget::Plaque(plaque));
@@ -140,18 +141,20 @@ fn work_view_refresh_is_bounded_per_seat_on_the_wire() {
     assert_eq!(j.rc.work_replies_seen(), seen, "a refresh naming another opening is ignored");
 }
 
+/// A keyless joiner is asked to sign in, whatever else its request says; nothing is chosen or started.
 #[test]
-fn a_joined_pick_or_build_stage_is_refused_not_yet() {
+fn a_keyless_pick_or_build_stage_asks_for_a_sign_in() {
     for mode in modes() {
-        let (mut j, _) = rig(&format!("wv-notyet-{mode:?}"), mode);
+        let (mut j, _) = rig(&format!("wv-keyless-{mode:?}"), mode);
         j.rc.open_work(WorkTarget::Stone(STONE));
         for _ in 0..3 {
             j.pump();
         }
-        let opening = j.rc.work_opening_offer().unwrap().0;
+        let (opening, offer) = j.rc.work_opening_offer().unwrap();
         let rows = j.hs.server.world.works.len();
-        assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Pick(1)), [refused(crate::item_actions::ItemNote::NotYet)], "{mode:?}");
-        assert_eq!(heard(&mut j, mode, 2, opening, WorkItemOp::BuildStage), [refused(crate::item_actions::ItemNote::NotYet)], "{mode:?}");
+        let sign_in = refused(crate::item_actions::ItemNote::SignInToHelp);
+        assert_eq!(heard(&mut j, mode, 1, opening, WorkItemOp::Pick(1)), [sign_in], "{mode:?}");
+        assert_eq!(heard(&mut j, mode, 2, opening, WorkItemOp::BuildStage { offer }), [sign_in], "{mode:?}");
         assert_eq!(heard(&mut j, mode, 3, opening, WorkItemOp::RaiseAgain), [refused(crate::item_actions::ItemNote::NotAgain)], "{mode:?}");
         assert_eq!(j.hs.server.world.works.len(), rows, "{mode:?}: nothing chosen");
     }
@@ -192,7 +195,7 @@ fn mirror_and_strict_work_actions_go_through_their_production_dispatchers() {
     // with a terminal row. Both are judged by `work_op_for_joiner` (the same note for the same op).
     for mode in modes() {
         let (mut j, _) = rig(&format!("wv-dispatch-{mode:?}"), mode);
-        assert_eq!(heard(&mut j, mode, 1, 0, WorkItemOp::Pick(1)), [refused(crate::item_actions::ItemNote::NotYet)], "{mode:?}");
+        assert_eq!(heard(&mut j, mode, 1, 0, WorkItemOp::Pick(1)), [refused(crate::item_actions::ItemNote::SignInToHelp)], "{mode:?}");
     }
     // Strict's legacy packet stays rejected: no outcome is served for it.
     let (mut j, _) = rig("wv-dispatch-legacy", InventoryMode::Strict);

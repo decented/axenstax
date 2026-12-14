@@ -27,6 +27,7 @@ const EXEMPT: &[(&str, &str, &str)] = &[
     ("growth.rs", "bonemeal_advance", "pure: the caller writes through the hook"),
     ("tree_shapes.rs", "place_tree", "the tree shapes themselves (pure)"),
     ("pick_block.rs", "crop_item", "pick-block reads the ladder"),
+    ("game_loop/target_readout/field.rs", "reading", "the hoe reads the ladder without editing the world"),
     ("use_edits.rs", "accelerations", "the server's judge of a crop accelerator reads the ladder; apply_edit_world writes"),
     ("use_edits.rs", "on_ladder", "a judge reads the ladder"),
     ("use_edits.rs", "at_or_past", "a judge reads the ladder"),

@@ -3,6 +3,8 @@
 //! All HUD elements use egui's modern, anti-aliased rendering.
 //! Block textures in hotbar slots are displayed as egui managed textures.
 
+pub(crate) mod aim;
+
 use std::collections::HashMap;
 
 use crate::block::BlockRegistry;
@@ -15,6 +17,7 @@ use crate::reserve::{ReserveState, RichnessTier};
 use crate::screen::ViewportRect;
 
 pub(crate) mod guide;
+pub(crate) mod steps;
 pub(crate) mod touch_trial;
 
 /// Theme colours for the HUD.
@@ -27,11 +30,6 @@ const DRUMSTICK_FULL: egui::Color32 = egui::Color32::from_rgb(180, 130, 60);
 const DRUMSTICK_HALF: egui::Color32 = egui::Color32::from_rgb(140, 100, 45);
 const DRUMSTICK_EMPTY: egui::Color32 = egui::Color32::from_rgba_premultiplied(45, 35, 25, 200);
 const GOLD_TEXT: egui::Color32 = egui::Color32::from_rgb(212, 160, 68);
-
-/// Minimum viewport width (px) the crafting panel can fit into without
-/// truncating. The crafting Area is laid out at 600 px wide; below this
-/// the inventory-toggle handler refuses to open it and toasts instead.
-pub const MIN_VIEWPORT_FOR_CRAFTING: u32 = 600;
 
 /// Inspect view (Phase 4) — a collapsible top-right panel listing present remote
 /// players with their full, **copyable** npub, so a specific person can be
@@ -90,30 +88,69 @@ pub fn draw_player_inspect(
         });
 }
 
-/// Wave 2c — read-on-look sign panel. When the player targets a Sign with
-/// text, its lines surface in a small parchment popup near the top-centre of
-/// the viewport (the in-world board text is baked-render polish for later).
-pub fn draw_sign_text(ctx: &egui::Context, viewport: &ViewportRect, text: &str) {
-    if text.trim().is_empty() {
+/// Paint read-on-look text inside the viewing seat's safe area. A
+/// painter has no hit target, so reading a board cannot take focus.
+pub(crate) fn draw_sign_text(
+    ctx: &egui::Context,
+    viewport: &ViewportRect,
+    seat: usize,
+    text: &str,
+    large: bool,
+) {
+    let safe = crate::craft_ui::viewport_points(ctx, viewport).shrink(8.0);
+    if text.trim().is_empty() || !safe.is_positive() {
         return;
     }
-    let ppp = ctx.pixels_per_point();
-    let vp = ViewportPts::from_physical(viewport, ppp);
-    egui::Area::new(egui::Id::new("sign_readout"))
-        .order(egui::Order::Foreground)
-        // Task 16 — pure-display HUD: must not hit-test, or the (invisible,
-        // confined) cursor resting over it makes `wants_pointer_input()` true
-        // and the egui focus gate freezes gameplay input.
-        .interactable(false)
-        .fixed_pos(egui::pos2(vp.x + vp.width * 0.5 - 110.0, vp.y + vp.height * 0.18))
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style()).show(ui, |ui| {
-                ui.set_max_width(220.0);
-                for line in text.split('\n') {
-                    ui.label(egui::RichText::new(line).color(GOLD_TEXT).size(15.0));
-                }
-            });
-        });
+
+    let pad = egui::vec2(10.0, 6.0);
+    let width = (safe.width().min(if large { 364.0 } else { 280.0 }) - 2.0 * pad.x).max(1.0);
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new(("sign-readout", seat)),
+    )).with_clip_rect(safe);
+    let font = egui::FontId::proportional(if large { 20.0 } else { 15.0 });
+    let galley = painter.layout(text.to_owned(), font, GOLD_TEXT, width);
+    let size = galley.size() + 2.0 * pad;
+    let top = (safe.top() + 0.18 * safe.height()).min(safe.bottom() - size.y).max(safe.top());
+    let origin = egui::pos2(safe.center().x - size.x / 2.0, top);
+    let card = egui::Rect::from_min_size(origin, size);
+    painter.rect_filled(card, 5.0, egui::Color32::from_rgba_unmultiplied(36, 30, 24, 236));
+    painter.galley(card.min + pad, galley, GOLD_TEXT);
+}
+
+#[cfg(test)]
+#[test]
+fn sign_readout_stays_in_each_seat_and_does_not_capture_the_pointer() {
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(536.0, 302.0));
+    let content = egui::Rect::from_min_max(egui::pos2(32.0, 12.0), egui::pos2(526.0, 296.0));
+    let raw = egui::RawInput {
+        screen_rect: Some(screen),
+        safe_area_insets: Some(crate::ui_safe_area::egui_insets(screen.size(), content, 1.0)),
+        events: vec![egui::Event::PointerMoved(egui::pos2(148.0, 80.0))],
+        ..Default::default()
+    };
+    let first = ViewportRect::full(268, 302);
+    let second = ViewportRect { x: 268, ..first };
+    let out = ctx.run(raw, |ctx| {
+        draw_sign_text(ctx, &first, 0, "To the bothy. Follow the old road past the turning wheel.", false);
+        draw_sign_text(ctx, &second, 1, "To the quarry. Watch for the break in the rail before the pool.", true);
+        // Check while this pass still owns its available rectangle.
+        // Outside a pass egui has already reset that rectangle.
+        assert!(!ctx.egui_wants_pointer_input());
+    });
+    let labels: Vec<_> = out.shapes.iter().filter_map(|shape| {
+        if let egui::Shape::Text(text) = &shape.shape {
+            Some((text.galley.job.text.as_str(), shape.clip_rect, text.galley.size().y))
+        } else {
+            None
+        }
+    }).collect();
+    let (_, left, left_height) = *labels.iter().find(|(s, _, _)| s.starts_with("To the bothy")).unwrap();
+    let (_, right, right_height) = *labels.iter().find(|(s, _, _)| s.starts_with("To the quarry")).unwrap();
+    assert!(content.contains_rect(left) && content.contains_rect(right));
+    assert!(left.right() < right.left());
+    assert!(right_height > left_height);
 }
 
 /// TB-10 ("i dont get it") — pick the held-Plan guidance line. Pure so the
@@ -128,14 +165,14 @@ pub fn plan_hint_text(aiming_at_wall: bool) -> &'static str {
     }
 }
 
-fn touch_hint(vp: ViewportPts) -> (egui::Pos2, f32) {
-    let (anchor, width) = crate::touch_input::message_space(vp.width, vp.height);
+fn touch_hint(ctx: &egui::Context, vp: ViewportPts) -> (egui::Pos2, f32) {
+    let (anchor, width) = crate::touch_input::TouchLayout::for_hud(ctx).hint(vp.width, vp.height);
     (anchor + egui::vec2(vp.x, vp.y), (width - 34.0).max(64.0))
 }
 
-fn hint_position(vp: ViewportPts) -> (egui::Pos2, egui::Align2, f32) {
+fn hint_position(ctx: &egui::Context, vp: ViewportPts) -> (egui::Pos2, egui::Align2, f32) {
     if crate::touch_input::is_touch_device() {
-        let (anchor, width) = touch_hint(vp);
+        let (anchor, width) = touch_hint(ctx, vp);
         (anchor, egui::Align2::CENTER_TOP, width)
     } else {
         let (anchor, width) = hotbar_hint_place(vp);
@@ -160,7 +197,7 @@ fn held_plan_hint(aiming_at_wall: bool, touch: bool, guiding: bool) -> &'static 
 /// time a kid experimented; this stays up while the plan is in hand.)
 pub fn draw_plan_hint(ctx: &egui::Context, viewport: &ViewportRect, player_index: usize, aiming_at_wall: bool, guiding: bool) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("plan_hint", player_index)))
         .fixed_pos(anchor)
         .pivot(pivot)
@@ -234,7 +271,7 @@ pub fn draw_ghost_controls(
     notice: Option<&str>,
 ) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("ghost_controls", player_index)))
         .fixed_pos(anchor)
         .pivot(pivot)
@@ -279,42 +316,70 @@ pub fn draw_ghost_controls(
         });
 }
 
-/// Tint the world and, when particles are off, animate rain in screen space.
+/// Overcast tint and weather cue behind the controls. Only the low
+/// detail fallback draws moving drops in screen space.
 pub fn draw_rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
-    legacy_streaks: bool,
+    rain: crate::rain::View,
+    effect: crate::rain::Effect,
 ) {
-    rain_overlay(ctx, viewport, tick, legacy_streaks, crate::touch_input::is_touch_device());
+    rain_overlay(ctx, viewport, tick, rain, effect, crate::touch_input::is_touch_device());
 }
 
 fn rain_overlay(
     ctx: &egui::Context,
     viewport: &ViewportRect,
     tick: u64,
-    legacy_streaks: bool,
+    rain: crate::rain::View,
+    effect: crate::rain::Effect,
     touch: bool,
 ) {
     let ppp = ctx.pixels_per_point();
     let vp = ViewportPts::from_physical(viewport, ppp);
+    let bounds = egui::Rect::from_min_size(egui::pos2(vp.x, vp.y), egui::vec2(vp.width, vp.height));
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Background,
         egui::Id::new("rain_overlay"),
-    ));
-    // Overcast tint across the viewport.
-    painter.rect_filled(
-        egui::Rect::from_min_size(egui::pos2(vp.x, vp.y), egui::vec2(vp.width, vp.height)),
-        0.0,
-        egui::Color32::from_rgba_unmultiplied(40, 55, 80, 26),
-    );
-    // Falling streaks — deterministic per-streak x + speed, animated by `tick`.
-    // Since 2026-07-05 real 3D rain particles replace these; the 2D streaks
-    // only draw when particles are Off (`legacy_streaks`). The overcast tint
-    // above stays in both modes.
-    if !legacy_streaks {
+    )).with_clip_rect(bounds);
+    // The storm remains visible outside the shelter. Let the local fire
+    // keep more of its warmth when the player steps under cover.
+    let tint = if rain.covered { 10 } else { 26 };
+    painter.rect_filled(bounds, 0.0, egui::Color32::from_rgba_unmultiplied(40, 55, 80, tint));
+    if rain.covered {
+        // The same short cue at every detail level, including with no
+        // audio device. Keep it inside this seat and clear of the reticle.
+        if rain.show_cue() {
+            let safe = bounds.intersect(ctx.content_rect());
+            let text = painter.layout_no_wrap(
+                "Under cover".to_string(), egui::FontId::proportional(14.0), egui::Color32::WHITE,
+            );
+            let centre = egui::pos2(safe.center().x, safe.top() + safe.height() * 0.26);
+            let rect = egui::Rect::from_center_size(centre, text.size() + egui::vec2(18.0, 8.0));
+            painter.rect_filled(rect, 6.0, egui::Color32::from_black_alpha(196));
+            painter.galley(centre - text.size() * 0.5, text, egui::Color32::WHITE);
+        }
         return;
     }
+    if effect == crate::rain::Effect::Drops {
+        return; // Streaks already fall in world space.
+    }
+    if effect == crate::rain::Effect::Still {
+        let safe = bounds.intersect(ctx.content_rect());
+        let cue = crate::touch_input::TouchLayout::for_hud(ctx)
+            .rain_cue(safe.width(), safe.height()).translate(safe.min.to_vec2());
+        painter.rect_filled(cue, 6.0, egui::Color32::from_black_alpha(176));
+        painter.text(cue.center_top() + egui::vec2(0.0, 2.0), egui::Align2::CENTER_TOP,
+            "Rain", egui::FontId::proportional(14.0), egui::Color32::WHITE);
+        for dx in [-9.0, 0.0, 9.0] {
+            let p = cue.center_bottom() + egui::vec2(dx, -7.0);
+            painter.line_segment([p - egui::vec2(1.0, -2.5), p + egui::vec2(1.0, -2.5)],
+                egui::Stroke::new(1.5_f32, egui::Color32::from_rgb(190, 221, 249)));
+        }
+        return;
+    }
+    // Falling streaks — deterministic per-streak x + speed, animated by `tick`.
     let stroke = egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(180, 200, 230, 110));
     let span = vp.height + 24.0;
     let w = vp.width.max(1.0) as u32;
@@ -329,7 +394,7 @@ fn rain_overlay(
     }
     // The touch objective and the campfire reading share this spot. The
     // moving drops already show that it is raining.
-    if touch {
+    if !effect.names_rain(touch) {
         return;
     }
     // Indicator (plain text — the egui font may lack weather glyphs).
@@ -360,6 +425,7 @@ pub fn draw_minimap(
     let vp = ViewportPts::usable(ctx, viewport);
     let (x, y, size) = if crate::touch_input::is_touch_device() {
         let rect = crate::touch_input::minimap_rect(vp.width, vp.height);
+        let rect = crate::touch_input::TouchLayout::for_hud(ctx).place_rect(vp.width, rect);
         (vp.x + rect.left(), vp.y + rect.top(), rect.width())
     } else {
         let side = crate::minimap::MINIMAP_DISPLAY_PTS;
@@ -798,9 +864,8 @@ pub(crate) struct HotbarGeom {
 }
 
 impl HotbarGeom {
-    /// The off-hand box's rect (`x`, `y`, side): one slot left of the hotbar
-    /// with a double gap between, as in Minecraft. The single source for
-    /// drawing it ([`draw_hotbar`]) and tapping it (`touch_input::classify_zone`).
+    /// Default off-hand box (`x`, `y`, side), one slot left of the hotbar
+    /// with a double gap. Both painting and tapping place it via TouchLayout.
     ///
     /// On a viewport too narrow to leave room beside the hotbar it sits above
     /// the first slot instead, so the box is always on screen.
@@ -879,7 +944,7 @@ pub fn draw_toast_box(ctx: &egui::Context, msg: &str) {
     let screen = ctx.content_rect();
     let vp = ViewportPts { x: screen.left(), y: screen.top(), width: screen.width(), height: screen.height() };
     let (anchor, pivot, wrap_w) = if crate::touch_input::is_touch_device() {
-        hint_position(vp)
+        hint_position(ctx, vp)
     } else {
         let lift = toast_lift(screen.width(), screen.height());
         (screen.center_bottom() - egui::vec2(0.0, lift), egui::Align2::CENTER_BOTTOM, (screen.width() - 64.0).clamp(240.0, 560.0))
@@ -1030,7 +1095,7 @@ pub struct DebugReadout {
     pub wind: crate::wind::WindSample,
 }
 
-/// What the HUD shows in the off-hand box left of the hotbar.
+/// What the HUD shows in the off-hand box beside the hotbar.
 #[derive(Clone, Copy)]
 pub enum OffhandBox<'a> {
     /// No box: a draw with no off-hand to show (previews and tests).
@@ -1106,13 +1171,17 @@ fn draw_armour_readout(
     }
     let vp = ViewportPts::usable(ctx, viewport);
     let scale = hud_scale(vp.width);
-    // The hearts can grow to twelve icons. Keep armour to their left and
-    // the free slot count to their right, even on a 4:3 tablet.
+    // Keep armour opposite the free slot count even with twelve hearts.
+    // Move the whole group, preserving the order of its icon and number.
     let y = hud_stack(vp, scale).hearts_y;
-    let x = vp.x + vp.width / 2.0 - 206.0 * scale;
-    let origin = egui::pos2(x, y);
+    let centre = vp.x + vp.width / 2.0;
+    let (x, pivot) = match crate::touch_input::TouchLayout::for_hud(ctx) {
+        crate::touch_input::TouchLayout::Standard => (centre - 206.0 * scale, egui::Align2::LEFT_TOP),
+        crate::touch_input::TouchLayout::LeftHanded => (centre + 206.0 * scale, egui::Align2::RIGHT_TOP),
+    };
     egui::Area::new(egui::Id::new(("armour_readout", player_index)))
-        .fixed_pos(origin)
+        .pivot(pivot)
+        .fixed_pos(egui::pos2(x, y))
         .interactable(false)
         .order(egui::Order::Tooltip)
         .show(ctx, |ui| {
@@ -1212,10 +1281,10 @@ fn draw_hotbar(
             });
         });
 
-    // The off-hand box, one slot left of the hotbar. A tap on it swaps hands
+    // The off-hand box beside the hotbar. A tap on it swaps hands
     // (`touch_input::TouchZone::Offhand`); the F key does the same.
     if !matches!(offhand, OffhandBox::Hidden) {
-        let (ox, oy, side) = g.offhand_box();
+        let (ox, oy, side) = crate::touch_input::TouchLayout::for_hud(ctx).offhand(&g);
         egui::Area::new(egui::Id::new(("offhand_box", player_index)))
             .fixed_pos(egui::pos2(ox, oy))
             .interactable(false)
@@ -1471,7 +1540,7 @@ fn draw_hunger(
 /// The first free placement note for one viewport (T §11.4).
 pub fn draw_free_placement_note(ctx: &egui::Context, viewport: &ViewportRect, seat: usize, note: &str) {
     let vp = ViewportPts::usable(ctx, viewport);
-    let (anchor, pivot, wrap_w) = hint_position(vp);
+    let (anchor, pivot, wrap_w) = hint_position(ctx, vp);
     egui::Area::new(egui::Id::new(("free_placement_note", seat)))
         .pivot(pivot)
         .fixed_pos(anchor)
@@ -1509,17 +1578,14 @@ pub fn draw_fed_leaf(ctx: &egui::Context, viewport: &ViewportRect, player_index:
         });
 }
 
-/// #44 P2 — compact free-slot + arrow counts, anchored bottom-right just above
+/// #44 P2 — compact free-slot + arrow counts, anchored just above
 /// the hotbar line. Free slots are always shown (handy while mining); the arrow
 /// line only appears when the player actually carries arrows, so it stays out of
 /// the way otherwise.
 /// Top-left of the "NN free" / arrows label, in points, for a viewport of
 /// `vp_w`×`vp_h` points anchored at (`vp_x`,`vp_y`) and a label `width`×`height`.
-/// It sits just above the hotbar, right-aligned. On desktop its right edge is
-/// the viewport's, 12 points in. On a touch device the bottom-right corner
-/// belongs to the Break/Place buttons, so the label ends at the hotbar's right
-/// edge instead (never under a button at any phone size). One source for the
-/// draw and the phone-layout tests.
+/// On desktop its right edge is the viewport's, 12 points in. On touch the
+/// label sits at the action end of the hotbar, clear of the floating stick.
 pub(crate) fn vital_counts_origin(
     vp_x: f32,
     vp_y: f32,
@@ -1527,11 +1593,15 @@ pub(crate) fn vital_counts_origin(
     vp_h: f32,
     width: f32,
     height: f32,
-    touch: bool,
+    touch: Option<crate::touch_input::TouchLayout>,
 ) -> egui::Pos2 {
     let g = hotbar_geom(vp_x, vp_y, vp_w, vp_h);
-    let right = if touch { g.x + g.total_w } else { vp_x + vp_w - 12.0 };
-    egui::pos2(right - width, g.y - 6.0 - height)
+    let x = match touch {
+        None => vp_x + vp_w - 12.0 - width,
+        Some(crate::touch_input::TouchLayout::Standard) => g.x + g.total_w - width,
+        Some(crate::touch_input::TouchLayout::LeftHanded) => g.x,
+    };
+    egui::pos2(x, g.y - 6.0 - height)
 }
 
 fn draw_vital_counts(
@@ -1573,7 +1643,7 @@ fn draw_vital_counts(
         vp.height,
         width,
         height,
-        crate::touch_input::is_touch_device(),
+        crate::touch_input::is_touch_device().then(|| crate::touch_input::TouchLayout::for_hud(ctx)),
     );
     egui::Area::new(egui::Id::new(("vital_counts", player_index)))
         .fixed_pos(origin)
@@ -1624,8 +1694,8 @@ fn draw_block_name(
 }
 
 /// A short landscape phone can put the held name across the very block
-/// being aimed at. Keep the breath row and slide the name to the left of
-/// the reticle there. Insets can shift the centre of the usable HUD.
+/// being aimed at. Keep the breath row and slide the name towards the
+/// stick. The reticle stays at the aim point even with unequal insets.
 fn held_name_layout(
     ctx: &egui::Context,
     vp: ViewportPts,
@@ -1639,15 +1709,23 @@ fn held_name_layout(
     let mut job = egui::text::LayoutJob::simple_singleline(
         name, egui::FontId::proportional(14.0 * scale), crate::brand::STONE,
     );
-    let right = aim.x - 28.0;
+    let mirror = side && crate::touch_input::TouchLayout::for_hud(ctx) == crate::touch_input::TouchLayout::LeftHanded;
+    let edge = if mirror { aim.x + 28.0 } else { aim.x - 28.0 };
     if side {
         let stick = crate::touch_input::joystick_home(vp.width, vp.height);
-        let left = vp.x + stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
-        job.wrap = egui::text::TextWrapping::truncate_at_width((right - left - 10.0).max(10.0));
+        let margin = stick.x + crate::touch_input::joy_radius(vp.height) + 6.0;
+        let space = if mirror { vp.x + vp.width - edge } else { edge - vp.x };
+        job.wrap = egui::text::TextWrapping::truncate_at_width((space - margin - 10.0).max(10.0));
     }
     let galley = ctx.fonts_mut(|fonts| fonts.layout_job(job));
     let size = galley.size() + egui::vec2(10.0, 4.0);
-    let x = if side { right - size.x } else { vp.x + (vp.width - size.x) * 0.5 };
+    let x = if !side {
+        vp.x + (vp.width - size.x) * 0.5
+    } else if mirror {
+        edge
+    } else {
+        edge - size.x
+    };
     (egui::Rect::from_min_size(egui::pos2(x, stack.name_y), size), galley)
 }
 
@@ -1733,6 +1811,9 @@ pub fn draw_workshop_avatar_edit_hint(
         });
 }
 
+#[path = "hud_ui_touch_paint.rs"]
+mod touch_paint;
+
 /// What the paint panel wants the caller to do this frame.
 #[derive(Default, Clone, Copy)]
 pub struct SkinPanelResult {
@@ -1754,6 +1835,9 @@ pub fn draw_skin_paint_panel(
     registry: &crate::block::BlockRegistry,
     keys: &Bindings,
 ) -> SkinPanelResult {
+    if crate::touch_input::TOUCH_PLATFORM && crate::craft_ui::panel::touch(ctx) {
+        return touch_paint::draw(ctx, viewport, session, registry);
+    }
     let vp = ViewportPts::from_physical(viewport, ctx.pixels_per_point());
     let mut out = SkinPanelResult::default();
     let dim = egui::Color32::from_gray(150);
@@ -2400,60 +2484,31 @@ pub fn draw_objective_panel(
     how_to: &str,
     progress: &str,
     keys: &Bindings,
-) {
-    let vp = ViewportPts::usable(ctx, viewport);
+    controls: steps::Controls,
+) -> bool {
+    let safe = crate::craft_ui::viewport_points(ctx, viewport);
     if crate::touch_input::is_touch_device() {
-        let panel = crate::touch_input::objective_rect(vp.width, vp.height)
-            .translate(egui::vec2(vp.x, vp.y));
-        draw_touch_steps(ctx, panel, title, how_to, progress);
-        return;
+        let panel = crate::touch_input::objective_rect(safe.width(), safe.height()).translate(safe.min.to_vec2());
+        return draw_touch_steps(ctx, panel, title, how_to, progress, controls.tool, controls.large);
     }
-    let w = 460.0_f32;
-    let origin = egui::pos2(
-        vp.x + vp.width / 2.0 - w / 2.0,
-        vp.y + vp.height * 0.16,
-    );
-    egui::Area::new(egui::Id::new("objective_panel"))
-        .fixed_pos(origin)
-        .order(egui::Order::Foreground)
-        // Task 16 — display-only: don't hit-test (see sign_readout).
-        .interactable(false)
-        .show(ctx, |ui| {
-            egui::Frame::popup(&ctx.global_style())
-                .fill(egui::Color32::from_rgba_premultiplied(18, 22, 40, 242))
-                .inner_margin(egui::Margin::same(16))
-                .show(ui, |ui| {
-                    ui.set_max_width(w);
-                    ui.label(
-                        egui::RichText::new(title)
-                            .size(20.0)
-                            .strong()
-                            .color(egui::Color32::from_rgb(255, 210, 130)),
-                    );
-                    ui.add_space(8.0);
-                    ui.label(egui::RichText::new(how_to).size(15.0).color(egui::Color32::WHITE));
-                    if !progress.is_empty() {
-                        ui.add_space(10.0);
-                        ui.label(
-                            egui::RichText::new(progress)
-                                .size(15.0)
-                                .strong()
-                                .color(egui::Color32::from_rgb(150, 220, 150)),
-                        );
-                    }
-                    ui.add_space(10.0);
-                    ui.label(
-                        egui::RichText::new(format!("Press {} to close", keys.hint(Action::Help)))
-                            .size(12.0)
-                            .color(egui::Color32::from_gray(170)),
-                    );
-                });
-        });
+    steps::paint(ctx, safe, title, how_to, progress, keys, controls);
+    false
 }
 
 /// Steps sit between the thumb controls. The dedicated Hide button and
-/// Android Back dismiss them, and a scroll here never becomes a look drag.
-fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &str, progress: &str) {
+/// Android Back dismiss them. Keep the optional editor shortcut outside
+/// the scroll area so dragging the instructions cannot activate it.
+pub(crate) fn draw_touch_steps(
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    title: &str,
+    steps: &str,
+    progress: &str,
+    tool: Option<&str>,
+    large: bool,
+) -> bool {
+    let size = |points| crate::controls::guide_size(large, points);
+    let mut pressed = false;
     egui::Area::new(egui::Id::new("objective_panel"))
         .fixed_pos(rect.min)
         .default_size(rect.size())
@@ -2465,23 +2520,44 @@ fn draw_touch_steps(ctx: &egui::Context, rect: egui::Rect, title: &str, steps: &
             ui.set_min_size(rect.size());
             ui.set_max_size(rect.size());
             ui.painter().rect_filled(rect, 8.0, crate::brand::SURFACE);
-            ui.scope_builder(egui::UiBuilder::new().max_rect(rect.shrink(9.0)), |ui| {
+            let mut reading = rect.shrink(9.0);
+            if let Some(label) = tool {
+                let button = if reading.width() >= 290.0 || reading.height() < 112.0 {
+                    let centre = egui::pos2(reading.right() - 56.0, reading.center().y);
+                    let button = egui::Rect::from_center_size(centre, egui::vec2(112.0, 44.0));
+                    reading.max.x = button.left() - 8.0;
+                    button
+                } else {
+                    let button = egui::Rect::from_min_max(reading.left_bottom() - egui::vec2(0.0, 44.0), reading.max);
+                    reading.max.y = button.top() - 8.0;
+                    button
+                };
+                let text = egui::RichText::new(label).size(15.0).strong().color(crate::brand::DEEP_FRONTIER);
+                pressed = ui.push_id(label, |ui| {
+                    ui.put(button, egui::Button::new(text).fill(crate::brand::LANTERN)).clicked()
+                }).inner;
+            }
+            ui.scope_builder(egui::UiBuilder::new().max_rect(reading), |ui| {
+                ui.set_clip_rect(reading);
                 ui.style_mut().interaction.selectable_labels = false;
                 egui::ScrollArea::vertical()
-                    .id_salt(("objective_text", title))
+                    .id_salt(("objective_text", title, large))
                     // Short material names occupy less than half the panel.
                     // A thumb can still scroll from the blank space beside them.
-                    .auto_shrink([false, true])
+                    .min_scrolled_height(1.0)
+                    .auto_shrink([false, false])
                     .max_height(ui.available_height())
                     .show(ui, |ui| {
-                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(17.0).color(crate::brand::LANTERN));
+                        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                        ui.label(egui::RichText::new(touch_trial::short_name(title)).strong().size(size(17.0)).color(crate::brand::LANTERN));
                         if !progress.is_empty() {
-                            ui.label(egui::RichText::new(progress).strong().size(14.0).color(crate::brand::STONE));
+                            ui.label(egui::RichText::new(progress).strong().size(size(14.0)).color(crate::brand::STONE));
                         }
-                        ui.label(egui::RichText::new(steps).size(15.0).color(crate::brand::STONE));
+                        ui.label(egui::RichText::new(steps).size(size(15.0)).color(crate::brand::STONE));
                     });
             });
         });
+    pressed
 }
 
 /// Trials — Satoshi's spoken intro card, shown for a few seconds at the top of
@@ -3394,7 +3470,9 @@ mod plan_hint_tests {
                 let ctx = egui::Context::default();
                 let viewport = ViewportRect::full(2297, 1080);
                 let out = ctx.run_ui(Default::default(), |ui| {
-                    rain_overlay(ui.ctx(), &viewport, 512, streaks, touch);
+                    use crate::rain::Effect;
+                    let effect = if streaks { Effect::Streaks } else { Effect::Drops };
+                    rain_overlay(ui.ctx(), &viewport, 512, Default::default(), effect, touch);
                 });
                 let mut tint = false;
                 let mut label = false;
@@ -3425,16 +3503,25 @@ mod plan_hint_tests {
             ] {
                 let vp = ViewportPts { x: 12.0, y: 0.0, width, height };
                 let stack = hud_stack(vp, hud_scale(width));
-                for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
-                    let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
-                    assert!(rect.bottom() <= stack.bubbles_y);
-                    assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
-                    if side {
+                let mut input = crate::touch_input::TouchInput::new();
+                for left_handed in [false, true, false] {
+                    input.set_left_handed(left_handed);
+                    input.begin_hud(&ctx);
+                    for name in ["Oak Planks", "A very long name on a carefully drawn Railway Station Plan"] {
+                        let (rect, _) = held_name_layout(&ctx, vp, aim, name.into(), true);
+                        assert!(rect.bottom() <= stack.bubbles_y);
+                        assert!(!rect.intersects(egui::Rect::from_center_size(aim, egui::Vec2::splat(50.0))));
                         let stick = crate::touch_input::joystick_home(width, height);
-                        assert!(rect.left() > vp.x + stick.x + crate::touch_input::joy_radius(height));
-                        assert!(rect.right() <= aim.x - 27.0);
-                    } else {
-                        assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                        let reach = stick.x + crate::touch_input::joy_radius(height);
+                        if !side {
+                            assert!((rect.center().x - (vp.x + width * 0.5)).abs() < 0.01);
+                        } else if left_handed {
+                            assert!(rect.right() < vp.x + width - reach);
+                            assert!(rect.left() >= aim.x + 27.0);
+                        } else {
+                            assert!(rect.left() > vp.x + reach);
+                            assert!(rect.right() <= aim.x - 27.0);
+                        }
                     }
                 }
             }
@@ -3526,7 +3613,7 @@ mod phone_placement_tests {
     #[test]
     fn the_objective_panel_is_inside_a_phone_screen_and_centred() {
         let rect = placed(phone_viewport(), egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults());
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), Default::default());
         });
         assert_centred_across(rect, egui::Rangef::new(0.0, SCREEN.x), 460.0, "the objective panel");
         assert!(rect.top() >= 0.0 && rect.bottom() <= SCREEN.y, "the objective panel {rect:?} is off the screen");
@@ -3573,7 +3660,7 @@ mod phone_placement_tests {
         // points 600..1200.
         let right_half = ViewportRect { x: 1800, y: 0, width: 1800, height: 1080 };
         let rect = placed_on(egui::vec2(1200.0, 360.0), right_half, egui::Id::new("objective_panel"), |ctx, vp| {
-            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults());
+            draw_objective_panel(ctx, vp, "Grey Quarry", "Break the stone", "0 / 3", &Bindings::defaults(), Default::default());
         });
         assert_centred_across(rect, egui::Rangef::new(600.0, 1200.0), 460.0, "the objective panel");
     }

@@ -18,7 +18,8 @@
 //! [`HOLD_REACH`] blocks of the stone's centre (squared, at most 144), its seat's stamp is the one it was taken under,
 //! and it belongs to the step current now (stage, step and the tick the step began: every step change ends every
 //! hold). At most [`MAX_HOLDS`] holds a Work, one per participant (the participant rule, recomputed at the beat, so
-//! the home credit and its bound persona hold once).
+//! the home credit and its bound persona hold once, and two sofa seats hold as two). A hold is its seat's: one
+//! controller holds once, however often it lets go and holds again.
 //!
 //! The step completes on the beat when distinct counted participants plus `hands_ready` reach `hands`, with at least
 //! one real holder; `hands_used_raise` records the villager hands used (`sockets::beat` accrues them first, in the
@@ -624,10 +625,28 @@ pub fn rebuild_halos(world: &mut World) {
 /// The gift a raised Work `id` of `place` gives now (for S12b): its size, while the Work stands (its row, its
 /// stone) and the Place is this one and alive. `None` for a lost stone, a quiet Place, or a later Place at the key.
 pub fn live_gift(world: &World, place: PlaceKey, id: u8) -> Option<u8> {
-    let p = world.places.places.get(&place).filter(|p| !p.removed() && p.alive())?;
-    let at = world.works.find(place, p.incarnation, id)?;
-    let w = world.works.get(at).filter(|w| !w.under_way())?;
-    (world.get_block(w.stone.0, w.stone.1, w.stone.2) == block::WORK_STONE).then_some(w.size)
+    live_gift_at(world, place, id, None)
+}
+
+/// An indexed caller can skip the search. Still verify that the row is this Place's current Work.
+pub(super) fn live_gift_at(world: &World, place: PlaceKey, id: u8, row: Option<usize>) -> Option<u8> {
+    standing_at(world, place, id, row).and_then(|(size, alive)| alive.then_some(size))
+}
+
+/// The size of the raised Work `id` standing in `place`, and whether the Place is alive: [`live_gift`]'s rule for a
+/// gift that a quiet Place only narrows (the Library's shelf).
+pub(super) fn standing(world: &World, place: PlaceKey, id: u8) -> Option<(u8, bool)> {
+    standing_at(world, place, id, None)
+}
+
+fn standing_at(world: &World, place: PlaceKey, id: u8, row: Option<usize>) -> Option<(u8, bool)> {
+    let p = world.places.places.get(&place).filter(|p| !p.removed())?;
+    let at = row.or_else(|| world.works.find(place, p.incarnation, id))?;
+    let w = world.works.get(at)?;
+    if w.id != id || w.place != place || w.incarnation != p.incarnation || w.under_way() {
+        return None;
+    }
+    (world.get_block(w.stone.0, w.stone.1, w.stone.2) == block::WORK_STONE).then_some((w.size, p.alive()))
 }
 
 // ── The window ───────────────────────────────────────────────────────

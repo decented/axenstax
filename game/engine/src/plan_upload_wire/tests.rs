@@ -112,10 +112,10 @@ fn plan_build_is_fixed_size() {
 
 #[test]
 fn refusal_codes_round_trip_and_unknown_reads_not_now() {
-    for code in 0..=17u8 {
+    for code in 0..=18u8 {
         assert_eq!(UploadRefusal::from_wire(code).to_wire(), code);
     }
-    assert_eq!(UploadRefusal::from_wire(18), UploadRefusal::NotNow);
+    assert_eq!(UploadRefusal::from_wire(19), UploadRefusal::NotNow);
     assert_eq!((UploadRefusal::ForeignPlot.to_wire(), UploadRefusal::SignIn.to_wire(), UploadRefusal::NoRoomForBuilder.to_wire()), (15, 16, 17));
     assert!(UploadRefusal::Malformed.is_strike() && !UploadRefusal::Busy.is_strike() && !UploadRefusal::Unsound.is_strike());
 }
@@ -127,11 +127,55 @@ fn upload_refusals_16_and_17_render_notes_44_and_45() {
     assert_eq!(Some(UploadRefusal::SignIn.words()), ItemNote::SignInToBuild.toast());
     assert_eq!(Some(UploadRefusal::NoRoomForBuilder.words()), ItemNote::NoRoomForBuilder.toast());
     assert_eq!(UploadRefusal::SignIn.words(), "Sign in to build in someone else's world.");
-    for code in 0..=17u8 {
+    for code in 0..=18u8 {
         let why = UploadRefusal::from_wire(code);
         if why.is_strike() {
             assert_eq!(why.words(), COULD_NOT_READ, "a strike is never announced as one");
         }
         assert!(!why.words().is_empty());
     }
+}
+
+/// v121 — leaving a drawing: the purpose, the challenge and its answer, each at its appended place.
+#[test]
+fn leaving_a_drawing_appends_to_every_list() {
+    use crate::plan_mark::{MarkKey, ShelfAct, ShelfProof};
+    let head = PlanUploadUp::Head(UploadHead { seq: 7, purpose: UploadPurpose::Leave { plaque: [1, 70, -3] }, form_marker: [4; 32], len: 10, chunks: 1 });
+    let bytes = bincode::serialize(&head).unwrap();
+    assert_eq!(&bytes[..12], &[0, 0, 0, 0, 7, 0, 0, 0, 2, 0, 0, 0], "Head = 0, its number, Leave = 2");
+    assert_eq!(safe_deserialize::<PlanUploadUp>(&bytes).unwrap(), head);
+    let prove = PlanUploadUp::Prove { seq: 7, sig: [9; 64] };
+    let bytes = bincode::serialize(&prove).unwrap();
+    assert_eq!((bytes.len(), &bytes[..8]), (72, &[3, 0, 0, 0, 7, 0, 0, 0][..]), "Prove = 3, its number, then the signature");
+    assert_eq!(safe_deserialize::<PlanUploadUp>(&bytes).unwrap(), prove);
+    assert!(safe_deserialize::<PlanUploadUp>(&bytes[..71]).is_err(), "a short signature is nothing");
+    let proof = ShelfProof {
+        act: ShelfAct::Leave,
+        nonce: [1; 32],
+        mark: MarkKey([2; 32]),
+        design_hash: [3; 32],
+        world_session: [4; 32],
+        place: crate::places::state::PlaceKey::new(1, 2),
+        incarnation: 5,
+        persona: [6; 32],
+    };
+    let ask = PlanUploadDown::Challenge { seq: 7, proof };
+    let bytes = bincode::serialize(&ask).unwrap();
+    assert_eq!(&bytes[..8], &[4, 0, 0, 0, 7, 0, 0, 0], "Challenge = 4");
+    assert_eq!(safe_deserialize::<PlanUploadDown>(&bytes).unwrap(), ask);
+}
+
+/// v121 — a shelf's refusals keep their codes, and a code from a newer server still says something.
+#[test]
+fn a_shelfs_refusal_codes_are_pinned() {
+    use crate::works::library_shelf::ShelfRefusal as R;
+    let all = [
+        R::NotKeptHere, R::NoLibrary, R::Quiet, R::Copy, R::NoMark, R::NotKeepable, R::AlreadyHere, R::ShelfFull, R::WorldFull, R::NotYours,
+        R::Stale, R::Failed, R::NoNonce, R::NotOnShelf, R::NotAllowed, R::NotSaved,
+        R::MakersShare, R::ShelvesFull, R::SharedSpot, R::MarksFull,
+    ];
+    for (code, why) in all.into_iter().enumerate() {
+        assert_eq!((usize::from(why.to_wire()), R::from_wire(code as u8)), (code, why));
+    }
+    assert_eq!(R::from_wire(20), R::Failed);
 }

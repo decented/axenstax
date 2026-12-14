@@ -1331,6 +1331,15 @@ pub fn draw_crafting_ui(
     click_target
 }
 
+/// Match the actual two-by-two bag panel, including its off-hand slot.
+/// A narrow split can stack the grid above the bag. A short one needs
+/// enough width for the two columns. Use the drawable area in points.
+pub(crate) fn inventory_fits(ctx: &egui::Context, viewport: &crate::screen::ViewportRect) -> bool {
+    let room = viewport_points(ctx, viewport).size();
+    compact::plan_for_input(room, 2, true, panel::touch(ctx))
+        .is_none_or(|plan| plan.size.x <= room.x && plan.size.y <= room.y)
+}
+
 /// A viewport (physical pixels, as the game passes it) in egui points, clipped to the content
 /// area, so layout and hit-tests are in the units egui draws in.
 pub(crate) fn viewport_points(ctx: &egui::Context, viewport: &crate::screen::ViewportRect) -> egui::Rect {

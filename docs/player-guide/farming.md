@@ -29,9 +29,11 @@ If a crop is too dark it just sits there at its current stage. Add light and it 
 
 Each stage takes **200 ticks (about 10 seconds)** by default.
 
-Plant within **4 blocks of Water** and growth is **twice as fast** — 100 ticks (about 5 seconds) per stage. The water can even be one row **below** the soil, so you can run irrigation channels under your field.
+Plant beside water and growth is **twice as fast**, with a chance to advance every 100 ticks (about 5 seconds). A channel at the height of the plant or its soil works up to **four blocks** away along either horizontal axis, including diagonally.
 
-**Rain waters every outdoor crop for free** — while it's raining, every crop under open sky grows at the same doubled speed as if it had water nearby, no irrigation needed. A crop under a roof doesn't get this (it's not getting rained on).
+**Rain** gives the same boost across the world. The game also applies it to covered beds. They still need light.
+
+In ordinary Survival, hold a **hoe** and aim at a crop. A label says when it is ready to harvest. In your own world it can also tell you when a bed is too dark or water would help. In a world you join, young crops show their name and stage. You can inspect a plant without using up the hoe.
 
 ### Fertiliser shortcut
 
@@ -101,7 +103,7 @@ It also grows wild along lake and ocean shorelines. Reeds become **Papyrus Sheet
 
 ## Mix your crops
 
-A huge field of just one crop can fall to **blight**. A small or mixed field is safe. See **[Blight](blight.md)**.
+A large field dominated by one crop can develop **blight**. Variety helps prevent a new outbreak. Clear grey plants before replanting. See **[Blight](blight.md)**.
 
 ## Tree saplings
 

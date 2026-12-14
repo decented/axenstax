@@ -1,7 +1,11 @@
 //! Tier 3 S9-9 (plan §S9-9; Spec W §4.2, §7) — the joined Great Works window: a joined seat's Use on a Foundation
 //! Stone, a Work Plaque or a Ribbon asks the server (`RemoteClient::open_work`, packet 85) and the window draws the body
-//! it is sent, labels only. The stone's view is read-only. The window closes when the seat dies, walks out of the reach
+//! it is sent, labels only. The window closes when the seat dies, walks out of the reach
 //! a container open uses, the block goes, or the server answers `None`; closing it tells the server once.
+//!
+//! **The stone.** With no Work chosen it lists them, each with "Choose" (`Pick`) or why not here; in a Build step one of
+//! the place's people has "Build the <stage>" (`BuildStage`, under the view's `(opening, offer)`) beside what it locks
+//! ([`stone_choices`], [`stone_build`]). The server judges both again and sends the window back as it then stands.
 //!
 //! **The plaque (piece 2b).** The plaque's body is drawn by the local plaque window's own UI
 //! (`works_plaque_ui::draw_plaque_ui`, from [`plaque_body`]: labels only, each person or thanks a slot of the server's
@@ -54,11 +58,41 @@ pub fn plaque_body(body: &crate::works_wire::WorkBody) -> Option<crate::works::p
     })
 }
 
+/// The Works a joined stone's `body` lists, as the local window's rows (empty: one is chosen, or the server is still
+/// reading the site).
+pub fn stone_choices(body: &crate::works_wire::WorkBody) -> Vec<crate::works_ui::Choice> {
+    let crate::works_wire::WorkBody::Stone { choices, .. } = body else { return Vec::new() };
+    choices
+        .as_slice()
+        .iter()
+        .filter_map(|c| {
+            let def = crate::works::def::work(c.id)?;
+            let refusal = c.refusal.as_ref().map(|l| l.as_str().unwrap_or_default().to_string().into());
+            Some(crate::works_ui::Choice { id: c.id, name: def.name.clone(), refusal })
+        })
+        .collect()
+}
+
+/// The stage build a joined stone's `body` offers: the button's words and the blocks it locks.
+pub fn stone_build(body: &crate::works_wire::WorkBody) -> Option<(String, Vec<(crate::block::BlockId, u32)>)> {
+    let crate::works_wire::WorkBody::Stone { build: Some(b), .. } = body else { return None };
+    Some((b.label.as_str().ok()?.to_string(), b.rows.as_slice().to_vec()))
+}
+
+/// What a joined stone window asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JoinedStone {
+    Pick(u8),
+    Build,
+}
+
 /// What a joined plaque window's outcome sends: the op (under the view's offer), or the thanks slot to arm.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JoinedPlaque {
     Send(WorkItemOp),
     Arm(u8),
+    /// Open the Library's shelf.
+    Shelf,
 }
 
 /// Read a joined plaque window's outcome against the `body` it was drawn from, under `offer`.
@@ -71,6 +105,7 @@ pub fn joined_outcome(body: &crate::works::plaque::WorkBody, offer: u32, outcome
         }
         PlaqueOutcome::Garland => Some(JoinedPlaque::Send(WorkItemOp::ThankWork)),
         PlaqueOutcome::Hang(from) => slot_of(body.thanks.iter().map(|t| t.from.clone()), from).map(JoinedPlaque::Arm),
+        PlaqueOutcome::Shelf => Some(JoinedPlaque::Shelf),
         PlaqueOutcome::InProgress | PlaqueOutcome::Closed => None,
     }
 }
@@ -91,47 +126,69 @@ pub fn title(target: WorkTarget) -> &'static str {
         WorkTarget::Stone(_) => crate::works_ui::TITLE,
         WorkTarget::Plaque(_) => "Work Plaque",
         WorkTarget::Ribbon(_) => "Ribbon",
+        WorkTarget::Shelf(_) => crate::works_shelf_ui::TITLE,
     }
 }
 
 /// The line the window shows until the server's first answer.
 pub const WAITING: &str = "Looking...";
 
-/// Draw the joined window's lines; true when it asked to close.
-pub fn draw_joined_work_ui(ctx: &egui::Context, viewport: &crate::screen::ViewportRect, player_index: usize, target: WorkTarget, lines: &[String]) -> bool {
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
-    let mut open = true;
-    let mut closed = false;
-    egui::Window::new(title(target))
-        .id(egui::Id::new(("joined_work_window", player_index)))
-        .open(&mut open)
-        .resizable(false)
-        .collapsible(false)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(centre)
-        .constrain_to(bounds)
-        .max_width(bounds.width())
-        .max_height(bounds.height())
-        .show(ctx, |ui| {
-            ui.set_max_width((bounds.width() - 24.0).max(1.0));
-            egui::ScrollArea::vertical()
-                .id_salt(("joined_work_body", player_index))
-                .max_height((bounds.height() - 96.0).max(16.0))
-                .show(ui, |ui| {
-                    for (i, l) in lines.iter().enumerate() {
-                        if i == 0 {
-                            ui.heading(l);
-                        } else {
-                            ui.label(l);
-                        }
-                    }
-                });
-            ui.add_space(6.0);
-            if ui.button("Done").clicked() {
-                closed = true;
+/// Draw the joined stone window's `body`: whether it asked to close, and what was pressed. `ready` is whether a stage
+/// build may go to the host this frame.
+pub fn draw_joined_stone_ui(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    body: &crate::works_wire::WorkBody,
+    registry: &crate::block::BlockRegistry,
+    ready: bool,
+    guide: Option<&crate::works_ui::guide::Guide>,
+) -> (bool, Option<JoinedStone>) {
+    let mut pressed = None;
+    let target = WorkTarget::Stone([0; 3]);
+    let closed = crate::works_ui::work_window(ctx, viewport, player_index, title(target), ("joined_work_window", "joined_work_body"), |ui| {
+        draw_lines(ui, &body.texts(), guide);
+        if let Some(id) = crate::works_ui::draw_choices(ui, &stone_choices(body)) {
+            pressed = Some(JoinedStone::Pick(id));
+        }
+        if let Some((label, rows)) = stone_build(body)
+            && crate::works_ui::draw_stage_start(ui, &label, &crate::plan_ui::ghost_price_line(&rows, registry), ready)
+        {
+            pressed = Some(JoinedStone::Build);
+        }
+        if let crate::works_wire::WorkBody::Stone { note: Some(note), .. } = body {
+            ui.label(egui::RichText::new(note.as_str().unwrap_or_default()).weak());
+        }
+    });
+    (closed, pressed)
+}
+
+/// A window's title line, the raised Work's guide under it, then its lines.
+fn draw_lines(ui: &mut egui::Ui, lines: &[String], guide: Option<&crate::works_ui::guide::Guide>) {
+    for (i, l) in lines.iter().enumerate() {
+        if i == 0 {
+            ui.heading(l);
+            if let Some(guide) = guide {
+                guide.draw(ui);
             }
-        });
-    closed || !open
+        } else {
+            ui.label(l);
+        }
+    }
+}
+
+/// Draw the joined window's lines; true when it asked to close.
+pub fn draw_joined_work_ui(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    target: WorkTarget,
+    lines: &[String],
+    guide: Option<&crate::works_ui::guide::Guide>,
+) -> bool {
+    crate::works_ui::work_window(ctx, viewport, player_index, title(target), ("joined_work_window", "joined_work_body"), |ui| {
+        draw_lines(ui, lines, guide);
+    })
 }
 
 impl GameState {
@@ -183,13 +240,24 @@ impl GameState {
 
     /// Joined seat `pidx` uses a Great Works block: its window opens and asks the server (seat 0 is the connection's).
     pub(crate) fn open_joined_work(&mut self, pidx: usize, target: WorkTarget) {
-        self.players[pidx].open_joined_work = Some(target);
-        if pidx == 0 {
-            if let Some(rc) = self.remote_client.as_mut() {
-                rc.open_work(target);
-            }
-            self.release_cursor();
+        if pidx != 0 {
+            // The window is the connection's, which is seat 0's.
+            self.toast = Some((crate::works_shelf_game::FIRST_VISITOR.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(3)));
+            return;
         }
+        if matches!(target, WorkTarget::Shelf(_)) {
+            // A copy read in one opening is taken only in it (`PlayerSlot::copy_window`).
+            self.players[pidx].plaque_opening = self.players[pidx].plaque_opening.wrapping_add(1);
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                self.works_windows.shelf.said = None;
+            }
+        }
+        self.players[pidx].open_joined_work = Some(target);
+        if let Some(rc) = self.remote_client.as_mut() {
+            rc.open_work(target);
+        }
+        self.release_cursor();
     }
 
     /// Seat `pidx`'s joined window closes: the server is told once.
@@ -210,7 +278,7 @@ impl GameState {
         let block = self.world.get_block(c[0], c[1], c[2]);
         let kind = match target {
             WorkTarget::Stone(_) => crate::block::WORK_STONE,
-            WorkTarget::Plaque(_) => crate::block::WORK_PLAQUE,
+            WorkTarget::Plaque(_) | WorkTarget::Shelf(_) => crate::block::WORK_PLAQUE,
             WorkTarget::Ribbon(_) => crate::block::RIBBON,
         };
         !self.players[pidx].is_dead()
@@ -259,11 +327,12 @@ impl GameState {
             self.close_joined_work(pidx);
             return;
         }
+        let guide = self.work_guide(pidx, target);
         if let WorkTarget::Plaque(plaque) = target
             && let Some(rc) = self.remote_client.as_ref()
             && let (Some(body), Some((opening, offer))) = (rc.work_body().and_then(plaque_body), rc.work_opening_offer())
         {
-            let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, None);
+            let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, None, guide.as_ref());
             if outcome == crate::works_plaque_ui::PlaqueOutcome::Closed {
                 self.close_joined_work(pidx);
                 return;
@@ -278,7 +347,32 @@ impl GameState {
                     self.capture_cursor();
                     self.toast = Some((crate::works_plaque_game::ARMED_TOAST.to_string(), web_time::Instant::now() + web_time::Duration::from_secs(4)));
                 }
+                Some(JoinedPlaque::Shelf) => self.open_joined_work(pidx, WorkTarget::Shelf(plaque)),
                 None => {}
+            }
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        if let WorkTarget::Shelf(plaque) = target
+            && self.draw_joined_shelf(plaque, viewport)
+        {
+            return;
+        }
+        if let WorkTarget::Stone(stone) = target
+            && let Some(rc) = self.remote_client.as_ref()
+            && let (Some(body), Some((opening, offer))) = (rc.work_body().cloned(), rc.work_opening_offer())
+        {
+            let ready = self.stage_start_ready();
+            let (closed, pressed) = draw_joined_stone_ui(&self.renderer.egui.ctx, viewport, pidx, &body, &self.registry, ready, guide.as_ref());
+            match pressed {
+                Some(JoinedStone::Pick(id)) => {
+                    self.send_work_op(pidx, stone, opening, WorkItemOp::Pick(id));
+                }
+                Some(JoinedStone::Build) => self.press_stage_start(stone, opening, offer, &body),
+                None => {}
+            }
+            if closed {
+                self.close_joined_work(pidx);
             }
             return;
         }
@@ -287,8 +381,29 @@ impl GameState {
             .as_ref()
             .and_then(|rc| rc.work_body())
             .map_or_else(|| vec![title(target).to_string(), WAITING.to_string()], crate::works_wire::WorkBody::texts);
-        if draw_joined_work_ui(&self.renderer.egui.ctx, viewport, pidx, target, &lines) {
+        if draw_joined_work_ui(&self.renderer.egui.ctx, viewport, pidx, target, &lines, guide.as_ref()) {
             self.close_joined_work(pidx);
+        }
+    }
+
+    /// May the joined seat start a stage this frame: nothing it sent earlier is still waiting to go?
+    fn stage_start_ready(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.stage_build_may_go()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+
+    /// Press "Build the <stage>" on the stone window's `body`.
+    #[cfg_attr(target_arch = "wasm32", expect(unused_variables, reason = "the web build joins no world"))]
+    pub(crate) fn press_stage_start(&mut self, stone: [i32; 3], opening: u32, offer: u32, body: &crate::works_wire::WorkBody) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((_, rows)) = stone_build(body) {
+            self.send_stage_build(stone, opening, offer, rows);
         }
     }
 
@@ -341,7 +456,7 @@ pub fn joined_plaque_stone(
     places: &crate::places_client::RemotePlaces<crate::places_wire::PlaceView>,
     target: WorkTarget,
 ) -> Option<[i32; 3]> {
-    let WorkTarget::Plaque(c) = target else { return None };
+    let (WorkTarget::Plaque(c) | WorkTarget::Shelf(c)) = target else { return None };
     view_works(places)
         .into_iter()
         .find(|(stone, id, _)| crate::works::plaque::plaque_cell_of(*id, (stone[0], stone[1], stone[2])) == Some((c[0], c[1], c[2])))
@@ -420,11 +535,11 @@ mod tests {
     #[test]
     fn a_stale_plaque_op_whose_plaque_has_gone_still_says_look_again() {
         use crate::item_actions::ItemNote;
-        for op in [WorkItemOp::Thank { offer: 1, to_slot: 0, part: 0 }, WorkItemOp::ThankWork, WorkItemOp::HangRibbon { offer: 1, thanks_slot: 0, cell: [0; 3], face: 0 }] {
+        for op in [WorkItemOp::Thank { offer: 1, to_slot: 0, part: 0 }, WorkItemOp::ThankWork, WorkItemOp::HangRibbon { offer: 1, thanks_slot: 0, cell: [0; 3], face: 0 }, WorkItemOp::TakeDown { offer: 1, slot: 0 }] {
             assert!(op.at_plaque(), "{op:?}");
             assert_eq!(work_note_toast(ItemNote::LookAgain, op.at_plaque()), Some("The plaque changed. Open it again."));
         }
-        for op in [WorkItemOp::RaiseHold, WorkItemOp::RaiseLetGo, WorkItemOp::Pick(1), WorkItemOp::BuildStage, WorkItemOp::RaiseAgain] {
+        for op in [WorkItemOp::RaiseHold, WorkItemOp::RaiseLetGo, WorkItemOp::Pick(1), WorkItemOp::BuildStage { offer: 1 }, WorkItemOp::RaiseAgain] {
             assert!(!op.at_plaque(), "{op:?}");
         }
         let src = include_str!("game_loop.rs");

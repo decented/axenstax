@@ -15,8 +15,13 @@ pub(super) struct Controls<'a> {
 #[derive(Clone, Copy)]
 struct Selection {
     shown: Stop,
-    frame: u64,
+    pass: u64,
+    pad_selected: bool,
     visible: bool,
+}
+
+pub(super) fn dismiss(ctx: &egui::Context, id: egui::Id) {
+    ctx.data_mut(|d| d.remove::<Selection>(id.with("stop-selection")));
 }
 
 impl crate::GameState {
@@ -41,7 +46,9 @@ impl Controls<'_> {
     }
 
     pub(super) fn show(&self, ui: &mut egui::Ui, id: egui::Id) -> Option<Stop> {
-        let frame = ui.ctx().cumulative_frame_nr();
+        // The engine submits begin_pass/end_pass directly, so the frame
+        // counter stays at zero. A missed pass disarms the selection.
+        let pass = ui.ctx().cumulative_pass_nr();
         let state = id.with("stop-selection");
         let prior = ui.data_mut(|d| {
             let prior = d.get_temp::<Selection>(state);
@@ -49,11 +56,14 @@ impl Controls<'_> {
             prior
         });
         let index = prior
-            .filter(|s| s.frame.saturating_add(1) >= frame)
+            .filter(|s| s.pass.saturating_add(1) == pass)
             .and_then(|s| self.choices.iter().position(|c| *c == s.shown));
         let pointer = self.seat == 0;
-        let mut next = self.pad.is_some_and(|p| p.dpad_right);
-        let prev = self.pad.is_some_and(|p| p.dpad_left);
+        let edge = self.pad.filter(|_| ui.ctx().current_pass_index() == 0);
+        let next = edge.is_some_and(|p| p.dpad_right);
+        let prev = edge.is_some_and(|p| p.dpad_left);
+        let mut pointer_next = false;
+        let mut pad_selected = index.is_some() && self.pad.is_some() && prior.is_some_and(|s| s.pad_selected);
         let mut confirm = false;
         let mut visible = false;
         let mut keep = false;
@@ -76,14 +86,16 @@ impl Controls<'_> {
                     if pointer {
                         confirm = stop.clicked();
                         if self.choices.len() > 1 {
-                            next |= ui.button("Next site").clicked();
+                            pointer_next = ui.button("Next site").clicked();
                         }
                         keep = ui.button("Keep building").clicked();
                     }
                 });
             });
-            if self.pad.is_some() {
+            if pad_selected {
                 ui.label("D-pad left/right • A stop • B close");
+            } else if self.pad.is_some() {
+                ui.label("D-pad left/right to choose • B close");
             }
         } else {
             if pointer && ui.button("Stop an Auto build…").clicked() {
@@ -101,7 +113,8 @@ impl Controls<'_> {
             return None;
         }
         let len = self.choices.len();
-        if prev || next {
+        if prev || next || pointer_next {
+            pad_selected = !pointer_next;
             selected = Some(match (index, prev) {
                 (Some(i), true) => (i + len - 1) % len,
                 (Some(i), false) => (i + 1) % len,
@@ -111,7 +124,7 @@ impl Controls<'_> {
         } else if let Some(i) = index
             && visible
             && prior.is_some_and(|s| s.visible)
-            && (confirm || self.pad.is_some_and(|p| p.a_pressed))
+            && (confirm || (pad_selected && edge.is_some_and(|p| p.a_pressed)))
         {
             return Some(self.choices[i]);
         }
@@ -121,7 +134,8 @@ impl Controls<'_> {
                     state,
                     Selection {
                         shown: self.choices[i],
-                        frame,
+                        pass,
+                        pad_selected,
                         visible: visible && selected == index,
                     },
                 )
@@ -176,7 +190,7 @@ mod tests {
         };
         let mut result = ChestUiResult::default();
         let out = ctx.run_ui(raw, |root| {
-            result = show_chest_dialog(root.ctx(), &chest, &inv, (4, 65, 4), seat, &vp, stops, pad);
+            result = show_chest_dialog(root.ctx(), &chest, &inv, (4, 65, 4), seat, &vp, stops, pad, None);
         });
         (result, out)
     }
@@ -254,6 +268,68 @@ mod tests {
             let closed = draw(&gp, choices).0;
             assert!(closed.close_requested && closed.stop.is_none());
         }
+    }
+
+    #[test]
+    fn reopening_a_chest_or_losing_its_offer_disarms_a_pad_selection() {
+        for missing_offer in [false, true] {
+            let ctx = egui::Context::default();
+            let viewport = ViewportRect::full(960, 540);
+            let chest = crate::chest::ChestData::new();
+            let inv = crate::inventory::Inventory::new();
+            let draw = |gp: &GamepadState, choices: Option<&[Stop]>| {
+                // Exactly the engine's begin_pass/end_pass, which never
+                // increments the frame counter used by Context::run_ui.
+                ctx.begin_pass(egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(960.0, 540.0))),
+                    ..Default::default()
+                });
+                let result = choices.and_then(|stops| {
+                    show_chest_dialog(&ctx, &chest, &inv, (4, 65, 4), 0, &viewport, stops, Some(gp), None).stop
+                });
+                (result, ctx.end_pass())
+            };
+            let mut gp = GamepadState::new_connected();
+            for _ in 0..4 {
+                let _ = draw(&gp, Some(&[FIRST]));
+            }
+            gp.dpad_right = true;
+            assert_eq!(draw(&gp, Some(&[FIRST])).0, None);
+            gp.reset_frame_flags();
+            for _ in 0..4 {
+                let _ = draw(&gp, Some(&[FIRST]));
+            }
+            shown(&draw(&gp, Some(&[FIRST])).1, "Stop Auto at (-8, 65, 9)");
+            let _ = draw(&gp, if missing_offer { Some(&[]) } else { None });
+            for _ in 0..4 {
+                let _ = draw(&gp, Some(&[FIRST]));
+            }
+            gp.a_pressed = true;
+            assert_eq!(draw(&gp, Some(&[FIRST])).0, None);
+        }
+    }
+
+    #[test]
+    fn a_pointer_choice_cannot_arm_a_later_pad_confirmation() {
+        let ctx = egui::Context::default();
+        let mut gp = GamepadState::new_connected();
+        let choices = &[JOINED];
+        assert_eq!(click(&ctx, choices, "Stop an Auto build…").stop, None);
+        let draw = |gp: &GamepadState| frame(&ctx, 0, choices, Some(gp), vec![]);
+        for _ in 0..4 {
+            let _ = draw(&gp);
+        }
+        shown(&draw(&gp).1, "Stop Auto at (-8, 65, 9)");
+        gp.a_pressed = true;
+        assert_eq!(draw(&gp).0.stop, None);
+        gp.dpad_right = true;
+        assert_eq!(draw(&gp).0.stop, None);
+        gp.reset_frame_flags();
+        for _ in 0..4 {
+            let _ = draw(&gp);
+        }
+        gp.a_pressed = true;
+        assert_eq!(draw(&gp).0.stop, Some(JOINED));
     }
 
     #[test]

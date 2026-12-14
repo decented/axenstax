@@ -2,6 +2,8 @@
 //!
 //! For a Foundation Stone at cell `s` with base `b = s.y`, and a definition's footprint (13 x 13 for the
 //! Lighthouse, centred on `s`), height (40) and `site.clear_radius` (6):
+//! - **a world that stays on** without its owner, on a Keep or a dedicated server, for a definition whose
+//!   `site.needs_always_on` is set (the Library);
 //! - **high ground**: `b >= SEA_LEVEL + min_height_above_sea` (12 for the Lighthouse: 11 is refused);
 //! - **room above**: `b + height <= WORLD_HEIGHT - 1`;
 //! - **the place**: the stone's column is in a standing Place at Town, the seat is one of its people, the whole
@@ -27,6 +29,8 @@ use super::def::WorkDef;
 /// Why a site is refused. Each has the line the stone window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteRefusal {
+    /// The Work is begun only in a world that stays on without its owner (`site.needs_always_on`), and this one does not.
+    NeedsAlwaysOn,
     /// The stone's layer is below the definition's height above sea level.
     HighGround,
     /// The Work would stand past the top of the world.
@@ -43,6 +47,8 @@ pub enum SiteRefusal {
     OneUnderWay,
     /// This Work was already chosen in the Place (each Work is raised once in a Place).
     AlreadyRaised,
+    /// The world has no turn (`World::pace` 0), so it holds no places and never will.
+    NoPace,
     /// A chunk column under the footprint or the ring is not loaded.
     Unloaded,
     /// A footprint cell is not replaceable, or a ring column stands above `b + 1`.
@@ -50,19 +56,75 @@ pub enum SiteRefusal {
 }
 
 impl SiteRefusal {
-    /// The line the stone window shows.
+    /// The line the stone window shows, with no Work's measure ([`Self::line_for`] has it).
     pub const fn line(self) -> &'static str {
         match self {
+            SiteRefusal::NeedsAlwaysOn => "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server.",
             SiteRefusal::HighGround => "It needs high ground.",
             SiteRefusal::RoomAbove => "It needs room above.",
+            SiteRefusal::NoPace => "No Great Work can begin in this world, because it has no pace. You pick a pace when you make a new Survival world.",
             SiteRefusal::NoPlace => "A Great Work is begun in a place.",
             SiteRefusal::NotTown => "A Great Work is begun when the place is a Town.",
-            SiteRefusal::NotMember => "Only people of this place can choose a Great Work.",
+            SiteRefusal::NotMember => "Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
             SiteRefusal::AcrossEdge => "The whole site must stand inside the place.",
             SiteRefusal::OneUnderWay => "This place is already raising a Great Work.",
             SiteRefusal::AlreadyRaised => "This place has raised this Work already.",
             SiteRefusal::Unloaded => "Walk closer so the whole site is in view.",
             SiteRefusal::ClearGround => "It needs clear ground round it.",
+        }
+    }
+}
+
+/// A Work's refusals that its own numbers make plain, in [`SiteRefusal::line_for`].
+struct Measured {
+    high: String,
+    above: String,
+    clear: String,
+}
+
+/// Each bundled Work's measured lines, built once from its definition.
+static MEASURED: std::sync::LazyLock<Vec<(u8, Measured)>> = std::sync::LazyLock::new(|| {
+    super::def::bundled()
+        .iter()
+        .map(|def| {
+            let (high, tall, ring, ground) = (def.site.min_height_above_sea, def.height, def.site.clear_radius, ground_words(def));
+            let lines = Measured {
+                high: format!("It needs higher ground. The Cornerstone must be at least {high} blocks above the sea."),
+                above: format!("It needs room above. It stands {tall} blocks tall and would pass the top of the world here."),
+                // A ring column may hold solid blocks up to one above the stone's layer: two blocks on level ground.
+                clear: format!("It needs clear ground: {ground} with nothing on them, and {ring} more all round with nothing over 2 blocks high."),
+            };
+            (def.id, lines)
+        })
+        .collect()
+});
+
+/// The footprint in words, with its directions when they matter: "13 by 13 blocks".
+fn ground_words(def: &WorkDef) -> String {
+    let [x, z] = def.footprint;
+    if x == z { format!("{x} by {z} blocks") } else { format!("{x} blocks east to west by {z} north to south") }
+}
+
+/// What a site needs, for the Cornerstone window's list, from the definition's own numbers.
+pub fn needs_line(def: &WorkDef) -> String {
+    format!(
+        "Choose level, dry ground at least {} blocks above the sea. Allow {}, {} high, and leave {} clear all round.",
+        def.site.min_height_above_sea,
+        ground_words(def),
+        def.height,
+        def.site.clear_radius
+    )
+}
+
+impl SiteRefusal {
+    /// [`Self::line`] for Work `id`, with that Work's own measure where it has one.
+    pub fn line_for(self, id: u8) -> &'static str {
+        let measured = MEASURED.iter().find(|(work, _)| *work == id).map(|(_, m)| m);
+        match (self, measured) {
+            (SiteRefusal::HighGround, Some(m)) => &m.high,
+            (SiteRefusal::RoomAbove, Some(m)) => &m.above,
+            (SiteRefusal::ClearGround, Some(m)) => &m.clear,
+            _ => self.line(),
         }
     }
 }
@@ -98,6 +160,15 @@ pub fn replaceable(registry: &BlockRegistry, id: BlockId) -> bool {
     id == block::AIR
         || id == block::SNOW_LAYER
         || (crate::bloom::kinds::is_living(id) && !registry.is_solid(id) && !block::is_fluid(id))
+}
+
+/// A Work that needs a world that stays on, in one that does (W15). Only beginning it asks this: a Library already
+/// begun or raised stays, and goes on, wherever its world is opened.
+pub fn check_always_on(world: &World, def: &WorkDef) -> Result<(), SiteRefusal> {
+    if def.site.needs_always_on && !world.works.always_on() {
+        return Err(SiteRefusal::NeedsAlwaysOn);
+    }
+    Ok(())
 }
 
 /// High ground and room above, for a stone whose base layer is `b`: reads nothing else.
@@ -174,8 +245,12 @@ pub fn check_place(world: &World, def: &WorkDef, stone: Cell, standing: &AuthorK
     Ok(Site { place: place.key, incarnation: place.incarnation })
 }
 
-/// The whole rule, cheapest first: height and room, then the Place, then loading and clear ground.
+/// The whole rule, cheapest first: a world with a turn, the Keep, height and room, then the Place, then loading and clear ground.
 pub fn check(world: &World, registry: &BlockRegistry, def: &WorkDef, stone: Cell, standing: &AuthorKey) -> Result<Site, SiteRefusal> {
+    if world.pace == 0 {
+        return Err(SiteRefusal::NoPace);
+    }
+    check_always_on(world, def)?;
     check_height(def, stone.1)?;
     let site = check_place(world, def, stone, standing)?;
     check_ground(world, registry, def, stone)?;

@@ -64,7 +64,7 @@ impl StockCheck {
     }
 }
 
-fn full_of(chest: &ChestData, product: Item) -> bool {
+pub(crate) fn full_of(chest: &ChestData, product: Item) -> bool {
     let max = product.max_stack();
     chest
         .slots
@@ -98,10 +98,9 @@ fn fuel_for_ingot(world: &World, cell: Cell, timer: u32) -> bool {
     false
 }
 
-/// A Sawmill only commits entire trees. A store of mixed planks can be too full
-/// for the next tree even with a little room left. Require at least half a chest
-/// of planks, no unrelated items, and too little space for that exact batch.
-fn stocked_grove(world: &World, place: PlaceKey, cell: Cell, chest: &ChestData) -> Option<u8> {
+/// The stock rule's contents check, independent of the next tree. Shared
+/// with the Sawmill's read-only label so a blockage can never pass for stock.
+pub(crate) fn plank_store(chest: &ChestData) -> bool {
     let max = usize::from(Item::Block(block::OAK_PLANKS).max_stack());
     let mut planks = 0;
     for stack in chest.slots.iter().flatten() {
@@ -109,24 +108,38 @@ fn stocked_grove(world: &World, place: PlaceKey, cell: Cell, chest: &ChestData) 
             || stack.count == 0
             || usize::from(stack.count) > max
         {
-            return None;
+            return false;
         }
         planks += usize::from(stack.count);
     }
-    if planks * 2 < chest.slots.len() * max {
+    planks * 2 >= chest.slots.len() * max
+}
+
+/// Room in empty and matching slots only, as in hopper::dest_slot. The
+/// label also asks about mixed chests, which may hold a malformed stack.
+pub(crate) fn plank_room(chest: &ChestData, planks: block::BlockId) -> usize {
+    let product = Item::Block(planks);
+    let max = product.max_stack();
+    chest
+        .slots
+        .iter()
+        .map(|slot| match slot {
+            None => usize::from(max),
+            Some(s) if s.item == product => usize::from(max.saturating_sub(s.count)),
+            Some(_) => 0,
+        })
+        .sum()
+}
+
+/// A Sawmill only commits entire trees. A store of mixed planks can be too full
+/// for the next tree even with a little room left. Require at least half a chest
+/// of planks, no unrelated items, and too little space for that exact batch.
+fn stocked_grove(world: &World, place: PlaceKey, cell: Cell, chest: &ChestData) -> Option<u8> {
+    if !plank_store(chest) {
         return None;
     }
     let sight = grove::look_in_place(world, cell, place);
     let tree = sight.trees.first()?;
-    let product = Item::Block(block::planks_block_for(tree.species));
-    let room: usize = chest
-        .slots
-        .iter()
-        .map(|slot| match slot {
-            None => max,
-            Some(s) if s.item == product => max - usize::from(s.count),
-            Some(_) => 0,
-        })
-        .sum();
+    let room = plank_room(chest, block::planks_block_for(tree.species));
     (sight.grove != 0 && room < PLANKS_PER_LOG * tree.cells.len()).then_some(sight.grove)
 }

@@ -1303,6 +1303,15 @@ impl World {
         self.chunks.get_mut(&(cx, cy, cz))
     }
 
+    /// A joiner's live leaf edit. The renderer can decline to tint this cell without
+    /// inventing placement history or waking an evicted column.
+    pub(crate) fn preserve_leaf_colour(&mut self, x: i32, y: i32, z: i32) {
+        let (key, idx) = free_index(x, y, z);
+        if let Some(chunk) = self.chunks.get_mut(&key).or_else(|| self.evicted.get_mut(&key)) {
+            chunk.preserve_leaf_colour(idx);
+        }
+    }
+
     /// A live copy of a section the evicted store also holds, which no game path
     /// makes: for the test that a checkpoint refuses one.
     #[cfg(all(test, not(target_arch = "wasm32")))]

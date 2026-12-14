@@ -6,19 +6,71 @@
 //! Existing files are only ever replaced by rename or unlinked. Hard links
 //! therefore pin old contents cheaply. Filesystems without them use copies.
 //! The manifest contains typed coordinates, never a path supplied by a file.
+//!
+//! A change that needs a disk wait belongs in a group that already has one. Two
+//! orders may not be merged: the undo directory is durable before the first
+//! live change, and every live change is durable before it is released.
 
 use crate::{fsync, joiner_stage, save, save_fence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs, io,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
+
+/// Timing collected only by the native rehearsal on its own thread.
+#[cfg(test)]
+pub(crate) mod rehearsal_timing {
+    use std::{cell::RefCell, time::Instant};
+
+    thread_local! {
+        static ACTIVE: RefCell<Option<Vec<serde_json::Value>>> = const { RefCell::new(None) };
+    }
+
+    pub(crate) struct Span {
+        stage: &'static str,
+        start: Option<Instant>,
+    }
+
+    pub(crate) fn span(stage: &'static str) -> Span {
+        let active = ACTIVE.with(|slot| slot.borrow().is_some());
+        Span { stage, start: active.then(Instant::now) }
+    }
+
+    impl Drop for Span {
+        fn drop(&mut self) {
+            if let Some(start) = self.start {
+                ACTIVE.with(|slot| {
+                    if let Some(log) = slot.borrow_mut().as_mut() {
+                        log.push(serde_json::json!({
+                            "stage": self.stage,
+                            "elapsed_ms": start.elapsed().as_secs_f64() * 1000.0,
+                        }));
+                    }
+                });
+            }
+        }
+    }
+
+    pub(crate) fn frame<T>(play: impl FnOnce() -> T) -> (T, Vec<serde_json::Value>) {
+        ACTIVE.with(|slot| assert!(slot.replace(Some(Vec::new())).is_none()));
+        let result = play();
+        let timings = ACTIVE.with(|slot| slot.take().unwrap_or_default());
+        (result, timings)
+    }
+}
 
 const PREP: &str = ".save-preparing";
 const UNDO: &str = ".save-undo";
 const MAGIC: &[u8] = b"AXUNDO\x01";
 const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
+/// Sections staged and synced together. Bounds the open files and the space
+/// their temporaries need beside the sections they replace. Below the 256 open
+/// files some systems allow a process.
+pub(crate) const BATCH: usize = 128;
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -149,21 +201,43 @@ fn exists(path: &Path, directory: bool) -> Result<bool, String> {
     }
 }
 
-fn pin(from: &Path, to: &Path) -> Result<(), String> {
-    if fs::hard_link(from, to).is_ok() {
-        return Ok(());
+/// A backup that had to be copied. Not durable until [`sync_copies`].
+struct Copied(PathBuf, fsync::Written);
+
+/// Keep the file at `from` under `to`. A link needs no sync of its own: the file
+/// is already durable (every writer of a live file syncs it before the rename that
+/// made it live, a first save and a fork included), and the folder's sync covers the new name.
+fn pin(from: &Path, to: &Path) -> Result<Option<Copied>, String> {
+    if link(from, to).is_ok() {
+        return Ok(None);
     }
     // Preserve the timestamp used to choose the recovery copy, even after rollback.
-    let copy = || -> io::Result<()> {
+    let copy = || -> io::Result<fsync::Written> {
         let mut src = fs::File::open(from)?;
         let info = src.metadata()?;
         let mut dst = fsync::open_written(fs::OpenOptions::new().create_new(true), to)?;
         io::copy(&mut src, &mut dst)?;
         dst.set_modified(info.modified()?)?;
         dst.set_permissions(info.permissions())?;
-        fsync::sync_written(&dst)
+        Ok(dst)
     };
-    copy().map_err(|e| err(to, e))
+    copy().map(|file| Some(Copied(to.to_owned(), file))).map_err(|e| err(to, e))
+}
+
+fn link(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if let Some(n) = REFUSED_LINKS.get() {
+        REFUSED_LINKS.set(Some(n + 1));
+        return Err(io::Error::new(io::ErrorKind::Unsupported, "links refused (test)"));
+    }
+    fs::hard_link(from, to)
+}
+
+/// Make `files` durable and close them: Windows refuses to rename a folder with
+/// an open file in it.
+fn sync_copies(files: Vec<Copied>) -> Result<(), String> {
+    let handles: Vec<_> = files.iter().map(|f| &f.1).collect();
+    fsync::sync_batch(&handles).map_err(|(i, e)| err(&files[i].0, e))
 }
 
 fn remove(path: &Path) -> Result<(), String> {
@@ -185,18 +259,31 @@ fn prepare(root: &Path, target: Target, keys: impl Iterator<Item = Key>) -> Resu
         joiner_stage::create_private_dir(&prep)
     })?;
     let mut entries = Vec::new();
+    let mut written = Vec::new();
     for entry in headers(target).chain(keys.map(Entry::Chunk)) {
         let live = entry.path(root, target);
         let present = exists(&live, false)?;
         if present {
-            pin(&live, &prep.join(entries.len().to_string()))?;
+            written.extend(pin(&live, &prep.join(entries.len().to_string()))?);
+            if written.len() == BATCH {
+                sync_copies(std::mem::take(&mut written))?;
+            }
         }
         entries.push((entry, present));
     }
     let journal = Journal { target, entries };
     let bytes = journal.encode().map_err(|e| err(&prep, e))?;
-    save::write_atomic(&prep.join("manifest"), &bytes)?;
+    // No reader looks in here before the rename below, so the manifest takes its
+    // own name at once. Renaming it into place as well cost another disk wait.
+    let path = prep.join("manifest");
+    save_fence::check(&path)?;
+    let mut file = fsync::open_written(fs::OpenOptions::new().create_new(true), &path).map_err(|e| err(&path, e))?;
+    file.write_all(&bytes).map_err(|e| format!("write {}: {e}", path.display()))?;
+    written.push(Copied(path, file));
+    sync_copies(written)?;
     sync(&prep)?;
+    #[cfg(test)]
+    interrupt(Cut::Pinned)?;
     save_fence::commit(&pending, || fs::rename(&prep, &pending).map_err(|e| err(&pending, e)))?;
     sync(root)?;
     Ok(journal)
@@ -209,6 +296,8 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
     save_fence::commit(&prep, || fs::rename(root.join(UNDO), &prep).map_err(|e| err(root, e)))?;
     on_visible();
     sync(root)?;
+    #[cfg(test)]
+    interrupt(Cut::Committed)?;
     if let Err(e) = fs::remove_dir_all(&prep) {
         log::warn!("save transaction cleanup {}: {e}", prep.display());
     }
@@ -219,7 +308,8 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
 /// The filesystem can assign identical times to two renames, and a
 /// clock adjustment can even give the later write an older time. Keep
 /// the existing reader rule for saves written by earlier versions.
-fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), String> {
+/// Set on the staged record, so one sync covers its bytes and its time.
+pub(crate) fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
     // A superseding save removes the autosave before committing.
     let peer = match target {
         Target::Autosave => root.join("world.dat"),
@@ -231,20 +321,20 @@ fn order_world_data(root: &Path, target: Target, path: &Path) -> Result<(), Stri
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(err(&peer, error)),
     };
-    let file = fsync::open_written(&mut fs::OpenOptions::new(), path)
-        .map_err(|error| err(path, error))?;
-    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(path, error));
+    let path = Entry::Data.path(root, target);
+    let file = record.file().ok_or_else(|| err(&path, "the record is already closed"))?;
+    let modified = || file.metadata().and_then(|meta| meta.modified()).map_err(|error| err(&path, error));
     if modified()? > previous {
         return Ok(());
     }
     for offset in [std::time::Duration::from_nanos(1), std::time::Duration::from_secs(2)] {
-        let next = previous.checked_add(offset).ok_or_else(|| err(path, "save time is out of range"))?;
-        file.set_modified(next).map_err(|error| err(path, error))?;
+        let next = previous.checked_add(offset).ok_or_else(|| err(&path, "save time is out of range"))?;
+        file.set_modified(next).map_err(|error| err(&path, error))?;
         if modified()? > previous {
-            return fsync::sync_written(&file).map_err(|error| err(path, error));
+            return Ok(());
         }
     }
-    Err(err(path, "could not order the save timestamps"))
+    Err(err(&path, "could not order the save timestamps"))
 }
 
 fn sync_live(root: &Path, target: Target) -> Result<(), String> {
@@ -265,6 +355,9 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
     for (i, (entry, existed)) in journal.entries.iter().enumerate() {
         let path = entry.path(root, journal.target);
         save_fence::commit(&path, || {
+            // A process that stopped between staging and renaming leaves this
+            // beside the live file. It belongs to the attempt being undone.
+            let _ = fs::remove_file(save::temp_beside(&path));
             if !existed {
                 return remove(&path);
             }
@@ -273,7 +366,7 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
                 return Err(err(&old, "missing backup"));
             }
             remove(&scratch)?;
-            pin(&old, &scratch)?;
+            sync_copies(pin(&old, &scratch)?.into_iter().collect())?;
             fs::rename(&scratch, &path).map_err(|e| err(&path, e))
         })?;
         #[cfg(test)]
@@ -284,9 +377,29 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
 }
 
 fn lock(root: &Path) -> Result<fs::File, String> {
-    save::try_lock_beside(root)
-        .map_err(|e| err(root, e))?
-        .ok_or_else(|| err(root, "world save in progress"))
+    let until = Instant::now() + LAST_SAVE_WAIT.get();
+    loop {
+        if let Some(held) = save::try_lock_beside(root).map_err(|e| err(root, e))? {
+            return Ok(held);
+        }
+        if Instant::now() >= until {
+            return Err(err(root, "world save in progress"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+thread_local! {
+    static LAST_SAVE_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Run the save a server makes as it stops. Nothing tries that one again later, so on this thread it waits up to half
+/// a minute for whoever holds the world's save lock (the console's export reads the whole world under it).
+pub(crate) fn last_save<T>(save: impl FnOnce() -> T) -> T {
+    let before = LAST_SAVE_WAIT.replace(Duration::from_secs(30));
+    let saved = save();
+    LAST_SAVE_WAIT.set(before);
+    saved
 }
 
 fn check_dirs(root: &Path, target: Target) -> Result<(), String> {
@@ -329,21 +442,35 @@ pub(crate) fn recover(root: &Path) -> Result<(), String> {
 #[cfg(test)]
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(crate) enum Cut {
+    Pinned,
     Prepared,
     Deleted,
     Chunk(usize),
+    Replaced,
     Data,
     Meta,
+    Committed,
     Restored(usize),
 }
 
 #[cfg(test)]
 thread_local! {
     pub(crate) static CUT: std::cell::Cell<Option<Cut>> = const { std::cell::Cell::new(None) };
+    /// Refuse every hard link, as some filesystems do, and count the refusals.
+    static REFUSED_LINKS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    // Only the isolated Linux worker arms this. Stop with the transaction and lock still live.
+    #[cfg(target_os = "linux")]
+    pub(crate) static PROCESS_LOSS: std::cell::Cell<Option<(Cut, fn() -> !)>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(test)]
 fn interrupt(step: Cut) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    if let Some((at, stop)) = PROCESS_LOSS.get()
+        && step == at
+    {
+        stop();
+    }
     if CUT.get() == Some(step) {
         Err(format!("interrupted at {step:?}"))
     } else {
@@ -406,6 +533,8 @@ pub(crate) fn write(
     }
     // Avoid syncing thousands of identical chunks on each autosave. Compare
     // the complete record, including the free-cell and authorship data.
+    #[cfg(test)]
+    let sections = rehearsal_timing::span("compare sections");
     let writes: Vec<_> = save::chunks_to_write(world, which)
         .filter(|(_, c)| !c.is_empty())
         .chain(keep_air)
@@ -417,11 +546,15 @@ pub(crate) fn write(
             (key, chunk, !same)
         })
         .collect();
+    #[cfg(test)]
+    drop(sections);
     let keys = writes
         .iter()
         .filter_map(|(key, _, changed)| changed.then_some(*key))
         .chain(deletes.iter().copied());
     fs::create_dir_all(&chunks).map_err(|e| err(&chunks, e))?;
+    #[cfg(test)]
+    let preparing = rehearsal_timing::span("prepare recovery");
     let journal = match prepare(root, target, keys) {
         Ok(journal) => journal,
         Err(e) => {
@@ -432,14 +565,24 @@ pub(crate) fn write(
         }
     };
     #[cfg(test)]
+    drop(preparing);
+    #[cfg(test)]
     let mut written = 0;
     let apply = || -> Result<(), String> {
+        #[cfg(test)]
+        let _apply = rehearsal_timing::span("write replacement files");
+        #[cfg(test)]
+        let joiners = rehearsal_timing::span("prepare joiner recovery");
         before_commit(encoded)?;
         if target == Target::Autosave {
             joiner_stage::mark_autosave(root, encoded)?;
         }
         #[cfg(test)]
+        drop(joiners);
+        #[cfg(test)]
         interrupt(Cut::Prepared)?;
+        #[cfg(test)]
+        let chunks = rehearsal_timing::span("delete and replace sections and records");
         for key in deletes {
             let path = Entry::Chunk(key).path(root, target);
             save_fence::commit_quiet(&path, || remove(&path))?;
@@ -448,24 +591,62 @@ pub(crate) fn write(
         interrupt(Cut::Deleted)?;
         #[cfg(test)]
         save::save_cut(0)?;
-        for (key, chunk, changed) in &writes {
-            if *changed {
-                let path = Entry::Chunk(*key).path(root, target);
-                save::write_atomic(&path, &world.chunk_record_bytes(*key, chunk))?;
+        let mut rest = &writes[..];
+        loop {
+            // Count only what changed: a dedicated save lists every held section.
+            let mut changed = 0;
+            let full = rest.iter().position(|w| {
+                changed += usize::from(w.2);
+                changed > BATCH
+            });
+            let batch;
+            (batch, rest) = rest.split_at(full.unwrap_or(rest.len()));
+            let staged = batch
+                .iter()
+                .filter(|(.., changed)| *changed)
+                .map(|(key, chunk, _)| {
+                    let path = Entry::Chunk(*key).path(root, target);
+                    save::StagedFile::write(&path, &world.chunk_record_bytes(*key, chunk))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            // The world record and its metadata share the last sections' wait.
+            // The undo directory decides which generation opens, not their order.
+            let record = if rest.is_empty() {
+                let data = save::StagedFile::write(&dir.join("world.dat"), encoded)?;
+                order_world_data(root, target, &data)?;
+                let details = meta
+                    .map(|meta| save::StagedFile::write(&Entry::Meta.path(root, target), &save::world_meta_bytes(meta)?))
+                    .transpose()?;
+                Some((data, details))
+            } else {
+                None
+            };
+            let last = record.iter().flat_map(|(data, details)| std::iter::once(data).chain(details));
+            save::sync_staged(staged.iter().chain(last))?;
+            let mut staged = staged.into_iter();
+            for (.., changed) in batch {
+                if *changed && let Some(file) = staged.next() {
+                    file.commit()?;
+                    // Chunk(n) also counts records the comparison left untouched.
+                    #[cfg(test)]
+                    interrupt(Cut::Replaced)?;
+                }
+                #[cfg(test)]
+                {
+                    written += 1;
+                    save::save_cut(written)?;
+                    interrupt(Cut::Chunk(written))?;
+                }
             }
-            #[cfg(test)]
-            {
-                written += 1;
-                save::save_cut(written)?;
-                interrupt(Cut::Chunk(written))?;
+            if let Some((data, details)) = record {
+                data.commit()?;
+                #[cfg(test)]
+                interrupt(Cut::Data)?;
+                if let Some(details) = details {
+                    details.commit()?;
+                }
+                break;
             }
-        }
-        save::write_atomic(&dir.join("world.dat"), encoded)?;
-        order_world_data(root, target, &dir.join("world.dat"))?;
-        #[cfg(test)]
-        interrupt(Cut::Data)?;
-        if let Some(meta) = meta {
-            save::write_world_meta_file(root, meta)?;
         }
         if target == Target::Supersede {
             let path = root.join("autosave/world.dat");
@@ -473,6 +654,10 @@ pub(crate) fn write(
         }
         #[cfg(test)]
         interrupt(Cut::Meta)?;
+        #[cfg(test)]
+        drop(chunks);
+        #[cfg(test)]
+        let _live_folders = rehearsal_timing::span("sync live folders");
         sync_live(root, target)
     };
     if let Err(e) = apply() {
@@ -492,6 +677,8 @@ pub(crate) fn write(
             Err(why) => Err(format!("{e}. Recovery pending: {why}")),
         };
     }
+    #[cfg(test)]
+    let _commit = rehearsal_timing::span("finish the transaction");
     finish(root, || {
         // The rename makes these sections live even if the final sync fails.
         // A player who keeps playing can mine one out before the next save.
@@ -508,3 +695,7 @@ pub(crate) fn write(
 #[cfg(test)]
 #[path = "save_transaction_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "save_transaction_timing.rs"]
+mod timing;

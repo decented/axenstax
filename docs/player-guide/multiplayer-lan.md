@@ -64,7 +64,7 @@ can join.
 
 ### Join
 
-1. From the lobby, click **Join Game**.
+1. From the first screen, click **Play together**. Joining is under **Join a game**.
 2. Pick the host's world from **Games on this network** (it appears when
    your network supports local discovery; a game that is full or on a
    different version is greyed out and says why), or type the host's room

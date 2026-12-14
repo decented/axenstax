@@ -21,6 +21,9 @@
 
 use crate::site_board::{Job, Op, SiteBoard, MAX_TASKS};
 
+mod crossings;
+mod jobs_pad;
+
 /// What the player did this frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteBoardUiOutcome {
@@ -123,16 +126,45 @@ pub struct DrawnBoard {
     pub picker: Option<egui::Rect>,
     /// The picker's job buttons, when it is open, in `Job::ALL` order.
     pub picks: Vec<egui::Rect>,
+    /// Local drawings are available to readers, even on a full board.
+    pub crossings: Option<egui::Rect>,
     /// The lines drawn: the help line, the empty line, the full line.
     pub lines: Vec<&'static str>,
     pub done: Option<egui::Rect>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct BoardPad {
+    pub(crate) scroll: f32,
+    compare: bool,
+    route: i8,
+    length: i8,
+    rows: i8,
+    edit: bool,
+    confirm: bool,
+}
+
+impl BoardPad {
+    pub(crate) fn from_gamepad(pad: &crate::gamepad::GamepadState, dt: f32) -> Self {
+        let rows = i8::from(pad.dpad_down) - i8::from(pad.dpad_up);
+        let stick = crate::gamepad::apply_deadzone(pad.right_y);
+        Self {
+            scroll: f32::from(rows) * 96.0 - stick * dt * 320.0,
+            compare: pad.x_pressed,
+            route: i8::from(pad.dpad_right) - i8::from(pad.dpad_left),
+            length: i8::from(pad.rb_pressed) - i8::from(pad.lb_pressed),
+            rows,
+            edit: pad.y_pressed,
+            confirm: pad.a_pressed && !pad.b_pressed,
+        }
+    }
 }
 
 /// Draw the window for `board` in seat `player_index`'s `viewport` (physical pixels), with the
 /// Place's `asks` and `closed` bits and its Great Work rows (`works`: words and done, Tier 3 S9-3) above the jobs.
 /// `read_only` draws every job control disabled. `Closed` on Done or the window's close button.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_site_board_ui(
+pub(crate) fn draw_site_board_ui(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
@@ -141,13 +173,14 @@ pub fn draw_site_board_ui(
     closed: u16,
     works: &[(String, bool)],
     read_only: bool,
+    pad: Option<BoardPad>,
 ) -> SiteBoardUiOutcome {
-    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, works, read_only).outcome
+    draw_site_board_ui_measured(ctx, viewport, player_index, board, asks, closed, works, read_only, pad).outcome
 }
 
 /// [`draw_site_board_ui`], and where everything was laid out.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_site_board_ui_measured(
+pub(crate) fn draw_site_board_ui_measured(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
@@ -156,6 +189,7 @@ pub fn draw_site_board_ui_measured(
     closed: u16,
     works: &[(String, bool)],
     read_only: bool,
+    pad: Option<BoardPad>,
 ) -> DrawnBoard {
     let mut drawn = DrawnBoard {
         outcome: SiteBoardUiOutcome::InProgress,
@@ -165,12 +199,36 @@ pub fn draw_site_board_ui_measured(
         jobs: Vec::new(),
         picker: None,
         picks: Vec::new(),
+        crossings: None,
         lines: Vec::new(),
         done: None,
     };
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let (_, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
+    let bounds = bounds.intersect(ctx.content_rect());
     let content_w = (bounds.width() - WINDOW_MARGIN_W).max(1.0);
-    let scroll_h = (bounds.height() - chrome_height(ctx)).max(MIN_SCROLL_H);
+    let compare = board.tasks.iter().any(|task| task.job == Job::BuildBridge && !task.done);
+    let pad = pad.map(|p| if ctx.current_pass_index() == 0 { p } else { BoardPad::default() });
+    let jobs = jobs_pad::JobFocus::for_pass(ctx, player_index, pad, &board.tasks, read_only);
+    let reading = pad.filter(|_| jobs.is_none());
+    let pad_hint = if jobs.is_some() {
+        "Up/down select · A tick · Y reading · B close"
+    } else if !read_only && !board.tasks.is_empty() && compare {
+        "Up/down scroll · X compare crossings · Y jobs · B close"
+    } else if !read_only && !board.tasks.is_empty() {
+        "Up/down scroll · Y jobs · B close"
+    } else if compare {
+        "Up/down scroll · X compare crossings · B close"
+    } else {
+        "Right stick or D-pad up/down to scroll · B close"
+    };
+    let hint_h = if pad.is_some() {
+        let font = egui::TextStyle::Body.resolve(&ctx.global_style());
+        ctx.fonts_mut(|f| f.layout(pad_hint.into(), font, egui::Color32::WHITE, content_w))
+            .size().y + ctx.global_style().spacing.item_spacing.y
+    } else {
+        0.0
+    };
+    let scroll_h = (bounds.height() - chrome_height(ctx) - hint_h).max(MIN_SCROLL_H);
     let mut window_open = true;
 
     egui::Window::new(TITLE)
@@ -179,7 +237,7 @@ pub fn draw_site_board_ui_measured(
         .resizable(false)
         .collapsible(false)
         .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(centre)
+        .fixed_pos(bounds.center())
         .constrain_to(bounds)
         .max_width(content_w + WINDOW_MARGIN_W)
         .max_height(bounds.height())
@@ -187,13 +245,31 @@ pub fn draw_site_board_ui_measured(
             ui.set_min_width(300.0_f32.min(content_w));
             ui.set_max_width(content_w);
             // The rows, the jobs and the picker scroll within the seat's height; Done stays below.
+            if pad.is_some() {
+                ui.weak(pad_hint);
+            }
             let top = ui.cursor().min.y;
-            let scroll = egui::ScrollArea::vertical()
-                .id_salt(("site_board_body", player_index))
+            let salt = ("site_board_body", player_index);
+            let mut scroll_area = egui::ScrollArea::vertical()
+                .id_salt(salt)
                 .max_height(scroll_h)
-                .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
-                .auto_shrink([true, true])
-                .show(ui, |ui| draw_body(ui, player_index, board, (asks, closed), works, read_only, &mut drawn));
+                // Its full height at once, as `works_ui::work_window`: a long board must not slide under a press.
+                .min_scrolled_height(scroll_h)
+                .auto_shrink([true, true]);
+            if let Some(delta) = reading.map(|p| p.scroll).filter(|delta| *delta != 0.0) {
+                let id = ui.make_persistent_id(egui::Id::new(salt));
+                let offset = egui::scroll_area::State::load(ctx, id).unwrap_or_default().offset.y;
+                scroll_area = scroll_area.vertical_scroll_offset((offset + delta).max(0.0));
+            }
+            let scroll = scroll_area.show(ui, |ui| {
+                draw_body(ui, player_index, board, (asks, closed), works, read_only, reading, &mut drawn);
+                if let Some(job) = jobs
+                    && let Some(op) = job.paint(ui, &board.tasks, &drawn.jobs)
+                    && drawn.outcome == SiteBoardUiOutcome::InProgress
+                {
+                    drawn.outcome = SiteBoardUiOutcome::Op(op);
+                }
+            });
             // The part of the body on screen: what the scroll area took of the window.
             let inner = scroll.inner_rect;
             drawn.body = Some(egui::Rect::from_x_y_ranges(inner.x_range(), top..=ui.min_rect().max.y));
@@ -213,6 +289,7 @@ pub fn draw_site_board_ui_measured(
 }
 
 /// The scrolling body: the help line, the ask rows, the jobs and the picker.
+#[allow(clippy::too_many_arguments)]
 fn draw_body(
     ui: &mut egui::Ui,
     player_index: usize,
@@ -220,6 +297,7 @@ fn draw_body(
     (asks, closed): ([u8; 3], u16),
     works: &[(String, bool)],
     read_only: bool,
+    pad: Option<BoardPad>,
     drawn: &mut DrawnBoard,
 ) {
     if !read_only {
@@ -283,6 +361,12 @@ fn draw_body(
             drawn.picker = Some(header.header_response.rect);
         }
     });
+
+    // A proposal gives a purpose to a shared job. Trying a different
+    // footprint is private and never sends a board op or a build request.
+    if board.tasks.iter().any(|task| task.job == Job::BuildBridge && !task.done) {
+        drawn.crossings = Some(crossings::show(ui, player_index, pad));
+    }
 }
 
 #[cfg(test)]
@@ -306,7 +390,7 @@ pub(crate) mod tests {
         let ctx = egui::Context::default();
         let mut out = SiteBoardUiOutcome::InProgress;
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, &[], false);
+            out = draw_site_board_ui(ctx, &SEAT, 0, board, [0; 3], 0, &[], false, None);
         });
         out
     }
@@ -327,6 +411,60 @@ pub(crate) mod tests {
             assert!(!job.label().is_empty());
             assert!(!job.label().contains("genesis:"));
         }
+    }
+
+    #[test]
+    fn site_board_controller_ticks_only_a_visible_job_the_seat_saw() {
+        let screen = egui::vec2(800.0, 600.0);
+        let seat = ViewportRect::full(800, 600);
+        let mut board = SiteBoard::default();
+        for job in [Job::BuildBridge, Job::Decorate] {
+            crate::site_board::apply(&mut board, Op::add(job)).unwrap();
+        }
+        let mut rig = Rig::new(seat, 1.0, false, board, [0; 3], 0, false);
+        let mut press = |pad: BoardPad| rig.pass_board_pad(screen, vec![], Some(pad));
+        assert_eq!(press(BoardPad { edit: true, confirm: true, ..BoardPad::default() }), SiteBoardUiOutcome::InProgress);
+        assert_eq!(press(BoardPad { rows: 1, confirm: true, ..BoardPad::default() }), SiteBoardUiOutcome::InProgress);
+        assert_eq!(press(BoardPad::default()), SiteBoardUiOutcome::InProgress);
+        assert_eq!(press(BoardPad { confirm: true, ..BoardPad::default() }), SiteBoardUiOutcome::Op(Op::toggle(1, Job::Decorate)));
+
+        assert_eq!(press(BoardPad::default()), SiteBoardUiOutcome::InProgress);
+        // The host changed the row while it was on screen.
+        rig.board.tasks[1].done = true;
+        assert_eq!(rig.pass_board_pad(screen, vec![], Some(BoardPad { confirm: true, ..BoardPad::default() })), SiteBoardUiOutcome::InProgress);
+
+        rig.read_only = true;
+        assert_eq!(rig.pass_board_pad(screen, vec![], Some(BoardPad { edit: true, ..BoardPad::default() })), SiteBoardUiOutcome::InProgress);
+        assert_eq!(rig.pass_board_pad(screen, vec![], Some(BoardPad { confirm: true, ..BoardPad::default() })), SiteBoardUiOutcome::InProgress);
+    }
+
+    #[test]
+    fn site_board_controller_scroll_moves_the_body_without_editing_jobs() {
+        let screen = egui::vec2(320.0, 180.0);
+        let mut board = SiteBoard::default();
+        for job in Job::ALL.iter().take(MAX_TASKS) {
+            crate::site_board::apply(&mut board, Op::add(*job)).unwrap();
+        }
+        let mut rig = Rig::new(ViewportRect::full(320, 180), 1.0, false, board, [0; 3], 0, true);
+        for _ in 0..2 {
+            rig.pass_with_pad(screen, vec![], Some(0.0));
+        }
+        let first_before = rig.drawn().jobs[0].tick.center().y;
+        assert_eq!(rig.pass_with_pad(screen, vec![], Some(96.0)), SiteBoardUiOutcome::InProgress);
+        assert!(rig.drawn().jobs[0].tick.center().y < first_before, "one D-pad press moves the body");
+        // Use the stick to see each row in turn. A page jump can skip
+        // past the last row if there are controls below it.
+        let mut last_visible = false;
+        for _ in 0..24 {
+            assert_eq!(rig.pass_with_pad(screen, vec![], Some(16.0)), SiteBoardUiOutcome::InProgress);
+            let drawn = rig.drawn();
+            assert!(drawn.done.unwrap().bottom() <= screen.y);
+            if drawn.body.unwrap().contains(drawn.jobs.last().unwrap().tick.center()) {
+                last_visible = true;
+                break;
+            }
+        }
+        assert!(last_visible, "could not reach the last row: {:?}", rig.drawn());
     }
 
     #[test]
@@ -364,10 +502,18 @@ pub(crate) mod tests {
 
         fn pass(&mut self, events: Vec<egui::Event>) -> SiteBoardUiOutcome {
             let screen = egui::vec2((self.seat.x + self.seat.width) as f32 / self.ppp, (self.seat.y + self.seat.height) as f32 / self.ppp);
+            self.pass_with_pad(screen, events, None)
+        }
+
+        fn pass_with_pad(&mut self, screen: egui::Vec2, events: Vec<egui::Event>, pad_scroll: Option<f32>) -> SiteBoardUiOutcome {
+            self.pass_board_pad(screen, events, pad_scroll.map(|scroll| BoardPad { scroll, ..BoardPad::default() }))
+        }
+
+        fn pass_board_pad(&mut self, screen: egui::Vec2, events: Vec<egui::Event>, pad: Option<BoardPad>) -> SiteBoardUiOutcome {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), events, ..Default::default() };
             let mut drawn = None;
             let _ = self.ctx.run(raw, |ctx| {
-                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, &self.works, self.read_only));
+                drawn = Some(draw_site_board_ui_measured(ctx, &self.seat, 0, &self.board, self.asks, self.closed, &self.works, self.read_only, pad));
             });
             let drawn = drawn.expect("drawn");
             let out = drawn.outcome;
@@ -448,6 +594,29 @@ pub(crate) mod tests {
         [false, true].into_iter().flat_map(|touch| {
             CASES.into_iter().map(move |((x, y, width, height), ppp)| (touch, ViewportRect { x, y, width, height }, ppp))
         })
+    }
+
+    #[test]
+    fn a_bridge_proposal_can_be_read_without_changing_any_job() {
+        for (touch, seat, ppp) in cases() {
+            for read_only in [false, true] {
+                let mut board = board_of(7);
+                crate::site_board::apply(&mut board, Op::add(Job::BuildBridge)).unwrap();
+                let mut rig = Rig::new(seat, ppp, touch, board.clone(), [0; 3], 0, read_only);
+                let heading = rig.scroll_to(|d| d.crossings);
+                assert_eq!(rig.click(heading.center()), SiteBoardUiOutcome::InProgress);
+                for _ in 0..18 {
+                    rig.redraw();
+                }
+                rig.assert_fits("the drawing stays inside the board");
+                assert_eq!(rig.board, board);
+                let done = rig.drawn().done.unwrap();
+                assert_eq!(rig.click(done.center()), SiteBoardUiOutcome::Closed);
+                crate::site_board::apply(&mut board, Op::toggle(7, Job::BuildBridge)).unwrap();
+                let rig = Rig::new(seat, ppp, touch, board, [0; 3], 0, read_only);
+                assert!(rig.drawn().crossings.is_none());
+            }
+        }
     }
 
     /// Three current asks, three ticked (three Life asks closing as three Food asks appear) and eight

@@ -4,7 +4,8 @@
 **Date**: 2026-03-03
 **Depends on**: ADR-002 (Tech Stack), Platform Overview (Visual Strategy)
 
-> **AS-BUILT (audit 2026-10-04).** The following sections are **design targets, not shipped**: §4.3 smooth lighting, §4.4 ambient occlusion, §6 the full procedural sky (as built, a camera-bound triangle grades the live horizon colour into a deeper overhead blue; no sun/moon discs, stars or clouds), and §9 post-processing and the HDR glow ("bloom" in the older text; no HDR `Rgba16Float` target). The `smooth_lighting` graphics setting was **removed** (Perf B1, 2026-10-24): nothing ever read it, and the mesher has no smooth-light or AO path to switch (light is per quad). An old settings file that still carries the key loads fine (unknown keys are ignored). Light is per-face block/sky light (`shader.wgsl`).
+> **As built, 12 December 2026.** Smooth lighting (§4.3), post-processing and HDR glow (§9) remain design targets. There is no HDR `Rgba16Float` target. Light is per-face block and sky light (`shader.wgsl`). The `contact_shading` switch controls the corner shading in §4.4. The renderer draws the sky described in §6. The unused `smooth_lighting` setting was removed in October 2026. Old settings files still load because unknown keys are ignored.
+
 
 ---
 
@@ -43,22 +44,22 @@ Feature detection drives capability tiers:
 | Tier | Required Features | Effect |
 |------|-------------------|--------|
 | Base | (none beyond core) | No post-processing, no shadow maps, 2D texture atlas |
-| Mid | `TEXTURE_BINDING_ARRAY` | Texture arrays for atlas, smooth AO |
+| Mid | `TEXTURE_BINDING_ARRAY` | Texture arrays for atlas |
 | High | `TEXTURE_BINDING_ARRAY`, `MULTI_DRAW_INDIRECT` | Indirect draws, HDR glow, shadows |
 
 The renderer queries features at startup and selects the highest available tier. All tiers share the same shader entry points; tier-dependent code paths are controlled via pipeline constants (WGSL `override` declarations) and bind group layouts.
 
 ### 1.3 Frame Structure
 
-Every frame executes the following render passes in order:
+This diagram shows the tiered design. The live and headless renderers draw the sky at the end of the opaque world pass, before any transparent colour (§6).
 
 ```mermaid
 flowchart TD
     A["Begin Frame"] --> B["Shadow Pass (Tier High only)"]
     B --> C["World Pass (opaque chunks)"]
-    C --> D["World Pass (transparent chunks, sorted back-to-front)"]
-    D --> E["Entity Pass"]
-    E --> F["Sky Pass (drawn behind world via reverse-Z)"]
+    C --> D["Sky at clear depth"]
+    D --> E["World Pass (transparent chunks, sorted back-to-front)"]
+    E --> F["Entity Pass"]
     F --> G["Particle Pass"]
     G --> H["Post-Processing Pass (Tier Mid+)"]
     H --> I["UI Pass (screen-space overlay)"]
@@ -72,7 +73,7 @@ Each pass is a separate `wgpu::RenderPass` or `wgpu::ComputePass` recorded into 
 | Target | Format | Size | Usage |
 |--------|--------|------|-------|
 | Surface texture | `Bgra8UnormSrgb` (preferred) | Window size | Final presentation |
-| Depth buffer | `Depth32Float` | Window size | Depth testing, reverse-Z |
+| Depth buffer | `Depth32Float` | Window size | Depth testing, cleared to 1 (§6) |
 | HDR colour buffer | `Rgba16Float` | Window size | World + entity rendering (Tier Mid+) |
 | Shadow map | `Depth32Float` | 2048x2048 (configurable) | Directional sun shadow (Tier High) |
 
@@ -128,6 +129,15 @@ Full design + phase ladder: `docs/foundations/2026-06-09-third-person-camera.md`
 
 ### 1.6 WASM-Specific Considerations
 
+- **Web bundle.** The browser requests WebGPU and uses WGSL. Keep the unused WebGL
+  backend out of the taster through target-specific `egui-wgpu` features. The browser
+  opens the local download page directly through `web_sys`. Keep the egui platform
+  link opener and clipboard features with native clients, where the version link,
+  More games and paste use them. Keep all
+  image readers available in 0.5.4, including JPEG and WebP. The browser omits the
+  unused AV1 encoder and Rayon. Skin export, wardrobe storage and postcards select
+  the PNG encoder directly on all platforms. Native dependency defaults stay intact.
+  `tools/smoke/bundle-size.mjs` measures the built bundle against the 5 MiB Brotli target.
 - **During download.** At a window height of 540 CSS pixels or less the web loader keeps a smaller still mark above the wordmark and drops the tagline. Progress, status and the complete tip take priority. With the browser's reduced motion preference the mark is still and the indeterminate bar is striped. Oversized content scrolls. `npm run loading` in `tools/smoke` checks the actual tip deck in Chromium without hosting a game.
 - **No threads in base WebGPU.** Chunk meshing runs on the main thread or via Web Workers posting `ArrayBuffer` back to the main thread. The mesh upload path is identical (`queue.write_buffer`) but the data arrives from a worker via `postMessage` with transferable buffers.
 - **Memory pressure.** WASM heaps are typically limited to 2--4 GB. The renderer tracks total GPU buffer allocations and enforces a configurable ceiling (default 512 MB for WASM, 2 GB for native).
@@ -206,9 +216,45 @@ For each block that has a visible model (air and invisible blocks are skipped), 
 > off, then replaces a texel with alpha < 0.5 by 0.6x the texture's smallest
 > mip (the alpha-weighted average leaf colour when mipmaps are on, else the
 > texel's own colour; a near-black result falls back to a dark green). No new
-> texture layers. Toggling (`GameState::sync_leaves_fast`) flips the flag and
+> texture layers. Toggling (`GameState::sync_mesh_settings`) flips the flag and
 > queues every loaded section (opaque and transparent meshes both) on the
 > dirty-mesh queue, so the rebuild spreads over the next frames.
+
+#### 2.2a Seasonal crowns
+
+In normal worlds the sunlit parts of natural birch, oak and dark oak crowns
+change colour over eight days of world age. The first 24,000 simulation ticks
+keep the original summer palette. Birch turns gold first (day 3), oak follows
+in ochre (3½), then dark oak in copper (4). A cooler winter green (5½) gives
+way to fresh spring growth (7) and the original summer (8). Each transition
+eases in and out. This changes only colour. There is no gameplay signal here,
+no change to growth, weather, harvests or block state.
+
+- `canopy` takes the saved simulation tick modulo 192,000 before converting to
+  floating point. All local eyes use the same three phases. A visitor uses the
+  existing server state tick, starting in summer until the first snapshot.
+  Later snapshots can advance the visual clock by up to 60 ticks apiece and
+  cannot rewind it. Sun position, camera motion and time away from the game
+  do not drive seasons. No new packets, save fields or simulation work.
+- Both greedy paths separate the three kinds of crown from placed leaves
+  in the merge key. Terrain layer bits 26–27 carry the species, zero for an
+  unchanged face. Only faces with sky light above 7 qualify. A smooth ramp
+  reaches full strength at 15, so deep shade and torch-lit interiors stay
+  green. Light coming through an opening can still colour a natural crown.
+  A hedge keeps its placed bit across a reload. Old sections without that
+  history count as natural. A visitor receiving a changed leaf without its
+  placement bit keeps the original colour until a full section arrives.
+  This uses a temporary 512-byte mask only on affected sections.
+- Workshop worlds and designs, other world types, conifers, tropical trees,
+  crops, grass and items retain their colours. Atlas upload compares each
+  leaf layer to the stock tile at the pack resolution. A custom or animated
+  tile opts that species out, including on pack reload.
+- Three spare components in the carried-light header (§4.7a) hold the phases.
+  The shader shifts the stock speckle in linear RGB after fast-leaf hole fill
+  and before normal lighting, bloom grading and fog. The transparent colour
+  and depth passes both mask the layer index. Alpha and depth are unchanged.
+  No additional passes, texture reads, vertex or uniform bytes, or seasonal
+  remeshing. See the [grove comparisons](../testing/canopy.md).
 
 ### 2.3 Greedy Meshing
 
@@ -217,7 +263,7 @@ After determining which faces to emit, greedy meshing reduces quad count:
 ```text
 For each face direction (e.g., +Y top faces):
   1. Build a 16x16 grid of "face descriptors" for this slice.
-     Each cell is either empty or contains: (block_texture_id, ao_values, light_value).
+     Each occupied cell holds (block_id, block_light, sky_light, four_corner_counts).
   2. Greedily merge adjacent cells with identical descriptors into rectangular quads.
      Scan left-to-right, then extend downward.
   3. Emit one quad per merged rectangle.
@@ -225,13 +271,15 @@ For each face direction (e.g., +Y top faces):
 
 Greedy merging typically reduces quad count by 60--80% compared to naive per-block-face emission for natural terrain.
 
-Greedy merging is only performed when all attributes match: texture ID, AO corner values, and light level. If any differ, the cells are not merged. This preserves smooth lighting gradients without introducing visual artefacts.
+The opaque pass merges cells only when their block ID, both light channels and all four
+corner values match. Face direction fixes the texture for a given block ID, including
+appearance overrides. The water and transparent passes keep their own merge keys.
 
 ### 2.3.1 Quad Winding Order (CRITICAL)
 
 The render pipeline uses **CCW front-face** with **back-face culling**. All emitted quads MUST have their 4 vertices wound so that the cross product of edge01 × edge02 points in the face's outward normal direction.
 
-**Correct winding for each face direction** (vertices 0-1-2-3, triangles 0-1-2 and 0-2-3):
+**Correct winding for each face direction** (vertices 0-1-2-3, default triangles 0-1-2 and 0-2-3, alternate split in §4.4)
 
 ```text
 Face    Normal  Vertex order (relative to quad origin at u,v with size w×h)
@@ -250,57 +298,37 @@ Face    Normal  Vertex order (relative to quad origin at u,v with size w×h)
 
 ### 2.4 Vertex Format
 
-Each vertex is 24 bytes:
+The shared `mesh::Vertex` layout takes 44 bytes on native and web. Corner shading
+uses two spare bits in the existing layer word. The renderer needs no additional
+vertex buffer, texture or bind group.
 
-```text
-Offset  Size  Type        Field           Description
-------  ----  ----------  -----------     ----------------------------------
- 0       12   [f32; 3]    position        World-space position (chunk_origin + local)
-12        4   u32         packed_normal   Normal as 3x snorm8 + 1 byte padding
-                                          (bits [7:0]=nx, [15:8]=ny, [23:16]=nz, [31:24]=0)
-16        4   [f16; 2]    uv              Texture coordinates within atlas layer (0.0--1.0)
-20        1   u8          texture_layer   Index into texture array (or atlas tile index)
-21        1   u8          ao              Ambient occlusion (0--3 per vertex, packed)
-22        2   [u8; 2]     light           [sky_light, block_light] each 0--15
-------  ----
-Total:  24 bytes per vertex
-```
+| Byte offset | Location | Format | Field |
+|---|---|---|---|
+| 0 | 0 | Float32x3 | World position |
+| 12 | 1 | Float32x3 | Normal |
+| 24 | 2 | Uint32 | `tex_layer`, with the texture in bits 0–15 and terrain occlusion in bits 24–25 |
+| 28 | 3 | Float32x2 | Tiled UV |
+| 36 | 4 | Float32 | Block light or emissive sentinel |
+| 40 | 5 | Float32 | Sky light |
 
-The vertex buffer layout as a `wgpu::VertexBufferLayout`:
-
-```rust
-wgpu::VertexBufferLayout {
-    array_stride: 24,
-    step_mode: wgpu::VertexStepMode::Vertex,
-    attributes: &[
-        // position: float32x3
-        wgpu::VertexAttribute { format: Float32x3, offset: 0,  shader_location: 0 },
-        // packed_normal: uint32
-        wgpu::VertexAttribute { format: Uint32,    offset: 12, shader_location: 1 },
-        // uv: float16x2
-        wgpu::VertexAttribute { format: Float16x2, offset: 16, shader_location: 2 },
-        // texture_layer: uint8 (passed as uint32, shader reads low byte)
-        wgpu::VertexAttribute { format: Uint32,    offset: 20, shader_location: 3 },
-        // Note: ao (offset 21) and light (offset 22) are packed into the same u32
-        // read at shader_location 3; the shader unpacks via bit shifts.
-    ],
-}
-```
-
-**Alternative packing (compact vertex, 16 bytes):**
-
-For memory-constrained targets (WASM), a compact vertex format encodes position as 3x u8 relative to chunk origin (0--15 per axis for block, plus 0 or 1 for the far edge, so 5 bits each, packed into a u16), with normal encoded as face index (3 bits), AO in 2 bits, UV derived from position. This format is a future optimisation and is not the initial implementation.
+Bits 16–19 carry material flags. The avatar uses bits 20–23 for light (§4.2).
+The vertex shader strips the corner count before sending the flat layer to
+the fragment shader. Other producers start with zero occlusion.
 
 ### 2.5 Index Buffer
 
-Chunk meshes use 16-bit index buffers (`u16`). A 16x16x16 chunk can produce at most 16x16x16x6x4 = 98,304 vertices (before greedy merging), which exceeds u16 range. In practice, greedy meshing keeps vertex count well under 65,536. If a chunk exceeds 65,535 vertices (pathological worst case), it is split into two draw calls with separate vertex buffers. The index buffer uses the standard quad pattern: `[0, 1, 2, 2, 3, 0]` repeated, stored in a shared global index buffer (not per-chunk).
+Each chunk mesh carries its own `u32` indices. A merged opaque quad always uses
+four vertices and six indices. §4.4 chooses the diagonal without moving a vertex
+or changing the UVs.
 
 ### 2.6 Dirty Flags and Rebuild Triggers
 
 Each sub-chunk maintains a `mesh_dirty: bool` flag. The flag is set when:
 
 - A block within the sub-chunk is placed or broken.
-- A block in an adjacent sub-chunk on the boundary is placed or broken (affects face culling).
+- A boundary edit affects a face neighbour. With Contact shading on, the one-cell
+  neighbourhood also includes sections touching the edit along an edge or at a corner.
+  At most seven other sections can sample a single edited cell for shading.
 - Light values within the sub-chunk change.
 - The resource pack changes (all chunks marked dirty).
 
@@ -340,8 +368,9 @@ lit first, then meshed once through `stream_mesh::mesh_stream_batch`
 - in play (`MeshPolicy::STREAMING`) at most 18 of the batch's own sections are
   built in the frame it loads; the rest, and the already-loaded neighbours'
   seam sections, go onto `dirty_mesh_chunks` and drain nearest first under the
-  existing `MESH_REBUILD_BUDGET`. The seam on a neighbour that has not caught
-  up is a face now buried in terrain, so the lag is invisible. Behind the
+  existing `MESH_REBUILD_BUDGET`. When Contact shading is on, include diagonal
+  columns. A discarded column also queues neighbouring opaque meshes. A corner
+  can briefly retain its previous shading while the queue drains. Behind the
   loading screen (`MeshPolicy::LOADING`) everything is built inline.
 
 The 4-columns-per-frame load budget (`STREAM_BUDGET`) is unchanged and remains
@@ -533,8 +562,22 @@ Maximum animated textures: 32 (to bound per-frame upload cost). Each update at 1
 > clock is the world `tick_counter` (set per frame via `set_anim_clock`), so
 > animation advances with simulation and **freezes when the game is paused**, as
 > required above. WASM packs feed the same `AnimatedTexture`s via the P4 fetch
-> path. A pack with no `.anim` sidecars yields zero animated textures — the
-> default game pays nothing.
+> path. A pack with no `.anim` sidecars supplies no animations.
+
+**Working water wheels.** When any local eye comes within 28 blocks of a
+turning Water Wheel, the stock 16×16 face at layer 507 animates. The same
+live-block probe serves sound and captions (Spec 05). One paddle crosses
+the face every 17 simulation ticks. Eight strokes take 6.8 s at 20 Hz,
+matching the average pace of the audio loop. Starting audio later need
+not align its first tap with a particular frame. The hub and rim stay fixed.
+
+The renderer precomputes 17 positions and keeps the stock still face
+(18 KiB altogether). A step changes one layer and its mip chain once,
+shared across all views, including more distant turning blocks. A paused
+clock holds the picture. Leaving range, stopping the last nearby wheel
+or selecting Reduce motion restores the still cue. The idle block (506)
+never changes. A different turning face, an animated replacement, a larger
+atlas tile or all 32 pack animation slots in use leaves the pack in control.
 
 ### 3.5 Mip-Mapping Strategy
 
@@ -576,22 +619,15 @@ Each block position stores two light values, each 0--15 (4 bits):
 - **Sky light**: propagated downward from the sky. Full value (15) for blocks with unobstructed vertical path to the sky; attenuates by 1 per block of horizontal spread, and is reduced by opaque blocks.
 - **Block light**: emitted by light-emitting blocks (torches, lava, glowstone). Propagates omnidirectionally, attenuating by 1 per block.
 
-Light propagation is computed by the world simulation (not the renderer). The renderer receives final light values per block and interpolates them per vertex for smooth lighting.
+World simulation propagates the two levels. The terrain mesher samples both at the
+cell just outside each visible face. The levels are constant across a merged quad.
 
 ### 4.2 Light Value Packing in Vertices
 
-Each vertex carries `[sky_light, block_light]` as two `u8` values (each 0--15, stored in the low nibble). In the vertex shader:
-
-```wgsl
-// Unpack light from the packed u32 at shader_location 3
-let sky_light  = f32((packed >> 16u) & 0xFu) / 15.0;
-let block_light = f32((packed >> 20u) & 0xFu) / 15.0;
-```
-
-**As built.** `mesh::Vertex` carries the two channels as separate `f32` attributes:
-`light` (block light, location 4) and `sky_light` (location 5), each `level / 15`. A
-`light` above 1.5 is the emissive sentinel (`Vertex::EMISSIVE`, 2.0). There is no packed
-nibble and no AO. The fragment rule that turns them into colour is §4.7.
+`mesh::Vertex` carries the two channels as separate `f32` attributes,
+`light` (block light, location 4) and `sky_light` (location 5), each `level / 15`.
+A `light` above 1.5 is the emissive sentinel (`Vertex::EMISSIVE`, 2.0).
+Corner shading is a separate multiplier in §4.4. §4.7 gives the fragment rule.
 
 **Non-terrain light consumers (2026-07-05, deferred-lists wave):** the sky/block split is
 consumed by every visible surface, not just chunk meshes —
@@ -637,32 +673,53 @@ The fragment shader then interpolates between the 4 vertex light values across t
 
 ### 4.4 Ambient Occlusion (AO)
 
-AO is computed per vertex during meshing, using the standard voxel AO algorithm:
+**Contact shading** softens inside corners where opaque terrain meets. It is local
+to the display (§9.2). Nothing is written to world data or sent to another player.
+
+`mesh/occlusion.rs` classifies a section and a one-cell shell into a temporary
+18³ array shared by all six face passes. The centre and six adjacent slabs suffice
+with shading off. Enabling shading adds the edges and corners, for at most 27
+section lookups for occupancy. Missing sections are open. Evicted blocks follow
+the ordinary read-through rule without restoring a column. Interior light samples
+come straight from the current section. Seam samples keep the existing world light
+fallbacks. An empty section returns before the cache is filled.
+
+Only full opaque cubes cast and receive contact shading. Water, transparent blocks,
+shaped pieces, micro-models and Workshop-hidden cells leave the samples open.
+Fast leaves and light-emitting cubes can still hide an adjacent face but neither
+cast nor receive contact shading. Disabled shading skips the corner samples.
+
+For each visible face, take the eight neighbours around the centre of the outward
+plane. For each corner, read its two sides and the diagonal in that plane.
 
 ```text
-For a vertex at the corner of a face, examine the 3 adjacent blocks
-that share that corner (two edge neighbours and one corner neighbour):
-
-  side1 = is_opaque(edge_block_1)  // 0 or 1
-  side2 = is_opaque(edge_block_2)  // 0 or 1
-  corner = is_opaque(corner_block) // 0 or 1
-
-  if side1 AND side2:
-      ao = 0   (fully occluded -- both edges block the corner)
-  else:
-      ao = 3 - (side1 + side2 + corner)
-
-  // ao is 0 (dark), 1, 2, or 3 (bright)
+side_a, side_b, diagonal = 1 for a shading cube, 0 otherwise
+count = 3 if both sides are occupied, else side_a + side_b + diagonal
+contact = 1.0 - 0.1 * count
 ```
 
-The AO value (0--3) is stored in the vertex as 2 bits. In the shader, it is converted to a multiplier:
+Counts 0, 1, 2 and 3 produce multipliers 1.0, 0.9, 0.8 and 0.7. The gentler curve
+limits the loss of contrast in dim doorways. The vertex shader passes
+`contact` for perspective-correct interpolation at output location 6. Plants
+and micro-models explicitly supply 1.0. The fragment shader applies it after
+the existing light calculation and before the emissive mix (§4.7).
 
-```wgsl
-let ao_table = array<f32, 4>(0.4, 0.6, 0.8, 1.0);
-let ao_factor = ao_table[ao_value];
-```
+Counts follow emitted vertex order on every face. Split along the brighter pair.
+If `count[0] + count[2] > count[1] + count[3]`, emit `[0,1,3, 1,2,3]`.
+Otherwise keep `[0,1,2, 0,2,3]`. Both splits preserve winding and UV orientation.
+The four counts in the merge key keep a straight wall's shaded strip as one quad
+when the block and lighting match.
 
-**AO and quad orientation.** When the two diagonal vertices of a quad have different AO values, the quad must be split along the correct diagonal to avoid visible interpolation artefacts (the "anisotropy fix"). During meshing, if `ao[0] + ao[2] < ao[1] + ao[3]`, the quad's index order is rotated to flip the triangle split diagonal.
+**Review.** The `mesh::occlusion` tests cover winding, lighting, edit and eviction
+seams and merge counts. Run the ignored `millrace_contact_shading_mesh_cost` test
+alone in release mode. It compares the same lit 3×3 Millrace site with a loaded
+border, reports medians of nine alternating CPU measurements and counts opaque
+triangles and deferred stream builds. Review increases above 25% CPU per section
+or 50% opaque triangles on this fixture. Timing varies by device and should be checked alongside
+frame pacing on the route. The inline streaming budget stays fixed. For visual review
+set `AXENSTAX_VALLEY_SHOTS` to a private output directory and run the ignored
+`game_harness_millrace_contact_shading` test. Compare both views at the steps,
+the bothy doorway and the fire after dark, including the legibility of the floor.
 
 ### 4.5 Day/Night Cycle
 
@@ -684,8 +741,8 @@ At midnight, `sky_brightness` drops to approximately 0.15 (moonlight), making to
 > **As built (2026-11-12).** `sky_brightness` is `sun.w` from `camera::compute_sun`: 1.0 at
 > noon, about 0.15 at sunset, 0.05 at midnight (its clamp), and up to 1.15 during a
 > lightning flash. It scales the **sky channel only**; block light has no time input. There
-> is no `pow` light curve and no AO factor, and the max is taken per colour channel after
-> each channel has been coloured and shaded, not on the raw levels. The formula is in
+> is no `pow` light curve. The maximum is taken per colour channel after each channel
+> has been coloured and shaded, before contact shading. The formula is in
 > §4.7, with the fix that made block light time-independent (Fixed 2026-11-12).
 
 ### 4.6 Dynamic Shadows (Tier High, Optional)
@@ -700,49 +757,6 @@ On Tier High, a single cascaded shadow map is rendered from the sun's direction:
 Shadow mapping is off by default and enabled via a settings toggle. It is never available on Base tier or WASM targets (due to GPU memory and fill-rate constraints).
 
 ### 4.7 Light Blending in the Fragment Shader
-
-The full fragment lighting calculation:
-
-```wgsl
-@fragment
-fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
-    let tex_colour = textureSample(t_atlas, s_atlas, in.uv, in.texture_layer);
-
-    // Discard fully transparent fragments (cutout alpha for leaves, etc.)
-    if tex_colour.a < 0.5 {
-        discard;
-    }
-
-    // Light calculation
-    let sky = f32(in.sky_light) / 15.0 * u_lighting.sky_brightness;
-    let block = f32(in.block_light) / 15.0;
-    let base_light = max(sky, block);
-
-    // AO
-    let ao = ao_curve(in.ao);
-
-    // Shadow (Tier High only; otherwise shadow_factor = 1.0)
-    let shadow = sample_shadow_map(in.world_pos);
-
-    // Combine
-    let light = max(base_light * shadow * ao, u_lighting.ambient_minimum);
-
-    // Apply light colour tint (warm for block light, cool for sky light)
-    let light_colour = mix(
-        vec3<f32>(1.0, 0.9, 0.7),   // warm (block light dominant)
-        u_lighting.sun_colour,       // sky colour (varies with time of day)
-        step(block, sky)              // choose based on which is dominant
-    );
-
-    var final_colour = tex_colour.rgb * light * light_colour;
-
-    // Fog
-    let fog_factor = fog(in.view_distance, u_lighting.fog_start, u_lighting.fog_end);
-    final_colour = mix(final_colour, u_lighting.fog_colour, fog_factor);
-
-    return vec4<f32>(final_colour, tex_colour.a);
-}
-```
 
 As built, the terrain's `fs_main` never discards (a cut-out leaf texel in the opaque pass is
 filled instead, §2.2; item sprites cut out in `fs_main_cutout`, §7.5a).
@@ -762,12 +776,14 @@ block_term   = (1.0, 0.9, 0.7) · min(block, 1) · face(n)
 face(n)      = top 1.0, bottom 0.5, north/south 0.8, east/west 0.6 (Minecraft's fixed shade);
                other normals mix these by the squares of their components; a zero normal is 1.0
 light        = max(sky_term, block_term), per colour channel, branch-free
-colour       = texture · light → emissive mix → bloom grade → fog → user brightness
+colour       = texture · light · contact → emissive mix → bloom grade → fog → user brightness
 ```
 
+- **Contact.** `shade_block` multiplies by the interpolated corner factor (§4.4).
+  The factor is 1 on all other surfaces and when the option is off.
 - **Emissive.** A vertex with `light > 1.5` (`Vertex::EMISSIVE` = 2.0: a torch's own faces,
   Satoshi's amulet, the GlowSquid) draws `mix(lit, texture, 0.85)` in `fs_main`.
-- **Sky-only and unlit surfaces are unchanged** from the rule before 2026-11-12 (equal within
+- **Sky-only and unlit terms before contact shading are unchanged** from the rule before 2026-11-12 (equal within
   float rounding). A `world_light` test pins this at times 12000, 19000 and 0.
 - **`fs_avatar`** takes `sky_light` as already scaled by `b` and the block level from
   `tex_layer` bits 20..23 (§4.2).
@@ -791,7 +807,8 @@ colour       = texture · light → emissive mix → bloom grade → fog → use
 plan slice 4, 2026-11-13; Spec 05 §4.7).** A light a player holds in either hand lights the
 world round them without touching the voxel light arrays. The camera uniform gains
 `carried: [vec4; 9]` (`CameraUniform::carried`, 144 bytes; the uniform is 1360): element 0 holds
-the count in `x`, elements 1 to 8 hold up to **eight** lights as `(world x, y, z, level 0..15)`,
+the count in `x` and the three seasonal phases in `yzw` (§2.2a).
+Elements 1 to 8 hold up to **eight** lights as `(world x, y, z, level 0..15)`,
 the nearest to the camera first (`carried_light::nearest`). Every uniform built by hand has
 `CARRIED_LIGHTS_OFF` (count 0), and so does the viewmodel pass, whose `world_pos` is view
 space: a first-person hand is lit on the CPU instead, its block channel raised to
@@ -919,6 +936,30 @@ its tests are `water_look.rs`, which checks those lines word for word:
 - **Not built:** depth-based absorption (deep water reads deeper only through the darker seabed
   under it), surface reflections, waves, the post-process waviness of §9.4, and biome water
   colours (one colour everywhere).
+
+### 4.7c Lighthouse glass at night
+
+`lighthouse_light::Scene` draws a steady warm band on the exposed outer glass faces of a raised
+Lighthouse (Spec 05 §16.13). The projecting gallery can hide the Lantern itself from the road.
+The light is brightest on the glass facing the viewer and falls away towards the roof and sill.
+A missing pane has no light. An opaque shutter between lamp and pane cuts that pane's light.
+
+- Use the viewport's render eye, frustum, current chunk draw range and terrain fog. Skip submerged eyes.
+  A clear line from the eye to the front of the lamp room must stay in loaded columns. The glass must
+  be present in a section with a transparent mesh. The existing depth-tested Signal Lamp pass occludes
+  the faces against terrain. No HUD projection, particle setting, additional world light or terrain edits.
+- Use the natural sky brightness for the effective world time, before lightning. The signal fades in
+  from brightness 0.22 to 0.10 and holds steady through the night. Its strength fades from full at 17
+  blocks to zero at 7 on approach, and falls to zero over the last 8 blocks of the Work's range.
+  Multiply by the clear fraction of the view's ordinary terrain fog.
+- Consider at most the four nearest candidate rooms per viewport for sight lines and glass, breaking
+  ties by lamp cell. At most two sides face the eye, each seven panes across and four high. Reuse
+  the per-viewport CPU and GPU buffers and draw all these faces in one batch. Clear the vertex list
+  every frame, including by day, when joining and when changing worlds.
+- `lighthouse_light::tests` checks the bundled Plans from the four roads, obstruction, loading, fog,
+  the two sizes, daylight, live views and a native save round trip. The ignored
+  `game_harness_lighthouse_shots` uses `AXENSTAX_LIGHTHOUSE_SHOTS` as an opt-in directory for a
+  4:3 night and day comparison, including a pixel check in fog with particles off.
 
 ## 5. View Distance & LOD
 
@@ -1121,6 +1162,16 @@ The **Rig Studio** (`rig_studio_ui`, **Y** key) is the authoring UX: pick a skel
 (**Walk / Idle / Bounce**), assign your held block to each named part, Spawn → a standing animated
 rig in front of the player.
 
+The touch layout (`rig_studio_ui/touch.rs`) uses the usable viewport inside
+the display cut-out and system bars. **Close** and **Spawn** stay above a
+scrolling list of motions, named parts and skeletons. In the local Bouncer
+Trial, **Steps → Rig Studio** opens it (spec 05 §8b). Tapping a part assigns
+the selected placeable block. With an empty hand the parts are disabled.
+Spawn needs at least one assignment. Close and Android Back keep the draft
+for a change of held block. Selecting another skeleton clears the parts.
+The same editor state, clip picker and spawn action serve keyboard and
+touch. A shortcut opened from Steps closes if that local Trial ends.
+
 Each part renders one of two ways:
 
 - **Shell (preferred).** If the part's assigned block has a **registered micro-model** (§ #18
@@ -1210,88 +1261,98 @@ The WebP pages are embedded in the executable. `inventory_art` premultiplies eac
 
 ## 6. Sky & Atmosphere
 
-**As built — in-world polish (2026-10-13):** the opaque world pass first draws
-one oversized sky triangle per viewport, with the same scaled viewport and
-scissor as terrain. It reads only the existing camera binding, writes colour,
-and never writes depth. The headless world pass uses the same pipeline after
-its clear and before terrain. The gradient follows world altitude, reconstructed
-from perspective view-projection rows, so looking around, third-person cameras
-and split-screen do not pin the horizon to the screen. Billboard axes are not
-used because some existing preview cameras leave them at their defaults.
-`Renderer::update_camera` copies the live linear sky horizon RGB into
-`CameraUniform.params.yzw` without changing the uniform layout. Land fog
-(opaque, plants, avatars, paintings and transparent solids) reads the same
-colour, including weather and lightning; water/underwater fog keeps its existing
-colour and range. Zero supplied RGB falls back to the existing day/night formula
-for standalone uniforms. Sky and land fog use the same user brightness control;
-near-white flash colours suppress the blue gradient. The sky/block vertex channels,
-night floor and opaque/entity/avatar lighting remain unchanged. Solid transparent
-surfaces now consume both existing light channels correctly (§2.2).
-This adds no sky textures, HDR targets, shadows, celestial bodies or clouds.
+### 6.1 Drawing the sky
 
+Live, postcard and headless views draw one oversized triangle per viewport
+at the end of the first world pass. Use the same viewport and scissor as
+terrain. Terrain uses `Less` against clear depth 1. After opaque terrain,
+framed cutouts and the opaque texels of transparent solids, the sky draws
+at clip Z = W = 1 with `Equal`, no depth write and no discard. This allows
+early rejection behind solid blocks. Holes and partial glass still have a
+background for the later colour passes. Water and particles draw afterwards.
 
-### 6.1 Procedural Sky
+The perspective view-projection rows give scaled right and up and unit
+forward. Reconstruct rays at the triangle vertices and normalise after
+interpolation. This works for zoom, split screens and free look even on
+paths that supply default billboard axes. There is no extra texture,
+binding, buffer, render pass or draw. The sky uses the same WGSL on web
+and native.
 
-The sky is rendered as a full-screen quad behind all world geometry (using reverse-Z depth, the sky quad is placed at z = 0.0 in clip space). No skybox texture is used; the sky is fully procedural.
+`Renderer::update_camera` supplies the horizon in `CameraUniform.params.yzw`.
+Zero RGB falls back to the existing brightness curve. The sky and land fog
+use the same graded `sky_horizon()` and user brightness. The deeper blue
+gradient fades to the exact fog colour at and below the horizon, where
+all celestial detail disappears. A submerged eye returns the whole
+underwater fog colour (§4.7b) before any celestial shading. Lightning keeps
+its existing brightness and white wash, suppresses the new detail and
+leaves a near-white sky white.
 
-The sky shader computes colour based on the fragment's direction vector:
+### 6.2 Sun, moon and stars
 
-```wgsl
-fn sky_colour(direction: vec3<f32>, sun_dir: vec3<f32>, time_of_day: f32) -> vec3<f32> {
-    let elevation = asin(direction.y);  // -PI/2 to PI/2
+`camera::Sky` uses the effective world time, including day and night locks.
+The old X component was proportional to the negative elevation, so the
+light retraced its morning path in the afternoon. For a turn of 24,000
+ticks with phase `t` in radians, use X = sin(t), Y = sin(t − π/2) /
+√(1 + 0.58²), Z = 0.58 Y. The sun rises east (+X) at 6,000, crosses the
+south at noon and sets west at 18,000. The moon is opposite. The visible
+body lights the world. While both discs are lost in haze (absolute Y below
+0.035), turn the light bearing through south to avoid an abrupt change on
+walls. Keep the actual glow on the solar bearing throughout. The original
+brightness curve and its 0.05 night floor, torch lighting and gameplay
+checks are unchanged.
 
-    // Base sky gradient (zenith to horizon)
-    let zenith_colour = mix(NIGHT_ZENITH, DAY_ZENITH, sun_intensity(time_of_day));
-    let horizon_colour = mix(NIGHT_HORIZON, DAY_HORIZON, sun_intensity(time_of_day));
-    let base = mix(horizon_colour, zenith_colour, smoothstep(0.0, 1.0, elevation / (PI / 2.0)));
+Billboard XYZ remain intact. `cam_right.w` carries the solar X component
+and `cam_up.w` the clarity, positive by day and negative by night. Its
+magnitude is zero for plain preview skies or full cover. The vertex shader
+recovers the signed height from the light's Y component. The two-degree
+solar radius, soft gold halo and directional twilight glow share the same
+ray. The faceted moon has a pale lit edge and a darker face, so the two
+remain distinct without colour. Stars use a fixed hash on the sky's
+stereographic projection with a pixel footprint for antialiasing. No
+screen position, clock or camera translation enters the star pattern.
 
-    // Sunrise/sunset tint near horizon
-    let sunset_factor = sunset_glow(direction, sun_dir, time_of_day);
-    let sky = mix(base, SUNSET_COLOUR, sunset_factor);
+### 6.3 Cloud and cover
 
-    return sky;
-}
-```
+Small stepped banks stand clear of one another in a low band of fair
+daylight. These and the stars are still, including with Reduce motion.
+The sun and moon continue to follow the clock. The first frame uses the
+world's actual rain window. Changes in cover fade the detail over two
+seconds of presentation time, independently of shelter, audio and particle
+settings. Full cover leaves the graded gradient under the existing weather
+tint. The banks cast no shadows and have no effect on weather or wind.
 
-Colour constants:
-
-```text
-DAY_ZENITH   = (0.15, 0.50, 0.95)   Deep blue
-DAY_HORIZON  = (0.60, 0.80, 1.00)   Pale blue
-NIGHT_ZENITH = (0.01, 0.01, 0.05)   Near black
-NIGHT_HORIZON= (0.05, 0.05, 0.15)   Dark blue
-SUNSET_COLOUR= (1.00, 0.45, 0.15)   Orange
-```
-
-### 6.2 Sun and Moon
-
-The sun and moon are rendered as bright discs in the sky pass:
-
-- **Sun**: a circular gradient with a bright white core fading to yellow. Angular radius: 2 degrees. Intensity is clamped to avoid oversaturation (or drives the HDR glow on Tier Mid+).
-- **Moon**: a circular disc with a subtle texture (a 64x64 texture loaded from the resource pack). Rendered only at night.
-
-Sun position is derived from in-game time: `sun_elevation = sin(time_of_day * 2 * PI)`, `sun_azimuth = cos(time_of_day * 2 * PI)`. The moon is opposite the sun.
-
-### 6.3 Cloud Layer
-
-Clouds are rendered as a single horizontal plane at y = 192 (configurable):
-
-- A 2D noise texture (256x256, seamlessly tiling) is sampled at the fragment's xz world position, offset by `time * wind_speed`.
-- Cloud density is thresholded: density > 0.5 = cloud, else transparent.
-- Cloud colour is white, shaded by the sun's vertical angle (darker on the underside at low sun angles).
-- Cloud opacity: 0.7 (semi-transparent).
-- Clouds are rendered in the transparent pass, after opaque world geometry.
-
-Cloud detail is intentionally simple. Volumetric clouds are a future enhancement.
+`camera::sky` checks the full cycle, brightness and projection.
+`rain::tests::sky_clarity` checks the transition with silent output.
+The optional [Millrace sky views](../testing/millrace-walk.md#sky-from-the-quarry)
+check the discs and stars against overcast controls.
 
 ### 6.4 Weather Effects
 
-Weather is rendered as a particle system overlaid on the world:
+Weather shares the client particle pool and depth-tested billboard pass
+(see “Particle framework” below). Every 0.15 s or so during rain, each local
+eye emits 18 blue-white streaks on Full or 9 on Reduced. They start 7–13
+blocks above the eye in a 24-block square and fall at 22 blocks/s. Ambient
+snow in Snowy Tundra and Mountains has its own drifting flakes and samples
+`surface_kill_y` at emission.
 
-- **Rain**: vertical line particles, spawned in a cylinder around the camera (radius = 16 blocks). Each particle is a 2-pixel-wide, 8-pixel-tall quad, falling at 20 blocks/second. Colour: semi-transparent blue-white. Particle count: ~2,000.
-- **Snow**: similar to rain but slower (5 blocks/second), with slight horizontal drift (sinusoidal x/z offset). Particle quads are 4x4 pixels. Colour: white. Particle count: ~1,500.
+**Shelter.** Before each upload, `particles::ParticleSystem::tick_world`
+checks the column over each streak's lower edge, including its first frame.
+A drop disappears if the rain has ended or a roof cuts off the sky. This
+catches tall ceilings above the emitter, new roofs above a falling drop
+and thin roofs crossed in a slow frame. A sheltered player can still see
+rain beyond a doorway. `rain::overhead` reads the existing column, skips
+absent and empty sections and stops at the highest obstruction. Solids,
+including glass, and fluids catch rain. Shaped blocks use their live
+collision boxes, so an open trapdoor lets rain through its opening.
 
-Weather particles are rendered in the Particle Pass, after entities, before post-processing. They use additive or alpha blending depending on type. Weather particles do not interact with physics; they are purely visual.
+Each local player's eye gets the same column test at every detail level.
+The HUD clips the overcast tint to that viewport and lightens it under cover.
+On entering shelter, or when rain starts overhead, “Under cover” appears for
+1.6 s even with sound muted. A submerged eye skips the cue. With particles
+Off the fallback 70 screen-space streaks and “Rain” label appear only in
+exposed views. With Reduce motion (§9.4a) every detail level uses a still
+“Rain” label with three short marks outdoors. The tint and shelter cue
+remain. Spec 05 §11.6 describes the corresponding sound.
 
 ---
 
@@ -1587,7 +1648,8 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
     slot); (5) no arm or item triangle covers the centre +-5% of the viewport
     (+-0.10 NDC); (6) at the swing peak part of the item is still in view.
   - **Walk bob** — a sinusoidal sway (`viewmodel::BOB_AMP`) applied while
-    walking, baked into the slot's y (and a quarter to x).
+    walking, baked into the slot's y (and a quarter to x). Reduce motion
+    sets just this offset to zero for both hands and the rod tip (§9.4a).
   - **Swing on use** — mine/place rotates the whole arm + item about the
     shoulder (the model's X) via `entity_model::swing_angle` (peak 0.70 rad), so
     the hand arcs up the screen and the item rises toward the vertical middle of
@@ -1987,9 +2049,9 @@ The `egui-wgpu` renderer handles font atlas management internally. Inventory and
 | Crosshair | Centre of screen, 2px lines | Yes (in-game) | GPU overlay (crosshair pipeline) |
 | Hotbar | 9 inventory slots at bottom centre, with item icons | Yes (in-game) | egui |
 | Health/hunger bars | Above hotbar, red hearts | Yes (survival mode) | egui |
-| Vital counts | Free-slot + arrow counts, bottom-right above hotbar (#44) | Yes (survival mode) | egui |
+| Vital counts | Free-slot + arrow counts, above the hotbar on the action side (#44) | Yes (survival mode) | egui |
 | Block name label | Name of held item, above hotbar | Yes (in-game) | egui |
-| Chat | Bottom-left, scrollable, fades after 10s | When active | egui |
+| Chat | Bottom-left when open. On touch the passive log sits above the movement stick | When active | egui |
 | Debug overlay (F3) | FPS, position, **facing (compass + bearing), biome, light-at-target** (#44), chunk info, GPU stats | Toggle (F3 or Settings checkbox) | egui |
 | Inventory | Grid of slots, drag-and-drop | Toggle (E key) | egui |
 | Crafting UI | 2x2 or 3x3 grid with result slot | Toggle | egui |
@@ -2017,10 +2079,11 @@ the HUD through its existing seams — no parallel HUD, no bridge code:
   changes. Menu, loading and pause time stays out of the samples. F3 retains
   stalls of a second or longer even when the quality governor ignores them.
   The tick ends after the hosted server step, using the same elapsed time as
-  the catch-up budget. Samples stay local and are summarised only for F3.
+  the catch-up budget. The rolling windows are summarised only for F3.
+  Pause can start a separate, local ten-minute measurement (§10.6).
 - **Vital counts (`hud_ui::draw_vital_counts`)** — free inventory-slot count
   (`Inventory::free_slot_count`) and total arrows (`Inventory::arrow_count`, plain +
-  Nostrich), bottom-right above the hotbar, survival-only (mirrors the hearts/hunger
+  Nostrich), above the hotbar on the action side, survival-only (mirrors the hearts/hunger
   Creative suppression). The free-slot colour warms green→amber→red as it fills.
   **Saturation outline deferred** — the food model (`PlayerCombat`) tracks no
   saturation value, so AppleSkin-style depletion has nothing to read; revisit when a
@@ -2117,12 +2180,13 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   row (title, and the pinned Back on the right) and one scroll area taking the rest of the height,
   in text 1.2 times larger and sliders 180 points wide (on a screen at least 560 wide; a portrait phone keeps stock text).
 - **A desktop window scrolls too (2026-11-25).** Scrolling no longer depends on the compact gate. On a window 620 points or taller the Settings panel keeps its desktop layout (title, the dials, Back under them), but the dials sit in a scroll area no taller than the window less the panel's own chrome (`menu::settings_scroll_height`: 112 points of frame, title bar, gaps and Back, and 8 points from each edge, never under 120), so the whole panel is always inside the window and Back is always reachable; when the dials fit, the area shrinks to them and nothing scrolls. The pause menu's tall layout is the same: its body scrolls in what is left under the title (`menu::dialog_scroll_cap`, an 8-point margin), so a window just over 620 points tall no longer cuts off Resume or Switch to Creative. The Relays window (`relays_ui::draw_window`) scrolls on every platform, not only Android. The Controls section, 73 rows when opened, is inside the Settings scroll area. Tests: `settings_scrolls_and_keeps_back_reachable_on_a_desktop_window_of_every_size` (1280x640 up to 1920x1080), `a_desktop_window_just_over_the_compact_height_scrolls_the_pause_menu`.
-- **The pause menu on a short, wide phone (under 540 points tall, at least 614 wide)** is two columns:
-  the buttons that leave (Resume, Save, Save and Quit, Quit Without Saving, or a Trial's buttons) on
-  the left, never scrolled, and the rest (difficulty, Stash, Controls, Settings, Your look,
-  split-screen, Switch to Creative) in a scroll area on the right that takes the screen's whole
-  height, so a thumb can drag it from anywhere. A portrait phone keeps one column: the leave
-  buttons pinned and the rest scrolling under them.
+- **Pause on a short, wide phone** uses two columns when the screen is
+  under 540 points tall and at least 580 points wide. From 580 to 613
+  points it trims margins and the gap to retain 260-point buttons. The
+  left column pins Resume, Save, Save and Quit and Quit Without Saving.
+  In a Trial it pins Resume, Try Again, Leave and Controls. The remaining
+  controls, including Settings, scroll in the right column. A portrait
+  phone pins the same actions above the scrolling area.
 - **Touch and Back while a window is open (0.5.5).** A dispenser or
   dropper, repair bench, village bell, bounty board, tip jar, market hub,
   auction, bazaar or builder commission takes its seat out of world input.
@@ -2217,8 +2281,10 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   stays legible when a device cannot draw a tick.
   On touch the fallback rain streaks and tint show the weather without a
   word over the objective or cooking progress. On short landscape screens
-  the held name moves left of the crosshair when its row would cover the
-  target. Long names shorten before the resting stick. The name keeps its
+  the held name moves towards the stick when its row would cover the
+  target. Standard puts it left of the actual aim point and Left-handed
+  puts it right, including with a cut-out on one edge. Long names shorten
+  before the resting stick. The name keeps its
   central position when the screen has room, including on a 4:3 tablet.
   Aiming at a fire, machine or Gate Arch with a reading temporarily replaces
   the compact task in this space. Looking away restores the task. An open
@@ -2231,6 +2297,23 @@ egui-winit's `on_touch` emits), per context, with no global flag.
   A fresh touch launch of the bundled First Light or Quarry Run faces
   the first grass or stone block. Other arenas, resumed games and in-world
   overlays keep their own view. The player and terrain do not move.
+- **Left-handed touch HUD.** The input layout for the pass also places the
+  HUD within the usable screen rectangle. The stick, off-hand box, Pause,
+  Chat, passive log and Steps move right. Actions, View, optional tools and
+  minimap move left. Inventory follows its usual position to the other side.
+  Plan hints and toasts use the corresponding gap, clearing both the minimap
+  and the top row when the screen is narrow. Armour and free-slot counts
+  change ends as whole groups. Keep labels and icon contents upright, north
+  at the top of the map, and the hotbar, heart and hunger rows and objective
+  card centred. Test both cut-out orientations, portrait and 4:3 displays
+  with `touch_input::layout_tests` and the closed touch chat tests.
+- **Plan drawings** in Inspect and on the Site Board use a bounded mesh
+  of shaded cubes with the Plan's relative cell positions. Turn view uses
+  the four quarter turns of the placement code. Layers shows one horizontal
+  course from above, including its empty cells. Controls act only on the
+  viewing seat's drawing. The price, placement orientation, block state,
+  licence and lineage stay untouched. Up to 1,024 cells can be drawn.
+  Inspect retains the text footprint for larger Plans or invalid geometry.
 - **A joined seat's pause menu** reads "Joined world: the host saves it" under "Paused" (`menu::pause_world_line`):
   a joiner is not sent the world's name, and its local folder showed as "World: remote_game".
 - **The hosting panel is part of the pause menu** (Spec B §7.7): the last thing in its scrolling part, so it
@@ -2548,12 +2631,44 @@ On Tier High with indirect draws, opaque chunk draw calls collapse to 1.
 
 ### 10.6 Profiling Infrastructure
 
-The renderer exposes frame timing data via:
+F3 shows rolling FPS, frame and tick times, draw calls and culled draws
+(§8.3.1). **Pause → Performance** offers a separate measurement on desktop,
+Android and web. The normal HUD stays unchanged. The page has pinned Back and
+Start controls, a scrolling summary and a separate list of slow frames.
+Android Back, Escape and controller B return one level.
 
-1. **GPU timestamps** (if `wgpu::Features::TIMESTAMP_QUERY` is available): per-pass GPU duration. Written to a query buffer, read back 2 frames later to avoid stalls.
-2. **CPU timers**: `std::time::Instant` around each phase (meshing, culling, draw list build, present).
-3. **Debug overlay (F3)**: displays FPS, frame time breakdown, draw call count, GPU memory usage, chunk mesh queue length, visible chunk count.
-4. **Tracy integration (native debug builds)**: spans emitted for all major phases. Tracy is disabled in release builds and WASM.
+**Start 10 min run** resumes play with a fresh clock. `play_timing::route`
+uses the same elapsed times as F3. Each frame interval runs between successive
+playing frames after pacing, including streaming and the intervening work.
+Controls clamp their input separately and the governor can ignore a hitch.
+The report keeps the entire interval. Each sample of a 20 Hz tick covers one
+complete iteration of the catch-up loop, through input send, the locally hosted
+simulation if present and the final reputation update. A joiner measures its
+own ticks. The host measures the server's work. These are elapsed times on
+the device. GPU timestamps, per-pass profiling and Tracy remain design goals.
+
+The first complete frame interval reaching 600 s ends the run. An earlier
+pause, focus loss, Android suspension, handover hold or timing reset leaves a
+partial result and excludes the gap. **Complete** describes duration only.
+The report shows elapsed seconds, counts of frames, ticks and ticks with a
+local server, plus ticks per second for a complete run. It shows the last
+physical screen and world target sizes, their width ratio and how often the
+dimensions changed. The target uses the same rounded pixels as the offscreen
+renderer, including the effects of pixel budgets and automatic quality.
+
+P95 and P99 use the sample at one-based rank `ceil(n × p / 100)`. The view
+rounds to 0.001 ms and shows the worst value too. Every interval **strictly
+over 100 ms** has a row showing its frame number, start time within the run
+and duration. The comparison precedes rounding. Clock precision depends on
+the device and browser. No samples means no percentile.
+
+Only Start allocates the two sample buffers, up to 240,000 frame intervals
+and 16,000 ticks at eight bytes each. Reaching either cap early marks the run
+partial. Opening the result in Pause collects at most 6,000 stalls, selects
+ranks in place and releases the sample buffers. Only visible stall rows are
+drawn. Starting again or leaving the world clears the result. No identifiers
+enter it, and nothing is saved, logged or sent by the measurement.
+See the [offline run card](../testing/performance-route.md).
 
 ### 10.7 WASM-Specific Performance Considerations
 
@@ -2860,7 +2975,7 @@ Aspect ratio also matters: a 16:9 window split left-right produces two 8:9 viewp
 
 One depth texture is allocated for the full framebuffer (window_width x window_height). The two viewport renders share it. A dedicated **fullscreen clear pass** runs before any viewport renders:
 
-1. **Fullscreen clear pass** (no scissor rect): `LoadOp::Clear` on both colour (sky blue) and depth (0.0, reverse-Z far value). This clears the entire framebuffer once.
+1. **Fullscreen clear pass** (no scissor rect): `LoadOp::Clear` on both colour (sky blue) and depth (1.0, far plane). This clears the entire framebuffer once.
 2. **All viewport render passes** (Player 0, Player 1, ...): depth attachment `load: Load` — reads existing values without clearing.
 
 Because viewports are geometrically disjoint pixel regions (left half vs right half), Player 1's depth reads will only encounter depth written by Player 1's own draws (or the clear value from the fullscreen pass). Player 0's depth values land in the left half of the texture; Player 1's in the right half. There is no interference.
@@ -3082,7 +3197,7 @@ fn render_frame(
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &renderer.depth_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(0.0), store: wgpu::StoreOp::Store }), // reverse-Z: clear to 0
+                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             ..Default::default()
@@ -3096,10 +3211,9 @@ fn render_frame(
             pass.set_index_buffer(renderer.shared_index_buffer.slice(..), wgpu::IndexFormat::Uint16);
             pass.draw_indexed(0..chunk.index_count, 0, 0..1);
         }
+        // 9. Finish this pass with the sky at clear depth 1 (§6).
+        draw_sky(&mut pass, &renderer);
     }
-
-    // 9. Sky pass (writes only where depth is 0.0, i.e., no geometry)
-    render_sky_pass(&mut encoder, colour_target, &renderer.depth_view, &renderer);
 
     // 10. World pass (transparent, back-to-front)
     render_transparent_pass(&mut encoder, colour_target, &renderer.depth_view, &transparent_chunks, &renderer);
@@ -3147,7 +3261,7 @@ flowchart TB
     subgraph GPU["GPU Passes"]
         SHADOW["Shadow Pass\n(Tier High)\n2048x2048 Depth"]
         WORLD_O["World Pass: Opaque\nfront-to-back\nHDR / Surface"]
-        SKY_P["Sky Pass\nprocedural sky\nreverse-Z behind world"]
+        SKY_P["Sky draw\nprocedural sky\nclear depth 1"]
         WORLD_T["World Pass: Transparent\nback-to-front\nalpha blend"]
         ENTITY["Entity Pass\ninstanced draw"]
         PARTICLE["Particle Pass\nbillboarded quads"]
@@ -3166,7 +3280,9 @@ flowchart TB
 
 ## Appendix D: Reverse-Z Depth Buffer
 
-The renderer uses a reverse-Z depth buffer for improved floating-point precision at distance:
+This appendix describes an alternative projection. The engine uses a finite
+far plane, clears depth to 1 and draws the sky with `Equal` (§6). Switching
+to reverse-Z would require changing the sky depth and clear together.
 
 - **Depth clear value**: 0.0 (far plane), not 1.0.
 - **Depth compare function**: `wgpu::CompareFunction::Greater` (closer fragments have larger Z).
@@ -3206,8 +3322,12 @@ Nothing in the struct is AxeNStax-specific; it lifts to any Decented voxel game.
 | `render_scale` | `f32`, 0.25–1.0 | offscreen render target + blit (Phase 5). Floor lowered from 0.5 in Perf B1 |
 | `pixel_budget` | `Option<u32>` (serde default `None` = uncapped) | caps the world's physical pixel count: effective scale = `min(render_scale, sqrt(budget / (w*h)))`, applied on native and web (§9.4d); set by a preset, not part of preset equality (§9.2) |
 | `leaves_fast` | `bool` (serde default `false`) | "Leaves: Fast": leaves render as opaque cubes with a shader cutout fill (§2.2); set by a preset, not part of preset equality (§9.2) |
+| `contact_shading` | `bool` (missing key defaults to `false`) | Contact shading (§4.4), set when applying a preset (§9.2) |
 | `auto_quality` | `bool` (serde default `false`) | the runtime governor (§10.3); on after first-run detection |
 | `fov_y` | `f32`, 60–100° | `Camera.fov_y` (personal pref) |
+| `reduce_motion` | `bool`, default `false` | Steady hands, plants, weather and selected UI animations on this device (§9.4a) |
+| `sound_captions` | `bool`, default `false` | Local captions for rain, the water wheel and delayed thunder (§9.4a and Spec 05 §11.6) |
+| `large_guide_text` | `bool`, default `false` | Larger instructions in Controls, its Survival field guide and Steps (§9.4a and Spec 05 §11.10) |
 | `mouse_sensitivity` | `f32` | mouse-look multiplier (personal pref) |
 | `frame_limit` | `VSync` / `Uncapped` / `Cap(n)` | `PresentMode` + frame pacer (Phase 6) |
 | `fog` | `bool` | fog uniform derived from render distance (Phase 6) |
@@ -3223,13 +3343,21 @@ quality dial that no longer matches a named preset reports `Custom`. **FOV and
 mouse sensitivity are personal preferences excluded from preset detection** —
 changing them never knocks you off a preset, and `apply_preset` preserves them.
 
-| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast |
-|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:|
-| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on |
-| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on |
-| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off |
-| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** |
-| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off |
+| Preset | dist | scale | frame_limit | fog | mipmaps | particles | pixel budget | leaves fast | contact shading |
+|--------|:----:|:-----:|-------------|:---:|:-------:|-----------|:------------:|:-----------:| :---: |
+| Potato | 4 | 0.5 | Cap(30) | off | off | Off | 0.9 M | on | off |
+| Low | 5 | 0.75 | Cap(60) | on | off | Reduced | 1.3 M | on | off |
+| Medium | 7 | 1.0 | Cap(60) | on | off | Full | 2.1 M | off | on |
+| **High** | **10** | **1.0** | **VSync** | **on** | **off** | **Full** | none | **off** | **on** |
+| Ultra | 14 | 1.0 | Uncapped | on | off | Full | none | off | on |
+
+**Settings → Contact shading** appears below **Leaves: Fast** on the home screen
+and in ordinary Pause settings. A missing key keeps the previous unshaded look
+even for a High profile. A fresh preset or selecting one again sets the value
+in the table. Toggling it leaves the preset label unchanged. The automatic
+quality governor leaves it alone. Switching the setting queues a single budgeted
+rebuild for each loaded opaque mesh. A change to the leaf mode includes transparent
+meshes too. The next world uses the selected setting from its first batch.
 
 `pixel_budget` and `leaves_fast` are set when a preset is APPLIED (first run, or
 the player picking it in settings; clicking the preset already shown applies it
@@ -3253,8 +3381,8 @@ fresh profile detecting as High.
 ### 9.3 Persistence
 
 Per-device, not per-world. WASM: `localStorage` key `axenstax_gfx` (JSON, via
-`web_sys::Storage`). Native: `settings.json` in the working directory next to
-`worlds/` (serde-JSON). `GraphicsSettings::load()` falls back to the High default
+`web_sys::Storage`). Native uses `settings.json` under `data_dir::data_root()`
+(serde-JSON). `GraphicsSettings::load()` falls back to the High default
 when the store is absent or unparseable and clamps every dial into range; an
 old/partial JSON file loads cleanly (`#[serde(default)]` fills missing fields
 from the High default). `save()` is best-effort — a write failure never breaks
@@ -3308,6 +3436,61 @@ applies without opening the panel; FOV is additionally re-applied every frame in
 the camera build (covers dynamically-added split-screen players). The hardcoded
 mouse-look `0.003` is replaced by `graphics.mouse_sensitivity`. Render scale
 (offscreen target) is Phase 5; software FPS cap + fog uniform are Phase 6.
+
+**Comfort controls.** Settings starts with Reduce motion, Sound captions and Large guide text.
+Touch devices also have Left-handed controls. Trial Pause appends Settings
+after Performance and offers only these controls. Back or Escape returns to
+the same Pause. A change applies on the next draw. Presets, the governor
+and loading another world leave these per-device preferences alone. Each
+defaults to off on a new device or a file missing the key. The settings
+apply to all local viewports, including when joined.
+
+**Large guide text** scales the reading text in Controls, the Survival
+field guide and Steps by 1.4, rounded to whole points. The usual
+15-point instructions become 21 points. Controls stacks the key and its
+action on narrower screens and scrolls under a fixed dismiss button.
+Steps uses the intersection of the first player's viewport and the
+platform safe area in egui points. The touch card keeps its existing
+rectangle, gesture region and editor buttons. The keyboard and pad card
+fits complete rows of shaped text on each page, leaving its footer visible.
+The page position stays in memory. The setting leaves the camera, render
+scale, global UI scale, touch targets and chat's own text size alone.
+
+**Sound captions** use a single stationary line of 15-point white text on
+a dark backing. The painter clips to the seat’s usable area and takes no
+input. On touch it clears the map, both lines of Trial text, the Steps
+button and weather cues on either handed layout. On desktop it leaves
+room for the middle of the screen and the corner map. On a split view
+too narrow for a caption beside the Trial clock, the clock wins. A still
+Rain badge or the desktop low-detail label takes the place of the outdoor
+rain caption. On touch the moving streaks keep their short caption below
+the first row of controls. “Under cover” remains a separate cue. Notices, Steps,
+modals, held Plan instructions, mill and placement readings take priority.
+Hidden captions still expire. See Spec 05 §11.6 for the listening rules.
+
+**Reduce motion** affects the following animations.
+
+- A working Water Wheel keeps its stationary spray and trailing paddles (§3.4).
+- `viewmodel::walk_bob` returns zero. Deliberate swings, shielding, eating
+  and casting keep their animation. A cart already pins the rider’s eye and
+  clears velocity. Neither walking nor riding adds a camera shake to remove.
+  Aim, look, camera collision, orbit, zoom and field of view are unchanged.
+- `BloomPresent::sway_clock` holds plant sway at a single phase. The clock,
+  colour grid, light, simulation, sound and weather continue. The particle
+  pool drops live rain, snow, pollen and fireflies on enabling and admits
+  none until disabled. It retains other effects such as smoke and chips.
+  The 2D streak fallback also becomes still (§6.4). Lightning and hit
+  flashes continue.
+- The loading mark holds still while progress and tips advance. A fixed
+  double outline replaces growth on the focused Trial or hovered album
+  postcard. Scrolling, navigation, countdowns and game time are unchanged.
+
+Check on a short landscape phone, a 4:3 tablet and a keyboard. Toggle from
+Pause and walk the Millrace bank holding a rod, then cast and ride the
+cart. Compare the same view and weather with sound muted and particles Off
+and Full. Step inside the bothy. Change preset and relaunch to check the
+box still holds. In a Trial verify the smaller panel opens and returns
+without restarting the run.
 
 ### 9.4c Render scale (Phase 5) — IMPLEMENTED 2026-06-03 (follow-up)
 
@@ -3486,7 +3669,8 @@ camera-facing billboards expanded in `vs_particle` from the NEW
 Drawn in **Pass 1.6** (after water, before entities): alpha-blended, depth
 READ-ONLY — terrain and water occlude particles, particles never occlude.
 Strictly client-side visual (no protocol / save / server). Gated by
-`GraphicsSettings.particles`: Off = inert (legacy 2D rain streaks return),
+`GraphicsSettings.particles`: Off = inert (exposed views use 2D rain streaks
+or the still label under Reduce motion),
 Reduced = 512 pool + halved ambient rates, Full = 2048. Textures 453–456
 (soft blob / spark / rain streak / chip — white masks tinted per instance).
 Deterministic: every burst is a seed hash, no RNG. A naga parse test guards
@@ -3496,9 +3680,8 @@ surface only at first frame).
 Live consumers (2026-07-05): block-break chips (tinted by `BlockDef.color`),
 explosion debris + smoke + embers (`detonate_keg`), fire-cell smoke/embers
 (budgeted, near camera), player water-entry splash (edge detect on the physics
-`in_water` flag), **3D rain** (spawned around each player, `surface_kill_y`
-scan means roofs shelter — replaces the 2D overlay streaks; overcast tint
-stays), ambient snowfall in SnowyTundra/Mountains, dispenser muzzle puffs,
+`in_water` flag), **3D rain** (live shelter checks, §6.4),
+ambient snowfall in SnowyTundra/Mountains, dispenser muzzle puffs,
 sapling-growth green poofs. Follow-up pass (2026-07-05, same day): mob/item **splash** (ECS water-entry
 edge map), **footstep dust** (block-coloured, while walking), block-break chips
 now **sample the block's own texture** (mini block faces instead of flat tint),

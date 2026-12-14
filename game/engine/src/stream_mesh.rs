@@ -13,9 +13,8 @@
 //! * at most `now_budget` of the batch's own sections are built this frame;
 //!   the rest, and the already-loaded neighbours' seam sections, go onto the
 //!   `dirty_mesh_chunks` queue, which `process_dirty_meshes` drains nearest
-//!   first under its own per-frame budget. The seam on a neighbour that has
-//!   not caught up is a face that now sits inside terrain (invisible), so a
-//!   frame or two of lag is harmless — the same trade edits already make.
+//!   first under its own per-frame budget. A boundary can briefly show the
+//!   old corner shading before that pass, as it can for a player edit.
 
 use crate::world::{World, MAX_CHUNK_Y};
 use ahash::AHashSet;
@@ -31,16 +30,18 @@ pub struct MeshPolicy {
     /// queueing them (a loading screen hides the cost; in play it would be a
     /// hitch).
     pub seams_now: bool,
+    /// Include diagonal columns when corner shading can see them.
+    pub corners: bool,
 }
 
 impl MeshPolicy {
     /// In play: three columns' worth of own sections inline (the 4-column
     /// load budget stays the outer bound), seams and the rest queued.
-    pub const STREAMING: Self = Self { now_budget: 18, seams_now: false };
+    pub const STREAMING: Self = Self { now_budget: 18, seams_now: false, corners: false };
     /// Everything inline. Used behind the loading screen, and in play by
     /// `load_one_column` (a local column a server change lands on), where the
     /// whole cost falls in one frame.
-    pub const LOADING: Self = Self { now_budget: usize::MAX, seams_now: true };
+    pub const LOADING: Self = Self { now_budget: usize::MAX, seams_now: true, corners: false };
 }
 
 /// What a section holds, as far as meshing cares.
@@ -81,6 +82,14 @@ impl StreamMeshPlan {
     }
 }
 
+fn neighbours(cx: i32, cz: i32, corners: bool) -> impl Iterator<Item = (i32, i32)> {
+    const OFFSETS: [(i32, i32); 8] = [
+        (-1, 0), (1, 0), (0, -1), (0, 1),
+        (-1, -1), (-1, 1), (1, -1), (1, 1),
+    ];
+    OFFSETS.into_iter().take(if corners { 8 } else { 4 }).map(move |(x, z)| (cx + x, cz + z))
+}
+
 /// Plan the meshing of `batch` (columns already generated, lit and marked
 /// loaded). `loaded(cx, cz)` says whether a column outside the batch is loaded
 /// (and so already meshed); `kind` classifies a section.
@@ -109,7 +118,7 @@ pub fn plan_stream_meshes(
         }
     }
     for &(cx, cz) in batch {
-        for (nx, nz) in [(cx - 1, cz), (cx + 1, cz), (cx, cz - 1), (cx, cz + 1)] {
+        for (nx, nz) in neighbours(cx, cz, policy.corners) {
             if in_batch.contains(&(nx, nz)) || !loaded(nx, nz) {
                 continue;
             }
@@ -154,7 +163,7 @@ impl super::GameState {
             let (world, loaded) = (&self.world, &self.loaded_columns);
             plan_stream_meshes(
                 batch,
-                policy,
+                MeshPolicy { corners: self.registry.contact_shading(), ..policy },
                 |cx, cz| loaded.contains(&(cx, cz)),
                 |pos| section_kind(world, pos),
             )
@@ -167,6 +176,26 @@ impl super::GameState {
             renderer.upload_chunk(pos, &meshes);
         });
         self.dirty_mesh_chunks.extend(plan.later);
+    }
+
+    /// A discarded column leaves open space in the shading cache. Only
+    /// refresh neighbours with a live opaque mesh. Eviction alone keeps
+    /// the exact same blocks readable, so has no effect on corner values.
+    pub(crate) fn refresh_dropped_contacts(&mut self, (cx, cz): (i32, i32)) {
+        if !self.registry.contact_shading() || self.world.is_column_evicted(cx, cz) {
+            return;
+        }
+        for (nx, nz) in neighbours(cx, cz, true) {
+            if !self.loaded_columns.contains(&(nx, nz)) {
+                continue;
+            }
+            for cy in 0..=MAX_CHUNK_Y {
+                let key = (nx, cy, nz);
+                if self.renderer.chunk_meshes.contains_key(&key) {
+                    self.mark_chunk_dirty(key);
+                }
+            }
+        }
     }
 
     /// Remove every mesh held for one section (all kinds, leaves and glass
@@ -188,7 +217,7 @@ mod tests {
 
     impl MeshPolicy {
         /// In play, own sections unbudgeted, seams queued (isolates the seam rule).
-        const STREAMING_UNBOUNDED: Self = Self { now_budget: usize::MAX, seams_now: false };
+        const STREAMING_UNBOUNDED: Self = Self { now_budget: usize::MAX, ..Self::STREAMING };
     }
 
     #[test]
@@ -250,9 +279,26 @@ mod tests {
     }
 
     #[test]
+    fn contact_shading_extends_a_stream_batch_to_its_four_corners_once() {
+        let batch = [(0, 0), (1, 0), (0, 1), (1, 1)];
+        let policy = MeshPolicy { corners: true, ..MeshPolicy::STREAMING };
+        let plan = plan_stream_meshes(&batch, policy, |_, _| true, all_solid);
+        let sections = (MAX_CHUNK_Y + 1) as usize;
+        assert_eq!(plan.now.len(), policy.now_budget.min(4 * sections));
+        assert_eq!(plan.builds(), 16 * sections);
+        let all: AHashSet<_> = plan.now.iter().chain(&plan.later).copied().collect();
+        assert_eq!(all.len(), plan.builds());
+        assert!(plan.later.contains(&(-1, 0, 2)));
+        let inline = MeshPolicy { corners: true, ..MeshPolicy::LOADING };
+        let plan = plan_stream_meshes(&batch, inline, |_, _| true, all_solid);
+        assert!(plan.later.is_empty());
+        assert_eq!(plan.now.into_iter().collect::<AHashSet<_>>(), all);
+    }
+
+    #[test]
     fn the_now_budget_pushes_the_rest_of_the_batch_to_the_queue() {
         let batch = [(0, 0), (1, 0)];
-        let plan = plan_stream_meshes(&batch, MeshPolicy { now_budget: 5, seams_now: false }, |_, _| false, all_solid);
+        let plan = plan_stream_meshes(&batch, MeshPolicy { now_budget: 5, ..MeshPolicy::STREAMING }, |_, _| false, all_solid);
         assert_eq!(plan.now.len(), 5);
         assert_eq!(plan.later.len(), 2 * (MAX_CHUNK_Y as usize + 1) - 5);
         assert!(plan.vacated.is_empty());

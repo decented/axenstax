@@ -4,15 +4,15 @@ A Great Work is a large shared build that a Place raises in stages and that give
 Work is data: one JSON definition plus a bundled Plan for each stage that is built. This guide is the checklist for
 adding one. It is written so a careful reader (or a weaker model) can add a Work without reading the engine.
 
-As built on branch `tier3-s9` (Tier 3 S9, December 2026). One Work exists: **the Lighthouse** (id 1). The design is
+Four Works exist: **the Lighthouse** (id 1), **the Station** (2), **the Library** (3) and **the Aqueduct** (4). The design is
 Spec W (`docs/superpowers/specs/2026-11-15-living-world-tier3-works-and-blimp.md`, §3 and §4); this guide follows
 the code where the two differ.
 
 **What a definition can and cannot change.** A definition chooses the name, the site's height and clear ring, the
 footprint, the stages and their Plans, the four step kinds in any order the lint allows, the socket, lamp and plaque
 cells, and the two gift sizes. It cannot add a new kind of step, a new kind of site, a new gift or a new block: each
-of those is Rust code, a spec change and its own tests. Today the only gift is `QuietNights` (the Lighthouse's) and
-the only site kind is `HighGround`.
+of those is Rust code, a spec change and its own tests. The gifts are `QuietNights` (the Lighthouse's),
+`Junction` (the Station's), `Shelf` (the Library's) and `Irrigation` (the Aqueduct's). The only site kind is `HighGround`.
 
 ## 1. The annotated definition
 
@@ -20,14 +20,17 @@ The Lighthouse, `game/engine/assets/works/lighthouse.json`:
 
 ```
 {
-  "id": 1,                                   // u8, append-only, never reused. 2 = the Station, 3 = the Library,
-                                             // 4 = the Aqueduct are reserved (Spec W §3.7). Joiners are told of
-                                             // ids 1 to 4 only (PlaceView.works has four slots, id - 1).
+  "id": 1,                                   // u8, append-only, never reused. 1 to 4 are taken. Joiners are told of
+                                             // ids 1 to 4 only (PlaceView.works has four slots, id - 1), so a
+                                             // fifth Work needs a wider view and a protocol bump.
   "name": "The Lighthouse",                  // player text: no money word, never "safe" (works_lint)
   "needs_stage": "Town",                     // the only value: a Work is begun in a Town
   "site": { "kind": "HighGround",            // the only site kind
             "min_height_above_sea": 12,      // the stone's layer at least this far above sea level
             "clear_radius": 6 },             // the ring of columns round the footprint that must be clear
+                                             // ("needs_always_on": true, the Library's alone: begun only in a world
+                                             // that stays on without its owner, on a Keep or a dedicated
+                                             // server. It gates the choice, never a Work already there.)
   "footprint": [13, 13],                     // x and z, centred on the stone
   "height": 40,                              // layers from the stone's own layer up that must be clear
   "stages": [                                // in order; one is under way at a time
@@ -69,8 +72,17 @@ or with more than half of either step in villager hands, is the **lesser** Work 
 is the **full** Work and gets `gift_full`. Villager hands come one per living day of the place, never the last one a
 step needs.
 
-**The gift.** `extra_chunks` is how far past the place's edge quiet nights reach (full 6: 21 x 21 chunk columns with
-the 9 x 9 place; lesser 3: 15 x 15). `beam_blocks` is read by nothing yet: **the Lighthouse beam is not drawn.**
+**The gift.** Each kind reads its own numbers and the lint refuses any other: `QuietNights` `extra_chunks` and
+`beam_blocks`, `Junction` `extra_arches`, `Irrigation` `reach_chunks`, `Shelf` `drawings` (16 then 64). A gift stops when
+the place goes quiet (`raise::live_gift`). The Library's only narrows, so it is read with `works::library::standing`,
+which gives the room and whether the place is alive.
+
+For the Lighthouse, `extra_chunks` is how far past the place's edge quiet nights reach (full 6: 21 x 21 chunk columns with
+the 9 x 9 place; lesser 3: 15 x 15). `beam_blocks` caps the night signal in the Lighthouse glass (full 256 blocks,
+lesser 128), subject to ordinary fog, draw distance and sight lines. The signal draws on the exposed outer
+faces of the lamp room Plan around `lamp`. If you change the glazing or move the lamp, check the four
+approaches in `lighthouse_light::tests` and adjust the panes in `lighthouse_light.rs` to match. Other Works
+do not get a light by setting this field.
 
 ## 2. The places to touch, in order
 
@@ -90,8 +102,9 @@ the 9 x 9 place; lesser 3: 15 x 15). `beam_blocks` is read by nothing yet: **the
 5. **Spec W** (REQUIRED). The Work's row in §3.7 and an "As built" note.
 6. **The checks** (section 5).
 
-There is no recipe, block, packet or save change to make for a new Work: the Cornerstone lists every definition
-and field 69 stores a Work by its `id`.
+There is no recipe, block or packet to add for a new Work: the Cornerstone lists every definition and field 69 stores a
+Work by its `id`. But a released build that does not know the id would drop every Work in the world, so a new id needs a
+save layout revision (`save_format::SAVE_LAYOUT_REVISION`) unless the current one is still unreleased.
 
 ## 3. What the lint checks
 
@@ -106,7 +119,9 @@ and field 69 stores a Work by its `id`.
   two); a second Keystones step; a socket outside its stage's volume or not AIR in its Plan;
 - a lamp or plaque cell filled by a stage Plan, or with no support under it in the finished Plans (the Lantern
   would drop at the next support pass, which is why the Lighthouse's lamp room has a cobblestone plinth);
-- a missing gift size (both `gift_lesser` and `gift_full` are required);
+- a missing gift size (both `gift_lesser` and `gift_full` are required), a gift kind on the wrong Work, or a number that
+  is not its kind's own;
+- `needs_always_on` anywhere but on the Library;
 - a money word, or "safe", in the Work's name or a stage name;
 - `Stamp::now` or `current_owner_pubkey` named in code under `works/` (a Work reads a persona only through
   `persona_bound::Stamp::at`).
@@ -123,10 +138,10 @@ the plaque and the site with its ring) would fall outside the world's height or 
   or any text that implies a score, a rank or a "most".
 - **Nothing convertible.** No money word anywhere; a Work Plaque and a Ribbon are never items.
 - **Never "safe".** The gift is "quiet nights reach further".
-- **Joiners.** In S9 a joined player can lay stage cells by hand, read the Cornerstone's window, hold the Raise,
-  leave thanks, hang Ribbons and leave a garland. A joined player does **not** choose a Work, start a stage build,
-  set a Keystone or place a Foundation Stone: those are done at the host's own screen. A dedicated server, which has
-  no local seat, cannot start a Work. Write player text that is true for both.
+- **Joiners.** A signed-in joined player does what a player at the host's screen does: place the Foundation Stone, set a
+  Keystone, lay cells, hold the Raise and, as one of the place's people, choose the Work and start a stage build. A
+  dedicated server raises a Work with no local seat at all, so write player text that never sends anyone to a host's
+  screen. A stage's Plan may need at most 32 kinds of block (`works_wire::MAX_QUOTE`, pinned by a test).
 
 ## 5. Finish: run the checks
 

@@ -22,6 +22,7 @@ fn wash_book(b: &mut crate::book::BookData) -> u32 {
 }
 
 /// A book whose words name no writer becomes a blank Book and Quill (the web share, below).
+#[cfg(any(test, target_arch = "wasm32"))]
 fn strip_unrecorded_book(b: &mut crate::book::BookData) -> u32 {
     let has_words = !b.is_blank() || b.title.is_some();
     if b.writer.is_none() && has_words {
@@ -105,6 +106,7 @@ pub(crate) fn wash_writers(save: &mut WorldSave) -> u32 {
 /// writing was done with no persona, so no writer is on record and nobody could judge it. A shared world
 /// carries none of it: every sign but the game's loses its words, and every book whose words name no
 /// writer becomes a blank Book and Quill. Returns how many were emptied.
+#[cfg(any(test, target_arch = "wasm32"))]
 pub(crate) fn strip_unrecorded_writing(save: &mut WorldSave) -> u32 {
     let game: std::collections::HashSet<(i32, i32, i32)> = save
         .sign_writers
@@ -138,7 +140,7 @@ fn walk_books(save: &mut WorldSave, f: BookFn) -> u32 {
         rigs: _, exhibits: _, satoshi: _, rig_clips: _, local_personal: _,
         quest_world: _, worldgen_version: _, authority_clock: _, weather_clear_until: _,
         block_authors: _, region_use: _, plan_builds: _, plot_succession: _, site_boards: _,
-        places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _, works: _,
+        places: _, plan_keep: _, plan_makers: _, plan_marks: _, gates: _, works: _, library_shelves: _,
     } = save;
 
     let mut n = inventory.iter_mut().map(|s| wash_saved(f, s)).sum::<u32>();

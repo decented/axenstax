@@ -54,10 +54,20 @@ pub fn need_eff(need: u32, land4: u64, pace2: u64, lived_ticks: u64, unit: u64) 
     u32::try_from(v).unwrap_or(u32::MAX)
 }
 
-/// The effective needs of a Place's five rungs.
+/// The effective needs of a Place's five rungs without a neighbour's gift.
 pub fn need_effs(land: Option<super::land::Land>, turn: u8, lived_ticks: u64) -> [u32; 5] {
+    need_effs_for(land, turn, lived_ticks, false)
+}
+
+/// Irrigation reduces Food's base by a quarter, once. All rungs still take the same land, pace,
+/// tide and single rounding step. The gift supplies no food of its own.
+pub fn need_effs_for(land: Option<super::land::Land>, turn: u8, lived_ticks: u64, irrigated: bool) -> [u32; 5] {
     let (Some(unit), Some(p2)) = (unit_ticks(turn), pace2(turn)) else { return [1; 5] };
-    Rung::ALL.map(|r| need_eff(r.base_need(), land4(land, r), p2, lived_ticks, unit))
+    Rung::ALL.map(|r| {
+        let base = r.base_need();
+        let need = if irrigated && r == Rung::Food { base - base / 4 } else { base };
+        need_eff(need, land4(land, r), p2, lived_ticks, unit)
+    })
 }
 
 /// Supply per rung: `s = min(capacity, 2 * need_eff)`.
@@ -182,6 +192,10 @@ pub fn recount_due(counted_tick: Option<u64>, tick_counter: u64) -> bool {
 
 /// What a Places step reads from outside the table, besides the scan.
 pub trait StepReads: ScanSource {
+    /// A neighbour's live Aqueduct reached the centre at the start of this step (W §3.7).
+    fn irrigated(&self, _key: PlaceKey) -> bool {
+        false
+    }
     fn day_reads(&self, key: PlaceKey) -> DayReads;
     /// One cell as the deed checks of the day mark read it (T §7.2); `None` when the cell's
     /// column is not held (nothing can be said of it). Must not read the Place table, which the
@@ -247,7 +261,7 @@ fn step_place(place: &mut Place, ctx: &StepCtx, lived_ticks: u64, unit: u64, rea
         // T §7.2: the deed checks run at the same moment, after the day mark's own numbers.
         day_mark_deeds(place, day, ctx.lived_day, ctx.standing_deeds, &|cell| reads.cell_facts(cell));
     }
-    let need = need_effs(place.land, ctx.turn, lived_ticks);
+    let need = need_effs_for(place.land, ctx.turn, lived_ticks, reads.irrigated(place.key));
     if recount_due(place.counted_tick, ctx.tick_counter) {
         let supply = reads.count_reads(place.key);
         let (capacity, gaps) = count(&place.columns, &supply);

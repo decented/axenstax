@@ -145,17 +145,19 @@ fn a_hold_needs_the_raise_step_and_belongs_to_it() {
 
 #[test]
 fn home_and_its_bound_persona_hold_once() {
-    // A raise of 4 with no hands ready: seat 0 signed in as the owner A (proven) and seat 1 (the home credit, bound to
-    // A) are one participant.
+    // A raise of 4 with no hands ready: seat 0 signed in as the owner A (proven) binds the home credit, so seat 0
+    // signed out (the home credit) is A still.
     let _g = persona_bound::bound_as(1, Some(A));
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 0);
     let owner = crate::works::state::npub_of(&A);
     assert!(raise::hold_local(&mut w, 0, STONE, CENTRE, T0 + 390, || Some(owner.clone())));
     assert_eq!(row(&w).home_as, Some(person(A)), "the owner's proven persona binds the home credit");
-    assert!(hold(&mut w, 1, T0 + 391));
-    let bodies = [body(0, Vec3::ZERO), body(1, Vec3::X)];
+    // Seat 0 signed out now, and its earlier hold left standing (a hold is its seat's: the second takes its place).
+    persona_bound::rebind(2, None);
+    assert!(hold(&mut w, 0, T0 + 391));
+    let bodies = [body(0, Vec3::ZERO)];
     assert_eq!(raise::view(&w, at(&w), T0 + 400, &bodies).map(|v| v.holding), Some(1), "one person holding");
-    // Three hands ready make four only with one person, never with the couch counted twice.
+    // Three hands ready make four with one person, never with the owner counted twice.
     let a = at(&w);
     assert!(w.works.grow(a, |r| r.hands_ready = 2));
     beat(&mut w, T0 + 400, &bodies);
@@ -222,9 +224,11 @@ fn a_work_raised_alone_is_the_lesser_work() {
 }
 
 #[test]
-fn a_couch_of_two_unverified_seats_is_one_person() {
-    let size = raised_size([Setter::Person(WorkKey::Home), Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand], 2, 3, &[(0, None), (1, None)]);
-    assert_eq!(size, SIZE_LESSER, "Home and Home are one person");
+fn two_people_on_one_sofa_raise_a_full_work() {
+    let size = raised_size([Setter::Person(WorkKey::Home), Setter::Person(WorkKey::Seat(1)), Setter::Hand, Setter::Hand], 2, 2, &[(0, None), (1, None)]);
+    assert_eq!(size, SIZE_FULL, "seat 0 and seat 1 are two people");
+    let alone = raised_size([Setter::Person(WorkKey::Seat(1)), Setter::Hand, Setter::Hand, Setter::Hand], 3, 3, &[(1, None)]);
+    assert_eq!(alone, SIZE_LESSER, "one sofa seat alone is one person");
 }
 
 #[test]
@@ -256,7 +260,7 @@ fn two_npubs_and_halves_of_hands_raise_a_full_work_and_three_of_four_hands_do_no
 
 #[test]
 fn two_local_personas_raise_a_full_work() {
-    // On O's world, A signed in at seat 0 (proven, not the owner) and the home credit at seat 1 (unbound) are two
+    // On O's world, A signed in at seat 0 (proven, not the owner) and seat 1 are two
     // people; with B's Keystone and two hands at each step the Work is full.
     let _g = persona_bound::bound_as(1, Some(A));
     let mut w = at_raise_with([Setter::Person(person(A)), Setter::Person(person(B)), Setter::Hand, Setter::Hand], 2, 2);
@@ -551,7 +555,7 @@ fn the_window_shows_the_raise_line_and_no_number_about_a_person() {
 
 #[test]
 fn a_home_hold_and_a_persona_hold_bound_together_later_count_once() {
-    // Seat 1 (the home credit) and seat 0 (A, unbound) take holds as two participants; the home credit is then bound to
+    // The home credit (a hold made by hand, at seat 1) and seat 0 (A, unbound) take holds as two participants; the home credit is then bound to
     // A by another path: at the beat they are one person.
     let mut w = at_raise_with([Setter::Person(WorkKey::Home), Setter::Hand, Setter::Hand, Setter::Hand], 3, 2);
     let a = at(&w);
@@ -744,8 +748,8 @@ fn a_raised_work_comes_back_after_a_real_save_and_reopen() {
 // ── S9-7 carry-in mutation round ─────────────────────────────────────
 
 /// Released holds alone, and expired holds alone, are pruned when a hold is taken (each prune rule on its own; seat 0
-/// as persona A and seat 1 as the home credit are two participants). Today a seat's other stamps are the only way to
-/// eight participants (local seats past 0 are all the home credit), so these rules keep the table free of dead holds
+/// as persona A and seat 1 are two participants). A screen has four seats and a seat's other stamps are the way to
+/// eight participants, so these rules keep the table free of dead holds
 /// rather than freeing the cap; joined holds (S9-9) will lean on them.
 #[test]
 fn released_holds_alone_and_expired_holds_alone_are_pruned() {

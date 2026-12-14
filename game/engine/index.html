@@ -104,6 +104,20 @@
             #ls-card { transition: none; }
         }
 
+        #world-upgrade {
+            margin: auto; max-width: min(36rem, 94vw); max-height: 90vh; overflow: auto;
+            border: 1px solid #7A6E59; border-radius: 12px; padding: 1.25rem;
+            font: 1rem/1.45 system-ui, sans-serif; color: #E6E0D1; background: #0D1B1E;
+        }
+        #world-upgrade::backdrop { background: #0D1B1Eee; }
+        #world-upgrade p { margin: .7rem 0; }
+        #world-upgrade button {
+            font: inherit; font-weight: 600; color: #0D1B1E; background: #E6E0D1;
+            border: 0; border-radius: 6px; min-height: 44px; padding: .5rem .8rem; margin: .3rem;
+        }
+        #world-upgrade button:focus-visible { outline: 3px solid #F4C16F; outline-offset: 2px; }
+        #world-upgrade button:disabled { opacity: .6; }
+
         #errors {
             position: fixed; bottom: 0; left: 0; right: 0;
             background: rgba(200, 0, 0, 0.9); color: white;
@@ -138,15 +152,13 @@
     </style>
     <link rel="stylesheet" href="/static/auth-ui.css">
     <!-- PWA (Spec 32 Phase B): installable manifest + service-worker registration.
-         The SW gives offline launch; auth.js boots from the cached session marker
-         when offline. (Icons: brand/render-rasters.mjs -> /static/icons/.) -->
+         The worker installs one complete game for offline launch. (Icons: brand/render-rasters.mjs -> /static/icons/.) -->
     <meta name="theme-color" content="#0D1B1E">
     <link rel="icon" type="image/svg+xml" href="/static/brand/axenstax-favicon.svg">
     <link rel="icon" type="image/png" sizes="32x32" href="/static/icons/favicon-32.png">
     <link rel="icon" href="/static/icons/favicon.ico" sizes="any">
     <link rel="apple-touch-icon" href="/static/icons/favicon-180.png">
     <link rel="manifest" href="/manifest.webmanifest">
-    <script src="/static/sw-register.js"></script>
     <!-- Strict-CSP-friendly: all scripts external, no inline blocks except
          Trunk's auto-injected wasm-bindgen loader (its hash is computed at
          serve time and added to the CSP `script-src` list). Load order
@@ -154,6 +166,7 @@
          window. (2026-09-27 audit: signet-login is no longer loaded here —
          see the note by static/bech32.js below.) -->
     <script src="/static/error-surface.js"></script>
+    <script src="/static/sw-register.js"></script>
     <!-- Branded bundle-loading screen: rotates Tip / What's-New cards while the
          WASM downloads. Reads the trunk-copied loading_tips.json (the SAME card
          list the engine bakes in via include_str!). -->
@@ -164,7 +177,7 @@
          window.axenstax_npub_to_hex/_encode, called by the engine's npub.rs). -->
     <script src="/static/bech32.js"></script>
     <script src="/static/npub-decode.js"></script>
-    <script src="/static/world_store.js"></script>
+    <script data-world-store="2" src="/static/world_store.js"></script>
     <script src="/static/plan_store.js"></script>
     <!-- WebGPU pre-flight helper (window.AxeWebGpu): page-agnostic probe +
          friendly browser-specific "can't run yet" copy. Must load BEFORE auth.js,
@@ -202,6 +215,16 @@
             <div class="b"></div>
         </div>
     </div>
+    <dialog id="world-upgrade" aria-labelledby="upgrade-title">
+        <h2 id="upgrade-title" tabindex="-1" autofocus>Protect your saved worlds</h2>
+        <p>Save in any older game tabs first. You can use <strong>Your worlds → Save everything to a file</strong> there. Then close those tabs.</p>
+        <p>Updating keeps all worlds on this site in this browser. Older versions, including tabs still open, will no longer be able to read or save them. Unsaved play could be lost.</p>
+        <p>You can back up this guest’s saved worlds and Trials. The file leaves out your writing on signs and in books. Check your downloads. Restore with desktop 0.6 or later.</p>
+        <button id="upgrade-backup" type="button">Back up to a file</button>
+        <button id="upgrade-later" type="button">Not now</button>
+        <button id="upgrade-accept" type="button">Update and play</button>
+        <p id="upgrade-result" role="status" tabindex="-1"></p>
+    </dialog>
     <div id="errors"></div>
     <!-- Friendly WebGPU "can't run yet" gate (ported from the retired entrance).
          Hidden by default; auth.js reveals it (and hides #loading) when the

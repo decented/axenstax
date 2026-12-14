@@ -10,9 +10,15 @@ pub(crate) fn capture_pack(pack: &ChestData) -> Result<SavedPack, String> {
     let mut slots = Vec::with_capacity(CHEST_SLOTS);
     for stack in &pack.slots {
         let saved = SavedItemSlot::capture_exact(stack.as_ref())?;
-        if let Some(crate::item::ItemStack { item: crate::item::Item::Plan(body), .. }) = stack {
-            // Save callers propagate this before committing the new marker
-            // carrier. A failed private body store never destroys the body.
+        if let Some(crate::item::ItemStack { item: crate::item::Item::Plan(body), .. }) = stack
+            && body.marker.is_none()
+        {
+            // The saved slot will retain only a marker. Recheck the actual file
+            // under the store lock and protect it from a refused take's sweep.
+            // Never resolve or claim a body on behalf of a marker-only seat.
+            #[cfg(not(target_arch = "wasm32"))]
+            crate::plan_store::keep_held(body)?;
+            #[cfg(target_arch = "wasm32")]
             crate::plan_store::remember_checked(body, 0)?;
         }
         slots.push(saved);

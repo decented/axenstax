@@ -71,7 +71,83 @@ fn the_guard_reads_the_openers_bound_and_counts_exact_bytes() {
         assert!(crate::save_format::check_world_dat_size(&[0; 11]).is_err());
     });
     let why = crate::save_format::check_world_dat_size(&vec![0; 64 * 1024 * 1024 + 1]).unwrap_err();
-    assert!(why.contains("64.0 MiB a world can open with"), "{why}");
+    assert!(why.contains("1 byte over the 64 MiB limit"), "{why}");
+}
+
+/// A recoverable save error can be resolved entirely inside the world.
+#[test]
+fn moving_a_marked_plan_to_the_offhand_fits_a_refused_save_without_losing_its_contents() {
+    use crate::item::{Item, ItemStack};
+    use crate::save_headroom::Notice;
+    let _g = WorldsRootGuard::new("guard_offhand");
+    let mut world = World::new();
+    let mut player = slot();
+    // Keep the test independent of any private Plan body store.
+    player.inventory = crate::inventory::Inventory::new();
+    let paid = ItemStack::new_block(crate::block::STONE, 17);
+    player.inventory.set_slot(2, Some(paid.clone()));
+    save::save_world("w", &world, std::slice::from_ref(&player), 1, &[], &[], None, None).unwrap();
+    save::autosave_world("w", &world, std::slice::from_ref(&player), 1, &[], &[], None, None).unwrap();
+    let before = tree(&world_dir("w"));
+
+    let mut plan = crate::plan::PlanData::debug_3x3_stone();
+    plan.set_mark(crate::plan_mark::MarkKey([7; 32]));
+    let item = ItemStack { item: Item::Plan(plan), count: 1 };
+    player.inventory.set_slot(0, Some(item.clone()));
+    world.set_block(2, 70, 2, crate::block::STONE);
+    let snapshot = save::build_world_save(&world, std::slice::from_ref(&player), 1, &[], &[], None, None).unwrap();
+    let cap = crate::save_format::encode_world_save(&snapshot).unwrap().len() - 1;
+    with_world_dat_cap(cap, || {
+        let write = |player: &crate::player_slot::PlayerSlot| {
+            save::save_world_superseding_autosave("w", &world, std::slice::from_ref(player), 1, &[], &[], None, None)
+        };
+        assert_too_big(write(&player), "the Plan in the pack");
+        assert_eq!(tree(&world_dir("w")), before);
+        let notice = Notice::refused(std::slice::from_ref(&player));
+        let advice = notice.pause_message(std::slice::from_ref(&player));
+        assert!(advice.contains("Plan from hotbar slot 1") && advice.contains("off-hand"), "{advice}");
+        assert_eq!(player.inventory.slot(0), Some(&item), "the warning itself moves nothing");
+
+        let mut main = player.inventory.take_slot(0);
+        assert!(crate::hands::swap(&mut main, &mut player.offhand));
+        player.inventory.set_slot(0, main);
+        assert!(!notice.pause_message(std::slice::from_ref(&player)).contains("empty off-hand"));
+        assert!(!Notice::refused(std::slice::from_ref(&player)).message().contains("empty off-hand"));
+        write(&player).expect("the same limit now fits");
+    });
+
+    let mut restored = World::new();
+    let (saved, _) = save::load_world("w", &mut restored).unwrap();
+    assert_eq!(restored.get_block(2, 70, 2), crate::block::STONE);
+    let mut pack = crate::inventory::Inventory::new();
+    save::restore_inventory(&mut pack, &saved.players[0].inventory);
+    assert_eq!(pack.slots_iter().flatten().count(), 1);
+    assert_eq!(pack.slot(2), Some(&paid));
+    assert_eq!(save::restore_offhand(saved.player_offhands.as_ref(), 0), Some(item));
+}
+
+#[test]
+fn periodic_warnings_rearm_only_after_room_returns_and_preserve_recovery() {
+    use crate::save_headroom::Notice;
+    let mut session = crate::world_exit::SessionSaves::opened(true);
+    with_world_dat_cap(100, || {
+        assert!(session.committed_size(90, true).unwrap().contains("10 bytes left"));
+        assert!(session.committed_size(99, true).is_none());
+        assert_eq!(session.size_notice, Some(Notice::Near { left: 1, cap: 100 }));
+        assert!(session.committed_size(100, true).unwrap().contains("0 bytes left"));
+        assert!(session.committed_size(100, true).is_none());
+        assert!(session.committed_size(89, true).is_none());
+        assert_eq!(session.size_notice, None);
+        assert!(session.committed_size(90, true).is_some());
+        assert!(session.keeps_autosave());
+        assert!(session.committed_size(90, false).is_some());
+        assert!(!session.keeps_autosave());
+        assert!(session.committed_size(80, false).is_none());
+        assert_eq!(session.size_notice, None);
+        session.size_notice = Some(Notice::refused(&[]));
+        assert!(session.committed_size(80, false).unwrap().contains("fits again"));
+        assert_eq!(session.size_notice, None);
+    });
 }
 
 /// The native folder writer, a later save: the stale-chunk delete, the new chunk and
@@ -337,7 +413,11 @@ fn dedicated_save_past_the_bound_writes_nothing() {
     with_world_dat_cap(size(&server) - 1, || assert_too_big(server.try_save(), "the server's first save"));
     assert!(tree(&world_dir("d")).is_empty(), "a refused first save leaves the world new");
 
-    server.try_save().expect("first save");
+    assert!(!server.near_limit_logged.get(), "a refusal is never a near-limit success");
+    with_world_dat_cap(size(&server), || {
+        server.try_save().expect("first save");
+        assert!(server.near_limit_logged.get(), "a successful exact fit warns");
+    });
     server.world.set_block(2, 70, 2, crate::block::AIR);
     server.world.set_block(40, 70, 40, crate::block::STONE);
     let before = tree(&world_dir("d"));
@@ -352,6 +432,7 @@ fn dedicated_save_past_the_bound_writes_nothing() {
     assert_eq!(tree(&world_dir("d")), before);
     server.save();
     assert!(server.too_big_logged.get().is_none(), "a save that lands clears it");
+    assert!(!server.near_limit_logged.get(), "a smaller save re-arms the early warning");
     assert_ne!(tree(&world_dir("d")), before);
 }
 
@@ -380,8 +461,8 @@ fn selected_snapshot_past_the_bound_keeps_the_old_world_dat() {
 fn the_player_is_told_plainly() {
     let why = with_world_dat_cap(1, || crate::save_format::check_world_dat_size(&[0; 2]).unwrap_err());
     let toast = crate::world_exit::save_failed_toast(&why);
-    assert!(toast.starts_with("This world is too big to save: "), "{toast}");
-    assert!(toast.ends_with("Nothing was written. Your last save is safe."), "{toast}");
+    assert!(toast.starts_with("This world is too big to save."), "{toast}");
+    assert!(toast.ends_with("1 byte over the 1 byte limit. Nothing was written."), "{toast}");
     assert!(!toast.contains("Couldn't save"), "{toast}");
 }
 
@@ -437,7 +518,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         ("save.rs", save_rs, "write_world_folder"),
         ("save.rs", save_rs, "autosave_world_with"),
         ("save.rs", save_rs, "write_first_save"),
-        ("server.rs", server_rs, "try_save_returning"),
+        ("server.rs", server_rs, "try_save_sorted"),
         ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
@@ -464,7 +545,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let periodic = &game_loop_rs[start..end];
     assert!(periodic.contains("self.autosave_live_world()"));
     assert!(!periodic.contains("save_with_joiners("));
-    for (entry, kind) in [("save_live_world", "Manual"), ("autosave_live_world", "Autosave")] {
+    for (entry, kind) in [("save_live_world_sorted", "Manual"), ("autosave_live_world", "Autosave")] {
         let b = body(world_exit_rs, entry);
         assert!(b.contains(&format!("self.write_native_save(NativeSave::{kind})")), "{entry}: no shared writer");
         assert!(!b.contains("save_with_joiners("), "{entry}: bypassed the shared preflight");

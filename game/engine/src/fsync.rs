@@ -36,29 +36,34 @@ pub fn sync_file(path: &Path) -> std::io::Result<()> {
 /// (`*w = File::open(p)?`); `&File` (metadata, `set_len`) is all `Deref`
 /// gives. Windows: a caller's `access_mode` could still narrow the access
 /// `open_written` asks for; no caller sets one.
-pub struct Written(std::fs::File);
+pub struct Written {
+    file: std::fs::File,
+    /// What the tests' step log ([`tests::log_steps`]) names it by.
+    #[cfg(test)]
+    path: std::path::PathBuf,
+}
 impl std::ops::Deref for Written {
     type Target = std::fs::File;
     fn deref(&self) -> &std::fs::File {
-        &self.0
+        &self.file
     }
 }
 impl std::io::Write for Written {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
+        self.file.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        self.file.flush()
     }
 }
 impl std::io::Read for Written {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
+        self.file.read(buf)
     }
 }
 impl std::io::Seek for Written {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        self.0.seek(pos)
+        self.file.seek(pos)
     }
 }
 
@@ -69,7 +74,12 @@ impl std::io::Seek for Written {
 /// append-only one `FlushFileBuffers` documents against. The ledger opens
 /// read + write with no `append` and seeks to the end before each write.
 pub fn open_written(options: &mut std::fs::OpenOptions, path: &Path) -> std::io::Result<Written> {
-    options.write(true).open(path).map(Written)
+    let file = options.write(true).open(path)?;
+    Ok(Written {
+        file,
+        #[cfg(test)]
+        path: path.to_path_buf(),
+    })
 }
 
 /// CP16 (CP15 review HIGH-1): fsync a handle this code itself opened with
@@ -78,7 +88,72 @@ pub fn open_written(options: &mut std::fs::OpenOptions, path: &Path) -> std::io:
 pub fn sync_written(f: &Written) -> std::io::Result<()> {
     #[cfg(test)]
     tests::record_sync();
-    f.0.sync_all()
+    f.file.sync_all()?;
+    #[cfg(test)]
+    tests::step("sync", &f.path);
+    Ok(())
+}
+
+/// Make every file in `files` durable, as one `sync_written` of each would, and
+/// return only when all of them are. On failure, the index of a file that failed.
+///
+/// A save used to wait for one whole journal commit per file (about 6.5 ms each
+/// on the reference laptop's ext4), which froze a frame for a quarter of a
+/// second. Here every file's data is handed to the disk first, and the syncs
+/// run side by side so the filesystem can settle them in shared commits. The
+/// hint is only a head start: the result is each file's own `sync_all`.
+///
+/// The threads only wait. After the shared commit each sync still flushes the
+/// drive, and the kernel merges the flushes that wait together. On the same
+/// laptop 64 small files took 24 ms with 8 threads and 10 ms with 64.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
+    use std::sync::{Mutex, atomic::{AtomicUsize, Ordering}};
+    const WORKERS: usize = 64;
+    #[cfg(target_os = "linux")]
+    if files.len() > 1 {
+        use std::os::fd::AsRawFd;
+        for f in files {
+            // SAFETY: the handle is open for the whole call, and the range (the
+            // whole file) and flag are plain integers. A refusal is ignored,
+            // because `sync_all` below is what makes the file durable.
+            unsafe { libc::sync_file_range(f.file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
+        }
+    }
+    #[cfg(test)]
+    {
+        // One wait for the caller, however many files share it.
+        tests::record_sync();
+        for i in 0..files.len() {
+            tests::before_batched_sync().map_err(|e| (i, e))?;
+        }
+    }
+    let next = AtomicUsize::new(0);
+    let failed: Mutex<Option<(usize, std::io::Error)>> = Mutex::new(None);
+    let work = || {
+        while let Some((i, f)) = {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            files.get(i).map(|f| (i, f))
+        } {
+            if let Err(e) = f.file.sync_all() {
+                failed.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert((i, e));
+            }
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..WORKERS.min(files.len()) {
+            // Too few threads left only makes the batch slower: this thread
+            // works through whatever the others do not take.
+            if std::thread::Builder::new().name("save-sync".into()).spawn_scoped(s, work).is_err() {
+                break;
+            }
+        }
+        work();
+    });
+    failed.into_inner().unwrap_or_else(|p| p.into_inner()).map_or(Ok(()), Err)?;
+    #[cfg(test)]
+    files.iter().for_each(|f| tests::step("sync", &f.path));
+    Ok(())
 }
 
 /// CP17 (CP16 review LOW-6): fsync the existing REGULAR file at `path`,
@@ -136,12 +211,12 @@ pub fn sync_dir(path: &Path) -> std::io::Result<()> {
         tests::before_directory_sync(path)?;
     }
     #[cfg(windows)]
-    {
-        let _ = path;
-        Ok(())
-    }
+    let _ = path;
     #[cfg(not(windows))]
-    std::fs::File::open(path)?.sync_all()
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(test)]
+    tests::step("sync", path);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -219,7 +294,54 @@ pub(crate) mod tests {
             if let Some(count) = n.get() { n.set(Some(count + 1)); }
         });
     }
-    /// Count sync invocations on this thread, restoring the previous counter
+    thread_local! {
+        static BATCH_FAILURE: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
+    }
+    /// Fail the nth file this thread syncs through a batch (a lone file is a
+    /// batch of one), once. Returns whether the previous fault was reached.
+    pub(crate) fn fail_batched_sync(nth: Option<usize>) -> bool {
+        assert_ne!(nth, Some(0));
+        BATCH_FAILURE.replace(nth).is_none()
+    }
+    pub(super) fn before_batched_sync() -> std::io::Result<()> {
+        match BATCH_FAILURE.get() {
+            Some(1) => {
+                BATCH_FAILURE.set(None);
+                Err(std::io::Error::other("injected file sync failure"))
+            }
+            Some(n) => {
+                BATCH_FAILURE.set(Some(n - 1));
+                Ok(())
+            }
+            None => Ok(()),
+        }
+    }
+
+    thread_local! {
+        static STEPS: std::cell::RefCell<Option<Vec<(&'static str, std::path::PathBuf)>>> = const { std::cell::RefCell::new(None) };
+    }
+    /// Note one completed step for [`log_steps`]: "sync" here, "rename" and "drop" in `save`.
+    pub(crate) fn step(what: &'static str, path: &std::path::Path) {
+        STEPS.with_borrow_mut(|steps| {
+            if let Some(steps) = steps { steps.push((what, path.to_path_buf())); }
+        });
+    }
+    /// Everything this thread made durable, renamed into place or dropped while `action` ran,
+    /// in order. Killing a process cannot show a missing sync, because the kernel still holds
+    /// the bytes. This can: each step must come after the syncs it depends on.
+    pub(crate) fn log_steps<R>(action: impl FnOnce() -> R) -> (R, Vec<(&'static str, std::path::PathBuf)>) {
+        struct Restore(Option<Vec<(&'static str, std::path::PathBuf)>>);
+        impl Drop for Restore {
+            fn drop(&mut self) { STEPS.set(self.0.take()); }
+        }
+        let restore = Restore(STEPS.replace(Some(Vec::new())));
+        let result = action();
+        let steps = STEPS.take().unwrap();
+        drop(restore);
+        (result, steps)
+    }
+
+    /// Count the times this thread waits for a sync (a batch is one wait), restoring the previous counter
     /// on both return and unwind. Fixture setup and other tests are excluded.
     pub(crate) fn count_syncs<R>(action: impl FnOnce() -> R) -> (R, usize) {
         struct Restore(Option<usize>);

@@ -18,7 +18,7 @@ use crate::works::state::{Setter, WorkKey};
 use crate::works::def;
 use crate::world::World;
 
-const S: [Cell; 4] = [(8, BASE + 19, 4), (12, BASE + 19, 8), (8, BASE + 19, 12), (4, BASE + 19, 8)];
+pub(crate) const S: [Cell; 4] = [(8, BASE + 19, 4), (12, BASE + 19, 8), (8, BASE + 19, 12), (4, BASE + 19, 8)];
 const LAMP: Cell = (8, BASE + 34, 8);
 const PLAQUE: Cell = (8, BASE + 1, 12);
 
@@ -36,7 +36,7 @@ fn at(w: &World) -> usize {
 
 /// The Lighthouse at its Keystones step, by the production path: every footing cell, then every tower cell, laid by
 /// hand, and the works beats complete both Build steps.
-fn at_keystones() -> World {
+pub(crate) fn at_keystones() -> World {
     let (mut w, _) = picked();
     lay_all(&mut w, &[]);
     let t = beats(&mut w, 20, 3);
@@ -53,7 +53,7 @@ fn day(w: &mut World, d: u32) {
 }
 
 /// The place alive on day `d`, and a works beat.
-fn alive_day(w: &mut World, d: u32) {
+pub(crate) fn alive_day(w: &mut World, d: u32) {
     alive(w);
     day(w, d);
     beats(w, 20 * u64::from(d) * 100, 1);
@@ -101,7 +101,7 @@ fn arm_with(
     Some(Ok(j.setter))
 }
 
-fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
+pub(super) fn arm(w: &mut World, seat: usize, cell: Cell, inv: &mut Inventory, owner: Option<String>) -> Option<Result<Setter, Refusal>> {
     arm_with(w, seat, cell, inv, owner, || {}, || {})
 }
 
@@ -122,11 +122,11 @@ fn a_refused_keystone_takes_nothing_spends_no_hand_and_records_no_setter() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
     let before = (row(&w).sockets.clone(), hands(&w), w.works.rev(at(&w)));
-    let r = arm(&mut w, 2, S[1], &mut inv, None);
+    let r = arm(&mut w, 0, S[1], &mut inv, None);
     assert_eq!(r, Some(Err(Refusal::SomeoneElse)), "the home credit has set one and no hand is ready");
-    assert_eq!(r.unwrap().unwrap_err().line(), "Someone else must set this one.");
+    assert_eq!(r.unwrap().unwrap_err().line(), "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.");
     assert_eq!(held(&inv), 3, "nothing taken");
     assert_eq!(w.get_block(S[1].0, S[1].1, S[1].2), block::AIR, "nothing written");
     assert_eq!((row(&w).sockets.clone(), hands(&w), w.works.rev(at(&w))), before, "no setter, no hand, no write");
@@ -137,10 +137,10 @@ fn an_accepted_hand_keystone_takes_one_item_one_hand_and_records_hand() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
     alive_day(&mut w, 1);
     assert_eq!(hands(&w), (1, 0), "a villager hand");
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Hand)));
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Hand)));
     assert_eq!(held(&inv), 2, "one item each");
     assert_eq!(hands(&w), (0, 1), "the hand is spent");
     assert_eq!(setters(&w), vec![(0, Setter::Person(WorkKey::Home)), (1, Setter::Hand)]);
@@ -157,7 +157,7 @@ fn the_commit_records_exactly_the_judged_setter() {
     alive_day(&mut w, 1);
     let mut inv = keystones(4);
     // The judge says Person(Home); the commit is handed a Hand. A re-judge after the write would record Person.
-    let mut j = sockets::judge_local(&mut w, 1, S[0], || None).unwrap().unwrap();
+    let mut j = sockets::judge_local(&mut w, 0, S[0], || None).unwrap().unwrap();
     assert_eq!(j.setter, Setter::Person(WorkKey::Home));
     j.setter = Setter::Hand;
     inv.take_block_from_hotbar(0);
@@ -166,18 +166,18 @@ fn the_commit_records_exactly_the_judged_setter() {
     assert_eq!(setters(&w), vec![(0, Setter::Hand)], "exactly what was carried");
     assert_eq!(hands(&w), (0, 1));
     // A stale rev: nothing recorded, the socket stays Occupied.
-    let j = sockets::judge_local(&mut w, 1, S[1], || None).unwrap().unwrap();
+    let j = sockets::judge_local(&mut w, 0, S[1], || None).unwrap().unwrap();
     assert_eq!(j.setter, Setter::Person(WorkKey::Home));
     w.works.grow(at(&w), |_| {});
     w.place_player_block(S[1].0, S[1].1, S[1].2, block::WORK_KEYSTONE);
     assert!(!sockets::commit_setter(&mut w, &j), "the row moved on");
     assert_eq!(state(&w, 1), SocketState::Occupied);
     // No Keystone in the cell: nothing recorded.
-    let j = sockets::judge_local(&mut w, 1, S[2], || None).unwrap().unwrap();
+    let j = sockets::judge_local(&mut w, 0, S[2], || None).unwrap().unwrap();
     assert!(!sockets::commit_setter(&mut w, &j), "no Keystone was written");
     assert_eq!(state(&w, 2), SocketState::Open);
     // A judged commit carried to a socket that is already set (the row's rev as it stands): nothing recorded.
-    let mut j = sockets::judge_local(&mut w, 1, S[2], || None).unwrap().unwrap();
+    let mut j = sockets::judge_local(&mut w, 0, S[2], || None).unwrap().unwrap();
     (j.socket, j.cell) = (0, S[0]);
     assert!(!sockets::commit_setter(&mut w, &j), "the socket is set");
     assert_eq!(setters(&w), vec![(0, Setter::Hand)]);
@@ -221,29 +221,29 @@ fn the_judge_sees_hands_ready_change_between_the_view_and_the_edit() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     alive_day(&mut w, 1);
     let home = WorkKey::Home;
-    assert!(sockets::view(&w, at(&w), Some((&home, 1))).unwrap().hand_ready, "the window shows a hand ready");
+    assert!(sockets::view(&w, at(&w), Some((&home, 0))).unwrap().hand_ready, "the window shows a hand ready");
     w.works.grow(at(&w), |r| r.hands_ready = 0);
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "the judge reads the row now");
-    assert!(!sockets::view(&w, at(&w), Some((&home, 1))).unwrap().hand_ready);
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "the judge reads the row now");
+    assert!(!sockets::view(&w, at(&w), Some((&home, 0))).unwrap().hand_ready);
     alive_day(&mut w, 2);
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Hand)), "and a hand that came since");
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Hand)), "and a hand that came since");
 }
 
 // ── Two in one frame ─────────────────────────────────────────────────────────────────────────
 
 #[test]
-fn two_seats_set_two_sockets_in_one_frame_one_person_one_hand() {
+fn two_seats_set_two_sockets_in_one_frame_as_two_people() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     alive_day(&mut w, 1);
     let (mut a, mut b) = (keystones(1), keystones(1));
-    // Seats 1 and 2 are both the home credit: one participant. The arm runs one seat at a time.
-    assert_eq!(arm(&mut w, 1, S[0], &mut a, None), Some(Ok(Setter::Person(WorkKey::Home))));
-    assert_eq!(arm(&mut w, 2, S[1], &mut b, None), Some(Ok(Setter::Hand)), "the second seat is the same person");
-    assert_eq!(hands(&w), (0, 1));
+    // The arm runs one seat at a time.
+    assert_eq!(arm(&mut w, 1, S[0], &mut a, None), Some(Ok(Setter::Person(WorkKey::Seat(1)))));
+    assert_eq!(arm(&mut w, 2, S[1], &mut b, None), Some(Ok(Setter::Person(WorkKey::Seat(2)))), "the second seat is a second person");
+    assert_eq!(hands(&w), (1, 0), "the villager's hand is not spent");
 }
 
 #[test]
@@ -251,8 +251,8 @@ fn two_keystones_from_one_seat_in_one_frame_the_second_is_refused_without_a_hand
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(2);
-    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)));
     assert_eq!(held(&inv), 1);
     assert_eq!(setters(&w).len(), 1);
 }
@@ -264,7 +264,7 @@ fn two_keystones_into_one_socket_in_one_frame_the_second_is_refused() {
     // Two judges before either commit (the arm never interleaves; the tripwire holds anyway).
     let j1 = sockets::judge_local(&mut w, 0, S[0], || None).unwrap().unwrap();
     let j2 = sockets::judge_local(&mut w, 1, S[0], || None).unwrap().unwrap();
-    assert_eq!((&j1.setter, &j2.setter), (&Setter::Person(person(A)), &Setter::Person(person(A))), "seat 1 is A's home credit");
+    assert_eq!((&j1.setter, &j2.setter), (&Setter::Person(person(A)), &Setter::Person(WorkKey::Seat(1))));
     w.place_player_block(S[0].0, S[0].1, S[0].2, block::WORK_KEYSTONE);
     assert!(sockets::commit_setter(&mut w, &j1));
     assert!(!sockets::commit_setter(&mut w, &j2), "the second finds the socket set");
@@ -303,9 +303,11 @@ fn on_an_unowned_world_the_first_persona_binds_home_and_cannot_set_a_second_pers
     let mut inv = keystones(4);
     assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(person(A)))));
     assert_eq!(row(&w).home_as, Some(person(A)), "the first proven persona bound it");
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "seat 1, the home credit, is A");
-    persona_bound::rebind(2, Some(B));
-    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "another persona at the same seat sets no second Person");
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Seat(1)))), "seat 1 is not A");
+    persona_bound::rebind(2, None);
+    assert_eq!(arm(&mut w, 0, S[2], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "A signed out is A");
+    persona_bound::rebind(3, Some(B));
+    assert_eq!(arm(&mut w, 0, S[2], &mut inv, None), Some(Err(Refusal::SomeoneElse)), "another persona at the same seat sets no second Person");
     assert_eq!(row(&w).home_as, Some(person(A)), "bound once");
 }
 
@@ -315,11 +317,11 @@ fn fills_alone(spend_as_they_come: bool) {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
     if spend_as_they_come {
         for (d, s) in [(1, S[1]), (2, S[2]), (3, S[3])] {
             alive_day(&mut w, d);
-            assert_eq!(arm(&mut w, 1, s, &mut inv, None), Some(Ok(Setter::Hand)), "day {d}");
+            assert_eq!(arm(&mut w, 0, s, &mut inv, None), Some(Ok(Setter::Hand)), "day {d}");
         }
     } else {
         for d in 1..=6 {
@@ -327,7 +329,7 @@ fn fills_alone(spend_as_they_come: bool) {
         }
         assert_eq!(hands(&w), (3, 0), "saved, capped at count - 1");
         for s in &S[1..] {
-            assert_eq!(arm(&mut w, 1, *s, &mut inv, None), Some(Ok(Setter::Hand)));
+            assert_eq!(arm(&mut w, 0, *s, &mut inv, None), Some(Ok(Setter::Hand)));
         }
     }
     assert_eq!(hands(&w), (0, 3));
@@ -462,7 +464,7 @@ fn a_block_pushed_into_an_open_socket_before_the_step_makes_it_occupied_and_unco
 fn a_keystone_set_before_the_keystones_step_does_not_count() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = keystones_after(|w| {
-        assert_eq!(sockets::judge_local(w, 1, S[0], || None), None, "Closed: an ordinary block, no judge");
+        assert_eq!(sockets::judge_local(w, 0, S[0], || None), None, "Closed: an ordinary block, no judge");
         w.place_player_block(S[0].0, S[0].1, S[0].2, block::WORK_KEYSTONE);
     });
     assert_eq!(state(&w, 0), SocketState::Occupied);
@@ -476,9 +478,9 @@ fn an_operator_we_write_over_a_set_keystone_clears_its_setter() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     alive_day(&mut w, 1);
-    arm(&mut w, 1, S[1], &mut inv, None);
+    arm(&mut w, 0, S[1], &mut inv, None);
     assert_eq!(hands(&w), (0, 1));
     let mut changed = Vec::new();
     assert!(crate::worldedit::write_cell(&mut w, [S[1].0, S[1].1, S[1].2], block::AIR, &mut changed), "/we is never refused");
@@ -487,7 +489,7 @@ fn an_operator_we_write_over_a_set_keystone_clears_its_setter() {
     assert_eq!(hands(&w), (0, 0), "the hand it spent is given back to the cap (fix round)");
     assert_eq!(state(&w, 0), SocketState::Occupied);
     assert_eq!(state(&w, 1), SocketState::Open);
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))), "the home credit sets none now");
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))), "the home credit sets none now");
 }
 
 #[test]
@@ -508,10 +510,10 @@ fn a_we_written_keystone_in_an_open_socket_counts_for_nothing() {
 fn frozen() -> World {
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     for (d, s) in [(1, S[1]), (2, S[2]), (3, S[3])] {
         alive_day(&mut w, d);
-        arm(&mut w, 1, s, &mut inv, None);
+        arm(&mut w, 0, s, &mut inv, None);
     }
     beats(&mut w, 100_000, 1);
     assert_eq!(row(&w).stage, 2);
@@ -534,7 +536,7 @@ fn a_frozen_keystone_refuses_a_survival_break() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(1);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     assert_eq!(sockets::break_refusal(&w, S[0]), Some(KEYSTONES_HOLD), "a Set Keystone holds in the step");
     let mut changed = Vec::new();
     crate::worldedit::write_cell(&mut w, [S[1].0, S[1].1, S[1].2], block::WORK_KEYSTONE, &mut changed);
@@ -552,9 +554,9 @@ fn restore_drops_a_setter_whose_cell_lost_its_keystone() {
     let _p = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(2);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     alive_day(&mut w, 1);
-    arm(&mut w, 1, S[1], &mut inv, None);
+    arm(&mut w, 0, S[1], &mut inv, None);
     // A write the table never heard of (a sleeping world's, say): the table out of the world while it is made.
     let works = std::mem::take(&mut w.works);
     w.set_block(S[1].0, S[1].1, S[1].2, block::AIR);
@@ -730,10 +732,10 @@ fn a_no_lend_process_refuses_a_keystone_into_a_carried_socket() {
     back.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
     save::load_world("asleep", &mut back).unwrap();
     assert!(back.works.is_empty());
-    let r = sockets::judge_local(&mut back, 1, S[0], || None);
+    let r = sockets::judge_local(&mut back, 0, S[0], || None);
     assert_eq!(r, Some(Err(Refusal::Asleep)));
     assert_eq!(Refusal::Asleep.line(), crate::works::pick::ASLEEP_LINE);
-    assert_eq!(sockets::judge_local(&mut back, 1, (30, BASE, 30), || None), None, "elsewhere a Keystone is a block");
+    assert_eq!(sockets::judge_local(&mut back, 0, (30, BASE, 30), || None), None, "elsewhere a Keystone is a block");
 }
 
 #[test]
@@ -753,7 +755,7 @@ fn a_steps_hands_count_from_the_day_it_began() {
 
 #[test]
 fn two_persons_and_two_hands_complete_and_the_unspent_hand_goes() {
-    // A's world; B is signed in at seat 0 (no owner, so the home credit stays unbound) and seat 1 is the home credit.
+    // A's world; B is signed in at seat 0 (no owner, so the home credit stays unbound) and seat 1 is itself.
     let g = persona_bound::bound_as(1, Some(B));
     let mut w = at_keystones();
     let mut inv = keystones(4);
@@ -762,7 +764,7 @@ fn two_persons_and_two_hands_complete_and_the_unspent_hand_goes() {
         alive_day(&mut w, d);
     }
     assert_eq!(hands(&w), (3, 0));
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Home))), "another seat is another person");
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Seat(1)))), "another seat is another person");
     assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)));
     assert_eq!(arm(&mut w, 1, S[3], &mut inv, Some(npub(A))), Some(Ok(Setter::Hand)));
     assert_eq!(hands(&w), (1, 2), "one hand left unspent");
@@ -771,27 +773,27 @@ fn two_persons_and_two_hands_complete_and_the_unspent_hand_goes() {
     assert_eq!((r.stage, r.step, r.hands_ready), (2, 0, 0), "the step is done and its unspent hand goes");
     assert!(r.socket_seats.is_empty(), "the seats go when the step ends");
     let set: Vec<WorkKey> = r.deeds.iter().filter(|d| d.0 == DEED_SET_KEYSTONE).map(|d| d.2.clone()).collect();
-    assert_eq!(set, vec![person(B), WorkKey::Home], "Set a keystone, once for each person, never for a hand");
+    assert_eq!(set, vec![person(B), WorkKey::Seat(1)], "Set a keystone, once for each person, never for a hand");
     drop(g);
 }
 
-/// Fix round, review major — the non-owner case: on A's world, B proven at seat 0 sets a Person Keystone; seat 1 is the
-/// home credit and another person (different local seats are different people, accepted). Once A has bound the home
-/// credit (A signed in at seat 0 on A's own world), seat 1's next Person is A's, as the S9-3 participant rule says.
+/// Fix round, review major — the non-owner case: on A's world, B proven at seat 0 sets a Person Keystone; seats 1
+/// and 2 are two more people. A signed in at seat 0 on A's own world binds the home credit, and takes nobody's Keystone
+/// for it.
 #[test]
-fn on_a_non_owners_session_seat_1_is_the_home_credit_and_a_second_person() {
+fn on_a_non_owners_session_each_sofa_seat_is_a_person_of_its_own() {
     let g = persona_bound::bound_as(1, Some(B));
     let mut w = at_keystones();
     let mut inv = keystones(4);
     assert_eq!(arm(&mut w, 0, S[0], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(person(B)))));
     assert_eq!(row(&w).home_as, None, "B is not the owner: nothing binds");
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Home))));
-    assert_eq!(arm(&mut w, 2, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 2 is the same home credit");
-    // A signs in at seat 0: the home credit binds to A, and seat 1's Keystone is A's.
+    assert_eq!(arm(&mut w, 1, S[1], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Seat(1)))));
+    assert_eq!(arm(&mut w, 2, S[2], &mut inv, Some(npub(A))), Some(Ok(Setter::Person(WorkKey::Seat(2)))));
+    // A signs in at seat 0: the home credit binds to A, and no sofa seat's Keystone does.
     persona_bound::rebind(2, Some(A));
-    assert_eq!(arm(&mut w, 0, S[2], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 0 has set its Person (as B)");
+    assert_eq!(arm(&mut w, 0, S[3], &mut inv, Some(npub(A))), Some(Err(Refusal::SomeoneElse)), "seat 0 has set its Person (as B)");
     assert_eq!(row(&w).home_as, Some(person(A)));
-    assert_eq!(setters(&w), vec![(0, Setter::Person(person(B))), (1, Setter::Person(person(A)))]);
+    assert_eq!(setters(&w), vec![(0, Setter::Person(person(B))), (1, Setter::Person(WorkKey::Seat(1))), (2, Setter::Person(WorkKey::Seat(2)))]);
     drop(g);
 }
 
@@ -888,12 +890,12 @@ fn a_removed_hand_keystone_gives_its_hand_back_and_a_solo_work_still_finishes() 
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(8);
-    assert_eq!(arm(&mut w, 1, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut w, 0, S[0], &mut inv, None), Some(Ok(Setter::Person(WorkKey::Home))));
     for d in 1..=3 {
         alive_day(&mut w, d);
     }
     for c in &S[1..] {
-        assert_eq!(arm(&mut w, 1, *c, &mut inv, None), Some(Ok(Setter::Hand)));
+        assert_eq!(arm(&mut w, 0, *c, &mut inv, None), Some(Ok(Setter::Hand)));
     }
     assert_eq!(hands(&w), (0, 3), "three hands spent; the next beat would complete the step");
     let mut changed = Vec::new();
@@ -912,7 +914,7 @@ fn a_removed_hand_keystone_gives_its_hand_back_and_a_solo_work_still_finishes() 
     }
     assert_eq!(hands(&back), (2, 1), "the cap is count - 1 - used again");
     for c in [S[2], S[3]] {
-        assert_eq!(arm(&mut back, 1, c, &mut inv, None), Some(Ok(Setter::Hand)));
+        assert_eq!(arm(&mut back, 0, c, &mut inv, None), Some(Ok(Setter::Hand)));
     }
     beats(&mut back, 200_000, 1);
     assert_eq!((row(&back).stage, row(&back).step), (2, 0), "the solo Work finishes its Keystones step");
@@ -926,9 +928,9 @@ fn a_hand_keystone_broken_in_a_no_lend_session_gives_its_hand_back_at_the_awake_
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     alive_day(&mut w, 1);
-    assert_eq!(arm(&mut w, 1, S[1], &mut inv, None), Some(Ok(Setter::Hand)));
+    assert_eq!(arm(&mut w, 0, S[1], &mut inv, None), Some(Ok(Setter::Hand)));
     let slot = crate::player_slot::PlayerSlot::new(0, glam::Vec3::new(8.0, 90.0, 8.0), 1.0);
     save::save_world("hand-asleep", &w, std::slice::from_ref(&slot), 42, &[], &[], None, None).unwrap();
     {
@@ -953,16 +955,17 @@ fn the_window_shows_a_hand_only_to_a_seat_that_can_use_it() {
     let _g = persona_bound::bound_as(1, None);
     let mut w = at_keystones();
     let mut inv = keystones(4);
-    arm(&mut w, 1, S[0], &mut inv, None);
+    arm(&mut w, 0, S[0], &mut inv, None);
     alive_day(&mut w, 1);
-    let (home, b) = (WorkKey::Home, person(B));
-    let setter_view = sockets::view(&w, at(&w), Some((&home, 1))).unwrap();
+    let (home, b) = (WorkKey::Home, WorkKey::Seat(1));
+    let setter_view = sockets::view(&w, at(&w), Some((&home, 0))).unwrap();
     let lines = crate::works_ui::keystone_lines(&setter_view);
     assert_eq!(lines[0], "Keystones set: 1 of 4.", "a number about the Work");
     assert_eq!(lines[1], crate::works_ui::KEYSTONE_RULE_LINE);
+    assert!(lines.iter().all(|l| l.len() <= crate::works_wire::LINE_LEN), "a joined window cuts nothing off: {lines:?}");
     assert!(lines.contains(&crate::works_ui::KEYSTONE_HAND_LINE.to_string()), "the home credit has set one: the hand is its");
-    let other = sockets::view(&w, at(&w), Some((&b, 0))).unwrap();
-    assert!(!other.hand_ready, "B has set none: its next Keystone is a Person's");
+    let other = sockets::view(&w, at(&w), Some((&b, 1))).unwrap();
+    assert!(!other.hand_ready, "seat 1 has set none: its next Keystone is a Person's");
     assert!(!crate::works_ui::keystone_lines(&other).contains(&crate::works_ui::KEYSTONE_HAND_LINE.to_string()));
     assert!(!sockets::view(&w, at(&w), None).unwrap().hand_ready, "no viewer, no hand");
 }
@@ -1143,8 +1146,8 @@ fn sand_falling_onto_an_open_socket_stops_above_it() {
 }
 
 /// Bold plan test (§S9-9, call 11): a Work carried to a dedicated server at its Keystones step (its rows through the
-/// save field and a restore) waits there: a dedicated server keeps no village population, so no villager hand comes,
-/// and a joiner places no Keystone (S9-1's guard), so the step never completes.
+/// save field and a restore) waits there with nobody in it: no villager hand comes in these beats. Its people finish it
+/// by joining (`hosted_server::works_founders_away_tests`).
 #[test]
 fn a_work_carried_to_a_dedicated_server_waits_at_its_keystones_step() {
     use crate::hosted_server::{HostedServer, RemoteTransport};

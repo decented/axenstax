@@ -49,6 +49,12 @@ How much a place must have depends on the pace and on the land. Plains and savan
 
 When Wood, Stone or Iron is Plentiful in a living place, placing a block of that class uses none of yours. Hold one to show the game what to place. The Hearth lists what is free to place here. Visitors share these benefits too, even when they join without signing in. The browser taster plays locally.
 
+**Try a bridge across the edge.** In Survival on your own screen or the host’s, hold planks in your main hand and aim at the end of the bridge. Where Wood changes from Plentiful to short, the two rows along the edge say **Placing here uses no blocks** or **Placing here uses one block**. You can stay still and aim at each side. What matters is where the next block will land.
+
+The same hint works with logs, stone, cobblestone and iron blocks on simple building surfaces. It stays quiet away from the edge.
+
+If you joined from another device, **Expect to use no blocks** or **Expect to use one block** gives the estimate from your host’s last update. If a free placement reaches the host after supply has slipped, the block comes back out and you keep the one in your bag. A placement sent as paid can still spend a block even if the place has since gained plenty. Check the Hearth for the latest supply.
+
 A block placed for free drops nothing when broken. A free rubber log gives no rubber when tapped. A Plan asks for materials only for cells that cost something at their destination.
 
 ## Iron and the Bloomery
@@ -95,6 +101,8 @@ Two are not always enough. How much Air a place needs depends on its pace and on
 ## Life: a place has to be alive
 
 A place only gives while it is **alive**. A place that has gone grey and still, stripped bare or walled in, goes **quiet**: it cannot turn anything, and what it already gave is held back until it comes alive again. The Hearth says "This place has gone quiet." only after the place has been alive and then fell.
+
+Look under **This place is short of** at the Hearth. If it asks for **Somewhere green**, try a patch of crops or leave some of the bank for trees. **Open ground** means making room for other people. A [Commons Stone](commons.md) opens a patch where anyone can build. For **Fill the shelf**, stock at least half the slots on a Commons Shelf with useful supplies. Life returns gradually while someone is here. On a touchscreen, aim at the Hearth and tap **Place** to check again.
 
 A place that was stripped from the start has to grow some green first. See **[The Grey Quarry](grey-quarry.md)** for how a bare place comes back.
 

@@ -64,6 +64,9 @@ pub struct SiteDef {
     pub min_height_above_sea: u8,
     /// The ring round the footprint that must be clear, in columns.
     pub clear_radius: u8,
+    /// W15: begun only in a world that stays on without its owner, on a Keep or a dedicated server (the Library).
+    #[serde(default)]
+    pub needs_always_on: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -111,6 +114,12 @@ pub struct GiftDef {
     /// `Junction` (Tier 3 S12b): how many working Gate arches the place may hold past the world's one line.
     #[serde(default)]
     pub extra_arches: u8,
+    /// `Irrigation`: Chebyshev distance between the two place centres, in chunks.
+    #[serde(default)]
+    pub reach_chunks: u8,
+    /// `Shelf`: how many drawings the shelf holds (`works::library`).
+    #[serde(default)]
+    pub drawings: u8,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -119,12 +128,18 @@ pub enum GiftKind {
     QuietNights,
     /// The place becomes a junction: more working Gate arches (the Station, Tier 3 S12b, `gates::working_arches`).
     Junction,
+    /// Other settlements need less Food (the Aqueduct).
+    Irrigation,
+    /// A shelf for the drawings people leave (the Library, `works::library::standing`).
+    Shelf,
 }
 
 /// The bundled Work definitions: `(file name, JSON)`.
 pub const WORK_SOURCES: &[(&str, &str)] = &[
     ("lighthouse", include_str!("../../assets/works/lighthouse.json")),
     ("station", include_str!("../../assets/works/station.json")),
+    ("library", include_str!("../../assets/works/library.json")),
+    ("aqueduct", include_str!("../../assets/works/aqueduct.json")),
 ];
 
 /// The bundled stage Plans: `(name, JSON)`, the `plan_registry::BundledPlan` form. Never in the village
@@ -136,12 +151,23 @@ pub const STAGE_PLAN_SOURCES: &[(&str, &str)] = &[
     ("station_hall", include_str!("../../assets/works/station_hall.plan.json")),
     ("station_tower", include_str!("../../assets/works/station_tower.plan.json")),
     ("station_clock", include_str!("../../assets/works/station_clock.plan.json")),
+    ("library_room", include_str!("../../assets/works/library_room.plan.json")),
+    ("library_roof", include_str!("../../assets/works/library_roof.plan.json")),
+    ("library_lantern", include_str!("../../assets/works/library_lantern.plan.json")),
+    ("aqueduct_footings", include_str!("../../assets/works/aqueduct_footings.plan.json")),
+    ("aqueduct_arcade", include_str!("../../assets/works/aqueduct_arcade.plan.json")),
+    ("aqueduct_channel", include_str!("../../assets/works/aqueduct_channel.plan.json")),
 ];
 
-/// The Lighthouse's id (Spec W §3.7). Ids 3 and 4 are reserved (the Library, the Aqueduct).
+/// The Lighthouse's id (Spec W §3.7).
 pub const LIGHTHOUSE: u8 = 1;
 /// The Station's id (Spec W §3.7, Tier 3 S12b): its gift makes its place a junction of Gate lines.
 pub const STATION: u8 = 2;
+/// The Library (Spec W §3.7a): its gift is a shelf for drawings. Begun only in a world that stays on when
+/// its owner is away.
+pub const LIBRARY: u8 = 3;
+/// The Aqueduct helps neighbouring places to grow.
+pub const AQUEDUCT: u8 = 4;
 
 static WORKS: LazyLock<Vec<WorkDef>> = LazyLock::new(|| {
     WORK_SOURCES
@@ -224,10 +250,15 @@ pub fn fits_world(id: u8, stone: (i32, i32, i32)) -> bool {
     (0..3).all(|i| s[i] + i64::from(r.min[i]) >= low[i] && s[i] + i64::from(r.max[i]) <= high[i])
 }
 
-/// A bundled stage Plan by name, parsed.
+/// A bundled stage Plan by name. Each is parsed once: a stone's window reads its stage's price every time it opens.
 pub fn stage_plan(name: &str) -> Option<crate::plan::PlanData> {
-    let (_, json) = STAGE_PLAN_SOURCES.iter().find(|(n, _)| *n == name)?;
-    serde_json::from_str::<crate::plan_registry::BundledPlan>(json).ok().map(|b| b.plan)
+    static PLANS: LazyLock<Vec<(&str, Option<crate::plan::PlanData>)>> = LazyLock::new(|| {
+        STAGE_PLAN_SOURCES
+            .iter()
+            .map(|(n, json)| (*n, serde_json::from_str::<crate::plan_registry::BundledPlan>(json).ok().map(|b| b.plan)))
+            .collect()
+    });
+    PLANS.iter().find(|(n, _)| *n == name)?.1.clone()
 }
 
 #[cfg(test)]

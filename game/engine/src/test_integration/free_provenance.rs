@@ -267,7 +267,7 @@ fn a_no_lend_process_places_nothing_free_and_announces_no_free_class() {
         let p = &h.server.world.places.places[&key()];
         (
             view_of(p, false),
-            view_body(p, &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: Vec::new(), standing_on: true }).free,
+            view_body(p, &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: Vec::new(), irrigated: false, standing_on: true }).free,
         )
     };
     // The control: a lending host's process, where Wood is free here.

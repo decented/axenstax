@@ -494,14 +494,8 @@ def _inline_script_hashes(index_html: str) -> list[str]:
     return out
 
 
-def _build_play_headers() -> dict:
-    index_path = WASM_DIST / "index.html"
-    hash_tokens: list[str] = []
-    if index_path.exists():
-        try:
-            hash_tokens = _inline_script_hashes(index_path.read_text())
-        except OSError as e:
-            log.warning(f"CSP hash compute failed: {e}")
+def _build_play_headers(index_html: str) -> dict:
+    hash_tokens = _inline_script_hashes(index_html)
     base_tokens = ["'self'", "'wasm-unsafe-eval'"]
     script_src = " ".join([*base_tokens, *hash_tokens])
     csp = (
@@ -529,6 +523,40 @@ def _build_play_headers() -> dict:
     }
 
 
+def _integrity(data: bytes) -> str:
+    return "sha256-" + base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
+
+
+def _play_shell() -> tuple[str, dict[str, str]]:
+    """Stamp the page itself. The previous worker may still control the first
+    new document, so a new cache name alone cannot protect the script ABI."""
+    index_html = (WASM_DIST / "index.html").read_text()
+    # The in-game lobby "Exit" leaves to the marketing home — the real "home" now
+    # that / IS the game. Inject it so the engine needn't hardcode the host (dev
+    # vs prod). auth.js reads <meta name="marketing-url">.
+    index_html = re.sub(
+        r'<meta name="marketing-url" content="[^"]*">',
+        f'<meta name="marketing-url" content="{MARKETING_URL}">',
+        index_html,
+        count=1,
+    )
+    assets = {}
+
+    def versioned(match):
+        path = match[2]
+        data = (BASE_DIR / path.lstrip("/")).read_bytes()
+        url = f"{path}?v={hashlib.sha256(data).hexdigest()[:20]}"
+        assets[url] = _integrity(data)
+        return f'{match[1]}"{url}" integrity="{assets[url]}"'
+
+    index_html = re.sub(
+        r'(src=|href=)"(/static/[a-z0-9_-]+\.(?:js|css))"', versioned, index_html,
+    )
+    assets["/"] = _integrity(index_html.encode())
+    return index_html, assets
+
+
+@app.get("/index.html", include_in_schema=False)
 @app.get("/", response_class=HTMLResponse)
 async def entrance(request: Request):
     """`/` serves the WASM game bundle directly (restructure 2026-06-27:
@@ -547,20 +575,14 @@ async def entrance(request: Request):
             status_code=503,
         )
 
-    index_html = (WASM_DIST / "index.html").read_text()
-    # The in-game lobby "Exit" leaves to the marketing home — the real "home" now
-    # that / IS the game. Inject it so the engine needn't hardcode the host (dev
-    # vs prod). auth.js reads <meta name="marketing-url">.
-    index_html = re.sub(
-        r'<meta name="marketing-url" content="[^"]*">',
-        f'<meta name="marketing-url" content="{MARKETING_URL}">',
-        index_html,
-        count=1,
-    )
+    try:
+        index_html, _ = _play_shell()
+    except OSError:
+        return HTMLResponse("Game update incomplete. Please reload shortly.", status_code=503)
     return HTMLResponse(
         content=index_html,
         status_code=200,
-        headers=_build_play_headers(),
+        headers=_build_play_headers(index_html),
     )
 
 
@@ -599,24 +621,22 @@ async def download_redirect():
 # --- PWA: service worker + manifest (Spec 32 Phase B) ---
 # Both served at root so the SW controls "/" scope (covering the root-mounted WASM).
 # Registered before the catch-all mount so they win precedence.
-def _current_build_id() -> str:
-    """Stable id for the current WASM build — the content-hashed engine bundle
-    filename, which trunk regenerates every build. Stamped into the service
-    worker so the SW's bytes change each deploy: the browser only re-evaluates a
-    service worker whose bytes differ, so this is what makes a new build
-    auto-install, evict the old cache, and (with sw-register.js) auto-reload.
-    MUST be stable within a build (same across requests) or it would loop — the
-    content hash is. Falls back to the dist mtime, then a constant, in dev."""
-    try:
-        names = sorted(p.name for p in WASM_DIST.glob("axenstax-engine-*_bg.wasm"))
-        if names:
-            return names[0].removesuffix(".wasm")
-    except Exception:
-        pass
-    try:
-        return str(int((WASM_DIST / "index.html").stat().st_mtime))
-    except Exception:
-        return "dev"
+def _offline_assets() -> dict[str, str]:
+    html, assets = _play_shell()
+    # Use the exact pair Trunk preloads, including its integrity tokens.
+    # An older bundle can still be present on disk during a deployment.
+    for link in re.findall(r'<link\s[^>]*>', html):
+        engine = re.search(r'href="(/axenstax-engine-[a-f0-9]+(?:_bg\.wasm|\.js))"', link)
+        integrity = re.search(r'integrity="(sha(?:256|384|512)-[A-Za-z0-9+/=]+)"', link)
+        if engine and integrity:
+            assets[engine[1]] = integrity[1]
+    static = BASE_DIR / "static"
+    assets["/manifest.webmanifest"] = _integrity((static / "manifest.webmanifest").read_bytes())
+    assets["/loading_tips.json"] = _integrity((WASM_DIST / "loading_tips.json").read_bytes())
+    for path in [static / "brand/axenstax-favicon.svg", *sorted((static / "icons").iterdir())]:
+        if path.is_file() and path.suffix in {".png", ".ico", ".svg"}:
+            assets["/" + path.relative_to(BASE_DIR).as_posix()] = _integrity(path.read_bytes())
+    return assets
 
 
 @app.get("/sw.js")
@@ -624,11 +644,14 @@ async def service_worker():
     sw_path = BASE_DIR / "static" / "sw.js"
     if not sw_path.exists():
         raise HTTPException(status_code=404, detail="service worker not found")
-    # Stamp the current build id in so the SW's bytes change every deploy — that
-    # is the signal the browser uses to install the new SW, evict the old cache,
-    # and auto-reload to the fresh build. Without it the SW is byte-identical
-    # between builds and never updates (the stale-bundle trap).
-    sw_src = sw_path.read_text().replace("__BUILD_ID__", _current_build_id())
+    try:
+        assets = json.dumps(_offline_assets(), sort_keys=True)
+    except OSError as error:
+        # A partial deployment must leave the installed worker in place.
+        raise HTTPException(status_code=503, detail="game update incomplete") from error
+    source = sw_path.read_text().replace("__ASSETS__", assets)
+    build_id = hashlib.sha256(source.encode()).hexdigest()
+    sw_src = source.replace("__BUILD_ID__", build_id)
     return Response(
         content=sw_src,
         media_type="text/javascript",

@@ -59,7 +59,7 @@ pub(crate) type ScanBucket = crate::window_ops::Bucket<CAPTURE_SCANS_DEEP, CAPTU
 pub(crate) fn peek(payload: &[u8]) -> Option<(u32, u32)> {
     let v = u32::from_le_bytes(payload.get(0..4)?.try_into().ok()?);
     let seq = u32::from_le_bytes(payload.get(4..8)?.try_into().ok()?);
-    (v <= 2).then_some((v, seq))
+    (v <= 3).then_some((v, seq))
 }
 
 /// What the gate lets through.
@@ -70,6 +70,7 @@ pub(crate) enum Gate {
     Head,
     Chunk,
     Cancel,
+    Prove,
 }
 
 /// An upload being received.
@@ -103,6 +104,36 @@ pub(crate) struct BuildOffer {
     pub(crate) ancestors: Vec<crate::plan_wash::Ancestor>,
 }
 
+/// A shelf's challenge not answered this many ticks after it was sent is forgotten.
+pub(crate) const PROVE_TICKS: u64 = 200;
+
+/// The fewest ticks between one save a Library's shelf asked for and the next, over the whole server: a save writes the
+/// world, and a seat's own bucket says nothing about the other seats.
+pub(crate) const SHELF_SAVE_TICKS: u64 = 20;
+
+/// How long a shelf waits after a save that took `took`: twenty times as long, so shelves take at most about a
+/// twentieth of a big world's time, and never less than [`SHELF_SAVE_TICKS`].
+pub(crate) fn shelf_wait(took: std::time::Duration) -> u64 {
+    let ticks = took.as_millis().saturating_mul(20) / 50;
+    u64::try_from(ticks).unwrap_or(u64::MAX).max(SHELF_SAVE_TICKS)
+}
+
+/// A drawing judged fit for a Library's shelf, waiting for its maker's signature, then for its turn to be saved.
+#[derive(Clone, Debug)]
+pub(crate) struct Leaving {
+    pub(crate) seq: u32,
+    pub(crate) who: super::plan_body::Who,
+    /// The Library's Work Plaque.
+    pub(crate) plaque: [i32; 3],
+    /// The body as admitted, held as its maker's own (`library_shelf` asks that of a drawing left).
+    pub(crate) admitted: crate::plan_file::Admitted,
+    pub(crate) proof: crate::plan_mark::ShelfProof,
+    /// The signature, once it has come.
+    pub(crate) sig: Option<[u8; 64]>,
+    pub(crate) reserved: usize,
+    pub(crate) at: u64,
+}
+
 /// A capture the authority scanned and paid for, waiting for its body (plan final §7.1). 32 bytes of hash.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PendingCapture {
@@ -120,6 +151,7 @@ pub(crate) struct UploadSeat {
     pub(crate) life: u32,
     pub(crate) live: Option<LiveUpload>,
     pub(crate) offer: Option<BuildOffer>,
+    pub(crate) leaving: Option<Leaving>,
     pub(crate) pending: Vec<PendingCapture>,
     pub(crate) strikes: u8,
     pub(crate) bucket: UploadBucket,
@@ -169,12 +201,15 @@ impl UploadSeat {
                 Gate::Head
             }
             _ if self.live_seq() == Some(seq) => {
-                if variant == 1 {
-                    Gate::Chunk
-                } else {
-                    Gate::Cancel
+                match variant {
+                    1 => Gate::Chunk,
+                    2 => Gate::Cancel,
+                    _ => Gate::Drop,
                 }
             }
+            // The challenge is out: its one answer, or a change of mind at any time before its save.
+            2 if self.leaving.as_ref().is_some_and(|l| l.seq == seq) => Gate::Cancel,
+            3 if self.leaving.as_ref().is_some_and(|l| l.seq == seq && l.sig.is_none()) => Gate::Prove,
             _ => Gate::Drop,
         }
     }
@@ -194,6 +229,7 @@ impl UploadSeat {
     /// A strike (a body or frame the host could not read): the live upload ends.
     pub(crate) fn strike(&mut self) -> usize {
         self.strikes = self.strikes.saturating_add(1);
+        self.leaving = None;
         match self.live.as_ref().map(|l| l.head.seq) {
             Some(seq) => self.retire(seq),
             None => 0,
@@ -221,6 +257,13 @@ pub(crate) struct PlanUploads {
     host_scans: u32,
     /// The world's refused-marks list, read again at every judge (`refused_marks::Kept::now`).
     pub(crate) refused: crate::refused_marks::Kept,
+    /// When the last save a shelf asked for ended, committed or not.
+    last_shelf_save: Option<u64>,
+    /// How long that save took (a test says so itself: a busy machine's disk is not what it tests).
+    pub(crate) shelf_save_took: std::time::Duration,
+    /// Test only: the tick of each of them.
+    #[cfg(test)]
+    pub(crate) shelf_saves: Vec<u64>,
     /// Test only: capture volume scans run (plan final §R.4f).
     #[cfg(test)]
     pub(crate) scans_run: u32,
@@ -232,6 +275,27 @@ pub(crate) struct PlanUploads {
 }
 
 impl PlanUploads {
+    /// May a shelf save the world at `now` ([`shelf_wait`])?
+    pub(crate) fn shelf_may_save(&self, now: u64) -> bool {
+        self.last_shelf_save.is_none_or(|last| now.saturating_sub(last) >= shelf_wait(self.shelf_save_took))
+    }
+
+    /// A save a shelf asked for has ended at `now`, after `took`.
+    pub(crate) fn shelf_saved(&mut self, now: u64, took: std::time::Duration) {
+        self.last_shelf_save = Some(now);
+        if !cfg!(test) {
+            self.shelf_save_took = took;
+        }
+        #[cfg(test)]
+        self.shelf_saves.push(now);
+    }
+
+    /// Test only: no shelf may save until [`SHELF_SAVE_TICKS`] after `tick`.
+    #[cfg(test)]
+    pub(crate) fn hold_shelf_saves(&mut self, tick: u64) {
+        self.last_shelf_save = Some(tick);
+    }
+
     /// The host's retained bytes (plan final §3.4, §R.A2): **an estimate of held allocations, not an encoded
     /// length alone** — a live or queued upload's declared `len` (its compressed buffer), an offer's `reserved`
     /// (the admitted body's bincode length plus [`QUOTE_ROW_CHARGE`] a quote row), and [`PENDING_CHARGE`] a
@@ -243,6 +307,7 @@ impl PlanUploads {
             .map(|s| {
                 s.live.as_ref().map_or(0, |l| l.head.len as usize)
                     + s.offer.as_ref().map_or(0, |o| o.reserved)
+                    + s.leaving.as_ref().map_or(0, |l| l.reserved)
                     + s.pending.len() * PENDING_CHARGE
             })
             .sum();
@@ -281,7 +346,7 @@ impl PlanUploads {
 
     /// Anything to do this tick (an idle host checks this and nothing more).
     pub(crate) fn busy(&self) -> bool {
-        !self.fifo.is_empty() || self.seats.values().any(|s| s.live.is_some() || s.offer.is_some())
+        !self.fifo.is_empty() || self.seats.values().any(|s| s.live.is_some() || s.offer.is_some() || s.leaving.is_some())
     }
 }
 
@@ -371,7 +436,8 @@ mod tests {
         assert_eq!(s.gate(&chunk(10), 1), Gate::Drop);
         assert_eq!(s.gate(&cancel(8), 1), Gate::Drop);
         assert_eq!(s.gate(&[2, 0, 0, 0, 9, 0, 0], 1), Gate::Drop, "a short prefix");
-        assert_eq!(s.gate(&[3, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "an unknown variant");
+        assert_eq!(s.gate(&[4, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "an unknown variant");
+        assert_eq!(s.gate(&[3, 0, 0, 0, 9, 0, 0, 0], 1), Gate::Drop, "a proof nothing asked for");
     }
 
     #[test]

@@ -26,7 +26,7 @@ Each house is a 3×3×4 cobblestone box with:
 - A **door knocked into the inward-facing wall** so the door points toward the village centre.
 - A **ceiling torch** that lights the interior at night.
 
-Hostile mobs **don't spawn inside houses with doors + roofs**. Use a village as a safe overnight base.
+Hostile mobs **don't spawn inside houses with doors + roofs**. A village house is a good spot to spend the night.
 
 ## The well
 

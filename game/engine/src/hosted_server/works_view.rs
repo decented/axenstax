@@ -5,16 +5,13 @@
 //! moment the view can no longer stand the joiner is sent `None` once and the view ends.
 //!
 //! The plaque's body is `works::plaque::view_body` read on `Route::Joined`, the one function a local seat's window
-//! uses; the stone's is the read-only lines of the local window (`works_ui`).
+//! uses; the stone's, and what may be asked there, is `works_stone`'s; a Library shelf's is `works_shelf`'s.
 
 use super::*;
 use crate::item_actions::ItemNote;
 use crate::works::state::WorkKey;
 use crate::works::plaque::{GarlandRefusal, RibbonRefusal, ThanksRefusal};
 use crate::works_wire::{self, text, OfferKeys, WorkBody, WorkItemOp, WorkReply, WorkRequest, WorkTarget, WorkViewOp};
-
-/// The stone window's line before a Work is chosen there.
-pub(crate) const NONE_CHOSEN: &str = "No Great Work has been chosen at this stone.";
 
 type Keys = OfferKeys;
 
@@ -23,34 +20,10 @@ fn list<T, const N: usize>(mut v: Vec<T>) -> crate::action_wire::BoundedList<T, 
     crate::action_wire::BoundedList::new(v).expect("truncated to the bound")
 }
 
-/// The stone window's read-only lines for the Work in row `at` (none: no Work chosen).
-pub(crate) fn stone_lines(world: &crate::world::World, at: Option<usize>) -> (String, Vec<String>) {
-    let Some(w) = at.and_then(|at| world.works.get(at)) else {
-        return (crate::works_ui::TITLE.to_string(), vec![NONE_CHOSEN.to_string(), ItemNote::NotYet.toast().unwrap_or_default().to_string()]);
-    };
-    let Some(def) = crate::works::def::work(w.id) else { return (crate::works_ui::TITLE.to_string(), Vec::new()) };
-    let mut lines = vec![format!("Chosen on day {}.", w.started_day)];
-    for (i, l) in crate::works_ui::stage_lines(def).into_iter().enumerate() {
-        let now = w.under_way() && usize::from(w.stage) == i;
-        lines.push(if now { format!("{l} (under way)") } else { l });
-    }
-    if !w.under_way() {
-        lines.push("Raised.".to_string());
-    }
-    let at = at.unwrap_or_default();
-    if let Some(k) = crate::works::sockets::view(world, at, None) {
-        lines.extend(crate::works_ui::keystone_lines(&k));
-    }
-    if let Some(g) = crate::works::garden::view(world, at) {
-        lines.push(crate::works_ui::garden_line(&g));
-    }
-    (def.name.clone(), lines)
-}
-
 impl HostedServer {
     /// Can joiner `i` look at `target` now: present and alive, the cell within the server's container reach, and the
     /// block the target names standing there (a plaque only while a Work names it).
-    fn work_view_stands(&self, i: usize, target: WorkTarget) -> bool {
+    pub(super) fn work_view_stands(&self, i: usize, target: WorkTarget) -> bool {
         let Some(sp) = self.server.players.get(i) else { return false };
         let c = target.cell();
         let block = self.server.world.get_block(c[0], c[1], c[2]);
@@ -61,12 +34,13 @@ impl HostedServer {
                 WorkTarget::Stone(_) => block == crate::block::WORK_STONE,
                 WorkTarget::Plaque(_) => block == crate::block::WORK_PLAQUE && crate::works::plaque::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),
                 WorkTarget::Ribbon(_) => block == crate::block::RIBBON,
+                WorkTarget::Shelf(_) => crate::works::library::at_plaque(&self.server.world, (c[0], c[1], c[2])).is_some(),
             }
     }
 
     /// The stone of the raised Work whose plaque `target` names (none for any other target).
     fn plaque_stone(&self, target: WorkTarget) -> Option<[i32; 3]> {
-        let WorkTarget::Plaque(c) = target else { return None };
+        let (WorkTarget::Plaque(c) | WorkTarget::Shelf(c)) = target else { return None };
         let world = &self.server.world;
         let w = world.works.get(crate::works::plaque::at_plaque(world, (c[0], c[1], c[2]))?)?;
         Some([w.stone.0, w.stone.1, w.stone.2])
@@ -83,17 +57,7 @@ impl HostedServer {
         let cell = (c[0], c[1], c[2]);
         let raw = crate::works::keys::joiner(self.server.players.get(i)?.verified_pubkey);
         Some(match target {
-            WorkTarget::Stone(_) => {
-                let at = world.works.at_stone(cell);
-                let (name, mut lines) = stone_lines(world, at);
-                // S9-9 piece 2a — in a Raise step, the count of hands (about the Work, never a person) and how to hold.
-                if let Some(r) = at.and_then(|a| crate::works::raise::view(world, a, self.server.tick_counter, &self.server.works_bodies())) {
-                    lines.extend(crate::works_ui::raise_lines(&r));
-                }
-                let inc = at.and_then(|a| world.works.get(a)).map_or(0, |w| w.incarnation);
-                let body = WorkBody::Stone { name: text(&name), lines: list(lines.iter().map(|l| text(l)).collect()) };
-                (body.trimmed(), OfferKeys::default(), inc)
-            }
+            WorkTarget::Stone(_) => self.stone_body(i, c),
             WorkTarget::Plaque(_) => {
                 let at = crate::works::plaque::at_plaque(world, cell)?;
                 let w = world.works.get(at)?;
@@ -125,6 +89,7 @@ impl HostedServer {
                     to: to.into_iter().map(|(k, _)| k).collect(),
                     thanks_from: thanks.into_iter().map(|t| t.from).collect(),
                     rev: world.works.rev(at),
+                    ..OfferKeys::default()
                 };
                 // S9-10a — the lists and the slots behind them are fitted to 8 KiB together; a cut list turns a
                 // page with each opening (S9 merge review), so a reopening reaches what was left out.
@@ -135,10 +100,11 @@ impl HostedServer {
                 let t = crate::works::plaque::ribbon_text(world, cell, crate::works::names::Route::Joined);
                 (WorkBody::Ribbon { text: text(&t) }, OfferKeys::default(), 0)
             }
+            WorkTarget::Shelf(_) => self.shelf_body(i, c)?,
         })
     }
 
-    fn send_work_reply(&self, i: usize, reply: &WorkReply) {
+    pub(super) fn send_work_reply(&self, i: usize, reply: &WorkReply) {
         self.send_to_joined_slot(i, &protocol::serialize_packet(protocol::PacketType::WorkView, reply));
     }
 
@@ -155,7 +121,12 @@ impl HostedServer {
                 if !self.work_slots[i].take_open(req.opening) {
                     return;
                 }
-                let (body, offer, incarnation) = match self.work_body_for(i, req.target, req.opening) {
+                // Reading a stone's window prices a whole stage, so one seat has only a few read in a tick.
+                let read = self.work_slots[i].open_due(tick);
+                if read {
+                    self.read_work_sites(i, req.target, true);
+                }
+                let (body, offer, incarnation) = match read.then(|| self.work_body_for(i, req.target, req.opening)).flatten() {
                     Some((body, keys, inc)) => {
                         let offer = self.work_slots[i].begin(req.target, inc, req.opening, body.clone(), keys, tick);
                         (Some(body), offer, inc)
@@ -192,9 +163,12 @@ impl HostedServer {
         }
     }
 
-    /// Is joiner `i`'s open view on another incarnation than `inc`, the one its target reads now (S9-10a)?
-    fn incarnation_moved(&self, i: usize, inc: u32) -> bool {
-        self.work_slots.get(i).and_then(|s| s.open()).is_some_and(|o| o.incarnation != inc)
+    /// Is joiner `i`'s open view on another incarnation than `inc`, the one its target reads now (S9-10a)? A stone opened
+    /// with no Work goes on when one is chosen there, by anyone.
+    fn incarnation_moved(&mut self, i: usize, inc: u32) -> bool {
+        let Some(slot) = self.work_slots.get_mut(i) else { return false };
+        slot.adopt(inc);
+        slot.open().is_some_and(|o| o.incarnation != inc)
     }
 
     /// Does joiner `i`'s typed action queue still hold an `ItemAction::Work` under `opening` (S9-10a)?
@@ -234,9 +208,10 @@ impl HostedServer {
             return;
         }
         let tick = self.server_tick;
-        if !self.work_slots[i].push_window_open(tick) {
+        if !self.work_slots[i].push_window_open(tick) || !self.work_slots[i].look_due(tick) {
             return;
         }
+        self.read_work_sites(i, target, false);
         let opening = self.work_slots[i].open().map_or(0, |o| o.opening);
         let Some((body, keys, inc)) = self.work_body_for(i, target, opening) else {
             self.close_work_view(i);
@@ -254,15 +229,17 @@ impl HostedServer {
         }
     }
 
-    /// Joiner `i`'s Work op, judged by the one authority function for Mirror and Strict alike. `Err` is the note.
-    pub(super) fn work_op_for_joiner(&mut self, i: usize, stone: [i32; 3], opening: u32, op: WorkItemOp) -> Result<(), ItemNote> {
+    /// Joiner `i`'s Work op, judged by the one authority function for Mirror and Strict alike. `Ok` is the number of the
+    /// window event that takes its cost from the client's bag (0 for every op but a stage build's start, which Strict
+    /// refuses). `Err` is the note.
+    pub(super) fn work_op_for_joiner(&mut self, i: usize, stone: [i32; 3], opening: u32, op: WorkItemOp) -> Result<u32, ItemNote> {
         let Some(sp) = self.server.players.get(i) else { return Err(ItemNote::LookAgain) };
         if !sp.server_simulated || !sp.is_present_and_alive() {
             return Err(ItemNote::LookAgain);
         }
         match op {
-            // A Work is started on the host's own screen (owner call 10).
-            WorkItemOp::Pick(_) | WorkItemOp::BuildStage => return Err(ItemNote::NotYet),
+            // The place's people choose a Work at a stone and start its stages (`works_stone`).
+            WorkItemOp::Pick(id) => return self.pick_for_joiner(i, stone, opening, id).map(|()| 0),
             // A raised Work is not raised again (call 7).
             WorkItemOp::RaiseAgain => return Err(ItemNote::NotAgain),
             _ => {}
@@ -270,7 +247,16 @@ impl HostedServer {
         if let Some(offer) = op.offer()
             && !self.work_slots.get(i).is_some_and(|s| s.offer_stands(opening, offer))
         {
+            if matches!(op, WorkItemOp::BuildStage { .. }) && self.works_asleep() {
+                return Err(ItemNote::NotYet);
+            }
             return Err(ItemNote::LookAgain);
+        }
+        if matches!(op, WorkItemOp::BuildStage { .. }) {
+            return self.build_stage_for_joiner(i, stone, opening);
+        }
+        if let WorkItemOp::TakeDown { slot, .. } = op {
+            return self.take_drawing_down(i, opening, slot).map(|()| 0);
         }
         let (generation, raw, eye, feet) = (sp.attach_gen, crate::works::keys::joiner(sp.verified_pubkey), sp.player.eye_pos(), sp.player.pos);
         let cell = (stone[0], stone[1], stone[2]);
@@ -279,7 +265,7 @@ impl HostedServer {
             // attach generation), kept by the 200-tick lease (the client refreshes every 100 ticks while held).
             WorkItemOp::RaiseHold => {
                 let tick = self.server.tick_counter;
-                return crate::works::raise::hold_joined(&mut self.server.world, i, generation, cell, feet, raw, tick).map_err(|r| match r {
+                return crate::works::raise::hold_joined(&mut self.server.world, i, generation, cell, feet, raw, tick).map(|_| 0).map_err(|r| match r {
                     crate::works::raise::JoinedHoldRefusal::NotRaising => ItemNote::NotRaising,
                     crate::works::raise::JoinedHoldRefusal::NoKey => ItemNote::SignInToHelp,
                     // Eight others hold it: nothing to say about them.
@@ -290,7 +276,7 @@ impl HostedServer {
             }
             WorkItemOp::RaiseLetGo => {
                 crate::works::raise::release_joined(&mut self.server.world, i, generation);
-                return Ok(());
+                return Ok(0);
             }
             _ => {}
         }
@@ -316,9 +302,9 @@ impl HostedServer {
             WorkItemOp::Thank { to_slot, part, .. } => {
                 let to = open.offered.get(usize::from(to_slot)).ok_or(ItemNote::LookAgain)?;
                 let day = crate::shelf::day_of_tick(self.server.tick_counter);
-                crate::works::plaque::thank_joined(world, at, open.rev, raw.as_ref(), to, part, day).map_err(thanks_note)
+                crate::works::plaque::thank_joined(world, at, open.rev, raw.as_ref(), to, part, day).map(|_| 0).map_err(thanks_note)
             }
-            WorkItemOp::ThankWork => crate::works::plaque::give_garland_joined(world, at, raw.as_ref(), i, generation).map_err(garland_note),
+            WorkItemOp::ThankWork => crate::works::plaque::give_garland_joined(world, at, raw.as_ref(), i, generation).map(|_| 0).map_err(garland_note),
             WorkItemOp::HangRibbon { thanks_slot, cell: on, face, .. } => {
                 let from = open.thanks_from.get(usize::from(thanks_slot)).ok_or(ItemNote::LookAgain)?;
                 let c = works_wire::beside(on, face).ok_or(ItemNote::NoRibbonHere)?;
@@ -330,23 +316,23 @@ impl HostedServer {
                 crate::works::plaque::place_ribbon_joined(world, at, open.rev, raw.as_ref(), from, (c[0], c[1], c[2]), gate).map_err(ribbon_note)?;
                 // The block goes to joiners and to a lending host's screen, as a raising's cells do.
                 self.server.pending_block_changes.push(protocol::BlockChange { x: c[0], y: c[1], z: c[2], new_block: crate::block::RIBBON, meta: 0 });
-                Ok(())
+                Ok(0)
             }
             // Answered above; never served here.
-            WorkItemOp::Pick(_) | WorkItemOp::BuildStage | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
+            WorkItemOp::Pick(_) | WorkItemOp::BuildStage { .. } | WorkItemOp::TakeDown { .. } | WorkItemOp::RaiseAgain | WorkItemOp::RaiseHold | WorkItemOp::RaiseLetGo => Err(ItemNote::LookAgain),
         }
     }
 
     /// A Mirror joiner's `ItemAction::Work`: answered with an `ItemActionOutcome`, accepted or refused with the note.
     pub(super) fn serve_work_item(&mut self, i: usize, seq: u32, stone: [i32; 3], opening: u32, op: WorkItemOp) {
         match self.work_op_for_joiner(i, stone, opening, op) {
-            Ok(()) => {
+            Ok(window_event) => {
                 let out = protocol::ItemActionOutcomePacket {
                     seq,
                     accepted: true,
                     consume_held: 0,
                     note: ItemNote::None.to_wire(),
-                    window_event: 0,
+                    window_event,
                     wear_held: false,
                     bite_after: 0,
                 };

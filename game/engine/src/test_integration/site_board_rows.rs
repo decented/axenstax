@@ -28,7 +28,7 @@ pub(crate) fn drawn(asks: [u8; 3], closed: u16, board: &SiteBoard, read_only: bo
     let mut out = None;
     for _ in 0..2 {
         let _ = ctx.run(egui::RawInput::default(), |ctx| {
-            out = Some(crate::site_board_ui::draw_site_board_ui_measured(ctx, &seat, 0, board, asks, closed, &[], read_only));
+            out = Some(crate::site_board_ui::draw_site_board_ui_measured(ctx, &seat, 0, board, asks, closed, &[], read_only, None));
         });
     }
     out.expect("drawn")
@@ -201,7 +201,7 @@ fn a_board_keeps_its_asks_and_ticks_when_the_world_is_switched_to_creative() {
     assert_eq!(joined_rows(&j, board), rows, "the joined seat's board keeps its asks and its tick");
     assert_eq!(local_rows(&hs.server.world, board), rows, "and the local seat's");
     // The Hearth window's body, built by the one function both seats' windows are built with.
-    let inputs = crate::places::standing::ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: Vec::new(), standing_on: false };
+    let inputs = crate::places::standing::ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: Vec::new(), irrigated: false, standing_on: false };
     let body = crate::places::standing::view_body(&now, &inputs);
     assert_eq!(body.asks, now.asks, "the Hearth window shows the same current asks");
     let current: Vec<_> = body.asks.iter().filter_map(|&a| crate::hearth_ui::ask_words(a)).collect();

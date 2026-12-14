@@ -15,7 +15,7 @@
 //!   Keystone in a Set or Frozen socket is refused ("The keystones hold the work now."); `/we` and a Creative break
 //!   may still remove the block, and the Work stays as recorded.
 //!
-//! **Judge, then commit (B4).** Only a local seat sets a Keystone in S9 (owner call 10). The placement arm asks
+//! **Judge, then commit (B4).** A local seat's placement arm asks
 //! [`judge_local`] before the item is taken: inside the seat's sign-in commit it binds an unbound home credit for a
 //! proven persona (`keys::acting`), then judges ([`judge`]) by the participant rule and the seat rule. Then, last
 //! thing before the debit, the arm asks [`placement_refusal`], which re-checks the seat's sign-in against the judged
@@ -26,11 +26,16 @@
 //! the row's `rev` is the judged one and the socket is still unset with a Keystone in it (else it records nothing and
 //! logs: the socket stays Occupied).
 //!
+//! **A joined seat** sets one too, on every host that raises Works: a dedicated server, `--keep-world` and a lending
+//! host. The server judges the edit ([`judge_joined`]) before Mirror settles it or Strict stages it, as the verified
+//! persona and nothing else: no home credit, no local seat. The same judge runs again in the same step just before the
+//! write, and the same [`commit_setter`] records it, so both modes share one writer. A keyless joiner sets none.
+//!
 //! **One Person setter per seat (fix round).** Besides the participant rule, a local seat that has set a Person
 //! Keystone in this step sets no second one as a Person, whoever it is signed in as (a proven persona, another
 //! persona, or the home credit): it may use a ready villager hand. The seat is kept beside the socket
 //! (`SavedWork::socket_seats`, never shown or sent, dropped at every boundary and at the step's end) and goes with
-//! the setter. Different local seats are different people.
+//! the setter. Different local seats are different people, signed in or not (`keys::local`).
 //!
 //! **Villager hands** ([`beat`], in the works phase): each day mark the place takes while alive (the first works beat
 //! after the mark reads the Life the Places phase just measured; a day whose mark finds the place quiet gives no hand,
@@ -60,13 +65,15 @@ use super::state::{SavedWork, Setter, WorkKey, MAX_DEEDS};
 /// Deed kind 2: "Set a keystone" (plan §5).
 pub const DEED_SET_KEYSTONE: u8 = 2;
 /// A participant who already set a Person Keystone, with no villager hand ready.
-pub const SOMEONE_ELSE: &str = "Someone else must set this one.";
+pub const SOMEONE_ELSE: &str = "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.";
 /// A Survival break of a Keystone in a Set or Frozen socket.
 pub const KEYSTONES_HOLD: &str = "The keystones hold the work now.";
 /// The window's line for an Occupied socket.
 pub const CLEAR_SOCKET: &str = "Clear this socket.";
 /// A socket that already has its setter (no placement reaches it; kept for completeness).
 pub const ALREADY_SET: &str = "This socket is already set.";
+/// A keyless joiner's Cornerstone or Keystone.
+pub const SIGN_IN: &str = "Sign in to help raise it.";
 /// A seat-0 judge whose sign-in changed between its read and its commit.
 const SIGNED_IN: &str = super::pick::SIGNED_IN_AGAIN;
 
@@ -209,8 +216,11 @@ pub enum Refusal {
     SomeoneElse,
     /// The socket already has its setter.
     Set,
-    /// The seat counts as nobody (cannot occur at a local seat).
+    /// The seat counts as nobody: a keyless joiner (cannot occur at a local seat).
     Nobody,
+    /// The cell holds something other than AIR or water: the socket must be cleared first. Only an edit that skips the
+    /// placement arm can ask for one.
+    Blocked,
     /// Seat 0's sign-in changed between the read and the commit.
     SignedIn,
 }
@@ -222,7 +232,8 @@ impl Refusal {
             Refusal::Asleep => ASLEEP_LINE,
             Refusal::SomeoneElse => SOMEONE_ELSE,
             Refusal::Set => ALREADY_SET,
-            Refusal::Nobody => SOMEONE_ELSE,
+            Refusal::Nobody => SIGN_IN,
+            Refusal::Blocked => CLEAR_SOCKET,
             Refusal::SignedIn => SIGNED_IN,
         }
     }
@@ -238,21 +249,22 @@ pub struct Judged {
     pub cell: Cell,
     /// Exactly what the commit records.
     pub setter: Setter,
-    /// The seat and its sign-in at the judge: the commit runs under the same stamp.
-    pub seat: usize,
-    pub stamp: Stamp,
+    /// The local seat and its sign-in at the judge: the commit runs under the same stamp. `None` for a joiner, whose
+    /// verified persona belongs to its connection and cannot change under it.
+    pub local: Option<(usize, Stamp)>,
 }
 
 /// Has participant `p`, or local seat `seat`, set a Person Keystone in `w` (the participant rule and the fix round's
-/// seat rule: one Person setter per seat per step, under any identity)?
-pub fn has_set_person(w: &SavedWork, p: &WorkKey, seat: usize) -> bool {
-    w.sockets.iter().any(|(_, s)| matches!(s, Setter::Person(k) if k == p)) || w.socket_seats.iter().any(|&(_, s)| usize::from(s) == seat)
+/// seat rule: one Person setter per seat per step, under any identity)? A joiner has no local seat (`None`).
+pub fn has_set_person(w: &SavedWork, p: &WorkKey, seat: Option<usize>) -> bool {
+    w.sockets.iter().any(|(_, s)| matches!(s, Setter::Person(k) if k == p))
+        || seat.is_some_and(|seat| w.socket_seats.iter().any(|&(_, s)| usize::from(s) == seat))
 }
 
 /// The judge rule (plan §S9-5, fix round): into an unset socket of a Work in its Keystones step, participant `p` (the
 /// participant rule's answer for the acting key) at local seat `seat` sets `Person(p)` if neither `p` nor that seat
 /// has set a Person Keystone in this Work ([`has_set_person`]), else a `Hand` if one is ready, else nothing.
-pub fn judge(w: &SavedWork, index: u8, p: Option<&WorkKey>, seat: usize) -> Result<Setter, Refusal> {
+pub fn judge(w: &SavedWork, index: u8, p: Option<&WorkKey>, seat: Option<usize>) -> Result<Setter, Refusal> {
     if setter(w, index).is_some() {
         return Err(Refusal::Set);
     }
@@ -329,10 +341,38 @@ fn judged_as(
     let owner = if matches!(raw, WorkKey::Npub(_)) { owner() } else { None };
     let p = keys::acting(&mut world.works, at, &raw, true, owner.as_deref());
     let w = world.works.get(at).ok_or(Refusal::Set)?;
-    let setter = judge(w, index, p.as_ref(), seat)?;
+    let setter = judge(w, index, p.as_ref(), Some(seat))?;
+    verdict(world, at, index, cell, setter, Some((seat, stamp)))
+}
+
+/// The judged row's identity and revision beside the `setter` judged for it.
+fn verdict(world: &World, at: usize, index: u8, cell: Cell, setter: Setter, local: Option<(usize, Stamp)>) -> Result<Judged, Refusal> {
+    let w = world.works.get(at).ok_or(Refusal::Set)?;
     let work = WorkRef { place: w.place, incarnation: w.incarnation, id: w.id };
     let rev = world.works.rev(at).ok_or(Refusal::Set)?;
-    Ok(Judged { work, rev, socket: index, cell, setter, seat, stamp })
+    Ok(Judged { work, rev, socket: index, cell, setter, local })
+}
+
+/// The authority's judge for a joiner's Keystone into `cell`, as the persona the server verified for it (`raw`,
+/// `keys::joiner`; `None` for a keyless one). `None` when `cell` is no socket of a Work in its Keystones step. It reads
+/// the world and changes nothing: a joiner never binds the home credit and has no local seat, so only its own npub is
+/// asked about. The edit path asks it before anything is taken, and again right before the write.
+pub fn judge_joined(world: &World, cell: Cell, raw: Option<&WorkKey>) -> Option<Result<Judged, Refusal>> {
+    if world.works.is_empty() {
+        return world.works.carried_sockets().contains(&cell).then_some(Err(Refusal::Asleep));
+    }
+    let (at, index) = open_socket(world, cell)?;
+    Some(judged_joiner(world, at, index, cell, raw))
+}
+
+fn judged_joiner(world: &World, at: usize, index: u8, cell: Cell, raw: Option<&WorkKey>) -> Result<Judged, Refusal> {
+    let w = world.works.get(at).ok_or(Refusal::Set)?;
+    if setter(w, index).is_none() && !placeable_into(world.get_block(cell.0, cell.1, cell.2)) {
+        return Err(Refusal::Blocked);
+    }
+    let p = raw.filter(|r| matches!(r, WorkKey::Npub(_))).and_then(|r| keys::participant(w, r));
+    let setter = judge(w, index, p.as_ref(), None)?;
+    verdict(world, at, index, cell, setter, None)
 }
 
 /// The placement arm's refusal for a Keystone, asked last thing before the item is taken (fix round, review
@@ -342,7 +382,10 @@ fn judged_as(
 pub fn placement_refusal(judged: &Option<Result<Judged, Refusal>>) -> Option<Refusal> {
     match judged {
         Some(Err(why)) => Some(*why),
-        Some(Ok(j)) => persona_bound::commit_at(j.seat, j.stamp, RECHECK_WHAT, |_| ()).err().map(|_| Refusal::SignedIn),
+        Some(Ok(j)) => {
+            let (seat, stamp) = j.local?;
+            persona_bound::commit_at(seat, stamp, RECHECK_WHAT, |_| ()).err().map(|_| Refusal::SignedIn)
+        }
         None => None,
     }
 }
@@ -352,8 +395,11 @@ pub fn placement_refusal(judged: &Option<Result<Judged, Refusal>>) -> Option<Ref
 pub fn placement_refusal_on(publication: &crate::signet::native_signer::Publication, judged: &Option<Result<Judged, Refusal>>) -> Option<Refusal> {
     match judged {
         Some(Err(why)) => Some(*why),
-        Some(Ok(j)) if j.seat == 0 => persona_bound::commit_at_on(publication, j.stamp, RECHECK_WHAT, |_| ()).err().map(|_| Refusal::SignedIn),
-        _ => None,
+        Some(Ok(j)) => {
+            let (_, stamp) = j.local.filter(|(seat, _)| *seat == 0)?;
+            persona_bound::commit_at_on(publication, stamp, RECHECK_WHAT, |_| ()).err().map(|_| Refusal::SignedIn)
+        }
+        None => None,
     }
 }
 
@@ -386,7 +432,7 @@ fn record(world: &mut World, judged: &Judged) -> bool {
         return false;
     }
     let (socket, setter) = (j.socket, j.setter.clone());
-    let seat = u8::try_from(j.seat).ok().filter(|s| *s < super::state::MAX_LOCAL_SEATS);
+    let seat = j.local.and_then(|(seat, _)| u8::try_from(seat).ok()).filter(|s| *s < super::state::MAX_LOCAL_SEATS);
     world.works.grow(at, |w| {
         match setter {
             Setter::Hand => {
@@ -569,6 +615,15 @@ pub struct KeystonesView {
 /// The Keystones step's view of the Work at row `at`, if it is in that step, for `viewer`: the raw key the window
 /// was opened with (`Holder::key`) and its local seat. With no viewer, no hand is shown.
 pub fn view(world: &World, at: usize, viewer: Option<(&WorkKey, usize)>) -> Option<KeystonesView> {
+    view_as(world, at, viewer.map(|(raw, seat)| (raw, Some(seat))))
+}
+
+/// [`view`] for a joiner as the persona the server verified for it (`None`: keyless, no hand is shown).
+pub fn view_joined(world: &World, at: usize, raw: Option<&WorkKey>) -> Option<KeystonesView> {
+    view_as(world, at, raw.map(|raw| (raw, None)))
+}
+
+fn view_as(world: &World, at: usize, viewer: Option<(&WorkKey, Option<usize>)>) -> Option<KeystonesView> {
     let w = world.works.get(at)?;
     let def = super::def::work(w.id)?;
     let count = in_keystones(def, w)?;

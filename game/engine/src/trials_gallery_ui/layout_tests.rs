@@ -291,6 +291,36 @@ fn frosted_hint_alone_cannot_open_a_card_or_play() {
 }
 
 #[test]
+fn reduce_motion_moves_the_focus_ring_without_resizing_cards() {
+    let mut rig = Rig::new(TABLET, true);
+    crate::egui_integration::set_reduce_motion(&rig.ctx, true);
+    let ring = |rig: &Rig| {
+        rig.out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.stroke.color == brand::STONE && r.stroke.width == 3.0 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("a visible keyboard focus ring")
+    };
+    rig.settle();
+    let first = ring(&rig);
+    assert_eq!(first.size(), vec2(CARD_W, CARD_H));
+    let title = rig.rect("First Light");
+    assert!(first.contains_rect(title));
+    rig.press(Key::ArrowRight);
+    let next = ring(&rig);
+    assert_eq!(next.size(), first.size());
+    assert!(next.left() > first.right());
+    assert_eq!(rig.rect("First Light"), title);
+    rig.press(Key::Enter);
+    assert!(rig.gallery.hero.is_some() && rig.actions.is_empty());
+}
+
+#[test]
 fn desktop_keeps_full_art_and_enter_opens_before_it_plays() {
     let mut rig = Rig::new(
         Screen {

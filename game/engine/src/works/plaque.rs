@@ -58,7 +58,7 @@ pub struct ThanksLine {
     pub hung: bool,
 }
 
-/// What the viewer may thank: persons on the deed list (never itself, never the unbound home credit or `Someone`)
+/// What the viewer may thank: the people on the deed list, a home player among them (never itself, never `Someone`)
 /// and the Work's parts, against the row's `rev`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Offer {
@@ -343,10 +343,16 @@ pub fn offer(world: &World, at: usize, giver: &WorkKey) -> Option<Offer> {
     }
     let mut to: Vec<(WorkKey, String)> = Vec::new();
     for (_, _, k) in &w.deeds {
-        if matches!(k, WorkKey::Npub(_)) && k != giver && !to.iter().any(|(t, _)| t == k) {
+        if *k != WorkKey::Someone && k != giver && !to.iter().any(|(t, _)| t == k) {
             to.push((k.clone(), label(world, w.place, k, Route::Local)));
         }
     }
+    // Named people first; then the home players, whoever is at seat 0 before the sofa seats.
+    to.sort_by_key(|(k, _)| match k {
+        WorkKey::Npub(_) => 0,
+        WorkKey::Seat(seat) => 2 + *seat,
+        WorkKey::Home | WorkKey::Someone => 1,
+    });
     // S9-9 carry-in — two people with one label stay told apart in the picker: "Bea (1)", "Bea (2)", in deed order.
     let labels: Vec<String> = to.iter().map(|(_, l)| l.clone()).collect();
     for (i, (_, l)) in to.iter_mut().enumerate() {

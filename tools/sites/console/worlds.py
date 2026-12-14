@@ -24,20 +24,31 @@ Entry schema (one per served world):
     updated_unix       — last write
 """
 
+import contextlib
 import io
 import json
+import logging
 import os
 import re
 import secrets
 import shutil
 import tarfile
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+try:
+    import fcntl
+except ImportError:  # Windows: the console is only ever served from Linux
+    fcntl = None
 
 import identity
 import studio  # _ALLOWED_EXT / _looks_like_image — reused so a published .axeworld
                 # can't smuggle a non-image (e.g. exhibits/x.html) into the exhibits
                 # dir that Caddy serves same-origin with the admin cookie (2026-09-27 audit).
+
+log = logging.getLogger("axenstax-console.worlds")
 
 _MANIFEST_VERSION = 1
 
@@ -170,6 +181,91 @@ def _meta_with_fresh_secret(meta_bytes: bytes) -> bytes:
     return json.dumps(meta).encode("utf-8")
 
 
+class WorldBusy(Exception):
+    """The world's files can't be read or replaced as one whole save right now."""
+
+
+# How long an export or a publish waits for the engine to finish a save.
+_SAVE_WAIT_SECS = 10.0
+
+# The server's entrypoint writes this when it puts published worlds in itself, between
+# stopping one engine and starting the next (`take_published` in entrypoint.sh).
+_TAKES_PUBLISHED = "takes-published"
+
+# One publish at a time: two would share a staging folder.
+_INSTALLING = threading.Lock()
+
+
+@contextlib.contextmanager
+def _between_saves(slot: Path):
+    """Hold the engine's save lock (`.<id>.lock` beside the world's folder, which each
+    save takes while it writes), so the engine is never part way through one. Keep it
+    short: a save that meets the lock fails and is tried again at the next autosave.
+
+    The lock file is never created here. The engine makes it at its first save, and one
+    made by this container's user could keep the engine out of its own. With no lock file,
+    or a volume that has no locks, carry on without it."""
+    fd = None
+    path = slot.parent / f".{slot.name}.lock"
+    try:
+        try:
+            fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            log.warning("%s can't be opened (%s); going on without it", path, e)
+        until = time.monotonic() + _SAVE_WAIT_SECS
+        while fd is not None and fcntl is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= until:
+                    raise WorldBusy("This world is being saved. Try again in a moment.") from None
+                time.sleep(0.05)
+            except OSError as e:
+                log.warning("%s can't be locked (%s); going on without it", path, e)
+                break
+        yield
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _check_whole(base: Path) -> None:
+    """Refuse a folder whose last save was cut short. With the engine's undo folder there,
+    its files are a mix of two saves; with a first save's sections still staged, they are
+    missing. The engine puts both right the next time it opens the world."""
+    if os.path.lexists(base / ".save-undo") or (
+        os.path.lexists(base / "chunks.new") and (base / "world.dat").is_file()
+    ):
+        raise WorldBusy(
+            "This world's last save was cut short. Start the game server once so it can "
+            "finish putting the world right, then try again."
+        )
+
+
+def _sync(path: Path) -> None:
+    """Make a file's contents, or a folder's names, durable."""
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _sync_tree(root: Path) -> None:
+    """Every file under `root`, then every folder, the deepest first."""
+    files, folders = [], []
+    for folder, _, names in os.walk(root):
+        folders.append(Path(folder))
+        files += [Path(folder) / name for name in names]
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        list(pool.map(_sync, files))
+    for folder in reversed(folders):
+        _sync(folder)
+
+
 def pack_world_dir(world_id: str) -> bytes | None:
     """Pack a served world's on-disk folder into `.axeworld` bytes — gzip(tar) of
     `world_meta.json` + `world.dat` + `chunks/*` + `exhibits/*`, the exact member
@@ -179,7 +275,10 @@ def pack_world_dir(world_id: str) -> bytes | None:
 
     Tar headers are normalised (uid/gid/mtime zeroed) so the archive is
     deterministic and leaks no host metadata. Only the four known member kinds are
-    included — nothing else in the folder travels."""
+    included — nothing else in the folder travels.
+
+    The files are read between two of the engine's saves and packed after it can save
+    again. Raises `WorldBusy` when they can't be read as one whole save."""
     if not is_valid_world_id(world_id):
         return None
     base = world_slot_dir(world_id)
@@ -193,8 +292,9 @@ def pack_world_dir(world_id: str) -> bytes | None:
         ti.mode = 0o644
         return ti
 
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+    members: list[tuple[str, bytes]] = []
+    with _between_saves(base):
+        _check_whole(base)
         meta_path = base / "world_meta.json"
         if meta_path.is_file():
             # An export is a share: strip the host-only PoP secret.
@@ -202,12 +302,10 @@ def pack_world_dir(world_id: str) -> bytes | None:
                 meta_bytes = _meta_without_secret(meta_path.read_bytes())
             except (ValueError, UnicodeDecodeError):
                 return None
-            ti = _norm(tarfile.TarInfo("world_meta.json"))
-            ti.size = len(meta_bytes)
-            tf.addfile(ti, io.BytesIO(meta_bytes))
+            members.append(("world_meta.json", meta_bytes))
         dat_path = base / "world.dat"
         if dat_path.is_file():
-            tf.add(dat_path, arcname="world.dat", filter=_norm)
+            members.append(("world.dat", dat_path.read_bytes()))
         for sub in ("chunks", "exhibits"):
             d = base / sub
             if d.is_dir():
@@ -217,7 +315,14 @@ def pack_world_dir(world_id: str) -> bytes | None:
                     # Skip a rogue oversized exhibit file rather than stream it out.
                     if sub == "exhibits" and f.stat().st_size > _MAX_EXHIBIT_IMAGE_BYTES:
                         continue
-                    tf.add(f, arcname=f"{sub}/{f.name}", filter=_norm)
+                    members.append((f"{sub}/{f.name}", f.read_bytes()))
+
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+        for name, data in members:
+            ti = _norm(tarfile.TarInfo(name))
+            ti.size = len(data)
+            tf.addfile(ti, io.BytesIO(data))
     return buf.getvalue()
 
 
@@ -275,15 +380,25 @@ def _extract_axeworld_members(blob: bytes) -> dict[str, bytes]:
 
 
 def install_published_world(world_id: str, axeworld_bytes: bytes) -> tuple[bool, str | None]:
+    """`_install`, one at a time."""
+    with _INSTALLING:
+        return _install(world_id, axeworld_bytes)
+
+
+def _install(world_id: str, axeworld_bytes: bytes) -> tuple[bool, str | None]:
     """Unpack a published `.axeworld` into the served-world slot `<worlds>/<id>/`,
     replacing its contents (build spec §1, §7C). Only the known member kinds are
     written; a world is rejected unless it carries both `world_meta.json` and
     `world.dat`. The swap is two atomic renames (old → .bak, staging → slot) so the
-    slot is never half-written. Returns (True, None) on success, else (False, err).
+    slot is never half-written. Every staged file and folder is made durable before the
+    swap, which runs between two of the engine's saves, and the old copy goes only once
+    the swap itself is durable: an error before that puts it back. Returns (True, None) on
+    success, else (False, err).
 
-    The caller drops the `restart` sentinel so the entrypoint cycles the engine
-    onto the new content; the autosave-vs-swap timing on a *running* engine is a
-    live-systems detail validated at playtest (build spec §9)."""
+    The swap is the entrypoint's where it says it makes it (`_TAKES_PUBLISHED`): a running
+    engine saves as it stops, and would write the old world over one swapped in here. The
+    world is then left whole as `<id>.published`. The caller drops the `restart` sentinel
+    either way. With an older server image the swap is made here, as before."""
     if not is_valid_world_id(world_id):
         return False, "bad-world-id"
     try:
@@ -310,17 +425,50 @@ def install_published_world(world_id: str, axeworld_bytes: bytes) -> tuple[bool,
     staging = parent / f"{world_id}.incoming"
     backup = parent / f"{world_id}.bak"
 
-    shutil.rmtree(staging, ignore_errors=True)
-    staging.mkdir(parents=True, exist_ok=True)
-    for rel, data in members.items():
-        dest = staging / rel
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(data)
-
-    shutil.rmtree(backup, ignore_errors=True)
-    if slot.exists():
-        os.replace(slot, backup)
-    os.replace(staging, slot)
+    try:
+        # A swap cut short between its two renames left the world only as the backup.
+        if not slot.exists() and backup.exists():
+            os.replace(backup, slot)
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+        for rel, data in members.items():
+            dest = staging / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(data)
+        _sync_tree(staging)
+        if (identity.identity_dir() / _TAKES_PUBLISHED).exists():
+            # One still waiting is replaced by renames, so a start never finds half a world.
+            published = parent / f"{world_id}.published"
+            superseded = parent / f"{world_id}.superseded"
+            shutil.rmtree(superseded, ignore_errors=True)
+            if published.exists():
+                os.replace(published, superseded)
+            try:
+                os.replace(staging, published)
+            except OSError:
+                if superseded.exists():
+                    os.replace(superseded, published)
+                raise
+            _sync(parent)
+            shutil.rmtree(superseded, ignore_errors=True)
+            return True, None
+        with _between_saves(slot):
+            shutil.rmtree(backup, ignore_errors=True)
+            had_old = slot.exists()
+            try:
+                if had_old:
+                    os.replace(slot, backup)
+                os.replace(staging, slot)
+                _sync(parent)
+            except OSError:
+                if slot.exists() and (backup.exists() or not had_old):
+                    os.replace(slot, staging)
+                if had_old and not slot.exists():
+                    os.replace(backup, slot)
+                raise
+    except (OSError, WorldBusy) as e:
+        shutil.rmtree(staging, ignore_errors=True)
+        return False, f"not installed, and the world that was there is unchanged: {e}"
     shutil.rmtree(backup, ignore_errors=True)
     return True, None
 

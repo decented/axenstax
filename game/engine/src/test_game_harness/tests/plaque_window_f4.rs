@@ -65,6 +65,8 @@ fn game_harness_a_seat_shown_one_design_is_not_sold_another_built_over_the_plaqu
     assert_ne!(crate::plan::marker(&wa), crate::plan::marker(&wb), "two designs");
     assert_eq!((&wa.name, &a.name), (&wb.name, &b.name), "that draw the same two-word name");
 
+    // Signed in: a signed-out screen shows every Plan's name as "Plan", and this leg reads the lineage's names.
+    let _signed_in = crate::save::signed_in_as(Some(&nostr::Keys::generate().public_key().to_hex()));
     // The pointer leg (seat 0): the window drawn for A, B finished over the plaque before the click.
     let mut hg = boot("click-swap", LocalRouting::Standalone);
     let (cell, _) = plaque_ahead(&mut hg, 0, &a);

@@ -1,11 +1,11 @@
 //! Tier 3 S9-3 — choosing a Great Work at a Foundation Stone, and abandoning it (Spec W §3.3, plan §S9-3
 //! "works/pick.rs").
 //!
-//! A pick is made at a LOCAL seat only (owner calls 10 and 11: no joined seat places a Foundation Stone in S9, and
-//! a dedicated server has no local seat, so it cannot start a Work). [`pick`] checks the site and inserts the row
+//! A pick is made by one of the place's people, at a local seat ([`commit_local`]) or a joined one (the server's
+//! `works_view`, so a dedicated server with no local seat can start a Work too). [`pick`] checks the site and inserts the row
 //! in one call on one borrow of the world, with the row's whole reservation (`Works::pick`); sets the home credit
-//! (`home_as`) to the picking persona when it is proven and is the world's owner (or the world has none), never to
-//! the saved owner alone; and records
+//! (`home_as`) to the picking persona when it is proven at a local seat and is the world's owner (or the world has
+//! none), never to the saved owner alone and never to a joiner; and records
 //! "Chose it" for the participant. [`commit_local`] is the window's way in: it re-reads the Work at the stone
 //! inside `persona_bound::commit_at`, so a sign-in change or a row that moved since the window opened refuses.
 //!
@@ -44,11 +44,27 @@ pub fn asleep() -> bool {
     crate::hosted_server::is_no_lend()
 }
 
-/// Who picks: a local seat's raw key (`keys::local`) and its standing key (`AuthorKey::Local(seat)`).
+/// Who acts: a local seat's raw key (`keys::local`) and its standing key (`AuthorKey::Local(seat)`), or a joiner's
+/// verified persona as both (`keys::joiner`, `AuthorKey::Npub`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Actor {
     pub key: WorkKey,
     pub standing: AuthorKey,
+}
+
+impl Actor {
+    /// A joiner, as the key the server verified for it. A keyless joiner is nobody.
+    pub fn joiner(verified: Option<[u8; 32]>) -> Option<Actor> {
+        let key = keys::joiner(verified)?;
+        let WorkKey::Npub(npub) = &key else { return None };
+        let standing = AuthorKey::Npub(npub.clone());
+        Some(Actor { key, standing })
+    }
+
+    /// Does the actor sit at this machine? Only then may its persona take the home credit.
+    pub const fn at_home(&self) -> bool {
+        matches!(self.standing, AuthorKey::Local(_))
+    }
 }
 
 /// Why a pick was not made.
@@ -80,6 +96,14 @@ impl PickRefusal {
             PickRefusal::LookAgain => LOOK_AGAIN,
         }
     }
+
+    /// [`Self::line`] for a pick of Work `id`: a site's refusal says that Work's own measure.
+    pub fn line_for(self, id: u8) -> &'static str {
+        match self {
+            PickRefusal::Site(why) => why.line_for(id),
+            why => why.line(),
+        }
+    }
 }
 
 /// What is picked, where, and when.
@@ -97,8 +121,8 @@ pub struct Request {
     pub day: u32,
 }
 
-/// Choose Work `req.id` at the Foundation Stone at `req.stone`, for a local seat `actor`. Checks the site and
-/// inserts the row in one call: `home_as` is the actor's own persona when it has one (seat 0, proven at this moment)
+/// Choose Work `req.id` at the Foundation Stone at `req.stone`, for `actor`. Checks the site and inserts the row in
+/// one call: `home_as` is a local actor's own persona when it has one (seat 0, proven at this moment)
 /// and the world has no owner or that persona IS the owner, else unbound ([`keys::home_for`]); "Chose it" is
 /// recorded once, for the participant. Returns the row's index.
 pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Request) -> Result<usize, PickRefusal> {
@@ -114,7 +138,8 @@ pub fn pick(world: &mut World, registry: &BlockRegistry, actor: &Actor, req: &Re
     let mut row = SavedWork::chosen(id, site.place, site.incarnation, stone, tick, day);
     // Only a persona proven at this moment binds the home credit, and on an owned world only the owner itself: the
     // saved owner alone binds nothing (owner-path fix; `keys::home_for`).
-    row.home_as = keys::home_for(owner.as_deref(), &actor.key).map(WorkKey::Npub);
+    // A joiner is its own npub and never the home credit, whoever owns the world.
+    row.home_as = keys::home_for(owner.as_deref(), &actor.key).filter(|_| actor.at_home()).map(WorkKey::Npub);
     if let Some(who) = keys::participant(&row, &actor.key) {
         row.deeds.push((DEED_CHOSE, 0, who));
     }

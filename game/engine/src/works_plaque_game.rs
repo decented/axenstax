@@ -3,8 +3,7 @@
 //! leaving a thanks or a garland, arming a Ribbon and hanging it with the next place-use, the waiting-thanks light,
 //! and opening the window for each local seat present on raising day.
 //!
-//! Only a local seat opens it. A joined seat is told "Great Works are raised on the host's own screen for now."
-//! (`works::joined_use_refusal`) until S9-9.
+//! Only a local seat opens it. A joined seat's window is `works_join_game`'s.
 
 use crate::places::state::Cell;
 use crate::works::holder::Holder;
@@ -22,6 +21,8 @@ pub struct PlaqueWindow {
     /// Opened on raising day (S9-9 carry-in): it stays while the seat is within the Raise's reach of the stone
     /// (`raise::HOLD_REACH`, the rule it was opened by), not the ordinary container reach of the plaque.
     pub raising_day: bool,
+    /// A Library's plaque, its shelf open in the window (`works_shelf_game`).
+    pub shelf: bool,
 }
 
 /// What a seat sees after hanging a Ribbon, and what it is told when it arms one.
@@ -50,7 +51,7 @@ impl GameState {
         self.works_windows.openings = self.works_windows.openings.wrapping_add(1);
         let holder = Holder::open(&self.world, pidx, stone, self.works_windows.openings, self.works_windows.visit);
         self.players[pidx].armed_ribbon = None;
-        self.players[pidx].open_work_plaque = Some(Box::new(PlaqueWindow { holder, plaque: cell, note: None, raising_day }));
+        self.players[pidx].open_work_plaque = Some(Box::new(PlaqueWindow { holder, plaque: cell, note: None, raising_day, shelf: false }));
         if pidx == 0 {
             self.release_cursor();
         }
@@ -83,15 +84,29 @@ impl GameState {
             self.close_work_plaque(pidx);
             return;
         }
-        let Some(win) = self.players[pidx].open_work_plaque.as_ref().map(|w| (**w).clone()) else { return };
+        let Some(mut win) = self.players[pidx].open_work_plaque.as_ref().map(|w| (**w).clone()) else { return };
+        if win.shelf {
+            return self.draw_local_shelf(pidx, win.plaque, win.note, viewport);
+        }
         let Some(at) = plaque::at_plaque(&self.world, win.plaque) else { return };
         let viewer = self.plaque_viewer(pidx, at);
         let Some(body) = plaque::view_body(&self.world, at, viewer.as_ref(), Route::Local) else { return };
-        let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, win.note);
+        // A press is judged against the Work as it is drawn here, not as it was at the opening: raising day opens a
+        // window for every seat at once, and one seat's thanks changes the Work under the others' windows.
+        win.holder.rev = self.world.works.rev(at);
+        let (x, y, z) = win.plaque;
+        let guide = self.work_guide(pidx, crate::works_wire::WorkTarget::Plaque([x, y, z]));
+        let outcome = crate::works_plaque_ui::draw_plaque_ui(&self.renderer.egui.ctx, viewport, pidx, &body, win.note, guide.as_ref());
         let note = match outcome {
             PlaqueOutcome::InProgress => return,
             PlaqueOutcome::Closed => {
                 self.close_work_plaque(pidx);
+                return;
+            }
+            PlaqueOutcome::Shelf => {
+                if let Some(w) = self.players[pidx].open_work_plaque.as_mut() {
+                    (w.shelf, w.note) = (true, None);
+                }
                 return;
             }
             PlaqueOutcome::Thank { to, part } => {

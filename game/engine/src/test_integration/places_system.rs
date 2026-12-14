@@ -429,6 +429,65 @@ fn a_commons_stone_lifts_the_target_of_a_column_the_life_term_leaves_at_nothing(
 
 // ── Food, on a real world ───────────────────────────────────────────────
 
+/// Same 64 beds, supplies and animals. Change only the planting, then
+/// remove all of one crop. Compare the authority's readings at the same
+/// point in time, before the tide has eased the need for Food.
+#[test]
+fn a_mixed_field_can_lose_its_wheat_and_still_feed_a_steady_place() {
+    use crate::blight::{self, CropKind};
+    use crate::places::{capacity, land::Land, step::StepReads};
+
+    let mut h = host(2);
+    grass(&mut h, 2..=2, 2..=2);
+    place_hearth(&mut h.server.world, (40, 64, 40), &FOUNDER).unwrap();
+    h.set_block(40, 64, 44, block::CAMPFIRE);
+    h.insert_chest_with(44, 64, 44, &[ItemStack::new_material(MaterialId::Bread, 3)]);
+    h.set_block(46, 64, 46, block::FEAST_MARKER);
+    for kind in [MobType::Cow, MobType::Cow, MobType::Sheep, MobType::Sheep] {
+        crate::entity::spawn_mob(&mut h.server.ecs, kind, Vec3::new(42.5, 65.0, 44.5));
+    }
+    let need = need_effs(Some(Land::Mixed), 2, 0);
+    assert_eq!(need[0], 12);
+    let mut memo = NaturalCache::default();
+    let mut read = |h: &TestHost| {
+        let mut reads = reads_of(h, &mut memo, &h.server.ecs);
+        let col = reads.read_column(2, 2).unwrap();
+        let (capacity, gaps) = capacity::count(&[col], &reads.count_reads(KEY));
+        assert!(gaps.kitchen && gaps.feast && gaps.animal_kinds == 2);
+        let crops = crate::growth::collect_crop_positions(&h.server.world);
+        let fields = blight::find_monocultures(&h.server.world, &crops);
+        (supplies(&capacity, &need)[0], fields.dominant_at(32, 33))
+    };
+    for x in 32..48 {
+        for z in 33..37 {
+            h.set_block(x, 63, z, block::TILLED_SOIL);
+            h.set_block(x, 64, z, block::WHEAT_STAGE_3);
+        }
+    }
+    assert_eq!(read(&h), (8, Some(CropKind::Wheat)));
+    for x in 32..38 {
+        h.set_block(x, 64, 34, block::CARROT_STAGE_3);
+    }
+    assert_eq!(read(&h), (8, Some(CropKind::Wheat)), "58 of 64 is still over nine tenths");
+    h.set_block(38, 64, 34, block::CARROT_STAGE_3);
+    assert_eq!(read(&h), (8, None), "57 of 64 is below nine tenths");
+    for x in 32..48 {
+        h.set_block(x, 64, 34, block::CARROT_STAGE_3);
+        h.set_block(x, 64, 35, block::POTATO_STAGE_3);
+        h.set_block(x, 64, 36, block::CORN_STAGE_3);
+    }
+    assert_eq!(read(&h), (14, None));
+    for x in 32..48 {
+        blight::blight_cell(&mut h.server.world, x, 64, 33, CropKind::Wheat);
+    }
+    assert_eq!(read(&h), (need[0], None), "three food crops still meet the need");
+    for x in 32..48 {
+        h.set_block(x, 64, 33, block::AIR);
+        h.set_block(x, 64, 33, block::WHEAT_STAGE_0);
+    }
+    assert_eq!(read(&h), (14, None), "young plants count again");
+}
+
 #[test]
 fn a_farm_of_three_crop_kinds_and_two_animal_kinds_gives_food_eight_and_the_rung_turns_when_the_place_is_alive() {
     let mut h = host(1); // Sprint

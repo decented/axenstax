@@ -1647,6 +1647,46 @@ fn game_harness_free_placement_with_auto_refill_standalone() {
         Some("Wood is plentiful here: placing it uses none of yours."));
 }
 
+/// One stance, two adjacent floor faces. Read the actual words before
+/// each press, then check what the placement did to both bag and cell.
+#[test]
+#[ignore = "needs a GPU adapter for the block atlas"]
+fn game_harness_boundary_hint_matches_actual_placement_on_both_sides() {
+    for routing in both_routings() {
+        let (mut hg, feet) = boot(&format!("boundary-{routing:?}"), routing);
+        let hearth = [feet[0], feet[1], feet[2] - 3];
+        hold(&mut hg, 0, hearth_stack(1));
+        place_hearth_by_click(&mut hg, 0, hearth);
+        let key = key_of(hearth);
+        let edge = (key.cx + crate::places::state::FOOTPRINT as i32 / 2 + 1) * crate::chunk::CHUNK_SIZE as i32;
+        stand_on_pad(&mut hg, 0, [edge - 1, feet[1], feet[2]]);
+        hg.state.show_objective = false;
+        hg.state.input.cursor_captured = true;
+        hold(&mut hg, 0, ItemStack::new_block(block::OAK_PLANKS, 3));
+        for (x, free, line) in [
+            (edge, false, "Placing here uses one block"),
+            (edge - 1, true, "Placing here uses no blocks"),
+        ] {
+            pin(&mut hg, key, true);
+            hg.state.world.places.places.get_mut(&key).unwrap().rungs[1] =
+                RungState { progress: FULL, plentiful: true };
+            let at = [x, feet[1], feet[2] - 3];
+            hg.state.players[0].place_cooldown = 0;
+            hg.state.toast = None;
+            aim_floor(&mut hg, 0, at);
+            hg.frames(3);
+            assert!(shown_at(&hg, line).is_some(), "{routing:?} at {at:?}, painted {:?}", painted(&hg));
+            assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()), None);
+            assert_eq!(held_count(&hg, 0), Some(if free { 2 } else { 3 }));
+            use_press(&mut hg, 0);
+            assert_eq!(block_at(&hg, at), block::OAK_PLANKS);
+            assert_eq!(hg.state.world.is_free_cell(at[0], at[1], at[2]), free);
+            assert_eq!(held_count(&hg, 0), Some(2));
+            assert_eq!(hg.state.place_edges.free_note(0, web_time::Instant::now()).is_some(), free);
+        }
+    }
+}
+
 fn hamlet_for_quiet_nights(hg: &mut HeadlessGame, hearth: [i32; 3]) {
     let key = key_of(hearth);
     pin(hg, key, true);
@@ -2412,6 +2452,102 @@ fn game_harness_a_mirror_joiners_click_on_a_job_below_the_ask_rows_toggles_it_on
 /// not the empty line and not "Anyone can tick one off"; its picker does not open and nothing is sent. With
 /// eight jobs it does not show "Take a job off to add another", and a click on a job sends nothing. The
 /// session stays.
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_modal_seat_does_not_drop_on_its_controllers_down_press() {
+    let (mut hg, [x, y, z]) = boot("dispenser-no-drop", LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    hg.state.gamepad = crate::gamepad::GamepadSystem::offline_for_test();
+    let _ = pad(&mut hg);
+    let cell = [x + 2, y, z - 2];
+    hg.state.world.set_block(cell[0], cell[1], cell[2], block::DISPENSER);
+    aim_block(&mut hg, 1, cell);
+    use_press(&mut hg, 1);
+    assert_eq!(hg.state.players[1].open_dispenser, Some((cell[0], cell[1], cell[2])));
+    hold(&mut hg, 1, ItemStack::new_block(block::COBBLESTONE, 4));
+    hg.state.gamepad.button_for_test(0, gilrs::Button::DPadDown, true);
+    hg.frames(1);
+    assert_eq!(held_count(&hg, 1), Some(4));
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_chest_controller_opens_transfers_and_closes_on_its_own_seat() {
+    let (mut hg, [x, y, z]) = boot("chest-controller", LocalRouting::Standalone);
+    add_seat_1(&mut hg);
+    hg.state.gamepad = crate::gamepad::GamepadSystem::offline_for_test();
+    let _ = pad(&mut hg);
+    let cell = [x + 2, y, z - 2];
+    let key = (cell[0], cell[1], cell[2]);
+    hg.state.world.set_block(key.0, key.1, key.2, block::CHEST);
+    let mut chest = crate::chest::ChestData::new();
+    chest.slots[0] = Some(ItemStack::new_block(block::OAK_PLANKS, 7));
+    hg.state.world.insert_chest(key, chest);
+    aim_block(&mut hg, 1, cell);
+    use_press(&mut hg, 1);
+    hg.frames(5);
+    assert_eq!(hg.state.players[1].open_chest, Some(key));
+    assert!(hg.state.players[0].open_chest.is_none());
+
+    hg.state.gamepad.press_a_for_test(0);
+    hg.frames(1);
+    hg.state.gamepad.release_a_for_test(0);
+    hg.frames(1);
+    assert!(hg.state.world.chest_at(key).unwrap().slots[0].is_none());
+    assert_eq!(held_count(&hg, 1), Some(7));
+    assert!(held_count(&hg, 0).is_none());
+    hg.state.gamepad.press_b_for_test(0);
+    hg.frames(1);
+    assert!(hg.state.players[1].open_chest.is_none());
+    assert!(!hg.state.players[1].crafting_ui.open);
+    assert_eq!(held_count(&hg, 1), Some(7));
+}
+
+#[test]
+#[ignore = "needs a GPU adapter"]
+fn game_harness_the_site_board_owns_its_controllers_scroll_and_back() {
+    let (mut hg, [x, y, z]) = boot("board-controller", LocalRouting::Standalone);
+    let board = [x, y, z - 2];
+    board_in_place(&mut hg.state.world, board, 8, key_of(board), [0; 3], 0);
+    open_board(&mut hg, board);
+    add_seat_1(&mut hg);
+    hg.state.p1_gamepad = Some(0);
+    hg.state.gamepad = crate::gamepad::GamepadSystem::offline_for_test();
+    hg.state.gamepad.pad_for_test(0);
+    hg.state.gamepad.pad_for_test(1);
+    hold(&mut hg, 0, ItemStack::new_block(block::COBBLESTONE, 4));
+
+    hg.state.gamepad.button_for_test(0, gilrs::Button::DPadDown, true);
+    hg.frames(1);
+    assert_eq!(held_count(&hg, 0), Some(4), "scrolling cannot drop a block");
+
+    let cell = (board[0], board[1], board[2]);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::DPadDown, false);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::North, true);
+    hg.frames(1);
+    hg.state.gamepad.button_for_test(0, gilrs::Button::North, false);
+    hg.frames(24);
+    hg.state.gamepad.press_a_for_test(1);
+    hg.frames(1);
+    assert!(hg.state.world.site_boards[&cell].tasks.iter().all(|task| !task.done));
+    hg.state.gamepad.release_a_for_test(1);
+    hg.state.gamepad.press_a_for_test(0);
+    hg.frames(1);
+    let tasks = &hg.state.world.site_boards[&cell].tasks;
+    assert!(tasks[0].done, "the board's controller ticks its selected job");
+    assert!(tasks[1..].iter().all(|task| !task.done));
+    hg.state.gamepad.release_a_for_test(0);
+
+    hg.state.gamepad.press_b_for_test(1);
+    hg.frames(1);
+    assert!(hg.state.players[0].open_site_board.is_some(), "another seat cannot close the board");
+    hg.state.gamepad.press_b_for_test(0);
+    hg.frames(1);
+    assert!(hg.state.players[0].open_site_board.is_none());
+    assert!(!hg.state.players[0].crafting_ui.open, "one Back press closes just the board");
+    assert_eq!(held_count(&hg, 0), Some(4));
+}
+
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
 fn game_harness_a_strict_seats_board_is_read_only_and_its_session_stays() {

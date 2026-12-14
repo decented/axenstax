@@ -18,20 +18,23 @@ Click **Create Your First World** (or **+** if you already have worlds). The Cre
 - **World name** — display name. Leave blank for "New World 1, 2, …" auto-naming.
 - **Seed** — optional. Determines world layout (terrain, ores, village placement). Blank = random.
 - **Game mode** — **Survival** (default) or **Creative**. See **[Game Modes](game-modes.md)**.
+- **Pace** — how fast the world's [places](places.md) change: **Sprint** (an evening), **Steady** (a few weeks of evenings, the default) or **Saga** (months). **You cannot change it after creating the world**, so pick the one that suits how you'll play. Creative and Blank Canvas worlds don't ask, because they have no turn: a [Hearth](the-hearth.md) there is an ordinary block.
 
 Click **Create & Play**. The world generates, the menu closes, and you spawn in.
 
-> Your typed seed is honoured — numeric or text (Minecraft-style hashing) — and drives real terrain generation, saved per world so re-entering a world always regenerates the same terrain from its own seed.
+On Normal terrain you can type a numeric or text seed. The world keeps it when saved.
+
+**[Millrace Crossing](millrace-crossing.md)** is an optional Survival start with a fixed landscape and starting point. Choose it to begin beside a broken bridge, a water wheel and a fishing landing. Switching back to Normal before you create the world brings back any seed you typed.
 
 ## The Spawn dropdown
 
-Above the world list. **Applies to whichever world you load next**, including a fresh Create. It's a per-session pick — survives world-list refreshes but resets to Default the next time the app starts.
+Above the world list. Applies to the next world you load. A new Millrace Crossing always starts at the bridge. It's a per-session pick — survives world-list refreshes but resets to Default the next time the app starts.
 
 Nine options:
 
 | Option | Behaviour |
 |---|---|
-| **Default (saved position)** | No override. Existing worlds: spawn at your saved position. New worlds: spawn at world origin (0, surface, 0). |
+| **Default (saved position)** | No override. Existing worlds: spawn at your saved position. New worlds start on clear ground near the world’s chosen spawn. |
 | **Near a village** | Search outward for the nearest village anchor (within ~32 grid cells / ~1 km). Teleport there. |
 | **Wilderness (no village in cell)** | Search outward for a grid cell that has no village in it. Plain wilderness drop. |
 | **In open plains** | Search for a Plains-biome tile. |
@@ -102,7 +105,7 @@ Click **Delete** on a world card → a box asks "Are you sure you want to delete
 ## Hosting + joining (multiplayer)
 
 - **Host** on any world card opens it for LAN play. Other players on the same network see it in their world list under a "remote" badge.
-- **Join Direct** in the menu lets you connect to a friend's IP address.
+- **Play together** on the first screen has **Join a game**, which lists games on your network and takes a room code, or the address of a [dedicated server](keeps.md#a-dedicated-server).
 - **Host online** opens the world to a friend in another house, by invite — a different
   setup from LAN. See **[Play with a friend online](play-with-a-friend-online.md)**.
 

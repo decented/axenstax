@@ -745,12 +745,12 @@ pub const GAS_WORKS: BlockId = 388;
 /// Construction Anchor's item name). Crafted from 4 cobblestone round a Blueprint Paper
 /// (`crafting::WORK_STONE_PATTERN`); from S9-3 a member of a Town uses it to choose a Work. Keyed by its
 /// cell (`places::protect::is_cell_keyed`, through `works::is_work_keyed`): blast-proof, never pushed,
-/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. No joined seat
-/// places one in S9 (`works::joined_placement_refusal`, `EditRefusal::WorkLater`).
+/// never lit. Stone and plaque layers (the atlas is full). Solid, pickaxe, drops itself. A keyless joiner
+/// places none (`works::joined_placement_refusal`, `hosted_server::works_edit`).
 pub const WORK_STONE: BlockId = 389;
 /// A Keystone (`WORK_KEYSTONE`): 4 cobblestone, any dye and a gem or copper ingot
 /// (`crafting::WORK_KEYSTONE_PATTERN`). From S9-5 it is set in a Work's socket. Keyed by its cell, so it
-/// never moves; sandstone layers. Solid, pickaxe, drops itself. No joined seat places one in S9.
+/// never moves; sandstone layers. Solid, pickaxe, drops itself. A keyless joiner places none.
 pub const WORK_KEYSTONE: BlockId = 390;
 /// The Work Plaque: written only by the authority when a Work is raised (S9-7). Never an item
 /// (`works::never_an_item`): it drops nothing, is never given, picked, captured, stamped or copied,
@@ -859,6 +859,13 @@ pub fn species_for_sapling(id: BlockId) -> Option<WoodSpecies> {
         SAPLING_RUBBER => WoodSpecies::Rubber,
         _ => return None,
     })
+}
+
+/// Does this block fall when nothing holds it up? The registry's `gravity` flag as a plain
+/// function of the id, for the counter each chunk keeps (`Chunk::has_falling`). A new falling block
+/// goes in both; `falling_blocks::tests::the_chunk_counter_knows_every_gravity_block` compares them.
+pub const fn falls(id: BlockId) -> bool {
+    matches!(id, SAND | GRAVEL)
 }
 
 /// Is this a planted-sapling block?
@@ -1882,6 +1889,9 @@ pub struct BlockRegistry {
     /// occlusion and gameplay still read `transparent` as authored. Set per
     /// client from the graphics settings; false on a server.
     leaves_fast: bool,
+    /// Local mesh preference only (Spec 03 §4.4). Servers and unconfigured
+    /// renderers keep the inexpensive, unshaded path.
+    contact_shading: bool,
 }
 
 impl BlockRegistry {
@@ -3741,7 +3751,7 @@ impl BlockRegistry {
             tex_top: TEX_BANNER_RED, tex_bottom: TEX_BANNER_RED, tex_side: TEX_BANNER_RED,
         });
 
-        Self { blocks, leaves_fast: false }
+        Self { blocks, leaves_fast: false, contact_shading: false }
     }
 
     /// What an item-stack is dropped when this block is mined. Most blocks
@@ -4020,6 +4030,15 @@ impl BlockRegistry {
     /// Is "Leaves: Fast" on?
     pub fn leaves_fast(&self) -> bool {
         self.leaves_fast
+    }
+
+    /// Changing these corner values requires a remesh, like Leaves: Fast.
+    pub fn set_contact_shading(&mut self, on: bool) {
+        self.contact_shading = on;
+    }
+
+    pub fn contact_shading(&self) -> bool {
+        self.contact_shading
     }
 
     /// Does this block take the transparent mesh pass? `transparent`, except

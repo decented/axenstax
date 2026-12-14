@@ -78,6 +78,9 @@ mod blimp; // Tier 3 S8b P1 — a joiner places and recovers a blimp.
 mod feast; // Living world S3 — the authority's half of the Feast.
 mod strike; // Tier 3 S2 B1 — the authority's half of a joiner's hand strike (a keg's fuse, a flame).
 mod hearth_view; // Tier 3 S1 — the authority's half of the private Hearth window (packet 82).
+pub(crate) mod works_edit; // A joiner's Foundation Stone and Keystone: the rules, the refund and the notice.
+mod works_shelf; // A Library's shelf (packet 85): what a joined seat sees there, and a drawing taken down.
+mod works_stone; // The joined Foundation Stone window: choosing a Work and starting a stage.
 mod works_view; // Tier 3 S9-9 — the authority's half of the joined Great Works window (packet 85) and `ItemAction::Work`.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg(not(target_arch = "wasm32"))]
@@ -148,7 +151,11 @@ mod c3d_door_tests;
 #[cfg(test)]
 mod bed_tests; // Playtest 12-01 (P3): a joiner's two-cell bed, both modes.
 #[cfg(test)]
-mod works_join_tests; // Tier 3 S9-1: no joined seat sets a Foundation Stone or Keystone, nor places a Work Plaque or Ribbon.
+mod works_join_tests; // Tier 3 S9-1: no keyless seat sets a Foundation Stone or Keystone; none places a Work Plaque or Ribbon.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod library_shelf_tests; // Spec W §3.7a: a joined seat looks, copies, leaves and takes down at a Library, end to end.
+#[cfg(test)]
+mod works_founders_away_tests; // A signed-in newcomer begins and raises a Work with the founder away, in both modes.
 #[cfg(test)]
 mod works_wire_tests; // Tier 3 S9-9 piece 1: packet 85 and `ItemAction::Work` in both modes.
 #[cfg(test)]
@@ -271,6 +278,13 @@ pub enum HostWorld {
     /// server for each tick (`sim_lend::LentSim`): one world, one simulation,
     /// and joiners are diffed from the host's real world and entities.
     Lent,
+}
+
+/// Does a server started so run its world without its owner, saving it itself? A dedicated server and a Keep do: they
+/// own the world and have no local seat. A lending host, `--solo-hosted` and a `--no-lend` host end with the player's
+/// own game, and a browser runs no such server.
+const fn stays_on_without_its_owner(host_world: HostWorld, num_local_players: usize) -> bool {
+    cfg!(not(target_arch = "wasm32")) && matches!(host_world, HostWorld::Owned) && num_local_players == 0
 }
 
 /// `--no-lend`: the one-release escape hatch back to a host whose embedded
@@ -1224,6 +1238,10 @@ impl HostedServer {
         // two-world host's two worlds: its keep sleeps. Set before the load generates any column.
         if host_world == HostWorld::Owned && num_local_players > 0 {
             server.world.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
+        }
+        // W15 — a Library is begun only in a world that stays on without its owner, and only the server knows it does.
+        if stays_on_without_its_owner(host_world, num_local_players) {
+            server.world.works.set_always_on();
         }
         match host_world {
             // A world on disk that fails to load is refused here — before the
@@ -5236,7 +5254,11 @@ impl HostedServer {
         self.server.sync_places_creative();
         let closed_before_fill = self.process_inbound_packets();
         self.reap_slots(&closed_before_fill);
+        #[cfg(test)]
+        crate::tick_laps::lap("inbound");
         self.server.tick();
+        #[cfg(test)]
+        crate::tick_laps::lap("simulation");
         // Death-drops phase 2b — deliver this tick's server-side pickup
         // grants to the players who earned them. Per-connection (never
         // broadcast: the stack belongs to one inventory); the item's
@@ -5274,6 +5296,8 @@ impl HostedServer {
         self.push_open_packs();
         #[cfg(not(target_arch = "wasm32"))]
         self.push_open_quests();
+        #[cfg(test)]
+        crate::tick_laps::lap("joiner events");
         self.server_tick += 1;
         self.broadcast_state();
         // Tier 3 S6b-1 — joined seats' Plan reads: rechecks, preparation, heads and chunks under the host's
@@ -6713,7 +6737,7 @@ impl HostedServer {
                         if !self.handshake_done[i] || self.disconnected[i] {
                             continue;
                         }
-                        // A read (16 bytes) or a chunk's ack (6 bytes): told apart by length (trailing bytes refused).
+                        // A read (17 or 49 bytes), a chunk's ack (6) or a cancel (4): told apart by length (trailing bytes refused).
                         if let Ok(req) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyRequest>(payload) {
                             self.handle_plan_body_request(i, &req);
                         } else if let Ok(ack) = protocol::safe_deserialize::<crate::plan_body_wire::PlanBodyAck>(payload) {
@@ -6960,6 +6984,13 @@ impl HostedServer {
             if remote && why == EditRefusal::NoRoom && !claim {
                 self.refund_refused_bed(i, bc, tag.as_ref(), edit_hand, slot);
             }
+            // A joiner's Foundation Stone or Keystone, whatever refused it: back to it, and told why.
+            if remote && !claim {
+                self.refund_refused_work_block(i, bc, tag.as_ref(), edit_hand, slot);
+            }
+            if remote && tag.is_none() {
+                self.tell_refused_work_block(i, bc, why);
+            }
             // C3c-1-fix (M-4) — and a use's: tell the joiner, which undoes it
             // (its cost back, its product taken back) from its own record.
             if let Some(use_tag) = use_tag {
@@ -7091,16 +7122,23 @@ impl HostedServer {
         }
     }
 
-    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client: a
-    /// plain paid placement (its placement hand, no tag, not Creative, a bed in that hand) is charged to the
+    /// S11b G3a (items 2 and 4) — the bed of joiner `i`'s refused Mirror placement `bc` back to its client
+    /// ([`Self::refund_placement`]).
+    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+        if crate::bed::is_bed(bc.new_block) {
+            self.refund_placement(i, bc, tag, edit_hand, slot);
+        }
+    }
+
+    /// The block of joiner `i`'s refused Mirror placement `bc` back to its client: a
+    /// plain paid placement (its placement hand, no tag, not Creative, that block in that hand) is charged to the
     /// server's copy as the placement would have been (`settle_joiner_placement`) and handed back by an
     /// `InventoryGrant`, so the copy ends where it was and the client's predicted take is undone. A copy that
-    /// does not hold the bed (a modified client, drift) gets nothing back.
-    fn refund_refused_bed(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
+    /// does not hold the block (a modified client, drift) gets nothing back.
+    fn refund_placement(&mut self, i: usize, bc: &protocol::BlockChange, tag: Option<&protocol::EditTag>, edit_hand: crate::edit_queue::Hand, slot: usize) {
         let hand = edit_hand.held();
         let paid = edit_hand.is_placement()
             && tag.is_none()
-            && crate::bed::is_bed(bc.new_block)
             && !self.server.play_mode.is_creative()
             && crate::joiner_inventory::Hand::from_wire(hand.0, hand.1, &self.server.registry) == crate::joiner_inventory::Hand::Places(bc.new_block);
         if paid && self.settle_joiner_placement(i, bc, slot, edit_hand.hand(), false) {
@@ -7199,12 +7237,18 @@ impl HostedServer {
         // head the server derives?
         // S11b G3a (item 5) — and a `--no-lend` host's own seat's: its bed is one edit here too.
         let bed_head = if remote || self.mirrors_host_plots() { self.derived_bed_head(bc, old_block) } else { None };
+        // A joiner's Keystone into a Great Work's socket, judged on the world as it stands (the same judge let the edit
+        // through `validate_block_edit_as` a moment ago); its setter is recorded right after the block lands.
+        let keystone = if remote { self.joined_keystone(i, bc).and_then(Result::ok) } else { None };
         // Tier 3 S9-6 — a joiner's bone meal or fertiliser on a crop is growth: through the garden's hook (a crop ripened
         // in a Great Work's ring counts). Every other edit is a plain write.
         if transformed && judged_use.is_some_and(|(kind, _)| kind == crate::use_edits::UseKind::GrowCrop) {
             crate::works::garden::grow_crop(&mut self.server.world, (bc.x, bc.y, bc.z), bc.new_block, self.server.tick_counter);
         } else {
             self.server.world.set_block(bc.x, bc.y, bc.z, bc.new_block);
+        }
+        if let Some(judged) = &keystone {
+            crate::works::sockets::commit_setter(&mut self.server.world, judged);
         }
         // pt1124 review 12 — a lent world is the host's drawn world: a joiner's
         // torch (placed or broken) relights it, and the host redraws the
@@ -8047,14 +8091,14 @@ impl HostedServer {
         if sp.server_simulated && bc.new_block == crate::block::FEAST_MARKER {
             return Err(EditRefusal::Protected);
         }
-        // Tier 3 S9-1 (owner call 10, plan M12/M22) — no joined seat sets a Foundation Stone or a Keystone in
-        // S9, in any play mode: refused here, before Mirror's `settle_joiner_placement` and Strict's staging, so
-        // nothing is taken, granted or written. And a Work Plaque or a Ribbon is written only by the authority
+        // A joiner's Foundation Stone or Keystone follows `works_edit`'s rules, in any play mode: judged here, before
+        // Mirror's `settle_joiner_placement` and Strict's staging, so a refusal takes nothing from the server's
+        // copy. And a Work Plaque or a Ribbon is written only by the authority
         // (`works::never_an_item`): its id is known to the registry, so the `is_known` check above would let a
         // modified client's placement through without this authority-only guard.
         if sp.server_simulated {
-            if matches!(bc.new_block, crate::block::WORK_STONE | crate::block::WORK_KEYSTONE) {
-                return Err(EditRefusal::WorkLater);
+            if let Some(why) = self.work_placement_refusal(i, bc, (held_kind, held_id)) {
+                return Err(why);
             }
             if crate::works::never_an_item(bc.new_block) {
                 return Err(EditRefusal::Protected);
@@ -8545,6 +8589,8 @@ impl HostedServer {
             .collect();
 
         let entity_tick = self.entity_broadcast.diff(&mut self.server.ecs, self.server.tick_counter);
+        #[cfg(test)]
+        crate::tick_laps::lap("entity diff");
 
         // Deepslate Reserve snapshot (Spec 16). Synthetic value in alpha
         // pending Sentinel D-003 reversal — see `reserve::ReserveState::synthetic_default`.
@@ -8619,12 +8665,16 @@ impl HostedServer {
             self.verdicts.touch((cx, cz));
         }
         self.decide_verdicts(push_limit);
+        #[cfg(test)]
+        crate::tick_laps::lap("verdicts");
         // C3b-2 — the views of every composter, drying rack, campfire, item
         // frame and hive as they stand after this tick (whoever changed them),
         // taken once; each joiner is sent the ones it hasn't been shown.
         let any_joiner = (self.num_local_players..self.transports.len())
             .any(|i| self.handshake_done[i] && !self.disconnected[i]);
         let views = if any_joiner { crate::block_views::views_in(&self.server.world) } else { Vec::new() };
+        #[cfg(test)]
+        crate::tick_laps::lap("block views");
         // Tier 3 S12a (D11) — this tick's rides into the working arch by joiners, each told below to its
         // rider alone, or to nobody.
         #[cfg_attr(target_arch = "wasm32", allow(unused_variables))]
@@ -8683,6 +8733,8 @@ impl HostedServer {
                 &entities.updates,
             );
             outbox.push_attachments(&attachments);
+            #[cfg(test)]
+            crate::tick_laps::lap("client deltas");
             // B2a — then this tick's chunk pushes, AFTER its deltas: a change
             // to a chunk queued now was filtered above and is already in the
             // snapshot, and the tick's deltas never wait behind new chunks.
@@ -8697,6 +8749,8 @@ impl HostedServer {
                     verdicts,
                 );
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("chunk push");
             // C3b-2 — then the block views this joiner hasn't been shown as
             // they stand, in the chunks it holds (pushed or noted local): after
             // this tick's pushes, so a view lands after the snapshot it
@@ -8767,6 +8821,8 @@ impl HostedServer {
             for pkt in outbox.drain_packets(&template) {
                 self.transports[i].send_to_client(&pkt);
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("client drain");
             // Living world Tier 2 S10 — then this joiner's people terms (how
             // many built where, how lived-in), counts only, every 10 s at most
             // and only for the regions it has been pushed. A host's own seat
@@ -8829,6 +8885,8 @@ impl HostedServer {
                 // Tier 3 S9-9 — and its open Great Works view, on the same rules (`works_view.rs`).
                 self.tick_work_view(i);
             }
+            #[cfg(test)]
+            crate::tick_laps::lap("client places and lines");
             // Tier 3 S12a (D3, D5, D11) — and its own rides into the working arch's buffer after a full
             // run-up (packet 84), only while the line there names it (`gate_join`). Native only (J4).
             #[cfg(not(target_arch = "wasm32"))]
@@ -9391,11 +9449,14 @@ pub(crate) enum EditRefusal {
     /// (`bed::placement_refusal`). Host-internal like the rest: both cells come back to the
     /// joiner, which predicted them from its own world.
     NoRoom,
-    /// Tier 3 S9-1 (owner call 10) — a joined seat placing a Foundation Stone or a Keystone: in S9 both are
-    /// set on the host's own screen only. Refused before anything is taken: Mirror grants no refund (only
-    /// `NoRoom` does) and writes no block; Strict refuses before staging, a rule refusal (the client
-    /// preflights it, `works::joined_placement_refusal`).
-    WorkLater,
+    /// A joiner's Foundation Stone or Keystone on a `--no-lend` host, where Great Works are asleep.
+    WorksAsleep,
+    /// A keyless joiner's Foundation Stone or Keystone (the client preflights it,
+    /// `works::joined_placement_refusal`).
+    SignIn,
+    /// A joiner's Keystone into a Great Work's socket that is not its to set (`works::sockets`). The client holds no
+    /// socket record, so it cannot know before it asks.
+    Socket(crate::works::sockets::Refusal),
 }
 
 impl EditRefusal {
@@ -9404,7 +9465,7 @@ impl EditRefusal {
     /// An honest Strict guest can keep asking for one, so its correction is coalesced and uncounted
     /// ([`HostedServer::refuse_typed_action_protected`]).
     pub(crate) const fn is_protection(self) -> bool {
-        matches!(self, EditRefusal::SomeoneElsesBuild | EditRefusal::NotOfThisPlace | EditRefusal::Protected)
+        matches!(self, EditRefusal::SomeoneElsesBuild | EditRefusal::NotOfThisPlace | EditRefusal::Protected | EditRefusal::Socket(_))
     }
 
     /// C3c-1-fix (M-4) — the note a refused use's notice carries
@@ -9424,10 +9485,19 @@ impl EditRefusal {
             | EditRefusal::Claimed
             | EditRefusal::NotOfThisPlace
             | EditRefusal::NeedsNaturalStone
-            | EditRefusal::SomeoneElsesBuild
-            | EditRefusal::WorkLater => {
+            | EditRefusal::SomeoneElsesBuild => {
                 ItemNote::NotHere
             }
+            EditRefusal::WorksAsleep => ItemNote::NotYet,
+            EditRefusal::SignIn => ItemNote::SignInToHelp,
+            EditRefusal::Socket(why) => match why {
+                crate::works::sockets::Refusal::Asleep => ItemNote::NotYet,
+                crate::works::sockets::Refusal::SomeoneElse => ItemNote::SomeoneElseSets,
+                crate::works::sockets::Refusal::Nobody => ItemNote::SignInToHelp,
+                crate::works::sockets::Refusal::Blocked => ItemNote::ClearSocket,
+                // Cannot be asked by an honest client: the socket holds its Keystone, and a joiner has no local sign-in.
+                crate::works::sockets::Refusal::Set | crate::works::sockets::Refusal::SignedIn => ItemNote::None,
+            },
             EditRefusal::Malformed | EditRefusal::OutOfWorld | EditRefusal::Unloaded | EditRefusal::NotFree | EditRefusal::NoRoom => ItemNote::None,
         }
     }
@@ -11768,13 +11838,14 @@ pub(crate) mod tests {
     /// Install a joiner's initial personal state as a real client does
     /// (Spec 04: Sync1 applies before Personal2 installs, then `Applied`),
     /// run `tick` once and check the server's personal delivery is
-    /// initialised, so the joiner's requests are no longer held.
+    /// initialised, so the joiner's requests are no longer held. Return the
+    /// actual installed slot for tests that continue with this client.
     pub(crate) fn install_initial_personal(
         hs: &mut HostedServer,
         client: &dyn crate::transport::ClientTransport,
         initial: &InitialPackets,
         tick: impl FnOnce(&mut HostedServer),
-    ) {
+    ) -> crate::player_slot::PlayerSlot {
         let InitialPackets { accept, sync, personal } = initial;
         let slot = accept.player_index as usize;
         assert!(sync.window_event < personal.window_event, "Sync1 precedes Personal2");
@@ -11807,6 +11878,7 @@ pub(crate) mod tests {
         let sp = &hs.server.players[slot];
         assert!(sp.personal_delivery.initialised, "the server took the joiner's Applied");
         assert!(sp.personal_delivery.quiescent(sp.personal.as_ref().expect("a personal holder"), sp.respawns));
+        actor
     }
 
     /// The game loop's `apply_personal_inbox` for a test `RemoteClient`
@@ -11814,22 +11886,31 @@ pub(crate) mod tests {
     /// install what its personal inbox holds through the applied window
     /// frontier (into a throwaway slot) and send each `Applied`.
     pub(crate) fn client_apply_personal(rc: &mut crate::remote_client::RemoteClient) {
+        let mut actor = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        client_apply_personal_to(rc, &mut actor);
+    }
+
+    /// Install only the snapshots whose numbered events this client has applied.
+    pub(crate) fn client_apply_personal_to(
+        rc: &mut crate::remote_client::RemoteClient,
+        actor: &mut crate::player_slot::PlayerSlot,
+    ) -> usize {
         if rc.initial_personal_window_waits() {
-            return;
+            return 0;
         }
         let events = rc.applied_window_event();
-        let Some(inbox) = rc.personal_inbox.as_mut() else { return };
+        let Some(inbox) = rc.personal_inbox.as_mut() else { return 0 };
         if inbox.pending_count() == 0 {
-            return;
+            return 0;
         }
-        let mut actor = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
-        let acks = inbox.apply(events, &mut actor).expect("the personal inbox applies");
-        for ack in acks {
-            rc.send_raw(&protocol::serialize_packet(
-                protocol::PacketType::PersonalSync,
-                &protocol::PersonalSyncPacket::Applied(ack),
-            ));
+        let batch = inbox
+            .prepare_apply(events, actor, (0, 0))
+            .expect("the personal inbox applies")
+            .commit();
+        for wire in batch.wires() {
+            rc.send_raw(wire);
         }
+        batch.count()
     }
 
     /// A test `RemoteClient`'s initial personal installation, as the game
@@ -11842,7 +11923,7 @@ pub(crate) mod tests {
         hs: &mut HostedServer,
         slot: usize,
         tick: impl FnOnce(&mut HostedServer),
-    ) {
+    ) -> crate::player_slot::PlayerSlot {
         use crate::remote_client::RequestOutcome;
         let sync = rc
             .pending_outcomes
@@ -11882,10 +11963,11 @@ pub(crate) mod tests {
         rc.note_initial_personal_window_applied(sync.window_event, sync.locks);
         rc.note_window_event(sync.window_event);
         rc.note_window_event(personal);
-        client_apply_personal(rc);
+        client_apply_personal_to(rc, &mut actor);
         assert!(rc.personal_ready(), "the client installed its personal state");
         tick(hs);
         assert!(hs.server.players[slot].personal_delivery.initialised, "the server took Applied");
+        actor
     }
 
     /// After the join's tick: collect the initial packets, install them
@@ -12916,6 +12998,26 @@ mod block_machine_flag_tests {
         // will smelt, push or grow anything, so the server must.
         let hs = start("dedicated", 0);
         assert!(hs.server.simulates_block_machines);
+    }
+
+    /// W15 — a Library is begun only in a world that stays on without its owner. A dedicated server says so, before and
+    /// after a world reset; a lending host, `--solo-hosted` and a `--no-lend` host never do, nor does a world with no
+    /// server at all. (A Keep: `keep_world::tests::a_keeps_server_says_its_world_stays_on`.)
+    #[test]
+    fn only_a_server_that_runs_without_its_owner_says_its_world_stays_on() {
+        let _worlds = crate::save::WorldsRootGuard::new("always-on");
+        let mut dedicated = start("always-on-dedicated", 0);
+        assert!(dedicated.server.world.works.always_on() && dedicated.saves_its_own_world());
+        dedicated.server.world.clear();
+        assert!(dedicated.server.world.works.always_on());
+        let host = |tag: &str, world: HostWorld| {
+            HostedServer::start_host(1, format!("always-on-{tag}"), 42, 0, RemoteTransport::WebSocket { port: 0 }, world).expect("starts")
+        };
+        let solo = HostedServer::start_solo("always-on-solo".to_string(), 42).expect("starts");
+        for (what, hs) in [("a lending host", host("lent", HostWorld::Lent)), ("--no-lend", host("own", HostWorld::Owned)), ("--solo-hosted", solo)] {
+            assert!(!hs.server.world.works.always_on() && !hs.saves_its_own_world(), "{what}");
+        }
+        assert!(!crate::world::World::new().works.always_on());
     }
 
     #[test]

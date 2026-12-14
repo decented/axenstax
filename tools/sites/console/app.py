@@ -14,6 +14,7 @@ Lives on the dedicated server's domain at `/admin` (Caddy reverse-proxies to
 this service). See README.md + docs/operators/operator-console.md.
 """
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -286,7 +287,10 @@ async def world_export(request: Request, world_id: str):
     _require_cap(request, "settings")
     if not worlds.is_valid_world_id(world_id):
         raise HTTPException(400, "bad world id")
-    data = worlds.pack_world_dir(world_id)
+    try:
+        data = await asyncio.to_thread(worlds.pack_world_dir, world_id)
+    except worlds.WorldBusy as e:
+        raise HTTPException(409, str(e)) from e
     if data is None:
         raise HTTPException(404, "no such world on this server")
     return Response(
@@ -344,7 +348,7 @@ async def world_publish(
         # a short token (mirrors auth.py's verify error tokens).
         raise HTTPException(403, f"publish-unauthorized:{err}")
 
-    ok, install_err = worlds.install_published_world(world_id, data)
+    ok, install_err = await asyncio.to_thread(worlds.install_published_world, world_id, data)
     if not ok:
         raise HTTPException(400, f"install-failed:{install_err}")
 

@@ -5,7 +5,7 @@ You have two hands. The one you use for the selected hotbar slot is your **main 
 ## The off-hand
 
 - **Swap hands:** press **F**. The item in your main hand and the item in your off-hand trade places. (On a touch screen, tap the off-hand box.)
-- **Where you see it:** a small box on the **left of your hotbar** shows the off-hand item. In the inventory screen the off-hand slot sits next to the boots, with a faint shield picture when it is empty. Click it like any other slot.
+- The off-hand item appears in a small box **left of your hotbar**. With **Left-handed controls** on touch, the box moves to the right. In the inventory screen the off-hand slot sits next to the boots, with a faint shield picture when it is empty. Click it like any other slot.
 - **In your hand:** your off-hand item shows in your left hand, in first person and on other players.
 
 ### What the off-hand does

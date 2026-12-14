@@ -128,7 +128,7 @@ fn guests_are_held_to_sixteen_and_sorted_as_the_window_sorts_them() {
     assert!(names[2..].windows(2).all(|w| w[0] <= w[1]), "then alphabetical: {names:?}");
     let view = view_body(
         place,
-        &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: guests.iter().map(|g| (g.token, g.name.clone())).collect(), standing_on: true },
+        &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests: guests.iter().map(|g| (g.token, g.name.clone())).collect(), irrigated: false, standing_on: true },
     );
     assert_eq!(view.guest_rows(), guests.iter().map(|g| (g.token, g.name.clone())).collect::<Vec<_>>(), "the view lists the same, in the same order");
 }
@@ -295,7 +295,7 @@ fn may_welcome_is_false_in_creative_and_at_pace_zero() {
         let view = |h: &crate::test_harness::TestHost| {
             let place = &h.server.world.places.places[&key_a()];
             let guests = guests_of(place, &candidates).into_iter().map(|g| (g.token, g.name)).collect();
-            view_body(place, &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests, standing_on: standing_on(&h.server.world) })
+            view_body(place, &ViewInputs { viewer: Some(&FOUNDER), current_name: &|_| None, guests, irrigated: false, standing_on: standing_on(&h.server.world) })
         };
         let body = view(&h);
         assert!(body.may_welcome && !body.guests.as_slice().is_empty(), "{mode}: on first");
@@ -611,7 +611,7 @@ fn two_nameless_guest_seats_show_two_distinct_names_in_a_members_window() {
     let place = &h.server.world.places.places[&PlaceKey::new(2, 2)];
     let guests = guests_of(place, &candidates).into_iter().map(|g| (g.token, g.name)).collect();
     let viewer = standing_key(Body::Seat(0));
-    let body = view_body(place, &ViewInputs { viewer: viewer.as_ref(), current_name: &|_| None, guests, standing_on: standing_on(&h.server.world) });
+    let body = view_body(place, &ViewInputs { viewer: viewer.as_ref(), current_name: &|_| None, guests, irrigated: false, standing_on: standing_on(&h.server.world) });
     assert!(body.may_welcome, "seat 0 is a member");
     let names: Vec<String> = body.guest_rows().into_iter().map(|(_, n)| n).collect();
     assert_eq!(names, ["Player 2", "Player 3"], "two guests, two names, not 'a traveller' twice");

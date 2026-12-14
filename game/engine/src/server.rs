@@ -1620,6 +1620,9 @@ pub struct GameServer {
     /// every autosave (Spec 02 §8.4, the save guard).
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) too_big_logged: std::cell::Cell<Option<std::time::Instant>>,
+    /// Warn once on entering the last tenth of the world.dat allowance.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) near_limit_logged: std::cell::Cell<bool>,
 }
 
 /// How often the dedicated server repeats the save guard's refusal in its log
@@ -1717,6 +1720,8 @@ impl GameServer {
             stored_records: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
             too_big_logged: std::cell::Cell::new(None),
+            #[cfg(not(target_arch = "wasm32"))]
+            near_limit_logged: std::cell::Cell::new(false),
             next_attach_gen: 0,
             released_joiners: Vec::new(),
             released_mounts: Vec::new(),
@@ -2494,7 +2499,11 @@ impl GameServer {
         // connected player before anything below reads the world, so a column
         // a player just entered is loaded and lit before spawning, physics or
         // an edit touches it. No-op unless this server streams.
+        #[cfg(test)]
+        crate::tick_laps::lap("clock and timers");
         self.stream_columns();
+        #[cfg(test)]
+        crate::tick_laps::lap("column stream");
 
         // D4 slice 2 — the strike this tick's phase rolled lands now, on the
         // world (a lent world's is in the window by now).
@@ -2533,6 +2542,8 @@ impl GameServer {
         }
         let player_positions: Vec<Vec3> = self.players.iter().map(|sp| sp.player.pos).collect();
 
+        #[cfg(test)]
+        crate::tick_laps::lap("spawning");
         // Falling blocks + water/leaf decay (every 4th tick = 5 Hz).
         self.falling_tick_counter = self.falling_tick_counter.wrapping_add(1);
         if self.falling_tick_counter.is_multiple_of(4) {
@@ -2548,6 +2559,8 @@ impl GameServer {
                     MAX_CHUNK_Y,
                 );
                 self.pending_block_changes.extend(falling_changes);
+                #[cfg(test)]
+                crate::tick_laps::lap("falling blocks");
                 // pt1124 — torches and lanterns whose support went (by any
                 // cause, this tick's falls included) drop as items; the AIR
                 // change reaches every client.
@@ -2563,6 +2576,8 @@ impl GameServer {
                 }
             }
 
+            #[cfg(test)]
+            crate::tick_laps::lap("block support");
             if self.runs(SimSystem::Fluids) {
                 let water_dirty = self.water.tick_spread(&mut self.world);
                 // A water spread that froze a lava source to obsidian must drop that
@@ -2623,6 +2638,8 @@ impl GameServer {
                 }
             }
 
+            #[cfg(test)]
+            crate::tick_laps::lap("fluids and fire");
             // Leaf decay — APPLY the result (T1-3): it used to be computed and
             // discarded, so a server-side decay cleared the leaf in the
             // server's world while every joiner kept a floating one until a
@@ -2649,6 +2666,8 @@ impl GameServer {
                 );
             }
 
+            #[cfg(test)]
+            crate::tick_laps::lap("leaf decay");
             // Dedicated machines; lent authorities already ran their early phase.
             if !self.lent && self.simulates_block_machines && self.runs(SimSystem::Machines) {
                 self.tick_block_machines();
@@ -2661,6 +2680,8 @@ impl GameServer {
             self.tick_hoppers();
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("machines");
         // Server-driven player physics for remote (server_simulated) players
         // — Task 1d. Local players skip this branch and continue to have
         // their position set directly from InputPacket by hosted_server.rs.
@@ -2668,6 +2689,8 @@ impl GameServer {
         #[cfg(test)]
         crate::sim_lend::order::mark(crate::sim_lend::order::Mark::Physics);
 
+        #[cfg(test)]
+        crate::tick_laps::lap("player physics");
         // Living world Tier 2 S3 — the use record and path wear, on every
         // present, living body (a lending host's own seats are among them,
         // position-trusted). Every body passes its real `on_ground`: a
@@ -2730,6 +2753,8 @@ impl GameServer {
             }
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("use record");
         // Living world Tier 3 S1 — the Places system, every 20 ticks, in a world with a pace:
         // on a dedicated server (a Keep's world included: it counts ticks and nothing else)
         // and inside a lending host's window, over every present, living body.
@@ -2772,6 +2797,8 @@ impl GameServer {
             );
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("places");
         // Tier 3 S9-3 — the works phase, every 20 ticks in a world with a pace, right after the Places phase
         // and before the mobs (plan §S9-3): on a dedicated server, a Keep's world, and inside a lending host's
         // window. Asleep in a `--no-lend` process.
@@ -2790,6 +2817,8 @@ impl GameServer {
             }
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("works");
         // D4 slice 3 — the mob simulation (`sim_mobs`), phases 1-7 here and
         // 8-9 at the entity-physics step below: the ONE implementation a
         // standalone game runs in its client tick. On a lent world the host
@@ -2859,6 +2888,8 @@ impl GameServer {
             crate::sim_mobs::tethers(&mut self.ecs, &bodies);
         }
         self.route_mob_events(mob_events);
+        #[cfg(test)]
+        crate::tick_laps::lap("mobs");
         // HP-3 — Brigand Hideout replenisher. Throttled internally on
         // the per-hideout 24 000-tick cooldown; safe to call every tick
         // (the heavy lift only runs when a hideout needs topping up).
@@ -2922,6 +2953,8 @@ impl GameServer {
             );
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("slow world systems");
         // Entity physics (the server's on every world since D4 slice 3).
         // MP-D2c-1 — the joiners' seats steer their mounts first, from their
         // latest input: right before physics integrates the velocity, after
@@ -2942,6 +2975,8 @@ impl GameServer {
             crate::sim_mobs::summon(&self.world, &mut self.ecs, anchor);
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("entity physics");
         // Item-entity housekeeping (death-drops phase 2b) — mirror of the
         // client-sim pass in game_loop.rs: lifetime decay (5-min despawn +
         // pickup_delay countdown; without it server drops are permanently
@@ -3013,6 +3048,8 @@ impl GameServer {
             self.pending_item_grants.extend(grants);
         }
 
+        #[cfg(test)]
+        crate::tick_laps::lap("items and projectiles");
         // Spec 48 (Electricity) — power & logic sim. Runs AFTER entity physics
         // (so pressure plates see settled positions) and BEFORE carts (so a
         // powered rail's speed-up is already computed when the cart steps).
@@ -3085,6 +3122,8 @@ impl GameServer {
         // table grace (before `watch_table` below, as each open reads it).
         self.tables_gone.note(&mut self.world, self.tick_counter);
 
+        #[cfg(test)]
+        crate::tick_laps::lap("power and carts");
         // Per-player entity collision + combat timers
         for i in 0..self.players.len() {
             // A dead body runs no physics (MP-A3): nothing shoves it. Nor a
@@ -4155,8 +4194,8 @@ impl GameServer {
                 if self.too_big_logged.get().is_none_or(|at| now.duration_since(at) >= TOO_BIG_LOG_EVERY) {
                     self.too_big_logged.set(Some(now));
                     log::error!(
-                        "Server save of world '{}' REFUSED: {e}; the last save on disk is kept, the server keeps running, \
-                         and every autosave tries again (this line repeats every {} minutes until the world is smaller)",
+                        "Server save of world '{}' REFUSED. {e}. Keep the server running. Preserve the last complete backup. \
+                         Reverse recent additions only if safe. Every autosave retries. This warning repeats every {} minutes.",
                         self.world_name,
                         TOO_BIG_LOG_EVERY.as_secs() / 60
                     );
@@ -4189,6 +4228,19 @@ impl GameServer {
     /// record set from instead of encoding them again.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn try_save_returning(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), String> {
+        self.try_save_sorted(local_personal).map_err(String::from)
+    }
+
+    /// [`Self::try_save`], `Err` only when the world on disk is as it was: a save that committed and then failed to
+    /// publish or sync still holds whatever the caller asked to have saved ([`crate::save_failure::SaveFailure`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn save_landed(&self) -> Result<(), String> {
+        crate::save_failure::SaveFailure::landed(self.try_save_sorted(self.selected_local_personal.as_ref()))
+    }
+
+    /// The save itself. An error says whether this save's `world.dat` committed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_save_sorted(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), crate::save_failure::SaveFailure> {
         self.guard_gameplay_preparation_write(local_personal)?;
         let wname = self.world_name.clone();
         let dir = crate::save::world_dir(&wname);
@@ -4223,8 +4275,14 @@ impl GameServer {
         self.stored_records.note_meta(&wname);
         self.stored_records.note_world_dat(&wname);
         self.stored_records.note_handover(&wname);
-        committed.and(published)?;
+        if let Err(why) = committed.and(published) {
+            return Err(crate::save_failure::SaveFailure::sorted(&dir, |held| held == encoded, why));
+        }
         self.joiners_published();
+        let notice = crate::save_headroom::Notice::committed(encoded.len() as u64, crate::save_headroom::limit());
+        if !self.near_limit_logged.replace(notice.is_some()) && let Some(notice) = notice {
+            log::warn!("World '{}' saved. {} Keep a private backup of the whole world.", self.world_name, notice.message());
+        }
         Ok((encoded, joiner_rows))
     }
 
@@ -4519,6 +4577,7 @@ impl GameServer {
             gates: crate::gates::capture(&self.world),
             works: crate::works::save::capture(&self.world),
             sign_writers: crate::save::capture_sign_writers(&self.world),
+            library_shelves: crate::works::library_shelf::save::capture(&self.world),
             exhibits: self.world.exhibits.clone(),
             composters: self
                 .world

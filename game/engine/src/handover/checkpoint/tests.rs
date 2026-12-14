@@ -220,6 +220,7 @@ fn neutral_save(seed: u32) -> WorldSave {
         gates: None,
         works: None,
         sign_writers: Vec::new(),
+        library_shelves: None,
     }
 }
 
@@ -2545,4 +2546,61 @@ fn a_checkpoint_member_with_plan_tables_past_the_cap_arrives_without_them() {
             assert_eq!((got.plan_makers, got.plan_marks), (None, None), "{what}: both tables dropped");
         }
     }
+}
+
+// ── The Libraries' shelves (field 71) ──
+
+/// Spec W §3.7a — a handover carries a shelf whole, the maker's key and mark with it, so the maker can still take
+/// the drawing down on the new owner's computer. The packer refuses a shelf its wash has not been over, and a row
+/// whose body is missing in a hand-made checkpoint arrives without it.
+#[test]
+fn a_checkpoint_carries_the_shelves_and_drops_a_row_with_no_body() {
+    use crate::plan_keep_save::{SavedKeptPlan, SavedPlanKeep};
+    use crate::plan_tables::SavedTable;
+    use crate::works::library_shelf::{Drawing, ShelfAt};
+    let body = crate::plan_wash::washed(&crate::satoshi::starter_hut_plan());
+    let marker = crate::plan::marker(&body);
+    let blob = crate::plan_keep::deflate(&crate::plan_keep::encode(&body)).to_vec();
+    let at = ShelfAt { place: crate::places::state::PlaceKey::new(1, 2), incarnation: 3 };
+    let good = Drawing {
+        body: marker,
+        design: crate::plan_wash::design_hash(&body),
+        mark: Some(crate::plan_mark::MarkKey([4; 32])),
+        maker: Some([5; 32]),
+        parents: vec![[6; 32]],
+    };
+    let lost = Drawing { body: [7; 32], design: [8; 32], ..good.clone() };
+    let field = |rows: &[Drawing]| Some(SavedTable { rows: bincode::serialize(&[(at, rows.to_vec())].to_vec()).unwrap() });
+    let mut save = neutral_save(42);
+    save.plan_keep = Some(SavedPlanKeep { bodies: vec![SavedKeptPlan { marker, body: blob }], plaques: Vec::new() });
+    save.library_shelves = field(std::slice::from_ref(&good));
+    let (t, f) = (Temp::new(), Fixture::new());
+    let packed = pack_save(&f, &t, &save).expect("packs");
+    assert_eq!(import_packed(&f, &t, &packed).library_shelves, save.library_shelves, "as it was");
+
+    let whole = save.library_shelves.clone();
+    save.library_shelves = field(&[good, lost]);
+    let (t, f) = (Temp::new(), Fixture::new());
+    assert!(pack_save(&f, &t, &save).is_err(), "a row with no body is never packed");
+    save.library_shelves = whole.clone();
+    let packed = pack_save(&f, &t, &save).unwrap();
+    let (file, manifest) = altered_archive(
+        &packed,
+        |rows| {
+            let at = rows.iter().position(|r| r.path == "world.dat").unwrap();
+            save.library_shelves = {
+                let mut r: Vec<(ShelfAt, Vec<Drawing>)> = bincode::deserialize(&whole.as_ref().unwrap().rows).unwrap();
+                let lost = Drawing { body: [7; 32], design: [8; 32], ..r[0].1[0].clone() };
+                r[0].1.push(lost);
+                Some(SavedTable { rows: bincode::serialize(&r).unwrap() })
+            };
+            rows[at].bytes = crate::save_format::encode_world_save(&save).unwrap();
+        },
+        true,
+    );
+    let mut importer = Import::new(f.admitted(&manifest), &t.0, 0).unwrap();
+    feed(&mut importer, &file);
+    let receipt = importer.complete(0, &mut import::NoFault).expect("admitted");
+    let got = crate::save::read_world_save(&fs::read(receipt.received_world().join("world.dat")).unwrap()).unwrap();
+    assert_eq!(got.library_shelves, whole, "the drawing that stands up, alone");
 }

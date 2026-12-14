@@ -68,6 +68,8 @@ pub struct PlayerSlot {
     pub crafting_ui: CraftingUi,
     /// Currently targeted block.
     pub target_block: Option<[i32; 3]>,
+    /// One recent Sawmill grove reading, for this seat’s HUD only.
+    pub(crate) mill_view: crate::power_ui::mill::MillView,
     /// Face normal of targeted block.
     pub target_face: [i32; 3],
     /// Whether this player's cursor is captured (for mouse look). Same
@@ -230,6 +232,8 @@ pub struct PlayerSlot {
     /// Tier 3 S11b (S11-05) — the inspect window's unsent "Name your copy" text, for this opening only
     /// (dropped each frame the window is shut). Transient — not persisted.
     pub name_draft: Option<crate::plan_ui::NameDraft>,
+    /// A pair of held drawings for this Inspect opening, never saved.
+    pub(crate) plan_study: Option<Box<crate::plan_ui::Study>>,
     /// Spec 24 Phase 12 — world-space position of an Architect's
     /// Plaque currently being read. Set when the player right-clicks
     /// the plaque block; dialog reads from `world.architect_plaques`
@@ -249,7 +253,8 @@ pub struct PlayerSlot {
     /// was drawn: what a controller A press buys (never a fresh offer made at the press).
     pub plaque_drawn: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
     pub plaque_press: Option<((i32, i32, i32), crate::plan_copy::Shown)>,
-    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window, so
+    /// Tier 3 S6b-1 fix round (B4-B9 review) — moves on at every opening and closing of the plaque window (and
+    /// every opening of a joined Library's shelf), so
     /// a joined read (and the take of its body) belongs to one opening: a window closed and opened again at the
     /// same plaque is another opening. Transient — not persisted.
     pub plaque_opening: u64,
@@ -538,6 +543,12 @@ impl PlayerSlot {
         false
     }
 
+    pub(crate) fn close_inspect(&mut self) {
+        self.pending_inspect = None;
+        self.name_draft = None;
+        self.plan_study = None;
+    }
+
     /// The plaque window closes: the open cell, the pointer's press record and the offer last drawn all go
     /// together, so a reopened window never buys under the last window's offer (review 2 of S6a). The one
     /// close used by Close and back (`GameState::close_plaque_window`), Escape and the handover freeze.
@@ -555,6 +566,16 @@ impl PlayerSlot {
     pub fn open_plaque(&mut self, cell: (i32, i32, i32)) {
         self.pending_plaque = Some(cell);
         self.plaque_opening = self.plaque_opening.wrapping_add(1);
+    }
+
+    /// The cell of the window a joined copy is asked from: an Architect Plaque's, or the Work Plaque of the Library whose
+    /// shelf is open. A read, and the take after it, live only while that window does.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn copy_window(&self) -> Option<[i32; 3]> {
+        match self.open_joined_work {
+            Some(crate::works_wire::WorkTarget::Shelf(cell)) => Some(cell),
+            _ => self.pending_plaque.map(|c| [c.0, c.1, c.2]),
+        }
     }
 
     /// World handover (M-A): close every HUD dialog that holds only a
@@ -589,7 +610,7 @@ impl PlayerSlot {
         self.open_bazaar = None;
         self.close_plaque();
         self.pending_bell = None;
-        self.pending_inspect = None;
+        self.close_inspect();
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.open_drafting = None;
@@ -646,6 +667,7 @@ impl PlayerSlot {
             hotbar_scroll_accum: 0.0,
             crafting_ui: CraftingUi::new(),
             target_block: None,
+            mill_view: Default::default(),
             target_face: [0; 3],
             cursor_captured: false,
             index,
@@ -681,6 +703,7 @@ impl PlayerSlot {
             pending_capture: None,
             last_chosen_license: None,
             pending_inspect: None,
+            plan_study: None,
             name_draft: None,
             pending_plaque: None,
             #[cfg(not(target_arch = "wasm32"))]
@@ -1026,6 +1049,19 @@ impl PlayerSlot {
             self.inventory.hotbar_slot(self.hotbar_slot).map(|s| &s.item),
             self.offhand.as_ref().map(|s| &s.item),
         )
+    }
+
+    /// Start Fresh Coat looking at the middle of the standing mannequin.
+    pub(crate) fn face_workshop_mannequin(&mut self) {
+        let body = glam::Vec3::from_array(crate::workshop::WORKSHOP_MANNEQUIN_POS) + glam::Vec3::Y;
+        let d = body - self.player.eye_pos();
+        self.camera.yaw = (-d.x).atan2(-d.z);
+        self.camera.pitch = d.y.atan2(d.x.hypot(d.z));
+    }
+
+    /// The Workshop Bellows act from the selected slot only.
+    pub(crate) fn holding_bellows(&self) -> bool {
+        matches!(self.hands_items().0, Some(crate::item::Item::Material(crate::item::MaterialId::Bellows)))
     }
 
     /// What a joiner's request claims it holds in `hand` (v101): the selected

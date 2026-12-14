@@ -2380,8 +2380,8 @@ get an **authority-only guard** on the joined edit path.
 | 7 | Repeat raising | **Deferred out of S9** (was S9-10). With no joined Keystones, only a second local persona could ever swap a hand socket | `RaiseAgain` stays in S9-9's op list, refused `NotNow`, so the later slice needs no wire change. |
 | 8 | Tuning numbers | Shape 13 x 13 x 40 in three stages (8, 24, 8); 4 keystones; Raise of 4; Laid at 32 cells; garden 3 kinds over 24 columns; villager hands 1 a world day, at most `count - 1 - used` in the Keystones step and `hands - 1` in the Raise step; at most half of each for a full Work | Guesses for play to correct. Each is one constant or one definition field. |
 | 9 | Recipes and name | Foundation Stone = 4 stone bricks + 1 Blueprint Paper. Keystone = 4 stone bricks + 1 dye + 1 gem or copper ingot. Player name "Keystone", code `WORK_KEYSTONE` | As Spec W. |
-| 10 | **Joined Keystones and Stones** | **No joined seat (Mirror or Strict) places a Keystone or a Foundation Stone in S9, including after S9-9.** Refused before any debit; Mirror gets no refund grant and no item is created | Joiners lay stage cells by hand, use the plaque, give thanks, hang Ribbons, give garlands and hold the Raise (S9-9). They cannot be a Keystone setter, so **a full Work in S9 needs two persons setting Keystones at the host's own screen** (§3); a host with joiners raises a lesser Work. A later slice opens joined Keystones. |
-| 11 | **Dedicated servers** | **A dedicated server cannot start a Work in S9**: it has no local seat, and joiners cannot place a Foundation Stone | A Work carried to a dedicated server (handover, console upload) shows its state and can be laid by hand up to its Keystones step, where it waits. A later slice. |
+| 10 | **Joined Keystones and Stones** | **No joined seat (Mirror or Strict) places a Keystone or a Foundation Stone in S9, including after S9-9.** Refused before any debit; Mirror gets no refund grant and no item is created | Joiners lay stage cells by hand, use the plaque, give thanks, hang Ribbons, give garlands and hold the Raise (S9-9). They cannot be a Keystone setter, so **a full Work in S9 needs two persons setting Keystones at the host's own screen** (§3); a host with joiners raises a lesser Work. Protocol 121 is that later slice: Spec W §7. |
+| 11 | **Dedicated servers** | **A dedicated server cannot start a Work in S9**: it has no local seat, and joiners cannot place a Foundation Stone | A Work carried to a dedicated server (handover, console upload) shows its state and can be laid by hand up to its Keystones step, where it waits. Protocol 121 lets its people start and finish one: Spec W §7. |
 
 ---
 
@@ -3748,14 +3748,18 @@ refusal is broad by design.
       calls on KithMoot `/room` and the Server Card's relays (B §1a).
 
 ### S18. The Library (needs the Keep finished, S6b and S9)
-- [ ] Work id 3 definition and its gift (W §3.7): a Library block where every Plan first drawn in the place is
-      kept; anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
+- [x] Work id 3 definition and its gift (W §3.7 "As built (S18, the building)"): no new block; the shelf is read at the
+      plaque on the lectern, and `works::library::standing` gives its room.
+- [ ] The shelf holds the drawings their makers chose to leave (W16, §3.7a); anyone admitted may take a copy through `ItemAction::PlanCopy` with a Library slot as the source
       (B §2). It uses the world's Plan keep from S6a and the joined copy from S6b.
-- [ ] Offered only in a world that lives on a Keep (B25). In any other world the Site Board shows it greyed with
+- [x] Offered only in a world that lives on a Keep (B25). In any other world the Cornerstone's window shows it greyed with
       "A Library needs a Keep to stand on."
 - [ ] The Library's list holds Plans, never names: a Plan's maker shows only as the two-word mark (B §3).
 - [ ] Tests: a Library in a Keep world lets an admitted joiner take a copy; a world not on a Keep cannot start it;
       an exported world keeps the Library and drops any names.
+- [ ] Also test: only the maker can leave a drawing; a Library copy can be a capture's parent and a plaque copy
+      cannot; taking a drawing down leaves copies and buildings alone; a lost save leaves nothing on the shelf; the
+      shelf survives the last plaque, a quiet place, a broken Library and a lesser Work becoming full.
 
 ### S16. Voice (parked)
 Do not build. The owner parked voice until the rest of this plan and the Keep are settled; it is then specified

@@ -380,6 +380,15 @@ pub struct GraphicsSettings {
     pub render_scale: f32,
     /// Vertical field of view in degrees (60..=100). Personal pref.
     pub fov_y: f32,
+    /// Steady the hands, surroundings and decorative UI for every local
+    /// viewport. Independent of the particle budget and quality preset.
+    pub reduce_motion: bool,
+    /// Brief local captions for the rain, water wheel and thunder.
+    /// Independent of output hardware, volume and mute.
+    pub sound_captions: bool,
+    /// Enlarge the text of Controls, its field guide and Steps on this
+    /// device. The camera and the positions of controls stay the same.
+    pub large_guide_text: bool,
     /// Mouse-look sensitivity multiplier. Personal pref.
     pub mouse_sensitivity: f32,
     /// Frame-rate limiter (vsync / uncapped / capped).
@@ -414,6 +423,11 @@ pub struct GraphicsSettings {
     /// the loaded world.
     #[serde(default)]
     pub leaves_fast: bool,
+    /// Spec 03 §4.4. Shade inside corners of opaque terrain. Preserve the
+    /// cost and appearance of existing profiles until the owner opts in
+    /// or selects a preset that enables it.
+    #[serde(default)]
+    pub contact_shading: bool,
     /// Auto quality (Spec 03 §10.3): a runtime governor may hold render
     /// distance, render scale and particles temporarily BELOW the values above
     /// when frames run long. It never raises past them and never writes its
@@ -453,6 +467,8 @@ pub struct GraphicsSettings {
     /// default (it never surprises: it only refills a slot you just emptied, with
     /// the same item). Synced to each player's `Inventory::auto_refill`.
     pub auto_refill: bool,
+    /// Local touch preference. Move with the right thumb and act with the left.
+    pub left_handed_touch: bool,
     /// Brightness control (graphics-menu slider). 1.0 = neutral; >1 brightens,
     /// <1 darkens. Fed into the camera uniform (`params.x`) and applied in the
     /// shader as `pow(colour, 1/brightness)`. Personal pref — excluded from
@@ -667,6 +683,9 @@ impl GraphicsSettings {
             render_distance,
             render_scale,
             fov_y: DEFAULT_FOV,
+            reduce_motion: false,
+            sound_captions: false,
+            large_guide_text: false,
             mouse_sensitivity: DEFAULT_SENSITIVITY,
             frame_limit,
             fog,
@@ -674,6 +693,7 @@ impl GraphicsSettings {
             particles,
             pixel_budget,
             leaves_fast,
+            contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
             avatar_fade: true,
@@ -693,6 +713,7 @@ impl GraphicsSettings {
             // #45 — auto-refill on by default (only ever refills a just-emptied
             // slot with the same item, so it can't surprise the player).
             auto_refill: true,
+            left_handed_touch: false,
             // Neutral brightness — the look is unchanged until the player slides it.
             brightness: DEFAULT_BRIGHTNESS,
             // Chat text a size and a half up from egui's 13 pt unless the player changes it.
@@ -718,9 +739,9 @@ impl GraphicsSettings {
         }
     }
 
-    /// Apply a preset to live settings. Only the quality dials compared by
-    /// `quality_eq` change; everything else (FOV, sensitivity, relays, port,
-    /// the tester unlock, accessibility toggles) is the player's own and stays.
+    /// Apply a preset to live settings. The quality dials change, including
+    /// the budget, fast leaves and contact shading. Personal preferences,
+    /// accessibility settings, relays, port and tester unlock stay in place.
     pub fn apply_preset(&mut self, preset: GraphicsPreset) {
         let p = Self::from_preset(preset);
         self.render_distance = p.render_distance;
@@ -731,6 +752,7 @@ impl GraphicsSettings {
         self.particles = p.particles;
         self.pixel_budget = p.pixel_budget;
         self.leaves_fast = p.leaves_fast;
+        self.contact_shading = p.contact_shading;
     }
 
     /// Choose how the window is shown. A windowed choice is also remembered as
@@ -755,7 +777,7 @@ impl GraphicsSettings {
     }
 
     /// Compare only the quality-load fields (everything except FOV + sensitivity).
-    /// `pixel_budget` and `leaves_fast` are deliberately NOT among them: they are
+    /// Pixel budget, fast leaves and contact shading are omitted. They are
     /// set when a preset is applied (first run, or the player picking it in
     /// settings) but are not what makes a profile that preset. So a file written
     /// before they existed keeps its label, and toggling Leaves: Fast on Low
@@ -985,6 +1007,74 @@ mod tests {
         assert_eq!(s.mouse_sensitivity, 0.002);
         assert_eq!(s.frame_limit, FrameLimit::VSync);
         assert!(s.fog);
+    }
+
+    #[test]
+    fn large_guide_text_is_opt_in_and_survives_presets_and_reload() {
+        let mut g = load_json(r#"{"fov_y":84,"reduce_motion":true,"chat_text_scale":2.0}"#);
+        assert!(!g.large_guide_text);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).large_guide_text);
+            g.apply_preset(preset);
+            let original = g.clone();
+            g.large_guide_text = true;
+            g.apply_preset(preset);
+            assert_eq!(g.preset(), preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.large_guide_text);
+            g.large_guide_text = false;
+            assert_eq!(g, original);
+        }
+    }
+
+    #[test]
+    fn sound_captions_are_personal_and_independent_of_volume() {
+        let mut g = load_json(r#"{"audio_muted":true,"thunder_volume":0.0,"reduce_motion":true}"#);
+        assert!(!g.sound_captions);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).sound_captions);
+            g.sound_captions = true;
+            g.apply_preset(preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.sound_captions && g.audio_muted && g.reduce_motion);
+            assert_eq!(g.thunder_volume, 0.0);
+            assert_eq!(g.preset(), preset);
+            g.sound_captions = false;
+            assert_eq!(g.preset(), preset);
+            assert_eq!(load_json(&serde_json::to_string(&g).unwrap()), g);
+        }
+    }
+
+    #[test]
+    fn reduce_motion_is_opt_in_and_survives_presets_and_reload() {
+        let mut g = load_json(r#"{"fov_y":84,"zoom_fov":29,"third_person_freelook":true}"#);
+        assert!(!g.reduce_motion);
+        for preset in GraphicsPreset::ALL {
+            assert!(!GraphicsSettings::from_preset(preset).reduce_motion);
+            g.reduce_motion = true;
+            g.apply_preset(preset);
+            g = load_json(&serde_json::to_string(&g).unwrap());
+            assert!(g.reduce_motion && g.third_person_freelook);
+            assert_eq!((g.fov_y, g.zoom_fov), (84.0, 29.0));
+            assert_eq!(g.preset(), preset);
+            g.reduce_motion = false;
+            assert_eq!(g.preset(), preset);
+            assert_eq!(load_json(&serde_json::to_string(&g).unwrap()), g);
+        }
+    }
+
+    #[test]
+    fn left_handed_touch_is_opt_in_and_survives_presets_and_reload() {
+        let mut old: GraphicsSettings = serde_json::from_str(r#"{"auto_refill":false,"fov_y":81}"#).unwrap();
+        assert!(!old.left_handed_touch);
+        old.left_handed_touch = true;
+        for preset in GraphicsPreset::ALL {
+            old.apply_preset(preset);
+            assert!(old.left_handed_touch && !old.auto_refill);
+            assert_eq!(old.fov_y, 81.0);
+            assert_eq!(old.preset(), preset);
+            assert_eq!(parse_persisted(&serde_json::to_string(&old).unwrap()), Some(old.clone()));
+        }
     }
 
     #[test]
@@ -1664,7 +1754,7 @@ mod tests {
         assert_eq!(b(GraphicsPreset::Medium), Some(2_100_000));
         assert_eq!(b(GraphicsPreset::High), None);
         assert_eq!(b(GraphicsPreset::Ultra), None);
-        // The default is still the High preset with nothing new switched on.
+        // High keeps its uncapped budget and cutout leaves.
         let d = GraphicsSettings::default();
         assert_eq!(d.pixel_budget, None);
         assert!(!d.auto_quality);
@@ -1746,6 +1836,27 @@ mod tests {
             assert_eq!(s.pixel_budget, want.pixel_budget, "{p:?}");
             assert_eq!(s.leaves_fast, want.leaves_fast, "{p:?}");
         }
+    }
+
+    #[test]
+    fn contact_shading_is_local_and_older_profiles_keep_their_cost() {
+        for p in GraphicsPreset::ALL {
+            let mut s = GraphicsSettings::from_preset(p);
+            let enabled = !matches!(p, GraphicsPreset::Low | GraphicsPreset::Potato);
+            assert_eq!(s.contact_shading, enabled, "{p:?}");
+            let mut old = serde_json::to_value(&s).unwrap();
+            old.as_object_mut().unwrap().remove("contact_shading");
+            assert!(!load_json(&old.to_string()).contact_shading);
+            s.contact_shading = !enabled;
+            s.auto_quality = true;
+            let mut restored = load_json(&serde_json::to_string(&s).unwrap());
+            assert_eq!(restored.preset(), p);
+            assert_eq!(restored.contact_shading, !enabled);
+            restored.apply_preset(p);
+            assert_eq!(restored.contact_shading, enabled);
+            assert!(restored.auto_quality);
+        }
+        assert!(!load_json(r#"{"render_scale":0.6}"#).contact_shading);
     }
 
     #[test]

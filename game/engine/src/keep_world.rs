@@ -84,6 +84,14 @@ pub fn run(args: &[String]) -> ! {
         }
     };
     let worlds = crate::save::worlds_root();
+    // Before the Keep's own lock: a refused start then leaves no lock file for the next game to take instead.
+    let _session = match crate::world_session::open_for_keep(&worlds.join(&world.name)) {
+        Ok(held) => held,
+        Err(why) => {
+            eprintln!("--keep-world: world '{}': {why}", world.name);
+            std::process::exit(EXIT_LOCKED);
+        }
+    };
     let _lock = match lock_world(&worlds, &world.name) {
         Ok(lock) => lock,
         Err(LockFailure::Held(path)) => {
@@ -323,7 +331,7 @@ pub(crate) fn serve_bounded(
         }
     }
     hs.shutdown();
-    let saved = hs.server.try_save();
+    let saved = crate::save_transaction::last_save(|| hs.server.try_save());
     match &saved {
         Ok(()) => log::info!("keep world: saved '{world}'"),
         Err(e) => log::error!("keep world: saving '{world}' FAILED: {e}"),

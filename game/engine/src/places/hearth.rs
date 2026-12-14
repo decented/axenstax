@@ -6,6 +6,7 @@
 //! [`apply_placement`] makes the answer true. Pure: no `World`.
 
 use crate::authorship::AuthorKey;
+use crate::block::{BlockId, HEARTH};
 
 use super::standing::{self, BreakRefusal};
 use super::state::{Cell, FoundRefusal, Place, PlaceKey, PlaceKind, Places, MAX_PLACES, REMOVED_KEPT_DAYS};
@@ -27,6 +28,17 @@ pub const TOAST_NOT_YET: &str = "Not yet. New people of a place wait three days.
 pub const TOAST_NO_SUCH_GUEST: &str = "That traveller isn't here now.";
 /// Anyone else.
 pub const TOAST_GUEST: &str = "Only people of this place can change that.";
+
+/// A Hearth placed in a world with no pace, where it founds nothing.
+pub const TOAST_NO_PACE: &str = "This world has no pace, so a Hearth is only a block here. You pick a pace when you make a new Survival world.";
+
+/// What to say when `placed` has just gone down in a world at `pace`: [`TOAST_NO_PACE`] for a Hearth that will do
+/// nothing, once until `told` is cleared (a world change). A refusal and an ordinary founding say their own piece.
+pub fn no_pace_line(placed: BlockId, pace: u8, told: &mut bool) -> Option<&'static str> {
+    let say = placed == HEARTH && pace == 0 && !*told;
+    *told |= say;
+    say.then_some(TOAST_NO_PACE)
+}
 
 /// What placing a Hearth does (T §3.1's order, the first match deciding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

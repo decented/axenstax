@@ -7,15 +7,22 @@ use crate::hud_ui::PerfSamples;
 use std::collections::VecDeque;
 use web_time::{Duration, Instant};
 
+mod route;
+
 const FRAMES: usize = 300;
 const TICKS: usize = 100;
 const MAX_CONTINUOUS_STEP: Duration = Duration::from_millis(100);
 
 #[derive(Default)]
 pub(crate) struct PlayTiming {
+    /// Drive both the tick accumulator and stick rotation with the same
+    /// chosen frame instant in real-loop tests, independent of GPU speed.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) test_now: Option<Instant>,
     last_frame: Option<Instant>,
     frames: VecDeque<Duration>,
     ticks: VecDeque<Duration>,
+    pub(crate) route: route::Route,
 }
 
 #[derive(Default)]
@@ -48,6 +55,7 @@ fn milliseconds(window: &VecDeque<Duration>) -> (Option<f32>, Option<f32>) {
 
 impl PlayTiming {
     pub(crate) fn reset(&mut self) {
+        self.route.interrupt();
         self.last_frame = None;
         self.frames.clear();
         self.ticks.clear();
@@ -63,6 +71,7 @@ impl PlayTiming {
             return FrameTime::default();
         }
         record(&mut self.frames, FRAMES, elapsed);
+        self.route.frame(elapsed);
         FrameTime {
             controls: elapsed.min(MAX_CONTINUOUS_STEP).as_secs_f32(),
             governor: (elapsed < Duration::from_secs(1)).then_some(elapsed.as_secs_f32()),
@@ -70,8 +79,9 @@ impl PlayTiming {
     }
 
     /// Take the very same duration that counts against the catch-up budget.
-    pub(crate) fn tick(&mut self, elapsed: Duration) {
+    pub(crate) fn tick(&mut self, elapsed: Duration, hosted: bool) {
         record(&mut self.ticks, TICKS, elapsed);
+        self.route.tick(elapsed, hosted);
     }
 
     pub(crate) fn samples(&self) -> PerfSamples {
@@ -104,8 +114,8 @@ mod tests {
         // Client, then the host's work, including the final simulation pass.
         let client = Duration::from_millis(3);
         let server = Duration::from_millis(40);
-        timing.tick(client + server);
-        timing.tick(client);
+        timing.tick(client + server, true);
+        timing.tick(client, false);
         assert_eq!(timing.samples().tick_ms_worst, Some(43.0));
         assert_eq!(timing.samples().tick_ms_mean, Some(23.0));
     }
@@ -116,7 +126,7 @@ mod tests {
         let start = Instant::now();
         timing.frame(start);
         timing.frame(start + Duration::from_millis(80));
-        timing.tick(Duration::from_millis(4));
+        timing.tick(Duration::from_millis(4), false);
         timing.reset();
         let resume = start + Duration::from_secs(15);
         let first = timing.frame(resume);
@@ -137,13 +147,13 @@ mod tests {
         timing.frame(now);
         now += Duration::from_secs(2);
         timing.frame(now);
-        timing.tick(Duration::from_millis(80));
+        timing.tick(Duration::from_millis(80), false);
         for _ in 0..FRAMES {
             now += Duration::from_millis(10);
             timing.frame(now);
         }
         for _ in 0..TICKS {
-            timing.tick(Duration::from_millis(5));
+            timing.tick(Duration::from_millis(5), false);
         }
         assert_eq!(timing.samples().frame_ms_worst, Some(10.0));
         assert_eq!(timing.samples().tick_ms_worst, Some(5.0));

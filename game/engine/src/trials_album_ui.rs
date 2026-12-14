@@ -55,6 +55,7 @@ fn paint_postcard(painter: &egui::Painter, rect: egui::Rect, tex: Option<egui::T
 /// while it is open). `modal_open` mutes the keyboard as the gallery does.
 pub fn draw(ctx: &egui::Context, st: &mut GalleryState, modal_open: bool) {
     let Some(view) = st.album.as_ref() else { return };
+    let still = crate::egui_integration::reduce_motion(ctx);
     let enlarged = view.enlarged.filter(|&i| i < st.postcards.len());
 
     if !modal_open && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
@@ -144,8 +145,14 @@ pub fn draw(ctx: &egui::Context, st: &mut GalleryState, modal_open: bool) {
                                     ui.set_width(THUMB_W);
                                     let (rect, resp) =
                                         ui.allocate_exact_size(egui::vec2(THUMB_W, THUMB_H), egui::Sense::click());
-                                    let lift = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
+                                    let focused = resp.hovered() || resp.has_focus();
+                                    let lift = if still { 0.0 } else {
+                                        ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12)
+                                    };
                                     paint_postcard(ui.painter(), rect, tex.get(&i).copied().flatten(), lift);
+                                    if still && focused {
+                                        crate::trials_gallery_ui::steady_focus(ui.painter(), rect, 4);
+                                    }
                                     if resp.clicked() {
                                         opened = Some(i);
                                     }

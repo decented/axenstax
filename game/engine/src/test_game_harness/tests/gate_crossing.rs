@@ -22,6 +22,11 @@ use crate::test_integration::gate_join::{build_arch, contact, known, persona_of,
 use nostr::Keys;
 use std::time::{Duration, Instant};
 
+#[path = "gate_custody.rs"]
+mod custody;
+#[path = "gate_station.rs"]
+mod station;
+
 /// The joiner's end of a channel that reports the connection's channel binding, as a QUIC connection does
 /// (the join is signed over it).
 pub(super) struct BoundClient {
@@ -93,8 +98,11 @@ pub(super) struct Home {
 
 pub(super) fn at_home(tag: &str) -> Home {
     let worlds = crate::save::WorldsRootGuard::new(tag);
+    in_home(worlds, format!("gate-home-{tag}"))
+}
+
+fn in_home(worlds: crate::save::WorldsRootGuard, home: String) -> Home {
     clear_household();
-    let home = format!("gate-home-{tag}");
     let mut hg = HeadlessGame::boot_into_world(&home);
     let keys = rider_keys();
     sign_in_and_attest(&keys);
@@ -322,7 +330,7 @@ fn texts(state: &crate::GameState) -> Vec<(String, egui::Rect)> {
 }
 
 /// Draw frames until every line in `want` is painted; the last frame's text.
-fn painted_until(state: &mut crate::GameState, want: &[&str]) -> Vec<String> {
+pub(super) fn painted_until(state: &mut crate::GameState, want: &[&str]) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..60 {
         state.harness_frame();
@@ -709,6 +717,8 @@ fn game_harness_the_arch_window_press_sets_only_a_kin_or_kith_contact() {
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_failed_save_keeps_the_rider_home_and_starts_no_join() {
     let mut h = at_home("gate-failsave");
+    let design = custody::equip(&mut h);
+    let goods = crate::save::serialize_inventory_raw(&h.hg.state.players[0].inventory);
     let hub = crate::rendezvous::relay_client::FakeRelayHub::new();
     let meta_path = crate::save::world_dir(&h.home).join("world_meta.json");
     let good = std::fs::read(&meta_path).expect("the world has a meta");
@@ -724,6 +734,8 @@ fn game_harness_a_failed_save_keeps_the_rider_home_and_starts_no_join() {
         assert!(s.crossing.is_none(), "no Travelling screen");
         assert!(s.online_prep.is_none() && s.online_join.is_none(), "no preparation and no call");
         assert!(s.gate_trigger.is_none(), "the trigger is spent (the retry is the next ride)");
+        assert_eq!(crate::save::serialize_inventory_raw(&s.players[0].inventory), goods);
+        custody::check_mark(&s.world, &design);
     }
     std::fs::write(&meta_path, &good).unwrap();
     ride_out(&mut h, &hub);
@@ -731,6 +743,8 @@ fn game_harness_a_failed_save_keeps_the_rider_home_and_starts_no_join() {
     assert!(matches!(s.mode, GameMode::Menu(_)), "control: with the save mended, the next ride leaves");
     assert_eq!(s.transit.as_ref().and_then(|t| t.home_world.as_deref()), Some(h.home.as_str()), "with a Transit naming the world left");
     assert!(s.online_prep.is_some() || s.online_join.is_some(), "and the crossing's preparation starts");
+    let bytes = std::fs::read(crate::save::world_dir(&h.home).join("world.dat")).unwrap();
+    assert_eq!(crate::save::read_world_save(&bytes).unwrap().players[0].inventory, goods);
     finish();
 }
 

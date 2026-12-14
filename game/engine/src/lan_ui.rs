@@ -187,12 +187,12 @@ pub fn draw_lan_rows(
 pub fn code_status_line(status: CodeStatus) -> String {
     match status {
         CodeStatus::Published { up, total } => format!(
-            "Friends on this network pick this world under Join Game. Friends anywhere else \
+            "Friends on this network pick this world under Play together. Friends anywhere else \
              type the code (it is on {up} of your {total} relays). Anyone signed in who has the \
              code can join, so share it only with people you know."
         ),
         CodeStatus::Publishing => "Putting the code on your relays... Friends on this network \
-                                   can already pick this world under Join Game."
+                                   can already pick this world under Play together."
             .to_string(),
         CodeStatus::LanOnly { tried: 0 } => "You have no relays set, so the code can't be used: \
                                              only friends on this network can join, from Join \
@@ -207,7 +207,7 @@ pub fn code_status_line(status: CodeStatus) -> String {
 
 /// The toast shown once, when the code first reaches a relay.
 pub fn code_live_toast(code: &str) -> String {
-    format!("Room code {code} is live: friends can type it under Join Game.")
+    format!("Room code {code} is live: friends can type it under Play together.")
 }
 
 /// The label of the host's one choice (Tier 3 T §7.2): how many different deeds a guest does to

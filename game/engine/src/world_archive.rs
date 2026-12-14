@@ -107,6 +107,7 @@ pub fn pack_world_for_export(
     // Tier 3 S9-2 (owner call 4) — a Ribbon is a person's thanks: an export carries none, its block nor its meta.
     save.block_meta.retain(|&(x, y, z, _)| world.get_block(x, y, z) != crate::block::RIBBON);
     pack_world_within(&shared, &save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::WithoutRibbons)
+        .map(|(blob, _)| blob)
 }
 
 /// Unpack a world arriving from OUTSIDE (a `.axeworld` import, a web file
@@ -129,6 +130,8 @@ pub fn unpack_world_for_import(
     // Tier 3 S6a (review 2) — the keep (field 65) is washed at rest before the import writes it anywhere:
     // a body that fails the copy check, and every binding naming it, never reach this machine's world.
     crate::plan_keep_save::wash_at_rest(&mut save.plan_keep);
+    // Spec W §3.7a rule 9 — the Libraries' drawings come in; no key from a hand-made file names their maker.
+    crate::works::library_shelf::save::scrub(&mut save.library_shelves, &save.plan_keep);
     // Tier 3 S11 (decision 2, R1) — no incoming maker row, and only incoming marks that check out.
     crate::plan_tables::scrub_for_import(&mut save.plan_makers, &mut save.plan_marks);
     // Tier 3 S12a (D14) — no incoming line: a hand-made file's destinations would become this world's lines.
@@ -195,14 +198,47 @@ pub fn strip_secret_from_archive(compressed: &[u8]) -> Result<Vec<u8>, String> {
     pack_world_for_export(&meta, save, &scratch, &images)
 }
 
-/// [`strip_secret_from_archive`] for the web build's share (a backup download, a profile bundle), which
-/// also carries none of the browser's writing (Tier 3 books, review finding 3): the web has no persona, so
-/// its signs and books name no writer that a reader could judge
-/// (`world_export::book_writers::strip_unrecorded_writing`). The game's own signs stay.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-pub fn strip_for_web_share(compressed: &[u8]) -> Result<Vec<u8>, String> {
+/// The lobby can salvage intact chunks or skip a world with a warning.
+/// Before an upgrade, a partial backup could cost the player their only copy.
+#[cfg(any(test, target_arch = "wasm32"))]
+#[derive(Clone, Copy)]
+pub(crate) enum WebExport {
+    Lobby,
+    UpgradeBackup,
+}
+
+#[cfg(any(test, target_arch = "wasm32"))]
+impl WebExport {
+    pub(crate) fn check_skipped(self, skipped: usize) -> Result<(), String> {
+        if matches!(self, Self::UpgradeBackup) && skipped > 0 {
+            return Err(format!(
+                "No file downloaded. Could not read {skipped} of your saved worlds. Your worlds are unchanged."
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Apply the same secret, writing and Plan rules on both paths. The web
+/// has no persona to vouch for signs or books. The game's own signs stay.
+#[cfg(any(test, target_arch = "wasm32"))]
+pub(crate) fn strip_for_web_share(
+    compressed: &[u8],
+    title: Option<&str>,
+    description: Option<&str>,
+    path: WebExport,
+) -> Result<Vec<u8>, String> {
     let mut scratch = World::new();
-    let (meta, mut save, images) = unpack_world(compressed, &mut scratch)?;
+    let (mut meta, mut save, images) = match path {
+        WebExport::Lobby => unpack_world(compressed, &mut scratch)?,
+        WebExport::UpgradeBackup => unpack_world_to_play(compressed, &mut scratch)?,
+    };
+    if let Some(title) = title {
+        meta.display_name = title.to_owned();
+    }
+    if let Some(description) = description {
+        meta.description = description.to_owned();
+    }
     crate::world_export::book_writers::strip_unrecorded_writing(&mut save);
     pack_world_for_export(&meta, save, &scratch, &images)
 }
@@ -230,6 +266,17 @@ pub fn pack_world(
     world: &World,
     exhibit_images: &[ExhibitImage],
 ) -> Result<Vec<u8>, String> {
+    pack_world_and_size(meta, save, world, exhibit_images).map(|(blob, _)| blob)
+}
+
+/// Return the uncompressed tar length counted by the archive guard alongside
+/// the compressed blob. IndexedDB quota is a separate, browser-owned limit.
+pub(crate) fn pack_world_and_size(
+    meta: &WorldMeta,
+    save: &WorldSave,
+    world: &World,
+    exhibit_images: &[ExhibitImage],
+) -> Result<(Vec<u8>, u64), String> {
     pack_world_within(meta, save, world, exhibit_images, MAX_IMPORT_DECOMPRESSED_BYTES, Blocks::AsTheyAre)
 }
 
@@ -275,7 +322,7 @@ fn pack_world_within(
     exhibit_images: &[ExhibitImage],
     limit: u64,
     blocks: Blocks,
-) -> Result<Vec<u8>, String> {
+) -> Result<(Vec<u8>, u64), String> {
     if save.local_personal.is_some() {
         return Err("A bound personal snapshot needs its complete world directory; this archive omits its authority proof.".into());
     }
@@ -361,11 +408,14 @@ fn pack_world_within(
     })();
     if counted.exceeded {
         return Err(format!(
-            "{PACK_SIZE_REFUSAL_LEAD} (over {limit} bytes before compression); nothing was changed."
+            "{PACK_SIZE_REFUSAL_LEAD}. It exceeds {} before compression, so nothing was changed.",
+            crate::save_headroom::amount(limit)
         ));
     }
     built?;
-    gz.finish().map_err(|e| format!("gzip finish: {e}"))
+    let length = counted.written;
+    let blob = gz.finish().map_err(|e| format!("gzip finish: {e}"))?;
+    Ok((blob, length))
 }
 
 /// Unpack a tar+gzip archive into world state.
@@ -378,7 +428,7 @@ fn pack_world_within(
 ///
 /// Lenient about chunks: a chunk member that fails to decode is skipped (the
 /// archive file itself is untouched, so import, backup and replay lose nothing by
-/// it). The web PLAY path uses [`unpack_world_to_play`] instead.
+/// it). Play and the web upgrade backup use [`unpack_world_to_play`] instead.
 pub fn unpack_world(
     compressed: &[u8],
     world: &mut World,
@@ -659,6 +709,7 @@ pub(crate) mod tests {
             gates: None,
             works: None,
             sign_writers: Vec::new(),
+            library_shelves: None,
         }
     }
 
@@ -1124,6 +1175,33 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn footer_89_web_play_keeps_the_work_and_a_shared_copy_uses_91_without_credits() {
+        use crate::save_format::{footer_bytes, split_save_footer};
+        use crate::works::{save as works, testing};
+
+        let mut save = minimal_world_save(77);
+        let work = testing::raised(crate::places::state::PlaceKey::new(0, 0), (8, 80, 8));
+        assert!(!work.keys().is_empty());
+        save.works = works::encode(&testing::field(vec![work.clone()]));
+        let mut old = crate::save::body_before_library_shelves(&bincode::serialize(&save).unwrap());
+        old.extend_from_slice(&footer_bytes(89));
+        let blob = archive_with_world_dat(&WorldMeta::new("Harbour"), &old);
+        let (_, local, _) = unpack_world_to_play(&blob, &mut World::new()).unwrap();
+        assert_eq!(local.works, save.works);
+        let shared = strip_for_web_share(&blob, None, None, WebExport::Lobby).unwrap();
+        let dat = archive_member(&shared, "world.dat");
+        assert_eq!(split_save_footer(&dat).1, Some(91));
+        let exported = crate::save::read_world_save(&dat).unwrap();
+        let (_, imported, _) = unpack_world_for_import(&blob, &mut World::new()).unwrap();
+        for copy in [exported, imported] {
+            let rows = works::decode(copy.works.as_ref().unwrap()).unwrap().works;
+            assert_eq!(rows.len(), 1);
+            assert_eq!((rows[0].id, &rows[0].raisings), (work.id, &work.raisings));
+            assert!(rows[0].keys().is_empty());
+        }
+    }
+
     /// Web, cloud, `.axeworld` and `.axeprofile` imports all unpack through here:
     /// a world from a newer build is refused with the lobby message, and a
     /// footer-less archive from an older build still opens.
@@ -1137,6 +1215,12 @@ pub(crate) mod tests {
         let blob = archive_with_world_dat(&meta, &newer);
         let err = unpack_world(&blob, &mut World::new()).err().expect("refused");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("refused");
+        assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        for path in [WebExport::Lobby, WebExport::UpgradeBackup] {
+            let err = strip_for_web_share(&blob, None, None, path).expect_err("a backup cannot strip a future footer");
+            assert!(crate::save_format::is_newer_world_error(&err), "{err}");
+        }
         let err = unpack_world_for_import(&blob, &mut World::new()).err().expect("refused");
         assert!(crate::save_format::is_newer_world_error(&err), "{err}");
 
@@ -1145,12 +1229,8 @@ pub(crate) mod tests {
         assert_eq!(save.seed, 6);
     }
 
-    /// The web PLAY path (Spec 02 §8.4): a damaged chunk refuses the world, since
-    /// skipping it would regenerate that chunk and the next save would repack the
-    /// record without the original. Import / backup / replay stay lenient — the
-    /// archive file itself is untouched there.
-    #[test]
-    fn play_unpack_refuses_a_damaged_chunk_that_import_skips() {
+    /// Preserve a valid world and edited chunk alongside a broken neighbour.
+    fn archives_with_and_without_damage() -> (Vec<u8>, Vec<u8>) {
         let mut good = World::new();
         good.set_block(3, 64, 5, block::BEDROCK);
         let packed = pack_world(&WorldMeta::new("d"), &minimal_world_save(5), &good, &[]).unwrap();
@@ -1171,7 +1251,38 @@ pub(crate) mod tests {
             }
             ar.finish().unwrap();
         }
-        let blob = gz.finish().unwrap();
+        (gz.finish().unwrap(), packed)
+    }
+
+    #[test]
+    fn web_upgrade_backup_refuses_one_damaged_chunk_and_any_skipped_world() {
+        let (damaged, intact) = archives_with_and_without_damage();
+        let backup = WebExport::UpgradeBackup;
+        let err = strip_for_web_share(&damaged, None, None, backup).unwrap_err();
+        assert_eq!(err, "chunks/1_4_1.chunk is damaged");
+        // A read failure counts towards the total. Refuse before handing
+        // anything to the browser even if every other world could be read.
+        assert_eq!(profile_repack_failure("bank", &err), Ok(()));
+        assert!(backup.check_skipped(1).unwrap_err().contains("Could not read 1 of"));
+        assert!(backup.check_skipped(2).unwrap_err().contains("Could not read 2 of"));
+        backup.check_skipped(0).unwrap();
+
+        for (path, source) in [(backup, &intact), (WebExport::Lobby, &damaged)] {
+            let bytes = strip_for_web_share(source, Some("Bank"), Some("River"), path).unwrap();
+            let mut recovered = World::new();
+            let (meta, _, _) = unpack_world_to_play(&bytes, &mut recovered).unwrap();
+            assert_eq!(meta.display_name, "Bank");
+            assert_eq!(meta.description, "River");
+            assert_eq!(recovered.get_block(3, 64, 5), block::BEDROCK);
+        }
+        WebExport::Lobby.check_skipped(1).expect("lobby salvage stays available");
+    }
+
+    /// The web PLAY path (Spec 02 §8.4) refuses a damaged chunk. Import
+    /// can skip it because the original file stays on disk.
+    #[test]
+    fn play_unpack_refuses_a_damaged_chunk_that_import_skips() {
+        let (blob, packed) = archives_with_and_without_damage();
 
         let err = unpack_world_to_play(&blob, &mut World::new()).err().expect("refused");
         assert_eq!(err, "chunks/1_4_1.chunk is damaged");
@@ -1199,14 +1310,17 @@ pub(crate) mod tests {
         let meta = WorldMeta::new("big");
         let save = minimal_world_save(3);
 
-        let open = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
+        let (open, measured) = pack_world_within(&meta, &save, &world, &[], u64::MAX, Blocks::AsTheyAre).expect("no limit");
         let tar_len = tar_of(&open).len() as u64;
+        assert_eq!(measured, tar_len);
+        assert_ne!(measured, open.len() as u64, "the limit applies before gzip");
         // Two chunk members of 8,704 bytes (and a 512-byte header each) are in it, and the trailer.
         assert!(tar_len > 2 * (8_704 + 512) + 1_024, "the tar holds the members and the trailer: {tar_len}");
 
         // Exactly at the limit packs (to the same bytes); one byte under is refused.
         let at = pack_world_within(&meta, &save, &world, &[], tar_len, Blocks::AsTheyAre).expect("a tar at the limit packs");
-        assert_eq!(at, open);
+        assert_eq!(at.0, open);
+        assert_eq!(at.1, tar_len);
         let err = pack_world_within(&meta, &save, &world, &[], tar_len - 1, Blocks::AsTheyAre).err().expect("one byte over is refused");
         assert!(err.contains("too large") && err.contains("nothing was changed"), "{err}");
         // The bytes before the trailer alone are under the limit, so the trailer is counted too.
@@ -1217,6 +1331,40 @@ pub(crate) mod tests {
 
         // The public funnel packs a world this size under the real limit.
         assert_eq!(pack_world(&meta, &save, &world, &[]).expect("packs"), open);
+    }
+
+    #[test]
+    fn a_browser_retry_with_the_book_in_the_offhand_keeps_every_page() {
+        use crate::item::{Item, ItemStack};
+        use crate::save_headroom::Notice;
+
+        let world = World::new();
+        let meta = WorldMeta::new("book");
+        let mut seat = crate::player_slot::PlayerSlot::new(0, glam::Vec3::ZERO, 1.0);
+        let item = ItemStack {
+            item: Item::Book(crate::book::BookData {
+                pages: vec!["a".repeat(crate::book::PAGE_MAX_CHARS); 4],
+                ..Default::default()
+            }),
+            count: 1,
+        };
+        seat.inventory.set_slot(9, Some(item.clone()));
+        let pack = |seat: &crate::player_slot::PlayerSlot, limit| {
+            let save = crate::save::try_build_world_save(&world, std::slice::from_ref(seat), 1, &[], &[], None, None)?;
+            pack_world_within(&meta, &save, &world, &[], limit, Blocks::AsTheyAre)
+        };
+        let limit = pack(&seat, MAX_IMPORT_DECOMPRESSED_BYTES).unwrap().1 - 1;
+        assert!(pack(&seat, limit).unwrap_err().starts_with(PACK_SIZE_REFUSAL_LEAD));
+        let advice = Notice::refused(std::slice::from_ref(&seat)).message();
+        assert!(advice.contains("book from bag row 1, slot 1"));
+        let mut cursor = seat.inventory.take_slot(9);
+        crate::hands::click_offhand(&mut seat.offhand, &mut cursor, false);
+        assert!(cursor.is_none());
+        let (blob, length) = pack(&seat, limit).expect("fits the very same archive cap");
+        assert!(length <= limit);
+        let (_, saved, _) = unpack_world_to_play(&blob, &mut World::new()).expect("ordinary local open");
+        assert!(matches!(saved.players[0].inventory[9], crate::save::SavedSlot::Empty));
+        assert_eq!(crate::save::restore_offhand(saved.player_offhands.as_ref(), 0), Some(item));
     }
 
     /// [D] (S3, review of C3r, 2026-11-19): a size refusal of any listed world refuses the whole profile

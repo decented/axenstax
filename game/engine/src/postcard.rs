@@ -213,7 +213,7 @@ pub fn encode_png(rgba: &[u8], w: u32, h: u32, posterize_bits: u8) -> Option<Vec
     let rgb: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0] & mask, p[1] & mask, p[2] & mask]).collect();
     let img = image::RgbImage::from_raw(w, h, rgb)?;
     let mut png = Vec::new();
-    img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).ok()?;
+    img.write_with_encoder(image::codecs::png::PngEncoder::new(&mut png)).ok()?;
     Some(png)
 }
 
@@ -568,6 +568,26 @@ mod tests {
 
     fn card(token: &str, ms: u64) -> Postcard {
         Postcard { token: token.to_string(), ms, png: Vec::new() }
+    }
+
+    #[test]
+    fn direct_png_postcards_preserve_rgb_bytes_and_dimensions() {
+        let rgba: [u8; 24] = [
+            255, 0, 0, 255, 0, 128, 0, 127, 0, 0, 33, 0,
+            70, 99, 115, 255, 15, 240, 127, 127, 255, 255, 255, 0,
+        ];
+        for (bits, mask) in [(8, 0xffu8), (5, 0xf8)] {
+            let rgb = image::RgbImage::from_fn(3, 2, |x, y| {
+                let i = (y * 3 + x) as usize * 4;
+                image::Rgb([rgba[i] & mask, rgba[i + 1] & mask, rgba[i + 2] & mask])
+            });
+            let mut previous = Vec::new();
+            rgb.write_to(&mut std::io::Cursor::new(&mut previous), image::ImageFormat::Png).unwrap();
+            let png = encode_png(&rgba, 3, 2, bits).unwrap();
+            assert_eq!(png, previous);
+            let expected = image::DynamicImage::ImageRgb8(rgb).into_rgba8().into_raw();
+            assert_eq!(decode_png(&png), Some((3, 2, expected)));
+        }
     }
 
     #[test]

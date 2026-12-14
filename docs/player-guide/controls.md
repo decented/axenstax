@@ -21,6 +21,34 @@ Open **Settings** (from the home screen, or **Esc** then **Settings** in a world
 - A panel opened with a side button (**Mouse 4** or **Mouse 5**) closes with the same button, wherever the pointer is. A toggle on the left, right or middle button closes its panel from empty space only (not from a button or slot). **Esc** always works.
 - Gamepad and touch controls aren't changed by this screen.
 
+## Reduce motion
+
+Open **Settings** on the home screen or choose **Pause → Settings** in a world or Trial. Tick **Reduce motion**. On a keyboard, use **Tab** to move to the box and **Space** to switch it. **Back** returns to the previous screen. This choice stays on the device for everyone sharing its screen, even when you change the graphics preset.
+
+Your hands and held items stay steady as you walk. Grass stops swaying. Snowflakes, drifting pollen and fireflies disappear. In rain you get a small, still **Rain** label outdoors and a brief **Under cover** message as you step inside. The loading logo stays still. A border marks the selected Trial card.
+
+You still see the journey from a moving cart. Looking around, zooming, aiming and using a tool work as usual. Lightning and damage flashes remain visible.
+
+## Sound captions
+
+Open **Settings** from home or Pause and tick **Sound captions**. This device remembers the choice. It works with the sound muted and with **Reduce motion** on.
+
+Try it at Millrace Crossing. Let water reach the wheel, then approach it along the river. **Wheel clacks** tells you the paddles are turning. Check the mill itself to see whether it’s producing anything. In rain, step under the eaves and look for **Rain taps above**. During a storm, **Thunder rolls** follows the flash.
+
+These short captions cover the water wheel, rain and thunder. They appear as the sound starts or changes and make room for important notices. If a **Rain** label is already visible outdoors, it does the same job.
+
+## Large guide text
+
+Tick **Large guide text** in **Settings** from home or Pause, even during a Trial. This device remembers your choice. Instructions grow in **Controls**, its **Survival field guide** and **Steps**. The view and touch buttons stay put. Chat has its own text size.
+
+Open **Pause → Controls** to read the guide. Choose **Survival field guide** for tips on starting a settlement. Scroll by dragging, using the wheel, pressing **Page Up** or **Page Down**, or using the D-pad up and down. **Got it** stays at the top.
+
+**Steps** lets you read while play continues. A Trial clock keeps running. If you're following a Plan, you can read the full materials list here in large text.
+
+- **Keyboard** — press **H** to open or close Steps. Use **Page Down** to read on and **Page Up** to go back. If you've assigned **Page Down** to another action, use **F2**. If you've assigned **Page Up**, keep advancing to return to the first page.
+- **Desktop pad** — press **D-pad left** to open or close Steps. Press **D-pad right** to read on. After the last page you’re back at the first. You can also close and reopen Steps to start again. Only the first player's pad turns these pages.
+- **Touch** — tap **Steps** when available. Drag the words to scroll either way and tap **Hide** to close.
+
 ## Movement
 
 | Input | Action |
@@ -65,7 +93,7 @@ Mining/placing reach is about 5 blocks; attack reach (melee on mobs) is shorter,
 | **Y** | Open the **Rig Studio** — author animated rigs in-game. Pick a skeleton (biped / quadruped / bird / fish / swaying plant), pick a **motion** (Walk, Idle, or Bounce), assign a block to each named part with the block in your hand, then **Spawn**. The rig stands in front of you and plays the motion; it saves with your world. If a part's block has a **micro-model** (a built-and-baked mini sculpture), the part is drawn as that sculpture, scaled to fit the limb, instead of a plain box. |
 | **F** | **Swap hands** — your main-hand item and your off-hand item trade places (see **[Off-hand, Shield & Lantern](off-hand-shield-lantern.md)**). On touch, tap the off-hand box left of the hotbar. |
 | **F5** | Cycle the **camera** — first-person → over-shoulder → orbit third-person → back. |
-| **H** | Toggle the objective/help panel. If no Trial is active, this shows a controls cheat-sheet instead (T/chat, F5, J, N, the empty-hand pet-follow gesture, sneak-for-breeding). |
+| **H** | Open or close [Steps](#large-guide-text) for your Trial objective or a reminder of the controls. |
 | **N** | Summon / dismiss Satoshi, the in-game guide. |
 | **M** | Open the full-screen map (see **[Maps & Coordinates](maps-and-coords.md)**). |
 
@@ -130,6 +158,12 @@ and freezes your body; **F6** again returns you. Full detail: **[Cinematic Camer
 
 Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for couch co-op split-screen.
 
+On desktop, press a direction on the D-pad to highlight **Play** or **Create a world** on Home. Press **A** (cross) to choose. For a new world, press it again on **Create & Play** to use an automatic name. Give the first player the pad that opened the world. Another player can join local play with **A** on the next pad.
+
+To start **Millrace Crossing** from a fresh Create screen, press **Down** twice to reach **Normal**, then **Left** to wrap to **Millrace Crossing**. Press **A** to select it. Press **Up** twice to return to **Create & Play**, then **A** to start.
+
+On the Controls card, scroll with the D-pad and close with **A** or **B** (circle). Press **Start** to pause. The gold outline shows your selection. Press **B** to go back one screen or resume from Pause. If you held a trigger while a menu was open, release it before using it again.
+
 | Input | Action |
 |---|---|
 | **Left stick** | Move |
@@ -142,25 +176,44 @@ Both Xbox-style and PlayStation-style controllers work. Up to 4 controllers for 
 | **Left trigger** | Place / use |
 | **LB / L1** | Hotbar previous |
 | **RB / R1** | Hotbar next |
+| **D-pad Up** | Fire the hook or let go |
 | **D-pad Down** | Drop one item |
+| **D-pad Left** | Show or hide Steps in play (desktop, first player) |
+| **D-pad Right** | Read the next page of Steps (wraps to the first) |
 | **Left stick click (L3)** | Toggle sprint |
 | **Right stick click (R3)** | Toggle sneak |
 | **Start** | Pause |
 | **A double-tap** | Toggle flight (Creative) |
 
-**Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer and the Workshop editing keys. Use a keyboard for those.
+In the inventory, move between slots with the D-pad. Use **A** for the whole stack and **X** (square) to split a stack or place one item. Close with **B**.
 
-## Touch (mobile / tablet web)
+At a Cornerstone, a Work Plaque, a Library's shelf, a Hearth or a Gate Arch, press a direction on the D-pad to put the gold frame on a button, then **A** to press it. The right stick scrolls and **B** closes. To choose who to thank at a Work Plaque, put the frame on the name and press **Left** or **Right**. In split-screen each player uses their own controller in their own window.
 
-A fixed on-screen layout, not gesture-based:
+**Not on the gamepad yet:** the Map, Challenge Board (J), Satoshi (N), chat, block-ghost rotate, Inventory Explorer, the Workshop editing keys, and adding a job to a Site Board or taking one off. Use a keyboard or mouse for those.
 
-- **Bottom-left** — a floating joystick for movement.
-- **Bottom-right** — a 2×2 action cluster: **Break** / **Place** on the top row, **Sneak** / **Jump** on the bottom row. These are discrete tap buttons, not tap-to-break or long-press gestures.
-- **Bottom-centre** — the hotbar + an **Inventory** button.
-- **Top-left** — **Pause** and **Chat** buttons.
-- **Top-right** — **View** (cycles perspective, same as F5) and **Zoom** buttons.
+## Touch on Android and the web
 
-**Not on touch yet:** drop item, block-ghost rotate, Inventory Explorer, the Workshop editing keys, shift-click, Map, Challenge Board (J) and Satoshi (N).
+To move with your right thumb and use actions with your left, open **Pause → Settings** and tick **Left-handed controls**. The choice stays on this device. Pause moves to the top right. Untick the same box to switch back.
+
+| Control | Default | Left-handed |
+|---|---|---|
+| Movement stick | Lower left | Lower right |
+| Break, Place, Jump and Sneak | Lower right | Lower left |
+| Pause, Chat and Trial Steps | Top left | Top right |
+| View, minimap, Zoom and Grapple | Top right | Top left |
+| Swap hands | Left of the hotbar | Right of the hotbar |
+| Inventory | Right of the hotbar or beside Chat | Left of the hotbar or beside Chat |
+
+Drag the stick to walk and push it to the edge to sprint. Drag the open view to look around. You can do both at once. The hotbar still runs from slot 1 on the left to slot 9 on the right. Tap the separate off-hand box to swap items.
+
+Hold **Break** to mine. Tap **Place** to build, use an item or open something. When you preview a Plan, **Turn** rotates it, **Build** confirms the site and **Cancel** puts it away.
+
+Some buttons depend on the world and what you carry. For example, hold **Zoom** with a spyglass in either hand. Look for **Explore** inside your inventory.
+
+In a Trial, tap **Steps** to read the objective. Drag the text to scroll or tap **Hide** to put it away. Two local Trials have an extra button in Steps.
+
+- In **Bouncer**, choose a block on the hotbar. Open **Steps → Rig Studio** and tap **Head** or another part to build it with that block. Choose **Bounce**, then **Spawn**. To add a different block first, tap **Close**, select it and open Rig Studio again. Your parts stay in place until you change skeleton.
+- In **Fresh Coat**, aim the Bellows at the mannequin and hold **Pump** until it locks. Tap an empty slot to put down the Bellows. Open **Steps → Paint**. See [Cosmetics](cosmetics.md) for painting and wearing your creation.
 
 ## Tips
 

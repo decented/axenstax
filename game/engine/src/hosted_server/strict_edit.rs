@@ -89,6 +89,8 @@ impl HostedServer {
                 EditRefusal::NeedsNaturalStone => RefusalKind::StaleWorld,
                 // Playtest 12-01 (P3): the client checked the bed's head cell in its own world.
                 EditRefusal::NoRoom => RefusalKind::StaleWorld,
+                // A Great Work's socket someone else must set: the client holds no socket record.
+                EditRefusal::Socket(_) => RefusalKind::StaleWorld,
                 EditRefusal::Claimed if change.new_block == crate::block::HEARTH => RefusalKind::StaleWorld,
                 // T §7.5: fire over a Hearth, or over a player-built block in a place (B2), which the
                 // client's preflight cannot know is protected (it holds no author table).
@@ -123,6 +125,7 @@ impl HostedServer {
                 }
                 _ => RefusalKind::Rule,
             };
+            self.tell_refused_work_block(i, change, why);
             return self.refuse_strict_edit_as(i, action, change, budget, &format!("{why:?}"), kind, why.is_protection());
         }
         let old = self.server.world.get_block(change.x, change.y, change.z);

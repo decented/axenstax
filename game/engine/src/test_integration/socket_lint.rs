@@ -1,7 +1,7 @@
 //! Tier 3 S9-5 — `socket_lint` (plan §S9-5, "Every other writer"): a source lint, built as `chunk_record_lint` is
 //! (production code only, read with `tick_determinism_lint::production_lines`, files under `pace_lint::rust_files`).
 //!
-//! A Great Work's socket counts only through ONE judged, committed local hand placement; every other path can at most
+//! A Great Work's socket counts only through a judged, committed hand placement (a local seat or a signed-in joiner); every other path can at most
 //! make a socket Occupied. The lint holds that in four parts:
 //! 1. the socket table (`SavedWork::sockets`) is written only by [`TABLE_WRITERS`]: `works::sockets::record` (the
 //!    body of `commit_setter`), `works::sockets::clear_setter` (the one setter clear, the body of the `World::set_block`

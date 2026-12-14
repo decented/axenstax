@@ -866,6 +866,24 @@ eligible tree's exact species and whole batch. Count the current grove mask. Gas
 and keep the charge rule. This is a read only. It never consumes stock or fuel, advances a timer, refreshes
 a stamp, credits a deed or counts the same machine twice. The recount sets `stocked` if any such machine counted.
 
+**Reading the physical mill.** A seat aiming within reach sees one short condition under the mill's name.
+This text fits above the crosshair in that seat's usable viewport, including on touch and at low detail.
+Dialogs, the objective, Plan guidance and transient notices have priority. No new control or sound is required.
+
+On the local authority, check the natural bed, outlet, record, power and space for the next batch. A stocked
+rest requires the same prior production, current readiness and product tests as full stores above, even during
+the ordinary output window. A blocked output gets a separate no-room message. A Sawmill distinguishes too
+few trees of one kind from waiting for a grown tree. Its eligible grove and next batch are sampled only when
+needed and at most once in ten game ticks per seat. A changed output stamp or another targeted mill cannot
+reuse that tree. Other conditions, including a withdrawal from the store, are read afresh.
+
+A joined seat reads the visible blocks only. It can identify missing storage and a bed of the wrong block
+type. It never guesses provenance, power, stock or grove from its local copy or from the Place's aggregate
+cue. An open chest or Commons Shelf window can report the space for cobblestone or a full plank store from
+its own displayed slots, including the host's ordinary container mirror on a joined seat. A partially filled
+Sawmill chest alone cannot prove the next tree will fit. No extra inventory, identity or machine data is sent.
+These readings change no production, capacity or permission. The Hearth reports the Place's state.
+
 **A machine record's life.** It is stamped only by output actually committed to the destination (§5). It is made
 wherever the block's power device is made, and follows the device at every site [D] (S3 spec check, 2026-11-18): the local place and
 break arms in `game_loop.rs` (all of them); `finish_edit_world` (a joiner's accepted edit, Mirror and Strict, where the
@@ -3001,6 +3019,19 @@ of the handover moved with the version (they hash `PROTOCOL_VERSION`). Spec 04 v
   `controls.rs`, the context synchronisation in `game_loop.rs`, capture and routing in `lib.rs`, and, for a toggled
   panel, the `OpenPanels` and `mouse_toggle_closes_panel` mapping. Esc and F1 to F12 stay fixed and Tab cannot be
   newly bound.
+- **Before placing across an edge.** For a local Survival seat, the in-reach crosshair shows “Placing here
+  uses no blocks” or “Placing here uses one block” on the two adjoining rows where the held material changes
+  cost. Read the hit cell plus its face normal, just as the placement arm does. Compare the current
+  `places::hooks::free_placement` at that destination with the cell across the chunk line on each applicable
+  horizontal axis. At a corner compare at most two neighbours. A diagonal alone does not qualify.
+  Show nothing when both sides agree, including when two Places both supply the material.
+  The preview covers main-hand plank, log, stone, cobblestone and iron blocks aimed against these ordinary
+  blocks or grass, dirt and worn paths. The destination must be loaded, in bounds and air, clear of local
+  bodies and outside any foreign Plot. Omit special uses, multi-cell placements, off-hand patterns and
+  joined seats. An accepted edit still decides its own cost. This is a conditional material reading and
+  never promises that a click will place a block. It takes no input and leaves inventory, cell provenance
+  and the edge and first-placement notices untouched. The mill and the preview share one hint position
+  per viewport. Dialogs, the objective, Plan guidance and notices have priority.
 - **A hotbar note**, once per seat per session and not saved: on the seat's first free placement, a toast names the
   class, "Wood is plentiful here: placing it uses none of yours." (Stone and Iron alike). It lives in a file `copy_lint`
   scans [D] (S3 spec check, 2026-11-18).
@@ -3329,8 +3360,8 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   edge toasts and Satoshi's place lines (§11.4) are chosen per seat but are shown through the same field, so they share
   that limit. A joiner whose name nobody knows is greeted by a villager as "friend" (a local seat on a shared screen goes by
   its seat label, §7.4), and villagers greet no one in a world with no pace or in Creative (§7.4).
-- Welcome is a button in the Hearth window, and the window has no controller navigation of its own: a controller-only seat
-  cannot press Welcome (it can still close the window with back). The one mouse pointer acts as the seat whose window it
+- Welcome is a button in the Hearth window, which a seat's own controller can press since 2026-12-14 (Spec 05, "Controller
+  in the Great Work, Library, Hearth and Gate Arch windows"). The one mouse pointer acts as the seat whose window it
   clicks: once the pointer-owning seat's own window has released it, a press on a button in another seat's window is run as
   that seat, so a guest seat at the keyboard can welcome itself through a member seat's open window. These are limits of
   split-screen on one machine, where every seat shares one pointer and one screen; they open no path for a joined player,
@@ -3503,18 +3534,16 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   byte. The keep is new in S6a, so no released build holds one. The handover receiver's `archive.tar.gz` holds the sender's
   raw checkpoint until promotion, and is kept on purpose: the import receipt (v2) is checked by deriving the washed world
   from its signed member. An import in flight across the upgrade restarts.
-- **Joiners never set Keystones or Foundation Stones in S9 (Tier 3 S9-1, owner call 10).** A joined seat, in either
-  inventory mode, is refused placing block 389 or 390 before anything is taken, and the authority refuses a modified
-  client's edit (`EditRefusal::WorkLater`) before Mirror settles it or Strict stages it: no grant, no refund, no block.
-  The Work Plaque (391) and the Ribbon (392) are written by the authority alone (a joined placement is refused
-  `Protected`) and are never items. A joined seat sets them in no later S9 step either; joined Work play (S9-9) is the
-  window and the hands, not Keystones.
-- **Joined Great Works (Tier 3 S9-9, owner calls 10 and 11).** A joiner lays stage cells by hand, reads the
-  Cornerstone's and the plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. It
-  does not choose a Work or start a stage build (answered `NotYet`), and sets no Keystone or Cornerstone (above). So
-  a host whose only helpers are joiners raises the lesser Work, and a dedicated server, with no local seat, cannot
-  start a Work: one carried to it waits at its Keystones step. A keyless joiner counts for nobody (one garland per
-  connection). Spec W §7.
+- **Great Works from a joined seat (protocol 121).** A signed-in joiner, in either inventory mode, places a Foundation
+  Stone and sets a Keystone; one of the place's people also chooses a Work and, in Mirror, starts a stage build. The
+  authority judges each as the joiner's verified persona, with no local seat and no founder needed, so a dedicated
+  server's people begin and finish a Work. (Until then owner calls 10 and 11 kept all four on the host's own screen.)
+  A refusal takes nothing. A keyless joiner does none of it. The Work Plaque (391) and the Ribbon (392) are written by
+  the authority alone (a joined placement is refused `Protected`) and are never items. Spec W §3.3, §3.4, §7.
+- **Joined Great Works (Tier 3 S9-9).** A joiner also lays stage cells by hand, reads the Cornerstone's and the
+  plaque's windows (packet 85), holds the Raise, thanks, hangs Ribbons and leaves a garland. A keyless joiner counts
+  for nobody (one garland per connection). Spec W §7.
 - **A raised Work's halo is the authority's for joiners too (S9-9).** A joiner's death in a halo keeps everything and
   returns at the Hearth (`hearth_return::death_place`, every body), and the joiner is told so by
-  `DiedOf.kept_at_hearth`. The Lighthouse's beam is not drawn.
+  `DiedOf.kept_at_hearth`. The later Lighthouse signal lights the glass on the way home (Spec 03 §4.7c).
+  The projected beam remains deferred.

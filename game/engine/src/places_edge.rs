@@ -58,6 +58,96 @@ impl Line {
     }
 }
 
+const NO_BLOCKS: &str = "Placing here uses no blocks";
+const ONE_BLOCK: &str = "Placing here uses one block";
+const EXPECT_NONE: &str = "Expect to use no blocks";
+const EXPECT_ONE: &str = "Expect to use one block";
+
+/// Only the two cells sharing a face across a chunk line can straddle
+/// a change of Place. The negative side of the origin works the same way.
+fn across_line(axis: i32) -> Option<i32> {
+    let width = crate::chunk::CHUNK_SIZE as i32;
+    match axis.rem_euclid(width) {
+        0 => axis.checked_sub(1),
+        i if i == width - 1 => axis.checked_add(1),
+        _ => None,
+    }
+}
+
+/// The cost of a plain block *if placed* (T §11.4). This asks nothing
+/// about the builder's standing, starts no edit and consumes no toast.
+/// A guest sees the estimate that would go with an edit right now.
+/// The next PlaceState may change it, and the host still decides.
+pub(crate) fn placement_note(
+    world: &crate::world::World,
+    players: &[crate::player_slot::PlayerSlot],
+    seat: usize,
+    mode: crate::play_mode::PlayMode,
+    guest: Option<&crate::places_client::RemotePlaces<PlaceView>>,
+) -> Option<&'static str> {
+    use crate::block;
+    use crate::hands::Hand;
+
+    if !mode.is_survival() || world.pace == 0 {
+        return None;
+    }
+    match guest {
+        Some(places) if seat != 0 || places.is_waiting() => return None,
+        None if world.places.places.is_empty() => return None,
+        _ => {}
+    }
+    let p = players.get(seat)?;
+    let hit = p.target_block?;
+    if p.place_cooldown != 0 || p.biting() || p.armed_ribbon.is_some() || p.shield_ticks > 0
+        || p.sighting || p.riding.is_some()
+    {
+        return None;
+    }
+    let cell @ (x, y, z) = crate::placement::destination(hit, p.target_face);
+    let neighbours = [across_line(x).map(|n| (n, y, z)), across_line(z).map(|n| (x, y, n))];
+    if neighbours == [None, None] || !(0..crate::world::WORLD_HEIGHT).contains(&y) {
+        return None;
+    }
+
+    // A block in the main hand acts first against these simple faces.
+    // Keep the scope positive: no doors, rails, containers, special
+    // gestures or items that transform into blocks when used.
+    let plain = |b| matches!(b, block::STONE | block::COBBLESTONE | block::IRON_BLOCK)
+        || block::is_any_log_block(b) || block::is_any_planks(b);
+    let held = p.held_for_use(Hand::Main)?;
+    let pattern = held.item.as_block()?;
+    if held.count == 0 || !plain(pattern) {
+        return None;
+    }
+    let face = world.get_block(hit[0], hit[1], hit[2]);
+    if !(plain(face) || matches!(face, block::GRASS | block::DIRT | block::WORN_PATH))
+        || crate::hands::block_has_use(face) || world.get_block(x, y, z) != block::AIR
+        || !world.is_column_present_at(x, z)
+    {
+        return None;
+    }
+    let free = |at| match guest {
+        Some(places) => crate::places_client::free_placement(places, world.pace, false, Some(pattern), at),
+        None => crate::places::hooks::free_placement(world, Some(pattern), at),
+    }.is_some();
+    let here = free(cell);
+    if !neighbours.into_iter().flatten().any(|other| free(other) != here)
+        || crate::placement::overlaps_any_player(players, cell, true)
+        || crate::plot::is_in_foreign_plot(&world.plots, x, z, seat)
+    {
+        return None;
+    }
+    Some(match (guest.is_some(), here) {
+        (true, true) => EXPECT_NONE,
+        (true, false) => EXPECT_ONE,
+        (false, true) => NO_BLOCKS,
+        (false, false) => ONE_BLOCK,
+    })
+}
+
+#[cfg(test)]
+mod placement_tests;
+
 /// What one seat has seen and been told this world session.
 #[derive(Clone, Debug, Default)]
 struct Seat {
@@ -177,6 +267,26 @@ use crate::GameState;
 use web_time::{Duration, Instant};
 
 impl GameState {
+    /// Use the same connection and hand gates as the placement itself.
+    /// An unready visitor must never fall back to the local Place table.
+    pub(crate) fn aimed_block_cost(&self, seat: usize) -> Option<&'static str> {
+        let guest = if let Some(rc) = &self.remote_client {
+            if seat != 0 || self.is_creative
+                || !rc.is_connected() || !rc.personal_ready() || !self.edits_reach_server()
+            {
+                return None;
+            }
+            Some(rc.remote_places())
+        } else {
+            None
+        };
+        let note = placement_note(&self.world, &self.players, seat, self.play_mode, guest)?;
+        if guest.is_some() && !self.hand_may_spend(seat, crate::hands::Hand::Main) {
+            return None;
+        }
+        Some(note)
+    }
+
     /// The live Place seat `pidx` stands in, as a view. `None` while a joined seat has not yet been
     /// told its Places (no look should be taken then): the outer `Option` is "known".
     fn seat_standing(&self, pidx: usize) -> Option<Option<PlaceView>> {

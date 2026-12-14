@@ -293,7 +293,8 @@ fn protocol_version_is_the_pinned_value() {
     // v118 — Tier 3 S12d: GateStatePacket.salt, ArchView.dest_tag, JoinRequestPacket.arriving_from.
     // v119 — Plans carry block state (a version-3 PlanData appends cell_meta after its mark) and Tier 3 books.
     // v120 — Hearth and building changes.
-    assert_eq!(protocol::PROTOCOL_VERSION, 120);
+    // v121 — the Aqueduct and the Hearth irrigation cue.
+    assert_eq!(protocol::PROTOCOL_VERSION, 121);
 }
 
 #[test]

@@ -2,7 +2,7 @@
 
 The **Hearth** is the block a place is built round. Put one down and the land round it becomes a **place**; open it and it tells you how that place is doing. For what a place does, see **[Places and the Turn](places.md)**.
 
-A Hearth only does this in a world that has a **turn**, that is, one made with a pace. In any other world it is an ordinary block that founds nothing and opens nothing.
+A Hearth only does this in a world that has a **turn**, that is, one made with a pace. In any other world it is an ordinary block that founds nothing and opens nothing, and the game says so the first time you put one down.
 
 ## Make it
 
@@ -32,10 +32,16 @@ It shows:
 - the **stage** of the place in its title, such as "Hearth: Camp";
 - the five **materials**, each **Short**, a step in words (just begun, under way, well on, nearly there) or **Plentiful**;
 - "This place has gone quiet." when it has, and otherwise, under "This place is short of", what the place could use next: somewhere green, open ground, a filled shelf, more kinds of crop, a kitchen, animals or a feast;
+- in a **Town** that could begin one, a line that its people could raise a **[Great Work](great-works.md)**;
 - **People of this place**: the names of those who belong to it, in alphabetical order, with no numbers. That is the one who founded it and everyone who has become of it since (a name the world has never seen reads "a traveller"). Guests are not on this list.
 - **Guests here** lists visitors standing here who can still receive a Welcome. Anyone already welcomed, or joining another computer without signing in, stays off this list. If you are of the place, each has a **Welcome** button, which makes it one deed easier for them to become of the place. See **[Guests and People of a Place](guests-and-people-of-a-place.md)**.
 
 Food requests explain the crop, kitchen and animal requirements. In split-screen each player has a window of their own.
+
+When a neighbour’s [Aqueduct](great-works.md#the-aqueduct) reaches this place, the Hearth says so.
+It takes less Food for the settlement to thrive. Keep tending the fields and kitchen here. If the
+other town has gone quiet, helping life return there can bring the water back. The list of requests
+can take a little longer to catch up.
 
 If the Hearth says **“The fields are doing enough. Give this place time as you play.”**, you have met all the Food conditions. The land and the pace of the world still ask for more than any fields can give. Keep playing. The need eases with time spent in the world, and the place advances while someone is there. Other materials can have the same wait.
 

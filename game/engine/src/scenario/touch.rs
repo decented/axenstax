@@ -130,12 +130,12 @@ pub(crate) fn trial_satoshi_touch(token: &str) -> (&'static str, &'static str) {
             "Select the Plan, aim at flat ground and tap Place. Choose Place in world. Use Turn to rotate, then tap Build and choose Guide me. Select planks or glass and tap Place to fill each glowing space. Tap Steps for materials.",
         ),
         "fresh-coat" => (
-            "Fresh Coat needs a keyboard to open the paint panel.",
-            "A keyboard opens the paint panel. For a touch Trial, try Skybox Studio in the gallery.",
+            "Try a new colour on your mannequin. Pin saves your look and puts it on.",
+            "Tap Hide. Select the Bellows and aim at the mannequin. Hold Pump until it stays big. Tap an empty slot, then Paint. Pick a colour and close. Aim at the body and tap Dab. Open Paint again and tap Pin.",
         ),
         "bouncer" => (
-            "Bouncer needs a keyboard to open Rig Studio.",
-            "A keyboard opens Rig Studio. For a touch Trial, try Skybox Studio in the gallery.",
+            "Can you make a block creature bounce? Choose a block on the hotbar, then open Rig Studio in Steps.",
+            "Select a block on the hotbar. In Steps, tap Rig Studio. Tap a part like Head, choose Bounce, then tap Spawn.",
         ),
         "sprint" => (
             "Sixty blocks to the bright beacon. See if you can keep it straight ahead.",
@@ -194,13 +194,10 @@ mod tests {
     }
 
     fn check_touch_text(token: &str, text: &str) {
-        let mut desktop = vec![
+        let desktop = [
             "mouse", "click", "clicking", "key", "keys", "wasd", "shift", "ctrl", "tab",
-            "spacebar", "press", "esc", "e", "h", "r", "y",
+            "spacebar", "press", "esc", "e", "h", "r", "y", "keyboard",
         ];
-        if !matches!(token, "fresh-coat" | "bouncer") {
-            desktop.push("keyboard");
-        }
         let hits = crate::copy_lint::banned_in(text, &desktop);
         assert!(
             hits.is_empty(),
@@ -270,7 +267,7 @@ mod tests {
     }
 
     #[test]
-    fn first_light_and_the_plan_name_the_actual_buttons_and_the_editors_flag_the_keyboard() {
+    fn first_light_the_plan_and_the_editors_name_the_actual_buttons() {
         let first = scenario::named_builtin_def("onboarding").unwrap();
         let (_, hint) = trial_satoshi_touch_for_display(&first.display_name);
         assert_ne!(
@@ -287,9 +284,16 @@ mod tests {
         for action in ["tap Place", "Place in world", "Turn", "Build", "Guide me", "planks or glass", "Steps"] {
             assert!(plan.contains(action), "missing {action} from {plan}");
         }
-        for editor in ["fresh-coat", "bouncer"] {
-            let (intro, hint) = trial_satoshi_touch(editor);
-            assert!(intro.contains("keyboard") && hint.contains("keyboard"));
+        let (_, paint) = trial_satoshi_touch("fresh-coat");
+        for action in ["Bellows", "Pump", "empty slot", "Paint", "Dab", "Pin"] {
+            assert!(paint.contains(action), "missing {action} from {paint}");
+        }
+        let (intro, hint) = trial_satoshi_touch("bouncer");
+        for action in ["hotbar", "Steps", "Rig Studio"] {
+            assert!(intro.contains(action) && hint.contains(action), "{action}");
+        }
+        for action in ["Head", "Bounce", "Spawn"] {
+            assert!(hint.contains(action), "missing {action} from {hint}");
         }
     }
 

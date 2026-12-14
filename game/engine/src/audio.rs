@@ -1,8 +1,8 @@
 //! Audio engine — procedural sound effects for block interaction and movement.
 //!
-//! Eleven synthesised sounds (no audio files exist, anywhere): block break,
+//! Twelve synthesised one-shots and three ambient loops. The one-shots are block break,
 //! block place, footstep, explosion, thunder, gem pickup, Genesis Block
-//! fanfare, and the living world's ambience (three birdsong chirps, a cricket
+//! fanfare, a bite of food and the living world's ambience (three birdsong chirps, a cricket
 //! trill). Each is a short recipe of tone / noise layers ([`layers`]) rendered
 //! to mono PCM by the pure [`render_mix`] — the SAME samples on every target.
 //!
@@ -22,7 +22,10 @@
 //!
 //! Spec 05 §11. Footsteps every 0.45 s walking, 0.35 s sprinting.
 
-/// Sample rate every sound is rendered at (mono).
+mod ambience;
+pub(crate) mod wheel;
+
+/// Sample rate of the one-shots (mono). Ambience caches shorter-band loops.
 pub(crate) const SAMPLE_RATE: u32 = 44_100;
 
 /// The sounds the game can request.
@@ -337,6 +340,8 @@ mod native {
     pub struct AudioEngine {
         _stream: Option<rodio::OutputStream>,
         stream_handle: Option<rodio::OutputStreamHandle>,
+        ambience: super::ambience::Player,
+        ambient_levels: [f32; 3],
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -350,19 +355,26 @@ mod native {
                     (None, None)
                 }
             };
-            Self { _stream: stream, stream_handle, gain: 1.0 }
+            Self { _stream: stream, stream_handle, ..Self::new_silent() }
         }
 
-        /// No caller — `new()` already falls back to silent internally on
-        /// init failure, so an explicit silent constructor is redundant today.
-        #[allow(dead_code)]
         pub fn new_silent() -> Self {
-            Self { _stream: None, stream_handle: None, gain: 1.0 }
+            Self { _stream: None, stream_handle: None, gain: 1.0, ambience: Default::default(), ambient_levels: [0.0; 3] }
         }
 
         /// Apply the persisted master volume (`0..=1`) and mute switch.
         pub fn set_master(&mut self, volume: f32, muted: bool) {
             self.gain = effective_gain(volume, muted);
+            self.set_ambience(if self.gain == 0.0 { [0.0; 3] } else { self.ambient_levels });
+        }
+
+        pub(crate) fn ambience_enabled(&self) -> bool {
+            self.gain > 0.0 && self.stream_handle.is_some()
+        }
+
+        pub(crate) fn set_ambience(&mut self, levels: [f32; 3]) {
+            self.ambient_levels = levels;
+            self.ambience.set(self.stream_handle.as_ref(), levels.map(|g| g * self.gain));
         }
 
         pub fn play_break(&self) { self.play(Sound::Break); }
@@ -417,6 +429,7 @@ mod wasm {
         master: Option<web_sys::GainNode>,
         /// Rendered `AudioBuffer`s, one slot per [`Sound`] (filled lazily).
         buffers: RefCell<Vec<Option<web_sys::AudioBuffer>>>,
+        ambience: super::ambience::Player,
         /// Linear gain from the master volume / mute setting.
         gain: f32,
     }
@@ -462,6 +475,7 @@ mod wasm {
                 ctx,
                 master,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
+                ambience: Default::default(),
                 gain: 1.0,
             }
         }
@@ -472,6 +486,7 @@ mod wasm {
                 ctx: None,
                 master: None,
                 buffers: RefCell::new(vec![None; Sound::ALL.len()]),
+                ambience: Default::default(),
                 gain: 1.0,
             }
         }
@@ -482,6 +497,20 @@ mod wasm {
             if let Some(master) = &self.master {
                 master.gain().set_value(self.gain);
             }
+            if self.gain == 0.0 {
+                self.set_ambience([0.0; 3]);
+            }
+        }
+
+        pub(crate) fn ambience_enabled(&self) -> bool {
+            self.gain > 0.0 && self.master.is_some()
+        }
+
+        pub(crate) fn set_ambience(&mut self, levels: [f32; 3]) {
+            let output = self.ctx.as_ref().zip(self.master.as_ref()).filter(|(ctx, _)| {
+                self.gain > 0.0 && levels != [0.0; 3] && ctx.state() == web_sys::AudioContextState::Running
+            });
+            self.ambience.set(output, levels);
         }
 
         pub fn play_break(&self) { self.play(Sound::Break); }
@@ -831,6 +860,35 @@ mod tests {
         assert!(far / near <= 0.45 + 1e-3, "{}", far / near);
     }
 
+    fn wav(path: &std::path::Path, x: &[f32], rate: u32) {
+        let data: Vec<u8> = x.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+        let mut out = Vec::new();
+        out.extend(b"RIFF");
+        out.extend((36 + data.len() as u32).to_le_bytes());
+        out.extend(b"WAVEfmt ");
+        out.extend(16u32.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(1u16.to_le_bytes());
+        out.extend(rate.to_le_bytes());
+        out.extend((rate * 2).to_le_bytes());
+        out.extend(2u16.to_le_bytes());
+        out.extend(16u16.to_le_bytes());
+        out.extend(b"data");
+        out.extend((data.len() as u32).to_le_bytes());
+        out.extend(data);
+        std::fs::write(path, out).unwrap();
+    }
+
+    /// Optional listening sample, one turn at full master gain.
+    #[test]
+    #[ignore = "set AXENSTAX_WHEEL_DIR to a private review directory"]
+    fn write_wheel_preview() {
+        let Some(dir) = std::env::var_os("AXENSTAX_WHEEL_DIR").filter(|d| !d.is_empty()) else { return };
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).unwrap();
+        wav(&dir.join("wheel.wav"), &wheel::render(), ambience::RATE);
+    }
+
     /// Not a check: writes the before/after WAVs and numbers.md that go with
     /// the change. Run with
     /// `THUNDER_EVIDENCE_DIR=<dir> cargo test --lib write_thunder_evidence -- --ignored`.
@@ -840,24 +898,6 @@ mod tests {
         let Ok(dir) = std::env::var("THUNDER_EVIDENCE_DIR") else { return };
         let dir = std::path::Path::new(&dir);
         std::fs::create_dir_all(dir).unwrap();
-        fn wav(path: &std::path::Path, x: &[f32]) {
-            let data: Vec<u8> = x.iter().flat_map(|v| ((v.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
-            let mut out = Vec::new();
-            out.extend(b"RIFF");
-            out.extend((36 + data.len() as u32).to_le_bytes());
-            out.extend(b"WAVEfmt ");
-            out.extend(16u32.to_le_bytes());
-            out.extend(1u16.to_le_bytes());
-            out.extend(1u16.to_le_bytes());
-            out.extend(SAMPLE_RATE.to_le_bytes());
-            out.extend((SAMPLE_RATE * 2).to_le_bytes());
-            out.extend(2u16.to_le_bytes());
-            out.extend(16u16.to_le_bytes());
-            out.extend(b"data");
-            out.extend((data.len() as u32).to_le_bytes());
-            out.extend(data);
-            std::fs::write(path, out).unwrap();
-        }
         let old = render_layers(&OLD_THUNDER, 1.0);
         let cases: [(&str, &str, Vec<f32>); 3] = [
             ("thunder-old.wav", "old recipe (any distance)", old.clone()),
@@ -872,7 +912,7 @@ mod tests {
              |---|---|---|---|---|---|---|---|\n",
         );
         for (file, label, x) in &cases {
-            wav(&dir.join(file), x);
+            wav(&dir.join(file), x, SAMPLE_RATE);
             let n = numbers(x);
             md.push_str(&format!(
                 "| {label} (`{file}`) | {:.3} | {:.3} | {:.3} | {:.3} | {:.4} | {:.4} | {:.2} |\n",

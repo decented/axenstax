@@ -2,7 +2,8 @@
 //! function builds the sidecar so the obligation-carrier rebase can swap it
 //! for `JoinerSave::from_parts` of that version (a local trusted seat has no
 //! correction-debt machinery: its record is complete with nothing owed).
-//! Capture writes nothing: an aborted handover leaves this machine as it was.
+//! The seed encoder is pure. Before capture the source protects its own
+//! private Plan files, even if the handover is subsequently cancelled.
 use super::eligibility::Refusal;
 use crate::handover::personal::{PersonalRecord, RecordContext};
 use crate::player_slot::PlayerSlot;
@@ -60,28 +61,49 @@ pub(crate) fn local0_window(slot: &PlayerSlot) -> crate::window_events::Effectiv
     }
 }
 
-/// The seat's items whose private Plan bodies this machine must keep
-/// resolvable once its record holds only their markers. Remembered in the
-/// Plan store at retirement (a later boundary), never at capture.
-pub fn local0_plan_items(slot: &PlayerSlot) -> Vec<crate::item::Item> {
-    let w = local0_window(slot);
-    let inv = (0..36).filter_map(|i| w.inv.slot(i).map(|s| s.item.clone()));
-    let rest = w.offhand.iter().chain(w.cursor.iter()).chain(w.grid.iter().flatten().flatten()).map(|s| s.item.clone());
-    inv.chain(rest)
-        .filter(|i| matches!(i, crate::item::Item::Plan(body) if body.marker.is_none()))
+/// Only bodies actually held here. A marker is another player's reference
+/// or a missing local file. Never turn one into a claim on a private body.
+pub(super) fn local0_plan_items(slot: &PlayerSlot) -> Vec<&crate::plan::PlanData> {
+    slot.inventory.slots_iter().flatten()
+        .chain(slot.offhand.iter())
+        .chain(slot.crafting_ui.cursor_item.iter())
+        .chain(slot.crafting_ui.grid.iter().flatten().flatten())
+        .filter_map(|stack| match &stack.item {
+            crate::item::Item::Plan(body) if body.marker.is_none() => Some(body),
+            _ => None,
+        })
         .collect()
 }
 
-/// Remember the private Plan bodies of the seat's items ([`local0_plan_items`])
-/// in the Plan store, so the markers its record holds resolve on reload. Run
-/// before every local personal save (`GameState::preflight_personal_local`).
-pub fn remember_local0_plans(slot: &PlayerSlot) -> Result<(), String> {
-    for item in local0_plan_items(slot) {
-        if let crate::item::Item::Plan(body) = item {
-            let resident = crate::body_residency::allocated_body_bytes(&body)
-                .map_err(|_| "Plan body allocation overflow")?;
-            crate::plan_store::remember_checked(&body, resident)?;
+/// The retained world will have only markers. Check the files on disk
+/// even after a successful earlier write, and protect them against a
+/// concurrent refused take's clean-up. Never send a body to the successor.
+pub(crate) fn hold_local0_plans(slot: &PlayerSlot) -> Result<(), Refusal> {
+    let plans = local0_plan_items(slot);
+    if plans.is_empty() {
+        return Ok(());
+    }
+    // Bundled designs resolve without a file. A second copy in the same
+    // frozen window needs no second disk read, decode or directory sync.
+    let builtins = crate::plan_store::builtin_plans().each_ref().map(crate::plan::marker);
+    let mut covered = std::collections::BTreeSet::from(builtins);
+    for body in plans {
+        if covered.insert(crate::plan::marker(body)) {
+            crate::plan_store::keep_held(body).map_err(|_| Refusal(
+                "Your Plans couldn't be kept on this device. Check storage space and permissions, then try handing over again.",
+            ))?;
         }
+    }
+    Ok(())
+}
+
+/// Remember the private Plan bodies before every ordinary local personal
+/// save (`GameState::preflight_personal_local`).
+pub fn remember_local0_plans(slot: &PlayerSlot) -> Result<(), String> {
+    for body in local0_plan_items(slot) {
+        let resident = crate::body_residency::allocated_body_bytes(body)
+            .map_err(|_| "Plan body allocation overflow")?;
+        crate::plan_store::remember_checked(body, resident)?;
     }
     Ok(())
 }

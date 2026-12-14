@@ -3,6 +3,8 @@
 //! Main menu: world cards with metadata, selection, action bar, dialogs
 //! for create/edit/delete/fork. Pause menu: simplified (no delete).
 
+pub(crate) mod create_pad;
+
 use crate::brand;
 use crate::save::{self, WorldEntry, WorldMeta};
 
@@ -49,6 +51,7 @@ pub enum MenuDialog {
         /// The turn's pace (Tier 3, T §2.1): 1 Sprint, 2 Steady (the default), 3 Saga.
         /// Offered, and written to the new world, only where the world has a turn (§2.3).
         pace_pick: u8,
+        failed: bool,
     },
     Edit { world_idx: usize, name: String, description: String },
     /// Delete this world? A two-button confirm (Cancel focused, Delete by click or tap only);
@@ -297,6 +300,7 @@ pub enum LobbyEscape {
 /// not also step back on the same press.
 pub fn lobby_escape(menu: &mut MenuState) -> LobbyEscape {
     if !matches!(menu.dialog, MenuDialog::None) {
+        menu.card_target = None;
         menu.dialog = MenuDialog::None;
         menu.escape_spent = true;
         return LobbyEscape::ClosedDialog;
@@ -343,6 +347,7 @@ pub(crate) fn new_create_dialog() -> MenuDialog {
         time_lock: "cycle".to_string(),
         mobs_enabled: true,
         pace_pick: DEFAULT_CREATE_PACE,
+        failed: false,
     }
 }
 
@@ -385,6 +390,15 @@ pub struct MenuState {
     /// WASM: whether the local world list has been loaded.
     #[cfg(target_arch = "wasm32")]
     pub local_loaded: bool,
+    /// Includes the Workshop and Trial arenas, which have no ordinary card.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) local_cards: std::collections::HashMap<String, String>,
+    #[cfg(target_arch = "wasm32")]
+    card_target: Option<(String, String)>,
+    #[cfg(not(target_arch = "wasm32"))]
+    card_target: Option<save::lobby::Target>,
+    #[cfg(target_arch = "wasm32")]
+    local_change: Option<CardChange>,
     /// WASM: async cloud world-list fetch (Stash manifest). Merged into `worlds`
     /// after the local list loads, so cloud-only worlds (saved on another
     /// machine) appear here too.
@@ -404,10 +418,10 @@ pub struct MenuState {
     /// list resolves, and on native (no cloud).
     #[cfg(target_arch = "wasm32")]
     pub cloud_world_names: std::collections::HashSet<String>,
-    /// WASM: async world load from IndexedDB. `Ok(Some(bytes))` = found + packed,
+    /// WASM: async world load. A present record pairs its label with its bytes,
     /// `Ok(None)` = no record (new world — fresh terrain), `Err` = IDB failure.
     #[cfg(target_arch = "wasm32")]
-    pub local_load: Option<std::rc::Rc<std::cell::RefCell<Option<Result<Option<Vec<u8>>, String>>>>>,
+    pub local_load: Option<crate::wasm_save::LocalLoad>,
     /// WASM: name of the world being loaded.
     #[cfg(target_arch = "wasm32")]
     pub loading_world_name: Option<String>,
@@ -644,6 +658,11 @@ impl MenuState {
             #[cfg(target_arch = "wasm32")]
             local_loaded: false,
             #[cfg(target_arch = "wasm32")]
+            local_cards: Default::default(),
+            card_target: None,
+            #[cfg(target_arch = "wasm32")]
+            local_change: None,
+            #[cfg(target_arch = "wasm32")]
             cloud_fetch: None,
             #[cfg(target_arch = "wasm32")]
             cloud_loaded: false,
@@ -745,9 +764,30 @@ impl MenuState {
         self.selected = selected.and_then(|f| self.worlds.iter().position(|e| e.folder_name == f));
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn confirm_card_change(
+        &mut self,
+        idx: usize,
+        change: impl FnOnce(&save::lobby::Target, Option<&WorldEntry>) -> Result<(), String>,
+    ) -> MenuAction {
+        let result = self.card_target.take().ok_or_else(|| save::lobby::CHANGED.to_owned())
+            .and_then(|target| change(&target, self.worlds.get(idx)));
+        match result {
+            Ok(()) => MenuAction::RefreshWorlds,
+            Err(why) => {
+                if why == save::lobby::CHANGED {
+                    self.refresh();
+                }
+                self.notice = Some(format!("Could not change this world. {why}"));
+                MenuAction::None
+            }
+        }
+    }
+
     pub fn refresh(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
+            self.card_target = None;
             crate::handover_game::promote_activated_imports();
             self.worlds = save::list_world_entries();
             self.awaiting_imports = crate::handover_game::awaiting_import_statuses();
@@ -865,9 +905,33 @@ impl MenuState {
         });
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn start_card_change(&mut self, folder: String, edit: Option<(String, String)>) {
+        let target = self.card_target.take().filter(|(key, stamp)| {
+            self.local_loaded && self.local_change.is_none() && key == &folder && self.local_cards.get(key) == Some(stamp)
+        });
+        let Some((_, stamp)) = target else {
+            self.notice = Some("Your worlds changed. Check the card and try again.".to_owned());
+            return;
+        };
+        self.local_change = Some(change_card(folder, stamp, edit));
+        self.local_loaded = false;
+        self.selected = None;
+    }
+
     /// WASM: poll for async world-list result. Call each frame.
     #[cfg(target_arch = "wasm32")]
     pub fn poll_local_worlds(&mut self) {
+        // A confirmed edit or deletion owns its reply until completion. A
+        // failed refresh is a separate result from a failed mutation.
+        if let Some(change) = &self.local_change {
+            let Some(result) = change.borrow_mut().take() else { return };
+            self.local_change = None;
+            if let Err(why) = result {
+                self.notice = Some(why);
+            }
+            self.local_fetch = Some(kick_off_local_fetch());
+        }
         self.poll_import();
         // Cloud poll runs EVERY frame, not just while the local list is
         // loading: it consumes the JS "Sync Stash" terminal status (resets the
@@ -884,6 +948,7 @@ impl MenuState {
         if let Some(result) = result {
             match result {
                 Ok(entries) => {
+                    self.local_cards = entries.iter().map(|e| (e.name.clone(), e.stamp.clone())).collect();
                     // Sync Rust-side meta cache so `load_world_meta` returns the
                     // latest version during save rename/edit flows.
                     crate::save::WASM_META_CACHE.with(|c| {
@@ -992,7 +1057,13 @@ impl MenuState {
                     log::info!("Loaded {} local worlds", self.worlds.len());
                 }
                 Err(e) => {
-                    log::warn!("Failed to list local worlds: {e}");
+                    log::warn!("Could not update local worlds: {e}");
+                    self.notice.get_or_insert(e);
+                    self.local_fetch = None;
+                    // A failed fetch cannot authorise a Trial to start over
+                    // an apparently empty world list.
+                    self.local_loaded = false;
+                    return;
                 }
             }
             self.local_loaded = true;
@@ -1171,8 +1242,10 @@ fn kick_off_cloud_fetch() -> Option<std::rc::Rc<std::cell::RefCell<Option<Result
 /// same slug unconditionally — same for the auto-name ("New World N")
 /// colliding after an earlier world was deleted. Pure, so it's testable
 /// without a wasm target.
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+#[cfg(any(test, target_arch = "wasm32"))]
 fn dedupe_folder_name(base: &str, existing: &[String]) -> String {
+    let safe = crate::wasm_save::ordinary_world_key(base);
+    let base = safe.as_str();
     if !existing.iter().any(|f| f == base) {
         return base.to_string();
     }
@@ -1189,80 +1262,29 @@ fn dedupe_folder_name(base: &str, existing: &[String]) -> String {
     unreachable!("pigeonhole: exhausted existing.len()+1 candidates against existing.len() collisions")
 }
 
-/// Kick off an IndexedDB metadata-only edit (the world "Edit" — rename /
-/// re-describe — dialog), then re-list, writing the fresh list into the
-/// returned slot (polled via `poll_local_worlds`). P6 audit: the previous
-/// `save::save_world_meta` call only updated the in-memory `WASM_META_CACHE`
-/// — on wasm the durable record lives in IndexedDB, and the very next
-/// `RefreshWorlds` re-listed straight from there, silently reverting the
-/// edit before the player's next look at the lobby.
-///
-/// Re-saves the EXISTING blob unchanged, with the new `meta_json` — safe
-/// without decompressing/repacking the world archive, because
-/// `world_store.js`'s `list()` only ever reads `game_mode`/`display_name`/
-/// `description`/`difficulty`/`cloud_save` back off the record's `meta`
-/// field (the lobby card fields); loading the world to actually play it
-/// (`axenstax_load_world`) returns the blob alone and never touches this
-/// field, so it stays purely a "what the lobby card shows" cache — exactly
-/// what `meta` already is going into this call (a clone of the display-only
-/// `WorldEntry.meta`, per the same BRIDGE noted where it's built above).
-///
-/// A world that was never actually saved to IndexedDB yet (edited in the
-/// gap between Create and the first autosave) has no blob to re-save
-/// against — that's not an error, there's simply nothing to update yet; the
-/// in-memory cache (already updated by the caller) covers it until the
-/// first real save writes the record.
 #[cfg(target_arch = "wasm32")]
-fn kick_off_local_meta_edit(
-    folder_name: String,
-    meta: save::WorldMeta,
-) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>>
-{
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let pubkey = crate::save::wasm_storage_key();
-    let slot_clone = slot.clone();
-    wasm_bindgen_futures::spawn_local(async move {
-        let result = async {
-            let existing = crate::wasm_save::load_world_wasm(&pubkey, &folder_name).await?;
-            if let Some(blob) = existing {
-                let meta_json = serde_json::to_string(&meta)
-                    .map_err(|e| format!("meta serialise: {e}"))?;
-                crate::wasm_save::save_world_wasm(&pubkey, &folder_name, blob, meta_json).await?;
-            } else {
-                log::info!(
-                    "world edit: '{folder_name}' has no IndexedDB record yet — nothing to \
-                     re-save; the in-memory cache covers it until the first real save"
-                );
-            }
-            crate::wasm_save::list_worlds_wasm(&pubkey).await
-        }
-        .await;
-        *slot_clone.borrow_mut() = Some(result);
-    });
-    slot
-}
+type CardChange = std::rc::Rc<std::cell::RefCell<Option<Result<(), String>>>>;
 
-/// Kick off an IndexedDB world delete, then re-list, writing the fresh
-/// list into the returned slot (polled via `poll_local_worlds`). Chaining
-/// the two awaits guarantees the delete commits before the list reads, so
-/// the deleted world can't briefly reappear (2026-05-30 "unable to delete
-/// worlds" — the WASM delete was previously a silent no-op).
+/// Only the exact label and revision that opened the dialogue may change.
 #[cfg(target_arch = "wasm32")]
-fn kick_off_local_delete(folder_name: String) -> std::rc::Rc<std::cell::RefCell<Option<Result<Vec<crate::wasm_save::LocalWorldEntry>, String>>>> {
-    // Drop the cached meta up front so a same-named world made later can't
-    // inherit the deleted world's metadata.
-    crate::save::WASM_META_CACHE.with(|c| {
-        c.borrow_mut().remove(&folder_name);
-    });
-    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+fn change_card(folder: String, stamp: String, edit: Option<(String, String)>) -> CardChange {
+    let slot = CardChange::default();
     let pubkey = crate::save::wasm_storage_key();
-    let slot_clone = slot.clone();
+    let reply = slot.clone();
     wasm_bindgen_futures::spawn_local(async move {
-        let result = match crate::wasm_save::delete_world_wasm(&pubkey, &folder_name).await {
-            Ok(()) => crate::wasm_save::list_worlds_wasm(&pubkey).await,
-            Err(e) => Err(e),
+        let result = match edit {
+            Some((title, description)) => {
+                crate::wasm_save::edit_world_wasm(&pubkey, &folder, title, description, stamp).await
+            }
+            None => {
+                let result = crate::wasm_save::delete_world_wasm(&pubkey, &folder, stamp).await;
+                if result.is_ok() {
+                    crate::save::WASM_META_CACHE.with(|c| c.borrow_mut().remove(&folder));
+                }
+                result
+            }
         };
-        *slot_clone.borrow_mut() = Some(result);
+        *reply.borrow_mut() = Some(result);
     });
     slot
 }
@@ -1318,6 +1340,15 @@ fn kick_off_world_backup(pubkey: String, folder: String) -> std::rc::Rc<std::cel
 /// toggle, kick a backup) and return any resulting `MenuAction` (Play/Host/Load),
 /// or `MenuAction::None`. Centralised so the responsive grid stays readable.
 pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action: CardAction) -> MenuAction {
+    #[cfg(not(target_arch = "wasm32"))]
+    if matches!(card_action, CardAction::Edit | CardAction::Delete) {
+        state.card_target = state.worlds.get(idx).and_then(save::lobby::Target::capture);
+        if state.card_target.is_none() {
+            state.refresh();
+            state.notice = Some(save::lobby::CHANGED.into());
+            return MenuAction::None;
+        }
+    }
     // A world saved by a newer version is never opened or hosted (Spec 02 §8.4):
     // stay in the lobby and say why, before anything reads or writes it.
     // CP15 (CP14 review MEDIUM-1): nor forked (a refused world is never
@@ -1333,8 +1364,21 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
             | CardAction::Edit
     ) && let Some(why) = save::world_open_refusal(&state.worlds[idx].folder_name)
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        if matches!(card_action, CardAction::Edit) {
+            state.card_target = None;
+        }
         state.notice = Some(why);
         return MenuAction::None;
+    }
+    #[cfg(target_arch = "wasm32")]
+    if matches!(card_action, CardAction::Edit | CardAction::Delete) {
+        let name = &state.worlds[idx].folder_name;
+        let Some(stamp) = state.local_cards.get(name).filter(|_| state.local_loaded) else {
+            state.notice = Some("Refresh your local worlds before changing this card.".into());
+            return MenuAction::None;
+        };
+        state.card_target = Some((name.clone(), stamp.clone()));
     }
     match card_action {
         CardAction::Select => {
@@ -1401,21 +1445,6 @@ pub(crate) fn handle_card_action(state: &mut MenuState, idx: usize, card_action:
         CardAction::None => {}
     }
     MenuAction::None
-}
-
-/// A lobby entry's meta can be older than the world on disk: a legacy world
-/// listed, then played (a fresh PoP secret generated and saved), then edited or
-/// Stash-toggled from the stale entry would write `pop_secret: None` back and
-/// the next load would roll yet another secret (review N4). Keep the one on
-/// disk. Native only: the web load path reads the secret from the world blob,
-/// never from this meta.
-fn keep_disk_pop_secret(folder: &str, meta: &mut crate::save::WorldMeta) {
-    #[cfg(not(target_arch = "wasm32"))]
-    if meta.pop_secret.is_none() {
-        meta.pop_secret = save::load_world_meta(folder).pop_secret;
-    }
-    #[cfg(target_arch = "wasm32")]
-    let _ = (folder, meta);
 }
 
 /// WASM-only: a simple "loading" veil shown over the lobby while a world's
@@ -2084,6 +2113,13 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // WASM-only: `loading_world_name` is set by the async IndexedDB/cloud load
     // path, which doesn't exist on native (native load is synchronous).
     #[cfg(target_arch = "wasm32")]
+    if state.local_change.is_some() {
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.centered_and_justified(|ui| ui.heading("Updating your world…"));
+        });
+        return MenuAction::None;
+    }
+    #[cfg(target_arch = "wasm32")]
     if let Some(name) = state.loading_world_name.clone() {
         draw_loading_overlay(ctx, &name);
         return MenuAction::None;
@@ -2156,7 +2192,7 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
     // Draw any active dialog on top
     match state.dialog.clone() {
         MenuDialog::Create { name, seed, creative, commands_enabled,
-                             world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick } => {
+                             world_type, ground, water_depth, time_lock, mobs_enabled, pace_pick, failed } => {
             let mut creative_flag = creative;
             let mut commands_flag = commands_enabled;
             let mut world_type_flag = world_type;
@@ -2169,38 +2205,34 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                 ctx, &name, &seed,
                 &mut creative_flag, &mut commands_flag,
                 &mut world_type_flag, &mut ground_flag, &mut water_depth_flag,
-                &mut time_lock_flag, &mut mobs_flag, &mut pace_flag,
+                &mut time_lock_flag, &mut mobs_flag, &mut pace_flag, failed,
             );
+            let draft = |name, seed, failed| MenuDialog::Create {
+                name, seed, failed,
+                creative: creative_flag, commands_enabled: commands_flag,
+                world_type: world_type_flag.clone(), ground: ground_flag.clone(),
+                water_depth: water_depth_flag, time_lock: time_lock_flag.clone(),
+                mobs_enabled: mobs_flag, pace_pick: pace_flag,
+            };
             match result {
                 DialogResult::Update(new_name, new_seed) => {
-                    state.dialog = MenuDialog::Create {
-                        name: new_name, seed: new_seed,
-                        creative: creative_flag, commands_enabled: commands_flag,
-                        world_type: world_type_flag, ground: ground_flag,
-                        water_depth: water_depth_flag, time_lock: time_lock_flag,
-                        mobs_enabled: mobs_flag, pace_pick: pace_flag,
-                    };
+                    state.dialog = draft(new_name, new_seed, failed);
                 }
                 DialogResult::Confirm(name_val, seed_val) => {
+                    // Retain the submitted choices, including a typed seed
+                    // hidden by Millrace, until the new metadata lands.
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let retry = draft(name_val.clone(), seed_val.clone(), true);
                     // Create the world (auto-name if empty for controller-only users)
                     let display_name = if name_val.trim().is_empty() {
                         format!("New World {}", state.worlds.len() + 1)
                     } else {
                         name_val
                     };
-                    let folder = save::sanitize_folder_name(&display_name);
-                    // P6 audit — on wasm, `sanitize_folder_name` has no
-                    // filesystem to dedupe against (native walks disk; the
-                    // wasm arm just returns the raw slug), so "Create" with
-                    // an existing name — or the auto-name colliding after a
-                    // delete — silently landed in the OLD world instead of
-                    // making a new one. Dedupe against the already-loaded
-                    // world list instead (the wasm equivalent of the disk
-                    // scan `sanitize_folder_name` does on native, which
-                    // doesn't need this — it already returns a unique slug).
+                    // The web store reserves its own key on the first write.
                     #[cfg(target_arch = "wasm32")]
                     let folder = dedupe_folder_name(
-                        &folder,
+                        &save::sanitize_folder_name(&display_name),
                         &state.worlds.iter().map(|w| w.folder_name.clone()).collect::<Vec<_>>(),
                     );
                     // WorldMeta::new() seeds a fresh random world. If the player
@@ -2239,10 +2271,20 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     meta.satoshi_enabled = (meta.world_type == "normal"
                         || meta.world_type == "testlab")
                         && (meta.game_mode == "survival" || meta.game_mode == "creative");
+                    let pref = crate::millrace::configure_new(&mut meta, state.spawn_pref);
+                    #[cfg(not(target_arch = "wasm32"))]
+                    let folder = match save::lobby::create(&meta) {
+                        Ok(folder) => folder,
+                        Err(why) => {
+                            log::error!("Could not create world: {why}");
+                            state.dialog = retry;
+                            return MenuAction::None;
+                        }
+                    };
+                    #[cfg(target_arch = "wasm32")]
                     if let Err(e) = save::save_world_meta(&folder, &meta) {
                         log::error!("Failed to save world meta: {e}");
                     }
-                    let pref = state.spawn_pref;
                     state.dialog = MenuDialog::None;
                     action = MenuAction::LoadWorld(folder, pref);
                 }
@@ -2259,40 +2301,27 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
                     state.dialog = MenuDialog::Edit { world_idx, name: new_name, description: new_desc };
                 }
                 DialogResult::Confirm(new_name, new_desc) => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        action = state.confirm_card_change(world_idx, |target, current| target.edit(current, new_name, new_desc));
+                    }
+                    #[cfg(target_arch = "wasm32")]
                     if let Some(entry) = state.worlds.get(world_idx) {
-                        let folder = entry.folder_name.clone();
-                        let mut meta = entry.meta.clone();
-                        meta.display_name = new_name;
-                        meta.description = new_desc;
-                        keep_disk_pop_secret(&folder, &mut meta);
-                        if let Err(e) = save::save_world_meta(&folder, &meta) {
-                            log::error!("Failed to save meta: {e}");
-                        }
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            action = MenuAction::RefreshWorlds;
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            // P6 audit — see kick_off_local_meta_edit: a plain
-                            // RefreshWorlds would re-list straight from
-                            // IndexedDB before this edit ever reached the
-                            // record, silently reverting it. Chain the
-                            // record update → re-list instead, same pattern
-                            // as the delete flow above.
-                            state.local_fetch = Some(kick_off_local_meta_edit(folder, meta));
-                            state.local_loaded = false;
-                        }
+                        state.start_card_change(entry.folder_name.clone(), Some((new_name, new_desc)));
                     }
                     state.dialog = MenuDialog::None;
                 }
                 DialogResult::Cancel => {
+                    state.card_target = None;
                     state.dialog = MenuDialog::None;
                 }
             }
             return action;
         }
         MenuDialog::Delete { world_idx } => {
+            #[cfg(not(target_arch = "wasm32"))]
+            let world_name = state.card_target.as_ref().map(|target| target.title.clone()).unwrap_or_default();
+            #[cfg(target_arch = "wasm32")]
             let world_name = state.worlds.get(world_idx)
                 .map(|e| e.meta.display_name.clone())
                 .unwrap_or_default();
@@ -2300,30 +2329,18 @@ pub fn draw_main_menu(ctx: &egui::Context, state: &mut MenuState) -> MenuAction 
             match result {
                 DeleteChoice::Pending => {}
                 DeleteChoice::Delete => {
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        action = state.confirm_card_change(world_idx, save::lobby::Target::delete);
+                    }
+                    #[cfg(target_arch = "wasm32")]
                     if let Some(entry) = state.worlds.get(world_idx) {
-                        let folder = entry.folder_name.clone();
-                        #[cfg(not(target_arch = "wasm32"))]
-                        {
-                            if let Err(e) = save::delete_world(&folder) {
-                                log::error!("Delete failed: {e}");
-                            }
-                            action = MenuAction::RefreshWorlds;
-                        }
-                        #[cfg(target_arch = "wasm32")]
-                        {
-                            // Sequence delete → re-list in a single async
-                            // chain so the refreshed world list can't race
-                            // ahead of the IndexedDB delete commit (a plain
-                            // RefreshWorlds kicks an independent list that
-                            // might read the world back before it's gone).
-                            state.local_fetch = Some(kick_off_local_delete(folder));
-                            state.local_loaded = false;
-                            state.selected = None;
-                        }
+                        state.start_card_change(entry.folder_name.clone(), None);
                     }
                     state.dialog = MenuDialog::None;
                 }
                 DeleteChoice::Cancel => {
+                    state.card_target = None;
                     state.dialog = MenuDialog::None;
                 }
             }
@@ -3220,6 +3237,19 @@ pub(crate) enum PanelAction {
     Confirm,
 }
 
+/// Opening Create with a pad should lead to the safe auto-name path. The
+/// request expires after the next frame and never reclaims a text field.
+pub(crate) fn focus_pad_create(ctx: &egui::Context) {
+    // The engine uses begin_pass/end_pass directly. Only Context::run
+    // advances the frame counter, so use the completed pass count.
+    let next = ctx.cumulative_pass_nr() + 1;
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_open_create"), next));
+}
+
+pub(crate) fn focus_pad_pause(ctx: &egui::Context) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("pad_open_pause"), true));
+}
+
 /// One scroll surface with its title and actions always in reach. Measure the
 /// header after layout, including a second row on a narrow portrait screen.
 pub(crate) fn scrolling_panel(
@@ -3263,14 +3293,20 @@ pub(crate) fn scrolling_panel(
                         let close = egui::Button::new(egui::RichText::new(dismiss).size(16.0).color(TEXT_COLOR))
                             .min_size(egui::vec2(width, crate::ui_safe_area::HIT))
                             .fill(if confirm.is_some() { brand::SURFACE_HOVER } else { brand::FOREST });
-                        if ui.add(close).clicked() {
+                        let dismiss = ui.add(close);
+                        if dismiss.clicked() {
                             action = PanelAction::Dismiss;
                         }
                         if let Some(label) = confirm {
                             let create = egui::Button::new(egui::RichText::new(label).size(16.0).color(TEXT_COLOR))
                                 .min_size(egui::vec2(ui.available_width().min(180.0), crate::ui_safe_area::HIT))
                                 .fill(brand::FOREST);
-                            if ui.add(create).clicked() {
+                            let confirm = ui.add(create);
+                            create_pad::header(ctx, confirm.id, dismiss.id);
+                            if ctx.data_mut(|d| d.remove_temp::<u64>(egui::Id::new("pad_open_create"))) == Some(ctx.cumulative_pass_nr()) {
+                                confirm.request_focus();
+                            }
+                            if confirm.clicked() {
                                 action = PanelAction::Confirm;
                             }
                         }
@@ -3289,6 +3325,7 @@ pub(crate) fn scrolling_panel(
                     });
             });
         });
+    crate::ui_safe_area::paint_focus_ring(ctx);
     action
 }
 
@@ -3393,6 +3430,7 @@ fn create_choices<T: Copy + PartialEq>(
     current: T,
     choices: &[(T, &str)],
     min_width: f32,
+    mut pad_row: Option<&mut create_pad::Choices>,
 ) -> Option<T> {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(label).size(15.0).strong().color(TEXT_COLOR));
@@ -3413,7 +3451,11 @@ fn create_choices<T: Copy + PartialEq>(
                         egui::Stroke::new(1.0_f32, brand::BORDER)
                     })
                     .corner_radius(egui::CornerRadius::same(6));
-                if ui.add_sized(egui::vec2(side, crate::ui_safe_area::HIT), button).clicked() {
+                let choice = ui.add_sized(egui::vec2(side, crate::ui_safe_area::HIT), button);
+                if let Some(row) = pad_row.as_deref_mut() {
+                    row.add(choice.id, selected);
+                }
+                if choice.clicked() {
                     picked = Some(value);
                 }
             }
@@ -3435,12 +3477,18 @@ fn draw_create_dialog(
     time_lock: &mut String,
     mobs_enabled: &mut bool,
     pace: &mut u8,
+    failed: bool,
 ) -> DialogResult {
     let mut name_buf = name.to_string();
     let mut seed_buf = seed.to_string();
     draw_dialog_overlay(ctx);
-    let action = scrolling_panel(ctx, "Create New World", "Cancel", Some("Create & Play"), |ui| {
-        ui.label(egui::RichText::new("Begin a new world in the Age of Diamonds.").size(15.0).color(DIM_TEXT));
+    let heading = if failed { "Create failed" } else { "Create New World" };
+    let action = scrolling_panel(ctx, heading, "Cancel", Some("Create & Play"), |ui| {
+        if failed {
+            ui.label(egui::RichText::new("Check free space and folder permissions, then try again. Your choices are still here.").size(15.0).color(DELETE_RED));
+        } else {
+            ui.label(egui::RichText::new("Begin a new world in the Age of Diamonds.").size(15.0).color(DIM_TEXT));
+        }
         let autofocus = name_buf.is_empty() && seed_buf.is_empty()
             && !(crate::touch_input::is_touch_device() && crate::touch_input::OS_KEYBOARD_PROMPT)
             && ui.memory(|m| m.focused().is_none());
@@ -3452,6 +3500,12 @@ fn draw_create_dialog(
         ui.columns(columns, |cols| {
             for (i, (label, prompt, placeholder, buf)) in fields.into_iter().enumerate() {
                 let col = &mut cols[i % columns];
+                if i == 1 && world_type == crate::millrace::OPTION {
+                    // Keep a typed seed in case the player returns to Normal.
+                    col.label(egui::RichText::new("Seed").size(15.0).strong());
+                    col.label(egui::RichText::new("Fixed for Millrace Crossing").size(15.0).color(DIM_TEXT));
+                    continue;
+                }
                 col.label(egui::RichText::new(label).size(15.0).strong());
                 let width = col.available_width();
                 let response = menu_text_field_tall(
@@ -3463,10 +3517,15 @@ fn draw_create_dialog(
             }
         });
 
+        let mut mode_buttons = create_pad::Choices::default();
+        let mut world_buttons = create_pad::Choices::default();
         if let Some(value) = create_choices(ui, "Game mode", *creative, &[
             (false, "Survival"), (true, "Creative"),
-        ], 110.0) {
+        ], 110.0, Some(&mut mode_buttons)) {
             *creative = value;
+            if value && world_type == crate::millrace::OPTION {
+                *world_type = "normal".into();
+            }
         }
         let worlds = [
             ("normal", "Normal"),
@@ -3474,12 +3533,20 @@ fn draw_create_dialog(
             // The browser taster has no Test Lab.
             #[cfg(not(target_arch = "wasm32"))]
             ("testlab", "Test Lab"),
+            (crate::millrace::OPTION, crate::millrace::NAME),
         ];
-        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), &worlds, 128.0) {
+        let choices = if *creative { &worlds[..worlds.len() - 1] } else { &worlds[..] };
+        if let Some(value) = create_choices(ui, "World type", world_type.as_str(), choices, 154.0, Some(&mut world_buttons)) {
             if value == "flat" {
                 *mobs_enabled = false;
             }
             *world_type = value.to_owned();
+        }
+        create_pad::record(ctx, mode_buttons, world_buttons);
+        if world_type == crate::millrace::OPTION {
+            ui.label(egui::RichText::new(
+                "A broken bridge and a still wheel. Run the cart to the quarry or the fishing landing.",
+            ).size(15.0).color(DIM_TEXT));
         }
         if world_type == "testlab" {
             ui.label(egui::RichText::new(
@@ -3491,7 +3558,7 @@ fn draw_create_dialog(
                 ("none", "None"), ("grass", "Grass"), ("sand", "Sand"), ("stone", "Stone"),
                 ("dirt", "Dirt"), ("snow", "Snow"), ("water", "Water"),
             ];
-            if let Some(value) = create_choices(ui, "Ground", ground.as_str(), &materials, 80.0) {
+            if let Some(value) = create_choices(ui, "Ground", ground.as_str(), &materials, 80.0, None) {
                 *ground = value.to_owned();
             }
             if ground == "water" {
@@ -3500,17 +3567,17 @@ fn draw_create_dialog(
             }
             if let Some(value) = create_choices(ui, "Time", time_lock.as_str(), &[
                 ("cycle", "Cycle"), ("day", "Day"), ("night", "Night"),
-            ], 78.0) {
+            ], 78.0, None) {
                 *time_lock = value.to_owned();
             }
-            if let Some(value) = create_choices(ui, "Mobs", *mobs_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+            if let Some(value) = create_choices(ui, "Mobs", *mobs_enabled, &[(true, "On"), (false, "Off")], 80.0, None) {
                 *mobs_enabled = value;
             }
         }
 
         if create_has_a_turn(*creative, world_type) {
             let choices = PACE_CHOICES.map(|(value, name, _)| (value, name));
-            if let Some(value) = create_choices(ui, "Pace", *pace, &choices, 82.0) {
+            if let Some(value) = create_choices(ui, "Pace", *pace, &choices, 82.0, None) {
                 *pace = value;
             }
             if let Some((_, _, line)) = PACE_CHOICES.iter().find(|c| c.0 == *pace) {
@@ -3520,7 +3587,7 @@ fn draw_create_dialog(
         } else {
             ui.label(egui::RichText::new("This kind of world has no turn.").size(15.0).color(DIM_TEXT));
         }
-        if let Some(value) = create_choices(ui, "Commands", *commands_enabled, &[(true, "On"), (false, "Off")], 80.0) {
+        if let Some(value) = create_choices(ui, "Commands", *commands_enabled, &[(true, "On"), (false, "Off")], 80.0, None) {
             *commands_enabled = value;
         }
     });
@@ -3578,9 +3645,9 @@ enum DeleteChoice {
 /// Delete first, can delete a world. Esc and Back close the dialog; the
 /// overlay swallows a click outside the card.
 ///
-/// The dialog reads Esc and Back itself: the focused button makes egui swallow the key before
-/// the lobby's own Escape handler sees it. A gamepad's B arrives as an injected Esc, Android's
-/// Back as egui's `BrowserBack`; both close it here.
+/// The focused button can make egui swallow the key before the lobby sees it.
+/// Handle Esc and Android Back here too. The controller's B already closes
+/// the top dialog before the draw.
 fn draw_delete_dialog(ctx: &egui::Context, world_name: &str) -> DeleteChoice {
     let mut choice = DeleteChoice::Pending;
     let border = egui::Color32::from_rgb(90, 40, 40);
@@ -3808,6 +3875,10 @@ pub const PAUSE_LEAVE_TRIAL: i32 = 10;
 /// Reopen the controls card (`controls.rs`) over the world. Every pause menu
 /// (normal and Trial). Cross-platform; the card picks the touch or keyboard table.
 pub const PAUSE_OPEN_CONTROLS: i32 = 11;
+/// A local, optional ten-minute measurement. Opening the report never
+/// starts the clock. Starting a run uses the usual Resume path.
+pub const PAUSE_OPEN_PERFORMANCE: i32 = 12;
+pub const PAUSE_START_RUN: i32 = 13;
 /// Player leave: value is 100 + player_index (100 = P1 leaves, 101 = P2 leaves)
 pub const PAUSE_PLAYER_LEAVE_BASE: i32 = 100;
 
@@ -3832,22 +3903,22 @@ pub fn pause_world_line(world_name: &str, joined: bool) -> String {
 
 /// Draw the pause menu overlay. Returns the button index clicked, or -1.
 /// `confirm_quit` tracks whether the "are you sure?" prompt is showing.
-/// `is_trial` collapses the menu to just Resume / Try Again / Leave — a Trial
-/// (coverage Challenge or Race) is an ephemeral, retryable run, so Save,
-/// difficulty and creative-switch don't apply. `kept_autosave` is the age of
-/// the crash-recovery autosave "Quit Without Saving" would keep (after a failed
+/// A Trial keeps Resume / Try Again / Leave and the controls, performance
+/// and comfort panels. Save, difficulty and the Creative switch stay out.
+/// `kept_autosave` is the age of the crash-recovery autosave "Quit Without Saving" would keep (after a failed
 /// save, or in a session opened from it — `world_exit::SessionSaves`); the
 /// button and its warning then say so rather than promise a discard.
 /// `hosting` draws the hosting panel (`lan_ui::draw_host_panel` or `draw_online_host_panel`) while this
 /// machine hosts: it is the last thing in the menu's scrolling part, under every button and never over
 /// one (Spec B §7.7).
 #[allow(clippy::too_many_arguments)]
-pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>, mut hosting: Option<&mut dyn FnMut(&mut egui::Ui)>) -> i32 {
+pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut bool, confirm_creative: &mut bool, difficulty: &mut String, is_creative: bool, lock_creative: bool, num_players: usize, is_trial: bool, kept_autosave: Option<&str>, size_notice: Option<&str>, mut hosting: Option<&mut dyn FnMut(&mut egui::Ui)>) -> i32 {
     let mut clicked = -1i32;
     // On a phone (the card rule of the dialogs) the leave buttons stay pinned at the top and
     // the other controls scroll under them, so nothing that leaves the menu is off screen.
     let compact = dialog_is_compact(ctx);
     let confirming = *confirm_quit || *confirm_creative;
+    let seed_pad = ctx.data_mut(|d| d.remove_temp::<bool>(egui::Id::new("pad_open_pause"))).unwrap_or(false);
 
     // A separate empty Area shrinks to zero on the second frame, leaving
     // pale labels against the sky. Let the full panel paint its own shade.
@@ -3876,10 +3947,34 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                 // pause menu (`Leave`), pinned above, and the rest (`Rest`: difficulty, Stash,
                 // Controls, Graphics, Your look, split-screen, creative), which scrolls under
                 // them. A tall window draws both parts, in the order they always had (`All`).
-                let button_width = 260.0;
+                let button_width = PAUSE_BUTTON_WIDTH;
+                let settings_button = |ui: &mut egui::Ui| {
+                    ui.add(egui::Button::new(egui::RichText::new("Settings").size(16.0)
+                        .color(egui::Color32::from_rgb(150, 200, 160)))
+                        .min_size(egui::vec2(button_width, 44.0))
+                        .fill(PANEL_BG)
+                        .corner_radius(egui::CornerRadius::same(4))
+                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 60, 52))))
+                        .clicked()
+                };
+                let performance_button = |ui: &mut egui::Ui| {
+                    ui.add(egui::Button::new(egui::RichText::new("Performance").size(16.0).color(TEXT_COLOR))
+                        .min_size(egui::vec2(button_width, 44.0))
+                        .fill(PANEL_BG)
+                        .corner_radius(egui::CornerRadius::same(4)))
+                        .clicked()
+                };
                 let mut body = |ui: &mut egui::Ui, part: PausePart| {
                 let leave = part != PausePart::Rest;
                 let rest = part != PausePart::Leave;
+
+                // Keep the warning in the scrolling part on phones. It can
+                // wrap without displacing Resume or the save buttons.
+                if rest && !confirming && let Some(message) = size_notice {
+                    let text = egui::RichText::new(message).size(14.0).color(egui::Color32::from_rgb(255, 203, 120));
+                    ui.add(egui::Label::new(text).wrap());
+                    ui.add_space(6.0);
+                }
 
                 // Difficulty selector — hidden during a Trial (the scenario fixes it).
                 if !is_trial && rest {
@@ -3947,7 +4042,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(no_btn).clicked() {
+                    let back = ui.add(no_btn);
+                    if seed_pad { back.request_focus(); }
+                    if back.clicked() {
                         *confirm_quit = false;
                     }
                     }
@@ -3985,14 +4082,15 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(no_btn).clicked() {
+                    let back = ui.add(no_btn);
+                    if seed_pad { back.request_focus(); }
+                    if back.clicked() {
                         *confirm_creative = false;
                     }
                     }
                 } else if is_trial {
                     if leave {
-                    // A Trial is an ephemeral, retryable run — there's nothing to
-                    // save. Collapse the menu to Resume / Try Again / Leave.
+                    // A Trial has no save. Keep the run actions and Controls pinned.
                     let resume_btn = egui::Button::new(
                         egui::RichText::new("Resume")
                             .size(16.0)
@@ -4002,7 +4100,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                     .fill(PANEL_BG)
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
-                    if ui.add(resume_btn).clicked() {
+                    let resume = ui.add(resume_btn);
+                    if seed_pad { resume.request_focus(); }
+                    if resume.clicked() {
                         clicked = PAUSE_RESUME;
                     }
                     ui.add_space(4.0);
@@ -4048,6 +4148,15 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         clicked = PAUSE_OPEN_CONTROLS;
                     }
                     }
+                    if rest {
+                        if performance_button(ui) {
+                            clicked = PAUSE_OPEN_PERFORMANCE;
+                        }
+                        ui.add_space(4.0);
+                        if settings_button(ui) {
+                            clicked = PAUSE_OPEN_SETTINGS;
+                        }
+                    }
                 } else {
                     // Normal pause menu buttons. Save / Save and Quit reflect the
                     // Stash state so the player sees exactly what will happen.
@@ -4072,7 +4181,9 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         .corner_radius(egui::CornerRadius::same(4))
                         .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 50, 60)));
 
-                        if ui.add(button).clicked() {
+                        let response = ui.add(button);
+                        if seed_pad && i as i32 == PAUSE_RESUME { response.request_focus(); }
+                        if response.clicked() {
                             if i as i32 == PAUSE_QUIT_NO_SAVE {
                                 *confirm_quit = true;
                             } else {
@@ -4102,23 +4213,10 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                         ui.add_space(4.0);
                     }
 
-                    // Graphics settings (Spec 39) — cross-platform. Opens the
-                    // quality-dials panel in place of the pause buttons.
-                    {
-                        let gfx_btn = egui::Button::new(
-                            egui::RichText::new("Settings")
-                                .size(16.0)
-                                .color(egui::Color32::from_rgb(150, 200, 160)),
-                        )
-                        .min_size(egui::vec2(button_width, 42.0))
-                        .fill(PANEL_BG)
-                        .corner_radius(egui::CornerRadius::same(4))
-                        .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(50, 60, 52)));
-                        if ui.add(gfx_btn).clicked() {
-                            clicked = PAUSE_OPEN_SETTINGS;
-                        }
-                        ui.add_space(4.0);
+                    if settings_button(ui) {
+                        clicked = PAUSE_OPEN_SETTINGS;
                     }
+                    ui.add_space(4.0);
 
                     // "Your look" — skin customisation. Cross-platform: WASM
                     // uploads + Stashes (PWA); native uploads via an OS PNG picker
@@ -4138,6 +4236,10 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
                             clicked = PAUSE_CUSTOMISE_SKIN;
                         }
                         ui.add_space(4.0);
+                    }
+
+                    if performance_button(ui) {
+                        clicked = PAUSE_OPEN_PERFORMANCE;
                     }
 
                     // Player leave buttons (only in split-screen)
@@ -4249,6 +4351,7 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
             });
         });
 
+    crate::ui_safe_area::paint_focus_ring(ctx);
     clicked
 }
 
@@ -4257,24 +4360,29 @@ pub fn draw_pause_menu(ctx: &egui::Context, world_name: &str, confirm_quit: &mut
 /// rest scrolling under them). `free` is what is left of the screen under the title; the
 /// columns are centred in it and take all its height.
 fn pause_columns(free: egui::Rect, screen_height: f32) -> Option<(egui::Rect, egui::Rect)> {
-    let least = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + PAUSE_REST_COLUMN_WIDTH;
-    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || free.width() < least {
+    // On the shortest landscape phones trim the left column margins
+    // and the gap before giving up the space to scroll beside Resume.
+    let spare = free.width() - PAUSE_REST_COLUMN_WIDTH;
+    if screen_height >= PAUSE_TWO_COLUMNS_BELOW || spare < PAUSE_BUTTON_WIDTH + 6.0 {
         return None;
     }
+    let gap = (spare - PAUSE_BUTTON_WIDTH).min(PAUSE_COLUMN_GAP);
+    let leave_w = (spare - gap).min(PAUSE_LEAVE_COLUMN_WIDTH);
     // The scrolling column takes what the screen has spare, up to the hosting panel's width, so the panel
     // (the last thing in it) is not squeezed.
-    let rest_w = (free.width() - PAUSE_LEAVE_COLUMN_WIDTH - PAUSE_COLUMN_GAP - 16.0).clamp(PAUSE_REST_COLUMN_WIDTH, PAUSE_REST_COLUMN_WIDEST);
-    let total = PAUSE_LEAVE_COLUMN_WIDTH + PAUSE_COLUMN_GAP + rest_w;
+    let rest_w = (free.width() - leave_w - gap - 16.0).clamp(PAUSE_REST_COLUMN_WIDTH, PAUSE_REST_COLUMN_WIDEST);
+    let total = leave_w + gap + rest_w;
     let height = (free.height() - 8.0).max(60.0);
-    let left = egui::Rect::from_min_size(egui::pos2(free.center().x - total / 2.0, free.top()), egui::vec2(PAUSE_LEAVE_COLUMN_WIDTH, height));
-    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(PAUSE_COLUMN_GAP, 0.0), egui::vec2(rest_w, height));
+    let left = egui::Rect::from_min_size(egui::pos2(free.center().x - total / 2.0, free.top()), egui::vec2(leave_w, height));
+    let right = egui::Rect::from_min_size(left.right_top() + egui::vec2(gap, 0.0), egui::vec2(rest_w, height));
     Some((left, right))
 }
 
 /// Screens shorter than this (in points) get the pause menu's two columns, if they are wide enough.
 const PAUSE_TWO_COLUMNS_BELOW: f32 = 540.0;
-/// The column of buttons that leave (a 260-wide button and its margins).
-const PAUSE_LEAVE_COLUMN_WIDTH: f32 = 280.0;
+const PAUSE_BUTTON_WIDTH: f32 = 260.0;
+/// The column of buttons that leave, with room for a margin on each side.
+const PAUSE_LEAVE_COLUMN_WIDTH: f32 = PAUSE_BUTTON_WIDTH + 20.0;
 /// The scrolling column: the difficulty row, a scroll bar and their margins.
 const PAUSE_REST_COLUMN_WIDTH: f32 = PAUSE_DIFFICULTY_ROW_WIDTH + 24.0;
 /// The widest the scrolling column grows on a wider screen: a hosting panel (420) and a scroll bar.
@@ -5014,13 +5122,15 @@ pub(crate) fn dialog_scroll_cap(available: f32, floor: f32) -> f32 {
     (available - 8.0).max(floor)
 }
 
-/// Draw the Settings panel (graphics, chat, sound, camera). Mutates `gfx` in place and returns
+/// Draw Settings, limited to comfort controls in a Trial. Mutates `gfx` in place and returns
 /// `Changed` when any dial/preset moved (caller applies live + persists), or
 /// `Back` when the player closes it. Pure egui, mirrors `draw_skin_panel`.
 pub fn draw_settings_panel(
     ctx: &egui::Context,
     state: &mut SettingsPanelState,
     gfx: &mut crate::graphics_settings::GraphicsSettings,
+    touch_controls: bool,
+    trial: bool,
 ) -> SettingsPanelAction {
     use crate::graphics_settings::{
         FrameLimit, GraphicsPreset, ParticleLevel, AUTO_CENTRE_DELAY_MAX, AUTO_CENTRE_DELAY_MIN,
@@ -5033,7 +5143,7 @@ pub fn draw_settings_panel(
     };
     // The grown-ups page takes the panel's place while it is open (Tier 3 S10a G4a).
     #[cfg(not(target_arch = "wasm32"))]
-    if state.admin_open {
+    if !trial && state.admin_open {
         let now = crate::keeps::unix_now();
         if !crate::admin_ui::draw_window(ctx, &mut state.admin, &state.known, &gfx.online_relays, now) {
             state.admin_open = false;
@@ -5041,8 +5151,6 @@ pub fn draw_settings_panel(
         return SettingsPanelAction::None;
     }
     let mut action = SettingsPanelAction::None;
-    // The slider labels below name the zoom and free-look keys as bound.
-    let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
     let mut changed = false;
     let mut pack_changed = false;
 
@@ -5094,10 +5202,62 @@ pub fn draw_settings_panel(
                 });
                 ui.add_space(4.0);
             } else {
-                ui.set_min_width(340.0);
+                // Leave room for the three desktop comfort controls in one
+                // row where possible. Narrow windows can still wrap them.
+                ui.set_min_width((crate::ui_safe_area::rect(ctx).width() - 24.0).clamp(340.0, 440.0));
             }
 
+            // Desktop already has a gutter around each rule. Keep the
+            // extra space on compact screens for dragging with a thumb.
+            let section_break = |ui: &mut egui::Ui| {
+                let gap = if compact { 6.0 } else { 2.0 };
+                ui.add_space(gap);
+                ui.separator();
+                ui.add_space(gap);
+            };
             let mut settings_body = |ui: &mut egui::Ui| {
+            // One, two or four columns of thumb targets. Leave a little
+            // extra width for the longest label in landscape.
+            if touch_controls {
+                let width = ui.available_width();
+                let gap = ui.spacing().item_spacing.x;
+                let (long, short) = if width >= 600.0 {
+                    let row = width - 3.0 * gap - 2.0;
+                    (row * 0.31, row * 0.23)
+                } else if width >= 360.0 {
+                    let half = (width - gap - 2.0) * 0.5;
+                    (half, half)
+                } else {
+                    (width, width)
+                };
+                ui.horizontal_wrapped(|ui| {
+                    let controls = egui::Checkbox::new(&mut gfx.left_handed_touch, "Left-handed controls");
+                    changed |= ui.add_sized(egui::vec2(long, 44.0), controls).changed();
+                    let motion = egui::Checkbox::new(&mut gfx.reduce_motion, "Reduce motion");
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), motion).changed();
+                    let captions = egui::Checkbox::new(&mut gfx.sound_captions, "Sound captions");
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), captions).changed();
+                    let reading = egui::Checkbox::new(&mut gfx.large_guide_text, "Large guide text");
+                    changed |= ui.add_sized(egui::vec2(short, 44.0), reading).changed();
+                });
+            } else {
+                ui.horizontal_wrapped(|ui| {
+                    changed |= ui.checkbox(&mut gfx.reduce_motion, "Reduce motion").changed();
+                    changed |= ui.checkbox(&mut gfx.sound_captions, "Sound captions").changed();
+                    changed |= ui.checkbox(&mut gfx.large_guide_text, "Large guide text")
+                        .on_hover_text("Larger instructions in Controls, the Survival field guide and Steps.")
+                        .changed();
+                });
+            }
+            // A Trial has the same comfort controls but no route into the
+            // rest of Settings (including the machine's admin page).
+            if trial {
+                ui.add_space(6.0);
+                ui.add(egui::Label::new("More settings are on the home screen.").wrap());
+                return;
+            }
+            // The slider labels below name the zoom and free-look keys as bound.
+            let keys = crate::keybindings::Bindings::from_overrides(&gfx.key_bindings).0;
             // Preset row — highlight the derived current preset.
             let current = gfx.preset();
             ui.label(
@@ -5124,17 +5284,15 @@ pub fn draw_settings_panel(
                     .corner_radius(egui::CornerRadius::same(4))
                     .stroke(stroke);
                     // Clicking the preset already shown still applies it: the
-                    // pixel budget and Leaves: Fast are set by a pick but are
-                    // not part of the label, so an old Low file picks them up here.
+                    // budget, Leaves: Fast and Contact shading follow a pick
+                    // without changing the preset label.
                     if ui.add(btn).clicked() {
                         gfx.apply_preset(p);
                         changed = true;
                     }
                 }
             });
-            ui.add_space(6.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
 
             // --- Texture pack picker (P3c) — native; web pack-swap is P4. ---
             #[cfg(not(target_arch = "wasm32"))]
@@ -5158,9 +5316,7 @@ pub fn draw_settings_panel(
                     crate::texture_registry::select_pack(&sel);
                     pack_changed = true;
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                section_break(ui);
             }
 
             // --- Texture pack picker (P4d) — web: packs are fetched from the game
@@ -5187,9 +5343,7 @@ pub fn draw_settings_panel(
                 if sel != before {
                     crate::texture_packs_web::select(&sel);
                 }
-                ui.add_space(6.0);
-                ui.separator();
-                ui.add_space(6.0);
+                section_break(ui);
             }
 
             // Individual dials. Touching any flips the preset to Custom.
@@ -5320,6 +5474,16 @@ pub fn draw_settings_panel(
             {
                 changed = true;
             }
+            if ui
+                .checkbox(&mut gfx.contact_shading, "Contact shading")
+                .on_hover_text(
+                    "Darkens inside corners where solid blocks meet. Turn it off to help slower devices. \
+                     Medium, High and Ultra turn it on.",
+                )
+                .changed()
+            {
+                changed = true;
+            }
             // Perf B1 — auto quality (Spec 03 §10.3): lowers distance, then scale,
             // then particles while frames run long, and restores them when they
             // recover. Never changes or saves the values above.
@@ -5390,9 +5554,7 @@ pub fn draw_settings_panel(
             // monospace, shown as a percentage (100% to 300% in quarter steps).
             // Applies live (the next chat frame reads it) and persists like
             // Brightness. The preview line is drawn at the chosen size.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Chat")
                     .size(14.0 * ts)
@@ -5417,9 +5579,7 @@ pub fn draw_settings_panel(
             // Sound — master volume + mute. Persisted per-device on both targets
             // and applied live (`AudioEngine::set_master`). The slider is shown
             // as a percentage; the audio engine squares it for a usable curve.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Sound")
                     .size(14.0 * ts)
@@ -5452,9 +5612,7 @@ pub fn draw_settings_panel(
 
             // Phase 6 — third-person camera section. Defaults preserve the
             // approved feel; these are the live dials the playtest tunes.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(6.0);
+            section_break(ui);
             ui.label(
                 egui::RichText::new("Third-person camera")
                     .size(14.0 * ts)
@@ -5500,9 +5658,7 @@ pub fn draw_settings_panel(
             }
 
             // Controls (Spec 05 §1.9): every key and mouse button, rebindable.
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
+            section_break(ui);
             if crate::keybindings_ui::draw(ui, &mut state.controls, gfx, ts) {
                 changed = true;
             }
@@ -5594,6 +5750,7 @@ pub fn draw_settings_panel(
             }
         });
 
+    crate::ui_safe_area::paint_focus_ring(ctx);
     if changed {
         gfx.clamp();
     }
@@ -5677,7 +5834,8 @@ mod tests {
             .unwrap();
         let meta_path = save::world_dir(name).join("world_meta.json");
         let before = std::fs::read(&meta_path).expect("the meta was written");
-        let folders = |root: &std::path::Path| std::fs::read_dir(root).unwrap().count();
+        // Folders only: a world's lock files stand beside them.
+        let folders = |root: &std::path::Path| std::fs::read_dir(root).unwrap().filter(|e| e.as_ref().unwrap().path().is_dir()).count();
         let root_dir = save::world_dir(name).parent().unwrap().to_path_buf();
         assert_eq!(folders(&root_dir), 1);
 
@@ -6147,13 +6305,38 @@ mod tests {
     #[test]
     fn stale_lobby_meta_keeps_the_disk_pop_secret() {
         let _root = crate::save::WorldsRootGuard::new("n4-secret");
-        let meta = crate::save::WorldMeta::new("n4");
+        use crate::save;
+        let mut meta = save::WorldMeta::new("n4");
         let disk = meta.pop_secret.expect("new world has a secret");
-        crate::save::save_world_meta("n4", &meta).expect("write meta");
-        let mut stale = meta.clone();
-        stale.pop_secret = None; // the pre-play lobby entry of a legacy world
-        super::keep_disk_pop_secret("n4", &mut stale);
-        assert_eq!(stale.pop_secret, Some(disk));
+        meta.pace = 3;
+        meta.seed = 123;
+        meta.version = 7;
+        meta.total_work = 99;
+        meta.commands_enabled = false;
+        let dir = save::world_dir("n4");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("world.dat"), b"precious").unwrap();
+        let mut original = serde_json::to_value(&meta).unwrap();
+        original["extra"] = serde_json::json!({"future": 11});
+        let path = dir.join("world_meta.json");
+        std::fs::write(&path, original.to_string()).unwrap();
+
+        let mut state = super::MenuState::new();
+        let stale = &mut state.worlds[0].meta;
+        stale.pop_secret = None; // the pre-play lobby entry of a legacy world (review N4)
+        stale.pace = 1;
+        stale.seed = 42;
+        stale.version = 1;
+        stale.total_work = 0;
+        stale.commands_enabled = true;
+        super::handle_card_action(&mut state, 0, super::CardAction::Edit);
+        let result = state.confirm_card_change(0, |target, current| target.edit(current, "Bankside".into(), "My bridge".into()));
+        assert!(matches!(result, super::MenuAction::RefreshWorlds));
+        assert_eq!(save::peek_world_meta("n4").unwrap().pop_secret, Some(disk));
+        original["display_name"] = "Bankside".into();
+        original["description"] = "My bridge".into();
+        let written: serde_json::Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(written, original, "only the two label fields changed");
     }
 
     /// Happy-path: build a world on disk, export it to bytes, then call the

@@ -33,6 +33,8 @@ pub struct EguiIntegration {
     /// Real headless input events, consumed by the ordinary frame entry.
     #[cfg(test)]
     pub(crate) headless_events: Vec<egui::Event>,
+    #[cfg(test)]
+    pub(crate) headless_screen: Option<egui::Rect>,
     /// None in headless mode (no window for event handling).
     state: Option<egui_winit::State>,
     renderer: egui_wgpu::Renderer,
@@ -79,6 +81,8 @@ impl EguiIntegration {
             held_textures: Default::default(),
             #[cfg(test)]
             headless_events: Vec::new(),
+            #[cfg(test)]
+            headless_screen: None,
             state: Some(state),
             renderer,
             block_texture_ids: Vec::new(),
@@ -115,6 +119,8 @@ impl EguiIntegration {
             state: None,
             #[cfg(test)]
             headless_events: Vec::new(),
+            #[cfg(test)]
+            headless_screen: None,
             renderer,
             block_texture_ids: Vec::new(),
         }
@@ -226,6 +232,7 @@ impl EguiIntegration {
             {
                 egui::RawInput {
                     events: std::mem::take(&mut self.headless_events),
+                    screen_rect: self.headless_screen,
                     ..Default::default()
                 }
             }
@@ -264,6 +271,27 @@ impl EguiIntegration {
             state.handle_platform_output(window, std::mem::take(&mut output.platform_output));
         }
         self.paint_and_submit(device, queue, encoder, view, screen_descriptor, output);
+    }
+
+    /// The rehearsal submits the HUD built by the live frame. Reuse its
+    /// shapes and the texture deltas held by end_frame_discard, including
+    /// those from loading. Never run an extra egui pass on a timed frame.
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn paint_retained_frame(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        encoder: wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        screen: egui_wgpu::ScreenDescriptor,
+    ) {
+        assert!(!self.last_shapes.is_empty(), "no HUD on a rehearsal frame");
+        let output = egui::FullOutput {
+            shapes: std::mem::take(&mut self.last_shapes),
+            pixels_per_point: screen.pixels_per_point,
+            ..Default::default()
+        };
+        self.paint_and_submit(device, queue, encoder, view, screen, output);
     }
 
     /// Headless one-shot egui paint (no window / winit state). Builds a frame at
@@ -688,6 +716,16 @@ mod tests {
         // boundary rather than asserting a fallback that never fires here.
         assert_eq!(icon_upload_side(4 * 4 * 4 + 7, 16), 4);
     }
+}
+
+/// The lobby and loading panels can read this frame's device preference
+/// without sharing a global setting or touching the player's file.
+pub(crate) fn set_reduce_motion(ctx: &egui::Context, enabled: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new("reduce_motion"), enabled));
+}
+
+pub(crate) fn reduce_motion(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::new("reduce_motion")).unwrap_or(false))
 }
 
 const BLOCK_TEXTURES_KEY: &str = "axenstax_block_texture_ids";

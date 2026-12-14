@@ -7,7 +7,6 @@ use super::*;
 
 const SIZE: egui::Vec2 = egui::vec2(1280.0, 900.0);
 const FOLDER: &str = "doomed-world";
-const NAME: &str = "Doomed World";
 
 struct Rig {
     ctx: egui::Context,
@@ -23,14 +22,8 @@ impl Rig {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("world.dat"), b"precious").unwrap();
         let mut state = MenuState::new();
-        state.worlds.push(crate::save::WorldEntry {
-            folder_name: FOLDER.to_string(),
-            meta: crate::save::WorldMeta::new(NAME),
-            last_played: std::time::SystemTime::now(),
-            size_bytes: 8,
-            cloud_only: false,
-        });
-        state.dialog = delete_dialog(0);
+        assert_eq!(state.worlds[0].folder_name, FOLDER);
+        handle_card_action(&mut state, 0, CardAction::Delete);
         let mut rig = Rig { ctx: egui::Context::default(), state, _root: root };
         rig.frame(vec![]);
         rig.frame(vec![]);
@@ -81,10 +74,6 @@ impl Rig {
     fn dialog_open(&self) -> bool {
         matches!(self.state.dialog, MenuDialog::Delete { .. })
     }
-}
-
-fn delete_dialog(world_idx: usize) -> MenuDialog {
-    MenuDialog::Delete { world_idx }
 }
 
 #[test]
@@ -194,4 +183,183 @@ fn a_click_outside_the_card_does_nothing() {
     rig.tap(egui::pos2(6.0, 6.0));
     assert!(rig.dialog_open(), "the click outside closed the dialog");
     assert!(rig.world_exists());
+}
+
+#[test]
+fn a_new_autosave_while_delete_is_open_keeps_both_saves() {
+    let mut rig = Rig::new("delete-new-autosave");
+    let recovery = save::world_dir(FOLDER).join("autosave");
+    std::fs::create_dir(&recovery).unwrap();
+    let path = recovery.join("world.dat");
+    std::fs::write(&path, b"newer").unwrap();
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.state.notice.as_deref().unwrap().contains(save::lobby::CHANGED));
+    assert!(rig.world_exists());
+    assert_eq!(std::fs::read(path).unwrap(), b"newer");
+    assert!(!rig.dialog_open());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_replacement_folder_with_identical_save_bytes_survives_delete() {
+    let mut rig = Rig::new("delete-replaced");
+    let original = save::world_dir("original");
+    let folder = save::world_dir(FOLDER);
+    std::fs::rename(&folder, &original).unwrap();
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("world.dat"), b"precious").unwrap();
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.state.notice.as_deref().unwrap().contains(save::lobby::CHANGED));
+    for dir in [original, folder] {
+        assert_eq!(std::fs::read(dir.join("world.dat")).unwrap(), b"precious");
+    }
+}
+
+#[test]
+fn a_reordered_list_cannot_retarget_delete() {
+    let mut rig = Rig::new("delete-reordered");
+    let path = save::world_dir("another");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("world.dat"), b"other").unwrap();
+    rig.state.worlds = save::list_world_entries();
+    rig.state.worlds.sort_by(|a, b| a.folder_name.cmp(&b.folder_name));
+    assert_eq!(rig.state.worlds[0].folder_name, "another");
+    let (_, seen) = rig.frame(vec![]);
+    assert!(seen.iter().any(|(t, _)| t.contains(&format!("delete {FOLDER}?"))));
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.world_exists() && path.join("world.dat").is_file());
+}
+
+#[test]
+fn a_save_holding_the_journal_lock_refuses_a_confirmed_delete() {
+    let mut rig = Rig::new("delete-busy");
+    let _lock = save::try_lock_beside(&save::world_dir(FOLDER)).unwrap().unwrap();
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.state.notice.as_deref().unwrap().contains("being saved"));
+    assert!(rig.world_exists());
+}
+
+#[test]
+fn changed_cards_cannot_open_an_action_until_the_list_refreshes() {
+    let mut rig = Rig::new("delete-stale-list");
+    rig.press(egui::Key::Escape);
+    std::fs::write(save::world_dir(FOLDER).join("world.dat"), b"later generation").unwrap();
+    handle_card_action(&mut rig.state, 0, CardAction::Delete);
+    assert!(!rig.dialog_open());
+    assert_eq!(rig.state.notice.as_deref(), Some(save::lobby::CHANGED));
+    assert!(rig.world_exists());
+}
+
+#[test]
+fn a_world_with_torn_metadata_refuses_edit_but_can_still_be_deleted() {
+    let mut rig = Rig::new("delete-damaged");
+    rig.press(egui::Key::Escape);
+    let path = save::world_dir(FOLDER).join("world_meta.json");
+    std::fs::write(&path, b"{").unwrap();
+    rig.state.refresh();
+    handle_card_action(&mut rig.state, 0, CardAction::Edit);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Save");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.state.notice.as_deref().unwrap().contains("damaged"));
+    assert_eq!(std::fs::read(path).unwrap(), b"{");
+    handle_card_action(&mut rig.state, 0, CardAction::Delete);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::RefreshWorlds));
+    assert!(!rig.world_exists());
+}
+
+#[test]
+fn a_newer_world_can_still_be_deleted_deliberately() {
+    let mut rig = Rig::new("delete-newer");
+    rig.press(egui::Key::Escape);
+    let mut meta = WorldMeta::new("Newer");
+    meta.worldgen_version = crate::biome::Generator::ALL.iter().map(|g| g.version()).max().unwrap() + 1;
+    save::save_world_meta(FOLDER, &meta).unwrap();
+    rig.state.refresh();
+    assert!(rig.state.worlds[0].meta.display_name.contains("needs a newer version"));
+    handle_card_action(&mut rig.state, 0, CardAction::Delete);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Delete");
+    assert!(matches!(rig.tap(at), MenuAction::RefreshWorlds));
+    assert!(!rig.world_exists());
+}
+
+#[test]
+fn a_changed_world_cannot_be_renamed_using_an_open_edit_form() {
+    let mut rig = Rig::new("edit-replaced");
+    rig.press(egui::Key::Escape);
+    handle_card_action(&mut rig.state, 0, CardAction::Edit);
+    let MenuDialog::Edit { name, .. } = &mut rig.state.dialog else { panic!("no edit") };
+    *name = "Wrong world".into();
+    let fresh = WorldMeta::new("Replacement");
+    save::save_world_meta(FOLDER, &fresh).unwrap();
+    let path = save::world_dir(FOLDER).join("world_meta.json");
+    let before = std::fs::read(&path).unwrap();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Save");
+    assert!(matches!(rig.tap(at), MenuAction::None));
+    assert!(rig.state.notice.as_deref().unwrap().contains(save::lobby::CHANGED));
+    assert_eq!(std::fs::read(path).unwrap(), before);
+}
+
+#[test]
+fn create_keeps_the_millrace_draft_on_failure_and_reserves_a_new_folder_on_retry() {
+    let mut rig = Rig::new("create-retry");
+    rig.press(egui::Key::Escape);
+    rig.state.dialog = new_create_dialog();
+    let MenuDialog::Create { name, seed, world_type, commands_enabled, pace_pick, .. } = &mut rig.state.dialog else { unreachable!() };
+    *name = "River".into();
+    *seed = "my hidden seed".into();
+    *world_type = crate::millrace::OPTION.into();
+    *commands_enabled = false;
+    *pace_pick = 3;
+
+    let dir = save::world_dir("river");
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Create & Play");
+    // A file where a directory is needed refuses reservation, even as root.
+    let file = save::world_dir(FOLDER).join("world.dat");
+    let blocked = save::with_worlds_root(&file, || rig.tap(at));
+    assert!(matches!(blocked, MenuAction::None));
+    assert!(matches!(rig.state.dialog, MenuDialog::Create { failed: true, .. }));
+    assert_eq!(std::fs::read(file).unwrap(), b"precious");
+
+    // Reservation can also succeed and the metadata write itself fail.
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.at("Create & Play");
+    crate::save_fence::raise(&dir);
+    let failed = rig.tap(at);
+    crate::save_fence::lift(&dir);
+    assert!(matches!(failed, MenuAction::None), "a failed creation must never load");
+    assert!(!dir.exists());
+    let MenuDialog::Create { name, seed, world_type, commands_enabled: false, pace_pick: 3, failed: true, .. } = &rig.state.dialog else {
+        panic!("lost the form after a refused write");
+    };
+    assert_eq!((name.as_str(), seed.as_str(), world_type.as_str()), ("River", "my hidden seed", crate::millrace::OPTION));
+
+    // Another copy of the game took the name while this form stayed open.
+    save::save_world_meta("river", &WorldMeta::new("Someone else")).unwrap();
+    let path = dir.join("world_meta.json");
+    let before = std::fs::read(&path).unwrap();
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    rig.at("Create failed");
+    let at = rig.at("Create & Play");
+    let MenuAction::LoadWorld(folder, crate::spawn_pref::SpawnPref::Millrace) = rig.tap(at) else { panic!("no retry") };
+    assert_eq!(folder, "river_2");
+    assert_eq!(std::fs::read(path).unwrap(), before);
+    let made = save::peek_world_meta(&folder).unwrap();
+    assert_eq!((made.display_name.as_str(), made.pace, made.commands_enabled), ("River", 3, false));
 }

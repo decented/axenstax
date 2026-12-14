@@ -305,6 +305,14 @@ fn paint_done_mark(painter: &egui::Painter, centre: egui::Pos2) {
     ));
 }
 
+/// Make focus visible without moving the picture, even in a monochrome view.
+pub(crate) fn steady_focus(painter: &egui::Painter, rect: egui::Rect, radius: u8) {
+    painter.rect_stroke(rect, egui::CornerRadius::same(radius),
+        egui::Stroke::new(3.0_f32, brand::STONE), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect.shrink(3.0), egui::CornerRadius::same(radius.saturating_sub(3)),
+        egui::Stroke::new(1.5_f32, brand::DEEP_FRONTIER), egui::StrokeKind::Inside);
+}
+
 /// Paint one card. `lift` runs 0..1 (eased): the card grows and its shadow deepens.
 fn paint_card(
     painter: &egui::Painter,
@@ -473,6 +481,7 @@ fn draw_shelves(
     art: &HashMap<String, egui::TextureId>,
 ) -> ShelfResult {
     let mut out = ShelfResult::default();
+    let still = crate::egui_integration::reduce_motion(ui.ctx());
     let pointer_moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
     egui::ScrollArea::vertical().id_salt("trials_gallery_rows").auto_shrink([false, false]).show(ui, |ui| {
         for (ri, row) in rows.iter().enumerate() {
@@ -497,12 +506,13 @@ fn draw_shelves(
                             let (rect, resp) =
                                 ui.allocate_exact_size(egui::vec2(CARD_W, CARD_H), egui::Sense::click());
                             let is_focus = focus == (ri, ci);
-                            let lift = ui.ctx().animate_bool_with_time_and_easing(
-                                resp.id,
-                                is_focus,
-                                0.14,
-                                egui::emath::easing::cubic_out,
-                            );
+                            let lift = if still {
+                                0.0
+                            } else {
+                                ui.ctx().animate_bool_with_time_and_easing(
+                                    resp.id, is_focus, 0.14, egui::emath::easing::cubic_out,
+                                )
+                            };
                             if resp.clicked() {
                                 out.opened = Some((ri, ci));
                             }
@@ -513,6 +523,9 @@ fn draw_shelves(
                                 ui.scroll_to_rect(rect.expand(28.0), None);
                             }
                             paint_card(ui.painter(), rect, card, lift, icons, art.get(card.token).copied());
+                            if still && is_focus {
+                                steady_focus(ui.painter(), rect, 12);
+                            }
                             resp.on_hover_cursor(egui::CursorIcon::PointingHand);
                         }
                         // Frosted nudges toward what is still hidden: look, don't click.

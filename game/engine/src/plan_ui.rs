@@ -19,6 +19,9 @@
 use crate::block::{BlockId, BlockRegistry};
 use crate::plan::PendingCapture;
 
+mod study;
+pub(crate) use study::Study;
+
 // ─── Pure helpers ─────────────────────────────────────────────────────
 
 /// Aggregate a plan's captured cells into a `(block_id, count)` list
@@ -129,13 +132,16 @@ pub enum CaptureDialogOutcome {
 
 /// Render the Capture dialog. Mutates `pending` in-place
 /// (name / mark_as_derivative). Returns the player's
-/// action this frame.
+/// action this frame. `name_refusal`: why this screen may not type
+/// a name, shown where the field would be (Confirm then keeps the
+/// name the capture gave the Plan).
 pub fn show_capture_dialog(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     pending: &mut PendingCapture,
     parent_name: Option<&str>,
+    name_refusal: Option<&str>,
     registry: &BlockRegistry,
 ) -> CaptureDialogOutcome {
     use crate::craft_ui::panel;
@@ -153,11 +159,22 @@ pub fn show_capture_dialog(
             let body_h = (ui.available_height() - 44.0 - ui.spacing().item_spacing.y).max(1.0);
             panel::scroll(ui, false).max_height(body_h).show(ui, |ui| {
                 let plan = &mut pending.candidate.data;
+                // Open both drawings at the top of the scrollable body, where
+                // a short viewport has room below the comparison controls.
+                if let Some(matched) = pending.parent_match.as_ref() {
+                    crate::plan_drawing::compare(
+                        ui, egui::Id::new(("compare_capture", player_index)), matched.drawing(), plan,
+                        |block| registry.color(block),
+                    );
+                }
                 ui.label(format!(
                     "Footprint {} × {} × {} · {} blocks",
                     plan.width, plan.depth, plan.height, plan.cells.len()
                 ));
-                if cfg!(target_os = "android") {
+                if let Some(why) = name_refusal {
+                    ui.label(egui::RichText::new("Name").strong());
+                    ui.add(egui::Label::new(egui::RichText::new(why).weak()).wrap());
+                } else if cfg!(target_os = "android") {
                     crate::text_prompt::DraftField::PlanCapture(player_index).edit(ui, &mut plan.name);
                 } else {
                     ui.label(egui::RichText::new("Name").strong());
@@ -277,7 +294,29 @@ pub fn show_inspect_dialog(
     registry: &BlockRegistry,
     maker: &InspectMaker,
     draft: &mut NameDraft,
+    study: &mut Option<Box<Study>>,
+    pad: Option<&crate::gamepad::GamepadState>,
 ) -> InspectDialogOutcome {
+    let (whom, slot) = draft.for_whom;
+    if let Some(pair) = study {
+        if !pair.matches(player_index, whom, slot, inventory) {
+            // Neither the drawing nor a press on the old offer can
+            // transfer to the new occupant of either slot.
+            return InspectDialogOutcome::Closed;
+        }
+    } else {
+        *study = Study::offer(player_index, whom, slot, inventory, registry);
+    }
+    if pad.is_some_and(|g| g.b_pressed) {
+        return if study.as_mut().is_some_and(|pair| pair.back()) {
+            InspectDialogOutcome::InProgress
+        } else {
+            InspectDialogOutcome::Closed
+        };
+    }
+    if let Some(pair) = study && pair.open() {
+        return pair.show(ctx, viewport, inventory, registry, pad);
+    }
     // Points, not pixels (a phone draws at 2 to 3 pixels a point). The panel is centred on the seat's view and
     // never taller than it: what does not fit (the footprint and the contents list) scrolls, so Close and
     // Place in world stay inside the frame and on screen (device check 2026-12-11: the Railway Station's list
@@ -294,7 +333,6 @@ pub fn show_inspect_dialog(
     // The Plan's contents, never its price: the price is the destination's (`inspect_place_enabled`).
     let rows = material_summary(plan);
     let can_place = inspect_place_enabled(plan, inventory, is_creative);
-    let footprint_ascii = ascii_footprint(plan);
     let mut outcome = InspectDialogOutcome::InProgress;
 
     egui::Area::new(egui::Id::new(("plan_inspect", player_index)))
@@ -306,6 +344,7 @@ pub fn show_inspect_dialog(
         .show(ctx, |ui| {
             ui.set_min_width(panel_w);
             ui.set_max_width(panel_w);
+            ui.set_clip_rect(ui.clip_rect().intersect(view));
             let top = ui.max_rect().top();
             // The frame is painted under the contents once their height is known.
             let fill = ui.painter().add(egui::Shape::Noop);
@@ -356,6 +395,9 @@ pub fn show_inspect_dialog(
                         .italics()
                         .color(egui::Color32::from_rgb(140, 140, 180)),
                 );
+                if let Some(pair) = study {
+                    pair.button(ui, pad);
+                }
                 // Tier 3 S11 H2 (decision 2) — the mark as two words, who drew it here, who holds this mark.
                 for line in &maker.lines {
                     ui.label(egui::RichText::new(line.as_str()).size(12.0).color(egui::Color32::from_rgb(200, 200, 220)));
@@ -413,7 +455,7 @@ pub fn show_inspect_dialog(
                 ui.add_space(8.0);
             }
 
-            // ASCII top-down preview — monospace label.
+            // Turning the picture leaves the actual placement alone.
             ui.horizontal(|ui| {
                 ui.add_space(20.0);
                 ui.label(
@@ -423,15 +465,10 @@ pub fn show_inspect_dialog(
                         .color(egui::Color32::from_rgb(200, 200, 220)),
                 );
             });
-            ui.horizontal(|ui| {
-                ui.add_space(40.0);
-                ui.label(
-                    egui::RichText::new(&footprint_ascii)
-                        .monospace()
-                        .size(14.0)
-                        .color(egui::Color32::from_rgb(200, 200, 200)),
-                );
-            });
+            let picture = egui::Id::new(("inspect_picture", player_index));
+            if !crate::plan_drawing::show(ui, picture, plan, |block| registry.color(block)) {
+                ui.monospace(ascii_footprint(plan));
+            }
             ui.add_space(12.0);
 
             // What the Plan holds. Not what it costs: that depends on where it goes, and the ghost says.
@@ -518,7 +555,13 @@ pub fn show_inspect_dialog(
             );
         });
 
-    outcome
+    // A controller opening Study in the same frame as a pointer
+    // release cannot also place, rename, claim or export a Plan.
+    if study.as_ref().is_some_and(|s| s.open()) {
+        InspectDialogOutcome::InProgress
+    } else {
+        outcome
+    }
 }
 
 /// The Plan window's widest (points); a narrower view takes it less [`INSPECT_MARGIN`] each side.
@@ -791,7 +834,8 @@ pub fn show_plaque_dialog(
         egui::ScrollArea::vertical()
             .id_salt(("plaque_lineage", player_index))
             .max_height(scroll_h)
-            .min_scrolled_height(PLAQUE_MIN_SCROLL_H.min(scroll_h))
+            // Its full height at once, as `works_ui::work_window`: a long lineage must not slide the button.
+            .min_scrolled_height(scroll_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if let Some(plaque) = view.plaque {
@@ -1117,7 +1161,7 @@ mod tests {
             for _ in 0..10 {
                 let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, screen)), ..Default::default() };
                 output = ctx.run(input, |ctx| {
-                    let _ = show_inspect_dialog(ctx, &viewport, 0, &plan, &inventory, false, &registry, &maker, &mut draft);
+                    let _ = show_inspect_dialog(ctx, &viewport, 0, &plan, &inventory, false, &registry, &maker, &mut draft, &mut None, None);
                 });
             }
             let panel = ctx.memory(|m| m.area_rect(egui::Id::new(("plan_inspect", 0usize)))).expect("drawn");

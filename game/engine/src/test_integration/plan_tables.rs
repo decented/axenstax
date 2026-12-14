@@ -21,7 +21,7 @@ use crate::world::{FaceAttachment, World};
 const Y: i32 = 70;
 
 /// A fresh, empty data root for secrets files.
-pub(super) fn root(tag: &str) -> PathBuf {
+pub(crate) fn root(tag: &str) -> PathBuf {
     let mut n = [0u8; 8];
     getrandom::fill(&mut n).unwrap();
     let root = std::env::temp_dir().join(format!("axenstax-plan-tables-{tag}-{}-{}", std::process::id(), hex::encode(n)));
@@ -35,7 +35,7 @@ pub(super) fn files_under(dir: &std::path::Path) -> usize {
 }
 
 /// A persona's x-only key, from a local key pair.
-pub(super) fn persona() -> [u8; 32] {
+pub(crate) fn persona() -> [u8; 32] {
     nostr::Keys::generate().public_key().to_bytes()
 }
 
@@ -71,8 +71,14 @@ pub(super) fn commit(
     result
 }
 
+/// [`capture`] of a row `n` long: each (`n`, `top`) is a design of its own.
+pub(crate) fn capture_row(w: &mut World, x0: i32, n: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
+    let pending = lay(w, x0, n, top);
+    commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, root, owner).committed_plan
+}
+
 /// A capture of a fresh shape at `x0`, by `owner`.
-pub(super) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
+pub(crate) fn capture(w: &mut World, x0: i32, top: block::BlockId, root: &std::path::Path, owner: Owner) -> PlanData {
     let pending = lay(w, x0, 2, top);
     commit(w, &mut crate::inventory::Inventory::new_client(), pending, None, root, owner).committed_plan
 }
@@ -269,7 +275,7 @@ pub(crate) fn makers_past(limit: u64, drew: Drew) -> BTreeMap<DesignHash, MakerR
 
 /// Pad both tables' combined size to the first whole mark row at or above `target`.
 /// A claim fixture already contains its real maker and mark, so count them in the base.
-pub(super) fn pad_marks(t: &mut plan_tables::PlanTables, target: u64, tag: u8) -> u64 {
+pub(crate) fn pad_marks(t: &mut plan_tables::PlanTables, target: u64, tag: u8) -> u64 {
     let row = |k| MarkRow { design_hash: k, sig: [1; 64], ancestors: Vec::new() };
     let base = t.encoded_bytes();
     let per = bincode::serialized_size(&(MarkKey([0; 32]), row([0; 32]))).unwrap();
@@ -572,6 +578,13 @@ fn a_capture_into_a_full_bag_makes_no_mark() {
     let mut pending = lay(&mut w, 0, 2, block::STONE);
     let r = plan_tables::commit_capture(&mut w, &mut inv, &mut pending, None, true, &dir, Owner::Persona(persona()));
     assert!(!r.plan_inserted);
+    assert!(r.tile_positions.is_empty());
+    for &pos in &pending.candidate.tile_positions {
+        assert!(matches!(
+            w.face_attachment_at(pos, crate::mesh::Face::Top.index()),
+            Some(FaceAttachment::BlueprintBlank)
+        ));
+    }
     assert_eq!(r.committed_plan.mark, None);
     assert!(w.plan_tables.marks.is_empty() && w.plan_tables.makers.is_empty());
     assert_eq!(files_under(&dir), 0);

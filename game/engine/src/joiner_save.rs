@@ -950,39 +950,36 @@ impl crate::server::GameServer {
             }
             _ => ()
         }
-        let read = std::fs::File::open(&path);
-        let saved = if matches!(&read, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
-            None
-        } else {
-            let mut current_v3 = false;
-            let result = read
-                .map_err(|e| e.to_string())
-                .and_then(|mut file| {
-                    let mut leading = [0];
-                    current_v3 = std::io::Read::read(&mut file, &mut leading).map_err(|e| e.to_string())? == 1 && matches!(leading[0], 3..=VERSION);
-                    std::io::Seek::rewind(&mut file).map_err(|e| e.to_string())?;
-                    crate::save::read_bounded(file, MAX_JOINER_SAVE_BYTES)
-                })
-                .and_then(|bytes| JoinerSave::decode(&bytes));
-            match result {
-                Ok(saved) if saved.personal.is_none() => Some(saved),
-                Ok(saved) if saved.personal.as_ref().is_some_and(|personal| matches!(personal.binding,
-                    crate::progression::GameplayBinding::WorldLocal { scope, player: crate::progression::WorldPlayer::Npub(key) }
-                        if Some(scope) == self.world.quest_scope && key == pk)) => Some(saved),
-                Ok(_) => {
-                    log::warn!("Bound personal record has no matching imported authority");
-                    self.failed_joiner_reads.insert(pk);
+        // Use the same bounded regular-file opener as a returned player.
+        // If the file itself cannot be read, its version is unknown. It
+        // may contain a bound record, so that failure needs the same guard.
+        let mut may_be_personal = true;
+        let read = crate::bounded::read_regular_file(&path, MAX_JOINER_SAVE_BYTES)
+            .map_err(|error| error.to_string())
+            .and_then(|bytes| {
+                may_be_personal = bytes.as_ref().and_then(|bytes| bytes.first())
+                    .is_some_and(|version| RECORD_VERSIONS.contains(version));
+                bytes.as_deref().map(JoinerSave::decode).transpose()
+            });
+        let saved = match read {
+            Ok(None) => None,
+            Ok(Some(saved)) if saved.personal.is_none() => Some(saved),
+            Ok(Some(saved)) if saved.personal.as_ref().is_some_and(|personal| matches!(personal.binding,
+                crate::progression::GameplayBinding::WorldLocal { scope, player: crate::progression::WorldPlayer::Npub(key) }
+                    if Some(scope) == self.world.quest_scope && key == pk)) => Some(saved),
+            Ok(Some(_)) => {
+                log::warn!("Bound personal record has no matching imported authority");
+                self.failed_joiner_reads.insert(pk);
+                self.players[i].personal_read_failed = true;
+                None
+            },
+            Err(error) => {
+                log::warn!("Joiner save {} was not loaded: {error}", path.display());
+                self.failed_joiner_reads.insert(pk);
+                if may_be_personal {
                     self.players[i].personal_read_failed = true;
-                    None
-                },
-                Err(e) => {
-                    log::warn!("Joiner save {} was not loaded: {e}", path.display());
-                    self.failed_joiner_reads.insert(pk);
-                    // An unreadable current record could hold a bound personal
-                    // authority. Missing proof must not turn it into a kit.
-                    if current_v3 { self.players[i].personal_read_failed = true; }
-                    None
                 }
+                None
             }
         };
         // OC (A1) — a joiner whose save didn't load this run can't prove
@@ -2162,8 +2159,8 @@ mod quest_codec_tests {
         assert!(selected.quest_world.is_none());
         let mut body = bincode::serialize(&selected).unwrap();
         // A real footer-55 writer stopped at 53 fields (`local_personal`): none of
-        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers`, `plan_marks`, `gates` or `works` (one `None` byte each) or `sign_writers` (an 8-byte empty length) was written.
-        let appended = bincode::serialize(&((&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks, &selected.gates, &selected.works), &selected.sign_writers)).unwrap(); assert_eq!(appended, [0; 24]);
+        // `quest_world`, `worldgen_version`, `authority_clock`, `block_authors`, `region_use`, `plan_builds`, `plot_succession`, `site_boards`, `weather_clear_until`, `player_offhands`, `places`, `plan_keep`, `plan_makers`, `plan_marks`, `gates` or `works` (one `None` byte each) `sign_writers` (an 8-byte empty length) or `library_shelves` (`None`) was written.
+        let appended = bincode::serialize(&((&selected.quest_world, &selected.worldgen_version, &selected.authority_clock, &selected.block_authors, &selected.region_use, &selected.plan_builds, &selected.plot_succession, &selected.site_boards, &selected.weather_clear_until, &selected.player_offhands, &selected.places, &selected.plan_keep, &selected.plan_makers, &selected.plan_marks, &selected.gates, &selected.works), &selected.sign_writers, &selected.library_shelves)).unwrap(); assert_eq!(appended, [0; 25]);
         assert!(body.ends_with(&appended)); body.truncate(body.len() - appended.len());
         body.extend_from_slice(&55u32.to_le_bytes()); body.extend_from_slice(&crate::save_format::SAVE_FOOTER_MAGIC);
         let (old, partial) = crate::save::read_world_save_reporting(&body).unwrap();

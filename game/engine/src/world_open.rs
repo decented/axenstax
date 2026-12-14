@@ -61,9 +61,8 @@ pub(crate) enum OpenedFrom {
     LastSaveAfterAutosaveFailed { why: String, kept_as: String },
     /// `world.dat` — newer than the autosave — failed to load (`why`), so the
     /// older crash-recovery autosave was opened. The damaged `world.dat` was
-    /// COPIED to `kept_as` (relative to the world folder) and left in place (the
-    /// lobby lists only folders with one), so the session's next save can't
-    /// destroy the only copy.
+    /// COPIED to `kept_as` (relative to the world folder) and left in place, so
+    /// the session's next save can't destroy the only copy.
     AutosaveAfterLastSaveFailed { why: String, kept_as: String },
 }
 
@@ -357,13 +356,13 @@ pub(crate) const ARENA_HOLDS_A_HANDOVER: &str =
 
 /// How a Trial arena launch treats its folder, decided from what is ON DISK and
 /// before anything is written (Spec 02 §8.4). A world is there when
-/// [`is_new_world`] says so — not when the lobby lists it (only folders with a
-/// `world.dat`): a Resume arena holding chunks but no `world.dat` used to be
+/// [`is_new_world`] says so — not when the lobby lists it (it lists no arena, and
+/// no folder without a save to open): a Resume arena holding chunks but no `world.dat` used to be
 /// re-created with a fresh meta over its real one before the open refused it,
 /// and a Reuse arena in that state was never wiped, so it was refused on every
 /// launch. `Err` (the lobby notice) for a world this build must not open
 /// (`save::world_open_refusal`) or a folder that can't be checked — then
-/// nothing is wiped, created or entered. Reads only.
+/// nothing is wiped, created or entered. Changes nothing in the folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn plan_arena_folder(
     mode: crate::scenario::ArenaMode,
@@ -379,6 +378,8 @@ pub(crate) fn plan_arena_folder(
         log::warn!("Trial arena '{name}' carries handover records; the Trial won't open or wipe it");
         return Err(ARENA_HOLDS_A_HANDOVER.to_owned());
     }
+    // Nor one another copy of the game is in (a Reuse arena would be wiped under it).
+    crate::world_session::open(&crate::save::world_dir(name))?;
     let on_disk = !is_new_world(name).map_err(|why| crate::save_format::unopenable_message(&why))?;
     Ok(crate::scenario::plan_arena_launch(mode, on_disk))
 }
@@ -666,6 +667,79 @@ mod tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(world.get_block(3, 64, 5), crate::block::BEDROCK);
+    }
+
+    /// Revision 20 changes the accepted Work ids. Both footers use the same 70-field body.
+    #[test]
+    fn footer_89_recovers_a_work_and_its_sign_after_a_damaged_90_autosave() {
+        use crate::save_format::{footer_bytes, split_save_footer};
+        use crate::writing::Writer;
+
+        let _g = WorldsRootGuard::new("open_89_after_90");
+        let mut w = World::new();
+        let row = crate::works::testing::chosen(crate::places::state::PlaceKey::new(0, 0), (3, 64, 5));
+        w.set_block(3, 64, 5, crate::block::WORK_STONE);
+        w.works.pick(row.clone()).unwrap();
+        w.set_block(4, 64, 5, crate::block::OAK_SIGN);
+        w.insert_sign((4, 64, 5), crate::sign::SignData { text: "Harbour".into(), writer: Some(Writer::Game) });
+        let seats = [slot()];
+        crate::save::save_world("w", &w, &seats, 77, &[], &[], None, None).unwrap();
+        let dir = world_dir("w");
+        let manual = dir.join("world.dat");
+        let original = fs::read(&manual).unwrap();
+        let mut old = crate::save::body_before_library_shelves(split_save_footer(&original).0);
+        old.extend_from_slice(&footer_bytes(89));
+        fs::write(&manual, &old).unwrap();
+        written_ago(&manual, 120);
+
+        // The first autosave upgrades its own copy only. Lose the last byte of
+        // the newest field but leave the footer intact, so the strict reader must refuse it.
+        crate::save::autosave_world("w", &w, &seats, 77, &[], &[], None, None).unwrap();
+        let auto = dir.join("autosave/world.dat");
+        let mut damaged = fs::read(&auto).unwrap();
+        let (body, version) = split_save_footer(&damaged);
+        assert_eq!(version, Some(91));
+        let last = body.len() - 1;
+        damaged.remove(last);
+        fs::write(&auto, &damaged).unwrap();
+        let mut back = World::new();
+        let OpenedWorld::Loaded { from: OpenedFrom::LastSaveAfterAutosaveFailed { kept_as, .. }, .. } =
+            open_world("w", &mut back, AutosavePolicy::Prefer).unwrap()
+        else {
+            panic!("the damaged autosave should fall back to the previous format");
+        };
+        assert_eq!(fs::read(dir.join(kept_as).join("world.dat")).unwrap(), damaged);
+        assert_eq!(fs::read(&manual).unwrap(), old);
+        assert_eq!(back.works.get(0), Some(&row));
+        assert_eq!(back.sign_at((4, 64, 5)).unwrap().writer, Some(Writer::Game));
+
+        crate::save::save_world("w", &back, &seats, 77, &[], &[], None, None).unwrap();
+        assert_eq!(split_save_footer(&fs::read(manual).unwrap()).1, Some(91));
+        let mut reopened = World::new();
+        crate::save::load_world("w", &mut reopened).unwrap();
+        assert_eq!(reopened.works.get(0), Some(&row));
+        assert_eq!(reopened.sign_at((4, 64, 5)).unwrap().writer, Some(Writer::Game));
+    }
+
+    #[test]
+    fn footer_89_cannot_bypass_a_future_footer_in_either_copy() {
+        use crate::save_format::{footer_bytes, split_save_footer, NEWER_WORLD_MESSAGE, SAVE_FORMAT_VERSION};
+
+        let _g = WorldsRootGuard::new("open_89_future");
+        let dir = saved_world("w");
+        fs::create_dir_all(dir.join("autosave")).unwrap();
+        let manual = dir.join("world.dat");
+        let auto = dir.join("autosave/world.dat");
+        let bytes = fs::read(&manual).unwrap();
+        let body = split_save_footer(&bytes).0;
+        let older = crate::save::body_before_library_shelves(body);
+        for (known, future) in [(&manual, &auto), (&auto, &manual)] {
+            fs::write(known, [older.as_slice(), &footer_bytes(89)].concat()).unwrap();
+            fs::write(future, [body, &footer_bytes(SAVE_FORMAT_VERSION + 1)].concat()).unwrap();
+            // Even an apparently stale future save must block the open and stale-copy clear.
+            written_ago(future, 120);
+            assert_refused("w", NEWER_WORLD_MESSAGE);
+        }
     }
 
     #[test]

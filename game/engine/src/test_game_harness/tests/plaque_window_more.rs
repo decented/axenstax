@@ -216,7 +216,43 @@ fn paper_capture(hg: &mut HeadlessGame, name: &str) -> crate::plan::PendingCaptu
     hg.state.world.set_block(x, y + 1, z, block::STONE);
     let mut candidate = crate::plan::capture(&hg.state.world, (x, y, z), "survival").expect("a capture");
     candidate.data.name = name.into();
-    crate::plan::PendingCapture { candidate, parent_match: Some((3, crate::plan::ParentMatchKind::ContentHash)), mark_as_derivative: true }
+    crate::plan::PendingCapture::begin(candidate, &hg.state.players[0].inventory)
+}
+
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_full_bag_refuses_a_stamp_and_leaves_one_capture_for_later() {
+    let mut hg = boot("full-stamp", LocalRouting::Standalone);
+    let mut pending = paper_capture(&mut hg, "Roof");
+    pending.parent_match = None;
+    pending.mark_as_derivative = false;
+    let pos = pending.candidate.tile_positions[0];
+    let top = crate::mesh::Face::Top.index();
+    for i in 0..36 {
+        hg.state.players[0].inventory.set_slot(i, Some(ItemStack::new_block(block::STONE, 64)));
+    }
+    hg.state.players[0].pending_capture = Some(pending);
+    hg.state.confirm_capture(0);
+    assert!(hg.state.players[0].pending_capture.is_none());
+    assert_eq!(hg.state.toast.as_ref().unwrap().0, crate::plan_mint::MAKE_ROOM_TOAST);
+    assert!(copies(&hg, 0).is_empty());
+    assert!(matches!(
+        hg.state.world.face_attachment_at(pos, top),
+        Some(crate::world::FaceAttachment::BlueprintBlank)
+    ));
+
+    hg.state.players[0].inventory.set_slot(35, None);
+    let candidate = crate::plan::capture(&hg.state.world, pos, "survival").expect("the old paper survives");
+    hg.state.players[0].pending_capture = Some(crate::plan::PendingCapture {
+        candidate,
+        parent_match: None,
+        mark_as_derivative: false,
+    });
+    hg.state.confirm_capture(0);
+    hg.state.confirm_capture(0);
+    assert_eq!(copies(&hg, 0).len(), 1);
+    assert_eq!(hg.state.world.face_attachment_at(pos, top), None);
+    assert_eq!(hg.state.world.get_block(pos.0, pos.1, pos.2), block::DIRT);
 }
 
 fn committed(hg: &HeadlessGame, name: &str) -> PlanData {
@@ -230,7 +266,10 @@ fn committed(hg: &HeadlessGame, name: &str) -> PlanData {
 #[test]
 #[ignore = "needs a GPU adapter holding the block atlas"]
 fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_parent() {
+    // Signed in: a signed-out screen may not type a Plan's name (the test below).
+    let _signed_in = crate::save::signed_in_as(Some(&nostr::Keys::generate().public_key().to_hex()));
     let mut hg = boot("save-as-commit", LocalRouting::Standalone);
+    assert_eq!(hg.state.plan_name_refusal(), None, "this seat may name its Plans");
     let master = PlanData { name: "The Master".into(), is_master: true, ..design("The Master", 2) };
     let copy = crate::plan_wash::washed(&master);
     assert!(!copy.is_master && !copy.derivation_chain.is_empty(), "a plaque copy: no Master, with a lineage");
@@ -249,6 +288,36 @@ fn game_harness_a_plaque_copy_swapped_into_the_parents_slot_at_confirm_gives_no_
     assert_eq!(b.derivation_chain.len(), 1, "a copy in the slot at Confirm: no parent, the capture's own link only");
     let inherited = |l: &DerivationLink| copy.derivation_chain.iter().any(|c| c.plan_hash == l.plan_hash) || l.plan_name == "The Master";
     assert!(!b.derivation_chain.iter().any(inherited), "nothing of the copy's lineage");
+
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(master.clone()), count: 1 }));
+    let mut pending = paper_capture(&mut hg, "Leg Substitution");
+    assert_eq!(pending.parent_for_display(&hg.state.players[0].inventory).as_deref(), Some("The Master"));
+    hg.state.players[0].pending_capture = Some(pending);
+    let mut other = master.clone();
+    other.derivation_chain[0].plan_name = "Wrong ancestry".into();
+    assert_eq!(crate::plan::content_hash(&master), crate::plan::content_hash(&other));
+    hg.state.players[0].inventory.set_slot(3, Some(ItemStack { item: Item::Plan(other), count: 1 }));
+    hg.state.confirm_capture(0);
+    let c = committed(&hg, "Leg Substitution");
+    assert_eq!(c.derivation_chain.len(), 1, "another Master in the slot cannot supply its lineage");
+    assert_eq!(c.derivation_chain[0].plan_name, c.name);
+}
+
+/// A signed-out screen may not type a Plan's name: the capture dialog says so where the field would be, and
+/// Confirm still puts the capture in the bag, under the name the game gives it.
+#[test]
+#[ignore = "needs a GPU adapter holding the block atlas"]
+fn game_harness_a_signed_out_capture_says_why_it_takes_no_name_and_is_kept() {
+    let _signed_out = crate::save::signed_in_as(None);
+    let mut hg = boot("capture-signed-out", LocalRouting::Standalone);
+    hg.state.players[0].pending_capture = Some(paper_capture(&mut hg, "Typed Name"));
+    hg.state.release_cursor();
+    hg.frames(3);
+    assert!(shown_at(&hg, crate::writing::WRITING_OFF_SHARED).is_some(), "{:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
+    assert!(shown_at(&hg, "Typed Name").is_none(), "no field to type in");
+    click_words(&mut hg, "Confirm", 0);
+    assert!(hg.state.players[0].pending_capture.is_none(), "confirmed");
+    assert_eq!(copies(&hg, 0).iter().map(|p| p.name.as_str()).collect::<Vec<_>>(), ["Plan: 1×1"], "one capture, its given name");
 }
 
 /// Decision 11's removals, as drawn: no licence label, picker or first-time licence screen.
@@ -319,7 +388,7 @@ fn game_harness_no_window_draws_a_licence() {
     let licence = hg.state.players[0].pending_capture.as_ref().map(|p| p.candidate.data.license);
     assert_eq!(licence, Some(crate::plan::PlanLicense::default()), "the Stamp opened a capture under the default licence");
     hg.frames(1);
-    assert!(shown_at(&hg, "Name:").is_some(), "the naming dialog, at once: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
+    assert!(shown_at(&hg, "Name").is_some(), "the naming dialog, at once: {:?}", painted(&hg).iter().map(|p| &p.0).collect::<Vec<_>>());
     no_licence(&hg, "the capture dialog");
     assert_eq!(hg.state.players[0].pending_capture.as_ref().map(|p| p.candidate.data.license), Some(crate::plan::PlanLicense::default()), "still the default once drawn");
 }

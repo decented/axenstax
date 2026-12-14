@@ -230,6 +230,8 @@ impl super::GameState {
     /// world couldn't be opened: <why>. Nothing was changed.", the world was never
     /// marked live, and nothing was written (Spec 02 §8.4, `world_open`).
     pub(crate) fn begin_load(&mut self) -> bool {
+        // Direct loads also need the device's mesh settings before the first batch.
+        self.sync_mesh_settings();
         // Owner-inbox #18 — upload one shared baked shell per registered
         // micro-model type before chunks stream in (idempotent + cheap; empty
         // until a block is bound in Phase C). Per-chunk instance buffers are then
@@ -261,6 +263,7 @@ impl super::GameState {
         // on `GameState.world_preloaded`) — consumed here so it can never leak
         // into a later world entry.
         let world_preloaded = std::mem::take(&mut self.world_preloaded);
+        let crossing_requested = crate::millrace::take_request(&mut self.pending_spawn_pref);
         // Try loading a saved world first (the autosave first, for crash
         // recovery, falling back to the last manual save if it fails).
         // A joined session never reads a local save: an old "remote_game"
@@ -274,6 +277,22 @@ impl super::GameState {
         let way_home = self.way_home_load.take().filter(|w| w.home == self.world_name);
         #[cfg(not(target_arch = "wasm32"))]
         let must_exist = way_home.is_some();
+        // One process at a time has a world open: held from here until `leave_world`. A joined
+        // session opens none.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.world_session = Default::default();
+            if self.persists_locally() {
+                match crate::world_session::open(&crate::save::world_dir(&self.world_name)) {
+                    Ok(session) => self.world_session = session,
+                    Err(why) => {
+                        log::warn!("world '{}' is open in another process", self.world_name);
+                        self.leave_world_with_notice(crate::world_exit::SaveChoice::Abandon, why);
+                        return false;
+                    }
+                }
+            }
+        }
         // Opened from `world.dat`: an older autosave beside it is cleared only once this
         // entry's own writes have landed (below), so an entry refused before then keeps it.
         #[cfg(not(target_arch = "wasm32"))]
@@ -610,11 +629,26 @@ impl super::GameState {
             } else {
                 spawn_pregen_columns(&self.world, &self.biome_gen).to_vec()
             };
-            for (dx, dz) in pregen {
+            let crossing = crossing_requested && fresh && matches!(self.play_mode, crate::play_mode::PlayMode::Survival);
+            for &(dx, dz) in &pregen {
                 self.world.generate_column(dx, dz, &self.biome_gen);
-                crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                if !crossing {
+                    crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                }
                 self.loaded_columns.insert((dx, dz));
                 self.chunk_intake.column_held((dx, dz));
+            }
+            if crossing {
+                // Light this site only once its roofs are in. Lighting the empty air first leaves
+                // full sky under the eaves. Step-load registers the pool and spring as usual.
+                if crate::millrace::install(&mut self.world, &mut self.ecs, &self.biome_gen) {
+                    self.players[0].camera.pitch = -0.23;
+                } else {
+                    log::warn!("Millrace Crossing site unavailable. Keeping the original landscape.");
+                }
+                for (dx, dz) in pregen {
+                    crate::lighting::run_initial_pass_for_column(&mut self.world, dx, dz, &self.registry);
+                }
             }
 
             // Place the player on solid ground — never on tree canopy (#9) or in
@@ -1018,6 +1052,9 @@ impl super::GameState {
                         self.note_hearth_sent_back([bc.x, bc.y, bc.z]);
                     }
                     if self.world.apply_remote_block_change(bc) {
+                        if old_block != bc.new_block && crate::canopy::species(bc.new_block) != 0 && self.joined() {
+                            self.world.preserve_leaf_colour(bc.x, bc.y, bc.z);
+                        }
                         self.rebuild_chunk_at(bc.x, bc.y, bc.z);
                         // pt1124 review 12 — a torch broken (or dropped) on the
                         // server takes its light here too, and the sections
@@ -1096,8 +1133,11 @@ impl super::GameState {
         // the micro-model instance buffers and far billboards: else they leak
         // GPU buffers and render stale until the column reloads.
         for cy in 0..=MAX_CHUNK_Y {
-            self.renderer.drop_section((col.0, cy, col.1));
+            let key = (col.0, cy, col.1);
+            self.renderer.drop_section(key);
+            self.dirty_mesh_chunks.remove(&key);
         }
+        self.refresh_dropped_contacts(col);
     }
 
     /// B2a — the light pass, fluid/fire rescan and meshing of up to `budget`
