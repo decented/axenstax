@@ -138,7 +138,7 @@ impl InteractNote {
             CompanionFollow => companion_toast(name, crate::companion::CompanionState::Follow),
             CompanionStay => companion_toast(name, crate::companion::CompanionState::Stay),
             CompanionWander => companion_toast(name, crate::companion::CompanionState::Wander),
-            CompanionPerch => Some((format!("{name}: Perch (hops to your shoulder)"), 2)),
+            CompanionPerch => Some((format!("{name}: Perch. To get it down, sneak and use an empty hand."), 5)),
             SignInToTame => s("Sign in to tame animals in someone else's world.", 3),
             NotYourPet => s("That's not your pet.", 2),
             NotOnThisServer => s("This server doesn't support that yet.", 3),

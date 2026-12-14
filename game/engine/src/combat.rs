@@ -791,9 +791,7 @@ fn find_attack_target_impl(
         // applies unconditionally to both `find_attack_target` (the
         // unfiltered picker the mount/feed/lead/pack/tame interactions use)
         // and `find_attack_target_for_swing`.
-        if let Ok(data) = ecs.get::<&crate::companion::CompanionData>(id)
-            && data.state == crate::companion::CompanionState::Perch
-        {
+        if crate::companion::is_perched(ecs, id) {
             continue;
         }
         if let Some((pubkey, slot)) = exclude_own_pet

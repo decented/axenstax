@@ -3,7 +3,15 @@
 This page is a preview of what's **shipped recently**, what's **partway there**, and
 what's **still to come** — so if you're wondering "is X in the game?", check here first.
 
-The game is in **alpha**. These notes cover version **0.6.0**, 14 December 2026. Older entries below describe the features as they arrived.
+The game is in **alpha**. These notes cover version **0.6.1**, 14 December 2026. Older entries below describe the features as they arrived.
+
+## Fixed in 0.6.1
+
+- A **parrot on your shoulder** no longer pushes you to the left. In a world where it already was, the push stops as soon as you open it.
+- To get the parrot down, **sneak and right-click with an empty hand**, whatever you're looking at.
+- Raising a [Great Work](great-works.md) alone: when a villager's hand is ready, the Cornerstone now says that **you** set the next Keystone yourself.
+
+0.6.1 plays with 0.6.0 and opens the same worlds. Update the host or server too.
 
 ## New in 0.6.0
 

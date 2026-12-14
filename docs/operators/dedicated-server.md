@@ -91,7 +91,7 @@ Update later with `docker compose pull && docker compose up -d`.
 > (manual dispatch). You only need path **B** if you want to build from source.
 
 > **Protocol version warning.** A server and everyone who joins it must be on the
-> same protocol version. Axe'n'Stax 0.6.0 is **protocol 121** (`PROTOCOL_VERSION` in
+> same protocol version. Axe'n'Stax 0.6.0 and 0.6.1 are **protocol 121** (`PROTOCOL_VERSION` in
 > `game/engine/src/protocol.rs`). The published `latest` image can be older than the
 > game. If it is, joining fails with a protocol-mismatch error: build from source
 > (path **B**) at the same release as the game.

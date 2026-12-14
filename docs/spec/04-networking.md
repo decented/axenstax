@@ -1370,7 +1370,10 @@ changes — unless:
   LOW-2);
 - it is not a parrot perched on someone's shoulder
   (`CompanionState::Perch`), which single-player's pick skips for every
-  gesture (review D2b LOW-3);
+  gesture (review D2b LOW-3). One request may name one: `SitToggle` with
+  `sneak` and an empty hand, for the joiner's own parrot, which brings it down
+  (playtest 2026-12-14; `HostedServer::joiner_perched`, no reach or look asked.
+  No wire change: an older server refuses it);
 - the swing is due on the server's schedule (`ServerPlayer::next_swing_tick`,
   review D2b LOW-2): a swing is taken up to `ATTACK_COOLDOWN_JITTER_TICKS` (3)
   early, and each accepted swing moves the schedule to

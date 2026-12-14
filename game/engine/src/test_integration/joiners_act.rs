@@ -162,6 +162,10 @@ impl Joiner {
     }
 
     fn interact(&mut self, entity: u32, kind: InteractKind, held: Option<&Item>) -> u32 {
+        self.interact_as(entity, kind, held, false)
+    }
+
+    fn interact_as(&mut self, entity: u32, kind: InteractKind, held: Option<&Item>, sneak: bool) -> u32 {
         self.seq += 1;
         let (held_kind, held_id, held_full) = held_wire(held);
         let pkt = protocol::EntityInteractPacket {
@@ -172,7 +176,7 @@ impl Joiner {
             held_id,
             held_full,
             hotbar_slot: 0,
-            sneak: false,
+            sneak,
             events_applied: u32::MAX, hand: crate::hands::Hand::Main,
         };
         self.client
@@ -1055,6 +1059,45 @@ fn sit_toggle_works_on_the_joiners_own_pet_only() {
     assert!(!out.accepted);
     assert_eq!(note(out), InteractNote::NotYourPet);
     assert_ne!(rig.ecs().get::<&crate::wolf::WolfData>(theirs).unwrap().state, crate::wolf::WolfAiState::Sit);
+}
+
+/// Playtest 2026-12-14 — a joiner's parrot rides its shoulder without moving it, and the pet
+/// command given sneaking brings it down, though it is never ahead of the body. Not sneaking,
+/// with something in hand, or somebody else's parrot: refused as ever.
+#[test]
+fn a_joiners_perched_parrot_moves_nobody_and_comes_down_for_its_owner_alone() {
+    use crate::companion::{CompanionData, CompanionState};
+    let mut rig = Rig::new("perch", 1);
+    let key = rig.sign_in(0);
+    let slot = rig.joiners[0].slot;
+    let (pet, id) = rig.spawn(MobType::Parrot, Vec3::new(0.0, 0.0, 1.5));
+    let (theirs, their_id) = rig.spawn(MobType::Parrot, Vec3::new(0.0, 0.0, 3.0));
+    for (e, owner) in [(pet, key.as_str()), (theirs, "npub1someoneelse")] {
+        let mut d = rig.ecs_mut().get::<&mut CompanionData>(e).unwrap();
+        d.ownership.owner_pubkey = owner.into();
+        d.state = CompanionState::Perch;
+    }
+    let from = rig.hs.server.players[slot].player.pos;
+    rig.tick(40);
+    let body = rig.hs.server.players[slot].player.pos;
+    assert!((body - from).length() < 1e-3, "nobody is moved: {from} to {body}");
+    let perched = rig.ecs().get::<&crate::entity::Position>(pet).unwrap().0;
+    assert!((perched - body).length() < 2.0, "it is on the shoulder");
+
+    let wheat = mat(MaterialId::Wheat);
+    for (entity, held, sneak) in [(id, None, false), (id, Some(&wheat), true), (their_id, None, true)] {
+        let s = rig.joiners[0].interact_as(entity, InteractKind::SitToggle, held, sneak);
+        rig.tick(crate::hosted_server::INTERACT_COOLDOWN_TICKS);
+        assert!(!rig.joiners[0].inbox.outcome(s).accepted, "sneak {sneak}, held {held:?}");
+    }
+    assert_eq!(rig.ecs().get::<&CompanionData>(pet).unwrap().state, CompanionState::Perch);
+    let s = rig.joiners[0].interact_as(id, InteractKind::SitToggle, None, true);
+    rig.tick(1);
+    let out = rig.joiners[0].inbox.outcome(s);
+    assert!(out.accepted);
+    assert_eq!(note(out), InteractNote::CompanionFollow);
+    assert_eq!(rig.ecs().get::<&CompanionData>(pet).unwrap().state, CompanionState::Follow);
+    assert_eq!(rig.ecs().get::<&CompanionData>(theirs).unwrap().state, CompanionState::Perch);
 }
 
 #[test]

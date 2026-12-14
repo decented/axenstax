@@ -1,8 +1,8 @@
 # Axe'n'Stax Roadmap
 
-*14 December 2026 · 0.6.0 · Protocol 121 · Save format 91*
+*14 December 2026 · 0.6.1 · Protocol 121 · Save format 91*
 
-The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.6.0 uses protocol 121. Update every player, host and server together: no earlier build can join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
+The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.6.1 uses protocol 121, like 0.6.0. Update every player, host and server together: 0.5.5 and older cannot join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
 ## The AAA destination
 
@@ -113,6 +113,10 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Web** at play.axenstax.com is an anonymous local taster. Worlds live in the browser and can be transferred to desktop. No login, multiplayer, cloud save or feedback channel.
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
+
+### What changed in 0.6.1
+
+A parrot on a shoulder no longer pushes its owner along, and there is a way to get it down. Building alone, the game says who sets the second Keystone. See the [release notes](reviews/2026-12-14-release-0.6.1.md).
 
 ### What changed in 0.6.0
 

@@ -332,6 +332,9 @@ mod tests {
     #[path = "use_press.rs"]
     mod use_press;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "parrot_shoulder.rs"]
+    mod parrot_shoulder;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "spawn_safe.rs"]
     mod spawn_safe;
     #[cfg(not(target_arch = "wasm32"))]

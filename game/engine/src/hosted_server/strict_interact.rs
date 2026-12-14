@@ -194,7 +194,7 @@ impl HostedServer {
                 }
             }
             kind => {
-                if self.joiner_target(i, req.entity).is_none() { return Some(InteractNote::None); }
+                if self.joiner_click_target(i, req).is_none() { return Some(InteractNote::None); }
                 if !self.server.animal_life_simulated && crate::mob_interact::needs_animal_life(kind) {
                     return Some(InteractNote::NotOnThisServer);
                 }

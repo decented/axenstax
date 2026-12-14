@@ -368,6 +368,10 @@ pub fn tick_entities(ecs: &mut hecs::World, world: &World, registry: &BlockRegis
 /// (`physics::clear_push`), so a mob beside a player who stands on a wall (a bear
 /// pushes up to a whole block) never puts the player inside the wall. Where the
 /// wall leaves no room the player stays overlapping the mob's box.
+///
+/// Playtest 2026-12-14: a pet on a shoulder pushes nobody. It is pinned inside its owner's
+/// space every tick (`companion::shoulder_offset`), so the push never ended: the owner slid
+/// left at 2 blocks a second, through menus and across a restart.
 pub fn push_player_from_entities(
     ecs: &hecs::World,
     world: &World,
@@ -378,7 +382,7 @@ pub fn push_player_from_entities(
     let player_hw = 0.3; // Player half-width
 
     for (id, (pos, hitbox)) in ecs.query::<(&Position, &Hitbox)>().iter() {
-        if crate::combat::entity_is_dead(ecs, id) { continue; }
+        if crate::combat::entity_is_dead(ecs, id) || crate::companion::is_perched(ecs, id) { continue; }
         let mob_hw = hitbox.width / 2.0;
         let combined_hw = player_hw + mob_hw;
 

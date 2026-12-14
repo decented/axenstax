@@ -3190,10 +3190,7 @@ impl HostedServer {
         if kind != crate::mob::MobType::Blimp && ecs.get::<&crate::combat::Health>(e).ok()?.is_dead() {
             return None;
         }
-        if ecs
-            .get::<&crate::companion::CompanionData>(e)
-            .is_ok_and(|d| d.state == crate::companion::CompanionState::Perch)
-        {
+        if crate::companion::is_perched(ecs, e) {
             return None;
         }
         let pos = ecs.get::<&crate::entity::Position>(e).ok()?.0;
@@ -3204,6 +3201,31 @@ impl HostedServer {
         let ahead = to_target.normalize_or_zero().dot(crate::camera::forward_from(sp.yaw, sp.pitch))
             >= JOINER_MIN_FACING_DOT;
         (to_target.length() <= reach && ahead).then_some((e, kind))
+    }
+
+    /// The mob joiner `i`'s click of `req.kind` acts on: [`Self::joiner_target`], or for a pet
+    /// command given sneaking, its own pet on its own shoulder ([`Self::joiner_perched`]).
+    fn joiner_click_target(&self, i: usize, req: &protocol::EntityInteractPacket) -> Option<(hecs::Entity, crate::mob::MobType)> {
+        let down = req.kind == protocol::InteractKind::SitToggle && req.sneak;
+        self.joiner_target(i, req.entity).or_else(|| down.then(|| self.joiner_perched(i, req.entity))?)
+    }
+
+    /// Playtest 2026-12-14 — the server's own entity `id` when it is joiner `i`'s own pet,
+    /// perched: the one target the gesture that brings it down may name. It needs no reach
+    /// and no look, as it is pinned to this body.
+    fn joiner_perched(&self, i: usize, id: u32) -> Option<(hecs::Entity, crate::mob::MobType)> {
+        let sp = self.server.players.get(i)?;
+        if !sp.server_simulated || !sp.is_present_and_alive() {
+            return None;
+        }
+        let key = sp.pet_owner_key()?;
+        let ecs = &self.server.ecs;
+        let e = ecs.query::<&crate::entity::ProtocolId>().iter().find(|(_, p)| p.0 == id).map(|(e, _)| e)?;
+        if crate::combat::entity_is_dead(ecs, e) || !crate::companion::is_perched(ecs, e) || crate::tameable::pet_owner_of(ecs, e)? != key {
+            return None;
+        }
+        let kind = ecs.get::<&crate::entity::MobKind>(e).ok()?.0;
+        Some((e, kind))
     }
 
     /// MP-D2b — joiner `i` swings at `req.entity`. Validated (a living mob in
@@ -4891,7 +4913,7 @@ impl HostedServer {
         if req.kind == protocol::InteractKind::Mount {
             return self.run_joiner_mount(i, req, held);
         }
-        let (target, kind) = self.joiner_target(i, req.entity)?;
+        let (target, kind) = self.joiner_click_target(i, req)?;
         // Review D2b MEDIUM-2 — what this world doesn't simulate (breeding,
         // Leads, pets following) is refused, not taken for nothing.
         if !self.server.animal_life_simulated && crate::mob_interact::needs_animal_life(req.kind) {

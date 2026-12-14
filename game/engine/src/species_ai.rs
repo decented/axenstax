@@ -1613,6 +1613,42 @@ mod tests {
         assert!((p.0 - (owner + crate::companion::shoulder_offset(0, yaw))).length() < 0.01);
     }
 
+    /// Playtest 2026-12-14 — a parrot on the shoulder overlaps its owner every tick, so the
+    /// push out of a mob's box slid the owner left for as long as it sat there. It moves
+    /// nobody: not its owner at any heading, nor somebody standing in its box. Off the
+    /// shoulder it is a mob like any other.
+    #[test]
+    fn a_parrot_on_the_shoulder_pushes_nobody_at_any_heading() {
+        use crate::companion::{CompanionData, CompanionState};
+        let (world, reg) = (crate::world::World::new(), crate::block::BlockRegistry::new());
+        for n in 0..16 {
+            let yaw = std::f32::consts::TAU * n as f32 / 16.0;
+            let mut ecs = hecs::World::new();
+            let parrot = crate::entity::spawn_mob(&mut ecs, MobType::Parrot, Vec3::ZERO);
+            {
+                let mut d = ecs.get::<&mut CompanionData>(parrot).unwrap();
+                d.ownership.owner_pubkey = "local-player-0".into();
+                d.state = CompanionState::Perch;
+            }
+            let start = Vec3::new(20.0, 70.0, 20.0);
+            let (mut at, mut vel) = (start, Vec3::ZERO);
+            for tick in 0..100 {
+                let owners = crate::tameable::OwnerBodies { positions: &[at], local_slots: &[0], remote_owners: &[] };
+                dispatch_companions(&mut ecs, &owners, &[yaw], tick);
+                crate::entity::push_player_from_entities(&ecs, &world, &reg, &mut at, &mut vel);
+            }
+            assert_eq!(at, start, "heading {yaw}: the owner stays put");
+            let perch = ecs.get::<&Position>(parrot).unwrap().0;
+            let friend = Vec3::new(perch.x + 0.1, 70.0, perch.z);
+            let (mut beside, mut v) = (friend, Vec3::ZERO);
+            crate::entity::push_player_from_entities(&ecs, &world, &reg, &mut beside, &mut v);
+            assert_eq!(beside, friend, "nor is anyone else pushed");
+            ecs.get::<&mut CompanionData>(parrot).unwrap().state = CompanionState::Follow;
+            crate::entity::push_player_from_entities(&ecs, &world, &reg, &mut at, &mut vel);
+            assert_ne!(at, start, "a parrot that isn't perched still has a body");
+        }
+    }
+
     #[test]
     fn flying_follower_gets_vertical_drive() {
         let mut ecs = hecs::World::new();

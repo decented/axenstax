@@ -22,7 +22,7 @@ Download the latest release from **[Releases](https://github.com/decented/axenst
 | Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
 | Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
-**For 0.6.0 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
+**For 0.6.1 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
@@ -68,7 +68,16 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## What changes in 0.6.0
+## What changes in 0.6.1
+
+A parrot on your shoulder no longer pushes you along, and you can get it down:
+sneak and right-click with an empty hand. The Cornerstone and the guides also
+say plainly that, working alone, you set the second Keystone yourself. Worlds
+and multiplayer work between 0.6.0 and 0.6.1. Update the host or server too,
+because it decides how everyone in its world moves. See the
+[0.6.1 notes](docs/reviews/2026-12-14-release-0.6.1.md).
+
+## What changed in 0.6.0
 
 **Update every player and every server together, and copy your worlds first.**
 This version uses protocol 121 and save format 91. It can't play with 0.5.5

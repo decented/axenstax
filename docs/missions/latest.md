@@ -1,8 +1,8 @@
-# Axe'n'Stax playtest missions for build 0.6.0
+# Axe'n'Stax playtest missions for build 0.6.1
 
 ## A broken bridge, a gift of water and a room full of ideas
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.0**), on every computer that plays. **0.6.0 can't play with 0.5.5 or anything older**: every computer, phone and server in the game needs 0.6.0.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.1** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.1**), on every computer that plays. **0.6.1 can't play with 0.5.5 or anything older.** It does play with 0.6.0, but update every computer, phone and server so they all have the fixes.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
@@ -56,7 +56,9 @@ Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those 
 
 **There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day. The bridge, the fields, the machines, the place's progress and a half-built Great Work are all saved with the world. A place holds still while nobody is in it, so nothing is lost by being away.
 
-**Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
+**Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 or 0.6.1 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
+
+**Co-host only: a parrot on the shoulder.** In 0.6.0 a parrot riding on a player's shoulder pushed them to the left all the time, even with the bag open or after a restart. 0.6.1 fixes it. Open the same world and the push is gone, with the parrot still there. To get it down, hold nothing, then **sneak and right-click** (on a pad, **R3**, then **LT**). If somebody is playing in another person's world, that person's computer or server needs 0.6.1 too.
 
 **Co-host only: the second player.** Player 1 can use the mouse and keyboard or a pad. Another player picks up another controller and presses **A** (cross on a PlayStation pad), and the screen splits. They don't need to sign in. Each person has their own bag, their own windows and their own gold frame.
 
@@ -218,7 +220,7 @@ Let the tester choose, and follow them. Some ways it could go:
 - A second person rebuilds the bridge their own way, and you argue about which is better.
 - A town gets a **Station** as well: a place can raise each Great Work once, one at a time.
 - Look at two drawings side by side: carry both, open one and press **Study**.
-- Ride the **railway** to a friend's world. Both computers need 0.6.0, and the old arches and lines still work.
+- Ride the **railway** to a friend's world. Both computers need 0.6.0 or later, and the old arches and lines still work.
 
 ---
 
@@ -292,5 +294,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.6.0. The public missions page can be on a different build.
+- This mission text covers build 0.6.1. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the start: `millrace-crossing.md`; places: `places.md`; Great Works, the Aqueduct and the Library: `great-works.md`; worlds that stay on: `keeps.md`; controllers: `controls.md`).
