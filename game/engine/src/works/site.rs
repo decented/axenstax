@@ -2,7 +2,8 @@
 //!
 //! For a Foundation Stone at cell `s` with base `b = s.y`, and a definition's footprint (13 x 13 for the
 //! Lighthouse, centred on `s`), height (40) and `site.clear_radius` (6):
-//! - **a Keep**, for a definition whose `site.needs_keep` is set (the Library): the world lives on one;
+//! - **a world that stays on** without its owner, on a Keep or a dedicated server, for a definition whose
+//!   `site.needs_always_on` is set (the Library);
 //! - **high ground**: `b >= SEA_LEVEL + min_height_above_sea` (12 for the Lighthouse: 11 is refused);
 //! - **room above**: `b + height <= WORLD_HEIGHT - 1`;
 //! - **the place**: the stone's column is in a standing Place at Town, the seat is one of its people, the whole
@@ -28,8 +29,8 @@ use super::def::WorkDef;
 /// Why a site is refused. Each has the line the stone window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SiteRefusal {
-    /// The Work is begun only in a world that lives on a Keep (`site.needs_keep`), and this one does not.
-    NeedsKeep,
+    /// The Work is begun only in a world that stays on without its owner (`site.needs_always_on`), and this one does not.
+    NeedsAlwaysOn,
     /// The stone's layer is below the definition's height above sea level.
     HighGround,
     /// The Work would stand past the top of the world.
@@ -56,7 +57,7 @@ impl SiteRefusal {
     /// The line the stone window shows.
     pub const fn line(self) -> &'static str {
         match self {
-            SiteRefusal::NeedsKeep => "A Library needs a Keep to stand on.",
+            SiteRefusal::NeedsAlwaysOn => "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server.",
             SiteRefusal::HighGround => "It needs high ground.",
             SiteRefusal::RoomAbove => "It needs room above.",
             SiteRefusal::NoPlace => "A Great Work is begun in a place.",
@@ -104,11 +105,11 @@ pub fn replaceable(registry: &BlockRegistry, id: BlockId) -> bool {
         || (crate::bloom::kinds::is_living(id) && !registry.is_solid(id) && !block::is_fluid(id))
 }
 
-/// A Work that needs a Keep, in a world that lives on one (W15). Only beginning it asks this: a Library already
+/// A Work that needs a world that stays on, in one that does (W15). Only beginning it asks this: a Library already
 /// begun or raised stays, and goes on, wherever its world is opened.
-pub fn check_keep(world: &World, def: &WorkDef) -> Result<(), SiteRefusal> {
-    if def.site.needs_keep && !world.works.on_keep() {
-        return Err(SiteRefusal::NeedsKeep);
+pub fn check_always_on(world: &World, def: &WorkDef) -> Result<(), SiteRefusal> {
+    if def.site.needs_always_on && !world.works.always_on() {
+        return Err(SiteRefusal::NeedsAlwaysOn);
     }
     Ok(())
 }
@@ -189,7 +190,7 @@ pub fn check_place(world: &World, def: &WorkDef, stone: Cell, standing: &AuthorK
 
 /// The whole rule, cheapest first: the Keep, height and room, then the Place, then loading and clear ground.
 pub fn check(world: &World, registry: &BlockRegistry, def: &WorkDef, stone: Cell, standing: &AuthorKey) -> Result<Site, SiteRefusal> {
-    check_keep(world, def)?;
+    check_always_on(world, def)?;
     check_height(def, stone.1)?;
     let site = check_place(world, def, stone, standing)?;
     check_ground(world, registry, def, stone)?;

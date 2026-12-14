@@ -538,7 +538,7 @@ fn the_shelfs_words_pass_the_copy_rules() {
         .iter()
         .map(|r| r.words())
         .chain([shelf::STILL_HERE, shelf::LEAVE_MEANS, shelf::TAKE_DOWN_MEANS])
-        .chain([view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY])
+        .chain([view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_WHERE_ALWAYS_ON, view::LOOK_ONLY])
         .chain(notes)
         .chain([crate::works_shelf_client::LEFT, crate::works_shelf_client::TAKEN_DOWN, crate::works_plaque_ui::LOOK_AT_THE_SHELF])
         .chain([crate::works_shelf_game::FIRST_VISITOR, crate::works_shelf_game::FIRST_LEAVES, crate::works_shelf_game::ON_THE_DESKTOP])

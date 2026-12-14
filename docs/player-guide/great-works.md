@@ -2,8 +2,8 @@
 
 A **Great Work** is a big build that a whole place raises together, one stage at a time. A **Lighthouse**
 takes quiet nights beyond the town. A [Station](#the-station) lets more railway lines run. An
-[Aqueduct](#the-aqueduct) helps other settlements grow enough food. On a Keep, a [Library](#the-library) is
-a home for drawings.
+[Aqueduct](#the-aqueduct) helps other settlements grow enough food. In a world that stays on when its owner is
+away, a [Library](#the-library) is a home for drawings.
 
 You can raise one on your own with the help of the village’s hands, or work with other people for a bigger
 gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise.
@@ -197,9 +197,11 @@ A long hall with tall windows, bookcases and a lit lantern on the roof. Its gift
 people choose to leave, for anyone who comes by to copy, build and change. The shelf of a lesser Library has room
 for **16** drawings and a full one for **64**.
 
-**It needs a Keep.** A Library should be there when its owner isn't, so you can only begin one in a world that lives
-on a Keep. Anywhere else the Cornerstone says **"A Library needs a Keep to stand on."** If you later open that world
-somewhere else, a Library you have begun or raised is still there.
+**It needs a world that stays on.** A Library should be there when its owner isn't, so you can only begin one in a
+world that runs on a dedicated server or on a Keep. [Keeps and Worlds That Stay On](keeps.md) says what those are and
+which one you can have today. Anywhere else the Cornerstone says **"A Library stands in a world that stays on when its
+owner is away. That means a Keep or a dedicated server."** If you later open that world in your own game, a Library you
+have begun or raised is still there.
 
 Choose level ground in your Town, at least two blocks above sea level. The hall takes up **17 blocks east to west and
 13 north to south** and stands 20 tall. Leave three blocks clear all round. The door faces south. The hall has no floor
@@ -231,7 +233,8 @@ Use the plaque and press **Look at the drawings**. Each has a two-word name, and
   in on this computer. Read the line first: **"Anyone who comes here can copy this, build it and change it."** The
   Library waits until the world is saved, then says "Your drawing is on the shelf."
 - **Take it down** shows on a drawing you left. Nobody can take a new copy after that. People keep the copies they
-  already have. The world's owner can take any drawing down when they open the world on their own computer.
+  already have. The world's owner can take any drawing down too, with the world open on their own computer. A Keep or a
+dedicated server doesn't know who its owner is while people are playing on it.
 
 Nothing gets here by itself, and the shelf never says who left a drawing or how many copies were taken. It can't tell
 you who thought of a building first either: anyone can measure one and draw it for themselves.

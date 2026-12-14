@@ -111,7 +111,7 @@ impl HostedServer {
                 crate::works::def::bundled()
                     .iter()
                     // Signing in would not help with a Work this world can never begin.
-                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_keep(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
+                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_always_on(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
                     .collect()
             } else {
                 let sites = self.work_slots.get(i).and_then(|s| s.sites_at(stone));

@@ -27,7 +27,8 @@ section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is 
   present at a step). Nothing is self-reported.
 - **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
   a rule, and villagers are drawn doing it where they exist.
-- **W15 [O]. The Library needs a Keep.** It is the first feature that fully depends on a player's own always-on
+- **W15 [O]. The Library needs a world that stays on without its owner.** A Keep or an ordinary dedicated server
+  (widened from a Keep alone, 2026-12-14). It is the first feature that fully depends on a player's own always-on
   hardware (between-worlds spec, B25).
 - **W16 [P]. A Library holds what people choose to leave** (2026-12-13, the owner left the choice open with the ethos
   as the brief). This replaces "every Plan first drawn in the place is kept". Rules in §3.7a.
@@ -648,7 +649,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that stays on without its owner**, on a Keep or a dedicated server (W15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 #### 3.7a The Library's shelf (W16; built, "As built" at the end of §3.7 and here)
@@ -668,7 +669,7 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 4. **No names and no numbers.** The shelf shows the drawing and its two-word name. It never shows who left it, how
    often it was copied or an order of popularity. There is no thanks button and no prompt to contribute.
 5. **The maker can take it down.** New copies stop. Copies already taken, buildings and later drawings stay with the
-   people who have them, and the window says so before the press. The Keep's owner can also remove a drawing, because
+   people who have them, and the window says so before the press. The world's owner can also remove a drawing, because
    it is their computer. Nobody else can, founders included.
 6. **Ideas travel and materials do not.** A copy carried to another world uses that world's blocks, prices and rules.
    No world looks up or lists another world's shelf.
@@ -680,10 +681,10 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
    is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
 
-**How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
-keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
+**How the host knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
+keeps the secret (B §3.2). To leave a drawing the maker's game signs the host's fresh challenge with that secret, as
 "Show this is mine" does (`plan_claim`), under a message domain of its own so neither signature passes as the other.
-The Keep checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
+The host checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
 A copy does not carry the secret, so its holder cannot leave it. A Plan captured while signed out has no kept secret
 and cannot be left. Taking a drawing down asks for the same proof, or the persona recorded with the drawing.
 
@@ -753,15 +754,18 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
   it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
 - **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
-- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
-  server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world
-  on their own computer, or pairs. Nothing on the wire says who the owner is.
+- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. **A server that
+  stays on does not know its owner in play today.** A Keep is started without being told whose it is. A dedicated server
+  knows its paired operator, but grants them anything only over a join bound to its channel, and it takes WebSocket joins,
+  which have no such binding (Spec 08 §9.0.5). So there only the maker takes a drawing down in play, and the owner opens
+  the world on their own computer. Nothing on the wire says who the owner is.
 - **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
   Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
   "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
   leaves nothing.
-- **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
-  visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
+- **Where the host's own client saves the world** (a Library raised on a Keep or a dedicated server and then opened at home with
+  visitors), a visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on a Keep or a dedicated
+  server." A drawing taken down
   there by its maker is saved with everything else at the next save.
 - **Known limit.** The Plan comparison window still asks for a Master, so it does not compare a building with a Library
   copy.
@@ -780,15 +784,18 @@ the shelf's window are §3.7a's.
 - **Where the shelf is read.** The plaque is set at `[0, 1, -3]`, on a lectern in front of the north window, the first
   thing seen from the door. `works::library_gen` makes the Plans (`#[ignore] regenerate_library_plans`), and its tests walk
   a visitor in.
-- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_keep`. The lint allows `needs_keep` on the Library
+- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_always_on`. The lint allows `needs_always_on` on the Library
   alone, because the refusal names it.
-- **On a Keep.** Only the server a Keep runs (`--keep-world`, `HostedServer::start_keep_world`) marks its world
-  (`Works::on_keep`). The mark is never saved or sent. `site::check` asks first, so `works::pick`, the local window and the
-  joined one (packet 85's `choices`) all answer "A Library needs a Keep to stand on." A guest is told that too, not to sign
-  in, which would not help.
-- **The same world opened elsewhere.** Only beginning a Library asks for a Keep. One under way goes on and one raised
-  stands, with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone there, another
-  cannot be begun until the world is back on a Keep.
+- **In a world that stays on.** A server that owns its world and has no local seat marks it (`Works::always_on`, set in
+  `HostedServer::start_inner` by `stays_on_without_its_owner`): a Keep's (`--keep-world`) and a dedicated one. These are
+  also the servers that save their own world, so a visitor can leave a drawing on either. A lending host, `--solo-hosted`,
+  a `--no-lend` host and the browser never mark it. The mark is never saved or sent. `site::check` asks first, so
+  `works::pick`, the local window and the joined one (packet 85's `choices`) all answer "A Library stands in a world that
+  stays on when its owner is away. That means a Keep or a dedicated server." A guest is told that too, not to sign in,
+  which would not help.
+- **The same world opened elsewhere.** Only beginning a Library asks this. One under way goes on and one raised stands,
+  with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone in an ordinary game,
+  another cannot be begun until the world is back on a server that stays on.
 - **The shelf's room.** Gift kind **`Shelf`**, `drawings` 16 (lesser) and 64 (full). `works::library::standing(world,
   place)` gives `Shelf { capacity, alive }` for the Library that stands, and `None` when none does. A quiet place changes
   only `alive` (rule 7). `None` is never a reason to drop a kept drawing: the Library may be broken, or its Cornerstone's

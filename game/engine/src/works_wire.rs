@@ -1105,7 +1105,7 @@ mod tests {
         let mut keys = OfferKeys { designs: designs.clone(), ..OfferKeys::default() };
         assert_eq!(body.clone().fitted(&mut keys, 0), body);
         assert_eq!(keys.designs, designs);
-        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, long] {
+        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_WHERE_ALWAYS_ON, view::LOOK_ONLY, long] {
             let said: Line = text(line);
             assert_eq!(said.as_str(), Ok(line), "said whole");
         }

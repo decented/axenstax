@@ -1,4 +1,4 @@
-//! The Library (Great Work id 3, Spec W §3.7a): begun only in a world that lives on a Keep, kept wherever that world
+//! The Library (Great Work id 3, Spec W §3.7a): begun only in a world that stays on, kept wherever that world
 //! is opened, and the room on its shelf in a lively and a quiet place.
 
 use super::works_build::{BASE, PLACE, STONE, actor, alive, beats, held, row, run_build, site_world, start_as};
@@ -43,30 +43,33 @@ fn reopened(world: &World) -> World {
 
 /// The refusal says why, whatever else is wrong with the site, and only the Library is refused so.
 #[test]
-fn a_library_is_begun_only_in_a_world_that_lives_on_a_keep() {
+fn a_library_is_begun_only_in_a_world_that_stays_on() {
     let mut world = site_world();
-    let refused = Err(pick::PickRefusal::Site(SiteRefusal::NeedsKeep));
+    let refused = Err(pick::PickRefusal::Site(SiteRefusal::NeedsAlwaysOn));
     assert_eq!(choose(&mut world, LIBRARY), refused);
     assert!(world.works.is_empty(), "nothing is written");
-    assert_eq!(SiteRefusal::NeedsKeep.line(), "A Library needs a Keep to stand on.");
+    let line = SiteRefusal::NeedsAlwaysOn.line();
+    assert!(["stays on when its owner is away", "a Keep", "a dedicated server"].iter().all(|w| line.contains(w)), "{line}");
+    assert!(line.len() <= crate::works_wire::LINE_LEN, "a joined window cuts nothing off");
     let library = def::work(LIBRARY).unwrap();
     let nobody = crate::authorship::AuthorKey::Local(3);
     let nowhere = (400, 4, 400);
     let check = |w: &World| crate::works::site::check(w, &BlockRegistry::new(), library, nowhere, &nobody);
-    assert_eq!(check(&world), Err(SiteRefusal::NeedsKeep));
-    world.works.set_on_keep();
-    assert_eq!(check(&world), Err(SiteRefusal::HighGround), "on a Keep the ordinary rule goes on");
+    assert_eq!(check(&world), Err(SiteRefusal::NeedsAlwaysOn));
+    world.works.set_always_on();
+    assert_eq!(check(&world), Err(SiteRefusal::HighGround), "in a world that stays on the ordinary rule goes on");
     choose(&mut world, LIBRARY).unwrap();
-    assert!(choose(&mut site_world(), LIGHTHOUSE).is_ok(), "the others need no Keep");
+    assert!(choose(&mut site_world(), LIGHTHOUSE).is_ok(), "the others are begun anywhere");
 }
 
-/// One home raises it with the village on a Keep. Between stages, and after, the world is opened away from the Keep.
+/// One home raises it with the village in a world that stays on. Between stages, and after, that world is opened in an
+/// ordinary game.
 #[test]
-fn a_library_goes_on_and_stands_when_its_world_is_opened_away_from_the_keep() {
+fn a_library_goes_on_and_stands_when_its_world_is_opened_in_an_ordinary_game() {
     let _dir = WorldsRootGuard::new("library-reopen");
     let _local = crate::persona_bound::bound_as(1, None);
     let mut world = site_world();
-    world.works.set_on_keep();
+    world.works.set_always_on();
     alive(&mut world);
     choose(&mut world, LIBRARY).unwrap();
     let mut bag = Inventory::new();
@@ -86,7 +89,7 @@ fn a_library_goes_on_and_stands_when_its_world_is_opened_away_from_the_keep() {
     beats(&mut world, 3_020, 2);
 
     let mut world = reopened(&world);
-    assert!(!world.works.on_keep(), "living on a Keep is the server's to say, never the save's");
+    assert!(!world.works.always_on(), "staying on is the server's to say, never the save's");
     assert_eq!(row(&world).id, LIBRARY, "a Library half built stays");
     alive(&mut world);
     build_stage(&mut world, &mut bag, 1, 4_000);
@@ -108,7 +111,7 @@ fn a_library_goes_on_and_stands_when_its_world_is_opened_away_from_the_keep() {
     assert!([0, 1, 3].iter().all(|&i| slots[i].is_none()));
 
     let mut after = reopened(&world);
-    assert_eq!(row(&after), raised, "raised, it stands away from the Keep");
+    assert_eq!(row(&after), raised, "raised, it stands in an ordinary game");
     assert_eq!(library::standing(&after, PLACE).map(|s| s.capacity), Some(16));
 
     // A quiet place keeps its shelf: only `alive` changes. A full Library has more room.

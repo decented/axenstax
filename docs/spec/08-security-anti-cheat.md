@@ -1344,8 +1344,9 @@ Wire and order: Spec 04 §4.2l. The rules: Spec W §3.7a.
   failed save counts. A drawing waiting for its signature counts against
   the host's 4 MiB, and for at most 200 ticks.
 - **Who may take a drawing down.** The persona recorded with it, proven at the join, or the owner. The server of a Keep is
-  not told who owns it, so it grants nobody that control. A dedicated server's operator has it only over a join
-  bound to its channel.
+  not told who owns it, so it grants nobody that control. A dedicated server's paired operator would have it only over a
+  join bound to its channel. Its joins are WebSocket ones, which are not (T-JOIN-RELAY), so in play it grants nobody that
+  control either. On both the maker takes a drawing down in play, and the owner with the world open on their own computer.
 - **What is shown.** No name, key or count reaches a viewer. `yours` is sent only about the asker.
 
 ### 9.1 Authentication Methods
