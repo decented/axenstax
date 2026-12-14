@@ -24,6 +24,11 @@ fn tap(hg: &mut HeadlessGame, pad: usize, button: Button) {
 
 /// The words of every button in the gold frame now.
 fn framed(hg: &HeadlessGame) -> Vec<String> {
+    framed_in(hg, egui::Rect::EVERYTHING)
+}
+
+/// [`framed`], in the part `area` of the screen.
+pub(super) fn framed_in(hg: &HeadlessGame, area: egui::Rect) -> Vec<String> {
     fn walk(shape: &egui::Shape, clip: egui::Rect, frames: &mut Vec<egui::Rect>, texts: &mut Vec<(String, egui::Rect)>) {
         match shape {
             egui::Shape::Vec(all) => all.iter().for_each(|s| walk(s, clip, frames, texts)),
@@ -34,7 +39,7 @@ fn framed(hg: &HeadlessGame) -> Vec<String> {
     }
     let (mut frames, mut texts) = (Vec::new(), Vec::new());
     hg.state.renderer.egui.last_shapes.iter().for_each(|s| walk(&s.shape, s.clip_rect, &mut frames, &mut texts));
-    frames.iter().filter_map(|f| texts.iter().find(|(_, at)| f.contains(at.center()))).map(|(t, _)| t.clone()).collect()
+    frames.iter().filter(|f| area.contains(f.center())).filter_map(|f| texts.iter().find(|(_, at)| f.contains(at.center()))).map(|(t, _)| t.clone()).collect()
 }
 
 /// Step down with pad `pad`'s D-pad until `words` is framed. `each` runs before every step.

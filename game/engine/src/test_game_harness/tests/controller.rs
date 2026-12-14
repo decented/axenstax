@@ -19,7 +19,7 @@ fn press(game: &mut HeadlessGame, seat: usize, button: Button) {
     game.tickless_frames(1);
 }
 
-fn open_first_world(game: &mut HeadlessGame) {
+pub(super) fn open_first_world(game: &mut HeadlessGame) {
     game.tickless_frames(5);
     press(game, 0, Button::DPadDown);
     game.tickless_frames(1);
