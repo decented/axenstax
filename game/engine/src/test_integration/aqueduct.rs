@@ -55,7 +55,7 @@ fn one_home_raises_the_aqueduct_and_a_fresh_settlement_keeps_the_gift_after_reop
     build_stage(&mut world, &mut bag, 1, 2_000);
     assert_eq!((row(&world).stage, row(&world).step), (1, 1));
     let sockets = [(5, BASE + 2, 10), (11, BASE + 2, 10)];
-    assert_eq!(arm(&mut world, 1, sockets[0], &mut bag, None), Some(Ok(Setter::Person(WorkKey::Home))));
+    assert_eq!(arm(&mut world, 1, sockets[0], &mut bag, None), Some(Ok(Setter::Person(WorkKey::Seat(1)))));
     assert!(arm(&mut world, 1, sockets[1], &mut bag, None).unwrap().is_err());
     assert_eq!(held(&bag, block::WORK_KEYSTONE), 1, "no debit for a refused second setter");
     world.places.places.get_mut(&PLACE).unwrap().day_marked = 4;

@@ -59,6 +59,7 @@ A 2-player save can be loaded as a 2-player session OR as a 1-player session (pl
 - **Q-drop is the easy way to share items.** One player drops, the other picks up — instant for the receiver (1.5 s pickup delay only blocks the dropper).
 - **Reputation is per-player.** If you trash a village, your friend keeps their Beloved standing. Plan accordingly.
 - **Quest items are per-player.** Two players questing the same villager can both accept the same quest in parallel — each turns it in independently.
+- **Two players are two people in a Great Work.** Each sets their own Keystone and holds for the Raise, so two of you on one sofa can raise the full Work.
 
 ## Future
 

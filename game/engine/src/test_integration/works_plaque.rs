@@ -129,28 +129,31 @@ fn one_thanks_per_participant_per_work() {
 }
 
 #[test]
-fn home_unbound_and_someone_cannot_be_thanked() {
+fn a_home_player_can_be_thanked_and_someone_cannot() {
     let mut w = raised();
     let a = at(&w);
     assert!(w.works.grow(a, |r| r.deeds.push((5, 3, WorkKey::Someone))));
     let offer = body(&w, Some(&person(A))).offer.expect("A may thank");
     let to: Vec<&WorkKey> = offer.to.iter().map(|(k, _)| k).collect();
-    assert_eq!(to, vec![&person(B), &person(C)], "only persons on the deed list, not the viewer");
-    // The unbound home credit itself may give one (it is a participant on the list), to a person.
-    let h = holder(&w, 1, 2);
-    assert_eq!(plaque::thank(&mut w, 1, &h, &person(C), 3, 12, || None), Ok(()));
+    assert_eq!(to, vec![&person(B), &person(C), &WorkKey::Home], "people on the deed list, not the viewer, the named first");
+    // The unbound home credit (seat 0 signed out) may give one, to a person.
+    {
+        let _g = persona_bound::bound_as(9, None);
+        let h = holder(&w, 0, 2);
+        assert_eq!(plaque::thank(&mut w, 0, &h, &person(C), 3, 12, || None), Ok(()));
+    }
     assert_eq!(row(&w).thanks[0].from, WorkKey::Home);
-    // On a world owned by D, B acting binds nothing: the home credit stays unbound and cannot be thanked.
+    // On a world owned by D, B acting binds nothing: the home credit stays a person of its own, and can be thanked.
     {
         let _g = persona_bound::bound_as(1, Some(B));
-        for to in [WorkKey::Home, WorkKey::Someone] {
+        for (to, left) in [(WorkKey::Someone, Err(ThanksRefusal::NotThankable)), (WorkKey::Home, Ok(()))] {
             let h = holder(&w, 0, 3);
             let owner = || Some(super::works_build::npub(D));
-            assert_eq!(plaque::thank(&mut w, 0, &h, &to, 0, 12, owner), Err(ThanksRefusal::NotThankable));
+            assert_eq!(plaque::thank(&mut w, 0, &h, &to, 0, 12, owner), left);
         }
     }
     assert_eq!(row(&w).home_as, None);
-    assert_eq!(row(&w).thanks.len(), 1);
+    assert_eq!(row(&w).thanks.len(), 2);
     // A proven persona acting at seat 0 on an unowned world binds the home credit to itself (plan §3): its thanks
     // was the home credit's, so it has given.
     assert_eq!(thank_as(&mut w, A, &person(B), 0), Err(ThanksRefusal::Given));
@@ -195,8 +198,8 @@ fn two_keys_with_one_label_stay_two_lines_and_route_thanks_by_key() {
     assert!(lines.iter().any(|l| l.starts_with("Laid the tower") && l.contains("Bea")));
     assert!(lines.iter().any(|l| l.starts_with("Set a keystone") && l.contains("Bea")), "{lines:?}");
     let offer = body(&w, Some(&person(A))).offer.unwrap();
-    assert_eq!(offer.to.len(), 2, "two keys, two entries");
-    assert!(offer.to.iter().all(|(_, l)| l.starts_with("Bea (")), "told apart (S9-9 carry-in)");
+    assert_eq!(offer.to.len(), 3, "two keys, two entries, and the home player");
+    assert!(offer.to[..2].iter().all(|(_, l)| l.starts_with("Bea (")), "told apart (S9-9 carry-in)");
     assert_eq!(thank_as(&mut w, A, &person(C), 3), Ok(()));
     assert_eq!(row(&w).thanks[0].to, person(C), "routed by key, not the label");
     assert!(body(&w, Some(&person(B))).thanks.is_empty(), "the other Bea has none");
@@ -303,7 +306,7 @@ fn thanks_waiting_for_a_are_not_shown_to_b_at_seat_0() {
     }
     let _g = persona_bound::bound_as(2, Some(A));
     assert_eq!(plaque::lights(&w, 0, near), vec![PLAQUE]);
-    assert!(plaque::lights(&w, 1, near).is_empty(), "seat 1 is the home credit, not A");
+    assert!(plaque::lights(&w, 1, near).is_empty(), "seat 1 is another person, not A");
 }
 
 #[test]
@@ -613,7 +616,7 @@ fn the_picker_tells_two_people_with_one_label_apart() {
     name(&mut w, C, "Bea");
     let offer = body(&w, Some(&person(A))).offer.unwrap();
     let labels: Vec<&str> = offer.to.iter().map(|(_, l)| l.as_str()).collect();
-    assert_eq!(labels, vec!["Bea (1)", "Bea (2)"], "B laid the tower before C set a keystone");
+    assert_eq!(labels, vec!["Bea (1)", "Bea (2)", names::A_HOME_PLAYER], "B laid the tower before C set a keystone");
     let i = labels.iter().position(|l| *l == "Bea (2)").unwrap();
     let crate::works_plaque_ui::PlaqueOutcome::Thank { to, part } = crate::works_plaque_ui::picked(&offer, i, 3) else { panic!("a thanks") };
     assert_eq!(thank_as(&mut w, A, &to, part), Ok(()));

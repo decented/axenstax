@@ -5,8 +5,8 @@
 //! nested value by its parts (the handover's `bounded_decode`) charges it as bytes, and every intake measures
 //! it ([`over_cap`]) before anything is decoded. The table in play and its reservation are [`super::table`].
 //!
-//! The only identity a row holds is a [`WorkKey`]: a verified persona's npub, the home credit, or a carried
-//! home credit ([`WorkKey::Someone`]). No name, no runtime key, no hash of either. The integers are ids, days,
+//! The only identity a row holds is a [`WorkKey`]: a verified persona's npub, the home credit, a sofa seat, or a
+//! carried one of either ([`WorkKey::Someone`]). No name, no runtime key, no hash of either. The integers are ids, days,
 //! ticks, parts, cells, ring indexes, sizes, hand counts and the capped working figures; none is a count about
 //! a person (`no_saved_field_carries_a_number_about_a_person`).
 
@@ -45,15 +45,20 @@ pub const SIZE_FULL: u8 = 2;
 /// An npub's length: `npub1` and 58 bech32 characters (32 bytes and a checksum).
 pub const NPUB_LEN: usize = 63;
 
-/// Who did something in a Work (plan §3). Ordered so a sorted list is canonical.
+/// Who did something in a Work (plan §3). Ordered so a sorted list is canonical. A saved tag: append only.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum WorkKey {
     /// A verified persona, as its npub (checked by [`is_npub`] at every decode).
     Npub(String),
-    /// Every local seat without its own verified persona: one participant, the home credit.
+    /// Seat 0 without a proven persona: one participant, the home credit, the owner's once it binds
+    /// (`keys::bind_home`). In a row saved before [`WorkKey::Seat`], any local seat without one.
     Home,
-    /// A home credit carried through a handover. Never a person, never shown by name.
+    /// A home credit or a sofa seat carried through a handover. Never a person, never shown by name.
     Someone,
+    /// Split-screen seat 1 to 7 of this machine: a person of its own, beside whoever is at seat 0. It is the chair,
+    /// not who sits in it: a later player at the same seat is the same participant, it is never shown as a number or
+    /// a name, it never binds to a persona and it never leaves this machine.
+    Seat(u8),
 }
 
 /// Who set a Keystone socket.
@@ -214,6 +219,14 @@ impl SavedWork {
             }
         }
         self.home_as = Some(to);
+    }
+
+    /// Two keys of the row became one (a bound home credit, a handover's `Someone`): one thanks for each giver, the
+    /// first, and one Ribbon for each thanks, as [`check_row`] holds a row to.
+    pub(crate) fn one_thanks_each(&mut self) {
+        let mut givers = std::collections::BTreeSet::new();
+        self.thanks.retain(|t| givers.insert(t.from.clone()));
+        self.ribbons.retain(|(_, giver)| givers.remove(giver));
     }
 
     /// Is every row within its cap (a write past one is refused or not recorded)?
@@ -542,6 +555,9 @@ pub fn check_row(w: &SavedWork) -> Result<(), &'static str> {
     }
     if w.keys().into_iter().any(|k| matches!(k, WorkKey::Npub(n) if !is_npub(n))) {
         return Err("a key that is not an npub");
+    }
+    if w.keys().into_iter().any(|k| matches!(k, WorkKey::Seat(s) if !(1..MAX_LOCAL_SEATS).contains(s))) {
+        return Err("a seat this machine does not have");
     }
     if !matches!(w.home_as, None | Some(WorkKey::Npub(_))) {
         return Err("a home credit bound to no persona");

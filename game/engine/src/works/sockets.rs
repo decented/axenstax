@@ -35,7 +35,7 @@
 //! Keystone in this step sets no second one as a Person, whoever it is signed in as (a proven persona, another
 //! persona, or the home credit): it may use a ready villager hand. The seat is kept beside the socket
 //! (`SavedWork::socket_seats`, never shown or sent, dropped at every boundary and at the step's end) and goes with
-//! the setter. Different local seats are different people.
+//! the setter. Different local seats are different people, signed in or not (`keys::local`).
 //!
 //! **Villager hands** ([`beat`], in the works phase): each day mark the place takes while alive (the first works beat
 //! after the mark reads the Life the Places phase just measured; a day whose mark finds the place quiet gives no hand,

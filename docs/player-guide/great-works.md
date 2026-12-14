@@ -118,8 +118,8 @@ every block themselves.
 while its founder is away. Somebody new who has become one of the place's people can be the one to start it (see
 [Guests and People of a Place](guests-and-people-of-a-place.md)).
 
-**A different person for each Keystone.** Everyone at one computer who is not signed in counts as one person, the
-household, and on a world whose owner has signed in there the household is the owner. One screen sets one Keystone in a
+**A different person for each Keystone.** Each player on a split screen counts as a person of their own, so two
+people on one sofa can set a Keystone each and raise the full Work together. Each player's screen sets one Keystone in a
 step, whoever signs in there. A friend on their own computer counts as themselves. If someone has already set theirs,
 the next one says **"Someone else must set this one, or a villager's hand."** and the Keystone stays in their bag. A new
 day in a lively place can bring a villager's hand, and then the same person can set another.
