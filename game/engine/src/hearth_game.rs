@@ -10,6 +10,7 @@
 use crate::hearth_ui::{self, HearthUiOutcome};
 use crate::hearth_wire::{GuestToken, HearthViewBody};
 use crate::places::standing::{guests_of, local_seat_name, standing_key, standing_on, view_body, welcome, Actor, Body, Candidate, ViewInputs};
+use crate::works_wire::{WorkView, STATE_RAISING, STATE_UNDER_WAY, WORKS_PER_PLACE};
 use crate::GameState;
 
 /// How long after a joined seat's attempt to break a Hearth the Hearth coming back counts as the
@@ -24,6 +25,17 @@ pub(crate) fn joined_hearth_named(places: &crate::places_client::RemotePlaces<cr
     places
         .live_at_column(cell[0].div_euclid(16), cell[2].div_euclid(16))
         .is_some_and(|(_, _, v)| v.hearth_y != i16::MIN && i32::from(v.hearth_y) == cell[1])
+}
+
+/// Could a place at `stage` with these Works begin a Great Work? The Place half of the Cornerstone's own rule
+/// (`works::site::check_place`): a Town, with no Work under way, and a Work it has not raised that such a world may
+/// begin. The ground is the Cornerstone's to judge.
+pub(crate) fn could_begin_a_work(stage: u8, works: &[Option<WorkView>; WORKS_PER_PLACE], always_on: bool) -> bool {
+    let under_way = works.iter().flatten().any(|w| matches!(w.state, STATE_UNDER_WAY | STATE_RAISING));
+    let left = |def: &crate::works::def::WorkDef| {
+        usize::from(def.id).checked_sub(1).and_then(|slot| works.get(slot)).is_some_and(Option::is_none) && (always_on || !def.site.needs_always_on)
+    };
+    stage >= crate::places::state::Stage::Town as u8 && !under_way && crate::works::def::bundled().iter().any(left)
 }
 
 /// The bodies that might be guests, for an authority that may be a game's own `HostedServer`: the
@@ -120,9 +132,8 @@ impl GameState {
     }
 
     /// Seat `pidx` pressed back/inventory (B on a controller, E on the keyboard): an open Hearth
-    /// window closes and the press is spent (it must not also open the inventory). The window has
-    /// no controller navigation of its own, so without this a controller seat could neither
-    /// dismiss it nor walk away.
+    /// window closes and the press is spent (it must not also open the inventory). Asked by
+    /// `place_windows_back`, which says whose press it is.
     pub(crate) fn hearth_back_press(&mut self, pidx: usize) -> bool {
         if self.players[pidx].open_hearth.is_none() {
             return false;
@@ -226,13 +237,32 @@ impl GameState {
         if self.joined() && !self.edits_reach_server() {
             body.free = 0;
         }
-        let welcome = self.players[pidx].hearth_welcome.view(&body, web_time::Instant::now());
+        let mut welcome = self.players[pidx].hearth_welcome.view(&body, web_time::Instant::now());
+        welcome.great_work = self.great_work_could_begin(pidx, c, body.stage);
         let outcome = hearth_ui::draw_hearth_ui(&self.renderer.egui.ctx, viewport, pidx, &body, self.input.bindings(), &welcome);
         match outcome {
             HearthUiOutcome::Closed => self.close_hearth_window(pidx),
             HearthUiOutcome::Welcome(token) => self.press_welcome(pidx, c, token),
             HearthUiOutcome::InProgress => {}
         }
+    }
+
+    /// Could the Town whose Hearth is at `cell` begin a Great Work ([`could_begin_a_work`])? A local seat asks the
+    /// world it plays in. A joined one asks the Place views it was sent, which do not say whether that world stays on
+    /// without its owner, so a Library alone is never hinted at there.
+    fn great_work_could_begin(&self, pidx: usize, cell: [i32; 3], stage: u8) -> bool {
+        if self.joined() && pidx == 0 {
+            let column = (cell[0].div_euclid(16), cell[2].div_euclid(16));
+            let places = self.remote_client.as_ref().map(|rc| rc.remote_places());
+            return places.and_then(|p| p.live_at_column(column.0, column.1)).is_some_and(|(_, _, v)| could_begin_a_work(stage, &v.works, false));
+        }
+        if crate::works::pick::asleep() {
+            return false;
+        }
+        crate::places::protect::standing_hearth_at(&self.world.places, (cell[0], cell[1], cell[2])).is_some_and(|place| {
+            let works = crate::works_wire::place_works(&self.world, place.key, place.incarnation, None, None);
+            could_begin_a_work(stage, &works, self.world.works.always_on())
+        })
     }
 
     /// A Mirror seat is breaking the Hearth at `cell`: remember it (its own most recent break

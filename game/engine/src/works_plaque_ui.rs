@@ -4,6 +4,7 @@
 
 use crate::works::plaque::WorkBody;
 use crate::works::state::WorkKey;
+use crate::window_pad;
 
 const TITLE: &str = "Work Plaque";
 /// A raised Library's plaque opens its shelf.
@@ -62,20 +63,26 @@ fn draw_body(
     if !body.thanks.is_empty() {
         ui.separator();
         ui.strong("Someone left you thanks");
-        for (i, t) in body.thanks.iter().enumerate() {
+        for t in &body.thanks {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&t.text);
                 if t.hung {
                     ui.weak("Its ribbon is hung.");
-                } else if ui.button("Hang a ribbon").on_hover_text("Your next Use hangs it in an empty space.").clicked() {
-                    *outcome = PlaqueOutcome::Hang(body.thanks[i].from.clone());
+                } else {
+                    let (button, hang) = window_pad::add(ui, ("hang", &t.from, &t.text), (), true, egui::Button::new("Hang a ribbon"));
+                    button.on_hover_text("Your next Use hangs it in an empty space.");
+                    if hang {
+                        *outcome = PlaqueOutcome::Hang(t.from.clone());
+                    }
                 }
             });
         }
     }
     if let Some(guide) = guide {
         guide.draw(ui);
-        if matches!(guide, crate::works_ui::guide::Guide::Shelf { .. }) && ui.button(LOOK_AT_THE_SHELF).clicked() {
+        if matches!(guide, crate::works_ui::guide::Guide::Shelf { .. })
+            && window_pad::button(ui, "shelf", (), true, egui::Button::new(LOOK_AT_THE_SHELF))
+        {
             *outcome = PlaqueOutcome::Shelf;
         }
     } else {
@@ -97,31 +104,33 @@ fn draw_body(
         let part_id = pick_id(player_index, "part");
         let mut to: usize = ui.data(|d| d.get_temp(to_id)).unwrap_or(0).min(offer.to.len() - 1);
         let mut part: usize = ui.data(|d| d.get_temp(part_id)).unwrap_or(0).min(offer.parts.len() - 1);
-        egui::ComboBox::from_id_salt(("work_plaque_to", player_index))
+        let people = egui::ComboBox::from_id_salt(("work_plaque_to", player_index))
             .selected_text(offer.to[to].1.as_str())
             .show_ui(ui, |ui| {
                 for (i, (_, label)) in offer.to.iter().enumerate() {
                     ui.selectable_value(&mut to, i, label.as_str());
                 }
             });
-        egui::ComboBox::from_id_salt(("work_plaque_part", player_index))
+        window_pad::picker(ui, "to", &people.response, &mut to, offer.to.len());
+        let parts = egui::ComboBox::from_id_salt(("work_plaque_part", player_index))
             .selected_text(format!("for the {}", offer.parts[part].1))
             .show_ui(ui, |ui| {
                 for (i, (_, name)) in offer.parts.iter().enumerate() {
                     ui.selectable_value(&mut part, i, format!("for the {name}"));
                 }
             });
+        window_pad::picker(ui, "part", &parts.response, &mut part, offer.parts.len());
         ui.data_mut(|d| {
             d.insert_temp(to_id, to);
             d.insert_temp(part_id, part);
         });
-        if ui.button("Give thanks").clicked() {
+        if window_pad::button(ui, "thank", (&offer.to[to], &offer.parts[part]), true, egui::Button::new("Give thanks")) {
             *outcome = picked(offer, to, part);
         }
     }
     if body.may_garland {
         ui.separator();
-        if ui.button("Leave a garland").clicked() {
+        if window_pad::button(ui, "garland", (), true, egui::Button::new("Leave a garland")) {
             *outcome = PlaqueOutcome::Garland;
         }
     }

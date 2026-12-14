@@ -330,7 +330,7 @@ fn texts(state: &crate::GameState) -> Vec<(String, egui::Rect)> {
 }
 
 /// Draw frames until every line in `want` is painted; the last frame's text.
-fn painted_until(state: &mut crate::GameState, want: &[&str]) -> Vec<String> {
+pub(super) fn painted_until(state: &mut crate::GameState, want: &[&str]) -> Vec<String> {
     let mut seen = Vec::new();
     for _ in 0..60 {
         state.harness_frame();

@@ -14,6 +14,8 @@
 //! letter to each player here who is not the host's contact (with the household's `TravelBeyondContacts`).
 #![cfg(not(target_arch = "wasm32"))]
 
+use crate::window_pad;
+
 /// The Travelling screen's title while a crossing is under way.
 pub const TRAVELLING: &str = "Travelling…";
 /// Under way: where the line goes (`{}` is the far host's pet name here).
@@ -127,90 +129,74 @@ pub enum ArchPress {
     TearUp([u8; 32]),
 }
 
-/// Draw the arch window for `view` in the seat's `viewport`. Returns what was pressed.
+/// Draw the arch window for `view` in the seat's `viewport`. Returns what was pressed. The lists scroll inside the seat,
+/// so Done stays in reach however many contacts and letters there are.
 pub fn draw_arch_window(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     view: &ArchView,
 ) -> Option<ArchPress> {
-    let mut press = None;
-    let (centre, bounds) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
-    let mut open = true;
-    egui::Window::new(ARCH_TITLE)
-        .id(egui::Id::new(("gate_arch_window", player_index)))
-        .open(&mut open)
-        .resizable(false)
-        .collapsible(false)
-        .pivot(egui::Align2::CENTER_CENTER)
-        .fixed_pos(centre)
-        .constrain_to(bounds)
-        .show(ctx, |ui| {
-            ui.set_min_width(280.0_f32.min(bounds.width()));
-            match &view.line_to {
-                Some(to) => {
-                    ui.label(LINE_TO.replace("{}", to));
-                    ui.label(view.lamp_line.unwrap_or(LAMP_GREEN));
-                }
-                None => {
-                    ui.label(NO_LINE_SET);
-                }
+    // The body sets a press and so does the line under it.
+    let press = std::cell::Cell::new(None);
+    let foot = |ui: &mut egui::Ui| {
+        if let Some(to) = &view.line_to
+            && window_pad::button(ui, "clear", to, true, egui::Button::new(CLEAR_THE_LINE))
+        {
+            press.set(Some(ArchPress::Clear));
+        }
+    };
+    let closed = crate::works_ui::work_window_with(ctx, viewport, player_index, ARCH_TITLE, ("gate_arch_window", "gate_arch_body"), foot, |ui| {
+        ui.set_min_width(280.0_f32.min(ui.available_width()));
+        match &view.line_to {
+            Some(to) => {
+                ui.label(LINE_TO.replace("{}", to));
+                ui.label(view.lamp_line.unwrap_or(LAMP_GREEN));
             }
-            draw_checks(ui, &view.checks);
-            ui.separator();
-            // Tier 3 S13 review (major): the lists scroll inside the window, so Tear up and Done stay in
-            // reach however many contacts and letters there are.
-            egui::ScrollArea::vertical().max_height((bounds.height() * 0.55).max(120.0)).show(ui, |ui| {
-            ui.label(SET_A_LINE);
-            if view.contacts.is_empty() {
-                ui.label(NO_CONTACTS);
+            None => {
+                ui.label(NO_LINE_SET);
             }
-            for (persona, name) in &view.contacts {
-                if ui.button(name.as_str()).clicked() {
-                    press = Some(ArchPress::Set(*persona));
-                }
+        }
+        draw_checks(ui, &view.checks);
+        ui.separator();
+        ui.label(SET_A_LINE);
+        if view.contacts.is_empty() {
+            ui.label(NO_CONTACTS);
+        }
+        for (persona, name) in &view.contacts {
+            if window_pad::button(ui, ("set", persona), name, true, egui::Button::new(name.as_str())) {
+                press.set(Some(ArchPress::Set(*persona)));
             }
-            ui.separator();
-            // Tier 3 S13 — letters.
-            ui.label(egui::RichText::new(crate::letters::LETTERS).strong());
-            ui.label(egui::RichText::new(crate::letters::LETTERS_ABOUT).small());
-            if view.letters.is_empty() {
-                ui.label(crate::letters::NO_LETTERS);
-            }
-            for (persona, row) in &view.letters {
-                ui.horizontal(|ui| {
-                    ui.label(row.as_str());
-                    if ui.small_button(crate::letters::TEAR_UP).clicked() {
-                        press = Some(ArchPress::TearUp(*persona));
-                    }
-                });
-            }
-            if view.letters_off {
-                if !view.write_to.is_empty() {
-                    ui.label(egui::RichText::new(crate::letters::LETTERS_OFF).small());
-                }
-            } else {
-                for (persona, name) in &view.write_to {
-                    if ui.button(crate::letters::WRITE_A_LETTER.replace("{}", name)).clicked() {
-                        press = Some(ArchPress::WriteLetter(*persona));
-                    }
-                }
-            }
-            });
-            ui.separator();
+        }
+        ui.separator();
+        // Tier 3 S13 — letters.
+        ui.label(egui::RichText::new(crate::letters::LETTERS).strong());
+        ui.label(egui::RichText::new(crate::letters::LETTERS_ABOUT).small());
+        if view.letters.is_empty() {
+            ui.label(crate::letters::NO_LETTERS);
+        }
+        for (persona, row) in &view.letters {
             ui.horizontal(|ui| {
-                if view.line_to.is_some() && ui.button(CLEAR_THE_LINE).clicked() {
-                    press = Some(ArchPress::Clear);
-                }
-                if ui.button(DONE).clicked() {
-                    press = Some(ArchPress::Done);
+                ui.label(row.as_str());
+                if window_pad::button(ui, ("tear up", persona), (), true, egui::Button::new(crate::letters::TEAR_UP).small()) {
+                    press.set(Some(ArchPress::TearUp(*persona)));
                 }
             });
-        });
-    if !open {
-        press = Some(ArchPress::Done);
-    }
-    press
+        }
+        if view.letters_off {
+            if !view.write_to.is_empty() {
+                ui.label(egui::RichText::new(crate::letters::LETTERS_OFF).small());
+            }
+        } else {
+            for (persona, name) in &view.write_to {
+                let words = crate::letters::WRITE_A_LETTER.replace("{}", name);
+                if window_pad::button(ui, ("write", persona), name, true, egui::Button::new(words)) {
+                    press.set(Some(ArchPress::WriteLetter(*persona)));
+                }
+            }
+        }
+    });
+    if closed { Some(ArchPress::Done) } else { press.get() }
 }
 
 /// Rail polish — the arch window's checklist: a heading, then one line a part, ticked or crossed.

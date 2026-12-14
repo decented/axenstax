@@ -120,7 +120,7 @@ pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Opt
 // ── Packet 85 ────────────────────────────────────────────────────────
 
 /// What a window is opened on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkTarget {
     Stone([i32; 3]),
     Plaque([i32; 3]),
@@ -546,12 +546,17 @@ impl OpenWork {
     }
 }
 
+/// How many windows one seat has read for it in a tick. Nobody opens more by hand, even after a lost connection.
+pub const OPENS_PER_TICK: u8 = 4;
+
 /// What the authority keeps per joiner connection: its one open view, the highest `opening` taken and the offer
 /// counter. Reset (`Default`) wherever the Hearth slot is, so a new connection starts again.
 #[derive(Debug, Default)]
 pub struct WorkSlot {
     open: Option<OpenWork>,
     highest: u32,
+    /// The last tick an `Open` was taken in, and how many it took.
+    opened: (u64, u8),
     offers: u32,
     sites: Option<SiteVerdicts>,
 }
@@ -622,6 +627,15 @@ impl WorkSlot {
         self.highest = opening;
         self.open = None;
         true
+    }
+
+    /// May the `Open` just taken at `tick` be read ([`OPENS_PER_TICK`])? Past that it is answered with no body.
+    pub fn open_due(&mut self, tick: u64) -> bool {
+        if self.opened.0 != tick {
+            self.opened = (tick, 0);
+        }
+        self.opened.1 = self.opened.1.saturating_add(1);
+        self.opened.1 <= OPENS_PER_TICK
     }
 
     /// The `Open` taken is answered with a body; returns the offer number it carries.
@@ -992,6 +1006,9 @@ mod tests {
         assert!(s.refresh_due(120));
         assert!(!s.push_window_open(119) && s.push_window_open(120));
         assert!(!s.take_open(1), "an opening at or below the highest is ignored");
+        let mut many = WorkSlot::default();
+        assert_eq!((0..10).filter(|_| many.open_due(7)).count(), usize::from(OPENS_PER_TICK), "a tick reads a few windows");
+        assert!(many.open_due(8), "and the next tick reads again");
         assert!(s.names_open(t, 1) && !s.names_open(t, 2) && !s.names_open(WorkTarget::Plaque([0, 0, 0]), 1));
         assert!(s.offer_stands(1, offer) && !s.offer_stands(1, offer + 1) && !s.offer_stands(2, offer));
         // New keys behind the slots make a new offer; the old one stops standing.
@@ -1087,7 +1104,7 @@ mod tests {
     fn a_full_shelf_fits_one_body() {
         use crate::works::library_shelf::{view, ShelfRefusal, FULL_DRAWINGS};
         let name = |i: usize| crate::plan_wash::name_of(&[u8::try_from(i * 3 % 256).unwrap(); 32]);
-        let long = ShelfRefusal::ShelfFull.words();
+        let long = ShelfRefusal::MakersShare.words();
         let body = WorkBody::Shelf(Shelf {
             rows: BoundedList::new(
                 (0..FULL_DRAWINGS).map(|i| ShelfRow { design: [i as u8; 32], name: text(&name(i)), after: Some(text(&name(i + 1))), yours: true }).collect(),
@@ -1105,7 +1122,7 @@ mod tests {
         let mut keys = OfferKeys { designs: designs.clone(), ..OfferKeys::default() };
         assert_eq!(body.clone().fitted(&mut keys, 0), body);
         assert_eq!(keys.designs, designs);
-        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_ON_THE_KEEP, view::LOOK_ONLY, long] {
+        for line in [view::QUIET, view::SIGN_IN_TO_LEAVE, view::LEAVE_WHERE_ALWAYS_ON, view::LOOK_ONLY, ShelfRefusal::ShelfFull.words(), long] {
             let said: Line = text(line);
             assert_eq!(said.as_str(), Ok(line), "said whole");
         }

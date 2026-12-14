@@ -18,6 +18,7 @@ use std::{
     fs,
     io::{self, Write as _},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 /// Timing collected only by the native rehearsal on its own thread.
@@ -69,7 +70,7 @@ const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// Sections staged and synced together. Bounds the open files and the space
 /// their temporaries need beside the sections they replace. Below the 256 open
 /// files some systems allow a process.
-const BATCH: usize = 128;
+pub(crate) const BATCH: usize = 128;
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,7 +205,8 @@ fn exists(path: &Path, directory: bool) -> Result<bool, String> {
 struct Copied(PathBuf, fsync::Written);
 
 /// Keep the file at `from` under `to`. A link needs no sync of its own: the file
-/// is already durable, and the folder's sync covers the new name.
+/// is already durable (every writer of a live file syncs it before the rename that
+/// made it live, a first save and a fork included), and the folder's sync covers the new name.
 fn pin(from: &Path, to: &Path) -> Result<Option<Copied>, String> {
     if link(from, to).is_ok() {
         return Ok(None);
@@ -307,7 +309,7 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
 /// clock adjustment can even give the later write an older time. Keep
 /// the existing reader rule for saves written by earlier versions.
 /// Set on the staged record, so one sync covers its bytes and its time.
-fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
+pub(crate) fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
     // A superseding save removes the autosave before committing.
     let peer = match target {
         Target::Autosave => root.join("world.dat"),
@@ -375,9 +377,29 @@ fn rollback(root: &Path, journal: &Journal) -> Result<(), String> {
 }
 
 fn lock(root: &Path) -> Result<fs::File, String> {
-    save::try_lock_beside(root)
-        .map_err(|e| err(root, e))?
-        .ok_or_else(|| err(root, "world save in progress"))
+    let until = Instant::now() + LAST_SAVE_WAIT.get();
+    loop {
+        if let Some(held) = save::try_lock_beside(root).map_err(|e| err(root, e))? {
+            return Ok(held);
+        }
+        if Instant::now() >= until {
+            return Err(err(root, "world save in progress"));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+thread_local! {
+    static LAST_SAVE_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
+}
+
+/// Run the save a server makes as it stops. Nothing tries that one again later, so on this thread it waits up to half
+/// a minute for whoever holds the world's save lock (the console's export reads the whole world under it).
+pub(crate) fn last_save<T>(save: impl FnOnce() -> T) -> T {
+    let before = LAST_SAVE_WAIT.replace(Duration::from_secs(30));
+    let saved = save();
+    LAST_SAVE_WAIT.set(before);
+    saved
 }
 
 fn check_dirs(root: &Path, target: Target) -> Result<(), String> {

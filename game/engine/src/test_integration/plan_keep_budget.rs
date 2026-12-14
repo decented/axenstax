@@ -260,7 +260,7 @@ fn a_build_that_would_pass_the_keeps_share_cannot_start_and_locks_no_material() 
     let words = BuildStartError::KeepFull.keep_words().expect("the keep's words");
     assert_eq!(
         words,
-        "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no build left."
+        "This world is keeping as many different designs as it can. Room comes back when a design has no plaque, no build and no place on a shelf."
     );
     assert!(words.contains("plaque") && words.contains("build"), "it names builds under way as well as plaques");
 }

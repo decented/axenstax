@@ -692,16 +692,14 @@ fn an_existing_keep_world_ignores_the_pace_flag() {
 
 // --- the Library (W15) ---
 
-/// A Keep's server says its world lives on one, through a world reset too; a world opened any other way does not.
+/// A Keep's server says its world stays on without its owner, through a world reset too. (The other servers:
+/// `hosted_server::block_machine_flag_tests`.)
 #[test]
-fn only_a_keeps_server_says_its_world_lives_on_a_keep() {
+fn a_keeps_server_says_its_world_stays_on() {
     let mut rig = rig("library");
-    assert!(rig.hs.server.world.works.on_keep());
+    assert!(rig.hs.server.world.works.always_on());
     rig.hs.server.world.clear();
-    assert!(rig.hs.server.world.works.on_keep());
-    assert!(!crate::world::World::new().works.on_keep());
-    let elsewhere = HostedServer::start(1, "not-a-keep".into(), 7, 0, crate::hosted_server::RemoteTransport::None).expect("starts");
-    assert!(!elsewhere.server.world.works.on_keep());
+    assert!(rig.hs.server.world.works.always_on());
 }
 
 // --- standing_deeds (Tier 3 T §7.2) ---

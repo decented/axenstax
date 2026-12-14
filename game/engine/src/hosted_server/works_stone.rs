@@ -46,10 +46,17 @@ fn work_lines(world: &crate::world::World, at: usize, raw: Option<&WorkKey>) -> 
     if !w.under_way() {
         lines.push("Raised.".to_string());
     }
-    if let Some(k) = crate::works::sockets::view_joined(world, at, raw) {
+    let (keystones, garden) = (crate::works::sockets::view_joined(world, at, raw), crate::works::garden::view(world, at));
+    if w.under_way() && world.places.creative {
+        lines.push(crate::works_ui::CREATIVE_WAITS.to_string());
+    }
+    if w.under_way() && keystones.is_none() && garden.is_none() && let Some(line) = crate::works_ui::paper_line(w.id, w.stage) {
+        lines.push(line.to_string());
+    }
+    if let Some(k) = keystones {
         lines.extend(crate::works_ui::keystone_lines(&k));
     }
-    if let Some(g) = crate::works::garden::view(world, at) {
+    if let Some(g) = garden {
         lines.push(crate::works_ui::garden_line(&g));
     }
     (def.name.clone(), lines)
@@ -85,7 +92,7 @@ impl HostedServer {
         let (world, registry) = (&self.server.world, &self.server.registry);
         let rows = crate::works::def::bundled()
             .iter()
-            .map(|def| (def.id, crate::works::site::check(world, registry, def, cell, &actor.standing).err().map(|why| why.line())))
+            .map(|def| (def.id, crate::works::site::check(world, registry, def, cell, &actor.standing).err().map(|why| why.line_for(def.id))))
             .collect();
         self.work_slots[i].keep_sites(SiteVerdicts { stone, tick, rows });
     }
@@ -111,7 +118,7 @@ impl HostedServer {
                 crate::works::def::bundled()
                     .iter()
                     // Signing in would not help with a Work this world can never begin.
-                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_keep(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
+                    .map(|d| WorkChoice { id: d.id, refusal: Some(line(crate::works::site::check_always_on(world, d).map_or_else(|why| why.line(), |()| SIGN_IN))) })
                     .collect()
             } else {
                 let sites = self.work_slots.get(i).and_then(|s| s.sites_at(stone));
@@ -208,8 +215,8 @@ impl HostedServer {
                 Ok(())
             }
             Err(why) => {
-                self.work_slots[i].refuse_site(stone, id, why.line());
-                self.tell_stone_view(i, Some(why.line()));
+                self.work_slots[i].refuse_site(stone, id, why.line_for(id));
+                self.tell_stone_view(i, Some(why.line_for(id)));
                 Err(ItemNote::LookAgain)
             }
         }

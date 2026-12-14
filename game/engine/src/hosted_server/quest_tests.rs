@@ -256,7 +256,8 @@ fn d2c3_fresh_signed_join_refuses_a_failed_first_scope_directory_barrier() {
     );
     let client = host.attach_test_remote_with_binding(Some([79; 32]));
     tests::send_signed_join(&client, c3d_tests::KEY, Some([79; 32]));
-    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 1);
+    // The first sync of the folder is before `world.dat` commits, the second after it.
+    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 2);
     host.tick();
     let heard = c3d_tests::hear(&client);
     let i = host.server.players.len() - 1;

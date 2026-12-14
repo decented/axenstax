@@ -252,6 +252,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]
     mod plan_maker;
+    // Spec W §3.7a: the Library shelf of this computer's own world after a save that failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "library_local.rs"]
+    mod library_local;
     // Tier 3 S11 H3b-2 — the Drafting Table window: "Draw from your folio" with no Builder, by the pointer.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "drafting_table.rs"]
@@ -372,6 +376,12 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "works_raise.rs"]
     mod great_works_raise;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_back.rs"]
+    mod window_back;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_pads.rs"]
+    mod window_pads;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
@@ -866,6 +876,35 @@ mod tests {
             crate::raid::DEFENDER_REP_GAIN,
             crate::raid::KILLING_BLOW_REP_BONUS
         );
+    }
+
+    /// One process at a time has a world open: held while it is played, let go on leaving, and
+    /// refused in the lobby, with the line, while another process has it.
+    #[test]
+    #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]
+    fn game_harness_a_world_is_open_in_one_process_at_a_time() {
+        isolate_saves();
+        let name = "harness-one-process";
+        let mut hg = HeadlessGame::boot_into_world(name);
+        let dir = crate::save::world_dir(name);
+        let lock = crate::save::worlds_root().join(format!(".{name}.session"));
+        let free = || std::fs::File::options().read(true).write(true).open(&lock).unwrap().try_lock().is_ok();
+        assert!(!free(), "held while it is played");
+        assert!(hg.state.leave_world(crate::world_exit::SaveChoice::Save, crate::world_exit::ExitTo::Lobby));
+        assert!(free(), "let go on leaving");
+
+        let before = std::fs::read(dir.join("world.dat")).unwrap();
+        let other = crate::handover::live::world_lock::tests::ChildHolder::hold_session(&dir);
+        hg.state.world_name = name.to_string();
+        hg.state.loaded_columns.clear();
+        assert!(!hg.state.begin_load());
+        let GameMode::Menu(menu) = &hg.state.mode else { panic!("back in the lobby") };
+        assert_eq!(menu.notice.as_deref(), Some(crate::world_session::OPEN_ELSEWHERE));
+        assert!(hg.state.live_world.is_none());
+        assert_eq!(std::fs::read(dir.join("world.dat")).unwrap(), before);
+        other.kill();
+        hg.reopen_world(name);
+        assert!(!free());
     }
 
     /// Spec 02 §8.4 — the REAL client world entry never replaces a world that
@@ -4409,7 +4448,8 @@ mod tests {
         assert_eq!(crate::plan::inventory_block_count(&server.server.players[slot].inventory, crate::block::STONE), 0, "the host's copy paid");
         assert_eq!(crate::plan::inventory_block_count(&hg.state.players[0].inventory, crate::block::STONE), 0, "the bag paid once");
         assert!(hg.state.players[0].pending_build_choice.is_none(), "the panel closed");
-        assert_eq!(toast_text(&hg).as_deref(), Some(format!("Building «{}»…", crate::display_text::sanitise_line(&plan.name)).as_str()));
+        // This client's screen is signed out, so it shows every Plan's name as "Plan".
+        assert_eq!(toast_text(&hg).as_deref(), Some("Building «Plan»…"));
         assert_eq!(hg.state.plan_builds_client.len(), 0, "the record settled");
     }
 

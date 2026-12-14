@@ -121,8 +121,12 @@ impl HostedServer {
                 if !self.work_slots[i].take_open(req.opening) {
                     return;
                 }
-                self.read_work_sites(i, req.target, true);
-                let (body, offer, incarnation) = match self.work_body_for(i, req.target, req.opening) {
+                // Reading a stone's window prices a whole stage, so one seat has only a few read in a tick.
+                let read = self.work_slots[i].open_due(tick);
+                if read {
+                    self.read_work_sites(i, req.target, true);
+                }
+                let (body, offer, incarnation) = match read.then(|| self.work_body_for(i, req.target, req.opening)).flatten() {
                     Some((body, keys, inc)) => {
                         let offer = self.work_slots[i].begin(req.target, inc, req.opening, body.clone(), keys, tick);
                         (Some(body), offer, inc)

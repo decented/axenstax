@@ -132,13 +132,16 @@ pub enum CaptureDialogOutcome {
 
 /// Render the Capture dialog. Mutates `pending` in-place
 /// (name / mark_as_derivative). Returns the player's
-/// action this frame.
+/// action this frame. `name_refusal`: why this screen may not type
+/// a name, shown where the field would be (Confirm then keeps the
+/// name the capture gave the Plan).
 pub fn show_capture_dialog(
     ctx: &egui::Context,
     viewport: &crate::screen::ViewportRect,
     player_index: usize,
     pending: &mut PendingCapture,
     parent_name: Option<&str>,
+    name_refusal: Option<&str>,
     registry: &BlockRegistry,
 ) -> CaptureDialogOutcome {
     use crate::craft_ui::panel;
@@ -168,7 +171,10 @@ pub fn show_capture_dialog(
                     "Footprint {} × {} × {} · {} blocks",
                     plan.width, plan.depth, plan.height, plan.cells.len()
                 ));
-                if cfg!(target_os = "android") {
+                if let Some(why) = name_refusal {
+                    ui.label(egui::RichText::new("Name").strong());
+                    ui.add(egui::Label::new(egui::RichText::new(why).weak()).wrap());
+                } else if cfg!(target_os = "android") {
                     crate::text_prompt::DraftField::PlanCapture(player_index).edit(ui, &mut plan.name);
                 } else {
                     ui.label(egui::RichText::new("Name").strong());
@@ -828,7 +834,8 @@ pub fn show_plaque_dialog(
         egui::ScrollArea::vertical()
             .id_salt(("plaque_lineage", player_index))
             .max_height(scroll_h)
-            .min_scrolled_height(PLAQUE_MIN_SCROLL_H.min(scroll_h))
+            // Its full height at once, as `works_ui::work_window`: a long lineage must not slide the button.
+            .min_scrolled_height(scroll_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if let Some(plaque) = view.plaque {

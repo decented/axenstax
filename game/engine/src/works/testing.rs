@@ -20,7 +20,7 @@ pub(crate) fn chosen(place: PlaceKey, stone: Cell) -> SavedWork {
     SavedWork::chosen(super::def::LIGHTHOUSE, place, 1, stone, 100, 3)
 }
 
-/// A Work under way with every field set: persons, the home credit, a carried home credit, hands, a washed
+/// A Work under way with every field set: persons, the home credit, a sofa seat, a carried home credit, hands, a washed
 /// socket, every working figure, deeds, thanks, Ribbons and a raising (never all together in play; a wash or a
 /// round trip must handle each).
 pub(crate) fn full(place: PlaceKey, stone: Cell) -> SavedWork {
@@ -33,7 +33,7 @@ pub(crate) fn full(place: PlaceKey, stone: Cell) -> SavedWork {
     w.last_hand_day = 5;
     w.hands_ready = 1;
     w.hands_used_keystones = 1;
-    w.sockets = vec![(0, Setter::Person(person(1))), (1, Setter::Hand), (2, Setter::Person(WorkKey::Home)), (3, Setter::Washed)];
+    w.sockets = vec![(0, Setter::Person(person(1))), (1, Setter::Hand), (2, Setter::Person(WorkKey::Seat(1))), (3, Setter::Washed)];
     w.socket_seats = vec![(0, 0), (2, 1)];
     let laid_at = |i: i32| (stone.0 - 6 + i % 13, stone.1, stone.2 - 6 + i / 13);
     w.laid = vec![(person(1), (0..32).map(laid_at).collect()), (WorkKey::Home, (32..39).map(laid_at).collect())];

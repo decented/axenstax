@@ -42,6 +42,9 @@ pub struct WorksWindows {
     /// S9-9 piece 3 — a joined client's last-seen Work states from `PlaceView.works` (stone, state), to see a Work
     /// turn raised (`works_join_game::newly_raised`). Bounded by the views in interest (four Works each).
     pub joined_seen: Vec<([i32; 3], u8)>,
+    /// A Hearth placed in this world has been told that the world has no pace (`places::hearth::no_pace_line`). Kept
+    /// here because a world change clears it.
+    pub told_no_pace: bool,
     /// Seat 0 at a Library's shelf: its own drawings, and one on its way there.
     #[cfg(not(target_arch = "wasm32"))]
     pub shelf: crate::works_shelf_client::ShelfDesk,
@@ -65,6 +68,7 @@ impl WorksWindows {
         self.joined_hold = None;
         self.joined_ribbon = None;
         self.joined_seen.clear();
+        self.told_no_pace = false;
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.shelf = Default::default();
@@ -125,7 +129,7 @@ impl GameState {
         let standing = crate::authorship::AuthorKey::Local(seat);
         crate::works::def::bundled()
             .iter()
-            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line())))
+            .map(|def| (def.id, crate::works::site::check(&self.world, &self.registry, def, stone, &standing).err().map(|w| w.line_for(def.id))))
             .collect()
     }
 
@@ -155,17 +159,6 @@ impl GameState {
         if self.players[pidx].open_work_stone.take().is_some() && pidx == 0 {
             self.capture_cursor();
         }
-    }
-
-    /// Seat `pidx`'s back/inventory press (a controller's B, or E): its open Cornerstone window closes (fix round,
-    /// review major 4: a split-screen seat's B was spent on the workstation no-op and left the window open). True
-    /// when a window was open, so the press opens nothing else.
-    pub(crate) fn work_stone_back_press(&mut self, pidx: usize) -> bool {
-        if self.players[pidx].open_work_stone.is_none() {
-            return false;
-        }
-        self.close_work_stone(pidx);
-        true
     }
 
     /// Does seat `pidx`'s window still belong to it this frame (`Holder::holds`), and is its stone still in reach?
@@ -198,7 +191,7 @@ impl GameState {
                     .works
                     .at_stone(w.holder.stone)
                     .and_then(|at| crate::works::raise::view(&self.world, at, self.tick_counter, &self.works_seat_bodies())),
-                note: w.note,
+                note: w.note.or((r.under_way() && self.world.places.creative).then_some(crate::works_ui::CREATIVE_WAITS)),
             },
             None => StoneView::Choose {
                 choices: w
@@ -306,7 +299,7 @@ impl GameState {
             }
             Err(why) => {
                 if let Some(w) = self.players[pidx].open_work_stone.as_mut() {
-                    w.note = Some(why.line());
+                    w.note = Some(why.line_for(id));
                 }
             }
         }

@@ -1050,6 +1050,12 @@ pub fn run(args: &[String]) {
         std::process::exit(1);
     }
 
+    // One process at a time has a world open: held until this one exits.
+    let _session = crate::world_session::open(&crate::save::world_dir(&cfg.world)).unwrap_or_else(|why| {
+        log::error!("world '{}': {why}", cfg.world);
+        std::process::exit(1);
+    });
+
     // A world saved by a newer engine is refused before anything loads or writes
     // it (Spec 02 §8.4). Booting on would fail the load, generate a fresh world
     // and save it at tick 0 (below) — over the real one.
@@ -1425,7 +1431,7 @@ pub fn run(args: &[String]) {
 
     log::info!("Saving '{}' and shutting down…", cfg.world);
     hs.shutdown();
-    if !report_final_save(&cfg.world, hs.server.try_save()) {
+    if !report_final_save(&cfg.world, crate::save_transaction::last_save(|| hs.server.try_save())) {
         std::process::exit(1);
     }
     log::info!("Saved. Goodbye.");

@@ -2,8 +2,8 @@
 
 A **Great Work** is a big build that a whole place raises together, one stage at a time. A **Lighthouse**
 takes quiet nights beyond the town. A [Station](#the-station) lets more railway lines run. An
-[Aqueduct](#the-aqueduct) helps other settlements grow enough food. On a Keep, a [Library](#the-library) is
-a home for drawings.
+[Aqueduct](#the-aqueduct) helps other settlements grow enough food. In a world that stays on when its owner is
+away, a [Library](#the-library) is a home for drawings.
 
 You can raise one on your own with the help of the village’s hands, or work with other people for a bigger
 gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise.
@@ -14,15 +14,21 @@ gift. On a phone or tablet, tap **Place** for Use and hold it down for the Raise
   one of its people.
 - Craft a **Cornerstone**: 4 cobblestone round 1 Blueprint Paper.
 - Pick the spot. Place the Cornerstone on the ground and Use it. Its window lists the Great Works with a
-  **Choose** button. The window says why a site will or won’t do. These are the Lighthouse’s requirements.
-  - **"It needs high ground."** The Cornerstone must be at least 12 blocks above sea level.
+  **Choose** button, and says what ground each one needs. If a site won't do, it says why. For the Lighthouse:
+  - **"It needs higher ground."** The Cornerstone must be at least 12 blocks above the sea.
   - **"It needs room above."** The Lighthouse is 40 blocks tall.
   - **"The whole site must stand inside the place."** All 13 x 13 blocks round the Cornerstone.
-  - **"It needs clear ground round it."** The 13 x 13 square must be empty up to 40 blocks high (grass, flowers and
-    snow are fine), and nothing in the 6 blocks round the square may stand higher than one block above the
-    Cornerstone.
+  - **"It needs clear ground."** The 13 x 13 square must be level and empty up to 40 blocks high (grass, flowers and
+    snow are fine), and nothing in the 6 blocks round the square may stand more than 2 blocks above the ground.
   - **"Walk closer so the whole site is in view."**
 - A place raises one Great Work at a time, and each kind once.
+- The Lighthouse's three built stages take **1,448 cobblestone** and **106 glass** between them: 543 and 2 for the
+  footing, 756 and 8 for the tower, 149 and 96 for the lamp room. The Keystones and the garden are extra. You pay for
+  one stage at a time.
+
+If you are visiting, the window says **"Only people of this place can choose a Great Work."** People join a place by
+helping there in different ways: building, planting, filling the [shelf](commons-shelf.md) or sharing a
+[Feast](the-feast.md). See [Guests and People of a Place](guests-and-people-of-a-place.md).
 
 You can still change your mind: breaking the Cornerstone during the first stage gives up the Work. After that it says
 **"The work is too far along to abandon."**
@@ -73,8 +79,8 @@ If the tower is in clear view but stays dark, check that the place is lively, th
 still stand and the lamp room has clear glass facing the road. Close to the Lantern you see its ordinary light.
 
 The lesser Lighthouse can signal out to 128 blocks and the full one to 256. Fog and your view distance
-can bring it out of sight sooner. Seeing it tells you where the tower is. Check [Quiet nights](quiet-nights.md)
-to tell where you are safe.
+can bring it out of sight sooner. Seeing it tells you where the tower is, which is not the same as standing where
+nights are quiet. [Quiet nights](quiet-nights.md) says how to tell.
 
 ## The Work Plaque
 
@@ -112,10 +118,11 @@ every block themselves.
 while its founder is away. Somebody new who has become one of the place's people can be the one to start it (see
 [Guests and People of a Place](guests-and-people-of-a-place.md)).
 
-**A different person for each Keystone.** Everyone at one computer who is not signed in counts as one person, the
-household, and on a world whose owner has signed in there the household is the owner. One screen sets one Keystone in a
+**A different person for each Keystone.** Each player on a split screen counts as a person of their own, so two
+people on one sofa can set a Keystone each and raise the full Work together. Each player's screen sets one Keystone in a
 step, whoever signs in there. A friend on their own computer counts as themselves. If someone has already set theirs,
-the next one says **"Someone else must set this one."** and the Keystone stays in their bag.
+the next one says **"Someone else must set this one, or a villager's hand."** and the Keystone stays in their bag. A new
+day in a lively place can bring a villager's hand, and then the same person can set another.
 
 A guest who is not signed in is told **"Sign in to help raise it."** They can still leave a garland. A signed-in guest
 named for a stage (laying it, setting a Keystone or growing the garden) has lent the place a hand, one of the deeds
@@ -175,7 +182,7 @@ and need 12 clear above the ground. Leave two blocks clear all round so people c
 
 1. Read the price at the Cornerstone. When the Town supplies the wood and cobblestone, bring
    64 sandstone, 60 glass, 35 Blue Wallpaper and two Keystones. Use **Build** to set the blue blocks
-   into the walls. Applying wallpaper by hand can paint the face you touch.
+   into the walls. By hand, the first Use papers the wall you touch. Use it again on the same face to set the block.
 2. After the Arcade, stand to the south facing the middle arch. Look just above the sandstone surround
    on either side. Aim into the gaps at the cobblestone behind them. Set one Keystone each or wait for
    a village hand to help with the second.
@@ -197,9 +204,11 @@ A long hall with tall windows, bookcases and a lit lantern on the roof. Its gift
 people choose to leave, for anyone who comes by to copy, build and change. The shelf of a lesser Library has room
 for **16** drawings and a full one for **64**.
 
-**It needs a Keep.** A Library should be there when its owner isn't, so you can only begin one in a world that lives
-on a Keep. Anywhere else the Cornerstone says **"A Library needs a Keep to stand on."** If you later open that world
-somewhere else, a Library you have begun or raised is still there.
+**It needs a world that stays on.** A Library should be there when its owner isn't, so you can only begin one in a
+world that runs on a dedicated server or on a Keep. [Keeps and Worlds That Stay On](keeps.md) says what those are and
+which one you can have today. Anywhere else the Cornerstone says **"A Library stands in a world that stays on when its
+owner is away. That means a Keep or a dedicated server."** If you later open that world in your own game, a Library you
+have begun or raised is still there.
 
 Choose level ground in your Town, at least two blocks above sea level. The hall takes up **17 blocks east to west and
 13 north to south** and stands 20 tall. Leave three blocks clear all round. The door faces south. The hall has no floor
@@ -213,7 +222,8 @@ of its own, so lay the one you want, level with the ground outside, before you b
 | Total | 583 | 105 | 84 | 29 | 119 | 24 | 2 |
 
 1. Read the price at the Cornerstone. When the Town supplies the wood and stone, bring 119 glass, the 24 Wallpaper,
-   2 Lanterns and two Keystones.
+   2 Lanterns and two Keystones. Use **Build** to set the books. If you lay them by hand, the first Use papers the
+   wall you touch. Use the wallpaper again on the same face to set the block.
 2. After the reading room, stand outside facing the door. There is a gap at eye level on each side of it. Set one
    Keystone each, or set one yourself and wait for a villager's hand to help with the other.
 3. Build the roof, then the lantern, and gather at the **Cornerstone** in the middle of the hall. Hold Use. Two hands
@@ -227,17 +237,21 @@ Use the plaque and press **Look at the drawings**. Each has a two-word name, and
 - **Take a copy** of any of them. It's free while the town is lively. Build it wherever you like, with that world's own
   blocks. If you change the building and capture it again, you can pick the copy as its starting point, and the new
   drawing is yours.
+  On a visit, the copy goes into the bag you have in that world. If you're signed in it's also kept in your folio, so at home
+  a [Drafting Table](build-schematics.md) can draw it again for 1 Blueprint Paper, under **Draw from your folio**.
 - **Leave it here** puts a drawing of your own on the shelf. Bring the **Master** of a building you captured while signed
   in on this computer. Read the line first: **"Anyone who comes here can copy this, build it and change it."** The
   Library waits until the world is saved, then says "Your drawing is on the shelf."
 - **Take it down** shows on a drawing you left. Nobody can take a new copy after that. People keep the copies they
-  already have. The world's owner can take any drawing down when they open the world on their own computer.
+  already have. The world's owner can take any drawing down too, with the world open on their own computer. A Keep or a
+  dedicated server doesn't know who its owner is while people are playing on it.
 
 Nothing gets here by itself, and the shelf never says who left a drawing or how many copies were taken. It can't tell
 you who thought of a building first either: anyone can measure one and draw it for themselves.
 
 If the town goes quiet its drawings stay. A copy then takes **1 Blueprint Paper**, and nothing new can be left until the
-town wakes. A full shelf takes no more until one comes down.
+town wakes. A full shelf takes no more until one comes down. On a visit, your own
+drawings can fill half of a shelf, so there is always room for somebody else's.
 
 You don't need to sign in to take a copy, but you do to leave a drawing. When you play split-screen in someone else's
 world, the first player does the looking. In the browser you can look and take copies, and drawings are left from the

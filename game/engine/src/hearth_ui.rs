@@ -27,9 +27,10 @@ pub enum HearthUiOutcome {
     Welcome(GuestToken),
 }
 
-/// What the window shows of a Welcome: the guests whose button was pressed and have no answer yet
-/// (each reads as waiting and cannot be pressed again; the others still can), and whether the
-/// authority refused one (the one note, [`NO_SUCH_GUEST_NOTE`]).
+/// What the window shows beside the body. Of a Welcome: the guests whose button was pressed and have
+/// no answer yet (each reads as waiting and cannot be pressed again; the others still can), and whether
+/// the authority refused one (the one note, [`NO_SUCH_GUEST_NOTE`]). And the one thing the body does not
+/// carry: whether a Great Work could be begun here.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WelcomeView {
     pub waiting: Vec<GuestToken>,
@@ -38,6 +39,8 @@ pub struct WelcomeView {
     /// body, which no longer lists them, arrives. A guest stays in the last body for up to 20 ticks;
     /// without this a second press in that gap would be refused with a note.
     pub hidden: Vec<GuestToken>,
+    /// This Town could begin a Great Work now (`hearth_game::could_begin_a_work`): [`GREAT_WORK_LINE`] is drawn.
+    pub great_work: bool,
 }
 
 impl WelcomeView {
@@ -120,6 +123,7 @@ impl WelcomeState {
             waiting: self.waiting.iter().map(|(t, _)| *t).collect(),
             refused: self.refused_at.is_some(),
             hidden: self.hidden.iter().map(|(t, _)| *t).collect(),
+            great_work: false,
         }
     }
 }
@@ -235,6 +239,10 @@ pub const GUESTS_HEADING: &str = "Guests here";
 /// The Welcome button's text, and its text while an answer is awaited.
 pub const WELCOME_BUTTON: &str = "Welcome";
 pub const WELCOME_WAITING: &str = "Welcoming...";
+/// What a Welcome does, once above the guests a member may welcome. It says nothing of how near anyone is.
+pub const WELCOME_HELP: &str = "Welcome a guest to make it easier for them to become one of your people. They still help out here first.";
+/// The line of a Town that could begin a Great Work (`WelcomeView::great_work`).
+pub const GREAT_WORK_LINE: &str = "The people of this Town could raise a Great Work. It begins with a Cornerstone on open ground.";
 /// The one note a refused Welcome shows in the window (T §7.3).
 pub const NO_SUCH_GUEST_NOTE: &str = TOAST_NO_SUCH_GUEST;
 
@@ -380,7 +388,11 @@ fn draw_hearth_ui_measured(
     let mut done_rect = None;
     let mut welcome_rects = Vec::new();
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
-    let hint = use_hint(bindings);
+    let pad = crate::window_pad::begin(ctx, player_index);
+    let mut hint = use_hint(bindings);
+    if !pad.is_empty() {
+        hint = format!("{hint}\n{pad}");
+    }
     let (content_w, scroll_h) = content_limits(ctx, &bounds, &hint);
     let mut outcome = HearthUiOutcome::InProgress;
     let mut window_open = true;
@@ -402,9 +414,11 @@ fn draw_hearth_ui_measured(
             // long roll never pushes the way out of the seat's viewport.
             egui::ScrollArea::vertical()
                 .max_height(scroll_h)
-                .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
+                // Its full height at once, as `works_ui::work_window`: a long roll must not slide under a press.
+                .min_scrolled_height(scroll_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+            crate::window_pad::scroll(ui);
             if body.quiet_line {
                 ui.label(egui::RichText::new(QUIET_LINE).italics());
                 ui.label("The benefits of plenty pause until life returns.");
@@ -444,6 +458,11 @@ fn draw_hearth_ui_measured(
                 }
             }
 
+            if welcome.great_work {
+                ui.add_space(8.0);
+                ui.label(GREAT_WORK_LINE);
+            }
+
             ui.add_space(8.0);
             ui.label(egui::RichText::new(ROLL_HEADING).strong());
             for name in body.member_names() {
@@ -459,15 +478,19 @@ fn draw_hearth_ui_measured(
             if !guests.is_empty() {
                 ui.add_space(8.0);
                 ui.label(egui::RichText::new(GUESTS_HEADING).strong());
+                if body.may_welcome {
+                    ui.small(WELCOME_HELP);
+                }
                 for (token, name) in guests {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(name);
+                        ui.label(&name);
                         if body.may_welcome {
                             let waiting = welcome.is_waiting(token);
                             let label = if waiting { WELCOME_WAITING } else { WELCOME_BUTTON };
-                            let button = ui.add_enabled(!waiting, egui::Button::new(label));
+                            let (button, pressed) =
+                                crate::window_pad::add(ui, ("welcome", token), &name, !waiting, egui::Button::new(label));
                             welcome_rects.push((token, button.rect));
-                            if button.clicked() {
+                            if pressed {
                                 outcome = HearthUiOutcome::Welcome(token);
                             }
                         }
@@ -484,12 +507,13 @@ fn draw_hearth_ui_measured(
             ui.add_space(8.0);
             ui.label(egui::RichText::new(&hint).size(HINT_SIZE).italics().weak());
             ui.add_space(4.0);
-            let done = ui.button("Done");
+            let (done, pressed) = crate::window_pad::add(ui, "done", (), true, egui::Button::new("Done"));
             done_rect = Some(done.rect);
-            if done.clicked() {
+            if pressed {
                 outcome = HearthUiOutcome::Closed;
             }
         });
+    crate::window_pad::end(ctx, player_index);
 
     if !window_open {
         return (HearthUiOutcome::Closed, done_rect, welcome_rects);
@@ -906,6 +930,22 @@ mod tests {
                 .collect();
         }
         texts
+    }
+
+    /// The Welcome says what it does once, to a member with a guest to welcome and to nobody else. A Town that could
+    /// begin a Great Work says so in one line, and any other Hearth says nothing of it.
+    #[test]
+    fn the_hearth_says_what_a_welcome_does_and_when_a_great_work_could_begin() {
+        let count = |texts: &[String], line: &str| texts.iter().filter(|t| *t == line).count();
+        let plain = WelcomeView::default();
+        assert_eq!(count(&drawn_texts(&body_with_guests(true), &plain), WELCOME_HELP), 1);
+        assert_eq!(count(&drawn_texts(&body_with_guests(false), &plain), WELCOME_HELP), 0, "a guest has no Welcome to give");
+        let mut alone = body_with_guests(true);
+        alone.guests = BoundedList::new(vec![]).unwrap();
+        assert_eq!(count(&drawn_texts(&alone, &plain), WELCOME_HELP), 0, "nobody to welcome");
+        let town = body(4);
+        assert_eq!(count(&drawn_texts(&town, &plain), GREAT_WORK_LINE), 0);
+        assert_eq!(count(&drawn_texts(&town, &WelcomeView { great_work: true, ..Default::default() }), GREAT_WORK_LINE), 1);
     }
 
     /// T §7.3 / B5a follow-up: an accepted Welcome hides its guest at once (the body in hand lists

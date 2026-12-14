@@ -453,8 +453,8 @@ pub(super) fn place_day(world: &World, w: &SavedWork) -> u32 {
     world.places.places.get(&w.place).filter(|p| p.incarnation == w.incarnation).map_or(0, |p| p.day_marked)
 }
 
-/// The guests among `who` have lent the place a hand (T §7.2, `DEED_LENT_A_HAND`). A `Home` participant is the
-/// machine's own seats, never a guest row.
+/// The guests among `who` have lent the place a hand (T §7.2, `DEED_LENT_A_HAND`). A `Home` or `Seat`
+/// participant is the machine's own, never a guest row.
 pub(super) fn lent_a_hand(world: &mut World, place: PlaceKey, incarnation: u32, who: &[WorkKey]) {
     let lived_day = world.use_record.lived_day();
     let names: Vec<(crate::authorship::AuthorKey, String)> = who
@@ -597,7 +597,7 @@ impl StartRefusal {
             StartRefusal::LookAgain => LOOK_AGAIN,
             StartRefusal::NotNow => "There is nothing to build for this Work now.",
             StartRefusal::UnderWay => "This stage is already being built.",
-            StartRefusal::NotAMember => "Only people of this place can start a stage.",
+            StartRefusal::NotAMember => "Only people of this place can start a stage. To join them, help here in different ways: build, plant, fill the shelf or share a Feast.",
             StartRefusal::SignedIn => SIGNED_IN_AGAIN,
             StartRefusal::Unrecorded => COULD_NOT_BUILD,
             StartRefusal::Start(BuildStartError::Placement(check)) => plan::placement_check_message(*check),
@@ -737,7 +737,7 @@ impl StopRefusal {
 }
 
 /// The payer key of local seat `seat`: the anchor starter a local start records (`AuthorKey::Local(seat)`), so two
-/// seats that are both the home credit are still two payers.
+/// seats are two payers.
 pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
     u8::try_from(seat).ok().map(crate::authorship::AuthorKey::Local)
 }
@@ -748,7 +748,9 @@ pub fn local_payer(seat: usize) -> Option<crate::authorship::AuthorKey> {
 /// into the bag that paid, never another seat's that is also the home credit; and `raw`'s participant is the
 /// recorded `stage_starter`, so another person later at the same seat is not the payer. When a proven persona
 /// started it (`stage_starter_proven`, fix round 2), `raw` must be that persona itself, proven at the seat now: the
-/// home credit bound to it is not (a signed-out occupant of seat 0). A starter neither record holds (a carried home
+/// home credit bound to it is not (a signed-out occupant of seat 0). A sofa seat has no second record to match: the
+/// anchor's starter names the seat itself, also on a build it started before it was a person of its own (the row then
+/// says `Home`). A starter neither record holds (a carried home
 /// credit, a handover's or a wash's copy) can stop nothing.
 fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, raw: &WorkKey) -> bool {
     let Some(anchor) = w.stage_anchor else { return false };
@@ -758,6 +760,8 @@ fn is_payer(world: &World, w: &SavedWork, payer: &crate::authorship::AuthorKey, 
     }
     if w.stage_starter_proven {
         raw == starter
+    } else if let WorkKey::Seat(seat) = raw {
+        *payer == crate::authorship::AuthorKey::Local(*seat)
     } else {
         keys::participant(w, raw).as_ref() == Some(starter)
     }

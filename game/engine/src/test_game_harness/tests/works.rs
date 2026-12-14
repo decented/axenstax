@@ -99,7 +99,7 @@ fn game_harness_a_member_picks_the_lighthouse_at_the_foundation_stone() {
             let ids: Vec<u8> = choices.iter().map(|c| c.id).collect();
             use crate::works::def::{AQUEDUCT, LIBRARY, LIGHTHOUSE, STATION};
             assert_eq!(ids, vec![LIGHTHOUSE, STATION, LIBRARY, AQUEDUCT]);
-            assert_eq!(choices[2].refusal.as_deref(), Some("A Library needs a Keep to stand on."), "this world is not on one");
+            assert_eq!(choices[2].refusal.as_deref(), Some(crate::works::site::SiteRefusal::NeedsAlwaysOn.line()), "this world ends with its game");
             assert_eq!((choices[0].id, choices[0].refusal.as_deref()), (crate::works::def::LIGHTHOUSE, None), "the site passes");
         }
         other => panic!("the list of Works: {other:?}"),
@@ -233,7 +233,7 @@ fn game_harness_seat_one_closes_the_cornerstone_with_its_controller_back_and_cho
     let at = hg.state.world.works.at_stone(stone).expect("the Lighthouse is chosen by the button");
     let row = hg.state.world.works.get(at).unwrap().clone();
     assert_eq!((row.place, row.stage), (key, 0));
-    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Home)], "seat 1 chooses as the home credit");
+    assert_eq!(row.deeds, vec![(crate::works::pick::DEED_CHOSE, 0, WorkKey::Seat(1))], "seat 1 chooses as itself");
     assert!(matches!(hg.state.work_stone_view(1), Some(crate::works_ui::StoneView::Chosen { stage: 0, .. })), "the window shows it");
 }
 
@@ -390,7 +390,7 @@ fn game_harness_the_footing_rises_with_the_crew_and_no_plaque() {
 /// and tower laid by hand, the standalone works beats complete both Build steps), seat 0 (signed out: the home
 /// credit) right-clicks a Keystone into a socket: the judge before the take, the write, the judged setter committed
 /// (`Person(Home)`, one item taken). A second Keystone into another socket by the same person, with no villager hand
-/// ready, is refused before anything is taken ("Someone else must set this one."): no item, no block, no setter. The
+/// ready, is refused before anything is taken (`sockets::SOMEONE_ELSE`): no item, no block, no setter. The
 /// window shows the Keystones row, and a Survival break of the set Keystone is refused.
 #[test]
 #[ignore = "needs a GPU adapter holding the 506-layer atlas (llvmpipe caps 256) — run: cargo test -- --ignored game_harness"]

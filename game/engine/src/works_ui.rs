@@ -11,6 +11,7 @@
 //! The window draws what it is handed ([`StoneView`]); the game decides (`works_game`). No text is typed here and
 //! no person is named.
 
+use crate::window_pad;
 use crate::works::def::{StepDef, WorkDef};
 
 pub(crate) mod guide;
@@ -121,6 +122,17 @@ pub(crate) fn site_hint(id: u8, stage: u8) -> Option<&'static str> {
     }
 }
 
+/// Beside a stage whose Plan sets wallpaper, for whoever lays it by hand: the first Use papers the face (`game_loop`'s
+/// wallpaper rule), and the next on that papered face places the block the stage counts.
+pub(crate) fn paper_line(id: u8, stage: u8) -> Option<&'static str> {
+    let name = crate::works::def::work(id)?.stages.get(usize::from(stage))?.plan.as_deref()?;
+    let papers = crate::works::def::stage_plan(name)?.cells.iter().any(|c| crate::block::is_wallpaper(c.block_id));
+    papers.then_some("By hand, wallpaper first papers the wall you touch. Use it again on the same face to set the block.")
+}
+
+/// Under a Work that is under way in a Creative world (`works::phase::runs_here`).
+pub(crate) const CREATIVE_WAITS: &str = "Great Works wait while this world is in Creative.";
+
 /// The Keystones step's lines (S9-5, fix round): how many of the Work's sockets are set (a number about the Work, never
 /// about a person), the person-or-villager rule, a socket that needs clearing, and a villager hand only when the
 /// viewing seat can use it (`KeystonesView::hand_ready`).
@@ -136,7 +148,7 @@ pub fn keystone_lines(k: &crate::works::sockets::KeystonesView) -> Vec<String> {
 }
 
 /// The rule, under the count: each Keystone is set by a different person, or by a villager's hand beside one of theirs.
-pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one.";
+pub const KEYSTONE_RULE_LINE: &str = "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can bring a hand.";
 /// The line while a villager hand is ready and the viewing seat has set its own Keystone (Spec W §3.5).
 pub const KEYSTONE_HAND_LINE: &str = "A villager's hand is ready to set one beside yours.";
 
@@ -186,9 +198,23 @@ pub(crate) fn work_window(
     ids: (&'static str, &'static str),
     body: impl FnOnce(&mut egui::Ui),
 ) -> bool {
+    work_window_with(ctx, viewport, player_index, title, ids, |_| {}, body)
+}
+
+/// [`work_window`], with `foot` drawn before Done on its line.
+pub(crate) fn work_window_with(
+    ctx: &egui::Context,
+    viewport: &crate::screen::ViewportRect,
+    player_index: usize,
+    title: &'static str,
+    ids: (&'static str, &'static str),
+    foot: impl FnOnce(&mut egui::Ui),
+    body: impl FnOnce(&mut egui::Ui),
+) -> bool {
+    let hint = window_pad::begin(ctx, player_index);
     let (centre, seat) = crate::hearth_ui::window_placement(viewport, ctx.pixels_per_point());
     let bounds = seat.intersect(ctx.content_rect());
-    let (width, height) = crate::hearth_ui::content_limits(ctx, &bounds, "");
+    let (width, height) = crate::hearth_ui::content_limits(ctx, &bounds, hint);
     let mut open = true;
     let mut closed = false;
     egui::Window::new(title)
@@ -206,11 +232,24 @@ pub(crate) fn work_window(
             egui::ScrollArea::vertical()
                 .id_salt((ids.1, player_index))
                 .max_height(height)
-                .min_scrolled_height(16.0)
-                .show(ui, body);
+                // As in `menu.rs`: a Window's UI may only use the size it had last frame. With a
+                // small floor a long list grew a little each frame and moved its buttons under
+                // the pointer. `height` already fits the seat.
+                .min_scrolled_height(height)
+                .show(ui, |ui| {
+                    window_pad::scroll(ui);
+                    body(ui);
+                });
             ui.add_space(6.0);
-            closed = ui.button("Done").clicked();
+            if !hint.is_empty() {
+                ui.label(egui::RichText::new(hint).size(12.0).weak());
+            }
+            ui.horizontal(|ui| {
+                foot(ui);
+                closed = window_pad::button(ui, "done", (), true, egui::Button::new("Done"));
+            });
         });
+    window_pad::end(ctx, player_index);
     closed || !open
 }
 
@@ -242,27 +281,29 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
             crate::works::def::STATION => { ui.label("Let this town run more railway lines to other worlds."); }
             crate::works::def::LIBRARY => {
                 ui.label("Keep a shelf of drawings people choose to leave. Anyone who comes here can copy them, build them and change them.");
-                ui.label("Choose level ground at least two blocks above the sea. Allow 17 by 13 blocks and leave three clear all round. The door faces south.");
             }
             crate::works::def::AQUEDUCT => {
                 ui.label("Help nearby settlements reach plenty with less Food. This town gives the water to others.");
-                ui.label("Choose a level, dry bank at least two blocks above the sea. Allow 21 by 7 blocks and leave two clear all round.");
             }
             _ => {}
         }
         if let Some(def) = crate::works::def::work(c.id) {
+            ui.label(crate::works::site::needs_line(def));
+            if c.id == crate::works::def::LIBRARY {
+                ui.label("The door faces south.");
+            }
             for line in stage_lines(def) {
                 ui.label(egui::RichText::new(line).size(12.0));
             }
         }
         match &c.refusal {
             None => {
-                if ui.button(format!("Choose {}", c.name)).clicked() {
+                if window_pad::button(ui, ("choose", c.id), (), true, egui::Button::new(format!("Choose {}", c.name))) {
                     chosen = Some(c.id);
                 }
             }
             Some(why) => {
-                ui.add_enabled(false, egui::Button::new(format!("Choose {}", c.name)));
+                window_pad::button(ui, ("choose", c.id), (), false, egui::Button::new(format!("Choose {}", c.name)));
                 ui.label(egui::RichText::new(why.as_ref()).weak());
             }
         }
@@ -275,7 +316,7 @@ pub(crate) fn draw_choices(ui: &mut egui::Ui, choices: &[Choice]) -> Option<u8> 
 pub(crate) fn draw_stage_start(ui: &mut egui::Ui, label: &str, price: &str, ready: bool) -> bool {
     ui.add_space(4.0);
     ui.label(egui::RichText::new(price).size(12.0));
-    ui.add_enabled(ready, egui::Button::new(label)).clicked()
+    window_pad::button(ui, "build", (label, price), ready, egui::Button::new(label))
 }
 
 fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, outcome: &mut StoneOutcome) {
@@ -300,8 +341,8 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
             ui.label(format!("Chosen on day {chosen_day}."));
             if !raised && let Some(line) = site_hint(*id, *stage) {
                 ui.label(line);
-                if *id == crate::works::def::AQUEDUCT && *stage > 0 && build.is_some() {
-                    ui.label("Use the Cornerstone build to set the blue blocks. By hand, Blue Wallpaper can paint the face instead.");
+                if keystones.is_none() && garden.is_none() && raise.is_none() && let Some(line) = paper_line(*id, *stage) {
+                    ui.label(line);
                 }
             }
             if let Some(def) = crate::works::def::work(*id) {
@@ -325,7 +366,7 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
                         ui.add_space(4.0);
                         ui.label(under_way_line(*crew));
                         if *may_stop {
-                            if ui.button(STOP_LABEL).clicked() {
+                            if window_pad::button(ui, "stop", (), true, egui::Button::new(STOP_LABEL)) {
                                 *outcome = StoneOutcome::Stop;
                             }
                         } else {
@@ -349,11 +390,73 @@ fn draw_body(ui: &mut egui::Ui, view: &StoneView, guide: Option<&guide::Guide>, 
                     for line in raise_lines(r) {
                         ui.label(line);
                     }
+                    if window_pad::driving(ui) {
+                        ui.label("Sneaking stays on until you press the right stick again. Turn it off before you hold Use.");
+                    }
                 }
             }
             if let Some(n) = note {
                 ui.label(egui::RichText::new(*n).weak());
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn find(shape: &egui::Shape, needle: &str) -> Option<egui::Rect> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == needle => Some(t.visual_bounding_rect()),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| find(s, needle)),
+            _ => None,
+        }
+    }
+
+    /// Every stage whose Plan sets wallpaper says what laying it by hand does, and no other stage does.
+    #[test]
+    fn the_stages_with_wallpaper_say_how_to_lay_it_by_hand() {
+        use crate::works::def::{AQUEDUCT, LIBRARY, LIGHTHOUSE, STATION};
+        let said = |id: u8| (0..4).filter(|&stage| paper_line(id, stage).is_some()).collect::<Vec<u8>>();
+        assert_eq!((said(AQUEDUCT), said(LIBRARY)), (vec![1, 2], vec![0]));
+        assert!(said(LIGHTHOUSE).is_empty() && said(STATION).is_empty());
+        assert!(paper_line(LIBRARY, 0).unwrap().len() <= crate::works_wire::LINE_LEN, "a joiner reads it whole");
+        assert!(CREATIVE_WAITS.len() <= crate::works_wire::LINE_LEN);
+        let no_pace = crate::works::site::SiteRefusal::NoPace.line();
+        assert!(no_pace.len() <= crate::works_wire::LINE_LEN, "{}", no_pace.len());
+    }
+
+    /// The window opens at its full height: the list of every Work, in the right half of a split screen,
+    /// keeps its buttons still from the first frame a person can aim at, so a quick press lands.
+    #[test]
+    fn the_list_of_works_opens_at_its_full_height_and_a_quick_press_chooses() {
+        let ctx = egui::Context::default();
+        crate::egui_integration::configure_style_for(&ctx, false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 720.0));
+        let seat = crate::screen::ViewportRect { x: 640, y: 0, width: 640, height: 720 };
+        let choices = crate::works::def::bundled().iter().map(|d| Choice { id: d.id, name: d.name.clone(), refusal: None }).collect();
+        let view = StoneView::Choose { choices, note: None };
+        let words = format!("Choose {}", crate::works::def::work(crate::works::def::LIGHTHOUSE).unwrap().name);
+        let frame = |events: Vec<egui::Event>| {
+            let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let mut outcome = StoneOutcome::InProgress;
+            let out = ctx.run_ui(raw, |ui| outcome = draw_stone_ui(ui.ctx(), &seat, 1, &view, None));
+            let at = out.shapes.iter().find_map(|s| find(&s.shape, &words).filter(|r| s.clip_rect.expand(1.0).contains_rect(*r)));
+            (outcome, at)
+        };
+        // The first two frames measure and place the window.
+        let _ = frame(vec![]);
+        let _ = frame(vec![]);
+        let pos = frame(vec![]).1.expect("the button is drawn").center();
+        assert!(pos.x > 640.0, "in seat 1's half: {pos:?}");
+        let button = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let _ = frame(vec![egui::Event::PointerMoved(pos)]);
+        let _ = frame(vec![button(true)]);
+        assert_eq!(frame(vec![button(false)]).0, StoneOutcome::Pick(crate::works::def::LIGHTHOUSE));
+        for i in 0..12 {
+            let now = frame(vec![]).1.expect("still drawn").center();
+            assert!(now.distance(pos) < 0.5, "frame {i}: the button moved from {pos:?} to {now:?}");
         }
     }
 }

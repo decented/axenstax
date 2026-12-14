@@ -10,7 +10,7 @@ use crate::GameState;
 
 impl GameState {
     /// Local seat `pidx` leaves the Master in bag slot `at` on this world's own shelf: proved, saved, and only then there.
-    pub(super) fn leave_drawing_here(&mut self, pidx: usize, library: &Library, at: usize) -> Result<(), ShelfRefusal> {
+    pub(crate) fn leave_drawing_here(&mut self, pidx: usize, library: &Library, at: usize) -> Result<(), ShelfRefusal> {
         let owner = crate::plan_tables::seat_owner(pidx);
         let crate::persona_store::Owner::Persona(persona) = owner else { return Err(ShelfRefusal::NotYours) };
         let root = crate::data_dir::data_root();
@@ -22,12 +22,10 @@ impl GameState {
             return Err(ShelfRefusal::NotKeepable);
         }
         let before = self.world.plan_tables.marks.get(&key).cloned();
-        if !crate::plan_file::merge_mark_row(&mut self.world, &admitted) {
-            return Err(ShelfRefusal::WorldFull);
-        }
+        library_shelf::limits::merge_mark_row(&mut self.world, &admitted)?;
         let why = match proof::leave_as_local_seat(&mut self.world, &self.ecs, library, &root, owner, &plan) {
             Ok(left) => {
-                if self.save_live_world().is_ok() {
+                if self.save_live_world_landed().is_ok() {
                     library_shelf::settle(&mut self.world, left);
                     return Ok(());
                 }
@@ -44,10 +42,10 @@ impl GameState {
     }
 
     /// This world's owner takes the drawing of `design` down. What to tell them.
-    pub(super) fn take_drawing_down_here(&mut self, library: &Library, design: &[u8; 32]) -> &'static str {
+    pub(crate) fn take_drawing_down_here(&mut self, library: &Library, design: &[u8; 32]) -> &'static str {
         match library_shelf::take_down(&mut self.world, library.at, design, library_shelf::Remover::Owner) {
             Err(why) => why.words(),
-            Ok(taken) => match self.save_live_world() {
+            Ok(taken) => match self.save_live_world_landed() {
                 Ok(()) => maker::TAKEN_DOWN,
                 Err(_) => {
                     library_shelf::put_back(&mut self.world, taken);

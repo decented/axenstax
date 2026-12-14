@@ -36,29 +36,34 @@ pub fn sync_file(path: &Path) -> std::io::Result<()> {
 /// (`*w = File::open(p)?`); `&File` (metadata, `set_len`) is all `Deref`
 /// gives. Windows: a caller's `access_mode` could still narrow the access
 /// `open_written` asks for; no caller sets one.
-pub struct Written(std::fs::File);
+pub struct Written {
+    file: std::fs::File,
+    /// What the tests' step log ([`tests::log_steps`]) names it by.
+    #[cfg(test)]
+    path: std::path::PathBuf,
+}
 impl std::ops::Deref for Written {
     type Target = std::fs::File;
     fn deref(&self) -> &std::fs::File {
-        &self.0
+        &self.file
     }
 }
 impl std::io::Write for Written {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0.write(buf)
+        self.file.write(buf)
     }
     fn flush(&mut self) -> std::io::Result<()> {
-        self.0.flush()
+        self.file.flush()
     }
 }
 impl std::io::Read for Written {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        self.0.read(buf)
+        self.file.read(buf)
     }
 }
 impl std::io::Seek for Written {
     fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
-        self.0.seek(pos)
+        self.file.seek(pos)
     }
 }
 
@@ -69,7 +74,12 @@ impl std::io::Seek for Written {
 /// append-only one `FlushFileBuffers` documents against. The ledger opens
 /// read + write with no `append` and seeks to the end before each write.
 pub fn open_written(options: &mut std::fs::OpenOptions, path: &Path) -> std::io::Result<Written> {
-    options.write(true).open(path).map(Written)
+    let file = options.write(true).open(path)?;
+    Ok(Written {
+        file,
+        #[cfg(test)]
+        path: path.to_path_buf(),
+    })
 }
 
 /// CP16 (CP15 review HIGH-1): fsync a handle this code itself opened with
@@ -78,7 +88,10 @@ pub fn open_written(options: &mut std::fs::OpenOptions, path: &Path) -> std::io:
 pub fn sync_written(f: &Written) -> std::io::Result<()> {
     #[cfg(test)]
     tests::record_sync();
-    f.0.sync_all()
+    f.file.sync_all()?;
+    #[cfg(test)]
+    tests::step("sync", &f.path);
+    Ok(())
 }
 
 /// Make every file in `files` durable, as one `sync_written` of each would, and
@@ -104,7 +117,7 @@ pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
             // SAFETY: the handle is open for the whole call, and the range (the
             // whole file) and flag are plain integers. A refusal is ignored,
             // because `sync_all` below is what makes the file durable.
-            unsafe { libc::sync_file_range(f.0.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
+            unsafe { libc::sync_file_range(f.file.as_raw_fd(), 0, 0, libc::SYNC_FILE_RANGE_WRITE) };
         }
     }
     #[cfg(test)]
@@ -122,7 +135,7 @@ pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
             let i = next.fetch_add(1, Ordering::Relaxed);
             files.get(i).map(|f| (i, f))
         } {
-            if let Err(e) = f.0.sync_all() {
+            if let Err(e) = f.file.sync_all() {
                 failed.lock().unwrap_or_else(|p| p.into_inner()).get_or_insert((i, e));
             }
         }
@@ -137,7 +150,10 @@ pub fn sync_batch(files: &[&Written]) -> Result<(), (usize, std::io::Error)> {
         }
         work();
     });
-    failed.into_inner().unwrap_or_else(|p| p.into_inner()).map_or(Ok(()), Err)
+    failed.into_inner().unwrap_or_else(|p| p.into_inner()).map_or(Ok(()), Err)?;
+    #[cfg(test)]
+    files.iter().for_each(|f| tests::step("sync", &f.path));
+    Ok(())
 }
 
 /// CP17 (CP16 review LOW-6): fsync the existing REGULAR file at `path`,
@@ -195,12 +211,12 @@ pub fn sync_dir(path: &Path) -> std::io::Result<()> {
         tests::before_directory_sync(path)?;
     }
     #[cfg(windows)]
-    {
-        let _ = path;
-        Ok(())
-    }
+    let _ = path;
     #[cfg(not(windows))]
-    std::fs::File::open(path)?.sync_all()
+    std::fs::File::open(path)?.sync_all()?;
+    #[cfg(test)]
+    tests::step("sync", path);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -299,6 +315,30 @@ pub(crate) mod tests {
             }
             None => Ok(()),
         }
+    }
+
+    thread_local! {
+        static STEPS: std::cell::RefCell<Option<Vec<(&'static str, std::path::PathBuf)>>> = const { std::cell::RefCell::new(None) };
+    }
+    /// Note one completed step for [`log_steps`]: "sync" here, "rename" and "drop" in `save`.
+    pub(crate) fn step(what: &'static str, path: &std::path::Path) {
+        STEPS.with_borrow_mut(|steps| {
+            if let Some(steps) = steps { steps.push((what, path.to_path_buf())); }
+        });
+    }
+    /// Everything this thread made durable, renamed into place or dropped while `action` ran,
+    /// in order. Killing a process cannot show a missing sync, because the kernel still holds
+    /// the bytes. This can: each step must come after the syncs it depends on.
+    pub(crate) fn log_steps<R>(action: impl FnOnce() -> R) -> (R, Vec<(&'static str, std::path::PathBuf)>) {
+        struct Restore(Option<Vec<(&'static str, std::path::PathBuf)>>);
+        impl Drop for Restore {
+            fn drop(&mut self) { STEPS.set(self.0.take()); }
+        }
+        let restore = Restore(STEPS.replace(Some(Vec::new())));
+        let result = action();
+        let steps = STEPS.take().unwrap();
+        drop(restore);
+        (result, steps)
     }
 
     /// Count the times this thread waits for a sync (a batch is one wait), restoring the previous counter

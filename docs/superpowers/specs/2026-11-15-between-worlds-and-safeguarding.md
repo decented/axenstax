@@ -72,7 +72,8 @@ holds all it needs to reach plenty by itself. Moving people and know-how is what
   features may depend on having a Keep**,
   on purpose, as the reason to run one. Storing things on public relays is a stopgap of unknown life, never the
   design. A Keep is shared with **chosen contacts the owner knows**, not with every contact and never broadly.
-  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a Keep; carrying your
+  In time a community is a network of Keeps. Decided so far: the Library Great Work needs a
+  world that stays on, on a Keep or a dedicated server (W15); carrying your
   profile and grants to someone else's machine needs a Keep (§7.6); the railway does not, and gains an
   always-open line from one (B26). Which features depend on a Keep is decided feature by feature (§5
   for the railway); nothing AxeNStax runs is ever in that path.
@@ -391,8 +392,8 @@ which this section summarises and which wins where they differ.
   written; the binding goes when the plaque block goes (`World::set_block`, and a sweep of loaded cells).
 - **A world's share of designs is 12 MiB** of deflated bodies, applied where a build begins (a local seat's
   auto-build and a commission's Confirm, before any lock or fee). A build that would pass it is refused with
-  "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no
-  build left."
+  "This world is keeping as many different designs as it can. Room comes back when a design has no plaque, no
+  build and no place on a shelf."
 - **Take a copy** (B2): an Architect Plaque's window gains the button for a **local seat** that is alive, not a
   Spectator and in reach. The source is the plaque, and later the Library; a laid blueprint is not a source. It
   costs 1 Blueprint Paper; it is free in Creative, and free where Wood is free at the plaque's cell [D, E13 in T
@@ -425,7 +426,7 @@ which this section summarises and which wins where they differ.
 - **The licence is gone from every screen** (the capture picker, the first-time screen, the Inspect line, each chain row);
   `PlanLicense` stays in the data.
 - **A build the world has no room for** is refused with "This world is keeping as many different designs as it can. Room comes back
-  when a design has no plaque and no build left.", and a design whose history passed 1 MiB with "This design's history is
+  when a design has no plaque, no build and no place on a shelf.", and a design whose history passed 1 MiB with "This design's history is
   too long to keep, so it cannot be built.".
 
 **S6b: the wire (its own evidence pass and plan review before any code).** One exchange carrier that takes

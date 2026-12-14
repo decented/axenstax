@@ -8,6 +8,10 @@ From the main menu, click **+ Create New World** (same button whether this is yo
 
 There's a **Spawn** dropdown above the world list. By default it's "Default (saved position)" — leave it alone for your first world. If you want to start next to a village from the very first second, pick **Near a village**.
 
+Pick a **pace** too: **Sprint** for one evening, **Steady** for a few weeks of evenings, or **Saga** for months. It sets how fast places in your world change, and you can't change it later. Steady is a good first choice.
+
+For a ready-made start, choose **[Millrace Crossing](millrace-crossing.md)** as the world type. You begin by a river with a broken bridge, a warm fire and a mill that needs waking up.
+
 There's also a **COMMANDS** toggle, **ON** by default. Leave it on — it's what lets you open the chat/command overlay (T or `/`) in that world later. If you switch it off, that world can never open chat or run commands, which means everything in **[Chat & Commands](chat-and-commands.md)** and **[Cheats & Op Commands](cheats.md)** is unavailable for it.
 
 Click **Create & Play**.
@@ -44,7 +48,13 @@ Once you've got the basics, press **B** any time to open the **Inventory Explore
 
 It's the fastest way to see what's possible before you go looking for it.
 
-## Step 7 — Find a village (recommended)
+## Step 7 — Make a Hearth
+
+When you're ready to settle, make a **Hearth**. Craft a campfire, then put it in the middle of a crafting grid with 8 cobblestone round it. Place the Hearth where you'd like to live and **Use** it (right-click). The land round it is now a **place**, and the window says what would help it grow. Food comes first.
+
+A place with plenty of food feeds you better and makes you hungry more slowly, and it does the same for anyone who visits. Villages are places too. See **[The Hearth](the-hearth.md)**.
+
+## Step 8 — Find a village (recommended)
 
 Villages are where quests, trade, and reputation live. Walk in any direction — Plains and Forest biomes are the only places villages spawn, and there's roughly one per 32-chunk grid cell. You'll know you've found one when the **"You've found a village!"** toast pops up and a small reputation panel appears in the bottom-left of your screen.
 
@@ -54,4 +64,5 @@ Talk to a villager (**right-click** when within ~4 blocks). Accept a quest. The 
 
 - **[Controls](controls.md)** if anything in the steps above felt fiddly.
 - **[Crafting](crafting.md)** if you want to know what else you can build.
+- **[Places and the Turn](places.md)** if you want to know what your settlement can become.
 - **[Villages & Villagers](villages-and-villagers.md)** if you want the village system in detail.

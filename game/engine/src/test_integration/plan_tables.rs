@@ -275,7 +275,7 @@ pub(crate) fn makers_past(limit: u64, drew: Drew) -> BTreeMap<DesignHash, MakerR
 
 /// Pad both tables' combined size to the first whole mark row at or above `target`.
 /// A claim fixture already contains its real maker and mark, so count them in the base.
-pub(super) fn pad_marks(t: &mut plan_tables::PlanTables, target: u64, tag: u8) -> u64 {
+pub(crate) fn pad_marks(t: &mut plan_tables::PlanTables, target: u64, tag: u8) -> u64 {
     let row = |k| MarkRow { design_hash: k, sig: [1; 64], ancestors: Vec::new() };
     let base = t.encoded_bytes();
     let per = bincode::serialized_size(&(MarkKey([0; 32]), row([0; 32]))).unwrap();

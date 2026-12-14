@@ -111,6 +111,13 @@ pub(crate) const PROVE_TICKS: u64 = 200;
 /// world, and a seat's own bucket says nothing about the other seats.
 pub(crate) const SHELF_SAVE_TICKS: u64 = 20;
 
+/// How long a shelf waits after a save that took `took`: twenty times as long, so shelves take at most about a
+/// twentieth of a big world's time, and never less than [`SHELF_SAVE_TICKS`].
+pub(crate) fn shelf_wait(took: std::time::Duration) -> u64 {
+    let ticks = took.as_millis().saturating_mul(20) / 50;
+    u64::try_from(ticks).unwrap_or(u64::MAX).max(SHELF_SAVE_TICKS)
+}
+
 /// A drawing judged fit for a Library's shelf, waiting for its maker's signature, then for its turn to be saved.
 #[derive(Clone, Debug)]
 pub(crate) struct Leaving {
@@ -252,6 +259,8 @@ pub(crate) struct PlanUploads {
     pub(crate) refused: crate::refused_marks::Kept,
     /// When the last save a shelf asked for ended, committed or not.
     last_shelf_save: Option<u64>,
+    /// How long that save took (a test says so itself: a busy machine's disk is not what it tests).
+    pub(crate) shelf_save_took: std::time::Duration,
     /// Test only: the tick of each of them.
     #[cfg(test)]
     pub(crate) shelf_saves: Vec<u64>,
@@ -266,14 +275,17 @@ pub(crate) struct PlanUploads {
 }
 
 impl PlanUploads {
-    /// May a shelf save the world at `now` ([`SHELF_SAVE_TICKS`])?
+    /// May a shelf save the world at `now` ([`shelf_wait`])?
     pub(crate) fn shelf_may_save(&self, now: u64) -> bool {
-        self.last_shelf_save.is_none_or(|last| now.saturating_sub(last) >= SHELF_SAVE_TICKS)
+        self.last_shelf_save.is_none_or(|last| now.saturating_sub(last) >= shelf_wait(self.shelf_save_took))
     }
 
-    /// A save a shelf asked for has ended at `now`.
-    pub(crate) fn shelf_saved(&mut self, now: u64) {
+    /// A save a shelf asked for has ended at `now`, after `took`.
+    pub(crate) fn shelf_saved(&mut self, now: u64, took: std::time::Duration) {
         self.last_shelf_save = Some(now);
+        if !cfg!(test) {
+            self.shelf_save_took = took;
+        }
         #[cfg(test)]
         self.shelf_saves.push(now);
     }

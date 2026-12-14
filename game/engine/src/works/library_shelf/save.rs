@@ -60,17 +60,28 @@ pub(super) fn fits(shelves: &Shelves, at: ShelfAt, drawing: &Drawing) -> bool {
     len(bincode::serialized_size(&saved(&shelves.rows))).saturating_add(added) <= MAX_SHELVES_BYTES
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many bodies [`sound`] has inflated and hashed on this thread.
+    pub(crate) static BODY_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// The field's rows that stand up beside `keep`, a field 65 its own wash has already been over: one row a design,
 /// each naming a body that is there, passes the copy check and is that design. At most [`FULL_DRAWINGS`] a shelf and
 /// [`MAX_ANCESTORS`] parents a drawing.
 fn sound(shelves: Vec<SavedShelf>, keep: &Option<SavedPlanKeep>) -> Rows {
     let bodies: BTreeMap<[u8; 32], &[u8]> =
         keep.iter().flat_map(|k| &k.bodies).map(|b| (b.marker, b.body.as_slice())).collect();
-    let is_design = |d: &Drawing| {
-        bodies
-            .get(&d.body)
-            .and_then(|blob| crate::plan_copy::checked(blob, d.body))
-            .is_some_and(|body| crate::plan_wash::design_hash(&body) == d.design)
+    // What each body turns out to be, found once: a file can name one large body from thousands of shelves.
+    let mut designs: BTreeMap<[u8; 32], Option<DesignHash>> = BTreeMap::new();
+    let mut is_design = |d: &Drawing| {
+        let found = designs.entry(d.body).or_insert_with(|| {
+            let blob = bodies.get(&d.body)?;
+            #[cfg(test)]
+            BODY_CHECKS.set(BODY_CHECKS.get() + 1);
+            crate::plan_copy::checked(blob, d.body).map(|body| crate::plan_wash::design_hash(&body))
+        });
+        *found == Some(d.design)
     };
     let mut rows = Rows::new();
     for s in shelves {

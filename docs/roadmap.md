@@ -1,8 +1,8 @@
 # Axe'n'Stax Roadmap
 
-*12 December 2026 · 0.6.0 in development · Protocol 121 · Save format 91*
+*14 December 2026 · 0.6.0 · Protocol 121 · Save format 91*
 
-The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Builds 0.5.4 and 0.5.5 share protocol 120. Keep every player and host on this protocol. Neither 0.5.1 nor the 0.5.2 and 0.5.3 tester builds can join. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
+The milestones describe the destination. The [current build](#where-we-are) lists what players can use. Build 0.6.0 uses protocol 121. Update every player, host and server together: no earlier build can join, and 0.5.5 cannot open a world that 0.6.0 has saved. Keep a private backup before upgrading. See [published downloads](https://github.com/decented/axenstax/releases/latest).
 
 ## The AAA destination
 
@@ -28,7 +28,7 @@ These are proposed milestones in dependency order, with no release dates. Start 
 
 **Current evidence.** [The review register](reviews/README.md) describes the save, recovery and import changes. The next test is a return journey after a host restart with a paid stack and a marked Plan. Compare both inventories, the build site, the return chest and the home world after leaving, failing to connect and trying again. A single lost or duplicated item keeps this milestone open.
 
-**First proof** — make a world, change it together, stop halfway through a build and come back. Use the [0.5.5 missions](missions/latest.md) for the railway, letter and signed Plan checks. Repeat the supported paths alone, in split-screen, with a lending host and on a dedicated server. Use the web taster for local save, restore and transfer only.
+**First proof** — make a world, change it together, stop halfway through a build and come back. Use the [0.6.0 missions](missions/latest.md) for the Millrace, Great Work and Library journeys. Repeat the supported paths alone, in split-screen, with a lending host and on a dedicated server. Use the web taster for local save, restore and transfer only.
 
 - Make web Save and Quit wait for storage. Reserve import names without overwriting another world. Keep the recovery copy after every refused native save. Show why a save failed and what the player can still do.
 - Make one recoverable save cover the blocks, chests, player records and Plans that belong together. Check lost power, failed deletion, a full disk, browser quota, an oversized save and a fallback to an older autosave. Give large worlds a way to see trouble coming and recover without guessing what to remove.
@@ -58,8 +58,8 @@ Build an art and sound reference for this one walk. Use a strong silhouette for 
 - Give the Hearth distinct explanations for missing capacity, enough capacity that needs time, and a quiet landscape. Preserve a slow Saga without asking players to build a fourth machine that cannot count.
 - Try a proposal on the Site Board using a pictured Plan and a purpose. Let people preview the footprint, adapt it or walk away before committing materials. Keep existing ownership and household limits. A machine never chooses a goal, signs for someone or assigns work.
 - Let a builder change their mind. Test the new Stop control when the first pier blocks the landing. Keep the finished work, recover the unused paid materials exactly once and let the builder redraw the route after a restart.
-- Prototype a Library where a permitted builder can study and adapt a design. Makers choose what to leave there, and a Library copy can be the parent of a new drawing. A variation records which drawing it came after without showing a name or a count.
-- Give each Great Work a use after the ribbon comes down. Check the route home at night with a Lighthouse, the first visitor using a Station, and a future Library drawing changing shape in another valley.
+- Watch the Library in use. Makers choose what to leave there, and a Library copy can be the parent of a new drawing. A variation records which drawing it came after without showing a name or a count. See whether a visitor takes one home and changes it unprompted.
+- Give each Great Work a use after the ribbon comes down. Check the route home at night with a Lighthouse, the first visitor using a Station, and a Library drawing changing shape in another valley.
 
 Run four checks on the same town. Leave the stores full to see whether supply lasts. Send the designer away to see whether knowledge survives. Arrive as an admitted guest who never met the founders to see whether help reaches a newcomer. Close the main route to see whether a different way of living is viable. Record what changes in the place. Never turn these observations into a score for a player.
 
@@ -114,15 +114,18 @@ Axe'n'Stax is an open-source voxel sandbox with a custom Rust engine, client and
 - **Native** includes offline play, split-screen, Signet, LAN, direct play by contact, player-hosted railway journeys and a separate dedicated server. Linux has an AppImage update path. Treat Windows, macOS and Android distribution as separate release checks. Android has touch and phone sign-in work in source. Gamepad support exists and still needs a feel pass.
 - **Compatibility** matters for a long-lived world. Use matched versions for multiplayer, keep a private backup before upgrades and check reopening on the target version before retiring the previous copy.
 
-### In development for 0.6.0
+### What changed in 0.6.0
 
-The [Millrace review](reviews/2026-12-12-valley.md) tracks the next build separately. Its starting world, access settings and tests are in development. The proof is a return visit where the players can use what others made and still see a reason to make something different.
+Plenty belongs to a place and gives people time back. This version gives them more to do with it: something to raise for a neighbour, and somewhere to leave an idea. The proof is a return visit where the players can use what others made and still see a reason to make something different. The [Millrace review](reviews/2026-12-12-valley.md) and the [release notes](reviews/2026-12-14-release-0.6.0.md) say what was checked.
 
-- **Crossing the river.** An optional Survival start puts a working mill, a cart, a broken span, shelter and a fishing landing within walking distance. The Site Board can show two approaches. Players still decide which, if either, to build. [Try the walk](testing/millrace-walk.md).
-- **Sharing abundance.** Raise the [Aqueduct](player-guide/great-works.md#the-aqueduct) to ease the Food needs of other settlements. Ask a first visitor what changed at their Hearth. A second source does not multiply the effect.
-- **Passing on a design.** [Study](testing/plan-study.md) lets a holder compare two complete drawings in their own bag. A plaque copy keeps its existing rights. The proposed Library holds drawings their makers choose to leave and keeps them after the last plaque has gone. It needs Keep construction rights first. The [Keep rehearsal](testing/library-custody.md) describes the missing evidence.
-- **Seeing time pass.** Sunlit deciduous crowns follow the age of the world. Check the [seasonal views](testing/canopy.md) against player-built hedges and old worlds without placement history.
-- **Keeping the work.** Protocol 121 tells a guest when water reaches their settlement. Format 90 protects the new Work from being dropped by a reader that only knows the earlier Works. [Back up before opening](testing/millrace-upgrade.md). Earlier builds cannot join or read a save written by this one.
+- **Crossing the river.** [Millrace Crossing](player-guide/millrace-crossing.md) is an optional Survival start with a mill, a cart, a broken span, shelter and a fishing landing within walking distance. Players decide what, if anything, to mend. [Try the walk](testing/millrace-walk.md).
+- **Sharing abundance.** A Town can raise the [Aqueduct](player-guide/great-works.md#the-aqueduct) to ease the Food needs of other settlements. Ask a first visitor what changed at their Hearth. A second source does not multiply the effect.
+- **Passing on a design.** A Town in a world that runs on a dedicated server or a Keep can raise a [Library](player-guide/great-works.md#the-library). Makers choose what to leave there and can take it down. Its drawings stay after the last plaque has gone. A copy can be the parent of a new drawing, which belongs to whoever drew it. The design travels and the receiving world provides the materials. There is no public way to set up a Keep yet. [Study](testing/plan-study.md) lets a holder compare two complete drawings in their own bag.
+- **Raising it together.** Each split-screen player is a person of their own in a Great Work, so two people on one sofa can raise a full one. A controller works the Cornerstone, Work Plaque, Library, Hearth and Gate Arch windows. On a server or a Keep, the people of a place can begin and finish a Great Work while its founder is away.
+- **Seeing time pass.** Sunlit deciduous crowns follow the age of the world. The sun keeps an east to west arc. Check the [seasonal views](testing/canopy.md) against player-built hedges and old worlds without placement history.
+- **Easier to read, hear and reach.** Large guide text, reduced motion, sound captions for nearby wheels, rain and thunder, and left-handed touch controls are in Settings.
+- **Keeping the work.** A first save, an import and a copied world reach the disk before anything relies on them. A world whose only save is automatic shows in the list. One process at a time can have a world open. The operator console puts a published world in while the server is stopped and can export one between saves. Saves wait on the disk less often: the [timings](reviews/2026-12-13-performance.md) give the machine and the limits.
+- **Moving up.** Protocol 121 tells a guest when water reaches their settlement. Save format 91 protects the new Works and the Library's drawings from a reader that only knows the earlier ones. [Back up before opening](testing/millrace-upgrade.md).
 
 ### What changed in 0.5.5
 
@@ -236,7 +239,8 @@ Keep the release checklist separate from the design milestones. Record the exact
 
 **Live tests**
 
-- `docs/missions/latest.md` for the 0.5.5 journey. Try both directions between two hosts, restart away, try an unavailable destination, and check a Station, a letter and a named Plan. Use `docs/testing/scripted-rider.md` for repeatability. An unconfirmed arrival needs investigation.
+- `docs/missions/latest.md` for the 0.6.0 journey: the Crossing, a Great Work raised by two people on one sofa, and a Library on a dedicated server.
+- The railway on 0.6.0. Try both directions between two hosts, restart away, try an unavailable destination, and check a Station, a letter and a named Plan. Use `docs/testing/scripted-rider.md` for repeatability. An unconfirmed arrival needs investigation.
 - The 2026-11-02 hardening and Keep sheet (`docs/test-sheets/2026-11-02-hardening.md`): Host Game removals, dedicated-server access rules, `docker stop`, a world's clock and a joiner's return across a restart, and lava in newly loaded land.
 - Two-machine LAN play with a real remote signer: native to native, and native to dedicated server. (The web build has no sign-in, so there is no browser-plus-phone leg.)
 - Online play by contact across two real houses (UPnP/STUN punch, invite, persona attestation).

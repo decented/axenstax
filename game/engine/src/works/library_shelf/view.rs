@@ -2,7 +2,7 @@
 //! the drawings by name, what a copy costs now, and what the person looking may leave or take down. It names nobody
 //! and counts nothing but the shelf's own room.
 
-use super::{list, has_room, price, Library, Price, ShelfRefusal};
+use super::{has_room, limits, list, price, Library, Price, ShelfRefusal};
 use crate::plan_tables::DesignHash;
 use crate::works_wire::{text, Shelf, ShelfRow, MAX_SHELF_ROWS};
 use crate::world::World;
@@ -12,7 +12,7 @@ pub const QUIET: &str = "This place is quiet. Every drawing stays, and a copy ta
 /// Said to someone who is not signed in.
 pub const SIGN_IN_TO_LEAVE: &str = "Sign in to leave a drawing of your own.";
 /// Said to a visitor in a world whose host saves it, not its server: nothing could tell them their drawing was kept.
-pub const LEAVE_ON_THE_KEEP: &str = "Visitors leave drawings here while this world runs on its Keep.";
+pub const LEAVE_WHERE_ALWAYS_ON: &str = "Visitors leave drawings here while this world runs on a Keep or a dedicated server.";
 /// Said to a seat that can look, and take and leave nothing (a Strict seat).
 pub const LOOK_ONLY: &str = "Copies and drawings here are for the host's own screen for now.";
 
@@ -23,6 +23,8 @@ pub struct Looker<'a> {
     pub persona: Option<&'a [u8; 32]>,
     /// The world's owner, who may take any drawing down (rule 5).
     pub owner: bool,
+    /// At the computer that keeps the world, where nobody is held to half of a shelf.
+    pub here: bool,
     /// Copies cost nothing wherever this looker is (Creative).
     pub creative: bool,
     /// Why this looker can leave nothing here, whatever the shelf would say.
@@ -51,8 +53,12 @@ pub fn shelf(world: &World, library: &Library, who: &Looker<'_>) -> Result<(Shel
         who.barred
     } else if who.persona.is_none() {
         Some(SIGN_IN_TO_LEAVE)
+    } else if !room {
+        Some(ShelfRefusal::ShelfFull.words())
+    } else if !who.here && who.persona.is_some_and(|p| !limits::visitor_has_room(world, library, p)) {
+        Some(ShelfRefusal::MakersShare.words())
     } else {
-        (!room).then(|| ShelfRefusal::ShelfFull.words())
+        None
     };
     let shelf = Shelf {
         rows: crate::action_wire::BoundedList::new(rows).expect("truncated to the bound"),

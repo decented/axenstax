@@ -4,8 +4,8 @@
 //! | Boundary | Function | Persons | `Someone` | Ribbon rows | Working figures | Kept |
 //! |---|---|---|---|---|---|---|
 //! | Fork (both saves), export, archive import | [`wash`] | a `Person` setter becomes `Washed`; deeds, thanks and `home_as` go | goes | go | go (the socket seats too) | ids, place, incarnation, stone, stage, step, ticks, days, size, anchor, hands, filled sockets, raisings |
-//! | Handover (source) | [`neutralise`] | an `Npub` stays; `Home` becomes `Someone`; `home_as` goes | stays | stay, by key | go (the socket seats too) | all else |
-//! | Checkpoint intake (receiver) | [`check_neutral`] (a field past the cap: the member's decode refuses it) | refuses a `Home` or a `home_as` | — | — | refuses any | — |
+//! | Handover (source) | [`neutralise`] | an `Npub` stays; `Home` and a sofa seat become `Someone`; `home_as` goes | stays | stay, by key | go (the socket seats too) | all else |
+//! | Checkpoint intake (receiver) | [`check_neutral`] (a field past the cap: the member's decode refuses it) | refuses a `Home`, a seat or a `home_as` | — | — | refuses any | — |
 //!
 //! Every intake measures the blob's declared length before a byte is copied (S9-2 fix round: the native reader
 //! skips a field past the cap unread, `save::TailReader::works`; the blob's decoder refuses one,
@@ -83,7 +83,10 @@ pub fn restore_rows(world: &mut World, save: &crate::save::WorldSave) {
         KeepRole::Keeps => {
             let Some(blob) = &save.works else { return };
             match decode(blob) {
-                Ok(saved) => world.works.install(saved),
+                Ok(mut saved) => {
+                    saved.works.iter_mut().for_each(super::keys::seat_the_setters);
+                    world.works.install(saved);
+                }
                 Err(e) => log::warn!("works: the saved field could not be read ({e}); it starts empty"),
             }
         }
@@ -166,8 +169,10 @@ pub fn wash(blob: &mut Option<SavedWorksBlob>, boundary: Boundary) {
 }
 
 /// The handover's source copy (beside `plan_tables::neutralise`): an `Npub` is a verified persona and
-/// travels with the world; the home credit is this machine's and becomes `Someone`; `home_as` and the working
-/// figures stay behind. A field that does not decode goes whole.
+/// travels with the world; the home credit and the sofa seats are this machine's and become `Someone`, who is all
+/// of them at once, so of several thanks they left the first goes with the world (`SavedWork::one_thanks_each`;
+/// the copy would otherwise not read). `home_as` and the working figures stay behind. A field that does not decode
+/// goes whole.
 pub fn neutralise(blob: &mut Option<SavedWorksBlob>) {
     let Some(b) = blob.as_ref() else { return };
     let Ok(mut saved) = decode(b) else {
@@ -184,22 +189,23 @@ pub fn neutralise(blob: &mut Option<SavedWorksBlob>) {
         w.planted.clear();
         w.grown.clear();
         for k in w.keys_mut() {
-            if *k == WorkKey::Home {
+            if matches!(k, WorkKey::Home | WorkKey::Seat(_)) {
                 *k = WorkKey::Someone;
             }
         }
+        w.one_thanks_each();
     }
     *blob = encode(&saved);
 }
 
 /// The receiver's check (`handover::checkpoint::validate_neutral`): a copy that
-/// still holds the home credit, a `home_as` or a working figure was never neutralised, and is refused. A field
+/// still holds the home credit, a sofa seat, a `home_as` or a working figure was never neutralised, and is refused. A field
 /// that does not decode (one past the cap included) is refused too.
 pub fn check_neutral(blob: &Option<SavedWorksBlob>) -> Result<(), &'static str> {
     let Some(b) = blob else { return Ok(()) };
     let saved = decode(b).map_err(|_| "a Works field that does not read")?;
     for w in &saved.works {
-        if w.home_as.is_some() || w.keys().into_iter().any(|k| *k == WorkKey::Home) {
+        if w.home_as.is_some() || w.keys().into_iter().any(|k| matches!(k, WorkKey::Home | WorkKey::Seat(_))) {
             return Err("a Work names the home credit");
         }
         if w.stage_starter.is_some() || w.stage_starter_proven || !w.socket_seats.is_empty() || !w.laid.is_empty() || !w.planted.is_empty() || !w.grown.is_empty() {

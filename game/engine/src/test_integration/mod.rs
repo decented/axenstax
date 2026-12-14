@@ -43,7 +43,7 @@ mod letters; // Tier 3 S13 — letters at the Gate: a holder may be named by a l
 mod gate_travel; // Tier 3 S12a J3b-1 — riding a line out and home: the departure check, the Transit, the crossing at Ready.
 mod station; // Tier 3 S12b — the Station Work and its gift: more working arches in its place.
 mod aqueduct;
-mod library; // W §3.7a: the Library, begun on a Keep only, standing wherever its world is opened, and its shelf's room.
+mod library; // W §3.7a: the Library, begun only where the world stays on, standing wherever its world is opened, and its shelf's room.
 mod gate_trigger; // Tier 3 S12a J3a — the arch's layout as one unit, and the trigger in the cart tick (D11).
 pub(crate) mod plan_tables; // Tier 3 S11 — the two Plan tables (fields 66, 67): capture's mark and maker row, Save As, the cap, asleep, digest, export, import, handover.
 mod main_merge_save; // main 0.2.42 merged into Tier 3 — main's footer-73 save (63 fields, Cobbled Deepslate) and Tier 3's dev 73 both open; format 78.
@@ -219,5 +219,6 @@ mod works_lint; // Tier 3 S9-1: the Work definitions and stage Plans, linted lik
 mod works_save; // Tier 3 S9-2: field 69, its cap and reservation, its writers, restore and boundaries.
 mod works_plaque; // Tier 3 S9-8: the Work Plaque, thanks, Ribbons and garlands at local seats.
 pub(crate) mod works_raise; // Tier 3 S9-7: the Raise (holds), the two sizes, raising day and the gift (halos).
+mod works_sofa; // Tier 3: each local seat is a person of its own in a Great Work (Keystones, holds, thanks, saves, boundaries).
 mod works_site; // Tier 3 S9-3: keys and the participant rule, the site, the pick, the stone window's holder, the works phase.
 mod save_guard; // The save guard: every world.dat writer refuses a world too big for its opener, before touching anything (Spec 02 §8.4, the save guard).

@@ -17,6 +17,12 @@ impl crate::GameState {
         crate::writing::refusal_cached(self.players.len(), self.tick_counter, self.joined())
     }
 
+    /// Why a capture made on this screen keeps its given name now, if it does: the writing gate, said
+    /// about a Plan. The capture dialog shows this line where the name field would be.
+    pub(crate) fn plan_name_refusal(&self) -> Option<&'static str> {
+        if self.joined() { Some(crate::writing::PLAN_NAME_JOINED) } else { self.writing_refusal() }
+    }
+
     /// Whether an editor opened in `session` may go on now.
     fn writing_goes_on(&self, session: &crate::writing::WriteSession) -> bool {
         session.may_go_on(self.players.len(), crate::writing::writer_now(), self.writing_refusal())

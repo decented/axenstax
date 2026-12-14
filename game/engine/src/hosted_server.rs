@@ -280,6 +280,13 @@ pub enum HostWorld {
     Lent,
 }
 
+/// Does a server started so run its world without its owner, saving it itself? A dedicated server and a Keep do: they
+/// own the world and have no local seat. A lending host, `--solo-hosted` and a `--no-lend` host end with the player's
+/// own game, and a browser runs no such server.
+const fn stays_on_without_its_owner(host_world: HostWorld, num_local_players: usize) -> bool {
+    cfg!(not(target_arch = "wasm32")) && matches!(host_world, HostWorld::Owned) && num_local_players == 0
+}
+
 /// `--no-lend`: the one-release escape hatch back to a host whose embedded
 /// server owns a second copy of the world (the pre-D1 behaviour, its
 /// host→server block-entity mirror included —
@@ -1232,10 +1239,9 @@ impl HostedServer {
         if host_world == HostWorld::Owned && num_local_players > 0 {
             server.world.plan_keep.set_role(crate::plan_keep::KeepRole::Asleep);
         }
-        // W15 — a Library is begun only in a world that lives on a Keep, and only this server knows it does.
-        #[cfg(not(target_arch = "wasm32"))]
-        if remote_transport == RemoteTransport::KeepPipe {
-            server.world.works.set_on_keep();
+        // W15 — a Library is begun only in a world that stays on without its owner, and only the server knows it does.
+        if stays_on_without_its_owner(host_world, num_local_players) {
+            server.world.works.set_always_on();
         }
         match host_world {
             // A world on disk that fails to load is refused here — before the
@@ -12992,6 +12998,26 @@ mod block_machine_flag_tests {
         // will smelt, push or grow anything, so the server must.
         let hs = start("dedicated", 0);
         assert!(hs.server.simulates_block_machines);
+    }
+
+    /// W15 — a Library is begun only in a world that stays on without its owner. A dedicated server says so, before and
+    /// after a world reset; a lending host, `--solo-hosted` and a `--no-lend` host never do, nor does a world with no
+    /// server at all. (A Keep: `keep_world::tests::a_keeps_server_says_its_world_stays_on`.)
+    #[test]
+    fn only_a_server_that_runs_without_its_owner_says_its_world_stays_on() {
+        let _worlds = crate::save::WorldsRootGuard::new("always-on");
+        let mut dedicated = start("always-on-dedicated", 0);
+        assert!(dedicated.server.world.works.always_on() && dedicated.saves_its_own_world());
+        dedicated.server.world.clear();
+        assert!(dedicated.server.world.works.always_on());
+        let host = |tag: &str, world: HostWorld| {
+            HostedServer::start_host(1, format!("always-on-{tag}"), 42, 0, RemoteTransport::WebSocket { port: 0 }, world).expect("starts")
+        };
+        let solo = HostedServer::start_solo("always-on-solo".to_string(), 42).expect("starts");
+        for (what, hs) in [("a lending host", host("lent", HostWorld::Lent)), ("--no-lend", host("own", HostWorld::Owned)), ("--solo-hosted", solo)] {
+            assert!(!hs.server.world.works.always_on() && !hs.saves_its_own_world(), "{what}");
+        }
+        assert!(!crate::world::World::new().works.always_on());
     }
 
     #[test]

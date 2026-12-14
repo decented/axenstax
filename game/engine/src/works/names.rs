@@ -6,8 +6,9 @@
 //! so a renamed giver's Ribbon follows the new name. Dedupe, compare and route by key, never by this text.
 //!
 //! An `Npub` is its live roster name (`Places::roster`, the bodies present now), else the Place's member or pending
-//! row `last_name` (field 64), else "a traveller". `Home` unbound is "a home player"; `Someone` (a carried home
-//! credit) is "someone who was here". A host-local label (a seat's "Player 2", the roster name of a local seat, a
+//! row `last_name` (field 64), else "a traveller". `Home` unbound and a sofa seat are each "a home player" (a seat
+//! may hold another person tomorrow, so it never has a name); `Someone` (a carried one of either) is "someone who was
+//! here". A host-local label (a seat's "Player 2", the roster name of a local seat, a
 //! contact-book name) is never used, on either route: the roster is read only under `AuthorKey::Npub`.
 
 use super::state::WorkKey;
@@ -17,7 +18,7 @@ use crate::world::World;
 
 /// How an unnamed persona reads.
 pub const A_TRAVELLER: &str = "a traveller";
-/// How the unbound home credit reads.
+/// How the unbound home credit and a sofa seat read.
 pub const A_HOME_PLAYER: &str = "a home player";
 /// How a carried home credit reads.
 pub const SOMEONE_WHO_WAS_HERE: &str = "someone who was here";
@@ -35,7 +36,7 @@ pub fn label(world: &World, place: PlaceKey, key: &WorkKey, route: Route) -> Str
     // Both routes read the same sources: no seat label is ever reached, whoever draws it.
     let _ = route;
     match key {
-        WorkKey::Home => A_HOME_PLAYER.to_string(),
+        WorkKey::Home | WorkKey::Seat(_) => A_HOME_PLAYER.to_string(),
         WorkKey::Someone => SOMEONE_WHO_WAS_HERE.to_string(),
         WorkKey::Npub(n) => {
             let author = AuthorKey::Npub(n.clone());

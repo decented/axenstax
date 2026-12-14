@@ -18,7 +18,8 @@
 //! [`HOLD_REACH`] blocks of the stone's centre (squared, at most 144), its seat's stamp is the one it was taken under,
 //! and it belongs to the step current now (stage, step and the tick the step began: every step change ends every
 //! hold). At most [`MAX_HOLDS`] holds a Work, one per participant (the participant rule, recomputed at the beat, so
-//! the home credit and its bound persona hold once).
+//! the home credit and its bound persona hold once, and two sofa seats hold as two). A hold is its seat's: one
+//! controller holds once, however often it lets go and holds again.
 //!
 //! The step completes on the beat when distinct counted participants plus `hands_ready` reach `hands`, with at least
 //! one real holder; `hands_used_raise` records the villager hands used (`sockets::beat` accrues them first, in the

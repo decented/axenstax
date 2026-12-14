@@ -35,7 +35,7 @@
 //! Keystone in this step sets no second one as a Person, whoever it is signed in as (a proven persona, another
 //! persona, or the home credit): it may use a ready villager hand. The seat is kept beside the socket
 //! (`SavedWork::socket_seats`, never shown or sent, dropped at every boundary and at the step's end) and goes with
-//! the setter. Different local seats are different people.
+//! the setter. Different local seats are different people, signed in or not (`keys::local`).
 //!
 //! **Villager hands** ([`beat`], in the works phase): each day mark the place takes while alive (the first works beat
 //! after the mark reads the Life the Places phase just measured; a day whose mark finds the place quiet gives no hand,
@@ -65,7 +65,7 @@ use super::state::{SavedWork, Setter, WorkKey, MAX_DEEDS};
 /// Deed kind 2: "Set a keystone" (plan §5).
 pub const DEED_SET_KEYSTONE: u8 = 2;
 /// A participant who already set a Person Keystone, with no villager hand ready.
-pub const SOMEONE_ELSE: &str = "Someone else must set this one.";
+pub const SOMEONE_ELSE: &str = "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.";
 /// A Survival break of a Keystone in a Set or Frozen socket.
 pub const KEYSTONES_HOLD: &str = "The keystones hold the work now.";
 /// The window's line for an Occupied socket.

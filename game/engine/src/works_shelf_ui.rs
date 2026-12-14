@@ -3,6 +3,7 @@
 //! means and a second press. One window for a local seat and a joined one: it draws what it is given and says what was
 //! pressed.
 
+use crate::window_pad;
 use crate::works::library_shelf::{LEAVE_MEANS, TAKE_DOWN_MEANS};
 use crate::works_wire::{Line, Shelf};
 
@@ -42,6 +43,8 @@ pub(crate) struct Own {
     pub slot: usize,
     /// The name on the Plan.
     pub name: String,
+    /// Its mark: two drawings with one name are still two.
+    pub mark: [u8; 32],
 }
 
 pub(crate) struct View<'a> {
@@ -106,9 +109,13 @@ fn draw_rows(ui: &mut egui::Ui, player_index: usize, view: &View<'_>, outcome: &
     if rows.is_empty() {
         ui.label(EMPTY);
     }
-    // The drawing whose "Take it down" waits for its second press.
+    // The drawing whose "Take it down" waits for its second press, while the window stays open: one left open last time
+    // must not offer the second press first.
     let asked_id = egui::Id::new(("library_shelf_take_down", player_index));
-    let asked: Option<[u8; 32]> = ui.data(|d| d.get_temp(asked_id)).flatten();
+    let pass = ui.ctx().cumulative_pass_nr();
+    let asked: Option<([u8; 32], u64)> = ui.data(|d| d.get_temp(asked_id)).flatten();
+    let asked = asked.filter(|&(_, seen)| seen + 1 >= pass).map(|(design, _)| design);
+    ui.data_mut(|d| d.insert_temp(asked_id, asked.map(|design| (design, pass))));
     for (at, row) in rows.iter().enumerate() {
         ui.push_id(row.design, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -122,27 +129,31 @@ fn draw_rows(ui: &mut egui::Ui, player_index: usize, view: &View<'_>, outcome: &
                     Copies::None => {}
                     #[cfg(not(target_arch = "wasm32"))]
                     Copies::Taking(design) => {
-                        ui.add_enabled(false, egui::Button::new(if design == row.design { COPYING } else { COPY }));
+                        let words = if design == row.design { COPYING } else { COPY };
+                        window_pad::button(ui, ("copy", row.design), view.shelf.free, false, egui::Button::new(words));
                     }
                     Copies::Offered { blocked } => {
-                        if ui.add_enabled(blocked.is_none(), egui::Button::new(COPY)).clicked() {
+                        if window_pad::button(ui, ("copy", row.design), view.shelf.free, blocked.is_none(), egui::Button::new(COPY)) {
                             *outcome = ShelfOutcome::Copy(at);
                         }
                     }
                 }
-                if row.yours && asked != Some(row.design) && ui.button(TAKE_DOWN).clicked() {
-                    ui.data_mut(|d| d.insert_temp(asked_id, Some(row.design)));
+                if row.yours
+                    && asked != Some(row.design)
+                    && window_pad::button(ui, ("take down", row.design), (), true, egui::Button::new(TAKE_DOWN))
+                {
+                    ui.data_mut(|d| d.insert_temp(asked_id, Some((row.design, pass))));
                 }
             });
             if row.yours && asked == Some(row.design) {
                 ui.label(TAKE_DOWN_MEANS);
                 ui.horizontal_wrapped(|ui| {
-                    let now = ui.button(TAKE_DOWN_NOW).clicked();
+                    let now = window_pad::button(ui, ("take down now", row.design), (), true, egui::Button::new(TAKE_DOWN_NOW));
                     if now {
                         *outcome = ShelfOutcome::TakeDown(at);
                     }
-                    if ui.button(KEEP).clicked() || now {
-                        ui.data_mut(|d| d.insert_temp(asked_id, None::<[u8; 32]>));
+                    if window_pad::button(ui, ("keep", row.design), (), true, egui::Button::new(KEEP)) || now {
+                        ui.data_mut(|d| d.insert_temp(asked_id, None::<([u8; 32], u64)>));
                     }
                 });
             }
@@ -170,7 +181,8 @@ fn draw_own(ui: &mut egui::Ui, view: &View<'_>, outcome: &mut ShelfOutcome) {
         ui.push_id(own.slot, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.label(&own.name);
-                if ui.add_enabled(!view.leaving, egui::Button::new(if view.leaving { LEAVING } else { LEAVE })).clicked() {
+                let words = if view.leaving { LEAVING } else { LEAVE };
+                if window_pad::button(ui, ("leave", own.slot, own.mark), &own.name, !view.leaving, egui::Button::new(words)) {
                     *outcome = ShelfOutcome::Leave(own.slot);
                 }
             });

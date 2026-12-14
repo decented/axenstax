@@ -27,7 +27,8 @@ section give the detail. The Gas Works (§1) is built (S8a). The blimp (§2) is 
   present at a step). Nothing is self-reported.
 - **W13 [P]. No villager entity is required** for any step (J20). A solo player gets a "villager hand" allowance as
   a rule, and villagers are drawn doing it where they exist.
-- **W15 [O]. The Library needs a Keep.** It is the first feature that fully depends on a player's own always-on
+- **W15 [O]. The Library needs a world that stays on without its owner.** A Keep or an ordinary dedicated server
+  (widened from a Keep alone, 2026-12-14). It is the first feature that fully depends on a player's own always-on
   hardware (between-worlds spec, B25).
 - **W16 [P]. A Library holds what people choose to leave** (2026-12-13, the owner left the choice open with the ethos
   as the brief). This replaces "every Plan first drawn in the place is kept". Rules in §3.7a.
@@ -222,7 +223,8 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 - A member of a Town-stage place uses a **Foundation Stone** (block 389, shown to players as the **Cornerstone**,
   because "Foundation Stone" is the Construction Anchor's name; as built: 4 cobblestone round 1 Blueprint Paper,
   shaped, cobblestone standing for the stone bricks the game does not have) on the ground. The window lists the Works; picking one checks the `site` rule against the spot and shows why if it fails
-  ("It needs high ground." / "It needs clear ground round it.").
+  (the first that fails, with the Work's own measure, e.g. "It needs higher ground. The Cornerstone must be at least 12
+  blocks above the sea.").
 - The Work also appears as a row on every Site Board in the place ("Raise the Lighthouse", job id appended to
   `Job`), ticked by the authority when the Work completes, not by hand.
 - Cancelling: a member may break the Foundation Stone while the Work is in its first stage; later it refuses
@@ -236,10 +238,11 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
   marked, and, in a Build step, "Build the <stage>" (S9-4, §3.4 as built). The site rule (`works/site.rs`), for a stone at cell `s`
   with base `b = s.y`, a 13 x 13 footprint centred on `s` and a ring of the columns at Chebyshev distance 1 to 6
   outside it (456 columns), checked in this order, the first failure shown:
-  - high ground: `b >= SEA_LEVEL + 12` (else "It needs high ground.");
-  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above.");
+  - high ground: `b >= SEA_LEVEL + 12` (else "It needs higher ground. The Cornerstone must be at least 12 blocks above the sea.");
+  - room above: `b + 40 <= WORLD_HEIGHT - 1` (else "It needs room above. It stands 40 blocks tall and would pass the top of the world here.");
   - the place: the stone's column is in a standing Place ("A Great Work is begun in a place."), the seat is one of
-    its people ("Only people of this place can choose a Great Work."), the Place is a Town ("A Great Work is begun
+    its people ("Only people of this place can choose a Great Work. To join them, help here in different ways: build, plant, fill
+    the shelf or share a Feast."), the Place is a Town ("A Great Work is begun
     when the place is a Town."), the whole footprint is inside it ("The whole site must stand inside the place."), no
     Work of this Place (this incarnation) is under way ("This place is already raising a Great Work.") and this Work
     was never chosen in it ("This place has raised this Work already.");
@@ -247,7 +250,9 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
     in view.");
   - clear ground: every footprint cell in `b ..= b + 39` except `s` is air, a snow layer or a living plant that is
     neither solid nor a fluid (never water), and every ring column's topmost solid block is at `y <= b + 1` (else "It
-    needs clear ground round it.").
+    needs clear ground: 13 by 13 blocks with nothing on them, and 6 more all round with nothing over 2 blocks high.").
+  The measures are the definition's (`SiteRefusal::line_for`), and the window lists them for every Work before a choice
+  (`site::needs_line`).
   The check and the insert are one call on one borrow (`works::pick::pick`), with the field-69 reservation: a full
   table refuses "This world has no room to record another Work." The pick is made inside the seat's sign-in check
   (§3.5's participant rule): a sign-in that changed since the window opened refuses "You signed in as someone else.
@@ -302,7 +307,7 @@ ring), and `def::fits_world` asks it to lie inside the world's height and within
 | Step | What it asks | How the authority knows |
 |---|---|---|
 | `Build` | the stage's Plan stands, cell for cell | the construction anchor completing (crews raise it at §8 pace of the first spec; hand placement also counts: the stage is done when every cell matches) |
-| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
+| `Keystones` | `count` Keystone blocks set in the marked sockets, **each by a different player** | block authorship: a socket filled by an author who already filled one in this Work is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one."). The Keystone (block 390) is crafted by hand at a crafting table: as built, 4 cobblestone (for the stone bricks the game does not have) in two rows round any dye above and a diamond, an amethyst or a copper ingot below (never a Satori) |
 | `Grown` | at least `kinds` different living kinds over at least `cells` columns inside the footprint's garden ring, **grown since the stage began** | the place's eco scan (`bloom::kinds`), counting only cells whose top is living and not player-placed in its grown form (a planted sapling counts once it is a tree; a placed leaf block does not) |
 | `Raise` | `hands` different players present within 12 blocks of the raising point, all holding the use key on it inside the same 200-tick window | the authority collects `ItemAction::WorkRaise` per player; when the count is met the stage completes for everyone |
 
@@ -345,13 +350,14 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   this stage." when the place's crew raises it (`places::crews::boosted`), else "This stage is being built.".
   **Stop** ("Stop the build") belongs to the one who paid (S9-4 fix round, review major 2): it is shown, and
   accepted, only for the seat whose standing key is the anchor's recorded starter (`Authorship::starter`, saved
-  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats that are both the home credit are two
+  beside the anchor: `AuthorKey::Local(seat)` for a local seat, so two seats are two
   payers) and whose participant is the recorded `stage_starter` (so another person later at that seat is not the
   payer); anyone else reads "Only the one who started this build can stop it.". When a proven persona started the
   build (seat 0 with a live QR pairing or an answered challenge; the row's `stage_starter_proven`, S9-4 fix round 2,
   recheck major), Stop asks that the seat's persona proven **now** is that persona: a signed-out occupant of seat 0 is
   refused even when the home credit is bound to the starter's persona, at the window and at the commit, and a save
-  keeps it so. A build the home credit started keeps the seat rule above. A paid start whose anchor starter cannot be
+  keeps it so. A build the home credit started keeps the seat rule above, and a sofa seat (1 and up) stops what its
+  own seat paid for, also in a save from before it was a person of its own (the row then names `Home`). A paid start whose anchor starter cannot be
   recorded (the authorship key table is full, `Authorship::can_record`) is refused before anything is taken, with the
   generic line "Couldn't build that here.", so no build stands that nobody may Stop. A fork, an export, an archive
   import and a handover's copy drop the starter (`works::save::wash`, `neutralise`): in that copy nobody may Stop the
@@ -386,7 +392,8 @@ one Build step, which completes when the stage's Plan stands cell for cell, howe
   (every restore path ends in `works::save::reconcile`).
 - **Laid.** An accepted hand placement of a block that settles as the planned block of a Build cell of the current
   stage puts that cell into its placer's participant's `laid` entry (the local arm, `after_local_placement`, with the
-  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit; a joiner's accepted
+  persona a seat-0 commit hands, so an offline cached or unproven sign-in is the home credit, and every other local
+  seat lays as itself; a joiner's accepted
   edit, by its verified npub, never binding the home credit; a keyless joiner counts for nobody). The record is of
   **distinct cells that still hold what that person laid** (S9-4 fix round, review major 3): any later write to a
   Build cell (`World::set_block` → `cell_written`: a break, a blast, a piston, a stamp, another's placement) takes the
@@ -424,7 +431,7 @@ the cell:
 - **Judge, then commit.** A local seat's Keystone placement into an Open socket is judged before the item is taken,
   inside the seat's sign-in check (`judge_local`: the seat's key; an unbound home credit binds to a proven persona
   first, `keys::acting`): a participant who has set none, at a seat that has set none, sets it as `Person`; else,
-  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one.") with nothing taken,
+  with a villager hand ready, as `Hand`; else it is refused ("Someone else must set this one, or a villager's hand. A new day in a lively place can bring one.") with nothing taken,
   written or recorded. Last thing before the item is taken the arm asks `placement_refusal`, which re-checks the
   seat's sign-in against the judged one (S9-5 fix round, review blocker): a sign-in published since the judge (a
   native sign-in worker can publish at any moment) refuses the whole placement with the existing line "You signed in
@@ -438,7 +445,7 @@ the cell:
   placement, judged on the server as the joiner's verified npub before Mirror settles it or Strict stages it, and again
   right before the block is written; the setter is recorded right after, in the one shared world half of an edit, so
   the block and its setter land together or not at all. One each: a second Keystone from the same persona needs a ready
-  villager hand, else "Someone else must set this one." A set socket is refused, and a socket holding another block reads
+  villager hand, else "Someone else must set this one, or a villager's hand. A new day in a lively place can bring one." A set socket is refused, and a socket holding another block reads
   "Clear this socket." No seat record is kept for a joiner (`socket_seats` is this machine's seats only). A keyless
   joiner is refused before it takes anything ("Sign in to help raise it.").
   **Custody.** A refusal of a Cornerstone or a Keystone, for any reason, costs nothing: the server's copy was never
@@ -450,12 +457,10 @@ the cell:
   after it, or the home credit signed out): it may still use a ready villager hand. The seat is kept beside its socket
   (`socket_seats: (index, seat)`, field 69, at most one entry per Person socket, seat below 8): never shown or sent,
   dropped at every boundary (wash, handover), cleared when the step completes, and it goes with its setter (a Removed
-  Person Keystone frees its seat). Different local seats stay different people (accepted): on A's world, B proven at
-  seat 0 and the home credit at seat 1 set two Person Keystones. **The participant rule stays as S9-3 designed it:**
-  the home credit is ONE participant, and on a world whose owner has bound it (the owner signed in, proven, at seat 0)
-  it IS the owner's persona, so a Keystone set at any other local seat, or at seat 0 signed out, credits the owner
-  ("Set a keystone" names the owner) even when someone else is holding that seat's controller. (Owner-note
-  candidate.)
+  Person Keystone frees its seat). Different local seats are different people, signed in or not: two
+  people on one sofa set two Person Keystones (the participant rule, §3.5). Seat 0 signed out is the home credit, and
+  on a world whose owner has bound it (the owner signed in, proven, at seat 0) it IS the owner's persona, so a Keystone
+  set there credits the owner; one set at a sofa seat credits that seat, "a home player".
 - **Breaks.** A Survival break of a Keystone in a Set or Frozen socket is refused ("The keystones hold the work
   now."), for a local seat and on the server for a joiner. A Set Keystone holds during the step too (so a player
   cannot take back and re-spend a Keystone by hand); `/we` and a Creative break still remove it, and a hand it spent
@@ -481,7 +486,8 @@ the cell:
   every socket (each index below the Work's count) is Set: "Set a keystone" (deed 2) for each person who set one,
   never for a hand; the unspent hands go; a guest so named has lent the place a hand. Hands and setters are working
   figures. The window (S9-5 fix round, review minor) shows "Keystones set: n of 4." (a number about the Work), then
-  the rule "Each is set by a different person, or by a villager's hand once you have set one.", "A socket holds
+  the rule "Each is set by a different person, or by a villager's hand once you have set one. A new day in a lively place can
+  bring a hand.", "A socket holds
   something else. Clear this socket." when one does, and "A villager's hand is ready to set one beside yours." only
   when a hand is ready AND the viewing seat has set its own Keystone (its participant or its seat), so the hand is
   one it can use. (Wording: owner-note candidates.)
@@ -553,7 +559,8 @@ the cell:
   the authority reads its local, not server-simulated, players, a dedicated server has none); its seat's `Stamp::at`
   still the one it was taken under; and it belongs to the step current now (stage, step and the tick it began: every
   step change ends every hold). At most 8 holds a Work, one per participant, the participant recomputed at the beat
-  (so the home credit and its bound persona hold once).
+  (so the home credit and its bound persona hold once, and each sofa seat holds for itself, once however often it
+  lets go and holds again).
 - **The step completes** when distinct counted participants plus `hands_ready` reach `hands`, with at least one real
   holder. `hands_used_raise` records the hands used (`hands - holders`, at most those ready).
 - **Two sizes** (`raise::size_of`): full when distinct participants among the Keystone `Person` setters and the counted
@@ -609,14 +616,15 @@ replaced that with two sizes.)
 - A definition gives both gift sizes (`gift_lesser`, `gift_full`); `works_lint` fails a Work that lacks either.
 - `hands` in a definition may not exceed 8.
 - **The participant rule (as built, Tier 3 S9-3, `works/keys.rs`).** A local seat acts as `Npub` of its proven
-  persona (seat 0 signed in, proven) or as `Home` (any local seat without one); a joiner acts as `Npub` of its verified
+  persona (seat 0 signed in, proven), as `Home` (seat 0 without one) or as `Seat(n)` (every other local seat, see
+  "A sofa seat is a person" below); a joiner acts as `Npub` of its verified
   persona. `participant(work, key)` resolves `Home` to `home_as` when it is bound, so on an owned world seat 0
-  signed in as the owner and seat 1 are one participant once `home_as` is bound to the owner; `Someone` (a carried
-  home credit) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
+  signed in as the owner and seat 0 signed out are one participant once `home_as` is bound to the owner; `Someone` (a
+  carried home credit or sofa seat) is nobody. `home_as` and every name in a deed come only from a persona **proven** at that moment:
   seat 0's persona as `persona_bound::proven_persona` reads it (a live QR pairing or an answered challenge) inside
   the pick's commit (`persona_bound::commit_at`, under the publication's lock and the stamp's generation). An
-  offline cached identity, an unproven pasted pairing, seat 0 signed out and every other local seat count as no
-  persona: that seat plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
+  offline cached identity, an unproven pasted pairing and seat 0 signed out count as no
+  persona: seat 0 then plays as `Home`. A pick sets `home_as` to the picking persona when it is proven and the world
   has no saved owner or that persona **is** the saved owner (`WorldMeta.owner_pubkey`, `works::keys::home_for`);
   otherwise it leaves `home_as` unbound, so "Chose it" is `Home` (which names no one) or the proven persona itself.
   The saved owner is never bound on its own (owner-path fix: a world's first save claims whatever key is published,
@@ -630,6 +638,28 @@ replaced that with two sizes.)
   is recorded once, for the participant. The persona is read with its sign-in generation in one read
   (`persona_bound::Stamp::at`) and the commit re-checks that binding (`persona_bound::commit_at`), so a sign-in
   between the window's check and the write refuses the pick.
+- **A sofa seat is a person (as built, 2026-12-14).** Two people on one sofa are two people for everything a Work
+  counts: Keystones, the Raise, Laid, choosing, the garden, thanks and Ribbons. Until then every local seat but a
+  signed-in seat 0 was the one home credit, so two people side by side could only ever raise a lesser Work, and the
+  second read "Someone else must set this one.".
+  - **The key.** `WorkKey::Seat(n)`, n 1 to 7 (`keys::local`). Seat 0 is unchanged: it is the home credit and binds to
+    the owner's persona as above, so the owner signed out and then in, or joined from another machine with the same
+    persona, is still counted once. A `Seat` never binds to a persona.
+  - **It is the chair, not who sits in it.** It stays one participant when it changes hands, in a later step or a
+    later session: a second player at a seat that has set its Keystone, or given its thanks, has done so too. So
+    nobody is counted twice by swapping controllers at one seat. One person who plays at two seats counts as two, and
+    one person with a second controller can raise a full Work in their own world; that is accepted (it is their world,
+    and nothing is convertible). A player who leaves moves every later seat down one, as everywhere in split screen.
+  - **No name, no number.** It is "a home player", as the unbound home credit is, on every screen and to a joiner. The
+    picker for a thanks tells two of them apart only as "a home player (1)" and "(2)", the order on the list, the
+    people with names first.
+  - **Older saves.** A finished deed stays credited as it was. A Keystones step under way names the seat that set each
+    Person Keystone (`socket_seats`), so a sofa seat's goes back to that seat when the world opens
+    (`keys::seat_the_setters`), and the owner may then set one.
+  - **It never leaves the machine.** A fork, an export and an import drop it with every other person. A handover makes
+    it `Someone`, as the home credit; as several people are then one nobody, only their first thanks and its Ribbon go
+    along (`SavedWork::one_thanks_each`), and the receiver refuses a copy that still names a seat.
+  - **Not covered.** A visiting machine's second seat has no verified persona and still counts for nobody (§7).
 
 ### 3.6 Raising day
 When a `Raise` step completes: the Lamp (or the Work's final piece) is placed by the authority, every body present
@@ -648,7 +678,7 @@ A gift is a rule that holds while the Work stands and the place is alive.
 |---|---|---|
 | The Lighthouse (id 1), built first | Quiet nights reach further | full: the `safe` freedom covers the columns within 6 more chunks of the place's edge (21 x 21 in all) and the lamp is visible from 256 blocks (a beam drawn client-side). Lesser: 3 more chunks (15 x 15) and 128 blocks. A death in the halo keeps everything and returns the body at this place's Hearth (T §6.3) |
 | The Station (id 2) | The place becomes a junction | a world can hold one working Gate arch without it; a finished Station lets its place hold up to 4 more (lesser Work: 2 more). Specified in `2026-11-15-between-worlds-and-safeguarding.md` §5.1 |
-| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that lives on a Keep** (owner, 2026-11-15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library needs a Keep to stand on." |
+| The Library (id 3) | Drawings people leave for anyone | a shelf of Plans their makers chose to leave. Anyone admitted may take a copy, build it and adapt it, after the plaques and the maker have gone. Rules in §3.7a. **Offered only in a world that stays on without its owner**, on a Keep or a dedicated server (W15): a library has to be there when its owner is not. In any other world the Cornerstone's window shows it greyed with "A Library stands in a world that stays on when its owner is away. That means a Keep or a dedicated server." |
 | The Aqueduct (id 4) | Helps the next place | each neighbouring Place within 16 chunks has its Food `need` reduced by a quarter |
 
 #### 3.7a The Library's shelf (W16; built, "As built" at the end of §3.7 and here)
@@ -668,7 +698,7 @@ become the parent of a new drawing. The Library adds those two things. It takes 
 4. **No names and no numbers.** The shelf shows the drawing and its two-word name. It never shows who left it, how
    often it was copied or an order of popularity. There is no thanks button and no prompt to contribute.
 5. **The maker can take it down.** New copies stop. Copies already taken, buildings and later drawings stay with the
-   people who have them, and the window says so before the press. The Keep's owner can also remove a drawing, because
+   people who have them, and the window says so before the press. The world's owner can also remove a drawing, because
    it is their computer. Nobody else can, founders included.
 6. **Ideas travel and materials do not.** A copy carried to another world uses that world's blocks, prices and rules.
    No world looks up or lists another world's shelf.
@@ -676,14 +706,18 @@ become the parent of a new drawing. The Library adds those two things. It takes 
    usual 1 Blueprint Paper, and nothing can be added. Drawings never disappear because a place went quiet. If the
    Library is broken the shelf waits in the save for the next Library in that place.
 8. **Size.** A lesser Library holds 16 drawings and a full one 64, inside the world's existing share for kept Plans.
-   The bound protects the save file. Raising the lesser Work to a full one keeps the shelf.
+   The bound protects the save file. Raising the lesser Work to a full one keeps the shelf. One visitor's drawings may
+   fill half of a shelf (8 or 32), so there is always room for somebody else's. The player on the computer that keeps
+   the world is not held to that. Every shelf in a world together may hold half of its share for kept Plans, so plaques
+   and buildings always have room.
 9. **What is kept.** The washed body, the maker's mark and the parent hashes, in the same save as the press. A drawing
-   is on the shelf only after that save commits. An export keeps the drawings and drops every mark that names a maker.
+   is on the shelf only after that save commits. A save that commits and fails at a later step has still left it (or
+   taken it down), and the maker is told so. An export keeps the drawings and drops every mark that names a maker.
 
-**How a Keep knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
-keeps the secret (B §3.2). To leave a drawing the maker's game signs the Keep's fresh challenge with that secret, as
+**How the host knows the maker.** Every captured Plan has a key pair of its own, and only the persona who captured it
+keeps the secret (B §3.2). To leave a drawing the maker's game signs the host's fresh challenge with that secret, as
 "Show this is mine" does (`plan_claim`), under a message domain of its own so neither signature passes as the other.
-The Keep checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
+The host checks the signature, the persona it verified at the join, the design and the mark before it keeps anything.
 A copy does not carry the secret, so its holder cannot leave it. A Plan captured while signed out has no kept secret
 and cannot be left. Taking a drawing down asks for the same proof, or the persona recorded with the drawing.
 
@@ -711,8 +745,8 @@ windows, a roof; Build), **Clock tower** (a 5 x 5 tower on the roof, glass east 
 sockets north and south at Work layer 11), **Clock room** (a floor, the lamp's plinth, a glass room, a roof and a finial;
 Build, then **Raise 2**). The lamp (the hand Lantern) is set at `[0, 18, 0]`, the plaque at `[0, 1, 4]` inside the hall. The
 stage Plans are made by `works::station_gen` (`#[ignore] regenerate_station_plans`) and pinned by
-`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line still reads
-"It needs high ground.") and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
+`the_station_plans_match_their_generator`. Site: the Town rule of §3.3 with `min_height_above_sea` 2 (its line gives that
+measure) and the same clear ring. Gift: kind **`Junction`**, `extra_arches` 4 (full) and 2 (lesser); the
 `GiftDef` numbers a kind does not use default to 0, and only a `QuietNights` gift builds a halo (`raise::extra_chunks`,
 `places_client::halo_reach`), so the Station gives its place no wider quiet nights. The rule itself is B §5 "As built
 (S12b)". No save or wire change: a raised Station is a field-69 row like the Lighthouse's.
@@ -727,7 +761,26 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   design hash, the world session, the Place and its incarnation, and the persona. A wrong answer uses the nonce up.
   A persona has one challenge open at a time. The place, the Library and the shelf are judged again at the answer.
 - **The save.** `proof::leave` holds the drawing back, the caller saves in the same tick, then `settle` puts it on
-  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed.
+  the shelf or `withdraw` removes it. `put_back` undoes a take-down whose save failed. Both go by what is on disk
+  (`save_failure::SaveFailure`): a save has failed only if the next open would not find it. A directory sync or a
+  joiner's record that fails after the commit is logged, and the next save finishes it.
+- **The limits** (2026-12-14, `library_shelf/limits.rs`). Each is asked when a drawing is left, both before the
+  challenge and at the answer. None is asked of a save, an import or a handover, so a world past one keeps every
+  drawing it has.
+  - *Half a shelf for one visitor.* Counted by the persona recorded with each drawing. A local seat passes
+    (`Leaver::Here`); whoever joins does not, a paired operator included. The window says so before the press, without
+    a number: "The rest of this shelf is kept for other people's drawings. Take one of yours down to leave another."
+  - *Half of the keep's share for all shelves.* 6 MiB of the 12. Every body a shelf names counts, once, **whether or not
+    a plaque names it too**. Counting only the bodies no plaque names would let the total pass half later, when the
+    plaques come down. A body already on another shelf adds nothing.
+  - *One block at a spot.* A drawing with two blocks at one position, or more blocks than its box has positions, is
+    refused by the shelf alone. `plan_wash::is_sound` still allows it, because two shipped Plans are like that. No
+    capture is.
+  - *Marks.* A drawing from elsewhere brings a row to `plan_marks`. A new row is refused once the two Plan tables, which
+    share one 2 MiB cap, are past three quarters of it, so a capture made in the world still gets its mark. Taking a
+    drawing down leaves its row, because copies people hold are vouched for by it.
+- **Known limits.** A person with several personas has a half with each. A row in `plan_marks` is never freed, so a
+  world past three quarters takes drawings captured in it, and ones it has met, and no others.
 - **The parent right.** A Library copy carries `PlanLicense::LibraryCopy` in the licence field no window shows.
   `PlanData::may_be_parent` is a Master or a Library copy. Everything else still asks for a Master, so a Library
   copy is never sold as one and never left on a shelf. A building made from it is washed as any other, so that
@@ -749,19 +802,22 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   drawing for its body. The host judges the whole of it again at the take. The licence is not sent: the client asked a
   shelf, so it marks what arrives as a Library copy. It may then be the parent of a capture.
 - **Leaving** lists only the Masters in the bag that this persona drew on this computer, with rule 1's words above the
-  buttons, and nothing while the place is quiet or the shelf is full. The body goes up, the host sends its challenge, and
+  buttons, and nothing while the place is quiet, the shelf is full or their half of it is. The body goes up, the host sends its challenge, and
   the maker's game signs only if the act, design, mark and persona are the ones it chose. The host saves the world before
-  it says "Your drawing is on the shelf." A save that fails leaves no row, no body and no mark.
+  it says "Your drawing is on the shelf." A save that changes nothing leaves no row, no body and no mark.
 - **Taking down** asks twice, with rule 5's words before the second press. A failed save puts the drawing back.
-- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. On a dedicated
-  server the paired operator can. **A Keep is started without knowing whose it is**, so there the owner opens the world
-  on their own computer, or pairs. Nothing on the wire says who the owner is.
+- **The owner.** At a local seat the world's first player is its owner and can take any drawing down. **A server that
+  stays on does not know its owner in play today.** A Keep is started without being told whose it is. A dedicated server
+  knows its paired operator, but grants them anything only over a join bound to its channel, and it takes WebSocket joins,
+  which have no such binding (Spec 08 §9.0.5). So there only the maker takes a drawing down in play, and the owner opens
+  the world on their own computer. Nothing on the wire says who the owner is.
 - **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
   Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
   "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
   leaves nothing.
-- **Where the host's own client saves the world** (a Library raised on a Keep and then opened at home with visitors), a
-  visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on its Keep." A drawing taken down
+- **Where the host's own client saves the world** (a Library raised on a Keep or a dedicated server and then opened at home with
+  visitors), a visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on a Keep or a dedicated
+  server." A drawing taken down
   there by its maker is saved with everything else at the next save.
 - **Known limit.** The Plan comparison window still asks for a Master, so it does not compare a building with a Library
   copy.
@@ -780,15 +836,18 @@ the shelf's window are §3.7a's.
 - **Where the shelf is read.** The plaque is set at `[0, 1, -3]`, on a lectern in front of the north window, the first
   thing seen from the door. `works::library_gen` makes the Plans (`#[ignore] regenerate_library_plans`), and its tests walk
   a visitor in.
-- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_keep`. The lint allows `needs_keep` on the Library
+- **Site.** `min_height_above_sea` 2, `clear_radius` 3 and `site.needs_always_on`. The lint allows `needs_always_on` on the Library
   alone, because the refusal names it.
-- **On a Keep.** Only the server a Keep runs (`--keep-world`, `HostedServer::start_keep_world`) marks its world
-  (`Works::on_keep`). The mark is never saved or sent. `site::check` asks first, so `works::pick`, the local window and the
-  joined one (packet 85's `choices`) all answer "A Library needs a Keep to stand on." A guest is told that too, not to sign
-  in, which would not help.
-- **The same world opened elsewhere.** Only beginning a Library asks for a Keep. One under way goes on and one raised
-  stands, with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone there, another
-  cannot be begun until the world is back on a Keep.
+- **In a world that stays on.** A server that owns its world and has no local seat marks it (`Works::always_on`, set in
+  `HostedServer::start_inner` by `stays_on_without_its_owner`): a Keep's (`--keep-world`) and a dedicated one. These are
+  also the servers that save their own world, so a visitor can leave a drawing on either. A lending host, `--solo-hosted`,
+  a `--no-lend` host and the browser never mark it. The mark is never saved or sent. `site::check` asks first, so
+  `works::pick`, the local window and the joined one (packet 85's `choices`) all answer "A Library stands in a world that
+  stays on when its owner is away. That means a Keep or a dedicated server." A guest is told that too, not to sign in,
+  which would not help.
+- **The same world opened elsewhere.** Only beginning a Library asks this. One under way goes on and one raised stands,
+  with its shelf, wherever the world is opened; nothing is removed. If it loses its Cornerstone in an ordinary game,
+  another cannot be begun until the world is back on a server that stays on.
 - **The shelf's room.** Gift kind **`Shelf`**, `drawings` 16 (lesser) and 64 (full). `works::library::standing(world,
   place)` gives `Shelf { capacity, alive }` for the Library that stands, and `None` when none does. A quiet place changes
   only `alive` (rule 7). `None` is never a reason to drop a kept drawing: the Library may be broken, or its Cornerstone's
@@ -852,15 +911,15 @@ they read the plaque, thank, hang Ribbons and leave garlands through packet 85 a
 - **No stored names.** Field 69 keeps `Thanks { from, to, part, day }` and Ribbon rows `(cell, giver)`: keys only
   (`field_69_holds_no_name`). Every name is drawn at display by one resolver, `works::names::label`: an npub is its
   live roster name, else its Place member or pending row's `last_name`, else "a traveller"; the unbound home credit
-  is "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
+  and a sofa seat are each "a home player"; a carried one "someone who was here". A seat's own label ("Player 2") is never used. A Ribbon's
   window therefore shows the giver's name as it is now, not as it was on the day (the design text above said "as it
   was that day"; changed so no name is stored).
 - **The plaque** (`view_body`, the one body both routes will use): the Work's name, "Raised on day N." and a size
   line; "A work of the old builders"; a lesser Work adds "<chooser> and the hands of the village"; then one line per
   deed kind ("Laid the <stage>" one per stage), names in deed order, a person once a line, at most 16 names and then
   "and others". A washed Work (no deeds) reads "Raised by the people of this place." and names nobody.
-- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** (an npub) on the
-  list (never itself, never the unbound home credit or `Someone`), for one **part**: a stage of the Work ("the
+- **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** on the
+  list, a home player among them (never itself, never `Someone`), for one **part**: a stage of the Work ("the
   footing", "the tower", "the garden", "the lamp room"; the design's deed-kind parts such as "the winch" are not
   offered). Final. Committed inside the seat's sign-in check against the row and `rev` the window opened on (refused
   "The plaque changed. Open it again." or "You signed in as someone else. Open it again."), and only if it fits field
@@ -893,9 +952,9 @@ hands, `sockets` (`Setter::Person(WorkKey)`, `Hand`, `Washed`), `socket_seats` (
 local seat)` beside each Person socket set at a local seat, at most eight entries, a seat below 8; this machine's
 own, never shown or sent, dropped by the wash and the handover's copy), the working figures `laid` (per person the cells laid, at most 32, since the S9-4
 fix round), `planted`, `grown` (never shown, never sent, not a score), `deeds`, `thanks` (no `from_name`), `ribbons` and `raisings`. Persons are `WorkKey`s
-(`Npub`, `Home`, `Someone`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
+(`Npub`, `Home`, `Someone`, `Seat`), never an `AuthorKey` or a name. A fork, an export and an archive import wash the field
 (setters become `Washed`; deeds, thanks, Ribbons, `home_as`, the starter and the figures go; an export writes Ribbon
-blocks as AIR); a handover's copy keeps npubs and makes `Home` into `Someone`. Not built in S9-2: the plaque view (a
+blocks as AIR); a handover's copy keeps npubs and makes `Home` and `Seat` into `Someone`. Not built in S9-2: the plaque view (a
 washed Work is meant to read "Raised by the people of this place.", S9-8) and garlands, which have no saved field at
 all (owner call 3: a runtime set for the session, S9-8). Opening a washed world restores its rows and shows nothing
 of them yet. The design text below is kept as written.
@@ -1051,7 +1110,8 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
 - **The joined wire (S9-9).** `PlaceView.works: [Option<WorkView>; 4]` (by Work id − 1: the stone, a state code,
   per-viewer flags; no name, key, count or progress); packet 85 (`WorkRequest` with a fresh `opening` at each
   open, `WorkReply` with labels only, at most 8 KiB, only to the asker, refreshed at most once per 20 ticks per
-  seat); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
+  seat; of the windows a seat opens in one tick the first 4 are read and the rest are answered with no body,
+  `works_wire::OPENS_PER_TICK`, because a stone's window prices a whole stage); `ItemAction::Work { stone, opening, op }` with `RaiseHold`, `RaiseLetGo`, `Thank`, `ThankWork`,
   `HangRibbon` served, `Pick` and `BuildStage` served since protocol 121 (`NotYet` until then, and still on a sleeping
   host), and `RaiseAgain` refused (`NotAgain`); a joined hold is
   bound to the connection's visit and lapses 200 ticks after its last refresh (the client refreshes every 100);
@@ -1063,5 +1123,6 @@ Built on branch `tier3-s9` (S9-1 to S9-9, December 2026), awaiting merge. The de
 - **S9 merge review**: a leave releases its holds, the raising-day reach from the stone, the plaque's page turns at
   each opening, the toast by the op sent, the privacy and safety copy names the Ribbon: §7 and §5.
 - **What a joiner does and does not do**: §7.
+- **Each local seat is a person** (2026-12-14, after S9): §3.5 "A sofa seat is a person".
 - **Not built**: §7 ("Not drawn", "Not built in S9").
 

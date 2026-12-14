@@ -394,6 +394,28 @@ fn lobby_finishes_a_second_interruption_during_rollback_before_editing_meta() {
     assert_eq!(save::try_load_world_meta("w").unwrap().display_name, "Now edited");
 }
 
+/// A world's first save of any kind is an automatic one, cut short. Undone, there is nothing to
+/// open, so no card; committed, the world is listed.
+#[test]
+fn an_interrupted_first_autosave_is_listed_only_once_it_committed() {
+    for (cut, listed) in [(Cut::Prepared, false), (Cut::Data, false), (Cut::Meta, false), (Cut::Committed, true)] {
+        let _guard = save::WorldsRootGuard::new("undo-first-autosave");
+        let root = save::world_dir("w");
+        save::save_world_meta("w", &save::WorldMeta::new("w")).unwrap();
+        let mut w = World::new();
+        w.set_block(1, 65, 1, block::STONE);
+        CUT.set(Some(cut));
+        let result = write_as("w", &w, Target::Autosave);
+        CUT.set(None);
+        assert!(result.unwrap_err().contains("interrupted"), "{cut:?}");
+        assert_eq!(save::list_world_entries().len(), usize::from(listed), "{cut:?}");
+        assert!(!pending(&root).unwrap() && root.join("world_meta.json").is_file(), "{cut:?}");
+        write_as("w", &w, Target::Autosave).unwrap();
+        assert_eq!(save::list_world_entries().len(), 1, "{cut:?}");
+        assert_eq!(loaded("w", Target::Autosave).get_block(1, 65, 1), block::STONE);
+    }
+}
+
 fn wide(w: &mut World, sections: i32, block: u16) {
     for i in 0..sections {
         w.set_block(i * 16 + 3, 65, 3, block);
@@ -527,4 +549,24 @@ fn a_dedicated_save_shares_one_wait_between_changes_scattered_over_a_large_world
         waits
     };
     assert_eq!(waits(BATCH as i32), waits(1));
+}
+
+/// A console's export holds the world's save lock while it reads. An autosave comes round again, so it fails at once;
+/// the save a server makes as it stops waits for the export to finish.
+#[test]
+fn a_stopping_servers_last_save_waits_for_whoever_is_reading_the_world() {
+    let _g = save::WorldsRootGuard::new("last-save-waits");
+    let mut w = previous("w");
+    edit(&mut w);
+    let held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("nobody is saving");
+    assert!(write_as("w", &w, Target::Dedicated).unwrap_err().contains("world save in progress"));
+    let reader = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        drop(held);
+    });
+    last_save(|| write_as("w", &w, Target::Dedicated)).expect("saved once the reader let go");
+    reader.join().unwrap();
+    assert_eq!(loaded("w", Target::Dedicated).total_ticks, w.total_ticks);
+    let _held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("let go again");
+    assert!(write_as("w", &w, Target::Dedicated).is_err(), "and only that one save waits");
 }

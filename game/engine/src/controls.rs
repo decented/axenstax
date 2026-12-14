@@ -361,7 +361,8 @@ pub fn show_controls_card(
                         "Break tall grass for food crops. Hoe dirt or grass, sow on top and harvest when ripe. The soil underneath is ready to sow again.",
                         "For a kitchen, put food in a chest beside a furnace, oven or campfire. Bring pairs of cows, sheep, pigs or chickens to help turn Wild into Camp.",
                         "Walk an animal on a Lead. With the animal close, use an empty hand on a fence post to tie it, or on the animal to release it.",
-                        "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone and Iron.",
+                        "Check the Hearth as your settlement grows. Food comes first, followed by Wood, Stone, Iron and Air.",
+                        "With plenty of all five, your settlement is a Town. Its people can raise a Great Work, beginning with a Cornerstone on open ground.",
                     ] {
                         ui.label(RichText::new(line).size(size(15.0)));
                     }

@@ -518,7 +518,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         ("save.rs", save_rs, "write_world_folder"),
         ("save.rs", save_rs, "autosave_world_with"),
         ("save.rs", save_rs, "write_first_save"),
-        ("server.rs", server_rs, "try_save_returning"),
+        ("server.rs", server_rs, "try_save_sorted"),
         ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
@@ -545,7 +545,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let periodic = &game_loop_rs[start..end];
     assert!(periodic.contains("self.autosave_live_world()"));
     assert!(!periodic.contains("save_with_joiners("));
-    for (entry, kind) in [("save_live_world", "Manual"), ("autosave_live_world", "Autosave")] {
+    for (entry, kind) in [("save_live_world_sorted", "Manual"), ("autosave_live_world", "Autosave")] {
         let b = body(world_exit_rs, entry);
         assert!(b.contains(&format!("self.write_native_save(NativeSave::{kind})")), "{entry}: no shared writer");
         assert!(!b.contains("save_with_joiners("), "{entry}: bypassed the shared preflight");

@@ -26,6 +26,8 @@ use crate::works_wire::{Shelf, WorkBody, WorkItemOp, WorkTarget};
 use crate::world::World;
 use std::path::PathBuf;
 
+mod limits;
+
 const AT: Cell = fx::STONE;
 
 /// A lively Town with a raised Library of `size`, and the cell of its plaque.
@@ -33,9 +35,9 @@ fn with_library(size: u8) -> (World, Cell) {
     let mut w = World::new();
     w.pace = 2;
     fx::site_at(&mut w, AT, fx::PLACE);
-    w.works.set_on_keep();
+    w.works.set_always_on();
     let request = pick::Request { id: def::LIBRARY, stone: AT, owner: None, tick: 400, day: 3 };
-    let row = pick::pick(&mut w, &crate::block::BlockRegistry::new(), &fx::actor(1, None), &request).expect("chosen on a Keep");
+    let row = pick::pick(&mut w, &crate::block::BlockRegistry::new(), &fx::actor(1, None), &request).expect("chosen in a world that stays on");
     let stages = u8::try_from(def::work(def::LIBRARY).unwrap().stages.len()).unwrap();
     assert!(w.works.grow(row, |r| {
         (r.stage, r.step, r.size, r.finished_day) = (stages - 1, 0, size, Some(9));
@@ -512,11 +514,14 @@ fn a_full_shelf_takes_no_more_until_one_comes_down() {
     let hs = &mut s.j.hs.server;
     let library = crate::works::library::at_plaque(&hs.world, plaque).unwrap();
     let mut first = None;
+    let another = persona();
     for i in 0..shelf::LESSER_DRAWINGS {
+        // Half of them are somebody else's: no visitor's own may fill more.
+        let who = Owner::Persona(if i % 2 == 0 { key } else { another });
         let top = [block::STONE, block::DIRT, block::OAK_PLANKS, block::GLASS][i % 4];
         // Each its own shape: the row grows longer every fourth time.
-        let plan = crate::test_integration::plan_tables::capture_row(&mut hs.world, 100 + 20 * i as i32, 2 + (i / 4) as i32, top, &dir, Owner::Persona(key));
-        let left = proof::leave_as_local_seat(&mut hs.world, &hs.ecs, &library, &dir, Owner::Persona(key), &plan).expect("room");
+        let plan = crate::test_integration::plan_tables::capture_row(&mut hs.world, 100 + 20 * i as i32, 2 + (i / 4) as i32, top, &dir, who);
+        let left = proof::leave_as_local_seat(&mut hs.world, &hs.ecs, &library, &dir, who, &plan).expect("room");
         shelf::settle(&mut hs.world, left);
         first.get_or_insert(design_hash(&plan));
     }
@@ -654,6 +659,21 @@ fn join_another(s: &mut Seat, tag: usize) -> Another {
     let sp = &mut s.j.hs.server.players[joiner.slot];
     (sp.player.pos, sp.player.velocity, sp.player.on_ground) = (at, glam::Vec3::ZERO, true);
     Another { rc: joiner.rc, key, dir: root(&format!("joined-shelf-many-{tag}")), leaving: None, said: None }
+}
+
+/// A big world's save takes a while, so its shelves wait longer for the next one.
+#[test]
+fn a_slow_save_keeps_the_shelves_waiting_longer() {
+    use super::plan_upload::{PlanUploads, SHELF_SAVE_TICKS, shelf_wait};
+    let ms = std::time::Duration::from_millis;
+    assert_eq!(shelf_wait(ms(5)), SHELF_SAVE_TICKS);
+    assert_eq!(shelf_wait(ms(50)), SHELF_SAVE_TICKS);
+    assert_eq!(shelf_wait(ms(500)), 200);
+    let mut uploads = PlanUploads::default();
+    uploads.shelf_saved(100, ms(0));
+    uploads.shelf_save_took = ms(500);
+    assert!(!uploads.shelf_may_save(299));
+    assert!(uploads.shelf_may_save(300));
 }
 
 /// Every save a shelf asks for writes the world, so the whole server makes one in 20 ticks at most, however many ask.

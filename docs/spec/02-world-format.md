@@ -2484,7 +2484,8 @@ Mitigation:
   (audit 2026-09-27). `world_meta.json`, each `chunks/<cx>_<cy>_<cz>.chunk`, and the
   profile blobs (`profile/skins.blob`, `profile/wardrobe.blob`) are written tmp + rename.
   The native writer syncs `world.dat`, metadata, profile blobs and every changed
-  chunk in a later save. The first save stages its chunks separately (§8.4).
+  chunk, in a first save (§8.4), a later save and a fork alike. Syncing a folder
+  makes its names durable, never what its files hold.
   A write that replaces a file gives the temp
   file the replaced file's mode, and only when the two differ. If the mount refuses that
   change, a world save still goes ahead with a warning; a policy file's write
@@ -3195,7 +3196,18 @@ against the slice before allocating.
         own save and goes with a handover, so the maker can still take it down. An export, an import and a fork keep
         the drawings and drop `mark` and `maker`; only the world's owner can take those down.
       - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
-        save has succeeded. A refused save withdraws it. Open challenges are never saved.
+        save has succeeded. A refused save withdraws it. Open challenges are never saved. A save that returns an error
+        after its commit (a directory sync, a joiner's record) has succeeded for this purpose:
+        `save_failure::SaveFailure` tells the two apart by what is on disk, with no undo folder waiting and
+        `world.dat` the bytes this save wrote.
+      - **Limits are asked of new drawings only** (Spec W §3.7a "The limits"). Reading never drops a row for being past
+        one. `sound` checks each body once, however many rows name it.
+    - **Field 69's `WorkKey::Seat(u8)` (inside the unreleased revision 20, no bump, 2026-12-14).** Split-screen seats
+      1 to 7 are people of their own in a Great Work (Spec W §3.5). The value is appended as tag 3 (one `u32` tag and
+      one byte) after `Npub` 0, `Home` 1 and `Someone` 2, so every row an older footer wrote decodes byte for byte as
+      before and `ROW_RESERVE` does not move (an npub is the longer key). An older reader cannot decode it, which is
+      why it belongs to a footer no release has written. A seat outside 1 to 7 fails `check_row`. At a load,
+      `keys::seat_the_setters` gives a Person setter recorded beside a sofa seat in `socket_seats` back to that seat.
     - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
       `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
       the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
@@ -3254,7 +3266,7 @@ against the slice before allocating.
         `Vec<Cell>` of the stage's Build cells it laid and still stands in, ≤ 32 cells, a cell in one entry at most),
         `planted` (≤ 512), `grown` (≤ 456), then
         `deeds` (≤ 256), `thanks` (≤ 64, no name), `ribbons` (≤ 64) and `raisings` (≤ 4). The only identity is a `WorkKey`:
-        `Npub` (checked as a bech32 npub at every decode), `Home` or `Someone`. No name, no runtime key, no number about a
+        `Npub` (checked as a bech32 npub at every decode), `Home`, `Someone` or, since revision 20, `Seat(u8)` (below). No name, no runtime key, no number about a
         person. Then `spills` (S9-4 fix round): `SavedSpill { anchor: Cell, lock: Vec<(BlockId, u32)> }`, a stage build's
         lock waiting for the next machine sweep to spill it at its anchor (the stone broken, a restore that dropped the
         Work), at most 512 kinds in block-id order, each count above 0 and at most `MAX_SPILL_COUNT` (32,768, a stage
@@ -3314,7 +3326,7 @@ against the slice before allocating.
         is no byte-copy path), an export and an archive import wash the field: a `Person` setter becomes `Washed`;
         deeds, thanks, Ribbons, `home_as`, the starter and the working figures go; the Work, its progress, sizes, days,
         hands, filled sockets and raisings stay. An export also writes a Ribbon block as AIR and drops its meta; the
-        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` into `Someone` and drops `home_as`
+        owner's own archive keeps both. A handover's copy keeps npubs, makes `Home` and `Seat` into `Someone` (of their several thanks the first stays) and drops `home_as`
         and the figures; the receiver refuses a copy that still holds one, or a field past the cap or that does not read
         (no source sends either: `neutralise` drops a field it cannot read). A
         sleeping world (a `--no-lend` host) writes back what it loaded; a joined client's world writes none. The field
@@ -3522,9 +3534,8 @@ against the slice before allocating.
     not a newer build's), the other is opened instead: a damaged autosave folder
     is renamed to `autosave.corrupt-<ts>`, so neither the next autosave nor the
     leave-time `clear_autosave` can destroy it; a damaged `world.dat` newer than
-    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place (the lobby
-    lists only folders with a `world.dat`), because the session's next save
-    overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
+    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place, because the
+    session's next save overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
     copy the player got (an autosave recovery is announced too). If that rename or
     copy fails, or the other copy fails too, the world is refused. An autosave the world opened FROM is kept until a
     save lands (review 2026-10-06): it used to be deleted as soon as the world
@@ -3534,6 +3545,60 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **The console reads and replaces a world between saves** (2026-12-14,
+    `tools/sites/console/worlds.py`). An export holds the engine's save lock
+    (`.<folder>.lock`) while it reads the files and packs them after letting go. It waits up
+    to 10 seconds for a save. An autosave that meets the export fails and comes round again;
+    the save a server or Keep makes as it stops has no next time, so it waits for the lock for
+    up to 30 seconds (`save_transaction::last_save`). The export refuses (HTTP 409) a folder with an undo journal or a first
+    save's `chunks.new/` still to be published, as its files are not one whole save. It
+    never creates the lock file, which could end up owned by a user the engine can't share
+    it with. A publish makes every staged file and folder durable, swaps the folders under
+    the same lock, and drops the old copy only once the swap is durable; an error before that
+    puts the old world back. A swap cut short between its two renames leaves the world only
+    as `<folder>.bak`, which the next publish puts back first.
+  - **A published world goes in while no engine runs** (2026-12-14, up to 0.5.5 it did
+    not). The console swapped it in under the running server and then asked for a restart;
+    the server saved as it stopped, so its old `world.dat` and changed chunks landed in the
+    new world, and the old copy was already gone. The console now leaves the world whole and
+    durable as `<folder>.published`, and the dedicated server's `entrypoint.sh`
+    (`take_published`) puts it in between stopping one engine and starting the next. The
+    world it replaces, with its last save, stays as `<folder>.bak` until the next publish. A
+    start finishes a swap cut short between its two renames. The entrypoint says it does
+    this by writing `.identity/takes-published`; with an older server image the console still
+    swaps the folders itself, as above, and the old fault remains until the image is updated.
+  - **One process at a time has a world open** (2026-12-14, `world_session.rs`). Two copies
+    of the game, or the game and a dedicated server, on one folder each saved over the
+    other's changes. The game now takes an advisory lock on `.<folder>.session`, beside the
+    world's folder, before it opens a world of its own, and lets go once it has left it; the
+    dedicated server holds it until it exits. It is separate from `.<folder>.lock`, which a
+    save holds only while it writes. A world a Keep has run is held by the Keep's own
+    `.keep-world.lock` instead. A Keep that starts takes the session lock first and then its
+    own, so a game already in a world no Keep has run keeps it out. Both are only ever tried,
+    never waited for, and the session's is always taken before a save's. The operating system lets go when a process
+    ends, so a crash leaves nothing to clear up. A second copy is refused with *"This world
+    is open in another copy of the game, or on a server, on this device. Close it there
+    first, then try again."*; so is a delete, rename, fork or export from the lobby, and the
+    launch of a Trial whose arena it is. One process shares its own lock, so a session can
+    export its own world, and a `--no-lend` host's two servers are one holder. A joined
+    session opens no world and takes none. Where the folder can't be locked (read-only, or a
+    filesystem without locks) the game logs a warning and opens the world as before. Builds
+    before 0.6 take no such lock, so it can't keep one of them out.
+  - **A world whose only save is an autosave is a world like any other** (2026-12-14).
+    A crash in a world's first session, before its first save, leaves `autosave/` and no
+    `world.dat`. `open_world` always recovered one, but the lobby listed only folders
+    with a `world.dat`, so the player could not reach it and their work looked lost.
+    `save::world_record_in` now decides what makes a folder a world: its `world.dat`,
+    else a non-empty `autosave/world.dat`. The lobby list, "last played", the world's
+    info when its meta is missing or torn, and the export all use it. The lobby stamp
+    records which of the two is there, so rename, delete and fork check the same file
+    (`save_lobby.rs`). The world's page says *"Recovered from an automatic save."* until
+    it has a save. The fork of such a world is one too. A folder with neither save is
+    still not listed, nor is one holding `handover/` records without a `world.dat`, and
+    the Workshop and the Trial arenas stay hidden. Listing finishes an interrupted save
+    first: undoing a world's first autosave leaves nothing to open, so it is not listed.
+    The dedicated server still refuses such a folder, as above; opening the world once in
+    the game and saving it makes it servable.
   - **A save never deletes a chunk file it didn't read or write.** `World` tracks the
     coordinates whose `.chunk` file this session read in (`chunks/` or
     `autosave/chunks/`) or wrote (`note_disk_chunk`). Only these coordinates can
@@ -3583,7 +3648,7 @@ against the slice before allocating.
     - `write_world_folder` (the imports), `autosave_world_with` (`autosave/`) and
       `write_first_save` (checked again on its own, as the server's first save calls
       it directly);
-    - `GameServer::try_save_returning` (the dedicated server, first save included;
+    - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
     - `personal_adapter::write_world_snapshot` (the selected-player snapshot);
@@ -3692,25 +3757,44 @@ against the slice before allocating.
     holes — and writing `world.dat` first (the previous rule) still left holes. The
     order now:
     1. every non-empty chunk is written into `chunks.new/` (one left by an earlier
-       first save cut short is cleared first — it was never committed), then one
-       directory fsync;
-    2. `world.dat` is written atomically — the commit point — then
-       `world_dat_committed`: one directory fsync of the world folder (so the
-       rename in step 3 can never be durable without `world.dat`), the live
-       session's save drops the autosave (below), and the staged chunks are noted
-       as on disk (`note_disk_chunk`) — all before anything that can still fail.
-       Noted only after step 3 (the previous rule), a publish that failed (a
+       first save cut short is cleared first — it was never committed), up to 128
+       at a time: each group is written, made durable together
+       (`save::sync_staged`), then renamed. Then three folder syncs: `chunks.new/`,
+       the world folder, which names it, and the worlds folder, which names a new
+       world;
+    2. `world.dat` is written, given a modification time later than any
+       `autosave/world.dat` (`save_transaction::order_world_data`), made durable
+       and renamed — the commit point. The staged chunks are noted as on disk
+       (`note_disk_chunk`) at once, before anything that can still fail. Then
+       `world_dat_committed`: the world folder's sync (so the rename in step 3 can
+       never be durable without `world.dat`), and only after it the live session's
+       save drops the autosave (below). Noted only after step 3 (the previous rule), a publish that failed (a
        Windows antivirus lock on the rename) left the next save to publish them
        without knowing they were on disk, so a chunk mined out since came back;
     3. `chunks.new/` is renamed to `chunks/` (`publish_staged_chunks`): an empty
        `chunks/` is removed first, one holding anything else (a stray `.tmp`) is
        kept aside whole as `chunks.corrupt-<ts>`, and it never publishes over a
-       saved chunk.
+       saved chunk. The world folder is synced once more, and again after the world's
+       info is written.
 
-    A chunk that can't be written fails the save before `world.dat`. Cut short
-    before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
-    still new (`chunks.new/` does not count as saved), and the next save is a first
-    save again. Cut short after step 2, the next native load of `world.dat`
+    **Every sync in a first save returns its error** (2026-12-14). Until then the
+    chunk files were never synced, only their folder, and a failed folder sync was
+    logged and ignored — and then the live session's save deleted the autosave. A
+    power cut within about half a minute of a world's first save could leave
+    `world.dat` beside empty chunks, with the only good copy gone. An import and the
+    dedicated server's first save went the same way. Killing the process cannot show
+    this, as the kernel still holds the bytes, so the tests (`save_first_tests.rs`)
+    record the order of the syncs and renames and fail the syncs one at a time.
+    Where a folder can't be opened for a sync (Windows), `fsync::sync_dir` skips it,
+    as before; the files are synced everywhere.
+
+    A chunk that can't be written or synced fails the save before `world.dat`. Cut
+    short before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
+    still new, or still its autosave (`chunks.new/` does not count as saved), and the
+    next save is a first save again. A sync that fails after the rename of `world.dat`
+    reports the save as failed and keeps the autosave, which is the older copy: the
+    next open takes `world.dat`, finishes step 3 and then clears the autosave. Cut
+    short after step 2, the next native load of `world.dat`
     (`load_world`, after the decode) or the next save (`save_world`,
     `write_world_folder`, `GameServer::try_save`) finishes step 3
     (`finish_staged_first_save`), before anything is read or deleted; a
@@ -3724,6 +3808,13 @@ against the slice before allocating.
     every chunk boundary and just before the publish (`save::FIRST_SAVE_CUT`) and
     check that the folder is new or whole — and one lets the next SAVE, with no
     open in between, finish the publish and delete a chunk mined out since.
+  - **A fork is durable before it is reported done** (2026-12-14, `save::fork_world`).
+    Its chunks and player records are synced in the same groups and their folders
+    after them, then its info is written, then its saves (the autosave before
+    `world.dat`, each given its source's time before its sync), then the fork's folder
+    and the worlds folder are synced. `world.dat` goes in last, so a fork cut short is
+    a folder the lobby does not take for a world with holes in it. Any error, a failed
+    sync included, removes the part copy and is reported.
   - **A failed save is never silent (review 2026-10-06).** Pause → Save clears the
     crash-recovery autosave only once the save landed (it was cleared after a
     failed save too); any failed save shows *"Couldn't save: <reason>. Your last
@@ -3816,7 +3907,7 @@ against the slice before allocating.
     filesystems without hard links, copies of the replaced files.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
-    the lobby list (which shows only folders with a `world.dat` and hides the
+    the lobby list (which shows only folders with a save to open and hides the
     Workshop), so they can't write into the native Workshop, a chunks-only or
     autosave-only folder, or over a stray file; `write_unpacked_world` also refuses
     an existing folder outright. An import that fails part-way removes the folder
@@ -3828,8 +3919,7 @@ against the slice before allocating.
     is never written.
   - **Trial arenas** are planned from the disk BEFORE anything is wiped or written
     (`world_open::plan_arena_folder`, native): `world_open_refusal` first, then
-    `is_new_world` — anything saved counts, not just a folder the lobby lists
-    (one with a `world.dat`). A refused arena is neither wiped, re-created nor
+    `is_new_world` — anything saved counts, not just a folder the lobby lists. A refused arena is neither wiped, re-created nor
     entered. A Resume arena holding chunks but no `world.dat` is resumed (and so
     refused by the open, untouched) — it used to get a fresh meta written over its
     real one first; a Reuse arena in that state is wiped and regenerated instead of

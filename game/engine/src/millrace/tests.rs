@@ -67,6 +67,18 @@ fn only_the_create_choice_requests_a_crossing_once() {
     assert_eq!(configure_new(&mut meta, SpawnPref::Default), SpawnPref::Default);
 }
 
+/// The guide character stays out of the Crossing, so its signs say a Hearth is how to settle and what makes one. Each
+/// sign is whole: a longer text would be cut off without a word.
+#[test]
+fn the_signs_tell_a_newcomer_how_to_settle() {
+    let h = start();
+    let words = |at: Cell| h.world().sign_at(cell(at)).expect("a sign").text.replace('\n', " ");
+    let bothy = words(BOTHY_SIGN);
+    assert!(bothy.starts_with(NAME) && bothy.ends_with("To settle, craft a Hearth and Use it."), "{bothy}");
+    let quarry = words((12, 2, 14));
+    assert!(quarry.ends_with("8 round a campfire make a Hearth."), "{quarry}");
+}
+
 /// Stop at the loader's pregen boundary. Geography checks need the
 /// actual tree cover, shore and slopes before the first edit.
 fn generated() -> TestHost {
