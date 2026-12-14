@@ -161,6 +161,30 @@ work cycle passed 50 ms three times in each run, at the saves. A guest
 can still notice that pause. The full eight hours has not been repeated
 on this revision.
 
+## Overnight check of the whole Library build · 14 December 2026
+
+On `3c31139f` (save format 91, protocol 121), release build.
+
+**Stability and recovery.** The paced hosted run with ten guests was planned for
+eight hours and was stopped by choice after 4 hours 7 minutes (tick 296,400). It did
+not fail. All 247 saves succeeded, the saved sections were read back and verified at
+every 60th save, there were no panics, and peak memory settled at 298,548 KiB. It
+stopped before its closing checks, so it is not an eight-hour result.
+
+**Timing.** No tick ran late. A save took 76 ms at the median and 130 ms at the worst
+in the first 235. The last 12 reached 195 ms after other builds began on the same
+machine, so they say nothing about the game. Another project's network test ran beside
+the whole run at about 9% of one core.
+
+**The Millrace walk, once.** 600 seconds, worst frame 51.9 ms, P99 10.7 ms, none over
+100 ms, worst tick 43.2 ms. The three earlier runs had a worst frame of about 79 ms.
+
+**Graphics tests.** 43 of 47 passed. One failure is the known `--no-lend` limit. The
+other three led to fixes after this revision.
+
+The work merged after `3c31139f` changes saving, hosting and the Great Work windows, and
+has had no long run of its own.
+
 ## Saving after a large build
 
 A new opt-in test rebuilds whole sections and times the save. Compare
