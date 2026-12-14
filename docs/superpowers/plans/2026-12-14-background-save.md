@@ -204,7 +204,7 @@ every block and light write, so do it only if the measurement asks for it.
 *As built:* the measurement asked for it. Copying 2,000 sections took 10 to 16 ms, so `World` now holds
 its sections behind an `Arc` and the copy shares them.
 
-**Memory:** one copy at a time, at most 8,192 sections (about 105 MB, plus unused map space). A larger
+**Memory** (as planned; since the sections are shared the bound is 32,768): one copy at a time, at most 8,192 sections (about 105 MB, plus unused map space). A larger
 world saves on the game thread as now. The worker also holds `world.dat` (at most 64 MiB) and the rows.
 
 ## Tests

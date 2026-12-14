@@ -3948,7 +3948,8 @@ against the slice before allocating.
       crossed off, because the next save compares with the files themselves. A departed player's
       record is let go only once a save that holds it has landed. If a manual save is what finds
       the failure, only its own result is shown.
-    - *Memory.* One copy at a time, of at most 8,192 sections (`MOST_SECTIONS`), about 105 MB if all change.
+    - *Memory.* One copy at a time, sharing at most 32,768 sections (`MOST_SECTIONS`). Only a section that
+      changes while the save runs is copied, at 12.8 KB, so a few seconds of play copy a few hundred.
       Beside it the save holds `world.dat` (at most 64 MiB) and, on a host, at most 256 joiner
       records of 64 KiB, twice over. A world with more sections saves on the game thread, as before.
     - *The dedicated server.* Its periodic save (`GameServer::save_in_background`, every 60 seconds

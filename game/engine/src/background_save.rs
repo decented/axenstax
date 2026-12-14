@@ -29,10 +29,11 @@ use std::{
     thread::{Builder, JoinHandle},
 };
 
-/// The most sections copied for a save, at 12.8 KB each: about 105 MB. A larger
-/// world is saved on the game thread. Beside the copy a save holds `world.dat`
+/// The most sections a save shares with the world. Only one that changes while the
+/// save runs is copied, at 12.8 KB; were every one to change, about 420 MB. A larger
+/// world is saved on the game thread. Beside its sections a save holds `world.dat`
 /// (at most 64 MiB) and, on a host, at most 256 joiner records of 64 KiB, twice.
-pub(crate) const MOST_SECTIONS: usize = 8_192;
+pub(crate) const MOST_SECTIONS: usize = 32_768;
 
 /// One whole moment of the world, ready to write.
 pub(crate) struct Job {
