@@ -22,7 +22,7 @@ Download the latest release from **[Releases](https://github.com/decented/axenst
 | Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
 | Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
-**For 0.5.5 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
+**For 0.6.0 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
@@ -68,22 +68,49 @@ There are two ways to play:
 Both come from the same engine and the same codebase — the web build is a
 restricted subset, not a separate product.
 
-## In development · 0.6.0
+## What changes in 0.6.0
 
-**Keep a separate world for this build.** It uses protocol 121 and writes
-save format 91, including on the first autosave. The 0.5.5 build cannot open
-that save. Finish any handover on matching old versions first. Stop the
-game or server and back up the whole world folder before updating. In a
-browser, download a backup in the old version and close all old game tabs.
-See the [upgrade notes](docs/testing/millrace-upgrade.md).
+**Update every player and every server together, and copy your worlds first.**
+This version uses protocol 121 and save format 91. It can't play with 0.5.5
+or anything older, and 0.5.5 can't open a world that 0.6.0 has saved. An
+autosave counts as a save. Stop the game or server, copy the whole world
+folder and keep the copy until everyone has settled in. In a browser,
+download a backup from the old version and close its tabs. See the
+[upgrade notes](docs/testing/millrace-upgrade.md).
 
-Try [Millrace Crossing](docs/player-guide/millrace-crossing.md) in Survival.
-Build a narrow way home or leave room to fish below the broken span. Later,
-a Town can raise an [Aqueduct](docs/player-guide/great-works.md#the-aqueduct)
-that helps another settlement grow enough Food. The [two-evening
-review](docs/reviews/2026-12-12-valley.md) covers the work in progress.
+Plenty belongs to a place, and it gives people their time back. This version
+is about what they do with it.
 
-## What changes in 0.5.5
+- Start beside a river at [Millrace Crossing](docs/player-guide/millrace-crossing.md),
+  with a broken bridge, a mill that isn't running and a track that could go
+  two ways. It's a new kind of Survival world to choose, and none of it has
+  to be mended.
+- A Town can raise an [Aqueduct](docs/player-guide/great-works.md#the-aqueduct).
+  Its gift goes to the neighbours: other settlements within reach need less
+  Food to thrive.
+- A Town can raise a [Library](docs/player-guide/great-works.md#the-library),
+  in a world that runs on a dedicated server or a Keep. People choose which
+  of their own drawings to leave. Anyone who visits can copy one and build it
+  with their own world's blocks, or change it and draw something new. The
+  drawing travels. The materials don't.
+- Two people on one sofa can raise a full Great Work together, each with
+  a pad and a window of their own. A
+  [controller](docs/player-guide/controls.md#gamepad-controller) now works the
+  Cornerstone, Work Plaque, Library, Hearth and Gate Arch windows.
+- The Hearth and the Cornerstone say more about what a place is waiting for
+  and what ground a Great Work needs.
+- Larger guide text, less motion, captions for nearby sounds and left-handed
+  touch controls are in Settings. Trees turn with the seasons, and the sun
+  crosses the sky from east to west.
+
+Worlds are looked after better too. A power cut soon after a new world's
+first save can no longer lose its blocks. A world that only ever had an
+automatic save shows in the list. One world can't be open in two copies of
+the game at once. A world published from the operator console goes in while
+the server is stopped, so the old one can't be saved over it. Saves are quicker,
+although a large one can still cause a short pause.
+
+## What changed in 0.5.5
 
 Phones and 4:3 tablets get more room to play. The movement stick stays clear of
 the hand-swap box. All nine hotbar slots have a clear tap target. Double-tap
@@ -118,7 +145,7 @@ Plans remember block orientation, and the Railway Station Plan, books
 and signs give a place more ways to tell its story.
 
 See the [playtest sheet](docs/test-sheets/2026-12-12-protocol-120.md),
-[railway missions](docs/missions/latest.md) and [roadmap](docs/roadmap.md).
+[missions](docs/missions/latest.md) and [roadmap](docs/roadmap.md).
 
 ## Building it yourself
 

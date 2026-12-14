@@ -237,6 +237,8 @@ Use the plaque and press **Look at the drawings**. Each has a two-word name, and
 - **Take a copy** of any of them. It's free while the town is lively. Build it wherever you like, with that world's own
   blocks. If you change the building and capture it again, you can pick the copy as its starting point, and the new
   drawing is yours.
+  On a visit, the copy goes into the bag you have in that world. If you're signed in it's also kept in your folio, so at home
+  a [Drafting Table](build-schematics.md) can draw it again for 1 Blueprint Paper, under **Draw from your folio**.
 - **Leave it here** puts a drawing of your own on the shelf. Bring the **Master** of a building you captured while signed
   in on this computer. Read the line first: **"Anyone who comes here can copy this, build it and change it."** The
   Library waits until the world is saved, then says "Your drawing is on the shelf."

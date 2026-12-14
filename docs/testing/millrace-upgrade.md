@@ -1,6 +1,6 @@
-# Moving a world into the Millrace build
+# Moving a world to 0.6.0
 
-The 0.6.0 development build uses protocol 121 and save format 91. Builds 0.5.4 and 0.5.5 use
+Version 0.6.0 uses protocol 121 and save format 91. Builds 0.5.4 and 0.5.5 use
 protocol 120 and format 89. Keep the older installation and an untouched backup until the
 whole group has tested the move. **An autosave can make the world unreadable in the old game.**
 This applies even if nobody has chosen the Aqueduct yet.
