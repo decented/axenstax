@@ -45,6 +45,15 @@ One command gives 64 at most. Press **Tab** to finish an item name.
 | 5. The room full of ideas | A Town, a grown-up to start a server, and the tester signed in | 20 minutes of setup off camera, then one or two sittings |
 | Free play | Anything | As long as they like |
 
+**Co-host only: the first session.** Nobody has played this build yet, so start with the parts everybody will meet. Go in this order and stop whenever the tester has had enough.
+
+1. **Episode 1**, alone or with two on the sofa. Leave the world with **Save and Quit** once, open it again, and look for the bridge and the chest as they were left.
+2. **Episode 2**, in the same world. The wheel, the lamp and the cart are the things to watch.
+3. **A second player on the sofa**, any time. Both open a window at once, such as their bags, each with their own controller. Each pad should move only its own gold frame.
+4. **Free play**, whatever they fancy.
+
+Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those for another day. If the game closes by itself, or a world doesn't come back as it was left, stop there: write down what was happening and the time, leave that world alone and tell the grown-up. Never read this out as a list.
+
 **There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day. The bridge, the fields, the machines, the place's progress and a half-built Great Work are all saved with the world. A place holds still while nobody is in it, so nothing is lost by being away.
 
 **Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
