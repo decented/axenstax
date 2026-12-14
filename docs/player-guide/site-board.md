@@ -24,6 +24,8 @@ Any planks work, from any wood. In Creative mode the board is in the creative in
 - **Tick it off.** Each job has a tick for when it is done.
 - **Remove it.** Take a job off the board with **Remove**.
 
+**With a controller,** press **Y** to go to the jobs. The D-pad goes down the board and on to the jobs you can add. **A** ticks a job or adds one, and **X** takes one off. Press **Y** again to go back to reading.
+
 **Anyone can add, tick or remove a job.** There is no owner. Everyone in the world sees the same board, and the board is saved with the world.
 
 **What the place is short of.** If the board stands in a place, the rows above the jobs show what that place is short of, the same as the Hearth window does. An ask that still stands has an empty box. One that has just been met is ticked until the place is next counted. You cannot tick or remove these rows: the game does it. They are not jobs, and do not count towards the eight.

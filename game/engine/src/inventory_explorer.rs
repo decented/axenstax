@@ -10,7 +10,8 @@
 //! new content up automatically because it enumerates the registry +
 //! the MaterialId / ToolType / ToolMaterial enums at runtime.
 //!
-//! Opens from Explore or the B key. Back or Esc closes. Cursor releases while open;
+//! Opens from Explore, the B key or the controller's View menu. On a controller the D-pad goes
+//! down the list (left and right ten rows), LB and RB change the category and B closes it. Back or Esc closes. Cursor releases while open;
 //! gameplay input (movement / break / place) is suppressed.
 
 use crate::block::{BlockId, BlockRegistry, AIR};
@@ -67,6 +68,21 @@ impl ExplorerState {
             query: String::new(),
             category: None,
             focus_search_this_frame: true,
+        }
+    }
+
+    /// Opened from a controller: the search field does not take the keyboard, which may be another player's.
+    pub fn from_pad() -> Self {
+        Self { focus_search_this_frame: false, ..Self::new() }
+    }
+
+    fn turn_tab(&mut self, by: i8) {
+        use ExplorerCategory::*;
+        const TABS: [ExplorerCategory; 4] = [All, Blocks, Tools, Materials];
+        if by != 0 {
+            let at = TABS.iter().position(|&t| Some(t) == self.category).unwrap_or(0);
+            let to = TABS[(at + TABS.len()).saturating_add_signed(isize::from(by)) % TABS.len()];
+            self.category = (to != All).then_some(to);
         }
     }
 }
@@ -480,6 +496,10 @@ pub fn filter_entries<'a>(
 // §4 — egui draw
 // ============================================================================
 
+const PAD_HINT: &str = "D-pad to go down the list (left and right: ten at a time) · LB / RB for the next kind · B to close";
+const PAD_HINT_CREATIVE: &str =
+    "D-pad to choose (left and right: ten at a time) · A to add one to your bag · LB / RB for the next kind · B to close";
+
 /// Explore items with a shared search and category filter. Creative can
 /// request one item. Survival is read only and shows the number carried.
 pub fn draw_inventory_explorer(
@@ -493,8 +513,12 @@ pub fn draw_inventory_explorer(
     entries: &[ExplorerEntry],
 ) -> ExplorerOutcome {
     use crate::craft_ui::panel;
+    use crate::window_pad;
 
     let mut outcome = ExplorerOutcome::InProgress;
+    let pad = !window_pad::begin(ctx, player_index).is_empty();
+    let tab = window_pad::tab(ctx);
+    state.turn_tab(tab);
     let back = panel::show(
         ctx,
         viewport,
@@ -504,7 +528,11 @@ pub fn draw_inventory_explorer(
         egui::vec2(560.0, 660.0),
         |ui| {
             let reset = panel::search(ui, &mut state.query, "Search items", &mut state.focus_search_this_frame);
-            panel::scroll(ui, reset).show(ui, |ui| {
+            if pad {
+                ui.weak(if is_creative { PAD_HINT_CREATIVE } else { PAD_HINT });
+            }
+            panel::scroll(ui, reset || tab != 0).show(ui, |ui| {
+                window_pad::scroll(ui);
                 ui.horizontal_wrapped(|ui| {
                     for cat in [ExplorerCategory::All, ExplorerCategory::Blocks, ExplorerCategory::Tools, ExplorerCategory::Materials] {
                         let active = state.category.unwrap_or(ExplorerCategory::All) == cat;
@@ -521,7 +549,7 @@ pub fn draw_inventory_explorer(
                 };
                 ui.label(format!("{} of {} items. {hint}", filtered.len(), entries.len()));
                 for entry in filtered {
-                    ui.horizontal(|ui| {
+                    let row = ui.horizontal(|ui| {
                         let (icon, _) = ui.allocate_exact_size(egui::Vec2::splat(26.0), egui::Sense::hover());
                         if ui.is_rect_visible(icon) {
                             crate::inventory_art::paint(ui.painter(), icon, crate::inventory_art::item_key(&entry.item));
@@ -529,7 +557,7 @@ pub fn draw_inventory_explorer(
                         if is_creative {
                             let row = egui::Button::new(entry.label.as_str()).wrap()
                                 .min_size(egui::vec2(ui.available_width(), 44.0));
-                            if ui.add(row).clicked() {
+                            if window_pad::button(ui, entry.label.as_str(), (), true, row) {
                                 outcome = ExplorerOutcome::GiveToInventory(stack_for(&entry.item));
                             }
                         } else {
@@ -537,10 +565,14 @@ pub fn draw_inventory_explorer(
                             ui.add(egui::Label::new(format!("{}  ×{n}", entry.label)).wrap());
                         }
                     });
+                    if !is_creative {
+                        window_pad::row(ui, entry.label.as_str(), row.response.rect);
+                    }
                 }
             });
         },
     );
+    window_pad::end(ctx, player_index);
     if back { ExplorerOutcome::Closed } else { outcome }
 }
 

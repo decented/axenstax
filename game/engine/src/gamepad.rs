@@ -43,6 +43,8 @@ pub struct GamepadState {
     pub x_pressed: bool,
     pub y_pressed: bool,
     pub start_pressed: bool,
+    /// View on Xbox, Share or Create on PlayStation, minus on Switch: the seat's menu in play (`pad_menu`).
+    pub view_pressed: bool,
     pub(crate) lb_pressed: bool,
     pub(crate) rb_pressed: bool,
     /// Whether A (South) is currently held — separate from the per-frame
@@ -92,6 +94,7 @@ impl GamepadState {
             x_pressed: false,
             y_pressed: false,
             start_pressed: false,
+            view_pressed: false,
             lb_pressed: false,
             rb_pressed: false,
             a_held: false,
@@ -122,6 +125,7 @@ impl GamepadState {
         self.x_pressed = false;
         self.y_pressed = false;
         self.start_pressed = false;
+        self.view_pressed = false;
         self.lb_pressed = false;
         self.rb_pressed = false;
         self.l3_pressed = false;
@@ -231,6 +235,7 @@ pub(crate) fn apply_standard_button_press(state: &mut GamepadState, idx: usize) 
         3 => state.y_pressed = true,
         4 => state.lb_pressed = true,
         5 => state.rb_pressed = true,
+        8 => state.view_pressed = true,
         9 => state.start_pressed = true,
         10 => {
             state.l3_pressed = true;

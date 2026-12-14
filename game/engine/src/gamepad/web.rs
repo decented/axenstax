@@ -29,7 +29,7 @@ const MAX_BROWSER_SLOTS: usize = 4;
 ///
 /// References the W3C "standard" mapping table:
 /// 0=A, 1=B, 2=X (unused), 3=Y, 4=LB, 5=RB, 6=LT (analog), 7=RT (analog),
-/// 8=Back (unused), 9=Start, 10=L3, 11=R3 (unused), 12=DpadUp, 13=DpadDown,
+/// 8=View, 9=Start, 10=L3, 11=R3 (unused), 12=DpadUp, 13=DpadDown,
 /// 14=DpadLeft, 15=DpadRight.
 const NUM_TRACKED_BUTTONS: usize = 16;
 

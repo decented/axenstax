@@ -1,7 +1,8 @@
 //! Full-screen explorable map UI (#6). Opened with **M** outside the Workshop;
 //! shows the explored-tile composite centred on `MapScreen.centre`, zoomable
 //! (scroll / ± buttons) and pannable (drag), with waypoint markers + a side
-//! list (teleport-in-creative, remove, pin-the-centre). All world/state
+//! list (teleport-in-creative, remove, pin-the-centre). On player one's controller the left stick
+//! pans, LB and RB zoom and the D-pad goes between the side panel's buttons (`window_pad`). All world/state
 //! mutations are returned as [`MapActions`] and applied by the game loop, so this
 //! function stays a pure view over borrowed data.
 //!
@@ -9,6 +10,7 @@
 
 use crate::minimap::MAP_TEX_PX;
 use crate::waypoint::{Waypoint, WaypointKind};
+use crate::window_pad;
 
 /// Outcomes the map UI requests this frame; the game loop applies them against
 /// the live world / player / map state.
@@ -43,6 +45,15 @@ pub fn draw_map_screen(
         zoom_factor: 1.0,
         ..Default::default()
     };
+    let pad = !window_pad::begin(ctx, 0).is_empty();
+    match window_pad::tab(ctx) {
+        1.. => act.zoom_factor *= 0.8,
+        0 => {}
+        _ => act.zoom_factor *= 1.0 / 0.8,
+    }
+    // Half the map's width a second at any zoom. North (less z) is up.
+    let [right, up] = window_pad::pan(ctx).map(|v| v * bpp * MAP_TEX_PX as f32 * 0.5);
+    (act.pan.0, act.pan.1) = (right, -up);
     let ppp = ctx.pixels_per_point().max(1.0);
     let (sw, sh) = (screen_w_px / ppp, screen_h_px / ppp);
 
@@ -140,18 +151,18 @@ pub fn draw_map_screen(
                     ui.label(format!("Centre: {:.0}, {:.0}", centre.0, centre.1));
                     ui.label(format!("Zoom: {bpp:.1} blocks/px"));
                     ui.horizontal(|ui| {
-                        if ui.button("−").clicked() {
+                        if window_pad::button(ui, "out", (), true, egui::Button::new("−")) {
                             act.zoom_factor *= 1.0 / 0.8;
                         }
-                        if ui.button("+").clicked() {
+                        if window_pad::button(ui, "in", (), true, egui::Button::new("+")) {
                             act.zoom_factor *= 0.8;
                         }
-                        if ui.button("Recentre").clicked() {
+                        if window_pad::button(ui, "recentre", (), true, egui::Button::new("Recentre")) {
                             act.pan.0 = player_pos.x - centre.0;
                             act.pan.1 = player_pos.z - centre.1;
                         }
                     });
-                    if ui.button("📍 Pin map centre").clicked() {
+                    if window_pad::button(ui, "pin", (), true, egui::Button::new("📍 Pin map centre")) {
                         act.pin_here = true;
                     }
                     ui.separator();
@@ -159,6 +170,7 @@ pub fn draw_map_screen(
                     egui::ScrollArea::vertical()
                         .max_height((disp - 140.0).max(80.0))
                         .show(ui, |ui| {
+                            window_pad::scroll(ui);
                             if waypoints.is_empty() {
                                 ui.label(egui::RichText::new("none yet").weak());
                             }
@@ -169,22 +181,29 @@ pub fn draw_map_screen(
                                         WaypointKind::Death => "💀",
                                     };
                                     ui.label(format!("{icon} {}", w.name));
-                                    if ui.small_button("✕").clicked() {
+                                    if window_pad::button(ui, ("remove", w.id), &w.name, true, egui::Button::new("✕").small()) {
                                         act.remove = Some(w.id);
                                     }
-                                    if is_creative && ui.small_button("TP").clicked() {
+                                    if is_creative
+                                        && window_pad::button(ui, ("go", w.id), w.pos, true, egui::Button::new("TP").small())
+                                    {
                                         act.tp = Some(w.id);
                                     }
                                 });
                             }
                         });
                     ui.separator();
-                    if ui.button("Close (M)").clicked() {
+                    if pad {
+                        ui.weak("Left stick: move the map\nLB / RB: zoom\nD-pad and A: buttons\nB: close");
+                    }
+                    let close = if pad { "Close" } else { "Close (M)" };
+                    if window_pad::button(ui, "close", (), true, egui::Button::new(close)) {
                         act.close = true;
                     }
                 });
             });
         });
+    window_pad::end(ctx, 0);
 
     act
 }

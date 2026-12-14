@@ -10,7 +10,7 @@ use crate::works::state::WorkKey;
 use crate::works_ui::{BuildOffer, Choice, StoneOutcome, StoneView};
 use crate::works_wire::{text, Shelf, ShelfRow};
 
-const DOWN: PadInput = PadInput { step: 1, turn: 0, press: false, scroll: 0.0 };
+const DOWN: PadInput = PadInput { step: 1, turn: 0, press: false, scroll: 0.0, tab: 0, pan: [0.0; 2], long_list: false };
 const A: PadInput = PadInput { step: 0, press: true, ..DOWN };
 const IDLE: PadInput = PadInput { step: 0, ..DOWN };
 

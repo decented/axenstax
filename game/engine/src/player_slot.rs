@@ -383,6 +383,8 @@ pub struct PlayerSlot {
     /// holds the current search query + category filter. `None` when
     /// closed. B toggles; Esc / Close button clears.
     pub explorer_state: Option<crate::inventory_explorer::ExplorerState>,
+    /// The controller's menu, while it is open (`pad_menu`).
+    pub(crate) pad_menu: Option<crate::pad_menu::PadMenu>,
     /// Spec 28d.nostrich — active "Nostrich's Vow" curse. `Some` while
     /// the player is cursed for killing or eating a Nostrich. Decays
     /// per tick; cleared when a memorial purifies it or it expires.
@@ -533,6 +535,7 @@ impl PlayerSlot {
             || self.drafting_open()
             || self.pending_capture.is_some()
             || self.explorer_state.is_some()
+            || self.pad_menu.is_some()
     }
 
     /// Tier 3 S11 H3b-2 — whether this seat's Drafting Table window is open (never on the web).
@@ -617,6 +620,7 @@ impl PlayerSlot {
         }
         self.pending_capture = None;
         self.explorer_state = None;
+        self.pad_menu = None;
     }
 
     /// On a mount or cart: one in this client's own sim ([`Self::riding`])
@@ -742,6 +746,7 @@ impl PlayerSlot {
             open_auction: None,
             open_bazaar: None,
             explorer_state: None,
+            pad_menu: None,
             nostrich_vow: None,
             armour_slots: [None, None, None, None],
             offhand: None,

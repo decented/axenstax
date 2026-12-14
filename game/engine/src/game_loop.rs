@@ -8486,24 +8486,13 @@ impl super::GameState {
         // cycles edit-symmetry) and outside chat text entry. Opening re-centres
         // on the player at the default zoom.
         if self.input.map_toggle && !self.world.is_workshop && !self.chat.open && !self.director_active() {
-            self.map_screen.open = !self.map_screen.open;
-            if self.map_screen.open {
-                let p = self.players[0].player.pos;
-                self.map_screen.centre = (p.x, p.z);
-                self.map_screen.bpp = crate::minimap::MAP_DEFAULT_BPP;
-            }
-            self.map_screen.dirty = true;
+            self.toggle_map();
         }
 
         // Wave 6 — J toggles the challenge board (outside chat text entry). Opening
         // releases the cursor so its buttons are clickable; closing recaptures.
         if self.input.challenge_board_toggle && !self.chat.open && !self.director_active() {
-            self.challenge_board_open = !self.challenge_board_open;
-            if self.challenge_board_open {
-                self.release_cursor();
-            } else {
-                self.capture_cursor();
-            }
+            self.toggle_challenge_board();
         }
 
         // Satoshi summon (N for Nakamoto) — call the guide to you (he walks over)
@@ -8512,15 +8501,7 @@ impl super::GameState {
         // (a kid bumping the key) doesn't toggle the summon. Summon isn't itself a
         // modal, so this never blocks the toggle from working in normal play.
         if self.input.satoshi_summon && !self.p0_ui_modal_open() {
-            let msg = match crate::satoshi::toggle_summon(&mut self.ecs) {
-                Some(true) => "Satoshi is on his way.".to_string(),
-                Some(false) => "Satoshi heads back home.".to_string(),
-                None => format!(
-                    "Satoshi isn't in this world — press {} for the objective.",
-                    self.input.bindings().hint(crate::keybindings::Action::Help)
-                ),
-            };
-            self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(3)));
+            self.summon_satoshi();
         }
 
         // #19 — Y toggles the Rig Studio (outside chat text entry).
@@ -9735,6 +9716,36 @@ impl super::GameState {
             && !crate::input::dom_overlay_blocks_input()
     }
 
+    /// Open the full-screen map at player one, or close it.
+    pub(crate) fn toggle_map(&mut self) {
+        self.map_screen.open = !self.map_screen.open;
+        if self.map_screen.open {
+            let p = self.players[0].player.pos;
+            self.map_screen.centre = (p.x, p.z);
+            self.map_screen.bpp = crate::minimap::MAP_DEFAULT_BPP;
+        }
+        self.map_screen.dirty = true;
+    }
+
+    pub(crate) fn toggle_challenge_board(&mut self) {
+        self.challenge_board_open = !self.challenge_board_open;
+        if self.challenge_board_open {
+            self.release_cursor();
+        } else {
+            self.capture_cursor();
+        }
+    }
+
+    /// Call Satoshi over, or send him home, and say which.
+    pub(crate) fn summon_satoshi(&mut self) {
+        let msg = match crate::satoshi::toggle_summon(&mut self.ecs) {
+            Some(true) => "Satoshi is on his way.".to_string(),
+            Some(false) => "Satoshi heads back home.".to_string(),
+            None => format!("Satoshi isn't in this world — press {} for the objective.", self.steps_hint()),
+        };
+        self.toast = Some((msg, Instant::now() + std::time::Duration::from_secs(3)));
+    }
+
     fn toggle_steps(&mut self, pad: bool) {
         self.show_objective = !self.show_objective;
         self.steps_with_pad = pad;
@@ -9751,7 +9762,7 @@ impl super::GameState {
 
     /// World-level gate shared by Chat and slash commands. A line going to
     /// another player still has to pass the household and seat checks at send.
-    fn chat_enabled(&self) -> bool {
+    pub(crate) fn chat_enabled(&self) -> bool {
         self.is_commands_enabled && matches!(self.mode, GameMode::Playing)
     }
 
@@ -10101,6 +10112,9 @@ impl super::GameState {
             p.open_hearth = None;
             // A joiner's view is closed with the server on the next frame (`close_hearth_window`
             // runs when the draw finds the seat's window gone).
+            return true;
+        }
+        if p.pad_menu.take().is_some() {
             return true;
         }
         if p.explorer_state.is_some() {
@@ -13459,6 +13473,7 @@ impl super::GameState {
 
         // A Great Work, Gate Arch or Hearth window takes its seat's Back first.
         self.place_windows_back(&mut frame_intents);
+        self.pad_view_presses();
 
         if crate::audio::footstep_due(&mut self.players, &frame_intents, now) {
             self.audio.play_footstep();
@@ -13515,6 +13530,24 @@ impl super::GameState {
             // Its D-pad, shoulders and X must not drop, swap or turn anything behind them.
             if self.place_window_open(pidx) {
                 *intent = PlayerIntent::default();
+            } else if self.pad_panel_driven(pidx) {
+                // The keys that close these panels still do (`toggle_explorer`, the Inventory key).
+                *intent = PlayerIntent {
+                    toggle_inventory: intent.toggle_inventory,
+                    toggle_explorer: intent.toggle_explorer,
+                    ..PlayerIntent::default()
+                };
+            }
+
+            // Placing a Plan: the shoulders turn it, as Q and E do, and the item in hand stays.
+            if self.players[pidx].ghost_state.is_some()
+                && let Some(pad) = self.plaque_pad(pidx).and_then(|i| self.gamepad.gamepads().get(i))
+                && pad.connected
+                && (pad.lb_pressed || pad.rb_pressed)
+            {
+                intent.rotate_ghost_ccw |= pad.lb_pressed;
+                intent.rotate_ghost_cw |= pad.rb_pressed;
+                intent.scroll_delta = 0.0;
             }
 
             if self.players[pidx].open_chest.is_some() {
@@ -23810,6 +23843,8 @@ impl super::GameState {
                         crate::plan_ui::CaptureDialogOutcome::Confirmed => self.confirm_capture(pidx),
                     }
                 }
+            } else if let Some(page) = self.players[pidx].pad_menu {
+                self.draw_pad_menu(pidx, page, &screen.viewport);
             } else if self.players[pidx].explorer_state.is_some() {
                 // Spec 28f — Inventory Explorer overlay. Built once per
                 // open (cheap — pure enum/registry walk, well under a
@@ -24601,7 +24636,11 @@ impl super::GameState {
                         &self.renderer.egui.ctx,
                         &screen.viewport,
                         pidx,
-                        self.input.bindings(),
+                        if pidx > 0 || self.p1_gamepad.is_some() {
+                            crate::hud_ui::GHOST_CONTROLS_PAD.to_owned()
+                        } else {
+                            crate::hud_ui::ghost_controls_text(self.input.bindings())
+                        },
                         quote_line.as_deref(),
                         notice.map(|(text, _)| text.as_str()),
                     );

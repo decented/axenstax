@@ -36,6 +36,8 @@ Press **B** at any time to open the **Inventory Explorer** — a big browse-ever
 - In **creative**, click any entry → one of that item lands in your inventory.
 - In **survival**, hover over an entry → it shows **×N** next to the name where N is how many you currently hold. Great for "wait, do I have any bone meal?"
 
+On a [controller](controls.md#gamepad-controller), press **View** and choose **Every item**, or press **View** with your bag open.
+
 Press **Esc** to close.
 
 ## Materials roster (what's in the game)

@@ -8,6 +8,7 @@
 //! (`GameState::start_scenario`) so the board and the `/scenario` command can't
 //! drift.
 
+use crate::window_pad;
 use egui::RichText;
 
 /// What the board is asking the game loop to do this frame.
@@ -40,6 +41,8 @@ pub fn show_challenge_board(
 ) -> ChallengeBoardResult {
     let mut result = ChallengeBoardResult::default();
     let mut window_open = true;
+    let pad = window_pad::begin(ctx, 0);
+    let list_h = (ctx.content_rect().height() - 170.0).max(80.0);
 
     egui::Window::new("Challenges")
         .id(egui::Id::new("challenge_board"))
@@ -50,10 +53,14 @@ pub fn show_challenge_board(
             ui.label(RichText::new("Pick a challenge").size(16.0).strong());
             ui.add_space(2.0);
             ui.label(
-                RichText::new(format!(
-                    "Press {} to close. Progress shows for the active one.",
-                    keys.hint(crate::keybindings::Action::Challenges)
-                ))
+                RichText::new(if pad.is_empty() {
+                    format!(
+                        "Press {} to close. Progress shows for the active one.",
+                        keys.hint(crate::keybindings::Action::Challenges)
+                    )
+                } else {
+                    pad.to_string()
+                })
                 .weak()
                 .size(11.0),
             );
@@ -72,22 +79,27 @@ pub fn show_challenge_board(
             }
 
             let active_display = active.map(|(n, _, _)| n);
-            for row in rows {
-                ui.horizontal(|ui| {
-                    let is_active = active_display == Some(row.display.as_str());
-                    ui.label(RichText::new(&row.display).strong());
-                    // Push the control to the right.
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if is_active {
-                            ui.label(RichText::new("● running").color(GOLD).size(12.0));
-                        } else if ui.button("Start").clicked() {
-                            result.start = Some(row.name.to_string());
-                        }
+            // The list is longer than a small window: it scrolls, and the banner above stays.
+            egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                window_pad::scroll(ui);
+                for row in rows {
+                    ui.horizontal(|ui| {
+                        let is_active = active_display == Some(row.display.as_str());
+                        ui.label(RichText::new(&row.display).strong());
+                        // Push the control to the right.
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if is_active {
+                                ui.label(RichText::new("● running").color(GOLD).size(12.0));
+                            } else if window_pad::button(ui, row.name, (), true, egui::Button::new("Start")) {
+                                result.start = Some(row.name.to_string());
+                            }
+                        });
                     });
-                });
-                ui.separator();
-            }
+                    ui.separator();
+                }
+            });
         });
+    window_pad::end(ctx, 0);
 
     if !window_open {
         result.close_requested = true;

@@ -137,6 +137,7 @@ impl NativeBackend {
             Button::West => gp.x_pressed = true, // X on Xbox — perspective toggle
             Button::North => gp.y_pressed = true, // Y on Xbox
             Button::Start => gp.start_pressed = true,
+            Button::Select => gp.view_pressed = true, // View on Xbox
             Button::LeftTrigger => gp.lb_pressed = true, // LB
             Button::RightTrigger => gp.rb_pressed = true, // RB
             Button::LeftThumb => {

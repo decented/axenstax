@@ -32,6 +32,12 @@ pub(crate) struct PadInput {
     pub press: bool,
     /// How far the right stick moves the text down (points).
     pub scroll: f32,
+    /// RB (1) or LB (-1): the next or last tab, or zoom.
+    pub tab: i8,
+    /// The left stick, right and up, times the seconds in this frame.
+    pub pan: [f32; 2],
+    /// A long list: scrolling lets go of the framed row, so the D-pad goes on from what is in sight.
+    pub long_list: bool,
 }
 
 impl PadInput {
@@ -41,7 +47,16 @@ impl PadInput {
             turn: i8::from(pad.dpad_right) - i8::from(pad.dpad_left),
             press: pad.a_pressed && !pad.b_pressed,
             scroll: crate::gamepad::apply_deadzone(pad.right_y) * dt * 320.0,
+            tab: i8::from(pad.rb_pressed) - i8::from(pad.lb_pressed),
+            pan: [pad.left_x, pad.left_y].map(|v| crate::gamepad::apply_deadzone(v) * dt),
+            long_list: false,
         }
+    }
+
+    /// For a list of hundreds of rows: left and right go ten rows, and the stick is three times as fast.
+    pub(crate) fn for_long_list(self) -> Self {
+        let step = if self.step == 0 { self.turn * 10 } else { self.step };
+        Self { step, turn: 0, scroll: self.scroll * 3.0, long_list: true, ..self }
     }
 }
 
@@ -89,6 +104,8 @@ struct Frame {
     press: Option<Row>,
     turn: i8,
     scroll: f32,
+    tab: i8,
+    pan: [f32; 2],
 }
 
 /// What a button learns as it is drawn.
@@ -115,12 +132,15 @@ fn stepped(rows: &[Row], at: Option<usize>, place: Option<usize>, by: i8) -> Opt
 
 impl Focus {
     /// Read `input` against the window as it was last shown.
-    fn begin(self, input: PadInput) -> Frame {
+    fn begin(mut self, input: PadInput) -> Frame {
+        if input.long_list && input.scroll != 0.0 {
+            (self.at, self.place) = (None, None);
+        }
         let at = self.at.and_then(|key| self.rows.iter().position(|r| r.key == key));
         let on = at.map(|i| self.rows[i]);
         let picker = on.is_some_and(|r| r.picker);
         let by = if input.step != 0 || picker { input.step } else { input.turn };
-        let mut frame = Frame { at: self.at, place: self.place, reveal: self.reveal, scroll: input.scroll, ..Frame::default() };
+        let mut frame = Frame { at: self.at, place: self.place, reveal: self.reveal, scroll: input.scroll, tab: input.tab, pan: input.pan, ..Frame::default() };
         if by != 0 {
             // A press in the frame of a move is for neither button.
             if let Some(to) = stepped(&self.rows, at, self.place, by) {
@@ -244,6 +264,21 @@ pub(crate) fn scroll(ui: &Ui) {
     if by != 0.0 {
         ui.scroll_with_delta_animation(egui::vec2(0.0, by), egui::style::ScrollAnimation::none());
     }
+}
+
+/// RB (1) or LB (-1) pressed in the window being drawn.
+pub(crate) fn tab(ctx: &Context) -> i8 {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<Now>>(now_id()).as_ref().map_or(0, |n| n.frame.tab))
+}
+
+/// The left stick in the window being drawn: right and up, times the seconds in this frame.
+pub(crate) fn pan(ctx: &Context) -> [f32; 2] {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Option<Now>>(now_id()).as_ref().map_or([0.0; 2], |n| n.frame.pan))
+}
+
+/// A row to read at `rect`, with nothing to press: the D-pad goes through these to move down the list.
+pub(crate) fn row(ui: &Ui, key: impl Hash, rect: Rect) {
+    mark(ui, rect, key, (), true, false);
 }
 
 /// Is `rect` on screen, or as much of it as its clip could ever show?
