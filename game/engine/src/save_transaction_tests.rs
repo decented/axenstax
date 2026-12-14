@@ -566,7 +566,7 @@ fn a_stopping_servers_last_save_waits_for_whoever_is_reading_the_world() {
     });
     last_save(|| write_as("w", &w, Target::Dedicated)).expect("saved once the reader let go");
     reader.join().unwrap();
-    assert_eq!(loaded("w", Target::Dedicated).total_ticks, w.total_ticks);
+    assert_eq!(loaded("w", Target::Dedicated).get_block(32, 65, 1), block::STONE, "the edit is in it");
     let _held = save::try_lock_beside(&save::world_dir("w")).unwrap().expect("let go again");
     assert!(write_as("w", &w, Target::Dedicated).is_err(), "and only that one save waits");
 }

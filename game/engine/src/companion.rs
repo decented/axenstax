@@ -116,6 +116,11 @@ pub fn shoulder_offset(_slot: usize, yaw: f32) -> glam::Vec3 {
     glam::Vec3::new(x, local.y, z)
 }
 
+/// Is `id` a pet riding on somebody's shoulder?
+pub fn is_perched(ecs: &hecs::World, id: hecs::Entity) -> bool {
+    ecs.get::<&CompanionData>(id).is_ok_and(|d| d.state == CompanionState::Perch)
+}
+
 /// Owner command cycle. Ground species: Follow → Stay → Wander → Follow.
 /// Shoulder species insert Perch after Wander.
 pub fn cycle_state(current: CompanionState, can_perch: bool) -> CompanionState {
@@ -190,7 +195,10 @@ pub fn warded(pos: glam::Vec3, cats: &[glam::Vec3]) -> bool {
 /// hit, a goat charge, or a lava tick doesn't fit "perched", regardless of
 /// what caused the hit. Returns each dismounted parrot's `(entity, position)`
 /// so the caller can spawn a puff particle at the vacated shoulder.
-pub fn dismount_perched_pets_on_damage(
+///
+/// Playtest 2026-12-14: also the owner's own gesture, sneak and Use with an empty hand. A
+/// perched pet is never under the crosshair, so no click on it could get it down.
+pub fn dismount_perched_pets(
     ecs: &mut hecs::World,
     owner_pubkey: &str,
 ) -> Vec<(hecs::Entity, glam::Vec3)> {
@@ -499,7 +507,7 @@ mod tests {
             data.state = CompanionState::Perch;
         }
 
-        let dismounted = dismount_perched_pets_on_damage(&mut ecs, "local-player-0");
+        let dismounted = dismount_perched_pets(&mut ecs, "local-player-0");
 
         assert_eq!(dismounted.len(), 1, "expected the one perched parrot to dismount, got {dismounted:?}");
         assert_eq!(dismounted[0].0, parrot);
@@ -530,7 +538,7 @@ mod tests {
         ecs.get::<&mut CompanionData>(following_parrot).unwrap().ownership.owner_pubkey =
             "local-player-0".to_string();
 
-        let dismounted = dismount_perched_pets_on_damage(&mut ecs, "local-player-0");
+        let dismounted = dismount_perched_pets(&mut ecs, "local-player-0");
 
         assert!(dismounted.is_empty(), "no perched parrot owned by local-player-0, expected no dismounts");
         assert_eq!(

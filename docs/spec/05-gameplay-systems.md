@@ -3803,7 +3803,7 @@ Entity hide distance: Entities within 0.5 blocks of camera are not rendered (pre
 
 **Death & respawn:** Player dies at 0 HP → 40-tick delay (2 seconds) → auto-respawn at world spawn with full health. Dead entities despawned from ECS. *(Superseded: no timer, the player chooses Respawn, and the spot is the one rule of §6.7 item 5.)*
 
-**Player-entity collision:** AABB push-apart on X/Z axes. Player is pushed out of mob hitboxes each tick (prevents walking through mobs). **The push never puts the player inside a block (playtest 2026-12-01 — "enemy knockback also pushed the player into blocks"):** `entity::push_player_from_entities` takes the world and clamps the push on its axis at the first collision box ahead (`physics::clear_push`, with the X/Z passes' insets); a box the player already touches on that side allows none, and the player then stays overlapping the mob's box. Before, it moved the position by up to 0.3 plus the mob's half-width (a whole block for a bear) with no look at the world, so a mob beside a player in a 1-wide shaft put the body into the wall, and nothing pushed it out. Knockback itself is velocity and goes through collision. Every caller (the local game loop, `GameServer::tick` for server-simulated joiners) shares the one function. Test-pinned: `a_mob_beside_a_player_flush_on_a_wall_never_pushes_it_into_the_wall`.
+**Player-entity collision:** AABB push-apart on X/Z axes. Player is pushed out of mob hitboxes each tick (prevents walking through mobs), except a pet on a shoulder (`companion::is_perched`). **The push never puts the player inside a block (playtest 2026-12-01 — "enemy knockback also pushed the player into blocks"):** `entity::push_player_from_entities` takes the world and clamps the push on its axis at the first collision box ahead (`physics::clear_push`, with the X/Z passes' insets); a box the player already touches on that side allows none, and the player then stays overlapping the mob's box. Before, it moved the position by up to 0.3 plus the mob's half-width (a whole block for a bear) with no look at the world, so a mob beside a player in a 1-wide shaft put the body into the wall, and nothing pushed it out. Knockback itself is velocity and goes through collision. Every caller (the local game loop, `GameServer::tick` for server-simulated joiners) shares the one function. Test-pinned: `a_mob_beside_a_player_flush_on_a_wall_never_pushes_it_into_the_wall`.
 
 Left click priority: Entity attack first, fall through to block break if no entity hit.
 
@@ -4660,7 +4660,13 @@ veto targets inside the radius and get a flee bias away from the cat.
 **Parrot.** Flies (the `Flying` marker, bee pattern) and follows with a Y
 component. `CompanionState::Perch` gives a shoulder-ride — position pinned to
 the owner's shoulder offset each tick, AI/physics skipped while perched,
-dismounts to `Follow` on owner damage or a state cycle. The shoulder anchor is
+dismounts to `Follow` on a hit to its owner, or when the owner **sneaks and
+uses an empty main hand**, whatever the crosshair is on (a perched pet never is;
+a joiner asks with `SitToggle` and `sneak`, `HostedServer::joiner_perched`).
+**A perched pet pushes nobody** (playtest 2026-12-14): it is pinned inside its
+owner's space, so `entity::push_player_from_entities` skips it. Before, the push
+ran every tick and slid the owner left at 2 blocks a second, through menus and
+after a reload, and no click could get the parrot down. The shoulder anchor is
 **rotated by the owner's yaw** (body-space offset, hardened 2026-07-07 — it
 was previously a fixed world-axis offset, so facing certain directions put the
 parrot inside the first-person interaction cone and every swing/right-click

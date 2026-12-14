@@ -1,8 +1,8 @@
-# Axe'n'Stax playtest missions for build 0.6.0
+# Axe'n'Stax playtest missions for build 0.6.1
 
 ## A broken bridge, a gift of water and a room full of ideas
 
-**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.0** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.0**), on every computer that plays. **0.6.0 can't play with 0.5.5 or anything older**: every computer, phone and server in the game needs 0.6.0.
+**While the tester gets set up**, use this mission text as your episode brief, whether it was pasted into the chat or saved in the project sources. The heading gives its build number. Talk as usual and save the adventure opening for the handoff. Confirm **0.6.1** at the foot of **Esc → Settings** (it reads **AxeNStax v0.6.1**), on every computer that plays. **0.6.1 can't play with 0.5.5 or anything older.** It does play with 0.6.0, but update every computer, phone and server so they all have the fixes.
 
 **The tester's on-camera handoff** can sound like this: "Hey, I'm here with my co-adventurer, Chatty. We're exploring the world of AxeNStax. Chatty, what have you got in store for us today?"
 
@@ -45,9 +45,20 @@ One command gives 64 at most. Press **Tab** to finish an item name.
 | 5. The room full of ideas | A Town, a grown-up to start a server, and the tester signed in | 20 minutes of setup off camera, then one or two sittings |
 | Free play | Anything | As long as they like |
 
+**Co-host only: the first session.** Nobody has played this build yet, so start with the parts everybody will meet. Go in this order and stop whenever the tester has had enough.
+
+1. **Episode 1**, alone or with two on the sofa. Leave the world with **Save and Quit** once, open it again, and look for the bridge and the chest as they were left.
+2. **Episode 2**, in the same world. The wheel, the lamp and the cart are the things to watch.
+3. **A second player on the sofa**, any time. Both open a window at once, such as their bags, each with their own controller. Each pad should move only its own gold frame.
+4. **Free play**, whatever they fancy.
+
+Episode 3 needs several sittings, and Episodes 4 and 5 need a Town. Leave those for another day. If the game closes by itself, or a world doesn't come back as it was left, stop there: write down what was happening and the time, leave that world alone and tell the grown-up. Never read this out as a list.
+
 **There is no rush.** Do any episode on any day. Save and quit as normal (**Esc**, then **Save and Quit**) and carry on another day. The bridge, the fields, the machines, the place's progress and a half-built Great Work are all saved with the world. A place holds still while nobody is in it, so nothing is lost by being away.
 
-**Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
+**Co-host only: copy the old worlds first, once, off camera.** A world that 0.6.0 or 0.6.1 has saved can't be opened in 0.5.5 again, and an autosave counts. Before opening any older world, a grown-up closes the game and copies the whole data folder somewhere else. It's `~/.local/share/axenstax` on Linux and `%APPDATA%\axenstax` on Windows. Episodes 1 to 4 use new worlds, so nothing old is at risk there.
+
+**Co-host only: a parrot on the shoulder.** In 0.6.0 a parrot riding on a player's shoulder pushed them to the left all the time, even with the bag open or after a restart. 0.6.1 fixes it. Open the same world and the push is gone, with the parrot still there. To get it down, hold nothing, then **sneak and right-click** (on a pad, **R3**, then **LT**). If somebody is playing in another person's world, that person's computer or server needs 0.6.1 too.
 
 **Co-host only: the second player.** Player 1 can use the mouse and keyboard or a pad. Another player picks up another controller and presses **A** (cross on a PlayStation pad), and the screen splits. They don't need to sign in. Each person has their own bag, their own windows and their own gold frame.
 
@@ -145,7 +156,7 @@ An **Aqueduct**: three stone arches with a glass channel on top. It does nothing
 **Co-host only: what to know.**
 - A Keystone is 4 cobblestone, any dye, and a copper ingot, an amethyst or a diamond. Blue Wallpaper is 1 Papyrus Sheet and 1 Blue Dye, which makes 3; cornflowers make Blue Dye. Twelve lots make 36.
 - **With two people** it's a full Aqueduct: it reaches settlements up to **256 blocks** off, east or west and north or south, counted between the two centres. **Alone** it's a lesser one, reaching **192**. Both count.
-- **Alone**, set the first Keystone. Then wait for a villager's hand, which can come with a new day while the place is lively: up to **20 minutes** of play. The Raise takes another hand, so another wait. Good time for Episode 1's fishing.
+- **Alone**, set the first Keystone. Then wait for a villager's hand, which can come with a new day while the place is lively: up to **20 minutes** of play. Nobody sets the second one for you: when that day comes, **set it yourself**, and the villager's hand lets you. The Raise takes another hand, so another wait. Good time for Episode 1's fishing.
 - Breaking the Cornerstone in the first stage gives up the Work. After that it can't be called off.
 - The second player on the sofa can set a Keystone and hold the Raise even if they're new to the place. Choosing the Work and pressing Build take someone who is of it.
 
@@ -170,11 +181,11 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 2. Find the world's folder name in the `worlds` folder inside the game's data folder. Then, in a terminal on Linux:
    `axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
    For a server on another computer in the house, put that computer's address in place of `localhost`. Leave the window open; it saves every minute.
-3. In the game, **sign in**, then **Join Game** and type `ws://localhost:6767` (or the other computer's address). The world can't be opened at home while the server has it open. That's on purpose.
+3. In the game, **sign in**, then open **Play together**. Under **Join a game**, type `ws://localhost:6767` (or the other computer's address) in the **Room code** box and press **Connect**. The world can't be opened at home while the server has it open. That's on purpose.
 
 **The adventure.**
 
-1. **Become one of this place's people.** On the server the tester arrives as a newcomer, even in a Town they built. Build something of **16 blocks** or plant **8 crops** inside the place, and when the next game day begins (up to **20 minutes**) the game says **"You are of this place now."**
+1. **Become one of this place's people.** On the server the tester arrives as a newcomer, even in a Town they built. Build something of **16 blocks** or plant **8 crops** inside the place, and stay until the next game day begins (up to **20 minutes**). Then the game says **"You are of this place now."** Build with blocks that get used up: **dirt, sand, wool or glass**. In a Town, wood and stone cost nothing to place, so they don't count. Stopping the server before that day begins means building it again.
 2. **Raise the hall.** Cornerstone in the middle of the floor, **Choose** the Library, **Build the reading room**. The door faces south. Go outside and set a Keystone at eye level beside the door. The roof and the lantern follow, then hold **Use** on the Cornerstone.
 3. **Draw something.** Build anything small: a bench, a well, a daft statue. Lay the Blueprint Paper flat on the ground first, **one sheet for each block of ground it will cover** with every sheet touching the next. Build on top of the paper. Then **right-click the build with the Drafting Stamp** and confirm. 16 sheets cover 4 by 4.
 4. **Leave it, if they want to.** Use the plaque on the lectern, press **Look at the drawings**, and find **Leave it here** beside their drawing. It says, **"Anyone who comes here can copy this, build it and change it."** The choice is theirs, and **Take it down** is there if they change their mind.
@@ -184,8 +195,8 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 
 **Co-host only: what to know.**
 - One person raises a lesser Library with a shelf for **16** drawings. Two people on two computers raise a full one with room for **64**. On somebody else's server, a second player on the same sofa isn't counted.
-- Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
-- A new drawing starts faint. To build from it, lay it on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
+- Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. The hand doesn't set the Keystone by itself: after the new day, the same player **sets the second one too**. The Cornerstone's window says when a hand is ready. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
+- A new drawing starts faint, and nobody can build from a faint one. On the server it can't be laid out to turn blue: the game says **"Lay Plans flat in your own worlds."** It can still go on the shelf, and a copy from the shelf is blue at once. So is one drawn from the folio. In a world of their own, lay a faint one on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
 - The shelf never says who left a drawing or how many people copied it. It shows a two-word name.
 - Commands don't work for someone who has joined a server.
 - When the server has been stopped, the world opens at home again, with the Library still standing.
@@ -209,7 +220,7 @@ Let the tester choose, and follow them. Some ways it could go:
 - A second person rebuilds the bridge their own way, and you argue about which is better.
 - A town gets a **Station** as well: a place can raise each Great Work once, one at a time.
 - Look at two drawings side by side: carry both, open one and press **Study**.
-- Ride the **railway** to a friend's world. Both computers need 0.6.0, and the old arches and lines still work.
+- Ride the **railway** to a friend's world. Both computers need 0.6.0 or later, and the old arches and lines still work.
 
 ---
 
@@ -283,5 +294,5 @@ Anything broken:
 
 ## Links
 
-- This mission text covers build 0.6.0. The public missions page can be on a different build.
+- This mission text covers build 0.6.1. The public missions page can be on a different build.
 - Player guide: https://github.com/decented/axenstax/tree/main/docs/player-guide (the start: `millrace-crossing.md`; places: `places.md`; Great Works, the Aqueduct and the Library: `great-works.md`; worlds that stay on: `keeps.md`; controllers: `controls.md`).

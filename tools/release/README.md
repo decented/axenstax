@@ -209,7 +209,7 @@ from the AppImage channel above because the catalogue requires `version_code` an
   the APK by `apksigner`), and one `url` per Blossom mirror
   (`https://nostr.download/<sha256>.apk`).
 - Config: `release-android.json`. Publisher: nostr-release-kit's
-  `tools/publish-release.mjs`, pinned to revision `1c16b3e` and run through
+  `tools/publish-release.mjs`, pinned to revision `abaa715` and run through
   `publish-android.sh` (it refuses a kit checkout at another revision or with local
   changes). Needs `npm ci` once in the kit's `tools/`.
 - `expected_cert_sha256` pins the certificate the APK is signed with: the permanent

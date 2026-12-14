@@ -35,6 +35,8 @@ impl Rig {
     fn new((seat, view): (usize, ViewportRect)) -> Self {
         let ctx = Context::default();
         crate::egui_integration::configure_style_for(&ctx, false);
+        // A window opens by fading in: drawn at once here, so the frame is its own gold from the start.
+        ctx.all_styles_mut(|s| s.animation_time = 0.0);
         // The game lays a frame out once.
         ctx.options_mut(|o| o.max_passes = std::num::NonZeroUsize::MIN);
         Rig { ctx, seat, view }
@@ -71,6 +73,14 @@ impl Rig {
         (did.expect("drawn"), words)
     }
 
+    /// One D-pad step: the words in the gold frame once the window has moved to show it. The step asks for the move, the
+    /// next frame takes it and the one after is drawn there.
+    fn step<T>(&self, input: PadInput, draw: &mut dyn FnMut(&Context, &ViewportRect, usize) -> T) -> Option<String> {
+        self.frame(input, draw);
+        self.frame(IDLE, draw);
+        self.frame(IDLE, draw).1
+    }
+
     /// Go down with the D-pad alone until the frame is on `words`, and let it come into sight.
     fn go<T>(&self, words: &str, draw: &mut dyn FnMut(&Context, &ViewportRect, usize) -> T) {
         let mut seen = Vec::new();
@@ -78,8 +88,7 @@ impl Rig {
             self.frame(IDLE, draw);
         }
         for _ in 0..40 {
-            self.frame(DOWN, draw);
-            let at = self.frame(IDLE, draw).1.expect("a step frames a button");
+            let at = self.step(DOWN, draw).expect("a step frames a button");
             assert_ne!(at, "(out of sight)", "seat {}: after {seen:?}", self.seat);
             if at == words {
                 return;
@@ -287,8 +296,7 @@ fn the_shelfs_copies_gifts_and_second_press_are_for_the_drawing_shown() {
         for _ in 0..3 {
             assert_eq!(rig.frame(A, draw!()).0, ShelfOutcome::InProgress, "pressing on takes nothing down");
         }
-        rig.frame(DOWN, draw!());
-        assert_eq!(rig.frame(IDLE, draw!()).1.as_deref(), Some("Yes, take it down"), "one step on");
+        assert_eq!(rig.step(DOWN, draw!()).as_deref(), Some("Yes, take it down"), "one step on");
         assert!(matches!(rig.frame(A, draw!()).0, ShelfOutcome::TakeDown(_)));
 
         assert_eq!(rig.press("Leave it here", draw!()), ShelfOutcome::Leave(7), "past twelve drawings, scrolled into sight");
@@ -340,7 +348,7 @@ fn a_guest_is_welcomed_with_a_pad_alone() {
 
 #[test]
 fn a_line_is_set_and_cleared_and_a_letter_torn_up_with_a_pad_alone() {
-    use crate::gate_travel_ui::{draw_arch_window, ArchPress, ArchView, CLEAR_THE_LINE, DONE};
+    use crate::gate_travel_ui::{draw_arch_window, ArchPress, ArchView, CLEAR_THE_LINE};
     let people = |from: u8, to: u8| (from..to).map(|i| ([i; 32], format!("Friend {i}"))).collect::<Vec<_>>();
     let mut view = ArchView {
         lamp_line: None,
@@ -366,7 +374,7 @@ fn a_line_is_set_and_cleared_and_a_letter_torn_up_with_a_pad_alone() {
     assert_eq!(rig.press(&crate::letters::WRITE_A_LETTER.replace("{}", "Cam"), draw!()), Some(ArchPress::WriteLetter([60; 32])));
     view.line_to = Some("Friend 20".into());
     assert_eq!(rig.press(CLEAR_THE_LINE, draw!()), Some(ArchPress::Clear));
-    assert_eq!(rig.press(DONE, draw!()), Some(ArchPress::Done));
+    assert_eq!(rig.press("Done", draw!()), Some(ArchPress::Done));
 }
 
 /// Closed between the two presses, the shelf asks the first one again.
@@ -429,6 +437,7 @@ fn the_right_stick_scrolls_the_window() {
     }
     assert_ne!(rig.frame(IDLE, &mut draw).1, Some(first.clone()), "read past it");
     assert_eq!(rig.frame(A, &mut draw).0, StoneOutcome::InProgress, "A out of sight only comes back to it");
+    rig.frame(IDLE, &mut draw);
     assert_eq!(rig.frame(IDLE, &mut draw).1, Some(first));
     assert_eq!(rig.frame(A, &mut draw).0, StoneOutcome::Pick(crate::works::def::bundled()[0].id));
 }

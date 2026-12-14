@@ -129,6 +129,12 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
     shown.insert(h)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the key [`native_join_sign_driver`] signs this thread's joins with, in place of the phone.
+    pub(crate) static TEST_PHONE: std::cell::RefCell<Option<nostr::Keys>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Build the native sign-driver for an authenticated QUIC or WebSocket join:
 /// given the server's `nonce_hex` and the CLIENT-built `origin`
 /// (`signet::client_join_origin`: this connection's TLS exporter, or the WS
@@ -155,6 +161,11 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
 /// D-R25 with the owner's key.
 fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) -> crate::remote_client::SignDriverFn {
     let seat = signer.seat();
+    // Tests: a local key signs in place of the phone, under the same seat and send checks.
+    #[cfg(test)]
+    if let Some(keys) = TEST_PHONE.with_borrow(Clone::clone) {
+        return crate::signet::native_signer::join_sign_driver(keys, seat, &crate::signet::native_signer::NATIVE_OWNER, None);
+    }
     let (id, owner_hex, confirmed) = (signer.id, hex::encode(signer.owner), signer.confirmed);
     let settle: crate::signet::native_signer::SignerSettle = Box::new(move |matched| {
         let legacy = (!confirmed).then_some(owner_hex.as_str());
@@ -16142,6 +16153,18 @@ impl super::GameState {
                 self.local_off_use.remove(&pidx);
             }
 
+            // Playtest 2026-12-14 — the way down for a parrot on the shoulder, before any other
+            // arm: one press, and only while there is one.
+            if fresh_use
+                && intent.sneak
+                && crate::local_mob_click::right_click_ready(intent, &self.players[pidx])
+                && self.players[pidx].hands_items().0.is_none()
+                && self.parrot_down_gesture(pidx)
+            {
+                self.players[pidx].place_cooldown = 8;
+                continue;
+            }
+
             // Spec 36 Lead tether (2026-05-28) — right-click while holding
             // a Lead is context-sensitive on the target. Targeting a
             // passive mob attaches it to the player (the mob now follows);
@@ -28173,8 +28196,15 @@ impl super::GameState {
     /// unconditionally on every landed hit without checking first.
     /// `pub(crate)`: the blast-damage path (`block_interact.rs`) calls it too.
     pub(crate) fn dismount_parrots_on_owner_damage(&mut self, pidx: usize) {
-        let pubkey = format!("local-player-{pidx}");
-        for (id, pos) in crate::companion::dismount_perched_pets_on_damage(&mut self.ecs, &pubkey) {
+        self.dismount_parrots(pidx);
+    }
+
+    /// Player `pidx`'s perched parrots hop down to Follow, with a puff at the shoulder. `true`
+    /// when one did.
+    fn dismount_parrots(&mut self, pidx: usize) -> bool {
+        let down = crate::companion::dismount_perched_pets(&mut self.ecs, &crate::tameable::local_owner_key(pidx));
+        let any = !down.is_empty();
+        for (id, pos) in down {
             self.particles.puff(
                 pos,
                 glam::Vec3::Y,
@@ -28182,6 +28212,27 @@ impl super::GameState {
                 self.tick_counter ^ (id.to_bits().get() << 8),
             );
         }
+        any
+    }
+
+    /// Playtest 2026-12-14 — sneak and Use with an empty main hand brings player `pidx`'s parrot
+    /// down from the shoulder, whatever the crosshair is on (a perched pet never is). `true`
+    /// when a parrot took the click. A joined client asks the server, with the pet command it
+    /// already has.
+    fn parrot_down_gesture(&mut self, pidx: usize) -> bool {
+        if self.joined() {
+            let at = self.players[pidx].player.pos;
+            let Some(pet) = self.remote_mobs.own_perched_pet(at) else { return false };
+            self.send_entity_interact(pidx, pet, crate::protocol::InteractKind::SitToggle, true, crate::hands::Hand::Main);
+            return true;
+        }
+        if !self.dismount_parrots(pidx) {
+            return false;
+        }
+        if let Some((msg, secs)) = crate::mob_interact::InteractNote::CompanionFollow.toast(Some(crate::mob::MobType::Parrot), false) {
+            self.toast = Some((msg, Instant::now() + Duration::from_secs(secs)));
+        }
+        true
     }
 }
 

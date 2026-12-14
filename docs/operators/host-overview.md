@@ -62,14 +62,14 @@ One small Docker container runs **two things behind one secure web address**:
 - a **web front** that carries the connection for the app, so the security
   certificate is checked once and reused.
 
-Players pick **Join Game** in the desktop app and point it at your box, by its
+Players open **Play together** in the desktop app and, under **Join a game**, point it at your box, by its
 address or, better, by the address your operator key names. A remote server needs a
 publicly trusted certificate: see [Run Your Own Server](dedicated-server.md).
 
 ### The web version
 
 The browser version of the game is an anonymous, offline sandbox. It has **no
-network join**: no "Join Game", and nothing that opens your server's address from a
+network join**: no "Join a game", and nothing that opens your server's address from a
 page. The reason is plain. A keyless join is only allowed on a local network, and a
 browser cannot tell a local server from a stranger's server on the same web address.
 So the browser build leaves joining out altogether, and so it carries none of the

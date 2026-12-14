@@ -867,7 +867,9 @@ fn a_fork_whose_only_save_is_left_out_fails_and_leaves_no_copy() {
     let folders = || {
         let mut v: Vec<_> = std::fs::read_dir(world_dir("w").parent().unwrap())
             .unwrap()
-            .map(|e| e.unwrap().file_name())
+            .map(|e| e.unwrap())
+            .filter(|e| e.path().is_dir())
+            .map(|e| e.file_name())
             .collect();
         v.sort();
         v

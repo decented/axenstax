@@ -392,6 +392,23 @@ impl RemoteMobs {
         self.target(e, kind)
     }
 
+    /// Playtest 2026-12-14 — this client's own pet riding on its shoulder, its body at `feet`.
+    /// The wire doesn't say a pet is perched, so it is the one drawn at shoulder height within
+    /// the glide of the body: a follower stops farther off (`companion::FOLLOW_MIN_DISTANCE`).
+    /// The server judges it (`HostedServer::joiner_perched`).
+    pub fn own_perched_pet(&self, feet: Vec3) -> Option<MirrorTarget> {
+        self.ecs
+            .query::<(&Position, &MobKind)>()
+            .iter()
+            .filter(|(_, (_, kind))| crate::companion::can_perch(kind.0))
+            .map(|(e, (pos, kind))| (e, kind.0, pos.0 - feet))
+            .filter(|(_, _, d)| (0.7..=2.1).contains(&d.y) && d.x.hypot(d.z) <= 1.5)
+            .filter_map(|(e, kind, d)| Some((self.target(e, kind)?, d.length())))
+            .filter(|(t, _)| t.own_pet)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(t, _)| t)
+    }
+
     fn target(&self, e: hecs::Entity, kind: MobType) -> Option<MirrorTarget> {
         let m = *self.ecs.get::<&Mirrored>(e).ok()?;
         Some(MirrorTarget {
