@@ -1,6 +1,7 @@
 # Autosave in the background · plan
 
 14 December 2026. Written by reading revision `3c31139f`. Nothing was built or timed for this plan.
+Corrected as it was built, after the 0.6 branch was merged in. Corrections are marked *as built*.
 Figures marked *est.* are reasoned and must be measured. Others come from
 [the performance review](../../reviews/2026-12-13-performance.md).
 
@@ -123,9 +124,9 @@ wording of an error, so leave it set.
 
 - **Explicit:** `finish_background_save()` runs first in `save_live_world`, `leave_then`,
   `prepare_local_gameplay` and the start of a handover.
-- **Backstop:** a small list of busy folders with a condition variable, beside `lock` in
-  `save_transaction.rs`. `recover`, `write`, `read_world_meta` and `save_fence::raise` wait on it. A
-  thread-local flag exempts the worker. The mark is set before the thread starts and cleared by a drop
+- **Backstop:** a small list of busy folders with a condition variable (*as built:* its own file,
+  `save_busy.rs`, as `save_transaction.rs` is already long). `recover`, `write`, `read_world_meta` and
+  `save_fence::raise` wait on it. A thread-local flag exempts the worker. The mark is set before the thread starts and cleared by a drop
   guard, including on panic or if the thread cannot start.
 
 The backstop covers every row in the second table without a list of call sites to keep up to date. The

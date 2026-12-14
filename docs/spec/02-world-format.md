@@ -3905,6 +3905,15 @@ against the slice before allocating.
     outstanding undo directory. Recover with the writing engine before downgrading.
     Required spare space includes the new changed files, the manifest and, on
     filesystems without hard links, copies of the replaced files.
+  - **Whoever touches a world's folder during a save waits for it** (2026-12-14,
+    `save_busy.rs`). Until now nothing in a process saved at the same time as
+    anything else, so a reader or writer that met the world's save lock was refused:
+    a first Satori was forgotten and a joining player turned away. A folder is marked
+    busy before a save thread starts and cleared when the mark is dropped, including
+    by a panic. `save_transaction::recover` and `write`, `save::read_world_meta` and
+    `save_fence::raise` wait for the mark first. The thread doing the save is exempt
+    and never waits for the game. Tests: `save_busy_tests.rs` and
+    `joiner_stage_tests::a_player_joining_during_a_save_is_admitted_with_what_it_saved`.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
     the lobby list (which shows only folders with a save to open and hides the

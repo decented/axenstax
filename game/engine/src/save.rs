@@ -4552,6 +4552,9 @@ enum MetaDamage {
 #[cfg(not(target_arch = "wasm32"))]
 fn read_world_meta(folder_name: &str) -> Result<(WorldMeta, Option<MetaDamage>), String> {
     let dir = world_dir(folder_name);
+    // A caller changes what it reads here and writes it back. Read before a save
+    // under way has finished, that would put the older play time back.
+    crate::save_busy::wait(&dir);
     let meta_path = dir.join("world_meta.json");
     let dat_path = world_record_in(&dir).unwrap_or_else(|| dir.join("world.dat"));
 

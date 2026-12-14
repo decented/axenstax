@@ -11,7 +11,7 @@
 //! orders may not be merged: the undo directory is durable before the first
 //! live change, and every live change is durable before it is released.
 
-use crate::{fsync, joiner_stage, save, save_fence};
+use crate::{fsync, joiner_stage, save, save_busy, save_fence};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -415,6 +415,8 @@ pub(crate) fn pending(root: &Path) -> Result<bool, String> {
 }
 
 pub(crate) fn recover(root: &Path) -> Result<(), String> {
+    // First: until that save has made its journal there is nothing here to see.
+    save_busy::wait(root);
     if !pending(root)? && !exists(&root.join(PREP), true)? {
         return Ok(());
     }
@@ -489,6 +491,7 @@ pub(crate) fn write(
     before_commit: &mut save::BeforeCommit<'_>,
 ) -> Result<(), String> {
     crate::save_format::check_world_dat_size(encoded)?;
+    save_busy::wait(root);
     let _held = lock(root)?;
     let dir = target.dir(root);
     let chunks = dir.join("chunks");

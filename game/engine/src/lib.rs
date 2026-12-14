@@ -466,6 +466,8 @@ mod joiner_save;
 #[cfg(not(target_arch = "wasm32"))]
 mod joiner_stage;
 #[cfg(not(target_arch = "wasm32"))]
+mod save_busy; // Whoever touches a world's folder waits for the thread saving into it.
+#[cfg(not(target_arch = "wasm32"))]
 mod save_transaction;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_failure; // A save that returned an error: did world.dat commit all the same?

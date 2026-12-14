@@ -553,6 +553,27 @@ fn a_fence_between_the_commit_and_the_publish_holds_the_stage_and_refuses_a_hand
     assert_eq!(saved_record_keys(&dir).map(|keys| keys.len()).map_err(|r| r.0), Ok(2));
 }
 
+/// A player who joins while the world saves waits for it, then gets the record
+/// that save published. Finding the save's lock held used to refuse them.
+#[test]
+fn a_player_joining_during_a_save_is_admitted_with_what_it_saved() {
+    let _root = WorldsRootGuard::new("stage-join");
+    let mut s = rig();
+    hold(&mut s, 3);
+    save_by(Route::HostSave, &s).unwrap();
+    let newer = || {
+        let mut s = rig();
+        hold(&mut s, 20);
+        save_by(Route::HostAutosave, &s)
+    };
+    let (joined, saved) = crate::save_busy::tests::during_a_save(NAME, newer, || s.load_joiner(0));
+    saved.unwrap();
+    assert!(!s.players[0].personal_read_failed);
+    let held = joined.expect("the player's record").window().unwrap().inv.slot(0).map_or(0, |s| s.count);
+    assert_eq!(held, 20);
+    assert!(!staging().exists());
+}
+
 /// The commit's directory is made durable before any record is renamed into
 /// place: a publish that became durable ahead of the `world.dat` it depends on
 /// would leave records ahead of the world after a power cut.
