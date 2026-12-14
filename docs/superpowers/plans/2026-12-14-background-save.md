@@ -227,6 +227,11 @@ world saves on the game thread as now. The worker also holds `world.dat` (at mos
 Test hooks (`CUT`, `PROCESS_LOSS`, refused links, sync faults, timings) are thread-local. Add one test-only
 closure that runs first on the worker to arm them, and one way to hold a save at a `Cut`.
 
+*As built:* `background_save::tests::first_on_the_save_thread` is that closure. The hold is the one
+`save_fence` already had, which stops a save at its first change to the folder. Play runs on from there,
+so every cut needs no hold of its own. Test 10 is in two parts: every cut, every file sync and each
+folder sync in `background_save_tests.rs`, and real process loss in the rehearsal's automatic run.
+
 The source guard in `test_integration/save_guard.rs` must learn the new preparation function: the size
 check before settling, the settle before the thread starts. Keep its existing lines. About nine tests set
 `autosave_counter = 5999` or call `autosave_live_world` and then read the disk. Each needs

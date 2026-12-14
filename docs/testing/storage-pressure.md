@@ -103,6 +103,11 @@ Each attempt moves the other plank to a new section, changes the player’s
 position and selected slot, and repeats the chest transfers and two Millrace
 repairs above. These are fixture edits without travel or reach checks.
 
+The automatic run saves as the game does. It takes one moment, then loses the
+process on the save’s own thread while the first one goes on placing and
+removing planks and counting ticks. None of that later play may appear in
+either reopen.
+
 | Stop inside the writer | Expected on the next two fresh opens |
 | --- | --- |
 | Backups synced, before publication of the undo journal | Previous autosave |
@@ -129,7 +134,7 @@ On the new generation it also lifts the repairs in memory and checks the
 paid and free returns. A second reader must see the same stock and repairs.
 
 These Linux rehearsals use one local seat in an existing world. The process
-test exercises the client save functions and copy selection with a test
+test exercises the client save functions, the autosave’s thread included, and copy selection with a test
 seat. The kernel and storage device keep running. Physical power failure,
 other filesystems and the client’s recovery screens need separate checks.
 

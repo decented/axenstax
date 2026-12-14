@@ -1,5 +1,6 @@
 //! The autosave's own thread: the game thread waits for no disk, play goes on
 //! while it writes, and what opens afterwards is always one whole moment.
+//! The cuts are in `joiner_stage_tests.rs` and below.
 use super::*;
 use crate::{
     block,
@@ -8,7 +9,7 @@ use crate::{
     player_slot::PlayerSlot,
     save::WorldsRootGuard,
     save_fence::hold::{Hold, hold},
-    save_transaction::{Cut, pending},
+    save_transaction::{CUT, Cut, pending},
     world_open::{AutosavePolicy, OpenedWorld, open_world},
 };
 use std::cell::{Cell, RefCell};
@@ -298,6 +299,111 @@ fn a_save_that_fails_keeps_the_last_one_and_leaves_every_change_to_the_next() {
     assert_eq!(opened(), before);
     play.autosave().unwrap();
     assert_eq!(opened(), play.now());
+}
+
+const STOPS: [Cut; 9] = [
+    Cut::Pinned,
+    Cut::Prepared,
+    Cut::Deleted,
+    Cut::Chunk(1),
+    Cut::Chunk(3),
+    Cut::Replaced,
+    Cut::Data,
+    Cut::Meta,
+    Cut::Committed,
+];
+
+/// The save thread stops at each step while play goes on. Two fresh opens each
+/// find the save before it, or all of it, and never anything played since.
+#[test]
+fn a_stop_anywhere_on_the_save_thread_opens_as_one_whole_moment() {
+    for stop in STOPS {
+        let mut play = Play::new("background-stop");
+        play.autosave().unwrap();
+        let before = play.now();
+        play.build();
+        let taken = play.now();
+        first_on_the_save_thread(move || CUT.set(Some(stop)));
+        let (running, held) = start_held(play.job());
+        play.play_on();
+        held.release();
+        let why = running.finish().saved.unwrap_err();
+        assert!(why.contains("interrupted at"), "{stop:?}: {why}");
+        let root = save::world_dir(NAME);
+        assert_eq!(pending(&root).unwrap(), !matches!(stop, Cut::Pinned | Cut::Committed), "{stop:?}");
+        drop(play.world);
+        if pending(&root).unwrap() {
+            // And again while that is being undone.
+            CUT.set(Some(Cut::Restored(1)));
+            let again = save_transaction::recover(&root);
+            CUT.set(None);
+            assert!(again.is_err(), "{stop:?}");
+        }
+        let expected = if stop == Cut::Committed { &taken } else { &before };
+        for _ in 0..2 {
+            assert_eq!(opened(), *expected, "{stop:?}");
+            assert!(!pending(&root).unwrap());
+        }
+    }
+}
+
+/// The same stops, but the game never closed: the next autosave has it all.
+#[test]
+fn the_next_save_recovers_one_that_stopped_and_writes_what_it_missed() {
+    for stop in STOPS {
+        let mut play = Play::new("background-go-on");
+        play.autosave().unwrap();
+        play.build();
+        first_on_the_save_thread(move || CUT.set(Some(stop)));
+        let (running, held) = start_held(play.job());
+        play.play_on();
+        held.release();
+        running.finish().saved.unwrap_err();
+        play.autosave().unwrap_or_else(|why| panic!("{stop:?}: {why}"));
+        assert_eq!(opened(), play.now(), "{stop:?}");
+        for left in [".save-undo", ".save-preparing"] {
+            assert!(!save::world_dir(NAME).join(left).exists(), "{stop:?}: {left}");
+        }
+    }
+}
+
+/// The disk refuses each file of the save in turn, then its folder at each wait,
+/// while play goes on. Only the last of those comes after the save has landed.
+#[test]
+fn a_disk_error_anywhere_on_the_save_thread_opens_as_one_whole_moment() {
+    let mut files = 1;
+    let mut folders = 1;
+    while folders <= 3 {
+        let mut play = Play::new("background-disk");
+        play.autosave().unwrap();
+        let before = play.now();
+        play.build();
+        let taken = play.now();
+        let (file, folder) = (files, folders);
+        let root = save::world_dir(NAME);
+        first_on_the_save_thread(move || {
+            if file > 0 {
+                fail_batched_sync(Some(file));
+            } else {
+                std::mem::forget(fail_directory_on_match(&root, folder));
+            }
+        });
+        let (running, held) = start_held(play.job());
+        play.play_on();
+        held.release();
+        let saved = running.finish().saved;
+        if files > 0 && saved.is_ok() {
+            assert!(files > 5, "each changed section, the record and its metadata wait for the disk");
+            files = 0;
+            continue;
+        }
+        let landed = files == 0 && folders == 3;
+        assert!(saved.is_err(), "file {files}, folder {folders}");
+        assert_eq!(opened(), if landed { taken } else { before }, "file {files}, folder {folders}");
+        play.autosave().unwrap();
+        assert_eq!(opened(), play.now(), "file {files}, folder {folders}");
+        if files > 0 { files += 1 } else { folders += 1 }
+    }
 }
 
 /// The save thread dies in the middle of its writing.
