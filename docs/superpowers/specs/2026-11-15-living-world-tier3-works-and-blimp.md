@@ -813,7 +813,7 @@ the maker's proof and `library_shelf/save.rs` the save. The window and the wire 
   the world on their own computer. Nothing on the wire says who the owner is.
 - **Who can do what.** Everyone admitted can look. A guest copies and is told "Sign in to leave a drawing of your own." A
   Strict seat looks, with one line saying why there is nothing to press. On a visit the second split-screen seat is told
-  "On a visit, the first player looks at Great Works." The browser's own worlds look and copy; it keeps no marks, so it
+  "On a visit, the first player looks at Great Works." (unreachable today: a shared world takes one player per computer) The browser's own worlds look and copy; it keeps no marks, so it
   leaves nothing.
 - **Where the host's own client saves the world** (a Library raised on a Keep or a dedicated server and then opened at home with
   visitors), a visitor cannot leave a drawing: "Visitors leave drawings here while this world runs on a Keep or a dedicated

@@ -243,17 +243,18 @@ Don't ask these as questions. Notice them as they happen, and write them down af
 - A world that only had an automatic save was missing from the list. It now shows, marked "Recovered from an automatic save."
 - The same world could be open in two copies of the game at once on one computer, and one could save over the other. Now the second copy is turned away.
 - Publishing a world from the operator console to a running server could have the old world saved over it. The new one now goes in while the server is stopped.
+- A controller couldn't open the map, the list of every item, Challenges or commands. **View** (Share or Create on a PlayStation pad, minus on a Switch pad) now opens a small menu for them. It also turns a Plan with **LB / RB** before it's built, and adds and removes jobs on a Site Board (press **Y** there).
 - A controller couldn't press the buttons in the Cornerstone, Work Plaque, Hearth and Gate Arch windows.
 - Saving takes less time, so the pause at an autosave is shorter.
 
 ## Co-host only: known, not worth reporting
 
 - A big world, or one with a lot of new building, still pauses for a moment when it saves.
-- When visiting somebody else's world, only the first player on the sofa can look at Great Works.
+- Split-screen is for your own worlds. In a shared world it's one player per computer.
 - A Great Work stage started by someone who has joined can't be stopped from their computer. Check the price first.
 - A Drafting Table doesn't open in somebody else's world. It says shops and markets work in your own worlds for now.
 - A drawing's history isn't a record of who thought of it first. Anyone can measure a building and draw it themselves.
-- The map, commands and the Inventory Explorer aren't on the controller yet.
+- On a controller, commands are a short list to choose from. Typing one, and searching the item list by name, still need a keyboard.
 - The railway is desktop only: not in the browser or on a phone, and never to or from a dedicated server.
 - The book's picture in the bag is a stand-in (it looks like leather). A visitor can't read the pages of a book written in the host's world.
 
@@ -268,7 +269,8 @@ Don't ask these as questions. Notice them as they happen, and write them down af
 | **Sneak + right-click** | **R3**, then **LT** | Open the Cornerstone's window |
 | **E** | **B** | Inventory |
 | Mouse | **D-pad**, then **A** | Choose and press a button in a window |
-| **/** | not on a pad | Commands, in a test world |
+| **/** | **View**, then **Commands** | Commands, in a test world |
+| **M**, **B** | **View**, then **Map** or **Every item** | The map, and the list of every item |
 | **F3** | **Y** | Debug overlay, including **FPS** |
 | **Esc** | **Start** | Pause menu (Settings and Save and Quit are in it) |
 
