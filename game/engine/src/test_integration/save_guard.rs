@@ -516,7 +516,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
     for (file, src, writer) in [
         ("save.rs", save_rs, "scrubbed_fork_saves"),
         ("save.rs", save_rs, "write_world_folder"),
-        ("save.rs", save_rs, "autosave_world_with"),
+        ("save.rs", save_rs, "ready_autosave"),
         ("save.rs", save_rs, "write_first_save"),
         ("server.rs", server_rs, "try_save_sorted"),
         ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
@@ -529,6 +529,16 @@ fn every_writer_checks_before_its_first_destructive_step() {
                 assert!(check < at, "{file} {writer}: `{step}` runs before the save guard");
             }
         }
+    }
+    // An autosave is made ready, size guard and earlier joiner stage included, before it writes.
+    let b = body(save_rs, "autosave_world_with");
+    let ready = b.find("ready_autosave(").expect("autosave_world_with: no save guard");
+    for step in DESTRUCTIVE {
+        assert!(b.find(step).is_none_or(|at| ready < at), "autosave_world_with: `{step}` runs before the save guard");
+    }
+    let b = body(save_rs, "ready_autosave");
+    for step in ["save_transaction::write(", "before_commit("] {
+        assert!(!b.contains(step), "ready_autosave: `{step}` belongs to whoever writes it");
     }
     // `save_world_at` runs the read-only refusals and the recovery of a committed first save
     // first (they keep the last save as it is), then the guard, then its stale-chunk deletes.

@@ -5480,6 +5480,50 @@ pub fn autosave_world(
     autosave_world_with(name, world, players, seed, carts, saved_mobs, quest_world, authority_clock, &mut |_| Ok(()))
 }
 
+/// One autosave, taken from one moment of the world: the checked bytes of its
+/// `world.dat` and the metadata that goes with them.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ReadyAutosave {
+    pub(crate) root: PathBuf,
+    pub(crate) encoded: Vec<u8>,
+    pub(crate) meta: WorldMeta,
+}
+
+/// Everything an autosave does before it writes: the refusals, the record and
+/// its size guard, and finishing an earlier save's joiner stage. `note` hears
+/// each joiner record that lands. The one way to make an autosave ready, whether
+/// this thread writes it or another.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn ready_autosave(
+    name: &str,
+    world: &World,
+    players: &[crate::player_slot::PlayerSlot],
+    seed: u32,
+    carts: &[SavedCart],
+    saved_mobs: &[SavedTamedPet],
+    quest_world: Option<&crate::quest_npcs::QuestWorldSave>,
+    authority_clock: Option<&crate::sim_clock::SavedClock>,
+    note: &mut dyn FnMut(&std::path::Path, &[u8]),
+) -> Result<ReadyAutosave, String> {
+    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
+    if players.is_empty() {
+        return Err("autosave_world: no players to save".to_string());
+    }
+    let root = world_dir(name);
+    refuse_write_over_newer_save(&root)?;
+    // The one record builder, as the manual save and the web save use (S8a diff review, 4),
+    // encoded and size-checked (the save guard, Spec 02 §8.4) before anything is touched.
+    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
+    let encoded = crate::save_format::encode_world_save(&save)?;
+    crate::save_format::check_world_dat_size(&encoded)?;
+    crate::joiner_stage::settle(&root, crate::joiner_stage::Commit::Either, note)?;
+    refuse_world_write(&root)?;
+    let mut meta = load_world_meta(name);
+    meta.total_work = world.total_work;
+    meta.total_ticks = world.total_ticks;
+    Ok(ReadyAutosave { root, encoded, meta })
+}
+
 /// [`autosave_world`], running `before_commit` with the `autosave/world.dat`
 /// about to commit.
 #[cfg(not(target_arch = "wasm32"))]
@@ -5494,24 +5538,11 @@ pub(crate) fn autosave_world_with(
     authority_clock: Option<&crate::sim_clock::SavedClock>,
     before_commit: &mut BeforeCommit<'_>,
 ) -> Result<(), String> {
-    crate::quest_npcs::check_capture(world.quest_scope, quest_world)?;
-    if players.is_empty() {
-        return Err("autosave_world: no players to save".to_string());
-    }
-    refuse_write_over_newer_save(&world_dir(name))?;
-    // The one record builder, as the manual save and the web save use (S8a diff review, 4),
-    // encoded and size-checked (the save guard, Spec 02 §8.4) before anything is touched.
-    let save = try_build_world_save(world, players, seed, carts, saved_mobs, quest_world, authority_clock)?;
-    let encoded = crate::save_format::encode_world_save(&save)?;
-    crate::save_format::check_world_dat_size(&encoded)?;
-    crate::joiner_stage::settle(&world_dir(name), crate::joiner_stage::Commit::Either, &mut |_, _| {})?;
-    let root = world_dir(name);
-    refuse_world_write(&root)?;
-    let mut meta = load_world_meta(name);
-    meta.total_work = world.total_work;
-    meta.total_ticks = world.total_ticks;
+    let ready = ready_autosave(
+        name, world, players, seed, carts, saved_mobs, quest_world, authority_clock, &mut |_, _| {},
+    )?;
     crate::save_transaction::write(
-        &root, crate::save_transaction::Target::Autosave, world, &encoded, Some(&meta), before_commit,
+        &ready.root, crate::save_transaction::Target::Autosave, world, &ready.encoded, Some(&ready.meta), before_commit,
     )?;
     log::info!("Autosaved world '{name}'");
     Ok(())

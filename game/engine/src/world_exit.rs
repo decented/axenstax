@@ -482,6 +482,16 @@ fn digest(world_dat: &[u8]) -> [u8; 32] {
     Sha256::digest(world_dat).into()
 }
 
+/// What a native save takes from the live session beside its world and players,
+/// once nothing forbids saving.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct LiveParts {
+    pub(crate) quest_world: Option<crate::quest_npcs::QuestWorldSave>,
+    pub(crate) clock: crate::sim_clock::SavedClock,
+    pub(crate) pets: Vec<crate::save::SavedTamedPet>,
+    pub(crate) carts: Vec<crate::save::SavedCart>,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 enum NativeSave {
     Manual,
@@ -523,6 +533,23 @@ impl crate::GameState {
         self.request_web_save(crate::web_save::Request::Background);
     }
 
+    /// The refusals every native save starts with, then its parts of this moment.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn live_parts(&self) -> Result<LiveParts, String> {
+        if self.handover_freezes_world() {
+            return Err(crate::handover::live::copy::SAVE_PAUSED.to_string());
+        }
+        // A handover retirement (or an unreadable record) forbids either writer.
+        crate::handover::live::authority::open_guard(&crate::save::world_dir(&self.world_name)).map_err(|r| r.0.to_string())?;
+        self.preflight_personal_local()?;
+        Ok(LiveParts {
+            quest_world: crate::quest_npcs::capture(self.world.quest_scope, &self.ecs)?,
+            clock: self.clock_to_save(),
+            pets: crate::save::tamed_mobs_to_saved(&self.ecs)?,
+            carts: crate::save::carts_to_saved(&self.ecs),
+        })
+    }
+
     /// One preflight, capture and host commit path for both native writers. Only a manual save's failure is sorted by
     /// what the disk holds: that takes a digest of the whole `world.dat`, which a background save would pay for at
     /// every turn and nobody reads.
@@ -530,16 +557,7 @@ impl crate::GameState {
     fn write_native_save(&self, kind: NativeSave) -> Result<u64, SaveFailure> {
         #[cfg(test)]
         let _save = crate::save_transaction::rehearsal_timing::span("native save");
-        if self.handover_freezes_world() {
-            return Err(crate::handover::live::copy::SAVE_PAUSED.to_string().into());
-        }
-        // A handover retirement (or an unreadable record) forbids either writer.
-        crate::handover::live::authority::open_guard(&crate::save::world_dir(&self.world_name)).map_err(|r| r.0.to_string())?;
-        self.preflight_personal_local()?;
-        let quest_world = crate::quest_npcs::capture(self.world.quest_scope, &self.ecs)?;
-        let clock = self.clock_to_save();
-        let pets = crate::save::tamed_mobs_to_saved(&self.ecs)?;
-        let carts = crate::save::carts_to_saved(&self.ecs);
+        let LiveParts { quest_world, clock, pets, carts } = self.live_parts()?;
         let sorts = matches!(kind, NativeSave::Manual);
         let writer = match kind {
             NativeSave::Manual => crate::save::save_world_superseding_autosave_with,

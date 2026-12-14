@@ -97,6 +97,12 @@ These touch the same files without being saves. Each assumes today that no save 
 Split steps 1, 2 and 4 out of `autosave_world_with` and let that function call them too, so there is one
 way to prepare an autosave. It stays as the route for tests and for a world too large to copy.
 
+*As built:* `save::ready_autosave` is that split. The refusals and captures that need the live session had
+already moved into `GameState::write_native_save`, which the manual save shares, so they are split out of
+there as `live_parts`. `joiner_stage::settle` already takes a closure that hears what it publishes, so it
+did not change. The settle of an earlier stage sits inside `ready_autosave`, after the size guard, and the
+joiner rows are taken after it.
+
 ### On the worker
 
 One thread per save, named `world-save`, owning its folder path, the copy, the bytes, the metadata and the rows:

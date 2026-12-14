@@ -3648,9 +3648,11 @@ against the slice before allocating.
     - a host's save and autosave: `GameServer::save_with_joiners` takes a preflight
       and runs it before it settles any pending joiner stage, and the game passes
       `save::check_world_save_size` (the writer then checks its own bytes again);
-    - `write_world_folder` (the imports), `autosave_world_with` (`autosave/`) and
+    - `write_world_folder` (the imports) and
       `write_first_save` (checked again on its own, as the server's first save calls
       it directly);
+    - an autosave: `save::ready_autosave` builds, encodes and checks the record before it
+      settles an earlier joiner stage, and returns what there is to write;
     - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
