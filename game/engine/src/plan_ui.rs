@@ -834,7 +834,8 @@ pub fn show_plaque_dialog(
         egui::ScrollArea::vertical()
             .id_salt(("plaque_lineage", player_index))
             .max_height(scroll_h)
-            .min_scrolled_height(PLAQUE_MIN_SCROLL_H.min(scroll_h))
+            // Its full height at once, as `works_ui::work_window`: a long lineage must not slide the button.
+            .min_scrolled_height(scroll_h)
             .auto_shrink([false, true])
             .show(ui, |ui| {
                 if let Some(plaque) = view.plaque {

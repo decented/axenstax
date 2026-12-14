@@ -3360,8 +3360,8 @@ and a Shelf day closed after an empty spell; and safe death with debt owed and g
   edge toasts and Satoshi's place lines (§11.4) are chosen per seat but are shown through the same field, so they share
   that limit. A joiner whose name nobody knows is greeted by a villager as "friend" (a local seat on a shared screen goes by
   its seat label, §7.4), and villagers greet no one in a world with no pace or in Creative (§7.4).
-- Welcome is a button in the Hearth window, and the window has no controller navigation of its own: a controller-only seat
-  cannot press Welcome (it can still close the window with back). The one mouse pointer acts as the seat whose window it
+- Welcome is a button in the Hearth window, which a seat's own controller can press since 2026-12-14 (Spec 05, "Controller
+  in the Great Work, Library, Hearth and Gate Arch windows"). The one mouse pointer acts as the seat whose window it
   clicks: once the pointer-owning seat's own window has released it, a press on a button in another seat's window is run as
   that seat, so a guest seat at the keyboard can welcome itself through a member seat's open window. These are limits of
   split-screen on one machine, where every seat shares one pointer and one screen; they open no path for a joined player,

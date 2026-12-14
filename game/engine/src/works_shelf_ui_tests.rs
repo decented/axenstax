@@ -84,7 +84,7 @@ fn offered() -> Copies {
 fn a_press_says_which_drawing_and_taking_down_asks_twice() {
     let s = Screen::new(1280, 900, 1.0, false);
     let shelf = shelf(2);
-    let own = [Own { slot: 7, name: "My Mill".into() }];
+    let own = [Own { slot: 7, name: "My Mill".into(), mark: [7; 32] }];
     let view = View { shelf: &shelf, copies: offered(), said: None, own: &own, leaving: false };
     assert_eq!(s.press(&view, COPY), ShelfOutcome::Copy(0));
     assert!(s.at(&view, "drawn after Amber Barn").is_some());

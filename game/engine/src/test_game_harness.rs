@@ -376,6 +376,9 @@ mod tests {
     #[path = "window_back.rs"]
     mod window_back;
     #[cfg(not(target_arch = "wasm32"))]
+    #[path = "window_pads.rs"]
+    mod window_pads;
+    #[cfg(not(target_arch = "wasm32"))]
     #[path = "bed.rs"]
     mod bed;
     #[cfg(not(target_arch = "wasm32"))]

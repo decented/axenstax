@@ -120,7 +120,7 @@ pub fn place_works(world: &World, place: PlaceKey, incarnation: u32, viewer: Opt
 // ── Packet 85 ────────────────────────────────────────────────────────
 
 /// What a window is opened on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum WorkTarget {
     Stone([i32; 3]),
     Plaque([i32; 3]),

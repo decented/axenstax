@@ -13157,7 +13157,7 @@ impl super::GameState {
             let p0_pos = self.players[0].player.pos;
             let claimed: Vec<usize> = (0..4)
                 .filter(|&pad| {
-                    self.plaque_claims_pad(pad) || self.chest_claims_pad(pad)
+                    self.plaque_claims_pad(pad) || self.chest_claims_pad(pad) || self.place_window_claims_pad(pad)
                         || self.players.iter().enumerate().any(|(seat, p)| {
                             p.open_site_board.is_some()
                                 && crate::local_join::owning_pad(seat, self.p1_gamepad, self.players.len()) == Some(pad)
@@ -13492,6 +13492,12 @@ impl super::GameState {
                 *intent = PlayerIntent::default();
             }
 
+            // These windows read their seat's own pad as they are drawn (`offer_window_pads`).
+            // Its D-pad, shoulders and X must not drop, swap or turn anything behind them.
+            if self.place_window_open(pidx) {
+                *intent = PlayerIntent::default();
+            }
+
             if self.players[pidx].open_chest.is_some() {
                 if let Some(pad) = crate::local_join::owning_pad(pidx, self.p1_gamepad, self.players.len()) {
                     self.gamepad.consume_menu_actions(pad);
@@ -13781,7 +13787,6 @@ impl super::GameState {
                     || self.players[pidx].open_sign.is_some()
                     || self.players[pidx].open_book.is_some()
                     || self.players[pidx].open_site_board.is_some()
-                    || self.place_window_open(pidx)
                 {
                     // No-op; the workstation UI's own 'E' handler
                     // already closed it this frame.
@@ -21041,6 +21046,7 @@ impl super::GameState {
             .find(|s| matches!(s.content, crate::screen::ScreenContent::LocalPlayer(0)))
             .map_or(16.0 / 9.0, |s| s.viewport.aspect());
         self.step_postcard(p0_aspect);
+        self.offer_window_pads(frame_time.controls);
 
         // A live Plan quote and a placement refusal belong on the same card.
         // A newer notice raised later in this frame still gets its own toast.

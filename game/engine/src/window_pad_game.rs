@@ -6,19 +6,50 @@
 //! opens nothing. The Architect's Plaque keeps its own rule (`plaque_game::plaque_back_press`), which this follows.
 
 use crate::local_join::ui_pad_index;
+use crate::window_pad::{self, PadInput};
 use crate::player_intent::PlayerIntent;
 use crate::GameState;
 
 impl GameState {
-    /// Has seat `pidx` one of these windows open?
-    pub(crate) fn place_window_open(&self, pidx: usize) -> bool {
-        self.players.get(pidx).is_some_and(|p| {
-            p.open_joined_work.is_some()
-                || p.open_work_plaque.is_some()
-                || p.open_work_stone.is_some()
-                || p.open_arch.is_some()
-                || p.open_hearth.is_some()
+    /// The one of these windows seat `pidx` is shown, in the order the frame draws them, and this opening of it.
+    fn place_window(&self, pidx: usize) -> Option<egui::Id> {
+        let p = self.players.get(pidx)?;
+        Some(if let Some(target) = p.open_joined_work {
+            egui::Id::new(("joined work", target))
+        } else if let Some(w) = &p.open_work_plaque {
+            egui::Id::new(("work plaque", w.holder.opening, w.shelf))
+        } else if let Some(w) = &p.open_work_stone {
+            egui::Id::new(("cornerstone", w.holder.opening))
+        } else if let Some(arch) = p.open_arch {
+            egui::Id::new(("gate arch", arch))
+        } else {
+            egui::Id::new(("hearth", p.open_hearth?))
         })
+    }
+
+    pub(crate) fn place_window_open(&self, pidx: usize) -> bool {
+        self.place_window(pidx).is_some()
+    }
+
+    /// Is pad `pad`'s A for one of these windows, so it must not seat a new player?
+    pub(crate) fn place_window_claims_pad(&self, pad: usize) -> bool {
+        (0..self.players.len()).any(|pidx| self.place_window_open(pidx) && self.plaque_pad(pidx) == Some(pad))
+    }
+
+    /// Before the frame's windows are drawn: offer each seat's own pad to the one it has open. A seat whose pad a lower
+    /// seat names too is offered none, and the controls card over seat 0's window has seat 0's.
+    pub(crate) fn offer_window_pads(&self, dt: f32) {
+        if !matches!(self.mode, crate::GameMode::Playing) || self.handover_holds_play() {
+            return;
+        }
+        for pidx in 0..self.players.len() {
+            let covered = pidx == 0 && self.controls_card_open;
+            let Some(window) = self.place_window(pidx).filter(|_| !covered) else { continue };
+            let pad = self.plaque_pad(pidx).and_then(|i| self.gamepad.gamepads().get(i)).filter(|pad| pad.connected);
+            if let Some(pad) = pad {
+                window_pad::offer(&self.renderer.egui.ctx, pidx, window, PadInput::from_gamepad(pad, dt));
+            }
+        }
     }
 
     /// Spend this frame's Back presses on the seats' open windows, before anything else reads them.

@@ -380,7 +380,11 @@ fn draw_hearth_ui_measured(
     let mut done_rect = None;
     let mut welcome_rects = Vec::new();
     let (centre, bounds) = window_placement(viewport, ctx.pixels_per_point());
-    let hint = use_hint(bindings);
+    let pad = crate::window_pad::begin(ctx, player_index);
+    let mut hint = use_hint(bindings);
+    if !pad.is_empty() {
+        hint = format!("{hint}\n{pad}");
+    }
     let (content_w, scroll_h) = content_limits(ctx, &bounds, &hint);
     let mut outcome = HearthUiOutcome::InProgress;
     let mut window_open = true;
@@ -402,9 +406,11 @@ fn draw_hearth_ui_measured(
             // long roll never pushes the way out of the seat's viewport.
             egui::ScrollArea::vertical()
                 .max_height(scroll_h)
-                .min_scrolled_height(MIN_SCROLL_H.min(scroll_h))
+                // Its full height at once, as `works_ui::work_window`: a long roll must not slide under a press.
+                .min_scrolled_height(scroll_h)
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
+            crate::window_pad::scroll(ui);
             if body.quiet_line {
                 ui.label(egui::RichText::new(QUIET_LINE).italics());
                 ui.label("The benefits of plenty pause until life returns.");
@@ -461,13 +467,14 @@ fn draw_hearth_ui_measured(
                 ui.label(egui::RichText::new(GUESTS_HEADING).strong());
                 for (token, name) in guests {
                     ui.horizontal_wrapped(|ui| {
-                        ui.label(name);
+                        ui.label(&name);
                         if body.may_welcome {
                             let waiting = welcome.is_waiting(token);
                             let label = if waiting { WELCOME_WAITING } else { WELCOME_BUTTON };
-                            let button = ui.add_enabled(!waiting, egui::Button::new(label));
+                            let (button, pressed) =
+                                crate::window_pad::add(ui, ("welcome", token), &name, !waiting, egui::Button::new(label));
                             welcome_rects.push((token, button.rect));
-                            if button.clicked() {
+                            if pressed {
                                 outcome = HearthUiOutcome::Welcome(token);
                             }
                         }
@@ -484,12 +491,13 @@ fn draw_hearth_ui_measured(
             ui.add_space(8.0);
             ui.label(egui::RichText::new(&hint).size(HINT_SIZE).italics().weak());
             ui.add_space(4.0);
-            let done = ui.button("Done");
+            let (done, pressed) = crate::window_pad::add(ui, "done", (), true, egui::Button::new("Done"));
             done_rect = Some(done.rect);
-            if done.clicked() {
+            if pressed {
                 outcome = HearthUiOutcome::Closed;
             }
         });
+    crate::window_pad::end(ctx, player_index);
 
     if !window_open {
         return (HearthUiOutcome::Closed, done_rect, welcome_rects);
