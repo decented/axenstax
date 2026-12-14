@@ -129,6 +129,12 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
     shown.insert(h)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the key [`native_join_sign_driver`] signs this thread's joins with, in place of the phone.
+    pub(crate) static TEST_PHONE: std::cell::RefCell<Option<nostr::Keys>> = const { std::cell::RefCell::new(None) };
+}
+
 /// Build the native sign-driver for an authenticated QUIC or WebSocket join:
 /// given the server's `nonce_hex` and the CLIENT-built `origin`
 /// (`signet::client_join_origin`: this connection's TLS exporter, or the WS
@@ -155,6 +161,11 @@ fn hint_should_fire(shown: &mut std::collections::HashSet<Hint>, h: Hint) -> boo
 /// D-R25 with the owner's key.
 fn native_join_sign_driver(signer: crate::signet::native_signer::OwnerSigner) -> crate::remote_client::SignDriverFn {
     let seat = signer.seat();
+    // Tests: a local key signs in place of the phone, under the same seat and send checks.
+    #[cfg(test)]
+    if let Some(keys) = TEST_PHONE.with_borrow(Clone::clone) {
+        return crate::signet::native_signer::join_sign_driver(keys, seat, &crate::signet::native_signer::NATIVE_OWNER, None);
+    }
     let (id, owner_hex, confirmed) = (signer.id, hex::encode(signer.owner), signer.confirmed);
     let settle: crate::signet::native_signer::SignerSettle = Box::new(move |matched| {
         let legacy = (!confirmed).then_some(owner_hex.as_str());

@@ -1437,6 +1437,55 @@ pub fn run(args: &[String]) {
     log::info!("Saved. Goodbye.");
 }
 
+/// The server line of `docs/missions/latest.md` (Episode 5) as its arguments, for the world folder `world`.
+#[cfg(test)]
+pub(crate) fn missions_command(world: &str) -> Vec<String> {
+    let guide = include_str!("../../../docs/missions/latest.md");
+    let line = guide.lines().map(str::trim).find(|l| l.starts_with("`axenstax-engine --server")).expect("the guide's server line");
+    let line = line.trim_matches('`').replace("<folder name>", "WORLD");
+    line.split_whitespace().map(|word| if word == "WORLD" { world.to_string() } else { word.to_string() }).collect()
+}
+
+/// A server a test drives tick by tick, started from a command line by [`run`]'s own steps in its order, up to its loop.
+/// (`the_guides_command_line_serves_the_home_world` runs [`run`] itself.)
+#[cfg(test)]
+pub(crate) struct TestBoot {
+    pub hs: HostedServer,
+    /// The world, held open as `run` holds it.
+    _session: crate::world_session::WorldSession,
+}
+
+#[cfg(test)]
+impl TestBoot {
+    pub(crate) fn start(args: &[String]) -> Result<Self, String> {
+        let Preflight { cfg, policy_files, transport, public_hosts } = boot_preflight(args, &id_dir(), &BootEnv::default())?;
+        let _session = crate::world_session::open(&crate::save::world_dir(&cfg.world))?;
+        if let Some(why) = crate::save::world_open_refusal(&cfg.world) {
+            return Err(why.to_string());
+        }
+        let is_new = crate::world_open::is_new_world(&cfg.world).map_err(|why| crate::world_open::server_refusal_message(&cfg.world, &why))?;
+        bootstrap_world(&cfg, is_new)?;
+        let seed = crate::save::load_world_meta(&cfg.world).seed;
+        let mut hs = HostedServer::start(0, cfg.world.clone(), seed, cfg.max_players, transport)?;
+        hs.server.set_sim_distance(cfg.sim_distance);
+        hs.server.standing_deeds = cfg.standing_deeds;
+        hs.server.plans_from_outside = cfg.plans_from_outside;
+        hs.set_chunk_sync(cfg.chunk_sync);
+        settle_pop_secret(&cfg.world, &mut hs.server);
+        hs.server.save();
+        hs.set_ws_public_hosts(public_hosts);
+        let policy = policy_files.policy().clone();
+        hs.set_access_policy(policy.require_signin, policy.allow, policy.blocklist);
+        Ok(Self { hs, _session })
+    }
+
+    /// What Ctrl+C does.
+    pub(crate) fn stop(self) -> Result<(), String> {
+        self.hs.shutdown();
+        crate::save_transaction::last_save(|| self.hs.server.try_save())
+    }
+}
+
 /// Say plainly how the final save went. `false` means it failed and the server
 /// must exit with a failure status rather than report a clean goodbye.
 fn report_final_save(world: &str, result: Result<(), String>) -> bool {
@@ -2313,6 +2362,97 @@ mod tests {
     fn start(name: &str) -> HostedServer {
         HostedServer::start(0, name.to_string(), 77, 0, RemoteTransport::WebSocket { port: 0 })
             .expect("the dedicated server starts")
+    }
+
+    /// The guide's server line for a world made at home: the port it says to join, a save a minute, one deed, sign-in
+    /// asked for, and a home world that is not made anew.
+    #[test]
+    fn the_guides_command_line_says_what_the_guide_says() {
+        let _g = crate::save::WorldsRootGuard::new("srvmain_guide_args");
+        saved_world("our-town", &crate::save::WorldMeta::new("our-town"));
+        let args = missions_command("our-town");
+        assert_eq!(args[0], "axenstax-engine");
+        assert!(args.iter().any(|a| a == "--server"), "`lib::run` starts a server on it");
+        let Preflight { cfg, policy_files, public_hosts, .. } = boot_preflight(&args, &id_dir(), &BootEnv::default()).expect("it starts");
+        assert_eq!((cfg.world.as_str(), cfg.autosave_secs, cfg.standing_deeds), ("our-town", 60, 1));
+        let guide = include_str!("../../../docs/missions/latest.md");
+        assert!(guide.contains(&format!("type `ws://localhost:{}`", cfg.ws_port)), "the address the guide joins");
+        assert!(public_hosts.admits(&format!("localhost:{}", cfg.ws_port)), "and a signature for it is taken");
+        assert!(policy_files.policy().require_signin, "the tester signs in");
+        assert!(!crate::world_open::is_new_world("our-town").unwrap());
+    }
+
+    const GUIDE_ENV: &str = "AXENSTAX_GUIDE_SERVER_CHILD";
+
+    /// Not a test on its own: the second process, the real [`run`] on the guide's arguments and a port of its own.
+    #[test]
+    fn guide_server_child_process() {
+        let Ok(port) = std::env::var(GUIDE_ENV) else { return };
+        let mut args = missions_command("our-town");
+        args.extend(argv(&["--port", &port]));
+        run(&args);
+    }
+
+    /// The guide's server line, really run in a process of its own on a world saved at home: it answers on its port, a
+    /// player who is not signed in is refused, the world can't be opened at home meanwhile, and Ctrl+C saves it, ends
+    /// cleanly and gives it back.
+    #[cfg(unix)]
+    #[test]
+    fn the_guides_command_line_serves_the_home_world() {
+        use crate::remote_client::{ConnectionState, RemoteClient};
+        struct Child(std::process::Child);
+        impl Drop for Child {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let _g = crate::save::WorldsRootGuard::new("srvmain_guide_run");
+        let dir = saved_world("our-town", &crate::save::WorldMeta::new("our-town"));
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let mut child = Child(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "server_main::tests::guide_server_child_process", "--nocapture", "--test-threads=1"])
+                .env(GUIDE_ENV, port.to_string())
+                .env("AXENSTAX_WORLDS_DIR", crate::save::worlds_root())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .expect("the server starts"),
+        );
+        let until = Instant::now() + Duration::from_secs(120);
+        while std::net::TcpStream::connect(("localhost", port)).is_err() {
+            assert!(child.0.try_wait().unwrap().is_none(), "the server ended before it listened");
+            assert!(Instant::now() < until, "the server never listened");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let mut guest = RemoteClient::connect_websocket(&format!("ws://localhost:{port}"), "Guest", None).expect("dialled");
+        let refused = loop {
+            guest.poll();
+            match &guest.state {
+                ConnectionState::Failed(why) => break why.clone(),
+                ConnectionState::Connected { .. } => panic!("a player who is not signed in was let in"),
+                _ => assert!(Instant::now() < until, "no answer"),
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert!(refused.to_lowercase().contains("sign"), "it says why: {refused}");
+        assert_eq!(crate::world_session::open(&dir).err().as_deref(), Some(crate::world_session::OPEN_ELSEWHERE), "at home meanwhile");
+
+        assert_eq!(unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGINT) }, 0, "Ctrl+C");
+        let ended = loop {
+            if let Some(status) = child.0.try_wait().unwrap() {
+                break status;
+            }
+            assert!(Instant::now() < until, "Ctrl+C never ended it");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(ended.success(), "{ended}");
+        drop(crate::world_session::open(&dir).expect("the world is free again"));
+        assert_eq!(crate::save::world_open_refusal("our-town").map(|w| w.to_string()), None);
+        let mut home = crate::world::World::new();
+        crate::save::load_world("our-town", &mut home).expect("and it opens at home");
+        assert_eq!(home.get_block(3, 64, 5), crate::block::BEDROCK);
     }
 
     fn secret_on_disk(name: &str) -> [u8; 32] {

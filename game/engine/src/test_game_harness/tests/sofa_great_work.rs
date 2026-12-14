@@ -142,6 +142,51 @@ impl Sofa {
     }
 }
 
+/// Presses on player one's pad in a menu, one after another.
+fn pads(hg: &mut HeadlessGame, buttons: &[Button]) {
+    for button in buttons {
+        hg.state.gamepad.button_for_test(0, *button, true);
+        hg.tickless_frames(1);
+        hg.state.gamepad.button_for_test(0, *button, false);
+        if !matches!(hg.state.mode, GameMode::Loading(_)) {
+            hg.tickless_frames(2);
+        }
+    }
+}
+
+/// The game at Home, and a new world made there with player one's pad. Returns its folder's name.
+pub(super) fn new_world_from_home() -> (HeadlessGame, String) {
+    let mut hg = HeadlessGame { state: pollster::block_on(crate::GameState::new_headless(1280, 720)) };
+    hg.state.gamepad = GamepadSystem::offline_for_test();
+    hg.state.mode = GameMode::Menu(Box::new(MenuState::new()));
+    hg.state.graphics.controls_card_seen = true;
+    open_first_world(&mut hg);
+    if let GameMode::Menu(m) = &mut hg.state.mode
+        && let MenuDialog::Create { seed, .. } = &mut m.dialog
+    {
+        *seed = "42".into();
+    }
+    pads(&mut hg, &[South]);
+    let name = load(&mut hg);
+    assert_ne!(hg.state.world.pace, 0, "a world made at Home has a pace, so it can have a Town");
+    hg.state.world.satoshi.enabled = false; // his house would look for this level ground
+    (hg, name)
+}
+
+/// Player one's Save and Quit, back to Home.
+pub(super) fn save_and_quit(hg: &mut HeadlessGame) {
+    hg.state.reset_tick_timing();
+    pads(hg, &[Start, DPadDown, DPadDown, South]);
+    assert!(matches!(&hg.state.mode, GameMode::Menu(m) if m.worlds.len() == 1), "saved, and back at Home");
+    hg.tickless_frames(5);
+}
+
+/// Open the one world Home lists, with player one's pad. Returns its folder's name.
+pub(super) fn play_the_only_world(hg: &mut HeadlessGame) -> String {
+    pads(hg, &[DPadDown, South]);
+    load(hg)
+}
+
 /// Load what Home opened, and say who is in it.
 fn load(hg: &mut HeadlessGame) -> String {
     assert!(matches!(hg.state.mode, GameMode::Loading(_)), "Home opened a world");
@@ -162,22 +207,7 @@ fn load(hg: &mut HeadlessGame) -> String {
 fn game_harness_two_players_on_one_sofa_raise_the_aqueduct_and_thank_each_other() {
     let _root = crate::save::WorldsRootGuard::new("sofa-great-work");
     let _signed_out = crate::persona_bound::bound_as(1, None);
-    let mut hg = HeadlessGame { state: pollster::block_on(crate::GameState::new_headless(1280, 720)) };
-    hg.state.gamepad = GamepadSystem::offline_for_test();
-    hg.state.mode = GameMode::Menu(Box::new(MenuState::new()));
-    hg.state.graphics.controls_card_seen = true;
-    open_first_world(&mut hg);
-    if let GameMode::Menu(m) = &mut hg.state.mode
-        && let MenuDialog::Create { seed, .. } = &mut m.dialog
-    {
-        *seed = "42".into();
-    }
-    hg.state.gamepad.button_for_test(0, South, true);
-    hg.tickless_frames(1);
-    hg.state.gamepad.button_for_test(0, South, false);
-    let name = load(&mut hg);
-    assert_ne!(hg.state.world.pace, 0, "a world made at Home has a pace, so it can have a Town");
-    hg.state.world.satoshi.enabled = false; // his house would look for this level ground
+    let (mut hg, name) = new_world_from_home();
 
     // South of the stone, clear of the site, so both can stand at the middle arch.
     let (stone, key) = town_site(&mut hg, (0, 8));
@@ -327,24 +357,8 @@ fn game_harness_two_players_on_one_sofa_raise_the_aqueduct_and_thank_each_other(
 
     // ── Save and Quit, and the world opened again from Home.
     let before = s.row();
-    s.hg.state.reset_tick_timing();
-    for button in [Start, DPadDown, DPadDown, South] {
-        s.hg.state.gamepad.button_for_test(0, button, true);
-        s.hg.tickless_frames(1);
-        s.hg.state.gamepad.button_for_test(0, button, false);
-        s.hg.tickless_frames(2);
-    }
-    assert!(matches!(&s.hg.state.mode, GameMode::Menu(m) if m.worlds.len() == 1), "saved, and back at Home");
-    s.hg.tickless_frames(5);
-    for button in [DPadDown, South] {
-        s.hg.state.gamepad.button_for_test(0, button, true);
-        s.hg.tickless_frames(1);
-        s.hg.state.gamepad.button_for_test(0, button, false);
-        if button != South {
-            s.hg.tickless_frames(2);
-        }
-    }
-    assert_eq!(load(&mut s.hg), name, "the same world");
+    save_and_quit(&mut s.hg);
+    assert_eq!(play_the_only_world(&mut s.hg), name, "the same world");
     assert_eq!(s.hg.state.players.len(), 2, "and both are in it");
     assert_eq!(s.row(), before, "the Aqueduct, who raised it and their thanks are kept");
     for (c, b) in [(stone, block::WORK_STONE), (sockets[0], block::WORK_KEYSTONE), (sockets[1], block::WORK_KEYSTONE), (lamp, block::LANTERN), (plaque_at, block::WORK_PLAQUE)] {
