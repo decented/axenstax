@@ -2484,7 +2484,8 @@ Mitigation:
   (audit 2026-09-27). `world_meta.json`, each `chunks/<cx>_<cy>_<cz>.chunk`, and the
   profile blobs (`profile/skins.blob`, `profile/wardrobe.blob`) are written tmp + rename.
   The native writer syncs `world.dat`, metadata, profile blobs and every changed
-  chunk in a later save. The first save stages its chunks separately (§8.4).
+  chunk, in a first save (§8.4), a later save and a fork alike. Syncing a folder
+  makes its names durable, never what its files hold.
   A write that replaces a file gives the temp
   file the replaced file's mode, and only when the two differ. If the mount refuses that
   change, a world save still goes ahead with a warning; a policy file's write
@@ -3692,25 +3693,44 @@ against the slice before allocating.
     holes — and writing `world.dat` first (the previous rule) still left holes. The
     order now:
     1. every non-empty chunk is written into `chunks.new/` (one left by an earlier
-       first save cut short is cleared first — it was never committed), then one
-       directory fsync;
-    2. `world.dat` is written atomically — the commit point — then
-       `world_dat_committed`: one directory fsync of the world folder (so the
-       rename in step 3 can never be durable without `world.dat`), the live
-       session's save drops the autosave (below), and the staged chunks are noted
-       as on disk (`note_disk_chunk`) — all before anything that can still fail.
-       Noted only after step 3 (the previous rule), a publish that failed (a
+       first save cut short is cleared first — it was never committed), up to 128
+       at a time: each group is written, made durable together
+       (`save::sync_staged`), then renamed. Then three folder syncs: `chunks.new/`,
+       the world folder, which names it, and the worlds folder, which names a new
+       world;
+    2. `world.dat` is written, given a modification time later than any
+       `autosave/world.dat` (`save_transaction::order_world_data`), made durable
+       and renamed — the commit point. The staged chunks are noted as on disk
+       (`note_disk_chunk`) at once, before anything that can still fail. Then
+       `world_dat_committed`: the world folder's sync (so the rename in step 3 can
+       never be durable without `world.dat`), and only after it the live session's
+       save drops the autosave (below). Noted only after step 3 (the previous rule), a publish that failed (a
        Windows antivirus lock on the rename) left the next save to publish them
        without knowing they were on disk, so a chunk mined out since came back;
     3. `chunks.new/` is renamed to `chunks/` (`publish_staged_chunks`): an empty
        `chunks/` is removed first, one holding anything else (a stray `.tmp`) is
        kept aside whole as `chunks.corrupt-<ts>`, and it never publishes over a
-       saved chunk.
+       saved chunk. The world folder is synced once more, and again after the world's
+       info is written.
 
-    A chunk that can't be written fails the save before `world.dat`. Cut short
-    before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
-    still new (`chunks.new/` does not count as saved), and the next save is a first
-    save again. Cut short after step 2, the next native load of `world.dat`
+    **Every sync in a first save returns its error** (2026-12-14). Until then the
+    chunk files were never synced, only their folder, and a failed folder sync was
+    logged and ignored — and then the live session's save deleted the autosave. A
+    power cut within about half a minute of a world's first save could leave
+    `world.dat` beside empty chunks, with the only good copy gone. An import and the
+    dedicated server's first save went the same way. Killing the process cannot show
+    this, as the kernel still holds the bytes, so the tests (`save_first_tests.rs`)
+    record the order of the syncs and renames and fail the syncs one at a time.
+    Where a folder can't be opened for a sync (Windows), `fsync::sync_dir` skips it,
+    as before; the files are synced everywhere.
+
+    A chunk that can't be written or synced fails the save before `world.dat`. Cut
+    short before step 2 there is no `world.dat` and no `chunks/*.chunk` — the world is
+    still new, or still its autosave (`chunks.new/` does not count as saved), and the
+    next save is a first save again. A sync that fails after the rename of `world.dat`
+    reports the save as failed and keeps the autosave, which is the older copy: the
+    next open takes `world.dat`, finishes step 3 and then clears the autosave. Cut
+    short after step 2, the next native load of `world.dat`
     (`load_world`, after the decode) or the next save (`save_world`,
     `write_world_folder`, `GameServer::try_save`) finishes step 3
     (`finish_staged_first_save`), before anything is read or deleted; a
@@ -3724,6 +3744,13 @@ against the slice before allocating.
     every chunk boundary and just before the publish (`save::FIRST_SAVE_CUT`) and
     check that the folder is new or whole — and one lets the next SAVE, with no
     open in between, finish the publish and delete a chunk mined out since.
+  - **A fork is durable before it is reported done** (2026-12-14, `save::fork_world`).
+    Its chunks and player records are synced in the same groups and their folders
+    after them, then its info is written, then its saves (the autosave before
+    `world.dat`, each given its source's time before its sync), then the fork's folder
+    and the worlds folder are synced. `world.dat` goes in last, so a fork cut short is
+    a folder the lobby does not take for a world with holes in it. Any error, a failed
+    sync included, removes the part copy and is reported.
   - **A failed save is never silent (review 2026-10-06).** Pause → Save clears the
     crash-recovery autosave only once the save landed (it was cleared after a
     failed save too); any failed save shows *"Couldn't save: <reason>. Your last

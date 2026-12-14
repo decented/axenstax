@@ -87,7 +87,7 @@ fn write_unpacked_world(
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if let Err(e) = std::fs::write(&path, &img.bytes) {
+        if let Err(e) = crate::save::write_atomic(&path, &img.bytes) {
             log::warn!("Failed to write imported exhibit image '{}': {e}", img.image_ref);
         }
     }

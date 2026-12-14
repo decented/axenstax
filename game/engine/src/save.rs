@@ -1805,14 +1805,19 @@ fn commit_rename(tmp: &std::path::Path, path: &std::path::Path) -> Result<(), St
     if committed.as_ref().is_err_and(|e| crate::save_fence::refused(e)) {
         let _ = fs::remove_file(tmp);
     }
+    #[cfg(test)]
+    if committed.is_ok() {
+        crate::fsync::tests::step("rename", path);
+    }
     committed
 }
 
-/// [`write_atomic`] without the per-file `fsync`: tmp + rename only. Used for
-/// chunk files, of which a save writes thousands — one fsync each made every
-/// autosave a multi-second main-thread stall (review S2). tmp + rename already
-/// rules out a torn chunk from a process crash; the caller makes the renames
-/// durable with ONE [`sync_dir`] of the chunks directory at the end of the save.
+/// [`write_atomic`] without any `fsync`: tmp + rename only. That rules out a torn
+/// file after a process crash, and nothing more: after a power cut the new name can
+/// hold an empty or partial file, whatever folder is synced afterwards, because a
+/// folder's sync covers its names and not what its files hold. So it is only for a
+/// file whose reader checks the bytes against a hash (the authority's records). A
+/// save with many files uses [`StagedFile`] in groups.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn write_atomic_nosync(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     let tmp: PathBuf = {
@@ -2254,18 +2259,27 @@ pub(crate) const STAGED_CHUNKS: &str = "chunks.new";
 ///
 /// 1. Every non-empty chunk `which` names into `chunks.new/` (one left by an earlier first save
 ///    cut short — never committed, as there is no `world.dat` — is cleared
-///    first), then one directory fsync.
-/// 2. `world.dat` — the commit point — then [`world_dat_committed`]: a directory
-///    fsync (so the rename below can never be durable without it), the
-///    autosave dropped (`at_commit`), and the staged chunks noted as on disk, so
-///    a later save can delete one once mined out even if step 3 fails here and
-///    is finished by that save.
+///    first), in groups of `save_transaction::BATCH`: each group is written, made
+///    durable, then renamed. Then the folders: `chunks.new/`, the world folder
+///    (which names `chunks.new/`) and the worlds folder (which names a new world).
+/// 2. `world.dat`, made durable and timed later than any autosave, then renamed:
+///    the commit point. The staged chunks are noted as on disk at once, so a later
+///    save can delete one once mined out even if a step after this fails here and
+///    is finished by that save. Then [`world_dat_committed`]: the world folder's
+///    sync (so the rename below can never be durable without it) and only then the
+///    autosave dropped (`at_commit`).
 /// 3. `chunks.new/` renamed to `chunks/` ([`publish_staged_chunks`]).
 ///
+/// Every sync here returns its error. A folder sync syncs names, never what the
+/// files hold, so the chunks need their own: before 2026-12-14 only the folder was
+/// synced, with its error ignored, and then the autosave was deleted. A power cut
+/// could leave `world.dat` beside empty chunks with no other copy.
+///
 /// Cut short before 2, there is no `world.dat` and no `chunks/*.chunk`: the world
-/// is still new (`world_open::is_new_world`), and the next save is a first save
-/// again. Cut short after 2, the next load or save finishes step 3
-/// ([`finish_staged_first_save`]). A chunk that can't be written fails the save
+/// is still new (`world_open::is_new_world`), or still its autosave, and the next
+/// save is a first save again. Cut short after 2, or failed there, the next load or
+/// save finishes step 3 ([`finish_staged_first_save`]); an autosave still there is
+/// the older one, so the open takes `world.dat`. A chunk that can't be written fails the save
 /// before `world.dat`. `encoded` is the world's `world.dat`; the caller writes
 /// anything else (the meta) afterwards. `which` says which chunks the save
 /// writes ([`ChunksToWrite`]); a first save of a world nobody has changed yet
@@ -2289,31 +2303,48 @@ pub(crate) fn write_first_save(
     }
     fs::create_dir_all(&staging).map_err(|e| format!("mkdir {}: {e}", staging.display()))?;
     let mut staged = Vec::new();
-    for (key, chunk) in chunks_to_write(world, which) {
-        if chunk.is_empty() {
-            continue;
+    let mut chunks = chunks_to_write(world, which).filter(|(_, chunk)| !chunk.is_empty());
+    loop {
+        let mut group = Vec::new();
+        for (key, chunk) in chunks.by_ref().take(crate::save_transaction::BATCH) {
+            #[cfg(test)]
+            first_save_cut(FirstSaveCut::AfterChunks(staged.len()))?;
+            let (cx, cy, cz) = key;
+            let filename = format!("{cx}_{cy}_{cz}.chunk");
+            group.push(
+                StagedFile::write(&staging.join(&filename), &world.chunk_record_bytes(key, chunk))
+                    .map_err(|e| format!("write chunk {filename}: {e}"))?,
+            );
+            staged.push(key);
         }
-        #[cfg(test)]
-        first_save_cut(FirstSaveCut::AfterChunks(staged.len()))?;
-        let (cx, cy, cz) = key;
-        let filename = format!("{cx}_{cy}_{cz}.chunk");
-        write_atomic_nosync(&staging.join(&filename), &world.chunk_record_bytes(key, chunk))
-            .map_err(|e| format!("write chunk {filename}: {e}"))?;
-        staged.push(key);
+        if group.is_empty() {
+            break;
+        }
+        sync_staged(&group)?;
+        for file in group {
+            file.commit()?;
+        }
     }
     #[cfg(test)]
     first_save_cut(FirstSaveCut::AfterChunks(staged.len()))?;
-    sync_dir(&staging);
-    write_atomic(&dir.join("world.dat"), encoded)?;
-    world_dat_committed(dir, at_commit);
+    sync_folder(&staging)?;
+    sync_folder(dir)?;
+    if let Some(worlds) = dir.parent() {
+        sync_folder(worlds)?;
+    }
+    let record = StagedFile::write(&dir.join("world.dat"), encoded)?;
+    crate::save_transaction::order_world_data(dir, crate::save_transaction::Target::Manual, &record)?;
+    sync_staged([&record])?;
+    record.commit()?;
     // Committed: known on disk from here, whether the publish below or the next
     // load or save ([`finish_staged_first_save`]) moves them to `chunks/` — a
     // later save may delete one once mined out (third review, 2026-10-06: noted
     // only after the publish, a publish that failed here left a chunk mined out
-    // since to come back).
+    // since to come back). Noted before the syncs below, which can fail too.
     for key in staged {
         world.note_disk_chunk(key);
     }
+    world_dat_committed(dir, at_commit)?;
     #[cfg(test)]
     first_save_cut(FirstSaveCut::BeforePublish)?;
     publish_staged_chunks(dir)?;
@@ -2336,16 +2367,26 @@ pub(crate) enum AtCommit {
 /// `world.dat` has just been renamed into place. Make that rename durable (one
 /// directory fsync — before a first save's publish, so `chunks/` can never be
 /// durable without the `world.dat` it belongs to), then drop the autosave it
-/// supersedes when `at_commit` says so. Runs BEFORE anything after the commit
+/// supersedes when `at_commit` says so. When the sync fails the autosave stays:
+/// it may be the only copy a power cut would leave. Runs BEFORE anything after the commit
 /// that can still fail (the publish, the meta write): a save that failed there
 /// kept an OLDER autosave, which the next open preferred over the newer
-/// `world.dat` — the save rolled back (third review, 2026-10-06).
+/// `world.dat` — the save rolled back (third review, 2026-10-06). `world.dat` is
+/// timed later than that autosave as well, so one that can't be deleted never wins.
 #[cfg(not(target_arch = "wasm32"))]
-fn world_dat_committed(dir: &std::path::Path, at_commit: AtCommit) {
-    sync_dir(dir);
+fn world_dat_committed(dir: &std::path::Path, at_commit: AtCommit) -> Result<(), String> {
+    sync_folder(dir)?;
     if at_commit == AtCommit::DropAutosave {
         clear_autosave_in(dir);
     }
+    Ok(())
+}
+
+/// fsync a folder a save depends on: its error is the save's error. Where a folder
+/// can't be opened for a sync at all (Windows) `fsync::sync_dir` skips it.
+#[cfg(not(target_arch = "wasm32"))]
+fn sync_folder(dir: &std::path::Path) -> Result<(), String> {
+    crate::fsync::sync_dir(dir).map_err(|e| format!("fsync {}: {e}", dir.display()))
 }
 
 /// Step 3 of [`write_first_save`]: `chunks.new/` becomes `chunks/`. Never over
@@ -2368,8 +2409,9 @@ fn publish_staged_chunks(dir: &std::path::Path) -> Result<(), String> {
     crate::save_fence::commit(&chunks, || {
         fs::rename(dir.join(STAGED_CHUNKS), &chunks).map_err(|e| format!("publish {STAGED_CHUNKS}/ as chunks/: {e}"))
     })?;
-    sync_dir(dir);
-    Ok(())
+    #[cfg(test)]
+    crate::fsync::tests::step("rename", &chunks);
+    sync_folder(dir)
 }
 
 /// Finish a first save that committed (`world.dat` written) but was cut short
@@ -2415,6 +2457,8 @@ pub(crate) fn finish_staged_first_save(dir: &std::path::Path) -> Result<(), Stri
         "{}: finishing a first save cut short after world.dat ({STAGED_CHUNKS}/ -> chunks/)",
         dir.display()
     );
+    // The save that wrote them may have stopped at this very sync.
+    sync_folder(dir)?;
     publish_staged_chunks(dir)
 }
 
@@ -2505,7 +2549,8 @@ fn write_world_folder_encoded(
     if is_first_save(&dir) {
         before_commit(encoded)?;
         write_first_save(&dir, world, encoded, at_commit, ChunksToWrite::ChangedColumns)?;
-        return save_world_meta(name, meta);
+        save_world_meta(name, meta)?;
+        return sync_folder(&dir);
     }
     let target = match at_commit {
         AtCommit::KeepAutosave => crate::save_transaction::Target::Manual,
@@ -5035,12 +5080,9 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
     // S11b G3a (S12a-02, fail closed): nothing else is copied raw. Only the files the fork recognises go over,
     // each checked as what its name says ([`copy_recognised_for_fork`]); anything else is left out whatever its
     // name or footer (a damaged, renamed backup of a save could hold a line's destination).
-    if let Err(e) = copy_recognised_for_fork(&source_dir, &dest_dir).and_then(|()| write_fork_saves(&dest_dir, saves)) {
-        let _ = fs::remove_dir_all(&dest_dir);
-        return Err(format!("fork copy: {e}"));
-    }
+    // Written below, once the fork's info is ready.
 
-    // Write new metadata for the fork
+    // New metadata for the fork
     let new_meta = WorldMeta {
         display_name: new_display_name,
         description: format!("Forked from {source_display_name}"),
@@ -5099,7 +5141,16 @@ pub fn fork_world(source_folder: &str, source_display_name: &str) -> Result<Stri
             satoshi_enabled: false,
             pop_secret: None,
         };
-    save_world_meta(&new_folder, &new_meta)?;
+    // `world.dat` goes in last: a copy cut short before it is no world, never one with
+    // holes. Every file and folder is durable before the fork is reported done.
+    let copied = copy_recognised_for_fork(&source_dir, &dest_dir)
+        .and_then(|()| save_world_meta(&new_folder, &new_meta))
+        .and_then(|()| write_fork_saves(&dest_dir, saves))
+        .and_then(|()| sync_folder(&worlds_root()));
+    if let Err(e) = copied {
+        let _ = fs::remove_dir_all(&dest_dir);
+        return Err(format!("fork copy: {e}"));
+    }
 
     log::info!("Forked world '{source_folder}' → '{new_folder}'");
     Ok(new_folder)
@@ -5123,6 +5174,7 @@ const FORKED_SAVES: [&str; 2] = ["world.dat", "autosave/world.dat"];
 #[cfg(not(target_arch = "wasm32"))]
 fn copy_recognised_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
     fs::create_dir_all(dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    let mut copy = DurableCopy::new(dst);
     let is_chunk_name = |name: &str| {
         name.strip_suffix(".chunk").is_some_and(|stem| {
             let parts: Vec<&str> = stem.split('_').collect();
@@ -5132,7 +5184,7 @@ fn copy_recognised_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Res
     for dir in ["chunks", STAGED_CHUNKS, "autosave/chunks"] {
         for (name, bytes) in fork_files_in(&src.join(dir), crate::chunk_record::FREE_LEN as u64)? {
             if is_chunk_name(&name) && crate::chunk_record::decode(&bytes).is_some() {
-                fork_write(&dst.join(dir).join(&name), &bytes)?;
+                copy.write(&dst.join(dir).join(&name), &bytes, None)?;
             } else {
                 log::warn!("fork: {dir}/{name} is not a chunk record, so it is left out of the copy");
             }
@@ -5140,7 +5192,7 @@ fn copy_recognised_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Res
     }
     for (name, bytes) in fork_files_in(&src.join("joiners"), crate::joiner_save::MAX_JOINER_SAVE_BYTES)? {
         if name.starts_with("npub1") && name.ends_with(".dat") && crate::joiner_save::JoinerSave::decode(&bytes).is_ok() {
-            fork_write(&dst.join("joiners").join(&name), &bytes)?;
+            copy.write(&dst.join("joiners").join(&name), &bytes, None)?;
         } else {
             log::warn!("fork: joiners/{name} is not a joiner's record, so it is left out of the copy");
         }
@@ -5148,11 +5200,11 @@ fn copy_recognised_for_fork(src: &std::path::Path, dst: &std::path::Path) -> Res
     let refused = crate::refused_marks::path(src);
     if refused.is_file() {
         match crate::refused_marks::read(&refused) {
-            Ok(list) => fork_write(&crate::refused_marks::path(dst), list.to_text().as_bytes())?,
+            Ok(list) => copy.write(&crate::refused_marks::path(dst), list.to_text().as_bytes(), None)?,
             Err(why) => log::warn!("fork: {} can't be read ({why:?}), so it is left out of the copy", crate::refused_marks::FILE_NAME),
         }
     }
-    Ok(())
+    copy.finish()
 }
 
 /// The plain files directly in `dir` (none if it is absent), each with its bytes; a file larger than `max` is
@@ -5181,13 +5233,48 @@ fn fork_files_in(dir: &std::path::Path, max: u64) -> Result<Vec<(String, Vec<u8>
     Ok(out)
 }
 
-/// Write `bytes` at `path` in the fork, making its folder.
+/// The files going into a fork `root`, made durable in groups of `save_transaction::BATCH`
+/// and then renamed, with every folder they need. [`DurableCopy::finish`] syncs the folders.
 #[cfg(not(target_arch = "wasm32"))]
-fn fork_write(path: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+struct DurableCopy<'a> {
+    root: &'a std::path::Path,
+    group: Vec<StagedFile>,
+    folders: std::collections::BTreeSet<PathBuf>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl<'a> DurableCopy<'a> {
+    fn new(root: &'a std::path::Path) -> Self {
+        Self { root, group: Vec::new(), folders: [root.to_path_buf()].into() }
     }
-    write_atomic_nosync(path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+
+    /// Stage `bytes` for `path`, making its folder, with the modification time `modified`.
+    fn write(
+        &mut self, path: &std::path::Path, bytes: &[u8], modified: Option<std::time::SystemTime>,
+    ) -> Result<(), String> {
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+            self.folders.extend(parent.ancestors().take_while(|p| *p != self.root).map(std::path::Path::to_path_buf));
+        }
+        let staged = StagedFile::write(path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+        if let (Some(modified), Some(file)) = (modified, staged.file()) {
+            file.set_modified(modified).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        self.group.push(staged);
+        if self.group.len() == crate::save_transaction::BATCH { self.place() } else { Ok(()) }
+    }
+
+    /// Make the waiting files durable, then rename them in the order they were written.
+    fn place(&mut self) -> Result<(), String> {
+        sync_staged(&self.group)?;
+        std::mem::take(&mut self.group).into_iter().try_for_each(StagedFile::commit)
+    }
+
+    /// Place what is left and make every folder durable, the deepest first.
+    fn finish(mut self) -> Result<(), String> {
+        self.place()?;
+        self.folders.iter().rev().try_for_each(|folder| sync_folder(folder))
+    }
 }
 
 /// Tier 3 S12a (D14), S11b (S11-01, S12a-02, S12a-13; ruling R4) — the one fork scrub: write `src`'s
@@ -5255,20 +5342,13 @@ type ForkSave = (&'static str, Vec<u8>, std::io::Result<std::time::SystemTime>);
 /// `dst`, keeping its source's modification time.
 #[cfg(not(target_arch = "wasm32"))]
 fn write_fork_saves(dst: &std::path::Path, saves: Vec<ForkSave>) -> Result<(), String> {
-    for (rel, bytes, modified) in saves {
-        let path = dst.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-        }
-        write_atomic(&path, &bytes)?;
+    let mut copy = DurableCopy::new(dst);
+    // The autosave first, so the fork is never `world.dat` without the newer copy its source had.
+    for (rel, bytes, modified) in saves.into_iter().rev() {
         let modified = modified.map_err(|e| e.to_string())?;
-        fs::File::options()
-            .write(true)
-            .open(&path)
-            .and_then(|f| f.set_modified(modified))
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        copy.write(&dst.join(rel), &bytes, Some(modified))?;
     }
-    Ok(())
+    copy.finish()
 }
 
 /// Reserve a new world folder for `display_name`: the names [`sanitize_folder_name`] would
@@ -5402,7 +5482,7 @@ pub(crate) fn autosave_world_with(
 /// copy, and an older autosave left beside it rolled the save back at the next
 /// open (third review, 2026-10-06; `world_open::open_world` also opens an
 /// autosave first only when it is newer than `world.dat`). A save that fails
-/// BEFORE its commit keeps it. Every save of the live session goes through here
+/// BEFORE its commit, or that can't make that commit durable, keeps it. Every save of the live session goes through here
 /// (`GameState::save_live_world`): Save, Save & Quit and every other exit that
 /// saves, a resumable scenario's start and the replay snapshot — the last two
 /// used to leave it behind (review 2026-10-06). A host's save goes through
@@ -5530,7 +5610,10 @@ pub(crate) fn clear_autosave_in(folder: &std::path::Path) {
         _ => Ok(()),
     });
     match removed {
-        Ok(()) => {}
+        Ok(()) => {
+            #[cfg(test)]
+            crate::fsync::tests::step("drop", &dir);
+        }
         Err(e) => {
             log::warn!("Failed to clear autosave ({}): {e}", dir.display());
             return;
@@ -5865,6 +5948,10 @@ pub(crate) fn minimal_world_save_for_tests(seed: u32) -> WorldSave {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 #[path = "save_crafting_tests.rs"]
 mod crafting_tests;
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[path = "save_first_tests.rs"]
+mod first_tests;
 
 #[cfg(test)]
 mod tests {
