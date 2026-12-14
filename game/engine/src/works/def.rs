@@ -205,9 +205,9 @@ pub struct Reach {
 fn reach_of(def: &WorkDef) -> Reach {
     let mut r = Reach { min: [0; 3], max: [0; 3] };
     let mut take = |c: [i32; 3]| {
-        for i in 0..3 {
-            r.min[i] = r.min[i].min(c[i]);
-            r.max[i] = r.max[i].max(c[i]);
+        for (i, at) in c.into_iter().enumerate() {
+            r.min[i] = r.min[i].min(at);
+            r.max[i] = r.max[i].max(at);
         }
     };
     let cell = |c: &WorkCell| [i32::from(c[0]), i32::from(c[1]), i32::from(c[2])];
