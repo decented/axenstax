@@ -147,6 +147,24 @@ impl Seat {
         &mut self.j.hs.server.world
     }
 
+    /// The person at this seat goes, and somebody else signs in and stands where they stood.
+    fn next_visitor(&mut self, tag: &str) {
+        let at = self.j.hs.server.players[self.j.i].player.pos;
+        let (joiner, pk) = sign_in(&mut self.j.hs);
+        (self.j.rc, self.j.i) = (joiner.rc, joiner.slot);
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                self.j.hs.hold_column_for_test(self.j.i, (cx, cz));
+            }
+        }
+        let p = &mut self.j.hs.server.players[self.j.i].player;
+        (p.pos, p.velocity, p.on_ground) = (at, glam::Vec3::ZERO, true);
+        self.publication.publish(Binding { owner: hex::encode(pk), session: None, provenance: Provenance::Challenged });
+        (self.key, self.dir) = (Some(pk), root(&format!("joined-shelf-{tag}")));
+        (self.takes, self.ledger) = (PlanTakes::default(), JoinerActions::default());
+        (self.leaving, self.said) = (None, None);
+    }
+
     /// One frame of the game's: the server's tick, the client's reads, its read, its upload and the shelf's own frame.
     fn step(&mut self, n: usize) {
         let generation = self.publication.generation();

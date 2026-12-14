@@ -5834,7 +5834,8 @@ mod tests {
             .unwrap();
         let meta_path = save::world_dir(name).join("world_meta.json");
         let before = std::fs::read(&meta_path).expect("the meta was written");
-        let folders = |root: &std::path::Path| std::fs::read_dir(root).unwrap().count();
+        // Folders only: a world's lock files stand beside them.
+        let folders = |root: &std::path::Path| std::fs::read_dir(root).unwrap().filter(|e| e.as_ref().unwrap().path().is_dir()).count();
         let root_dir = save::world_dir(name).parent().unwrap().to_path_buf();
         assert_eq!(folders(&root_dir), 1);
 

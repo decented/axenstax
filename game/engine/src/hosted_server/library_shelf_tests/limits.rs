@@ -61,9 +61,7 @@ fn a_visitor_past_their_half_is_told_and_the_next_one_is_not() {
     assert_eq!(s.leave(&plan, &home), words, "a changed game that asks all the same");
     assert!(!s.world().plan_tables.marks.contains_key(&plan.mark.unwrap()));
 
-    let other = persona();
-    (s.key, s.dir) = (Some(other), root("joined-shelf-half-other"));
-    s.j.hs.server.players[s.j.i].verified_pubkey = Some(other);
+    s.next_visitor("half-other");
     let shown = s.open();
     assert!(shown.may_leave && shown.note.is_none());
     let (plan, home) = s.draw(block::DIRT);
