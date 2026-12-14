@@ -4500,6 +4500,38 @@ pub struct WorldEntry {
     pub cloud_only: bool,
 }
 
+impl WorldEntry {
+    /// The world's only save is an automatic one, so playing it recovers that. The web
+    /// keeps no separate automatic save.
+    pub(crate) fn only_autosave(&self) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.lobby_stamp.as_ref().is_some_and(lobby::Stamp::only_autosave)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            false
+        }
+    }
+}
+
+/// The save that makes the folder `dir` a world: its `world.dat`, else the automatic save
+/// of a world whose first session ended without one (a crash, or a first save that failed).
+/// The lobby list, a world's info and its export all ask here, so such a world is never
+/// hidden from its player. `None`: no save to open. A folder holding handover records has
+/// its own rules and counts only by its `world.dat`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn world_record_in(dir: &std::path::Path) -> Option<PathBuf> {
+    let last_save = dir.join("world.dat");
+    if last_save.exists() {
+        return Some(last_save);
+    }
+    let autosave = dir.join("autosave/world.dat");
+    (fs::metadata(&autosave).is_ok_and(|m| m.is_file() && m.len() > 0)
+        && fs::symlink_metadata(dir.join("handover")).is_err())
+    .then_some(autosave)
+}
+
 /// What [`read_world_meta`] found wrong with `world_meta.json`, when the world's
 /// info is still recoverable from `world.dat`.
 #[cfg(not(target_arch = "wasm32"))]
@@ -4521,7 +4553,7 @@ enum MetaDamage {
 fn read_world_meta(folder_name: &str) -> Result<(WorldMeta, Option<MetaDamage>), String> {
     let dir = world_dir(folder_name);
     let meta_path = dir.join("world_meta.json");
-    let dat_path = dir.join("world.dat");
+    let dat_path = world_record_in(&dir).unwrap_or_else(|| dir.join("world.dat"));
 
     // Bytes, not read_to_string: a tear inside a multi-byte character must be
     // recovered like any other parse failure, not refused (review S4).
@@ -4853,11 +4885,6 @@ pub fn list_world_entries() -> Vec<WorldEntry> {
             if !entry.path().is_dir() {
                 continue;
             }
-            let dat_path = entry.path().join("world.dat");
-            if !dat_path.exists() {
-                continue;
-            }
-
             let folder_name = entry.file_name().to_string_lossy().to_string();
             // The Workshop is a singleton authoring space reached ONLY via the
             // "The Workshop" button — it must never appear as a lobby world card.
@@ -4869,13 +4896,23 @@ pub fn list_world_entries() -> Vec<WorldEntry> {
             if is_arena_folder(&folder_name) {
                 continue;
             }
+            // A folder with no save to open is no world, unless an interrupted save
+            // is still to be undone.
+            let dir = entry.path();
+            if world_record_in(&dir).is_none() && !crate::save_transaction::pending(&dir).unwrap_or(false) {
+                continue;
+            }
             // A world saved by a newer build, or whose world.dat can't be read
             // (Spec 02 §8.4), keeps its card, labelled with why; opening it is
             // refused with the same message.
             // A world whose info is damaged (see `try_load_world_meta`) still gets a
             // card, clearly labelled, so the player knows it exists; `load_world`
             // refuses to open it.
-            let recovery = crate::save_transaction::recover(&entry.path());
+            let recovery = crate::save_transaction::recover(&dir);
+            // Undoing a world's first automatic save leaves nothing to open.
+            let Some(dat_path) = world_record_in(&dir).or_else(|| recovery.is_err().then(|| dir.join("world.dat"))) else {
+                continue;
+            };
             let lobby_stamp = lobby::Stamp::read(&entry.path());
             let meta = if let Err(why) = recovery {
                 let mut m = WorldMeta::from_folder(&folder_name, &dat_path);

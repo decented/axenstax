@@ -33,6 +33,7 @@ pub(crate) fn draw(
     let last_played = crate::save::format_relative_time(entry.last_played);
     let size = crate::save::format_size(entry.size_bytes);
     let cloud_only = entry.cloud_only;
+    let only_autosave = entry.only_autosave();
     let folder = entry.folder_name.clone();
 
     let frame = egui::Frame::new()
@@ -86,6 +87,9 @@ pub(crate) fn draw(
                 // S17 (B27): where the world is, and no promise of a backup anywhere else.
                 if !cloud_only {
                     ui.label(egui::RichText::new(crate::worlds_ui::words::LIVES_HERE).size(m.body()).color(brand::MUTED_TEXT));
+                }
+                if only_autosave {
+                    ui.label(egui::RichText::new(crate::worlds_ui::words::ONLY_AUTOSAVE).size(m.body()).color(brand::STONE));
                 }
                 ui.add_space(m.px(14.0));
 

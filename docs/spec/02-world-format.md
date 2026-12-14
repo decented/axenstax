@@ -3523,9 +3523,8 @@ against the slice before allocating.
     not a newer build's), the other is opened instead: a damaged autosave folder
     is renamed to `autosave.corrupt-<ts>`, so neither the next autosave nor the
     leave-time `clear_autosave` can destroy it; a damaged `world.dat` newer than
-    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place (the lobby
-    lists only folders with a `world.dat`), because the session's next save
-    overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
+    the autosave is COPIED to `world.dat.corrupt-<ts>` and left in place, because the
+    session's next save overwrites it (`OpenedFrom::AutosaveAfterLastSaveFailed`). A toast says which
     copy the player got (an autosave recovery is announced too). If that rename or
     copy fails, or the other copy fails too, the world is refused. An autosave the world opened FROM is kept until a
     save lands (review 2026-10-06): it used to be deleted as soon as the world
@@ -3535,6 +3534,21 @@ against the slice before allocating.
     clears one, so preferring it would shadow every later server save); a folder
     holding only an autosave is refused there ("open the world in the game once to
     recover it").
+  - **A world whose only save is an autosave is a world like any other** (2026-12-14).
+    A crash in a world's first session, before its first save, leaves `autosave/` and no
+    `world.dat`. `open_world` always recovered one, but the lobby listed only folders
+    with a `world.dat`, so the player could not reach it and their work looked lost.
+    `save::world_record_in` now decides what makes a folder a world: its `world.dat`,
+    else a non-empty `autosave/world.dat`. The lobby list, "last played", the world's
+    info when its meta is missing or torn, and the export all use it. The lobby stamp
+    records which of the two is there, so rename, delete and fork check the same file
+    (`save_lobby.rs`). The world's page says *"Recovered from an automatic save."* until
+    it has a save. The fork of such a world is one too. A folder with neither save is
+    still not listed, nor is one holding `handover/` records without a `world.dat`, and
+    the Workshop and the Trial arenas stay hidden. Listing finishes an interrupted save
+    first: undoing a world's first autosave leaves nothing to open, so it is not listed.
+    The dedicated server still refuses such a folder, as above; opening the world once in
+    the game and saving it makes it servable.
   - **A save never deletes a chunk file it didn't read or write.** `World` tracks the
     coordinates whose `.chunk` file this session read in (`chunks/` or
     `autosave/chunks/`) or wrote (`note_disk_chunk`). Only these coordinates can
@@ -3843,7 +3857,7 @@ against the slice before allocating.
     filesystems without hard links, copies of the replaced files.
   - **An import never writes into a taken name** (review 2026-10-06). `.axeworld`
     and `.axeprofile` imports name against EVERY entry under the worlds root, not
-    the lobby list (which shows only folders with a `world.dat` and hides the
+    the lobby list (which shows only folders with a save to open and hides the
     Workshop), so they can't write into the native Workshop, a chunks-only or
     autosave-only folder, or over a stray file; `write_unpacked_world` also refuses
     an existing folder outright. An import that fails part-way removes the folder
@@ -3855,8 +3869,7 @@ against the slice before allocating.
     is never written.
   - **Trial arenas** are planned from the disk BEFORE anything is wiped or written
     (`world_open::plan_arena_folder`, native): `world_open_refusal` first, then
-    `is_new_world` — anything saved counts, not just a folder the lobby lists
-    (one with a `world.dat`). A refused arena is neither wiped, re-created nor
+    `is_new_world` — anything saved counts, not just a folder the lobby lists. A refused arena is neither wiped, re-created nor
     entered. A Resume arena holding chunks but no `world.dat` is resumed (and so
     refused by the open, untouched) — it used to get a fresh meta written over its
     real one first; a Reuse arena in that state is wiped and regenerated instead of

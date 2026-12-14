@@ -1,4 +1,5 @@
-//! A world's first save, and a fork, on the disk before anything relies on them.
+//! A world's first save, and a fork, on the disk before anything relies on them; and a world
+//! whose first session ended with only an automatic save.
 //!
 //! Killing the process can't show a missing sync: the kernel still holds the bytes and the next
 //! read finds them. So these read the order of the syncs, renames and deletes
@@ -297,4 +298,107 @@ fn a_fork_that_cannot_be_made_durable_is_refused_and_removed() {
         assert!(!would_be.exists(), "{nth}: the part copy is removed");
     }
     fork_world("src", "Src").unwrap();
+}
+
+// ── A world whose only save is an automatic one ──
+
+/// The one card the lobby shows.
+fn card() -> WorldEntry {
+    let mut entries = list_world_entries();
+    assert_eq!(entries.len(), 1, "{:?}", entries.iter().map(|e| &e.folder_name).collect::<Vec<_>>());
+    entries.pop().unwrap()
+}
+
+#[test]
+fn a_world_with_only_an_autosave_is_listed_and_opens() {
+    let _g = WorldsRootGuard::new("only-auto-list");
+    let mut meta = WorldMeta::new("My valley");
+    meta.description = "by the river".into();
+    save_world_meta("w", &meta).unwrap();
+    assert!(list_world_entries().is_empty(), "created, never saved");
+    let w = world_of(2, crate::block::GLASS);
+    autosave("w", &w);
+
+    let entry = card();
+    assert_eq!((entry.folder_name.as_str(), entry.meta.display_name.as_str()), ("w", "My valley"));
+    assert_eq!(entry.meta.description, "by the river");
+    assert!(entry.only_autosave() && entry.size_bytes > 0);
+    let written = fs::metadata(world_dir("w").join("autosave/world.dat")).unwrap().modified().unwrap();
+    assert_eq!(entry.last_played, written);
+    assert_eq!(opened("w", 2), (OpenedFrom::Autosave, vec![crate::block::GLASS; 2]));
+    assert!(card().only_autosave(), "opening it saves nothing");
+
+    supersede("w", &w).unwrap();
+    assert!(!card().only_autosave(), "saved");
+    assert_eq!(opened("w", 2), (OpenedFrom::LastSave, vec![crate::block::GLASS; 2]));
+}
+
+#[test]
+fn a_world_with_only_an_autosave_can_be_renamed_and_deleted() {
+    let _g = WorldsRootGuard::new("only-auto-edit");
+    autosave("w", &world_of(1, crate::block::GLASS));
+    let entry = card();
+    lobby::Target::capture(&entry).unwrap().edit(Some(&entry), "Riverside".into(), "ours".into()).unwrap();
+    let entry = card();
+    assert_eq!((entry.meta.display_name.as_str(), entry.meta.description.as_str()), ("Riverside", "ours"));
+    assert_eq!(opened("w", 1).0, OpenedFrom::Autosave);
+
+    // A later automatic save is a change the card has not seen.
+    let entry = card();
+    let target = lobby::Target::capture(&entry).unwrap();
+    autosave("w", &world_of(1, crate::block::STONE));
+    assert_eq!(target.delete(Some(&entry)).unwrap_err(), lobby::CHANGED);
+    let entry = card();
+    lobby::Target::capture(&entry).unwrap().delete(Some(&entry)).unwrap();
+    assert!(!world_dir("w").exists() && list_world_entries().is_empty());
+}
+
+#[test]
+fn a_world_with_only_an_autosave_can_be_forked_and_exported() {
+    let _g = WorldsRootGuard::new("only-auto-fork");
+    autosave("w", &world_of(2, crate::block::GLASS));
+    let fork = fork_world("w", "Valley").unwrap();
+    let entries = list_world_entries();
+    assert_eq!(entries.len(), 2);
+    let entry = entries.iter().find(|e| e.folder_name == fork).unwrap();
+    assert_eq!(entry.meta.display_name, "Valley (fork)");
+    assert!(entry.only_autosave());
+    assert_eq!(opened(&fork, 2), (OpenedFrom::Autosave, vec![crate::block::GLASS; 2]));
+
+    let bytes = crate::native_world_io::export_world_native("w").unwrap();
+    let imported = crate::native_world_io::import_world_native(&bytes).unwrap();
+    assert_eq!(opened(&imported, 2), (OpenedFrom::LastSave, vec![crate::block::GLASS; 2]));
+    assert_eq!(opened("w", 2).0, OpenedFrom::Autosave, "the source is as it was");
+}
+
+#[test]
+fn a_world_with_only_an_autosave_and_torn_info_recovers_its_seed_from_it() {
+    let _g = WorldsRootGuard::new("only-auto-torn");
+    autosave("w", &world_of(1, crate::block::GLASS));
+    fs::write(world_dir("w").join("world_meta.json"), b"{ torn").unwrap();
+    assert_eq!(card().meta.seed, 5);
+    assert_eq!(opened("w", 1).0, OpenedFrom::Autosave);
+    assert_eq!(try_load_world_meta("w").unwrap().seed, 5);
+}
+
+#[test]
+fn folders_with_no_save_to_open_and_hidden_worlds_are_not_listed() {
+    let _g = WorldsRootGuard::new("only-auto-hidden");
+    autosave(crate::workshop::WORKSHOP_FOLDER, &world_of(1, crate::block::GLASS));
+    autosave("exp-hash-dash", &world_of(1, crate::block::GLASS));
+    save_world_meta("created", &WorldMeta::new("created")).unwrap();
+    let at = |rel: &str| {
+        let path = worlds_root().join(rel);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        path
+    };
+    fs::write(at("chunks-only/chunks/0_4_0.chunk"), b"x").unwrap();
+    fs::write(at("torn-autosave/autosave/chunks/0_4_0.chunk"), b"x").unwrap();
+    fs::write(at("empty-autosave/autosave/world.dat"), b"").unwrap();
+    fs::create_dir(at("folder-autosave/autosave/world.dat")).unwrap();
+    autosave("handed-over", &world_of(1, crate::block::GLASS));
+    fs::create_dir(world_dir("handed-over").join("handover")).unwrap();
+    fs::write(at("stray"), b"a file").unwrap();
+    let listed: Vec<_> = list_world_entries().into_iter().map(|e| e.folder_name).collect();
+    assert_eq!(listed, Vec::<String>::new());
 }

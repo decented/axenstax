@@ -54,7 +54,14 @@ pub fn export_world_native(name: &str) -> Result<Vec<u8>, String> {
     crate::handover::live::personal_adapter::generic_copy_guard(&crate::save::world_dir(name))?;
     let meta = load_world_meta(name);
     let mut scratch = World::new();
-    let (save, _loaded_chunks) = load_world(name, &mut scratch)?;
+    // A world whose only save is an automatic one is packed from that.
+    let dir = crate::save::world_dir(name);
+    let only_autosave = crate::save::world_record_in(&dir).is_some_and(|record| record.parent() != Some(dir.as_path()));
+    let (save, _loaded_chunks) = if only_autosave {
+        crate::save::load_autosave(name, &mut scratch)?
+    } else {
+        load_world(name, &mut scratch)?
+    };
     let images = read_exhibit_images_from_disk(name, &save);
     // Every caller shares the result (Save-As, world-transfer folder, replay
     // snapshot, publish), so the host-only PoP secret is stripped (Spec 06 §2.2).
@@ -96,7 +103,7 @@ fn write_unpacked_world(
 
 /// Every name already taken under `worlds_root()` — the collision set an import
 /// names against. EVERY entry counts, not just the lobby's world cards
-/// (`list_world_entries` lists only folders holding a `world.dat` and skips the
+/// (`list_world_entries` lists only folders holding a save it can open and skips the
 /// Workshop): naming against that list let an import write over the native
 /// Workshop, a folder holding only chunks or a crash-recovery autosave, or a
 /// stray file (Spec 02 §8.4). `Err` when the folder can't be listed — then no
