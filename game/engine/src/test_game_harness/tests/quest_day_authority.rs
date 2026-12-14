@@ -134,6 +134,8 @@ fn game_harness_d2c3_lent_reputation_uses_one_actual_native_day_for_each_current
         .send_to_server(&crate::protocol::serialize_packet(crate::protocol::PacketType::Disconnect, &()));
     rig.actor = None;
     rig.step();
+    // A guest who left is saved with the world they left (Spec 02 §8.2.1), so hosting ends as it does in play: saved.
+    rig.game.state.save_live_world().unwrap();
     let run = rig.game.state.hosted_server.as_ref().unwrap().server.run_id;
     rig.game.state.hosted_server = None;
     let retained = rig.game.state.reputation_day.remainder();

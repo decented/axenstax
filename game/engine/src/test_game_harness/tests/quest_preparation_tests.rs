@@ -52,7 +52,9 @@ fn game_harness_d2c3_native_preparation_early_fence_keeps_selected_bytes_and_clo
     game.ticks(4);
     let before_strict = live(&game);
     let prior_strict_saves = game.state.session_saves;
-    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 1);
+    // The save itself syncs the world folder three times: the undo journal, the live files, the finish. The fourth is
+    // the strict check that follows it.
+    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 4);
     assert!(game.state.prepare_local_gameplay().is_err());
     assert!(fault.failures() > 0);
     assert_eq!(live(&game), before_strict);

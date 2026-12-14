@@ -111,6 +111,7 @@ fn game_harness_a_failed_autosave_is_told_once_and_the_next_one_lands() {
     let _worlds = WorldsRootGuard::new("background-told");
     let name = "told";
     let mut game = HeadlessGame::boot_into_world(name);
+    clear_pad(&mut game, None); // so there is a section to copy
     game.state.save_live_world().unwrap();
     failing_disk();
     game.state.toast = None;
