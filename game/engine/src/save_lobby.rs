@@ -17,6 +17,10 @@ pub(crate) fn create(meta: &WorldMeta) -> Result<String, String> {
         let _ = fs::remove_dir(world_dir(&folder));
         return Err(why);
     }
+    // The world's first save may be minutes away, and an automatic save syncs the world's
+    // own folder only. Give the new folder's name its best chance now.
+    super::sync_dir(&world_dir(&folder));
+    super::sync_dir(&super::worlds_root());
     Ok(folder)
 }
 
@@ -59,7 +63,8 @@ impl FileStamp {
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Stamp {
     folder: FileStamp,
-    record: FileStamp,
+    /// `None` for a world whose only save is an automatic one.
+    record: Option<FileStamp>,
     info: Option<FileStamp>,
     autosave_dir: Option<FileStamp>,
     autosave: Option<FileStamp>,
@@ -85,14 +90,23 @@ impl Stamp {
         } else {
             (None, None)
         };
+        let record = FileStamp::optional(&dir.join("world.dat")).ok()?;
+        // Neither save: nothing here names a world.
+        record.as_ref().or(autosave.as_ref())?;
         Some(Self {
             folder,
-            record: FileStamp::read(&dir.join("world.dat")).ok()?,
+            record,
             info: FileStamp::optional(&dir.join("world_meta.json")).ok()?,
             autosave_dir,
             autosave,
             autosave_info,
         })
+    }
+
+    /// The world's only save is an automatic one: its first session ended without a save
+    /// of the player's own.
+    pub(crate) fn only_autosave(&self) -> bool {
+        self.record.is_none()
     }
 }
 
@@ -115,20 +129,21 @@ impl Target {
         })
     }
 
-    /// Hold the lock only for this action. A save in progress refuses the
-    /// click straight away. Never wait for the lock on the render thread.
-    fn checked(&self, current: Option<&WorldEntry>) -> Result<fs::File, String> {
+    /// Hold the world and its save lock only for this action. A world open in another
+    /// process, or a save in progress, refuses the click.
+    fn checked(&self, current: Option<&WorldEntry>) -> Result<(crate::world_session::WorldSession, fs::File), String> {
         if !current.is_some_and(|e| {
             e.folder_name == self.folder && e.lobby_stamp.as_ref() == Some(&self.stamp)
         }) {
             return Err(CHANGED.into());
         }
         let dir = world_dir(&self.folder);
+        let open = crate::world_session::open(&dir)?;
         let lock = super::try_lock_beside(&dir)
             .map_err(|_| "Could not lock this world. Check the folder permissions.")?
             .ok_or("This world is being saved. Try again once the save finishes.")?;
         self.check_disk(&dir)?;
-        Ok(lock)
+        Ok((open, lock))
     }
 
     fn check_disk(&self, dir: &Path) -> Result<(), String> {

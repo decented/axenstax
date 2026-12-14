@@ -61,9 +61,8 @@ pub(crate) enum OpenedFrom {
     LastSaveAfterAutosaveFailed { why: String, kept_as: String },
     /// `world.dat` — newer than the autosave — failed to load (`why`), so the
     /// older crash-recovery autosave was opened. The damaged `world.dat` was
-    /// COPIED to `kept_as` (relative to the world folder) and left in place (the
-    /// lobby lists only folders with one), so the session's next save can't
-    /// destroy the only copy.
+    /// COPIED to `kept_as` (relative to the world folder) and left in place, so
+    /// the session's next save can't destroy the only copy.
     AutosaveAfterLastSaveFailed { why: String, kept_as: String },
 }
 
@@ -357,13 +356,13 @@ pub(crate) const ARENA_HOLDS_A_HANDOVER: &str =
 
 /// How a Trial arena launch treats its folder, decided from what is ON DISK and
 /// before anything is written (Spec 02 §8.4). A world is there when
-/// [`is_new_world`] says so — not when the lobby lists it (only folders with a
-/// `world.dat`): a Resume arena holding chunks but no `world.dat` used to be
+/// [`is_new_world`] says so — not when the lobby lists it (it lists no arena, and
+/// no folder without a save to open): a Resume arena holding chunks but no `world.dat` used to be
 /// re-created with a fresh meta over its real one before the open refused it,
 /// and a Reuse arena in that state was never wiped, so it was refused on every
 /// launch. `Err` (the lobby notice) for a world this build must not open
 /// (`save::world_open_refusal`) or a folder that can't be checked — then
-/// nothing is wiped, created or entered. Reads only.
+/// nothing is wiped, created or entered. Changes nothing in the folder.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn plan_arena_folder(
     mode: crate::scenario::ArenaMode,
@@ -379,6 +378,8 @@ pub(crate) fn plan_arena_folder(
         log::warn!("Trial arena '{name}' carries handover records; the Trial won't open or wipe it");
         return Err(ARENA_HOLDS_A_HANDOVER.to_owned());
     }
+    // Nor one another copy of the game is in (a Reuse arena would be wiped under it).
+    crate::world_session::open(&crate::save::world_dir(name))?;
     let on_disk = !is_new_world(name).map_err(|why| crate::save_format::unopenable_message(&why))?;
     Ok(crate::scenario::plan_arena_launch(mode, on_disk))
 }

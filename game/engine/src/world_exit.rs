@@ -823,6 +823,9 @@ impl crate::GameState {
         // close the relay REQs, retire the bearer.
         #[cfg(not(target_arch = "wasm32"))]
         self.stop_online();
+        // Everything that writes this world is gone: another copy of the game may open it.
+        #[cfg(not(target_arch = "wasm32"))]
+        { self.world_session = Default::default(); }
         self.remote_items.clear();
         self.remote_projectiles.clear();
         self.remote_mobs.clear();

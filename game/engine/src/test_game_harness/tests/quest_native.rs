@@ -1144,7 +1144,8 @@ fn game_harness_d2c3_native_first_scope_refuses_a_failed_directory_barrier() {
     );
     let before = super::quest_preparation::live(&game);
     let prior_saves = game.state.session_saves;
-    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 1);
+    // The first sync of the folder is before `world.dat` commits, the second after it.
+    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 2);
     let prepared = game.state.prepare_local_gameplay();
     assert!(
         fault.failures() > 0,

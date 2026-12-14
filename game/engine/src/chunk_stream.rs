@@ -277,6 +277,22 @@ impl super::GameState {
         let way_home = self.way_home_load.take().filter(|w| w.home == self.world_name);
         #[cfg(not(target_arch = "wasm32"))]
         let must_exist = way_home.is_some();
+        // One process at a time has a world open: held from here until `leave_world`. A joined
+        // session opens none.
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.world_session = Default::default();
+            if self.persists_locally() {
+                match crate::world_session::open(&crate::save::world_dir(&self.world_name)) {
+                    Ok(session) => self.world_session = session,
+                    Err(why) => {
+                        log::warn!("world '{}' is open in another process", self.world_name);
+                        self.leave_world_with_notice(crate::world_exit::SaveChoice::Abandon, why);
+                        return false;
+                    }
+                }
+            }
+        }
         // Opened from `world.dat`: an older autosave beside it is cleared only once this
         // entry's own writes have landed (below), so an entry refused before then keeps it.
         #[cfg(not(target_arch = "wasm32"))]

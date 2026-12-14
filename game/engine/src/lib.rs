@@ -631,6 +631,9 @@ mod persona_bound;
 mod save_format;
 mod save_headroom;
 mod world_open;
+// One process at a time has a world open (Spec 02 §8.4). Native only.
+#[cfg(not(target_arch = "wasm32"))]
+mod world_session;
 mod data_dir;
 // Transport, server sim, and HostedServer are cross-platform so single-player
 // (alpha PWA target) can route through a local in-process HostedServer. The
@@ -2183,6 +2186,10 @@ pub(crate) struct GameState {
     /// guarding — a failed save, an autosave open, a failed close-save — so a
     /// "Quit without saving" or a second close keeps it (`world_exit`).
     pub(crate) session_saves: crate::world_exit::SessionSaves,
+    /// Held while a world of this machine's own is open: taken by `begin_load`, let go by
+    /// `leave_world`. Empty in the lobby and in a joined session.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) world_session: crate::world_session::WorldSession,
     #[cfg(target_arch = "wasm32")]
     pub(crate) web_save: crate::web_save::WebSave<crate::web_save::AfterLeave>,
     /// Local revision from the same read as this visit's world. Older
@@ -2841,6 +2848,8 @@ impl GameState {
             island_arrival: None,
             live_world: None,
             session_saves: crate::world_exit::SessionSaves::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            world_session: Default::default(),
             #[cfg(target_arch = "wasm32")]
             web_save: Default::default(),
             #[cfg(target_arch = "wasm32")]

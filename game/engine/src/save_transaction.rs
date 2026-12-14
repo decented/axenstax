@@ -69,7 +69,7 @@ const MAX_MANIFEST: u64 = 64 * 1024 * 1024;
 /// Sections staged and synced together. Bounds the open files and the space
 /// their temporaries need beside the sections they replace. Below the 256 open
 /// files some systems allow a process.
-const BATCH: usize = 128;
+pub(crate) const BATCH: usize = 128;
 type Key = (i32, i32, i32);
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -204,7 +204,8 @@ fn exists(path: &Path, directory: bool) -> Result<bool, String> {
 struct Copied(PathBuf, fsync::Written);
 
 /// Keep the file at `from` under `to`. A link needs no sync of its own: the file
-/// is already durable, and the folder's sync covers the new name.
+/// is already durable (every writer of a live file syncs it before the rename that
+/// made it live, a first save and a fork included), and the folder's sync covers the new name.
 fn pin(from: &Path, to: &Path) -> Result<Option<Copied>, String> {
     if link(from, to).is_ok() {
         return Ok(None);
@@ -307,7 +308,7 @@ fn finish(root: &Path, on_visible: impl FnOnce()) -> Result<(), String> {
 /// clock adjustment can even give the later write an older time. Keep
 /// the existing reader rule for saves written by earlier versions.
 /// Set on the staged record, so one sync covers its bytes and its time.
-fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
+pub(crate) fn order_world_data(root: &Path, target: Target, record: &save::StagedFile) -> Result<(), String> {
     // A superseding save removes the autosave before committing.
     let peer = match target {
         Target::Autosave => root.join("world.dat"),

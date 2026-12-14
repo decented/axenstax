@@ -66,6 +66,9 @@ pub(crate) mod words {
     pub const LIVES_HERE: &str = "This world lives in this browser.";
     #[cfg(target_os = "android")]
     pub const LIVES_HERE: &str = "This world lives on this device.";
+
+    /// A world whose only save is an automatic one (its first session ended in a crash, or its save failed).
+    pub const ONLY_AUTOSAVE: &str = "Recovered from an automatic save.";
 }
 
 /// From this safe width, world detail sits beside the grid instead of over it.
@@ -396,6 +399,7 @@ mod tests {
             HOST_LAN,
             HOST_ONLINE,
             LIVES_HERE,
+            ONLY_AUTOSAVE,
         ] {
             for name in ["Fray", "Ingle", "Bothy", "WildBloom"] {
                 assert!(!w.contains(name), "{w:?} names {name}");

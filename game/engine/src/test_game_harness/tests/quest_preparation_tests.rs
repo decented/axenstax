@@ -88,7 +88,8 @@ fn game_harness_d2c3_native_preparation_rejects_changed_signer_and_selected_file
     let mut game = HeadlessGame::boot_into_world("d2c3-native-pending-identity");
     game.state.players[0].inventory.clear();
     let directory = crate::save::world_dir(&game.state.world_name);
-    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 1);
+    // The first sync of the folder is before `world.dat` commits, the second after it.
+    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 2);
     assert!(game.state.prepare_local_gameplay().is_err());
     assert!(fault.failures() > 0);
     let before = live(&game);
@@ -133,7 +134,8 @@ fn game_harness_d2c3_native_preparation_reopen_uses_the_retained_actual_candidat
     let mut game = HeadlessGame::boot_into_world(name);
     game.state.players[0].inventory.clear();
     let directory = crate::save::world_dir(name);
-    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 1);
+    // The first sync of the folder is before `world.dat` commits, the second after it.
+    let fault = crate::fsync::tests::fail_directory_on_match(&directory, 2);
     assert!(game.state.prepare_local_gameplay().is_err());
     assert!(fault.failures() > 0);
     let retained = primary(&directory);
