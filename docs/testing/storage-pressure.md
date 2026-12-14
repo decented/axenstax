@@ -158,7 +158,7 @@ It rebuilds 4, 64, 512 and 2,000 whole sections, five times each, and times the 
 save, the autosave and the dedicated save. Each row gives the load average, the total
 and the time in each stage. Compare revisions only within one session.
 
-## Timing what a background autosave would leave on the game's thread
+## Timing what an autosave leaves on the game's thread
 
 See [the plan](../superpowers/plans/2026-12-14-background-save.md). Both tests use
 generated worlds in a temporary folder and open no player's world. Run them in an
@@ -176,4 +176,5 @@ The last is an upper bound, since the record keeps who placed each block.
 
 The second saves a world of 2,000 sections by hand, changes one block and autosaves, then
 changes one more and autosaves again, five times over. Each row gives how many section files
-that autosave wrote. The test needs `TMPDIR` on a real disk, as above.
+that autosave wrote, how long the game was held while it took the world's moment, how long until
+the save had landed, and each stage. A stage named `save thread: ...` ran beside the game. The test needs `TMPDIR` on a real disk, as above.

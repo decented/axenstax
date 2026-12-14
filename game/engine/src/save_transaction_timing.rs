@@ -1,7 +1,7 @@
 //! How long a save holds the game after a build of a given size. Opt in, on the disk worlds live on:
 //! see "Timing a save after a large build" in `docs/testing/storage-pressure.md`.
 use super::*;
-use crate::{authorship::AuthorKey, block, player_slot::PlayerSlot, world::World};
+use crate::{authorship::AuthorKey, background_save, block, player_slot::PlayerSlot, world::World};
 use std::{collections::BTreeMap, ffi::OsString, time::{Duration, Instant, SystemTime}};
 
 const SIZES: [i32; 4] = [4, 64, 512, 2_000];
@@ -118,8 +118,7 @@ fn ms(time: Duration) -> f64 {
     time.as_secs_f64() * 1000.0
 }
 
-/// The three parts of an autosave that must stay on the game's thread if the rest moves off it.
-/// Today all three run there already, and a host builds and encodes its record twice.
+/// The three parts of an autosave that stay on the game's thread. A thread of its own does the rest.
 #[test]
 #[ignore = "a timing, see docs/testing/storage-pressure.md"]
 fn the_parts_of_a_save_that_must_stay_on_the_game_thread() {
@@ -171,12 +170,12 @@ fn autosaved(root: &Path) -> BTreeMap<OsString, SystemTime> {
 }
 
 /// A manual save drops the autosave it supersedes, so the next autosave has no files to match and
-/// writes every section the world has saved, however little changed.
+/// writes every section the world has saved, however little changed. `held_ms` is all the game waits for.
 #[test]
 #[ignore = "a timing on a real disk, see docs/testing/storage-pressure.md"]
 fn the_first_autosave_after_a_manual_save() {
     const SECTIONS: i32 = 2_000;
-    println!("FIRST autosave written run load total_ms stages_ms");
+    println!("FIRST autosave written run load held_ms total_ms stages_ms");
     let _guard = save::WorldsRootGuard::new("first-autosave");
     let root = save::world_dir("w");
     let mut w = World::new();
@@ -193,12 +192,16 @@ fn the_first_autosave_after_a_manual_save() {
         w.total_ticks += 1;
         let before = autosaved(&root);
         let busy = load();
-        let ((total, saved), stages) = rehearsal_timing::frame(|| {
+        let ((held, total, done), mut stages) = rehearsal_timing::frame(|| {
             let start = Instant::now();
-            let saved = save::autosave_world("w", w, seats, 51, &[], &[], None, None);
-            (start.elapsed(), saved)
+            let job = background_save::take("w", w, seats, 51, &background_save::tests::parts(), None);
+            let running = background_save::Running::start(job.unwrap().expect("few enough to copy")).unwrap();
+            let held = start.elapsed();
+            let done = running.finish();
+            (held, start.elapsed(), done)
         });
-        saved.unwrap();
+        done.saved.unwrap();
+        stages.extend(done.stages);
         let after = autosaved(&root);
         assert_eq!(after.len(), SECTIONS as usize);
         let written = after.iter().filter(|(name, at)| before.get(*name) != Some(*at)).count();
@@ -206,7 +209,7 @@ fn the_first_autosave_after_a_manual_save() {
             .iter()
             .map(|s| format!("{}={:.1}", s["stage"].as_str().unwrap(), s["elapsed_ms"].as_f64().unwrap()))
             .collect();
-        println!("FIRST {kind} {written} {run} {busy} {:.1} {}", ms(total), stages.join("; "));
+        println!("FIRST {kind} {written} {run} {busy} {:.1} {:.1} {}", ms(held), ms(total), stages.join("; "));
         written
     };
     for run in 1..=RUNS {

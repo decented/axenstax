@@ -262,9 +262,18 @@ Each step passes its own tests and can be reviewed alone. Steps 1 to 4 change no
 **Stop after step 1** if the record build and encode alone exceed 25 ms at one placed cell in eight. Moving
 that work to the worker is then the first job, and the size guard would run there before the settle.
 
+*As built:* steps 2 to 7 were written before that timing could be run. If it misses, only
+`save::ready_autosave` and `background_save::take` change: `take` would hand the thread what the record is
+built from, and the thread would build, encode, check and settle before it writes. The waiting, the
+bookkeeping, the copy, the transaction and their tests stay as they are. One thing to keep: a host's
+joiner rows are checked against the stored records, so an earlier stage must be settled before they are
+taken, and the size guard must come before that. If `joiners.new/` is there (an earlier save failed
+partway), use the route for a world too large to copy that once.
+
 ## Measure before release
 
-1. `a_save_after_a_large_build`, with game-thread time and worker time reported apart.
+1. `the_first_autosave_after_a_manual_save`, which reports the game's wait and the whole save apart, and
+   `a_save_after_a_large_build` for the saves that stay on the game thread.
 2. The Millrace route, three runs, including frame times **while** the worker runs. Its syncs and up to 64
    waiting threads share the disk and cores with the game. Reading cannot show the effect.
 3. The first autosave after opening a world with at least 2,000 saved sections.

@@ -86,7 +86,7 @@ pub(crate) struct Done {
     /// Each joiner record that reached `joiners/`, whether or not the save did.
     published: Vec<(PathBuf, Vec<u8>)>,
     #[cfg(test)]
-    stages: Vec<serde_json::Value>,
+    pub(crate) stages: Vec<serde_json::Value>,
 }
 
 impl Done {
