@@ -467,6 +467,8 @@ mod joiner_save;
 mod joiner_stage;
 #[cfg(not(target_arch = "wasm32"))]
 mod save_transaction;
+#[cfg(not(target_arch = "wasm32"))]
+mod save_failure; // A save that returned an error: did world.dat commit all the same?
 mod saved_item_slot;
 mod personal_value;
 pub(crate) mod progression;

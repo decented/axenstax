@@ -252,6 +252,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "plan_maker.rs"]
     mod plan_maker;
+    // Spec W §3.7a: the Library shelf of this computer's own world after a save that failed.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "library_local.rs"]
+    mod library_local;
     // Tier 3 S11 H3b-2 — the Drafting Table window: "Draw from your folio" with no Builder, by the pointer.
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "drafting_table.rs"]

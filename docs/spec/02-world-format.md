@@ -3195,7 +3195,12 @@ against the slice before allocating.
         own save and goes with a handover, so the maker can still take it down. An export, an import and a fork keep
         the drawings and drop `mark` and `maker`; only the world's owner can take those down.
       - **The save commits first.** A drawing is written while it is held back, and listed and copied only once that
-        save has succeeded. A refused save withdraws it. Open challenges are never saved.
+        save has succeeded. A refused save withdraws it. Open challenges are never saved. A save that returns an error
+        after its commit (a directory sync, a joiner's record) has succeeded for this purpose:
+        `save_failure::SaveFailure` tells the two apart by what is on disk, with no undo folder waiting and
+        `world.dat` the bytes this save wrote.
+      - **Limits are asked of new drawings only** (Spec W §3.7a "The limits"). Reading never drops a row for being past
+        one. `sound` checks each body once, however many rows name it.
     - **Layout revision 20 (format 90, the Aqueduct and the Library).** Great Work ids 4 and 3 use the existing
       `SavedWork.id` in field 69. The Library (id 3, 2026-12-13) joined this revision before any release carried it. The shelves' field makes
       the footer 91, so a development build that wrote 90 and does not know id 3 refuses such a world. Format 89 can decode the bytes, but one unknown
@@ -3583,7 +3588,7 @@ against the slice before allocating.
     - `write_world_folder` (the imports), `autosave_world_with` (`autosave/`) and
       `write_first_save` (checked again on its own, as the server's first save calls
       it directly);
-    - `GameServer::try_save_returning` (the dedicated server, first save included;
+    - `GameServer::try_save_sorted`, behind `try_save` and `try_save_returning` (the dedicated server, first save included;
       the encode moved up, ahead of `finish_staged_first_save`, the joiner settle and
       the stage);
     - `personal_adapter::write_world_snapshot` (the selected-player snapshot);

@@ -200,7 +200,9 @@ fn load(world: &mut World, saved: &SavedPlanKeep) {
             world.procgen_plaque_sources.insert(cell);
         }
     }
-    let unnamed: Vec<[u8; 32]> = world.plan_keep.bodies().map(|(m, _)| m).filter(|m| !named.contains(m) && !world.plan_keep.shelves().names_body(m)).collect();
+    // One set for them all: a file can hold thousands of shelves and thousands of bodies.
+    named.append(&mut world.plan_keep.shelves().bodies_named());
+    let unnamed: Vec<[u8; 32]> = world.plan_keep.bodies().map(|(m, _)| m).filter(|m| !named.contains(m)).collect();
     for m in &unnamed {
         world.plan_keep.drop_body(m);
     }

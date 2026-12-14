@@ -26,6 +26,8 @@ use crate::works_wire::{Shelf, WorkBody, WorkItemOp, WorkTarget};
 use crate::world::World;
 use std::path::PathBuf;
 
+mod limits;
+
 const AT: Cell = fx::STONE;
 
 /// A lively Town with a raised Library of `size`, and the cell of its plaque.
@@ -512,11 +514,14 @@ fn a_full_shelf_takes_no_more_until_one_comes_down() {
     let hs = &mut s.j.hs.server;
     let library = crate::works::library::at_plaque(&hs.world, plaque).unwrap();
     let mut first = None;
+    let another = persona();
     for i in 0..shelf::LESSER_DRAWINGS {
+        // Half of them are somebody else's: no visitor's own may fill more.
+        let who = Owner::Persona(if i % 2 == 0 { key } else { another });
         let top = [block::STONE, block::DIRT, block::OAK_PLANKS, block::GLASS][i % 4];
         // Each its own shape: the row grows longer every fourth time.
-        let plan = crate::test_integration::plan_tables::capture_row(&mut hs.world, 100 + 20 * i as i32, 2 + (i / 4) as i32, top, &dir, Owner::Persona(key));
-        let left = proof::leave_as_local_seat(&mut hs.world, &hs.ecs, &library, &dir, Owner::Persona(key), &plan).expect("room");
+        let plan = crate::test_integration::plan_tables::capture_row(&mut hs.world, 100 + 20 * i as i32, 2 + (i / 4) as i32, top, &dir, who);
+        let left = proof::leave_as_local_seat(&mut hs.world, &hs.ecs, &library, &dir, who, &plan).expect("room");
         shelf::settle(&mut hs.world, left);
         first.get_or_insert(design_hash(&plan));
     }

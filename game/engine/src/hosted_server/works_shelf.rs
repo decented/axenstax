@@ -29,6 +29,7 @@ impl HostedServer {
         let who = view::Looker {
             persona: persona.as_ref(),
             owner: !strict && self.owns_shelves(i),
+            here: false,
             creative: self.hearth_creative(),
             barred: if strict {
                 Some(view::LOOK_ONLY)
@@ -56,7 +57,7 @@ impl HostedServer {
 
     /// `WorkItemOp::TakeDown`: the drawing at `slot` of the shelf joiner `i` has open under `opening` (its offer already
     /// checked) comes down, for the persona who left it or the owner. The world is saved at once and the drawing is put
-    /// back if that fails. Where a host's client saves the world, it comes down now and is saved with everything else.
+    /// back if nothing was saved. Where a host's client saves the world, it comes down now and is saved with everything else.
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn take_drawing_down(&mut self, i: usize, opening: u32, slot: u8) -> Result<(), ItemNote> {
         let open = self.work_slots.get(i).and_then(|s| s.open()).filter(|o| o.opening == opening).ok_or(ItemNote::LookAgain)?;
@@ -83,7 +84,7 @@ impl HostedServer {
             _ => ItemNote::LookAgain,
         })?;
         if self.saves_its_own_world() {
-            let saved = self.server.try_save();
+            let saved = self.server.save_landed();
             self.plan_uploads.shelf_saved(now);
             if let Err(why) = saved {
                 log::error!("A drawing stays on its Library's shelf: the world was not saved: {why}");

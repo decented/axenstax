@@ -172,9 +172,10 @@ fn a_shelfs_refusal_codes_are_pinned() {
     let all = [
         R::NotKeptHere, R::NoLibrary, R::Quiet, R::Copy, R::NoMark, R::NotKeepable, R::AlreadyHere, R::ShelfFull, R::WorldFull, R::NotYours,
         R::Stale, R::Failed, R::NoNonce, R::NotOnShelf, R::NotAllowed, R::NotSaved,
+        R::MakersShare, R::ShelvesFull, R::SharedSpot, R::MarksFull,
     ];
     for (code, why) in all.into_iter().enumerate() {
         assert_eq!((usize::from(why.to_wire()), R::from_wire(code as u8)), (code, why));
     }
-    assert_eq!(R::from_wire(16), R::Failed);
+    assert_eq!(R::from_wire(20), R::Failed);
 }

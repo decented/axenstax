@@ -4228,6 +4228,19 @@ impl GameServer {
     /// record set from instead of encoding them again.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn try_save_returning(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), String> {
+        self.try_save_sorted(local_personal).map_err(String::from)
+    }
+
+    /// [`Self::try_save`], `Err` only when the world on disk is as it was: a save that committed and then failed to
+    /// publish or sync still holds whatever the caller asked to have saved ([`crate::save_failure::SaveFailure`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn save_landed(&self) -> Result<(), String> {
+        crate::save_failure::SaveFailure::landed(self.try_save_sorted(self.selected_local_personal.as_ref()))
+    }
+
+    /// The save itself. An error says whether this save's `world.dat` committed.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_save_sorted(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), crate::save_failure::SaveFailure> {
         self.guard_gameplay_preparation_write(local_personal)?;
         let wname = self.world_name.clone();
         let dir = crate::save::world_dir(&wname);
@@ -4262,7 +4275,9 @@ impl GameServer {
         self.stored_records.note_meta(&wname);
         self.stored_records.note_world_dat(&wname);
         self.stored_records.note_handover(&wname);
-        committed.and(published)?;
+        if let Err(why) = committed.and(published) {
+            return Err(crate::save_failure::SaveFailure::sorted(&dir, |held| held == encoded, why));
+        }
         self.joiners_published();
         let notice = crate::save_headroom::Notice::committed(encoded.len() as u64, crate::save_headroom::limit());
         if !self.near_limit_logged.replace(notice.is_some()) && let Some(notice) = notice {

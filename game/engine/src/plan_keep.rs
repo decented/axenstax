@@ -544,7 +544,7 @@ impl KeepRefusal {
     pub fn words(self) -> &'static str {
         match self {
             KeepRefusal::KeepFull => {
-                "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no build left."
+                "This world is keeping as many different designs as it can. Room comes back when a design has no plaque, no build and no place on a shelf."
             }
             KeepRefusal::DesignTooLong => "This design's history is too long to keep, so it cannot be built.",
         }
@@ -575,7 +575,7 @@ impl Drop for ShareForTest {
     }
 }
 
-fn share() -> u64 {
+pub(crate) fn share() -> u64 {
     #[cfg(test)]
     if let Some(bytes) = SHARE_FOR_TEST.with(|c| c.get()) {
         return bytes;

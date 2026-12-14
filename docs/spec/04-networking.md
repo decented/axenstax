@@ -4402,8 +4402,8 @@ design, mark and persona are the ones it sent, and answers `PlanUploadUp::Prove 
 answer is heard for a challenge; one not answered in 200 ticks is forgotten (`Stale`). At the end of a tick, if at
 least 20 ticks (`SHELF_SAVE_TICKS`) have passed since the last save any shelf asked for on this server, the host takes
 the oldest answer (a signed drawing waits its turn and does not run out): verify, the mark's row, the drawing held back, `try_save`, then on the
-shelf and `Taken { seq }`. A failed save withdraws the drawing and the mark's row. A shelf's refusal is
-`UploadRefusal::Shelf` (18) with `detail` a `ShelfRefusal` code (0 to 15, append only). A new head, a cancel, a strike, a
+shelf and `Taken { seq }`. A save that changed nothing on disk withdraws the drawing and the mark's row; one that committed and then failed counts as saved. A shelf's refusal is
+`UploadRefusal::Shelf` (18) with `detail` a `ShelfRefusal` code (0 to 19, append only; 16 to 19 are this maker's half, the shelves' half of the share, two blocks in one spot, and room for marks; an older client reads an unknown code as "That didn't check out."). A new head, a cancel, a strike, a
 death, a disconnect or a handover freeze drops a drawing not yet saved.
 
 **Take down.** `WorkItemOp::TakeDown { offer, slot }` (tag 8) names a row of the open view's offer. The persona who left

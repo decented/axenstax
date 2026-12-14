@@ -2,7 +2,7 @@
 //! the drawings by name, what a copy costs now, and what the person looking may leave or take down. It names nobody
 //! and counts nothing but the shelf's own room.
 
-use super::{list, has_room, price, Library, Price, ShelfRefusal};
+use super::{has_room, limits, list, price, Library, Price, ShelfRefusal};
 use crate::plan_tables::DesignHash;
 use crate::works_wire::{text, Shelf, ShelfRow, MAX_SHELF_ROWS};
 use crate::world::World;
@@ -23,6 +23,8 @@ pub struct Looker<'a> {
     pub persona: Option<&'a [u8; 32]>,
     /// The world's owner, who may take any drawing down (rule 5).
     pub owner: bool,
+    /// At the computer that keeps the world, where nobody is held to half of a shelf.
+    pub here: bool,
     /// Copies cost nothing wherever this looker is (Creative).
     pub creative: bool,
     /// Why this looker can leave nothing here, whatever the shelf would say.
@@ -51,8 +53,12 @@ pub fn shelf(world: &World, library: &Library, who: &Looker<'_>) -> Result<(Shel
         who.barred
     } else if who.persona.is_none() {
         Some(SIGN_IN_TO_LEAVE)
+    } else if !room {
+        Some(ShelfRefusal::ShelfFull.words())
+    } else if !who.here && who.persona.is_some_and(|p| !limits::visitor_has_room(world, library, p)) {
+        Some(ShelfRefusal::MakersShare.words())
     } else {
-        (!room).then(|| ShelfRefusal::ShelfFull.words())
+        None
     };
     let shelf = Shelf {
         rows: crate::action_wire::BoundedList::new(rows).expect("truncated to the bound"),

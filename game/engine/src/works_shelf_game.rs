@@ -42,7 +42,7 @@ impl GameState {
         let (persona, barred) = (None, Some(if pidx == 0 { ON_THE_DESKTOP } else { FIRST_LEAVES }));
         // This computer keeps the world, so its first player is the owner, as at `may_refuse_marks`.
         let owner = cfg!(not(target_arch = "wasm32")) && pidx == 0;
-        let who = view::Looker { persona: persona.as_ref(), owner, creative: self.is_creative, barred };
+        let who = view::Looker { persona: persona.as_ref(), owner, here: true, creative: self.is_creative, barred };
         let (shelf, designs) = match view::shelf(&self.world, &library, &who) {
             Ok(found) => found,
             Err(why) => {

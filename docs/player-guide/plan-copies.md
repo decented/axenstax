@@ -107,7 +107,7 @@ A player in the stricter inventory mode cannot use Auto there: the panel says "A
 
 ## How much a world keeps
 
-A world keeps about **12 MiB** of different designs. Almost every build is far smaller than that, so you will not usually notice. When a world is full, a new design cannot be started, and the game says: "This world is keeping as many different designs as it can. Room comes back when a design has no plaque and no build left." Building a design the world already has still works. Room comes back when a design has no plaque and no build under way, for example when you break the last plaque of a design. A build under way holds its design's room.
+A world keeps about **12 MiB** of different designs. Almost every build is far smaller than that, so you will not usually notice. When a world is full, a new design cannot be started, and the game says: "This world is keeping as many different designs as it can. Room comes back when a design has no plaque, no build and no place on a shelf." Building a design the world already has still works. Room comes back when a design has no plaque, no build under way and no place on a [Library](great-works.md#the-library) shelf, for example when you break the last plaque of a design. A build under way holds its design's room.
 
 A design whose own history has become too long (its chain of ancestors passed 1 MiB) cannot be built at all: "This design's history is too long to keep, so it cannot be built."
 
