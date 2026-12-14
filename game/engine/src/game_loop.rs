@@ -23744,6 +23744,7 @@ impl super::GameState {
                 // Spec 24 Phase 5 — Capture dialog. Tier 3 S6a (decision 11): no first-time licence
                 // screen precedes it; the naming dialog opens at once.
                 {
+                    let name_refusal = self.plan_name_refusal();
                     let player = &mut self.players[pidx];
                     let pending = player.pending_capture.as_mut().unwrap();
                     let parent_name = pending.parent_for_display(&player.inventory);
@@ -23753,6 +23754,7 @@ impl super::GameState {
                         pidx,
                         pending,
                         parent_name.as_deref(),
+                        name_refusal,
                         &self.registry,
                     ) {
                         crate::plan_ui::CaptureDialogOutcome::InProgress => {}

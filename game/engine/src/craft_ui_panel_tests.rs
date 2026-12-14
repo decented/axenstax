@@ -377,7 +377,7 @@ fn touch_capture_can_study_a_variation_before_deciding_without_altering_either_p
         let mut pending = PendingCapture::begin(candidate, &inventory);
         let mut panel = Screen::new(size, ppp, |ctx, vp| {
             let name = pending.parent_for_display(&inventory);
-            crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, name.as_deref(), &reg)
+            crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, name.as_deref(), None, &reg)
         });
         for action in ["Compare drawings", "Turn both", "Layers", "Up"] {
             let at = panel.reveal(action, |out| *out == InProgress);
@@ -425,9 +425,35 @@ fn plan_capture_keeps_confirm_and_cancel_on_screen_with_a_long_material_list() {
                 mark_as_derivative: false,
             };
             let mut panel = Screen::new(size, ppp, |ctx, vp| {
-                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, &reg)
+                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, None, &reg)
             });
             assert_eq!(panel.tap(panel.shown(label)), outcome, "{size:?}");
+        }
+    }
+}
+
+/// A screen that may not type a name is told why where the field would be, and can still keep the capture.
+#[test]
+fn plan_capture_says_why_a_name_cannot_be_typed_and_still_confirms() {
+    use crate::plan::{PendingCapture, PlanCaptureCandidate, PlanData};
+    use crate::plan_ui::CaptureDialogOutcome;
+    use crate::writing::{PLAN_NAME_JOINED, WRITING_OFF, WRITING_OFF_SHARED};
+    let reg = BlockRegistry::new();
+    for (size, ppp) in SCREENS {
+        for why in [WRITING_OFF, WRITING_OFF_SHARED, PLAN_NAME_JOINED] {
+            let mut data = PlanData::debug_3x3_stone();
+            data.name = "The given name".into();
+            let mut pending = PendingCapture {
+                candidate: PlanCaptureCandidate { data, tile_positions: vec![] },
+                parent_match: None,
+                mark_as_derivative: false,
+            };
+            let mut panel = Screen::new(size, ppp, |ctx, vp| {
+                crate::plan_ui::show_capture_dialog(ctx, vp, 0, &mut pending, None, Some(why), &reg)
+            });
+            panel.reveal(why, |out| *out == CaptureDialogOutcome::InProgress);
+            assert!(panel.text("The given name").is_none(), "no field at {size:?}");
+            assert_eq!(panel.tap(panel.shown("Confirm")), CaptureDialogOutcome::Confirmed, "{size:?}");
         }
     }
 }

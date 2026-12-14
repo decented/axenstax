@@ -39,6 +39,8 @@ pub const WRITING_OFF: &str = "Writing is off on this computer.";
 pub const WRITING_OFF_SHARED: &str = "Writing is off while someone who isn't signed in is playing on this screen.";
 /// A joined seat: signs and books are written on the host's own screen.
 pub const WRITING_JOINED: &str = "Signs and books are written on the host's own screen.";
+/// A joined seat's capture: its Plan keeps the name the capture gave it.
+pub const PLAN_NAME_JOINED: &str = "You can't name a Plan in someone else's world.";
 /// Shown in place of words another player wrote, for a screen whose chat is off.
 pub const OTHERS_HIDDEN: &str = "Writing from other players is hidden.";
 

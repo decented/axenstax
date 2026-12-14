@@ -324,7 +324,7 @@ fn game_harness_crews_the_start_rechecks_and_a_refused_start_touches_no_row() {
     hg.state.choose_auto_build(0, &plan, at, 0);
     assert!(cursor(&hg, at).is_some(), "it starts");
     assert!(!hg.state.world.places.crews.contains(&cell(at)), "with no crew");
-    assert_eq!(toast_text(&hg).as_deref(), Some("Building «Recheck row»…"), "today's toast");
+    assert_eq!(toast_text(&hg).as_deref(), Some("Building «Plan»…"), "today's toast (a shared screen shows no Plan name)");
     let mut moved = Vec::new();
     let mut last = cursor(&hg, at).unwrap();
     for _ in 0..8 {
