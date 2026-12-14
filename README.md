@@ -22,7 +22,7 @@ Download the latest release from **[Releases](https://github.com/decented/axenst
 | Android (arm64) | `axenstax-engine_<version>_arm64-v8a.apk` | Back up your worlds first. Install the signed APK over the existing app to keep its local data. |
 | Windows, no install | `Axe-n-Stax-<version>-Windows-x64.zip` | Unzip it and run `Axe-n-Stax.exe`. |
 
-**For 0.6.1 on Linux, use the GitHub release file.** The apt repository updates on a separate schedule. To subscribe to that channel, run the following commands on Debian, Ubuntu or Linux Mint.
+**On Linux, the apt repository brings new versions through your normal software updates.** To subscribe, run the following commands once on Debian, Ubuntu or Linux Mint. Copy your worlds before moving up from 0.5.5 or older.
 
 ```bash
 curl -fsSL https://decented.github.io/axenstax/apt/axenstax.gpg | sudo tee /usr/share/keyrings/axenstax.gpg > /dev/null
