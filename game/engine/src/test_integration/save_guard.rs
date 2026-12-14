@@ -522,7 +522,7 @@ fn every_writer_checks_before_its_first_destructive_step() {
         ("save.rs", save_rs, "write_world_folder"),
         ("save.rs", save_rs, "ready_autosave"),
         ("save.rs", save_rs, "write_first_save"),
-        ("server.rs", server_rs, "try_save_sorted"),
+        ("server.rs", server_rs, "ready_save"),
         ("save_transaction.rs", include_str!("../save_transaction.rs"), "write"),
         ("personal_adapter.rs", adapter_rs, "write_world_snapshot"),
     ] {
@@ -543,6 +543,13 @@ fn every_writer_checks_before_its_first_destructive_step() {
     let b = body(save_rs, "ready_autosave");
     for step in ["save_transaction::write(", "before_commit("] {
         assert!(!b.contains(step), "ready_autosave: `{step}` belongs to whoever writes it");
+    }
+    // A server's save, on either thread, is made ready first. The one written here waits for the one written there.
+    let b = body(server_rs, "try_save_sorted");
+    let ready = b.find("self.ready_save(").expect("try_save_sorted: no save guard");
+    assert!(b.find("finish_background_save()").expect("it waits for a save thread") < ready);
+    for step in DESTRUCTIVE {
+        assert!(b.find(step).is_none_or(|at| ready < at), "try_save_sorted: `{step}` runs before the save guard");
     }
     // So is the one a save thread writes, joiners' records included, before the thread starts.
     let background = include_str!("../background_save.rs");

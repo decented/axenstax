@@ -83,7 +83,7 @@ pub(crate) fn parts() -> LiveParts {
 
 /// `held` at its first change to the folder, on a thread of its own.
 pub(crate) fn start_held(job: Job) -> (Running, Arc<Hold>) {
-    let held = hold(&job.ready.root);
+    let held = hold(&job.root);
     let running = Running::start(job).unwrap();
     assert!(held.wait_arrived(), "the save never reached its first change");
     (running, held)

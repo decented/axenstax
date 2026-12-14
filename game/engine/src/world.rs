@@ -2002,19 +2002,18 @@ impl World {
         self.persistable_chunks().filter(move |((cx, _, cz), _)| changed.contains(&(*cx, *cz)))
     }
 
-    /// Spec 02 §8.4 — what a client save of this world would write, as a world of
+    /// Spec 02 §8.4 — what a save of this world would write, as a world of
     /// its own that can be saved while this one plays on. It holds sections and
     /// their free masks only: the caller encodes `world.dat` in the same tick.
     ///
-    /// The sections are those of [`Self::saved_chunks`] that have a file to write
-    /// or, mined out, one to replace. All are marked `persist`, so `saved_chunks`
+    /// The sections are those `which` names that have a file to write or, mined
+    /// out, one to replace. All are marked `persist`, so `save::chunks_to_write`
     /// and `save::known_empty_chunks` name the same ones in the copy as here.
     ///
     /// `None`, with nothing copied, if there are more than `most` of them.
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn save_copy(&self, most: usize) -> Option<Self> {
-        let kept: Vec<_> = self
-            .saved_chunks()
+    pub(crate) fn save_copy(&self, which: crate::save::ChunksToWrite, most: usize) -> Option<Self> {
+        let kept: Vec<_> = crate::save::chunks_to_write(self, which)
             .filter(|(key, chunk)| !chunk.is_empty() || (chunk.persist() && self.knows_disk_chunk(*key)))
             .collect();
         if kept.len() > most {

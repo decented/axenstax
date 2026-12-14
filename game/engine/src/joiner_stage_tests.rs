@@ -55,6 +55,8 @@ enum Route {
     HostAutosave,
     /// A host's autosave as it usually is, on a thread of its own.
     Background,
+    /// The dedicated server's periodic save, on a thread of its own.
+    Dedicated,
 }
 
 fn save_by(route: Route, s: &GameServer) -> Result<(), String> {
@@ -77,6 +79,12 @@ fn save_by(route: Route, s: &GameServer) -> Result<(), String> {
             let done = Running::start(taken(s))?.finish();
             done.tell(s);
             done.saved.map(|_| ())
+        }
+        Route::Dedicated => {
+            let at = CUT.get();
+            crate::background_save::tests::first_on_the_save_thread(move || CUT.set(at));
+            assert!(s.start_background_save()?, "a small world that has been saved is copied");
+            s.join_background_save().expect("one under way")
         }
     }
 }
@@ -143,7 +151,7 @@ fn crash_at(route: Route, at: Cut, policy: AutosavePolicy, before: u8, after: u8
             .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(30))
             .unwrap();
     } else {
-        save_by(route, &s).expect("the last save");
+        s.try_save().expect("the last save");
     }
     assert_pair(load(policy), before, "the fixture");
     hold(&mut s, after);
@@ -159,8 +167,10 @@ const CUTS: [Cut; 4] = [Cut::BeforeCommit, Cut::AfterCommit, Cut::DuringPublish(
 #[test]
 fn a_server_save_cut_short_anywhere_loads_as_a_matching_pair() {
     for at in CUTS {
-        crash_at(Route::Server, at, AutosavePolicy::Ignore, 0, 20); // taken out of the chest
-        crash_at(Route::Server, at, AutosavePolicy::Ignore, 20, 5); // put back
+        for route in [Route::Server, Route::Dedicated] {
+            crash_at(route, at, AutosavePolicy::Ignore, 0, 20); // taken out of the chest
+            crash_at(route, at, AutosavePolicy::Ignore, 20, 5); // put back
+        }
     }
 }
 
@@ -211,22 +221,69 @@ fn what_joiners_do_during_a_background_save_is_whole_in_the_next() {
     assert_pair(load(AutosavePolicy::Prefer), 5, "the next save");
 }
 
+/// The same on a dedicated server, whose players are never asked to wait. A save that
+/// must land now waits for the one under way, and knows every file it wrote.
+#[test]
+fn what_players_do_during_a_dedicated_save_is_whole_in_the_next() {
+    let _root = WorldsRootGuard::new("stage-dedicated-play");
+    let dir = world_dir(NAME);
+    let mut s = rig();
+    hold(&mut s, 3);
+    assert!(s.save_in_background(), "a first save is written there and then");
+    assert!(s.background_save.borrow().is_none());
+    assert_pair(load(AutosavePolicy::Ignore), 3, "the first save");
+
+    // One more block, in a section with no file yet.
+    let shed = (40, 197, 40);
+    s.world.set_block(shed.0, shed.1, shed.2, crate::block::OAK_PLANKS);
+    hold(&mut s, 20);
+    let held = crate::save_fence::hold::hold(&dir);
+    let (started, waits) = crate::fsync::tests::count_syncs(|| s.save_in_background());
+    assert!(started);
+    assert_eq!(waits, 0, "the server's thread waits for no disk");
+    assert!(held.wait_arrived());
+    hold(&mut s, 5);
+    s.world.set_block(shed.0, shed.1, shed.2, crate::block::AIR);
+    s.retain_departure(0).unwrap();
+    s.players[0].connected = false;
+    assert!(!s.save_in_background(), "one at a time");
+    let released = crate::save_busy::tests::release_once_waited(&dir, held);
+    s.finish_background_save();
+    assert!(released.join().unwrap());
+    assert!(s.departures.waiting(KEYS[0]), "left after the save was taken");
+    assert_pair(load(AutosavePolicy::Ignore), 20, "the moment it was taken");
+
+    assert!(s.save_in_background());
+    s.try_save().unwrap();
+    assert!(s.background_save.borrow().is_none());
+    assert!(!s.departures.waiting(KEYS[0]), "and saved now");
+    assert_pair(load(AutosavePolicy::Ignore), 5, "the next save");
+    let mut world = World::new();
+    open_world(NAME, &mut world, AutosavePolicy::Ignore).unwrap();
+    assert_eq!(world.get_block(shed.0, shed.1, shed.2), crate::block::AIR, "mined out while it saved");
+}
+
 /// A save that fails, or lands and then can't publish the bags, lets nobody go.
 #[test]
 fn a_background_save_cut_short_keeps_departed_players_for_the_next() {
-    for at in CUTS {
-        let _root = WorldsRootGuard::new("stage-background-kept");
-        let mut s = rig();
-        hold(&mut s, 3);
-        save_by(Route::HostSave, &s).unwrap();
-        hold(&mut s, 20);
-        s.retain_departure(0).unwrap();
-        s.players[0].connected = false;
-        cut_short(at, || save_by(Route::Background, &s));
-        assert!(s.departures.waiting(KEYS[0]), "{at:?}");
-        save_by(Route::Background, &s).unwrap();
-        assert!(!s.departures.pending(), "{at:?}");
-        assert_pair(load(AutosavePolicy::Prefer), 20, &format!("after {at:?}"));
+    for (route, last, policy) in [
+        (Route::Background, Route::HostSave, AutosavePolicy::Prefer),
+        (Route::Dedicated, Route::Server, AutosavePolicy::Ignore),
+    ] {
+        for at in CUTS {
+            let _root = WorldsRootGuard::new("stage-background-kept");
+            let mut s = rig();
+            hold(&mut s, 3);
+            save_by(last, &s).unwrap();
+            hold(&mut s, 20);
+            s.retain_departure(0).unwrap();
+            s.players[0].connected = false;
+            cut_short(at, || save_by(route, &s));
+            assert!(s.departures.waiting(KEYS[0]), "{route:?} {at:?}");
+            save_by(route, &s).unwrap();
+            assert!(!s.departures.pending(), "{route:?} {at:?}");
+            assert_pair(load(policy), 20, &format!("{route:?} after {at:?}"));
+        }
     }
 }
 

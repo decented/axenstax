@@ -1,4 +1,5 @@
-//! The client's five-minute autosave, written on a thread of its own (Spec 02 §8.4).
+//! The client's five-minute autosave and the dedicated server's periodic save,
+//! each written on a thread of its own (Spec 02 §8.4).
 //!
 //! In one call, with no tick inside it, the game thread takes the whole moment:
 //! a copy of the sections, `world.dat`, the metadata and the joiners' records
@@ -11,8 +12,8 @@
 //! neither: bag and world come from one moment, and the undo journal lands that
 //! moment whole or not at all.
 //!
-//! Manual saves, Save and Quit and the dedicated server still save on the
-//! thread that asks.
+//! Manual saves, Save and Quit, a server's last save, its Keep checkpoint and
+//! a change to the Library's shelf still save on the thread that asks.
 
 use crate::{
     joiner_stage::{self, Row},
@@ -35,8 +36,13 @@ pub(crate) const MOST_SECTIONS: usize = 8_192;
 
 /// One whole moment of the world, ready to write.
 pub(crate) struct Job {
-    ready: save::ReadyAutosave,
-    /// Sections only (`World::save_copy`). The rest is in `ready`.
+    root: PathBuf,
+    target: Target,
+    /// `world.dat`, checked against the size guard.
+    encoded: Vec<u8>,
+    /// The client's saves write it. The server's leave it alone.
+    meta: Option<save::WorldMeta>,
+    /// Sections only (`World::save_copy`), and a server's exhibits.
     world: World,
     /// `None` when nobody can join, so there is no stage to publish.
     rows: Option<Vec<Row>>,
@@ -54,7 +60,7 @@ pub(crate) fn take(
 ) -> Result<Option<Job>, String> {
     #[cfg(test)]
     let copying = save_transaction::rehearsal_timing::span("copy sections");
-    let Some(copy) = world.save_copy(most_sections()) else { return Ok(None) };
+    let Some(copy) = world.save_copy(save::ChunksToWrite::ChangedColumns, most_sections()) else { return Ok(None) };
     #[cfg(test)]
     drop(copying);
     #[cfg(test)]
@@ -75,7 +81,8 @@ pub(crate) fn take(
         },
     )?;
     let rows = server.map(GameServer::joiner_rows).transpose()?;
-    Ok(Some(Job { ready, world: copy, rows }))
+    let save::ReadyAutosave { root, encoded, meta } = ready;
+    Ok(Some(Job { root, target: Target::Autosave, encoded, meta: Some(meta), world: copy, rows }))
 }
 
 /// What the save thread hands back.
@@ -116,19 +123,22 @@ impl Job {
     /// Write it, as `GameServer::save_with_joiners` does for a save on the game
     /// thread. Every path comes from the job.
     fn write(self) -> Done {
-        let Self { ready, world, rows } = self;
-        let root = &ready.root;
+        let Self { root, target, encoded, meta, world, rows } = self;
+        let root = &root;
         let committed = save_transaction::write(
             root,
-            Target::Autosave,
+            target,
             &world,
-            &ready.encoded,
-            Some(&ready.meta),
+            &encoded,
+            meta.as_ref(),
             &mut |encoded| match &rows {
                 Some(rows) if !rows.is_empty() => joiner_stage::stage(root, rows, encoded),
                 _ => Ok(()),
             },
         );
+        if target == Target::Dedicated && committed.is_ok() {
+            crate::server::write_exhibits(root, &world);
+        }
         drop(world);
         let mut published = Vec::new();
         let settled = if rows.is_some() {
@@ -138,8 +148,8 @@ impl Job {
         } else {
             Ok(())
         };
-        let saved = committed.and(settled).map(|()| ready.encoded.len() as u64);
-        if saved.is_ok() {
+        let saved = committed.and(settled).map(|()| encoded.len() as u64);
+        if saved.is_ok() && target == Target::Autosave {
             log::info!("Autosaved {}", root.display());
         }
         Done {
@@ -161,7 +171,7 @@ pub(crate) struct Running {
 
 impl Running {
     pub(crate) fn start(job: Job) -> Result<Self, String> {
-        let dir = job.ready.root.clone();
+        let dir = job.root.clone();
         // Before the thread starts. If it can't, the mark is dropped with the work.
         let busy = save_busy::mark(&dir);
         #[cfg(test)]
@@ -270,6 +280,83 @@ impl crate::GameState {
         #[cfg(test)]
         save_transaction::rehearsal_timing::add(done.stages);
         Some(done.saved)
+    }
+}
+
+impl GameServer {
+    /// The dedicated server's save while it runs: [`GameServer::save`], written on
+    /// a thread of its own. A world's first save, and one too large to copy, are
+    /// still written here. `false`: the last one is still being written, so ask again.
+    pub(crate) fn save_in_background(&self) -> bool {
+        self.poll_background_save();
+        if self.background_save.borrow().is_some() {
+            return false;
+        }
+        match self.start_background_save() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.save();
+            }
+            Err(why) => self.report_save(&Err(why)),
+        }
+        true
+    }
+
+    /// Take this moment and start writing it. `Ok(false)`: it has to be saved here.
+    pub(crate) fn start_background_save(&self) -> Result<bool, String> {
+        if save::is_first_save(&save::world_dir(&self.world_name)) {
+            return Ok(false);
+        }
+        #[cfg(test)]
+        let copying = save_transaction::rehearsal_timing::span("copy sections");
+        let Some(mut copy) = self.world.save_copy(save::ChunksToWrite::EveryHeldChunk, most_sections()) else {
+            return Ok(false);
+        };
+        copy.exhibits.clone_from(&self.world.exhibits);
+        #[cfg(test)]
+        drop(copying);
+        #[cfg(test)]
+        let _record = save_transaction::rehearsal_timing::span("make the record ready");
+        let ready = self.ready_save(self.selected_local_personal.as_ref())?;
+        if ready.first_save {
+            return Ok(false);
+        }
+        let running = Running::start(Job {
+            root: ready.dir,
+            target: Target::Dedicated,
+            encoded: ready.encoded,
+            meta: None,
+            world: copy,
+            rows: Some(ready.joiner_rows),
+        })?;
+        *self.background_save.borrow_mut() = Some(running);
+        Ok(true)
+    }
+
+    /// Every turn of the server's loop: settle a save that is over.
+    pub(crate) fn poll_background_save(&self) {
+        let over = self.background_save.borrow().as_ref().is_some_and(Running::is_over);
+        if over {
+            self.finish_background_save();
+        }
+    }
+
+    /// Wait for a save under way and settle it. First thing in every other save.
+    pub(crate) fn finish_background_save(&self) {
+        if let Some(saved) = self.join_background_save() {
+            self.report_save(&saved);
+        }
+    }
+
+    /// [`Self::finish_background_save`], leaving the caller to say how it went.
+    pub(crate) fn join_background_save(&self) -> Option<Result<(), String>> {
+        let done = self.background_save.borrow_mut().take()?.finish();
+        done.tell(self);
+        self.note_stored();
+        if let Ok(bytes) = done.saved {
+            self.note_headroom(bytes);
+        }
+        Some(done.saved.map(|_| ()))
     }
 }
 

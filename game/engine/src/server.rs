@@ -1623,6 +1623,19 @@ pub struct GameServer {
     /// Warn once on entering the last tenth of the world.dat allowance.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) near_limit_logged: std::cell::Cell<bool>,
+    /// A periodic save still being written ([`Self::save_in_background`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) background_save: std::cell::RefCell<Option<crate::background_save::Running>>,
+}
+
+/// A server's save made ready: checked, and nothing but a pending joiner stage
+/// or a staged first save has changed on the disk.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct ReadySave {
+    pub(crate) dir: std::path::PathBuf,
+    pub(crate) encoded: Vec<u8>,
+    pub(crate) first_save: bool,
+    pub(crate) joiner_rows: Vec<crate::joiner_stage::Row>,
 }
 
 /// How often the dedicated server repeats the save guard's refusal in its log
@@ -1722,6 +1735,8 @@ impl GameServer {
             too_big_logged: std::cell::Cell::new(None),
             #[cfg(not(target_arch = "wasm32"))]
             near_limit_logged: std::cell::Cell::new(false),
+            #[cfg(not(target_arch = "wasm32"))]
+            background_save: std::cell::RefCell::default(),
             next_attach_gen: 0,
             released_joiners: Vec::new(),
             released_mounts: Vec::new(),
@@ -4181,7 +4196,13 @@ impl GameServer {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn save(&self) -> bool {
         let saved = self.try_save();
-        let landed = saved.is_ok();
+        self.report_save(&saved);
+        saved.is_ok()
+    }
+
+    /// Log how a save went, whichever thread wrote it.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn report_save(&self, saved: &Result<(), String>) {
         match saved {
             Ok(()) => {
                 if self.too_big_logged.take().is_some() {
@@ -4203,7 +4224,6 @@ impl GameServer {
             }
             Err(e) => log::error!("Server save of world '{}' FAILED: {e}", self.world_name),
         }
-        landed
     }
 
     /// [`save`](Self::save), reporting failure instead of only logging it.
@@ -4238,12 +4258,12 @@ impl GameServer {
         crate::save_failure::SaveFailure::landed(self.try_save_sorted(self.selected_local_personal.as_ref()))
     }
 
-    /// The save itself. An error says whether this save's `world.dat` committed.
+    /// Everything a save does before it writes: the refusals, the record and its size
+    /// guard, finishing an earlier save, then the joiners' records.
     #[cfg(not(target_arch = "wasm32"))]
-    fn try_save_sorted(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), crate::save_failure::SaveFailure> {
+    pub(crate) fn ready_save(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<ReadySave, String> {
         self.guard_gameplay_preparation_write(local_personal)?;
-        let wname = self.world_name.clone();
-        let dir = crate::save::world_dir(&wname);
+        let dir = crate::save::world_dir(&self.world_name);
         // A world saved by a newer build is never written (Spec 02 §8.4) — checked
         // before the first chunk, since chunks are written before `world.dat`.
         crate::save::refuse_write_over_newer_save(&dir)?;
@@ -4260,6 +4280,16 @@ impl GameServer {
         // A joiner whose record can't be saved refuses the world save, before
         // anything is touched. The others stage below (Spec 02 §8.2.1).
         let joiner_rows = self.joiner_rows()?;
+        Ok(ReadySave { dir, encoded, first_save, joiner_rows })
+    }
+
+    /// The save itself. An error says whether this save's `world.dat` committed.
+    /// One being written by a thread of its own is waited for first, so this one
+    /// knows every file that one wrote.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn try_save_sorted(&self, local_personal: Option<&crate::personal_value::LocalPersonalSave>) -> Result<(Vec<u8>, Vec<crate::joiner_stage::Row>), crate::save_failure::SaveFailure> {
+        self.finish_background_save();
+        let ReadySave { dir, encoded, first_save, joiner_rows } = self.ready_save(local_personal)?;
         let mut stage = |bytes: &[u8]| {
             if joiner_rows.is_empty() { Ok(()) } else { crate::joiner_stage::stage(&dir, &joiner_rows, bytes) }
         };
@@ -4271,19 +4301,30 @@ impl GameServer {
         // Whichever way that went, the disk says whether this save's world.dat
         // committed, and so whether its sidecars publish or drop.
         let published = self.settle_joiner_stage();
-        // A persist binds what the disk then holds, however the meta came to change.
-        self.stored_records.note_meta(&wname);
-        self.stored_records.note_world_dat(&wname);
-        self.stored_records.note_handover(&wname);
+        self.note_stored();
         if let Err(why) = committed.and(published) {
             return Err(crate::save_failure::SaveFailure::sorted(&dir, |held| held == encoded, why));
         }
         self.joiners_published();
-        let notice = crate::save_headroom::Notice::committed(encoded.len() as u64, crate::save_headroom::limit());
+        self.note_headroom(encoded.len() as u64);
+        Ok((encoded, joiner_rows))
+    }
+
+    /// A persist binds what the disk holds after a save, however the meta came to change.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn note_stored(&self) {
+        self.stored_records.note_meta(&self.world_name);
+        self.stored_records.note_world_dat(&self.world_name);
+        self.stored_records.note_handover(&self.world_name);
+    }
+
+    /// Warn once as a world comes near the most that can be saved.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn note_headroom(&self, bytes: u64) {
+        let notice = crate::save_headroom::Notice::committed(bytes, crate::save_headroom::limit());
         if !self.near_limit_logged.replace(notice.is_some()) && let Some(notice) = notice {
             log::warn!("World '{}' saved. {} Keep a private backup of the whole world.", self.world_name, notice.message());
         }
-        Ok((encoded, joiner_rows))
     }
 
     /// `world.dat`'s bytes: the whole `WorldSave` this server would write, encoded. Pure: it
@@ -4605,19 +4646,25 @@ impl GameServer {
             )?;
         }
 
-        // Creator-gallery (Spec 2026-06-19 §9) — write an `exhibits.json` sidecar
-        // next to `world.dat` so the Operator Console (which can't decode the
-        // bincode `world.dat`) can list the world's placed exhibits. Best-effort.
-        let exhibits_path = dir.join("exhibits.json");
-        match serde_json::to_vec_pretty(&self.world.exhibits) {
-            Ok(json) => {
-                if let Err(e) = crate::save::write_atomic(&exhibits_path, &json) {
-                    log::warn!("exhibits.json sidecar write failed ({}): {e}", exhibits_path.display());
-                }
-            }
-            Err(e) => log::warn!("exhibits.json sidecar serialise failed ({}): {e}", exhibits_path.display()),
-        }
+        write_exhibits(dir, &self.world);
         Ok(())
+    }
+}
+
+/// The exhibits file beside a server's `world.dat`.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn write_exhibits(dir: &std::path::Path, world: &World) {
+    // Creator-gallery (Spec 2026-06-19 §9) — write an `exhibits.json` sidecar
+    // next to `world.dat` so the Operator Console (which can't decode the
+    // bincode `world.dat`) can list the world's placed exhibits. Best-effort.
+    let exhibits_path = dir.join("exhibits.json");
+    match serde_json::to_vec_pretty(&world.exhibits) {
+        Ok(json) => {
+            if let Err(e) = crate::save::write_atomic(&exhibits_path, &json) {
+                log::warn!("exhibits.json sidecar write failed ({}): {e}", exhibits_path.display());
+            }
+        }
+        Err(e) => log::warn!("exhibits.json sidecar serialise failed ({}): {e}", exhibits_path.display()),
     }
 }
 
