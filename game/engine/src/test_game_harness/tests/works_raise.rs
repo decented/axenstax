@@ -48,6 +48,17 @@ pub(super) fn local_site(tag: &str, routing: LocalRouting) -> (HeadlessGame, Cel
     let name = format!("{tag}-{routing:?}-{:?}", std::thread::current().id()).replace(|c: char| !c.is_ascii_alphanumeric(), "-").to_lowercase();
     let _ = std::fs::remove_dir_all(crate::save::world_dir(&name));
     let mut hg = HeadlessGame::boot_into_world_routed(&name, routing);
+    let (stone, key) = town_site(&mut hg, (8, 0));
+    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
+    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, stone.1 as f32, stone.2 as f32 + 3.5);
+    hg.state.players[0].player.velocity = Vec3::ZERO;
+    hg.frames(2);
+    (hg, stone, key)
+}
+
+/// The site of [`local_site`] in the world `hg` is playing, with its Town and no stone: the Hearth `hearth` columns
+/// (x, z) from the site's centre. Returns the stone's cell and the Place.
+pub(super) fn town_site(hg: &mut HeadlessGame, hearth: (i32, i32)) -> (Cell, PlaceKey) {
     hg.state.difficulty = "peaceful".into();
     hg.state.ecs.clear();
     hg.state.set_play_mode(PlayMode::Survival);
@@ -64,16 +75,12 @@ pub(super) fn local_site(tag: &str, routing: LocalRouting) -> (HeadlessGame, Cel
             }
         }
     }
-    let hearth = (stone.0 + 8, base, stone.2);
+    let hearth = (stone.0 + hearth.0, base, stone.2 + hearth.1);
     let key = PlaceKey::new(hearth.0.div_euclid(16), hearth.2.div_euclid(16));
     hg.state.world.set_block(hearth.0, hearth.1, hearth.2, block::HEARTH);
     hg.state.world.places.found_hearth(key, Some(AuthorKey::Local(0)), hearth, 0).expect("founded");
     pin_town(&mut hg.state.world, key);
-    hg.state.world.set_block(stone.0, stone.1, stone.2, block::WORK_STONE);
-    hg.state.players[0].player.pos = Vec3::new(stone.0 as f32 + 0.5, base as f32, stone.2 as f32 + 3.5);
-    hg.state.players[0].player.velocity = Vec3::ZERO;
-    hg.frames(2);
-    (hg, stone, key)
+    (stone, key)
 }
 
 /// The Lighthouse at `stone` in `key`'s Place of `w`, in its Raise step from `tick`: one Person Keystone (the home

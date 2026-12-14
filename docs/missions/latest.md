@@ -170,11 +170,11 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 2. Find the world's folder name in the `worlds` folder inside the game's data folder. Then, in a terminal on Linux:
    `axenstax-engine --server --world <folder name> --public-host localhost --standing-deeds 1`
    For a server on another computer in the house, put that computer's address in place of `localhost`. Leave the window open; it saves every minute.
-3. In the game, **sign in**, then **Join Game** and type `ws://localhost:6767` (or the other computer's address). The world can't be opened at home while the server has it open. That's on purpose.
+3. In the game, **sign in**, then open **Play together**. Under **Join a game**, type `ws://localhost:6767` (or the other computer's address) in the **Room code** box and press **Connect**. The world can't be opened at home while the server has it open. That's on purpose.
 
 **The adventure.**
 
-1. **Become one of this place's people.** On the server the tester arrives as a newcomer, even in a Town they built. Build something of **16 blocks** or plant **8 crops** inside the place, and when the next game day begins (up to **20 minutes**) the game says **"You are of this place now."**
+1. **Become one of this place's people.** On the server the tester arrives as a newcomer, even in a Town they built. Build something of **16 blocks** or plant **8 crops** inside the place, and stay until the next game day begins (up to **20 minutes**). Then the game says **"You are of this place now."** Build with blocks that get used up: **dirt, sand, wool or glass**. In a Town, wood and stone cost nothing to place, so they don't count. Stopping the server before that day begins means building it again.
 2. **Raise the hall.** Cornerstone in the middle of the floor, **Choose** the Library, **Build the reading room**. The door faces south. Go outside and set a Keystone at eye level beside the door. The roof and the lantern follow, then hold **Use** on the Cornerstone.
 3. **Draw something.** Build anything small: a bench, a well, a daft statue. Lay the Blueprint Paper flat on the ground first, **one sheet for each block of ground it will cover** with every sheet touching the next. Build on top of the paper. Then **right-click the build with the Drafting Stamp** and confirm. 16 sheets cover 4 by 4.
 4. **Leave it, if they want to.** Use the plaque on the lectern, press **Look at the drawings**, and find **Leave it here** beside their drawing. It says, **"Anyone who comes here can copy this, build it and change it."** The choice is theirs, and **Take it down** is there if they change their mind.
@@ -185,7 +185,7 @@ A **Library**: a tall hall with bookcases and a lantern on the roof. People choo
 **Co-host only: what to know.**
 - One person raises a lesser Library with a shelf for **16** drawings. Two people on two computers raise a full one with room for **64**. On somebody else's server, a second player on the same sofa isn't counted.
 - Working alone, the second Keystone and the second pair of hands at the Raise each wait for a villager's hand, up to 20 minutes of play apiece. Draw something while waiting. Everything carries over to another day: stop and start the server with the same line.
-- A new drawing starts faint. To build from it, lay it on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
+- A new drawing starts faint, and nobody can build from a faint one. On the server it can't be laid out to turn blue: the game says **"Lay Plans flat in your own worlds."** It can still go on the shelf, and a copy from the shelf is blue at once. So is one drawn from the folio. In a world of their own, lay a faint one on the ground under open sky for about **90 seconds** of daylight, until it turns blue. Then break the ground under it to pick it up.
 - The shelf never says who left a drawing or how many people copied it. It shows a two-word name.
 - Commands don't work for someone who has joined a server.
 - When the server has been stopped, the world opens at home again, with the Library still standing.

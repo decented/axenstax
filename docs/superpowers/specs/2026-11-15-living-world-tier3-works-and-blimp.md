@@ -921,9 +921,12 @@ they read the plaque, thank, hang Ribbons and leave garlands through packet 85 a
 - **Thanks** (`thank`): only a participant on the deed list, once per Work, to another **person** on the
   list, a home player among them (never itself, never `Someone`), for one **part**: a stage of the Work ("the
   footing", "the tower", "the garden", "the lamp room"; the design's deed-kind parts such as "the winch" are not
-  offered). Final. Committed inside the seat's sign-in check against the row and `rev` the window opened on (refused
+  offered). Final. Committed inside the seat's sign-in check against the row and the `rev` the window is showing (refused
   "The plaque changed. Open it again." or "You signed in as someone else. Open it again."), and only if it fits field
-  69's cap ("This plaque has no room for more.").
+  69's cap ("This plaque has no room for more."). **Fixed (0.6.0):** the press was judged against the `rev` of the
+  opening. Raising day opens a window for every seat in reach at once, so the first seat's thanks made every other open
+  window stale: the next seat's "Give thanks" was refused, and its "Hang a ribbon" armed a Ribbon that was dropped at the
+  next tick without a word. The window is drawn from the live row each frame, so its presses are judged against that.
 - **The light**: a local seat whose feet are within 8.0 blocks of the plaque, with a thanks to its person whose
   Ribbon is not hung, sees a small sparkle on it (draw time, read from one sign-in read).
 - **Ribbons**: "Hang a ribbon" on a waiting thanks arms the seat ("Use an empty space to hang the ribbon."); its next

@@ -13,7 +13,7 @@ There are two kinds. Each has its own world, and the people who run it decide wh
 This is the one you can set up today. It is the game without a screen, running on a spare computer, a home server or a
 rented one. A grown-up who is happy with setting up computers can follow
 **[Run Your Own Server](https://docs.axenstax.org/docs/operators/dedicated-server.md)**. Friends join it from the desktop
-app, with **Join Game** and the server's address, and need to be signed in unless its owner lets guests in.
+app: they open **Play together**, put the server's address in the **Room code** box under **Join a game**, and need to be signed in unless its owner lets guests in.
 
 Make the world for **Survival** to have [places, Hearths and Great Works](places.md). A new Survival server world goes at
 the **Steady** pace unless its owner picks another when it is made.
@@ -29,7 +29,7 @@ for setting one up. If you want a world that stays on now, use a dedicated serve
 **Has somebody invited you to theirs?** You can join a Keep from the desktop app:
 
 1. Sign in.
-2. Open **Join Game** and put in the room code or the link they gave you. A Keep link starts with `axenstax://keep/`.
+2. Open **Play together** and, under **Join a game**, put in the room code or the link they gave you. A Keep link starts with `axenstax://keep/`.
 3. With a link, the game asks **Join this Keep?** Say yes only if you know who runs it.
 
 It is then listed under **My Keeps**, so you can go back. On a computer that a grown-up looks after, only they can join
