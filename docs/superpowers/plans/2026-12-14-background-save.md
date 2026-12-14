@@ -115,7 +115,8 @@ asking for it would reach the real folder.
 
 `poll_background_save()` runs at the top of `update_and_render_frame`, so it also works while paused. It
 passes the notes to `stored_records`, removes a departure only if it still equals the copy taken in step
-3, and calls `saved_size(bytes, true)` or `autosave_failed(why)` as now. `lock_unsaved` only changes the
+3 (*as built:* the rows come back from the worker and are compared with each held record, so no second
+copy of the departures list is kept), and calls `saved_size(bytes, true)` or `autosave_failed(why)` as now. `lock_unsaved` only changes the
 wording of an error, so leave it set.
 
 `finish_background_save()` is the same with a join first.

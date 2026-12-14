@@ -2670,7 +2670,10 @@ The ordinary identity, authority and admission checks still apply. Only
 keeps it pending. Manual saves, host autosaves, dedicated saves, the clean
 shutdown save and authority persistence all stage pending and live players
 together. They release pending records only after successful commit and
-publication. A failed attempt can be retried. A lending host uses its own
+publication. A save that finishes while play goes on releases a player only if the
+record still held is the one it saved (`departures_saved`). Someone who left after the
+rows were taken, or returned and left again, stays for the next save. A failed attempt
+can be retried. A lending host uses its own
 world and ECS, even between ticks. A fresh Keep checkpoint and handover
 wait for pending records to be saved. Handover then checks the saved
 participants for consent as usual.
