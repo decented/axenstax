@@ -3201,7 +3201,6 @@ against the slice before allocating.
         `world.dat` the bytes this save wrote.
       - **Limits are asked of new drawings only** (Spec W §3.7a "The limits"). Reading never drops a row for being past
         one. `sound` checks each body once, however many rows name it.
-        save has succeeded. A refused save withdraws it. Open challenges are never saved.
     - **Field 69's `WorkKey::Seat(u8)` (inside the unreleased revision 20, no bump, 2026-12-14).** Split-screen seats
       1 to 7 are people of their own in a Great Work (Spec W §3.5). The value is appended as tag 3 (one `u32` tag and
       one byte) after `Npub` 0, `Home` 1 and `Someone` 2, so every row an older footer wrote decodes byte for byte as
