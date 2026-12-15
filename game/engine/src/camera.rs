@@ -684,6 +684,14 @@ pub fn compute_sun(world_time: u32) -> (Vec3, f32) {
     (sky.light, sky.brightness)
 }
 
+/// Whether the sun (not the moon) is the key light at `world_time`: what the
+/// shader reads from the sign bit of `cam_up.w` (`Sky::apply`). For the light
+/// rule's CPU twin (`world_light`), which the shader alone runs live.
+#[cfg(test)]
+pub fn sun_is_up(world_time: u32) -> bool {
+    Sky::at(world_time).sun_up()
+}
+
 /// Compute sky clear color from brightness.
 pub fn sky_color(brightness: f32) -> (f64, f64, f64) {
     // Day: (0.53, 0.72, 0.90), Night: (0.01, 0.01, 0.05)

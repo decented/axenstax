@@ -39,7 +39,7 @@ fn the_shader_uses_only_the_two_spare_bits_and_no_larger_vertex() {
         "out.contact = 1.0 - 0.1 * f32((in.tex_layer >> {SHIFT}u) & 3u);"
     )));
     assert!(src.contains(&format!("out.tex_layer = in.tex_layer & ~0x{MASK:08x}u;")));
-    assert!(src.contains("world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light) * in.contact;"));
+    assert!(src.contains("world_light_with(in.normal, carried_block(in.world_pos, in.light), in.sky_light, ambient_day(in.tex_layer)) * in.contact;"));
     assert_eq!(src.matches("out.contact = 1.0;").count(), 2, "plants and micro-models");
 }
 

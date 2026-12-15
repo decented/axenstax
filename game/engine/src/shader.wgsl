@@ -145,9 +145,23 @@ fn sky_horizon() -> vec3<f32> {
 // The block term has no time input: a torch lights a room the same at noon and
 // midnight. (Until 2026-11-12 the channels were merged first and the merged
 // value scaled by sky_shade, so torchlight dimmed with the sun.) Branch-free.
+// Warm sun, cool shade (The Look, 2026-12-15): the sun leans warm and the day's
+// ambient leans cool, each scaled so its luminance is what it was (the sun's
+// 0.9785, the ambient's 0.2907), so noon is no brighter or darker, only form
+// reads from hue as well. A low sun turns golden: its colour mixes towards
+// SUN_LOW (the sun's luminance too) by 1 - smoothstep(SUN_LOW_FROM, SUN_LOW_TO,
+// light y). The moon keeps the old neutral MOON_COLOUR and never turns golden.
 const SKY_AMBIENT_NIGHT: vec3<f32> = vec3<f32>(0.12, 0.13, 0.18);
-const SKY_AMBIENT_DAY: vec3<f32> = vec3<f32>(0.29, 0.29, 0.3);
-const SUN_COLOUR: vec3<f32> = vec3<f32>(1.0, 0.98, 0.9);
+const SKY_AMBIENT_DAY: vec3<f32> = vec3<f32>(0.2716, 0.2917, 0.337);
+const SUN_COLOUR: vec3<f32> = vec3<f32>(1.0396, 0.9772, 0.8109);
+const SUN_LOW: vec3<f32> = vec3<f32>(1.2077, 0.942, 0.6642);
+const SUN_LOW_FROM: f32 = 0.05;
+const SUN_LOW_TO: f32 = 0.35;
+const MOON_COLOUR: vec3<f32> = vec3<f32>(1.0, 0.98, 0.9);
+// Leaves take half the ambient's hue shift (the day ambient half way between the
+// neutral (0.29, 0.29, 0.30) and SKY_AMBIENT_DAY, the same luminance), so leaf
+// sides, which the ambient lights most, don't read bluer than their tile.
+const SKY_AMBIENT_DAY_LEAF: vec3<f32> = vec3<f32>(0.2808, 0.2909, 0.3185);
 const SUN_WEIGHT: f32 = 0.6;
 const LIGHT_FLOOR: f32 = 0.08;
 const BLOCK_LIGHT_COLOUR: vec3<f32> = vec3<f32>(1.0, 0.9, 0.7);
@@ -161,17 +175,44 @@ const AVATAR_LAYER_MASK: u32 = 0xFFFFu;
 const AVATAR_BLOCK_SHIFT: u32 = 20u;
 const AVATAR_BLOCK_MASK: u32 = 0xFu;
 
-// The sun-and-ambient shade of a face (what sky light is multiplied by).
-fn sky_shade(n: vec3<f32>) -> vec3<f32> {
+// The key light's colour for a light direction `l` (unit): the moon's while the
+// clarity in cam_up.w carries its sign bit (`Sky::apply`; the bit, not `< 0`, so
+// a night with no clarity, -0, still counts), else the sun's, golden when low.
+fn key_light_colour(l: vec3<f32>) -> vec3<f32> {
+    let night = (bitcast<u32>(camera.cam_up.w) >> 31u) == 1u;
+    let low = 1.0 - smoothstep(SUN_LOW_FROM, SUN_LOW_TO, l.y);
+    return select(mix(SUN_COLOUR, SUN_LOW, low), MOON_COLOUR, night);
+}
+
+// The day ambient a surface of texture layer `tex_layer` takes: leaves (oak,
+// rubber, birch, spruce, jungle, acacia, dark oak) the leaf one, all else the rule's.
+fn ambient_day(tex_layer: u32) -> vec3<f32> {
+    let layer = tex_layer & LEAF_LAYER_MASK;
+    let leaf = (layer == 8u) | (layer == 192u) | ((layer - 421u) < 5u);
+    return select(SKY_AMBIENT_DAY, SKY_AMBIENT_DAY_LEAF, leaf);
+}
+
+// The sun-and-ambient shade of a face (what sky light is multiplied by), with
+// the day ambient `day`.
+fn sky_shade_with(n: vec3<f32>, day: vec3<f32>) -> vec3<f32> {
     let b = camera.sun_dir.w;
-    let ambient = SKY_AMBIENT_NIGHT + SKY_AMBIENT_DAY * b;
-    let ndotl = max(dot(n, normalize(camera.sun_dir.xyz)), 0.0);
-    return ambient + SUN_COLOUR * b * ndotl * SUN_WEIGHT;
+    let ambient = SKY_AMBIENT_NIGHT + day * b;
+    let l = normalize(camera.sun_dir.xyz);
+    let ndotl = max(dot(n, l), 0.0);
+    return ambient + key_light_colour(l) * b * ndotl * SUN_WEIGHT;
+}
+
+fn sky_shade(n: vec3<f32>) -> vec3<f32> {
+    return sky_shade_with(n, SKY_AMBIENT_DAY);
 }
 
 // `sky_level` is already scaled by the day's brightness (sky * sun.w).
+fn sky_term_with(n: vec3<f32>, sky_level: f32, day: vec3<f32>) -> vec3<f32> {
+    return sky_shade_with(n, day) * min(max(sky_level, LIGHT_FLOOR), 1.0);
+}
+
 fn sky_term(n: vec3<f32>, sky_level: f32) -> vec3<f32> {
-    return sky_shade(n) * min(max(sky_level, LIGHT_FLOOR), 1.0);
+    return sky_term_with(n, sky_level, SKY_AMBIENT_DAY);
 }
 
 // Minecraft's fixed face shade for block light: top 1.0, bottom 0.5, north and
@@ -223,9 +264,15 @@ fn torch_tone(c: vec3<f32>, n: vec3<f32>, block_level: f32, sky_level: f32) -> v
 }
 
 // The rule for a surface carrying the two raw channels (`light` = block,
-// `sky_light` = sky): what its texture colour is multiplied by.
+// `sky_light` = sky): what its texture colour is multiplied by. `world_light_with`
+// takes the day ambient (`ambient_day`, for terrain and leaves); the torch tone
+// reads only luminance, which the two ambients share, so it keeps `sky_shade`.
+fn world_light_with(n: vec3<f32>, block_level: f32, sky_level: f32, day: vec3<f32>) -> vec3<f32> {
+    return max(sky_term_with(n, sky_level * camera.sun_dir.w, day), block_term(n, block_level));
+}
+
 fn world_light(n: vec3<f32>, block_level: f32, sky_level: f32) -> vec3<f32> {
-    return max(sky_term(n, sky_level * camera.sun_dir.w), block_term(n, block_level));
+    return world_light_with(n, block_level, sky_level, SKY_AMBIENT_DAY);
 }
 
 struct SkyOutput {
@@ -673,13 +720,15 @@ fn vs_micro(in: MicroVertexInput) -> VertexOutput {
 @fragment
 fn fs_plant(in: VertexOutput) -> @location(0) vec4<f32> {
     // The layer is tex_layer's low 16 bits; bit 18 (GREY_FLAG) greys a plant.
-    let tex_color = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK));
+    let texel = textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK));
     // Alpha cutout — the cross billboard's transparent texels are dropped so
     // the plant reads as a stem, not a quad. (The chunk fs_main forces
     // alpha=1, which is fine for cubes but wrong for billboards.)
-    if (tex_color.a < 0.5) {
+    if (texel.a < 0.5) {
         discard;
     }
+    // Tall grass takes the colour drift as the grass under it does.
+    let tex_color = vec4<f32>(drift_tint(texel.rgb, in.tex_layer & LEAF_LAYER_MASK, in.world_pos.xz), texel.a);
     let brightness = camera.sun_dir.w;
     // The one light rule (Spec 03 §4.7), like fs_main. `light` is the block
     // channel and `sky_light` the sky channel; the normal is straight up
@@ -759,15 +808,27 @@ fn underwater_fog(c: vec3<f32>, dist: f32) -> vec3<f32> {
     return mix(c * UNDERWATER_TINT, underwater_fog_colour(), f);
 }
 
-// Distance fog for a world surface: the sky-coloured terrain fog, or under water
-// the blue water fog.
+// Height haze (The Look, 2026-12-15; CPU twin `world_light::haze`): far, low
+// ground fades towards the fog colour sooner than far peaks, so valleys read deep
+// and mountains stand out. Up to HAZE_MAX from HAZE_START of the fog's start out
+// to its end, whole below HAZE_SEA + HAZE_LOW and gone above HAZE_SEA + HAZE_HIGH
+// (HAZE_SEA is `biome::SEA_LEVEL`). Fog off pushes both ends far, so it is off too.
+const HAZE_MAX: f32 = 0.35;
+const HAZE_START: f32 = 0.35;
+const HAZE_SEA: f32 = 62.0;
+const HAZE_LOW: f32 = 4.0;
+const HAZE_HIGH: f32 = 56.0;
+
+// Distance fog for a world surface: the sky-coloured terrain fog with the height
+// haze, or under water the blue water fog (no haze).
 fn world_fog(lit: vec3<f32>, world_pos: vec3<f32>) -> vec3<f32> {
     let dist = distance(world_pos, camera.camera_pos.xyz);
     if camera_underwater() {
         return underwater_fog(lit, dist);
     }
     let f = clamp((dist - camera.fog.x) / (camera.fog.y - camera.fog.x), 0.0, 1.0);
-    return mix(lit, sky_horizon(), f);
+    let haze = HAZE_MAX * smoothstep(camera.fog.x * HAZE_START, camera.fog.y, dist) * (1.0 - smoothstep(HAZE_SEA + HAZE_LOW, HAZE_SEA + HAZE_HIGH, world_pos.y));
+    return mix(lit, sky_horizon(), max(f, haze));
 }
 
 fn fast_leaf_fill(uv: vec2<f32>, layer: i32) -> vec3<f32> {
@@ -783,6 +844,59 @@ fn cell_hash(world_pos: vec3<f32>, normal: vec3<f32>) -> u32 {
     var h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u);
     h = (h ^ (h >> 13u)) * 1540483477u;
     return h ^ (h >> 15u);
+}
+
+// ── Colour drift (The Look, 2026-12-15; CPU twin `world_light::drift`, which
+// checks these lines) ──
+// A slow colour field over world x/z, so a meadow or a forest has broad patches,
+// warmer here and cooler there, never a per-block speckle: value noise on a
+// DRIFT_CELL lattice plus a half-weight octave on DRIFT_CELL_FINE, smoothstep
+// bilinear, -1..1, from the world position (it never moves with the camera).
+// Plants and leaves (DRIFT_PLANT_LOW and the layers in drift_tint) gain
+// d * DRIFT_GREEN times the texel's own green, so browns and flowers barely move;
+// ground and rock (DRIFT_ROCK_LOW) change brightness only, by d * DRIFT_ROCK, with
+// d sampled DRIFT_ROCK_OFFSET blocks along x so rock and grass patches don't line
+// up. Every other layer (planks, built blocks, ore nuggets, water, items) is left
+// alone. Branch-free: one field evaluation a fragment, its offset picked by class.
+const DRIFT_CELL: f32 = 48.0;
+const DRIFT_CELL_FINE: f32 = 19.0;
+const DRIFT_FINE_SALT: u32 = 0x9E3779B9u;
+const DRIFT_GREEN: vec3<f32> = vec3<f32>(0.045, 0.02, -0.035);
+const DRIFT_ROCK: f32 = 0.04;
+const DRIFT_ROCK_OFFSET: f32 = 1000.0;
+const DRIFT_PLANT_LOW: u32 = 0x0380010Cu;
+const DRIFT_ROCK_LOW: u32 = 0x3C007023u;
+
+fn drift_hash(c: vec2<i32>, salt: u32) -> f32 {
+    var h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 83492791u) ^ salt;
+    h = (h ^ (h >> 13u)) * 1540483477u;
+    h = h ^ (h >> 15u);
+    return f32(h & 0xFFFFu) * (2.0 / 65535.0) - 1.0;
+}
+
+fn drift_octave(xz: vec2<f32>, cell: f32, salt: u32) -> f32 {
+    let p = xz / cell;
+    let i = vec2<i32>(floor(p));
+    let f = p - floor(p);
+    let s = f * f * (3.0 - 2.0 * f);
+    let a = drift_hash(i, salt);
+    let b = drift_hash(i + vec2<i32>(1, 0), salt);
+    let c = drift_hash(i + vec2<i32>(0, 1), salt);
+    let d = drift_hash(i + vec2<i32>(1, 1), salt);
+    return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+fn drift(xz: vec2<f32>) -> f32 {
+    return (drift_octave(xz, DRIFT_CELL, 0u) + 0.5 * drift_octave(xz, DRIFT_CELL_FINE, DRIFT_FINE_SALT)) / 1.5;
+}
+
+// A texel `c` of texture layer `layer` at world `xz`, with the colour drift.
+fn drift_tint(c: vec3<f32>, layer: u32, xz: vec2<f32>) -> vec3<f32> {
+    let bit = select(0u, 1u << (layer & 31u), layer < 32u);
+    let plant = f32(((DRIFT_PLANT_LOW & bit) != 0u) | (layer == 64u) | (layer == 65u) | (layer == 103u) | (layer == 192u) | ((layer - 421u) < 5u));
+    let rock = f32((DRIFT_ROCK_LOW & bit) != 0u);
+    let d = drift(xz + vec2<f32>(rock * DRIFT_ROCK_OFFSET, 0.0));
+    return (c + plant * d * c.g * DRIFT_GREEN) * (1.0 + rock * d * DRIFT_ROCK);
 }
 
 // Grass top (2), dirt (1) and stone (0) each have drawn variants in layers 23 to 29
@@ -823,7 +937,10 @@ fn sample_block(in: VertexOutput) -> vec4<f32> {
     let h = cell_hash(in.world_pos, in.normal);
     let ore = ore_overlay_first(raw);
     let layer = select(variant_layer(raw, h), variant_layer(0, h), ore >= 0);
-    let base = textureSampleGrad(block_textures, block_sampler, in.uv, layer, dx, dy);
+    let texel = textureSampleGrad(block_textures, block_sampler, in.uv, layer, dx, dy);
+    // The colour drift goes on the block's own texel (an ore's stone, not its
+    // nuggets), so an ore block's stone matches the stone round it.
+    let base = vec4<f32>(drift_tint(texel.rgb, u32(select(raw, 0, ore >= 0)), in.world_pos.xz), texel.a);
     if (ore < 0) { return base; }
     let f = fract(in.uv);
     let turn = (h >> 8u) % 4u;
@@ -876,7 +993,7 @@ fn shade_block(in: VertexOutput, tex_sample: vec4<f32>) -> vec4<f32> {
     // A sealed cave with neither drops to the LIGHT_FLOOR, not to black.
     // The torch tone reads the same block channel (the repeated carried_block is
     // the same pure call; its loop is empty unless someone carries a light).
-    let lit_normal = torch_tone(tex_color.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light) * in.contact;
+    let lit_normal = torch_tone(tex_color.rgb, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light_with(in.normal, carried_block(in.world_pos, in.light), in.sky_light, ambient_day(in.tex_layer)) * in.contact;
     // Emissive sentinel: a vertex `light` > 1.5 marks a self-glowing part (a
     // torch's own faces, Satoshi's amulet, the GlowSquid; `Vertex::EMISSIVE`).
     // Render it mostly unlit so it glows even in a dim hut. All other geometry
@@ -1108,7 +1225,7 @@ fn fs_transparent(in: VertexOutput) -> @location(0) vec4<f32> {
     // Solid transparent surfaces receive the same two channels as terrain and
     // the same light rule (Spec 03 §4.7).
     let leaves = canopy_colour(in, tex_color.rgb);
-    let lit = bloom_grade(torch_tone(leaves, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light(in.normal, carried_block(in.world_pos, in.light), in.sky_light), in.world_pos.xz);
+    let lit = bloom_grade(torch_tone(leaves, in.normal, carried_block(in.world_pos, in.light), in.sky_light) * world_light_with(in.normal, carried_block(in.world_pos, in.light), in.sky_light, ambient_day(in.tex_layer)), in.world_pos.xz);
     let final_color = world_fog(lit, in.world_pos);
     return vec4<f32>(apply_user_brightness(final_color), tex_color.a);
 }

@@ -39,13 +39,18 @@ impl Sky {
         Self { brightness: brightness.clamp(0.05, 1.0), light, sun }
     }
 
+    /// The sun, not the moon, is the key light (the sign `apply` gives `cam_up.w`).
+    pub(crate) fn sun_up(self) -> bool {
+        self.sun.y >= 0.0
+    }
+
     /// Two unused billboard components suffice. Light Y always gives the
     /// absolute height. Keep the sun's own X even in the brief hand-off so
     /// the twilight glow stays put. Zero clarity leaves just graded sky.
     pub(crate) fn apply(self, camera: &mut CameraUniform, brightness: f32, clarity: f32) {
         camera.sun_dir = self.light.extend(brightness).to_array();
         camera.cam_right[3] = self.sun.x;
-        camera.cam_up[3] = if self.sun.y < 0.0 { -clarity } else { clarity };
+        camera.cam_up[3] = if self.sun_up() { clarity } else { -clarity };
     }
 
     /// The Clouds setting (Spec 03 §6.3) rides in the clarity's magnitude, so it

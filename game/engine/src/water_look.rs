@@ -79,7 +79,7 @@ mod tests {
     /// Open water at noon, seen from above, with no block light.
     fn noon_top() -> Vec3 {
         let (sun, b) = compute_sun(NOON);
-        surface(water_texture_mean(), world_light(Vec3::Y, 0.0, 1.0, sun, b))
+        surface(water_texture_mean(), world_light(Vec3::Y, 0.0, 1.0, sun, b, true))
     }
 
     #[test]
@@ -107,7 +107,7 @@ mod tests {
     fn water_from_the_side_is_blue() {
         let (sun, b) = compute_sun(NOON);
         for n in [Vec3::X, Vec3::NEG_X, Vec3::Z, Vec3::NEG_Z] {
-            let c = surface(water_texture_mean(), world_light(n, 0.0, 1.0, sun, b));
+            let c = surface(water_texture_mean(), world_light(n, 0.0, 1.0, sun, b, true));
             assert!(c.z > 0.25 && c.z > 3.0 * c.y.max(c.x), "normal {n}: {c}");
         }
     }
@@ -117,7 +117,7 @@ mod tests {
     fn shallow_water_over_sand_is_blue_and_translucent() {
         let sand = Vec3::new(lin(219), lin(207), lin(160));
         let (sun, b) = compute_sun(NOON);
-        let lit_sand = sand * world_light(Vec3::Y, 0.0, 1.0, sun, b);
+        let lit_sand = sand * world_light(Vec3::Y, 0.0, 1.0, sun, b, true);
         let seen = over(noon_top(), lit_sand);
         assert!(seen.z > seen.x * 1.8 && seen.z > seen.y * 1.4, "blue over sand: {seen}");
         assert!(WATER_ALPHA <= 0.8, "the seabed must show through");
