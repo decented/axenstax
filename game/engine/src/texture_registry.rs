@@ -103,9 +103,9 @@ static TEXTURE_KEYS: &[&str] = &[
     // 16-22 — cow
     "entity/cow/head_front", "entity/cow/head_side", "entity/cow/head_top",
     "entity/cow/body_side", "entity/cow/body_top", "entity/cow/body_end", "entity/cow/leg",
-    // 23-29 — retired fillers
-    "_retired/23", "_retired/24", "_retired/25", "_retired/26", "_retired/27",
-    "_retired/28", "_retired/29",
+    // 23-29 — variants of grass top, dirt and stone (`look_art`; retired fillers until 2026-12)
+    "blocks/grass_top_b", "blocks/grass_top_c", "blocks/grass_top_d", "blocks/dirt_b",
+    "blocks/dirt_c", "blocks/stone_b", "blocks/stone_c",
     // 30-33 — chicken
     "entity/chicken/head", "entity/chicken/body", "entity/chicken/leg", "entity/chicken/wing",
     // 34-40 — pig
@@ -668,6 +668,7 @@ pub fn base_textures() -> Vec<Vec<u8>> {
     #[cfg(target_arch = "wasm32")]
     {
         let mut layers = crate::texture_gen::generate_textures(); // procedural, 16×16
+        crate::look_art::apply(&mut layers);
         WASM_PACK.with(|p| {
             let (res, ref textures) = *p.borrow();
             if textures.is_empty() {
@@ -691,6 +692,8 @@ pub fn base_textures() -> Vec<Vec<u8>> {
 #[cfg(not(target_arch = "wasm32"))]
 pub fn base_textures_from(pack: Option<&Path>) -> Vec<Vec<u8>> {
     let mut layers = crate::texture_gen::generate_textures(); // procedural, 16×16
+    // The built-in look first, so a pack still overrides any tile it names.
+    crate::look_art::apply(&mut layers);
     let Some(dir) = pack else { return layers };
     // The pack's declared resolution sets the atlas resolution. Upscale the
     // procedural base to it first (nearest-neighbour), then overlay the pack's
@@ -1025,12 +1028,10 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn base_textures_from_applies_pack_else_procedural() {
-        // None → byte-identical to the procedural set.
-        assert_eq!(
-            base_textures_from(None),
-            crate::texture_gen::generate_textures(),
-            "no pack → procedural set unchanged"
-        );
+        // None → the procedural set under the built-in look, nothing more.
+        let mut expected = crate::texture_gen::generate_textures();
+        crate::look_art::apply(&mut expected);
+        assert_eq!(base_textures_from(None), expected, "no pack → procedural set plus the built-in look");
         // Some(dir) → matching layers overridden, count preserved.
         let dir = std::env::temp_dir().join("axenstax_base_textures_test");
         let _ = std::fs::remove_dir_all(&dir);

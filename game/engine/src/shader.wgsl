@@ -626,9 +626,29 @@ fn fast_leaf_fill(uv: vec2<f32>, layer: i32) -> vec3<f32> {
     return select(avg, vec3<f32>(0.05, 0.14, 0.04), dark) * 0.6;
 }
 
+// The Look: grass top (2), dirt (1) and stone (0) each have drawn variants in
+// layers 23 to 29 (`look_art::VARIANTS`). One is picked per block from a hash of
+// the block's own cell, so a field shows no repeat grid while greedy quads stay
+// whole. In the classic look the variant layers are copies of the base tile.
+fn variant_layer(layer: i32, world_pos: vec3<f32>, normal: vec3<f32>) -> i32 {
+    if (layer > 2) { return layer; }
+    let c = vec3<i32>(floor(world_pos - normal * 0.5));
+    var h = (u32(c.x) * 73856093u) ^ (u32(c.y) * 19349663u) ^ (u32(c.z) * 83492791u);
+    h = (h ^ (h >> 13u)) * 1540483477u;
+    h = h ^ (h >> 15u);
+    if (layer == 2) {
+        let k = h % 4u;
+        return select(select(select(25, 24, k == 1u), 23, k == 0u), 2, k == 3u);
+    }
+    let k = h % 3u;
+    if (layer == 1) { return select(select(27, 26, k == 0u), 1, k == 2u); }
+    return select(select(29, 28, k == 0u), 0, k == 2u);
+}
+
 // The block texel under a fragment (tex_layer's low 16 bits are the layer).
 fn sample_block(in: VertexOutput) -> vec4<f32> {
-    return textureSample(block_textures, block_sampler, in.uv, i32(in.tex_layer & LEAF_LAYER_MASK));
+    let layer = variant_layer(i32(in.tex_layer & LEAF_LAYER_MASK), in.world_pos, in.normal);
+    return textureSample(block_textures, block_sampler, in.uv, layer);
 }
 
 // The green channel carries the strongest speckle in the stock leaf art.

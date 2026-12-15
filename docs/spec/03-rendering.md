@@ -534,6 +534,37 @@ Plugins register block types with a texture name. During atlas rebuild, the atla
 
 Layer indices are assigned in sorted-name order for determinism. The mapping is stored in a `HashMap<String, u8>` (or `u16` if more than 256 textures are needed). Plugins do not need to know their layer index; they reference textures by name, and the engine resolves the index at atlas build time.
 
+### 3.3a The built-in look (AS BUILT 2026-12, The Look)
+
+The block tiles players see by default are hand-drawn, not procedural. The style is
+**Cider Hill**: apple-green turf drawn as low clumps, cinnamon earth, honey oak, worn grey
+stone, with four tones per material (recess, body, plane, accent) and no single-pixel
+noise. The owner and the tester chose it on 2026-12-15 from three directions rendered in
+the engine, taking Sea Glass's cobblestone design (recoloured) and Sunprint's birch bark.
+The style bible (palettes, drawing rules) is kept with the art sources in the private repo.
+
+- **Where:** `assets/look/blocks/<key>.png` (exact 16 x 16 RGBA), compiled in by
+  `look_art::TILES` (include_bytes, so the web build carries them with no fetch; about 20 KB).
+  `look_art::apply` lays them over the procedural set inside `texture_registry::base_textures`
+  (native and web), before any texture pack, through the same `apply_pack_layers` a pack uses,
+  so a pack still overrides any tile it names.
+- **Variants:** grass top, dirt and stone each have drawn variants in layers 23 to 29
+  (`blocks/grass_top_b..d`, `blocks/dirt_b..c`, `blocks/stone_b..c`; these were retired
+  fillers). `variant_layer` in `shader.wgsl` picks one per block from a hash of the block's
+  own cell (`floor(world_pos - normal * 0.5)`), so a field shows no repeat grid and greedy
+  quads stay whole (no mesh or triangle cost). `look_art::VARIANTS` is the CPU mirror; a
+  test holds the shader to it. Procedurally (classic look) each variant layer is a copy of its
+  base tile, so nothing varies.
+- **Classic look:** a graphics setting (`classic_look`, personal, off, not part of any
+  preset; `AXENSTAX_CLASSIC_LOOK=1` for tools) keeps the procedural tiles. Switching rebuilds
+  the atlas in place (`Renderer::rebuild_block_textures`); no chunk is re-meshed. BRIDGE:
+  remove one release after the new look ships.
+- **Water keeps its fixed colour** (§4.7b): the shader takes only the water tile's
+  brightness, by the owner's 2026-12-10 ask for clear blue water.
+- **Judging changes:** the fixed picture set (`game_harness_look_shots`: Millrace start, a
+  gorge stream, a forest edge, a torch-lit cave, a village at dusk, the Railway Station, at
+  Potato and High) is shot before and after every look change.
+
 ### 3.4 Animated Textures
 
 Some blocks (water, lava, fire, portal) have animated textures. These are handled as follows:

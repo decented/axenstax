@@ -111,6 +111,7 @@ mod texture_anim;
 mod texture_gen;
 mod texture_packs_web;
 mod texture_registry;
+mod look_art;
 mod world;
 mod world_light;
 mod water_look;
@@ -2462,6 +2463,8 @@ impl GameState {
         // so the saved pack is in effect on the first frame (P3c).
         #[cfg(not(target_arch = "wasm32"))]
         texture_registry::init_active_pack_from_disk();
+        // The Look: the classic-tiles choice must be known before the first atlas.
+        crate::look_art::set_classic(crate::graphics_settings::GraphicsSettings::load().classic_look);
         // Procedural set + any active disk texture pack's named overrides (P2).
         let textures = texture_registry::base_textures();
 

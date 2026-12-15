@@ -1,0 +1,133 @@
+//! The built-in look (The Look, Spec 03 §3.3): hand-drawn 16 x 16 tiles that replace
+//! procedural layers by texture key when the block atlas is built, on every platform.
+//!
+//! The tiles live in `assets/look/blocks/<key>.png` and are compiled in, so the web build
+//! carries them with no fetch. They are applied first, under any texture pack the player
+//! picks, through the same [`crate::texture_registry::apply_pack_layers`] a pack uses.
+//!
+//! Seven tiles are variants of the three biggest surfaces (grass top, dirt, stone) and fill
+//! layers 23 to 29, which were retired fillers. The shader picks one per block by a hash
+//! of its position (`variant_layer` in `shader.wgsl`), so lawns and cliffs show no grid
+//! and greedy meshing still merges whole fields. With the classic look the seven layers are
+//! copies of their base tile (`texture_gen`), so nothing varies.
+//!
+//! "Classic look" (a graphics setting, `AXENSTAX_CLASSIC_LOOK=1` for tools) keeps today's
+//! procedural tiles. BRIDGE: drop the classic look and its setting one release after the
+//! new look ships.
+
+use std::cell::Cell;
+
+/// Every built-in tile: (texture key, PNG bytes).
+pub const TILES: &[(&str, &[u8])] = &[
+    ("blocks/acacia_leaves", include_bytes!("../assets/look/blocks/acacia_leaves.png")),
+    ("blocks/acacia_log_side", include_bytes!("../assets/look/blocks/acacia_log_side.png")),
+    ("blocks/acacia_log_top", include_bytes!("../assets/look/blocks/acacia_log_top.png")),
+    ("blocks/bedrock", include_bytes!("../assets/look/blocks/bedrock.png")),
+    ("blocks/birch_leaves", include_bytes!("../assets/look/blocks/birch_leaves.png")),
+    ("blocks/birch_log_side", include_bytes!("../assets/look/blocks/birch_log_side.png")),
+    ("blocks/birch_log_top", include_bytes!("../assets/look/blocks/birch_log_top.png")),
+    ("blocks/birch_planks", include_bytes!("../assets/look/blocks/birch_planks.png")),
+    ("blocks/buttercup", include_bytes!("../assets/look/blocks/buttercup.png")),
+    ("blocks/coal_ore", include_bytes!("../assets/look/blocks/coal_ore.png")),
+    ("blocks/cobblestone", include_bytes!("../assets/look/blocks/cobblestone.png")),
+    ("blocks/copper_ore", include_bytes!("../assets/look/blocks/copper_ore.png")),
+    ("blocks/cornflower", include_bytes!("../assets/look/blocks/cornflower.png")),
+    ("blocks/dark_oak_leaves", include_bytes!("../assets/look/blocks/dark_oak_leaves.png")),
+    ("blocks/dark_oak_log_side", include_bytes!("../assets/look/blocks/dark_oak_log_side.png")),
+    ("blocks/dark_oak_log_top", include_bytes!("../assets/look/blocks/dark_oak_log_top.png")),
+    ("blocks/diamond_ore", include_bytes!("../assets/look/blocks/diamond_ore.png")),
+    ("blocks/dirt", include_bytes!("../assets/look/blocks/dirt.png")),
+    ("blocks/dirt_b", include_bytes!("../assets/look/blocks/dirt_b.png")),
+    ("blocks/dirt_c", include_bytes!("../assets/look/blocks/dirt_c.png")),
+    ("blocks/field_poppy", include_bytes!("../assets/look/blocks/field_poppy.png")),
+    ("blocks/grass_side", include_bytes!("../assets/look/blocks/grass_side.png")),
+    ("blocks/grass_top", include_bytes!("../assets/look/blocks/grass_top.png")),
+    ("blocks/grass_top_b", include_bytes!("../assets/look/blocks/grass_top_b.png")),
+    ("blocks/grass_top_c", include_bytes!("../assets/look/blocks/grass_top_c.png")),
+    ("blocks/grass_top_d", include_bytes!("../assets/look/blocks/grass_top_d.png")),
+    ("blocks/gravel", include_bytes!("../assets/look/blocks/gravel.png")),
+    ("blocks/iron_ore", include_bytes!("../assets/look/blocks/iron_ore.png")),
+    ("blocks/jungle_leaves", include_bytes!("../assets/look/blocks/jungle_leaves.png")),
+    ("blocks/jungle_log_side", include_bytes!("../assets/look/blocks/jungle_log_side.png")),
+    ("blocks/jungle_log_top", include_bytes!("../assets/look/blocks/jungle_log_top.png")),
+    ("blocks/oak_leaves", include_bytes!("../assets/look/blocks/oak_leaves.png")),
+    ("blocks/oak_log_side", include_bytes!("../assets/look/blocks/oak_log_side.png")),
+    ("blocks/oak_log_top", include_bytes!("../assets/look/blocks/oak_log_top.png")),
+    ("blocks/oak_planks", include_bytes!("../assets/look/blocks/oak_planks.png")),
+    ("blocks/pure_deepslate", include_bytes!("../assets/look/blocks/pure_deepslate.png")),
+    ("blocks/sand", include_bytes!("../assets/look/blocks/sand.png")),
+    ("blocks/sandstone", include_bytes!("../assets/look/blocks/sandstone.png")),
+    ("blocks/sapling", include_bytes!("../assets/look/blocks/sapling.png")),
+    ("blocks/snow", include_bytes!("../assets/look/blocks/snow.png")),
+    ("blocks/spruce_leaves", include_bytes!("../assets/look/blocks/spruce_leaves.png")),
+    ("blocks/spruce_log_side", include_bytes!("../assets/look/blocks/spruce_log_side.png")),
+    ("blocks/spruce_log_top", include_bytes!("../assets/look/blocks/spruce_log_top.png")),
+    ("blocks/spruce_planks", include_bytes!("../assets/look/blocks/spruce_planks.png")),
+    ("blocks/stone", include_bytes!("../assets/look/blocks/stone.png")),
+    ("blocks/stone_b", include_bytes!("../assets/look/blocks/stone_b.png")),
+    ("blocks/stone_c", include_bytes!("../assets/look/blocks/stone_c.png")),
+    ("blocks/tall_grass", include_bytes!("../assets/look/blocks/tall_grass.png")),
+    ("blocks/tilled_soil", include_bytes!("../assets/look/blocks/tilled_soil.png")),
+    ("blocks/water", include_bytes!("../assets/look/blocks/water.png")),
+    ("blocks/wheat_stage_0", include_bytes!("../assets/look/blocks/wheat_stage_0.png")),
+    ("blocks/wheat_stage_1", include_bytes!("../assets/look/blocks/wheat_stage_1.png")),
+    ("blocks/wheat_stage_2", include_bytes!("../assets/look/blocks/wheat_stage_2.png")),
+    ("blocks/wheat_stage_3", include_bytes!("../assets/look/blocks/wheat_stage_3.png")),
+];
+
+/// Variant layers: (base layer, its variant layers). Mirrored in `shader.wgsl`.
+pub const VARIANTS: &[(u32, &[u32])] = &[
+    (crate::block::TEX_GRASS_TOP, &[23, 24, 25]),
+    (crate::block::TEX_DIRT, &[26, 27]),
+    (crate::block::TEX_STONE, &[28, 29]),
+];
+
+thread_local! {
+    static CLASSIC: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Choose the classic look (true) or the built-in one. Returns whether it changed, so the
+/// caller knows to rebuild the atlas.
+pub fn set_classic(on: bool) -> bool {
+    CLASSIC.with(|c| c.replace(on) != on)
+}
+
+/// Whether the classic look is in use: the setting, or `AXENSTAX_CLASSIC_LOOK=1`.
+pub fn classic() -> bool {
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var("AXENSTAX_CLASSIC_LOOK").is_ok_and(|v| v == "1") {
+        return true;
+    }
+    CLASSIC.with(Cell::get)
+}
+
+/// Decode every built-in tile. A tile that fails to decode is skipped with a warning
+/// (a test proves none does).
+pub fn decoded() -> Vec<crate::texture_registry::DecodedTexture> {
+    TILES
+        .iter()
+        .filter_map(|&(key, png)| match image::load_from_memory(png) {
+            Ok(img) => {
+                let img = img.to_rgba8();
+                let (width, height) = img.dimensions();
+                Some(crate::texture_registry::DecodedTexture { key: key.to_string(), rgba: img.into_raw(), width, height })
+            }
+            Err(e) => {
+                log::warn!("built-in look: {key} does not decode: {e}");
+                None
+            }
+        })
+        .collect()
+}
+
+/// Lay the built-in look over the procedural `layers` (16 x 16), unless the classic look
+/// is chosen. Returns the number of layers replaced.
+pub fn apply(layers: &mut [Vec<u8>]) -> usize {
+    if classic() {
+        return 0;
+    }
+    crate::texture_registry::apply_pack_layers(layers, &decoded())
+}
+
+#[cfg(test)]
+mod tests;

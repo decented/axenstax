@@ -2724,6 +2724,11 @@ impl super::GameState {
             self.graphics.mipmaps,
             self.world.override_registry.appended_layers(),
         );
+        // The Look: switching to or from the classic tiles rebuilds the atlas in
+        // place. Layer indices do not change, so no chunk is re-meshed.
+        if crate::look_art::set_classic(self.graphics.classic_look) {
+            let _ = self.renderer.rebuild_block_textures(self.world.override_registry.appended_layers());
+        }
         // Apply both mesh settings in one pass, including on a preset switch.
         self.sync_mesh_settings();
         // Render scale, micro-model LOD and draw range follow the EFFECTIVE

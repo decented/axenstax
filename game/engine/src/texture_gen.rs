@@ -40,9 +40,15 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
         gen_cow_leg(),            // 22
     ];
 
-    // Retired layers 23-29 — neutral grey fillers (see gen_retired_layer).
-    // Order/count preserved so all later layer indices stay stable.
-    for _ in 23..=29 { textures.push(gen_retired_layer()); }
+    // Layers 23-29 — the variants of grass top, dirt and stone (`look_art::VARIANTS`).
+    // Procedurally each is a copy of its base tile, so the classic look shows no
+    // variation; the built-in look replaces them with drawn variants.
+    for &(base, variants) in crate::look_art::VARIANTS {
+        for _ in variants {
+            textures.push(textures[base as usize].clone());
+        }
+    }
+    debug_assert_eq!(textures.len(), 30, "the variants fill layers 23 to 29 exactly");
 
     // Chicken (layers 30-33)
     textures.push(gen_chicken_head());      // 30

@@ -433,6 +433,11 @@ pub struct GraphicsSettings {
     /// with it on.
     #[serde(default = "default_smooth_light")]
     pub smooth_light: bool,
+    /// The Look: keep the classic procedural block tiles instead of the built-in
+    /// look (`look_art`). A personal choice, not part of any preset. Off by default.
+    /// BRIDGE: drop one release after the new look ships.
+    #[serde(default)]
+    pub classic_look: bool,
     /// Auto quality (Spec 03 §10.3): a runtime governor may hold render
     /// distance, render scale and particles temporarily BELOW the values above
     /// when frames run long. It never raises past them and never writes its
@@ -704,6 +709,7 @@ impl GraphicsSettings {
             leaves_fast,
             contact_shading: !matches!(preset, GraphicsPreset::Potato | GraphicsPreset::Low),
             smooth_light: true,
+            classic_look: false,
             auto_quality: false,
             // Comfort toggle — on for every preset (Phase-6 panel flips it).
             avatar_fade: true,

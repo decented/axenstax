@@ -5494,6 +5494,13 @@ pub fn draw_settings_panel(
             {
                 changed = true;
             }
+            if ui
+                .checkbox(&mut gfx.classic_look, "Classic look")
+                .on_hover_text("Shows the game's earlier block textures instead of the new ones.")
+                .changed()
+            {
+                changed = true;
+            }
             // Perf B1 — auto quality (Spec 03 §10.3): lowers distance, then scale,
             // then particles while frames run long, and restores them when they
             // recover. Never changes or saves the values above.

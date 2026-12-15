@@ -225,9 +225,10 @@ fn a_tall_window_keeps_the_settings_panel_unscrolled() {
     // Forced off at a phone size, and a tall desktop window: no scroll area, the version
     // line is drawn at once (the panel is as tall as its content, as before).
     let last = crate::menu::version_line();
-    let rig = SettingsRig::new(egui::vec2(1280.0, 1400.0), None);
+    // 1480 tall: the panel grew two rows in 2026-12 (Smooth lighting, Classic look).
+    let rig = SettingsRig::new(egui::vec2(1280.0, 1480.0), None);
     assert!(rig.on_screen(&last) && rig.on_screen("Back"), "{:?}", texts(&rig.output));
-    let content = SettingsRig::new(egui::vec2(1280.0, 1400.0), Some(false)).window();
+    let content = SettingsRig::new(egui::vec2(1280.0, 1480.0), Some(false)).window();
     assert_eq!(rig.window(), content);
     let forced = SettingsRig::new(PIXEL_PORTRAIT, Some(false));
     // Its content is taller than a phone, but the dials scroll now: the panel stays inside the screen.
