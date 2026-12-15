@@ -1651,16 +1651,18 @@ pub const TEX_TENT: u32 = 372;
 // Track texture (Rail freight Phase 1). Single layer; two parallel
 // steel rails over a sleeper base — the flat ground-slab rail face.
 pub const TEX_TRACK: u32 = 373;
-// Rail auto-connect (2026-07-02) — east-west rail texture (gen_track rotated
-// 90°), appended at index 444. Registered by name ("blocks/track_ew") in
-// texture_registry.rs rather than through this constant, so the named
-// constant had no consumer — removed rather than kept as dead weight.
-/// Rail/cable connecting-geometry v2 — clean solid metal colours (appended layers).
+/// Track sleepers (2026-12-15, `blocks/rail_sleeper`): rows 0-9 the top, rows
+/// 10-15 the sides. Layer 444 was the east-west rail texture until track
+/// became rails on sleepers.
+pub const TEX_RAIL_SLEEPER: u32 = 444;
+/// Rail/cable connecting-geometry v2 — clean metal (appended layers). The
+/// rail (`blocks/rail_steel`): rows 0-5 the head, rows 6-15 the sides.
 pub const TEX_RAIL_STEEL: u32 = 445;
 pub const TEX_CABLE_COPPER: u32 = 446;
 pub const TEX_CABLE_COPPER_LIT: u32 = 447;
-/// Sleeper/ballast bed drawn under the rails (appended layer).
-pub const TEX_RAIL_BASE: u32 = 448;
+// Layer 448 (`blocks/rail_base`) was the bed drawn under the rails; track has
+// no bed since it became rails on sleepers. The layer stays so later indices
+// keep their places.
 /// Fire (2026-07-04) — procedural licking-flame noise, all faces.
 pub const TEX_FIRE: u32 = 449;
 /// Dispenser/Dropper (2026-07-04) — furnace-style metal face with a round

@@ -814,28 +814,14 @@ fn emit_non_solid_blocks(
                         }
                     continue;
                 }
-                // Rail freight + Electricity — auto-connecting flat rails/cables.
+                // Rail freight + Electricity — auto-connecting rails and cables.
                 // Shape derives live from same-family cardinal neighbours (like
-                // Wall/Pane): straights, curved bends, T-junctions, crosses. Clean
-                // solid-colour geometry (no per-shape texture). Carts unchanged.
+                // Wall/Pane): straights, curved bends, T-junctions, crosses. Track
+                // is steel rails on wooden sleepers (`emit_track`); cables stay
+                // flat solid-colour wire. Carts unchanged.
                 if class == RenderClass::Flat {
                     let (wx, wy, wz) =
                         (origin_x + x as i32, origin_y + y as i32, origin_z + z as i32);
-                    let is_track = block_id == crate::rail::TRACK;
-                    let (offsets, hw, tex): (&[f32], f32, u32) = if is_track {
-                        (&[-RAIL_GAP, RAIL_GAP], 0.045, block::TEX_RAIL_STEEL)
-                    } else if block_id == block::CABLE_LIT {
-                        (&[0.0], 0.07, block::TEX_CABLE_COPPER_LIT)
-                    } else {
-                        (&[0.0], 0.07, block::TEX_CABLE_COPPER)
-                    };
-                    let member = |b: block::BlockId| {
-                        if is_track {
-                            b == crate::rail::TRACK
-                        } else {
-                            b == block::CABLE || b == block::CABLE_LIT
-                        }
-                    };
                     // Both channels, so the shader's light rule shades and dims
                     // them like the floor they lie on (a merged max(block, sky)
                     // in the block channel would glow like torchlight at night).
@@ -843,31 +829,33 @@ fn emit_non_solid_blocks(
                         chunk.block_light_at(x, y, z) as f32 / 15.0,
                         chunk.sky_light_at(x, y, z) as f32 / 15.0,
                     );
-                    // Track gets a sleeper/ballast bed under the rails; cables don't.
-                    let base_tex = if is_track { Some(block::TEX_RAIL_BASE) } else { None };
-                    // Track: a rail with a rail one block up-and-over ramps toward
-                    // it (45° ascending / descending). Cables stay flat — their
-                    // vertical story is surface-mounting, not ramps.
-                    let ascend = if is_track {
-                        crate::rail::rail_ascend_dir(
-                            |c| member(world.get_block(c.0, c.1, c.2)),
-                            (wx, wy, wz),
-                        )
+                    let (fx, fy, fz) = (wx as f32, wy as f32, wz as f32);
+                    if block_id == crate::rail::TRACK {
+                        let is_track = |c: (i32, i32, i32)| world.get_block(c.0, c.1, c.2) == crate::rail::TRACK;
+                        // A rail with a rail one block up-and-over ramps toward
+                        // it (45° ascending / descending).
+                        if let Some(dir) = crate::rail::rail_ascend_dir(is_track, (wx, wy, wz)) {
+                            // The low end is capped only where no track meets it.
+                            let cap_low = !is_track((wx - dir.0, wy, wz - dir.1));
+                            emit_track_ramp(fx, fy, fz, dir, cap_low, light_f, vertices, indices);
+                        } else {
+                            let mask = crate::rail::neighbour_link_mask(world, wx, wy, wz, |b| {
+                                b == crate::rail::TRACK
+                            });
+                            emit_track(fx, fy, fz, mask, light_f, vertices, indices);
+                        }
                     } else {
-                        None
-                    };
-                    if let Some(dir) = ascend {
-                        emit_ramp_rail(
-                            wx as f32, wy as f32, wz as f32, dir, offsets, hw, tex, base_tex,
-                            light_f, vertices, indices,
-                        );
-                    } else {
-                        let mask =
-                            crate::rail::neighbour_link_mask(world, wx, wy, wz, member);
-                        emit_connected_rail(
-                            wx as f32, wy as f32, wz as f32, mask, offsets, hw, tex, base_tex,
-                            light_f, vertices, indices,
-                        );
+                        // Cables stay flat: their vertical story is surface-mounting,
+                        // not ramps.
+                        let tex = if block_id == block::CABLE_LIT {
+                            block::TEX_CABLE_COPPER_LIT
+                        } else {
+                            block::TEX_CABLE_COPPER
+                        };
+                        let mask = crate::rail::neighbour_link_mask(world, wx, wy, wz, |b| {
+                            b == block::CABLE || b == block::CABLE_LIT
+                        });
+                        emit_connected_rail(fx, fy, fz, mask, &[0.0], 0.07, tex, light_f, vertices, indices);
                     }
                     continue;
                 }
@@ -1429,13 +1417,13 @@ fn emit_framed_sprite(
     }
 }
 
-// --- Rail/cable connecting-arms geometry (v2) ---------------------------------
-// Clean flat rails drawn from a centre toward each connected neighbour. All
+// --- Cable connecting-arms geometry (v2) --------------------------------------
+// Clean flat wire drawn from a centre toward each connected neighbour. All
 // pieces are flat, double-sided quads at a small height (visible from any angle,
 // no back-face-cull surprises). Straights/T/cross/stub are axis-aligned bars;
-// corners are a curved ribbon. Colour comes from a solid texture layer.
+// corners are a curved ribbon. Colour comes from a solid texture layer. Track
+// used these too until it became rails on sleepers (`emit_track`, below).
 const RAIL_Y: f32 = 0.07; // height above the cell floor
-const RAIL_GAP: f32 = 0.20; // track: each of the two rails offset ± this from centre
 
 /// One flat, double-sided quad from four XZ corners (world space), up normal.
 /// `light` is the cell's `(block, sky)` channels, each 0..=1.
@@ -1463,7 +1451,7 @@ fn emit_flat_quad(
     indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
 }
 
-/// A curved rail ribbon: a fan of flat quads following an arc of radius `r`
+/// A curved wire ribbon: a fan of flat quads following an arc of radius `r`
 /// (centre `cx,cz` local to the cell), half-width `hw`, sweeping `a0`→`a1` deg.
 #[allow(clippy::too_many_arguments)]
 fn emit_ribbon_arc(
@@ -1473,7 +1461,7 @@ fn emit_ribbon_arc(
     tex: u32, light: (f32, f32),
     vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
 ) {
-    let steps = 8;
+    let steps = ARC_STEPS;
     let pt = |rr: f32, a_deg: f32| {
         let a = a_deg.to_radians();
         [bx + cx + rr * a.cos(), y, bz + cz + rr * a.sin()]
@@ -1488,15 +1476,45 @@ fn emit_ribbon_arc(
     }
 }
 
-/// Emit a rail/cable cell from its neighbour mask. `offsets` are the perpendicular
-/// rail offsets from the centreline (track: `[-RAIL_GAP, RAIL_GAP]`, cable: `[0.0]`);
-/// `hw` is the bar/wire half-width.
+/// The arcs a bend sweeps, as (centre x, centre z, from deg, to deg): the
+/// centre is the shared cell corner, and the sweep lands on the straight
+/// line's offsets at each edge. `None` unless `mask` is exactly two
+/// perpendicular neighbours.
+fn bend_arc(n: bool, s: bool, w: bool, e: bool) -> Option<(f32, f32, f32, f32)> {
+    match (n, s, w, e) {
+        (true, false, false, true) => Some((1.0, 0.0, 180.0, 90.0)),
+        (true, false, true, false) => Some((0.0, 0.0, 0.0, 90.0)),
+        (false, true, false, true) => Some((1.0, 1.0, 270.0, 180.0)),
+        (false, true, true, false) => Some((0.0, 1.0, 270.0, 360.0)),
+        _ => None,
+    }
+}
+
+/// The two arcs a T's branch curves along into each end of its through line
+/// (the same arcs as the bends). `straight_ns`: the through line runs N-S.
+fn t_branch_arcs(straight_ns: bool, n: bool, e: bool) -> [(f32, f32, f32, f32); 2] {
+    if straight_ns {
+        if e {
+            [(1.0, 0.0, 180.0, 90.0), (1.0, 1.0, 270.0, 180.0)] // E->N, E->S
+        } else {
+            [(0.0, 0.0, 0.0, 90.0), (0.0, 1.0, 270.0, 360.0)] // W->N, W->S
+        }
+    } else if n {
+        [(1.0, 0.0, 180.0, 90.0), (0.0, 0.0, 0.0, 90.0)] // N->E, N->W
+    } else {
+        [(1.0, 1.0, 270.0, 180.0), (0.0, 1.0, 270.0, 360.0)] // S->E, S->W
+    }
+}
+
+/// Emit a cable cell from its neighbour mask. `offsets` are the perpendicular
+/// wire offsets from the centreline (a cable: `[0.0]`); `hw` is the wire's
+/// half-width.
 #[allow(clippy::too_many_arguments)]
 fn emit_connected_rail(
     bx: f32, by: f32, bz: f32,
     mask: u8,
     offsets: &[f32], hw: f32,
-    tex: u32, base_tex: Option<u32>, light: (f32, f32),
+    tex: u32, light: (f32, f32),
     vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
 ) {
     use crate::block_shape::{CONN_E, CONN_N, CONN_S, CONN_W};
@@ -1507,17 +1525,6 @@ fn emit_connected_rail(
     );
     let count = [n, s, w, e].iter().filter(|b| **b).count();
 
-    // Sleeper/ballast bed under the rails (track only — cables are bare wire).
-    // A full-cell flat pad sitting just below the rails, so a run reads as
-    // laid on a bed and adjacent cells tile into a continuous strip.
-    if let Some(bt) = base_tex {
-        let yb = by + 0.03;
-        emit_flat_quad(
-            [[bx, yb, bz], [bx, yb, bz + 1.0], [bx + 1.0, yb, bz + 1.0], [bx + 1.0, yb, bz]],
-            bt, light, vertices, indices,
-        );
-    }
-
     let rect = |x0: f32, z0: f32, x1: f32, z1: f32, v: &mut Vec<Vertex>, i: &mut Vec<u32>| {
         emit_flat_quad(
             [[bx + x0, y, bz + z0], [bx + x0, y, bz + z1], [bx + x1, y, bz + z1], [bx + x1, y, bz + z0]],
@@ -1525,20 +1532,8 @@ fn emit_connected_rail(
         );
     };
 
-    // Corner: exactly two perpendicular neighbours -> curved ribbon per rail.
-    let perp = count == 2 && !((n && s) || (w && e));
-    if perp {
-        // Arc centre = the shared cell corner; sweep so the ends land on the
-        // straight-rail offsets (0.5 ± RAIL_GAP) at each edge.
-        let (cx, cz, a0, a1) = if n && e {
-            (1.0f32, 0.0f32, 180.0f32, 90.0f32)
-        } else if n && w {
-            (0.0, 0.0, 0.0, 90.0)
-        } else if s && e {
-            (1.0, 1.0, 270.0, 180.0)
-        } else {
-            (0.0, 1.0, 270.0, 360.0) // s && w
-        };
+    // Corner: exactly two perpendicular neighbours -> curved ribbon per wire.
+    if let Some((cx, cz, a0, a1)) = bend_arc(n, s, w, e) {
         for &off in offsets {
             emit_ribbon_arc(bx, bz, y, cx, cz, 0.5 + off, hw, a0, a1, tex, light, vertices, indices);
         }
@@ -1548,7 +1543,7 @@ fn emit_connected_rail(
     // Lone piece (0 neighbours) or a dead-end (1 neighbour): a FULL straight bar
     // along the axis, so the run ends flush at the block edge — no half-tile
     // stub. A single E/W neighbour runs east-west; otherwise (N/S or none)
-    // north-south. The cart rolls to the edge and stops (no auto buffer-stop).
+    // north-south.
     if count <= 1 {
         let along_ew = e || w;
         for &off in offsets {
@@ -1575,20 +1570,7 @@ fn emit_connected_rail(
                 rect(0.0, c - hw, 1.0, c + hw, vertices, indices);
             }
         }
-        // The two corner arcs the branch curves along into each end of the
-        // straight — same arc centres as the corner shapes: (cx, cz, a0, a1).
-        let arcs: [(f32, f32, f32, f32); 2] = if straight_ns {
-            if e {
-                [(1.0, 0.0, 180.0, 90.0), (1.0, 1.0, 270.0, 180.0)] // E->N, E->S
-            } else {
-                [(0.0, 0.0, 0.0, 90.0), (0.0, 1.0, 270.0, 360.0)] // W->N, W->S
-            }
-        } else if n {
-            [(1.0, 0.0, 180.0, 90.0), (0.0, 0.0, 0.0, 90.0)] // N->E, N->W
-        } else {
-            [(1.0, 1.0, 270.0, 180.0), (0.0, 1.0, 270.0, 360.0)] // S->E, S->W
-        };
-        for (cx, cz, a0, a1) in arcs {
+        for (cx, cz, a0, a1) in t_branch_arcs(straight_ns, n, e) {
             for &off in offsets {
                 emit_ribbon_arc(bx, bz, y, cx, cz, 0.5 + off, hw, a0, a1, tex, light, vertices, indices);
             }
@@ -1607,61 +1589,358 @@ fn emit_connected_rail(
     }
 }
 
-/// A 45° ascending rail: the rails (and the bed) tilt from the low `-dir` edge
-/// (this cell's floor) up to the high `+dir` edge (one block higher), so a
-/// staircase of rails reads as a continuous slope and the cart rolls up/down it.
-/// `dir` is the up-slope horizontal direction `(dx, dz)`.
+// --- Track: steel rails on wooden sleepers (2026-12-15) -----------------------
+// Every piece is a solid bar (top and long sides, no bottom; end faces only
+// where the piece ends), wound outward for the back-face-culled opaque pass.
+// No bed: the ground shows between the sleepers. Spec 03 "Track meshing".
+/// Each of the two rails is offset ± this from the line's centre.
+const RAIL_GAP: f32 = 0.20;
+/// Segments in a quarter-circle bend (each rail segment is one bar).
+const ARC_STEPS: usize = 8;
+/// A sleeper's height from the floor (the rails sit on it).
+const SLEEPER_H: f32 = 0.06;
+/// Half a sleeper's length, across the line (0.80 long).
+const SLEEPER_HALF_LEN: f32 = 0.40;
+/// Half a sleeper's width, along the line (0.16 wide).
+const SLEEPER_HALF_W: f32 = 0.08;
+/// Sleeper centres along one block of line, as fractions of its length.
+const SLEEPER_AT: [f32; 3] = [1.0 / 6.0, 0.5, 5.0 / 6.0];
+/// A T's branch sleeper is dropped when its centre is this close to a through
+/// sleeper's.
+const SLEEPER_CLEAR: f32 = 0.2;
+/// A rail's height and half-width.
+const TRACK_RAIL_H: f32 = 0.07;
+const TRACK_RAIL_HW: f32 = 0.035;
+/// Pieces that overlap another (a branch's, a bend's middle sleeper, the
+/// crossing line's rails) sit this far off its height, so no two overlapping
+/// tops share a plane and flicker.
+const TRACK_NUDGE: f32 = 0.002;
+
+/// Which rows of a 16-row tile a bar's faces show (as 0..1 fractions): `top`
+/// on the top face (u along the bar), `side` on the sides and ends, the first
+/// value at the top edge.
+#[derive(Clone, Copy)]
+struct BarUv {
+    top: (f32, f32),
+    side: (f32, f32),
+}
+/// `blocks/rail_steel`: rows 0-5 the rail head, rows 6-15 the web and foot.
+const RAIL_UV: BarUv = BarUv { top: (0.0, 6.0 / 16.0), side: (6.0 / 16.0, 1.0) };
+/// `blocks/rail_sleeper`: rows 0-9 the sleeper's top, rows 10-15 its sides.
+const SLEEPER_UV: BarUv = BarUv { top: (0.0, 10.0 / 16.0), side: (10.0 / 16.0, 1.0) };
+
+/// A bar's cross-section at one end: bottom-left, bottom-right, top-right,
+/// top-left (left is `-s`). `p` is the bottom centre, `s` the unit across
+/// direction in XZ, `hw` the half-width, `h` the height. `rise` lifts the right
+/// side and drops the left (a section across a slope).
+fn bar_section(p: [f32; 3], s: [f32; 2], hw: f32, h: f32, rise: f32) -> [[f32; 3]; 4] {
+    let l = [p[0] - s[0] * hw, p[1] - rise, p[2] - s[1] * hw];
+    let r = [p[0] + s[0] * hw, p[1] + rise, p[2] + s[1] * hw];
+    [l, r, [r[0], r[1] + h, r[2]], [l[0], l[1] + h, l[2]]]
+}
+
+/// One face of a bar, wound so it faces away from the bar's `centre`.
+fn emit_bar_face(
+    c: [[f32; 3]; 4],
+    uv: [[f32; 2]; 4],
+    centre: glam::Vec3,
+    tex: u32,
+    light: (f32, f32),
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+) {
+    use glam::Vec3;
+    let p = c.map(Vec3::from);
+    let mut n = (p[1] - p[0]).cross(p[2] - p[0]);
+    let out = (p[0] + p[1] + p[2] + p[3]) * 0.25 - centre;
+    let flip = n.dot(out) < 0.0;
+    if flip {
+        n = -n;
+    }
+    let normal = n.normalize_or_zero().to_array();
+    let base = vertices.len() as u32;
+    for i in 0..4 {
+        vertices.push(Vertex { position: c[i], normal, tex_layer: tex, uv: uv[i], light: light.0, sky_light: light.1 });
+    }
+    if flip {
+        indices.extend([base, base + 2, base + 1, base, base + 3, base + 2]);
+    } else {
+        indices.extend([base, base + 1, base + 2, base, base + 2, base + 3]);
+    }
+}
+
+/// A solid bar between two cross-sections (`bar_section`): the top and the two
+/// long sides always, the end at `a` or `b` when `caps` says so, never the
+/// bottom. `u` runs along the bar from `a` to `b`.
 #[allow(clippy::too_many_arguments)]
-fn emit_ramp_rail(
+fn emit_bar(
+    a: [[f32; 3]; 4],
+    b: [[f32; 3]; 4],
+    u: (f32, f32),
+    caps: (bool, bool),
+    uv: BarUv,
+    tex: u32,
+    light: (f32, f32),
+    vertices: &mut Vec<Vertex>,
+    indices: &mut Vec<u32>,
+) {
+    let centre = a.iter().chain(b.iter()).map(|&p| glam::Vec3::from(p)).sum::<glam::Vec3>() / 8.0;
+    let [abl, abr, atr, atl] = a;
+    let [bbl, bbr, btr, btl] = b;
+    let (t0, t1) = uv.top;
+    let (s0, s1) = uv.side;
+    let mut face = |c: [[f32; 3]; 4], q: [[f32; 2]; 4]| emit_bar_face(c, q, centre, tex, light, vertices, indices);
+    face([atl, btl, btr, atr], [[u.0, t0], [u.1, t0], [u.1, t1], [u.0, t1]]);
+    let side = [[u.0, s0], [u.1, s0], [u.1, s1], [u.0, s1]];
+    face([atl, btl, bbl, abl], side);
+    face([atr, btr, bbr, abr], side);
+    let end = [[0.0, s0], [1.0, s0], [1.0, s1], [0.0, s1]];
+    if caps.0 {
+        face([atl, atr, abr, abl], end);
+    }
+    if caps.1 {
+        face([btl, btr, bbr, bbl], end);
+    }
+}
+
+/// One sleeper: centred at `c` (its bottom), long axis `along` (unit, XZ),
+/// bottom `drop` below the floor height in `c`.
+fn emit_sleeper(c: [f32; 3], along: [f32; 2], drop: f32, light: (f32, f32), vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>) {
+    let across = [-along[1], along[0]];
+    let y = c[1] - drop;
+    let end = |k: f32| [c[0] + along[0] * k, y, c[2] + along[1] * k];
+    emit_bar(
+        bar_section(end(-SLEEPER_HALF_LEN), across, SLEEPER_HALF_W, SLEEPER_H, 0.0),
+        bar_section(end(SLEEPER_HALF_LEN), across, SLEEPER_HALF_W, SLEEPER_H, 0.0),
+        (0.0, 1.0),
+        (true, true),
+        SLEEPER_UV,
+        block::TEX_RAIL_SLEEPER,
+        light,
+        vertices,
+        indices,
+    );
+}
+
+/// A straight line of track across the cell: N-S when `ns`, else W-E. Rails
+/// end with a face at the north/west edge when `caps.0`, the south/east edge
+/// when `caps.1`; they sit `lift` above the sleepers' tops. Its three sleepers
+/// only when `sleepers`.
+#[allow(clippy::too_many_arguments)]
+fn emit_track_line(
     bx: f32, by: f32, bz: f32,
-    dir: (i32, i32),
-    offsets: &[f32], hw: f32,
-    tex: u32, base_tex: Option<u32>, light: (f32, f32),
+    ns: bool,
+    caps: (bool, bool),
+    lift: f32,
+    sleepers: bool,
+    light: (f32, f32),
     vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
 ) {
-    let ylo = by + RAIL_Y;
-    let yhi = by + 1.0 + RAIL_Y;
-    // Height climbs from the low (-dir) edge to the high (+dir) edge — matching
-    // the flat rail at the bottom and the next step's rail at the top exactly.
-    let h_at = |x: f32, z: f32| -> f32 {
-        let frac = match dir {
-            (1, 0) => x,        // ascend east:  high at x=1
-            (-1, 0) => 1.0 - x, // ascend west:  high at x=0
-            (0, 1) => z,        // ascend south: high at z=1
-            _ => 1.0 - z,       // ascend north: high at z=0
-        };
-        ylo + frac * (yhi - ylo)
+    // `along` and `across` in XZ; a point at `t` along and `o` across.
+    let (along, across) = if ns { ([0.0, 1.0], [1.0, 0.0]) } else { ([1.0, 0.0], [0.0, 1.0]) };
+    let at = |t: f32, o: f32, y: f32| {
+        [
+            bx + 0.5 + along[0] * (t - 0.5) + across[0] * o,
+            y,
+            bz + 0.5 + along[1] * (t - 0.5) + across[1] * o,
+        ]
     };
-    // Sleeper bed, tilted, a touch below the rails.
-    if let Some(bt) = base_tex {
-        let drop = RAIL_Y - 0.03;
-        emit_flat_quad(
-            [
-                [bx, h_at(0.0, 0.0) - drop, bz],
-                [bx, h_at(0.0, 1.0) - drop, bz + 1.0],
-                [bx + 1.0, h_at(1.0, 1.0) - drop, bz + 1.0],
-                [bx + 1.0, h_at(1.0, 0.0) - drop, bz],
-            ],
-            bt, light, vertices, indices,
+    let ry = by + SLEEPER_H + lift;
+    for off in [-RAIL_GAP, RAIL_GAP] {
+        emit_bar(
+            bar_section(at(0.0, off, ry), across, TRACK_RAIL_HW, TRACK_RAIL_H, 0.0),
+            bar_section(at(1.0, off, ry), across, TRACK_RAIL_HW, TRACK_RAIL_H, 0.0),
+            (0.0, 1.0),
+            caps,
+            RAIL_UV,
+            block::TEX_RAIL_STEEL,
+            light,
+            vertices,
+            indices,
         );
     }
-    // Two rails running along the slope axis, tilted low -> high.
-    let along_x = dir.1 == 0;
-    for &off in offsets {
-        let c = 0.5 + off;
-        let (x0, z0, x1, z1) = if along_x {
-            (0.0, c - hw, 1.0, c + hw)
-        } else {
-            (c - hw, 0.0, c + hw, 1.0)
+    if sleepers {
+        for t in SLEEPER_AT {
+            emit_sleeper(at(t, 0.0, by), across, 0.0, light, vertices, indices);
+        }
+    }
+}
+
+/// The two rails of a quarter bend round the cell corner `(cx, cz)`, sweeping
+/// `a0`→`a1` degrees, `drop` below the straight rails.
+#[allow(clippy::too_many_arguments)]
+fn emit_track_arc_rails(
+    bx: f32, by: f32, bz: f32,
+    (cx, cz, a0, a1): (f32, f32, f32, f32),
+    drop: f32,
+    light: (f32, f32),
+    vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
+) {
+    let y = by + SLEEPER_H - drop;
+    for off in [-RAIL_GAP, RAIL_GAP] {
+        let r = 0.5 + off;
+        let section = |k: usize| {
+            let a = (a0 + (a1 - a0) * k as f32 / ARC_STEPS as f32).to_radians();
+            let radial = [a.cos(), a.sin()];
+            bar_section([bx + cx + r * radial[0], y, bz + cz + r * radial[1]], radial, TRACK_RAIL_HW, TRACK_RAIL_H, 0.0)
         };
-        emit_flat_quad(
-            [
-                [bx + x0, h_at(x0, z0), bz + z0],
-                [bx + x0, h_at(x0, z1), bz + z1],
-                [bx + x1, h_at(x1, z1), bz + z1],
-                [bx + x1, h_at(x1, z0), bz + z0],
-            ],
-            tex, light, vertices, indices,
+        for k in 0..ARC_STEPS {
+            let u = (k as f32 / ARC_STEPS as f32, (k + 1) as f32 / ARC_STEPS as f32);
+            emit_bar(section(k), section(k + 1), u, (false, false), RAIL_UV, block::TEX_RAIL_STEEL, light, vertices, indices);
+        }
+    }
+}
+
+/// A bend's sleepers, local to the cell: (centre x, centre z, long axis), at
+/// the straight's spacing along the arc's centre line, each turned to the arc's
+/// normal.
+fn arc_sleepers((cx, cz, a0, a1): (f32, f32, f32, f32)) -> [([f32; 2], [f32; 2]); 3] {
+    SLEEPER_AT.map(|f| {
+        let a = (a0 + (a1 - a0) * f).to_radians();
+        let radial = [a.cos(), a.sin()];
+        ([cx + 0.5 * radial[0], cz + 0.5 * radial[1]], radial)
+    })
+}
+
+/// Track (block 260) from its neighbour mask: steel rails on wooden sleepers.
+/// A straight or a line end is a straight line (rails capped where the line
+/// stops); a bend is an 8-segment arc per rail with three sleepers fanned along
+/// it; a T keeps its through line whole and curves the branch into both ends;
+/// a cross lays the N-S line's sleepers and runs the W-E rails over them.
+fn emit_track(
+    bx: f32, by: f32, bz: f32,
+    mask: u8,
+    light: (f32, f32),
+    vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
+) {
+    use crate::block_shape::{CONN_E, CONN_N, CONN_S, CONN_W};
+    let (n, s, w, e) = (mask & CONN_N != 0, mask & CONN_S != 0, mask & CONN_W != 0, mask & CONN_E != 0);
+    let count = [n, s, w, e].iter().filter(|b| **b).count();
+    let sleeper_at = |p: [f32; 2], along: [f32; 2], drop: f32, v: &mut Vec<Vertex>, i: &mut Vec<u32>| {
+        emit_sleeper([bx + p[0], by, bz + p[1]], along, drop, light, v, i);
+    };
+
+    if let Some(arc) = bend_arc(n, s, w, e) {
+        emit_track_arc_rails(bx, by, bz, arc, 0.0, light, vertices, indices);
+        // Neighbouring bend sleepers overlap near the inner rail: the middle
+        // one sits a nudge lower so their tops never share a plane. The edge
+        // sleepers' inner ends reach a little over the cell edge, into a
+        // neighbouring bend's (a loop of four): those sit two nudges lower in
+        // every other cell, so the two never share a plane either.
+        let checker = ((bx + bz) as i64).rem_euclid(2) as f32;
+        for (k, (p, along)) in arc_sleepers(arc).into_iter().enumerate() {
+            let drop = if k == 1 { TRACK_NUDGE } else { checker * 2.0 * TRACK_NUDGE };
+            sleeper_at(p, along, drop, vertices, indices);
+        }
+        return;
+    }
+
+    match count {
+        // A lone track or a line end: a straight, the rails capped where the
+        // line stops. A single W/E neighbour runs W-E; otherwise N-S.
+        0 | 1 => {
+            let ns = !(w || e);
+            let caps = if ns { (!n, !s) } else { (!w, !e) };
+            emit_track_line(bx, by, bz, ns, caps, 0.0, true, light, vertices, indices);
+        }
+        // A T: the through line whole, the branch curving into both of its
+        // ends, a nudge lower. A branch sleeper is dropped where it would sit on
+        // a through sleeper; two branch sleepers that meet become one, between
+        // them.
+        3 => {
+            let straight_ns = n && s;
+            emit_track_line(bx, by, bz, straight_ns, (false, false), 0.0, true, light, vertices, indices);
+            let through: Vec<[f32; 2]> = SLEEPER_AT
+                .iter()
+                .map(|&t| if straight_ns { [0.5, t] } else { [t, 0.5] })
+                .collect();
+            let near = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]) < SLEEPER_CLEAR;
+            let mut branch: Vec<([f32; 2], [f32; 2])> = Vec::new();
+            for arc in t_branch_arcs(straight_ns, n, e) {
+                emit_track_arc_rails(bx, by, bz, arc, TRACK_NUDGE, light, vertices, indices);
+                for (p, along) in arc_sleepers(arc) {
+                    if through.iter().any(|&q| near(p, q)) {
+                        continue;
+                    }
+                    if let Some(kept) = branch.iter_mut().find(|(q, _)| near(p, *q)) {
+                        // Merge: the midpoint, the mean of the two long axes
+                        // (taken as lines, so a reversed axis still averages).
+                        let sign = if kept.1[0] * along[0] + kept.1[1] * along[1] < 0.0 { -1.0 } else { 1.0 };
+                        let m = [kept.1[0] + sign * along[0], kept.1[1] + sign * along[1]];
+                        let len = m[0].hypot(m[1]).max(f32::EPSILON);
+                        *kept = ([(kept.0[0] + p[0]) * 0.5, (kept.0[1] + p[1]) * 0.5], [m[0] / len, m[1] / len]);
+                    } else {
+                        branch.push((p, along));
+                    }
+                }
+            }
+            for (p, along) in branch {
+                sleeper_at(p, along, TRACK_NUDGE, vertices, indices);
+            }
+        }
+        // A cross: the N-S line with its sleepers, the W-E rails riding over
+        // them a nudge higher (a level crossing). A straight (two opposite
+        // neighbours) is the same line alone.
+        _ => {
+            emit_track_line(bx, by, bz, n || s, (false, false), 0.0, true, light, vertices, indices);
+            if count == 4 {
+                emit_track_line(bx, by, bz, false, (false, false), TRACK_NUDGE, false, light, vertices, indices);
+            }
+        }
+    }
+}
+
+/// A 45° ascending track: rails and sleepers rise from the low `-dir` edge
+/// (this cell's floor) to the high `+dir` edge (one block higher), so the rails
+/// meet the flat rail at the bottom and the next step's rail at the top
+/// exactly. Each piece keeps its upright height on the slope (a sheared bar),
+/// three sleepers tilted with it. `cap_low` ends the rails at the low edge
+/// (no track there). `dir` is the up-slope direction `(dx, dz)`.
+#[allow(clippy::too_many_arguments)]
+fn emit_track_ramp(
+    bx: f32, by: f32, bz: f32,
+    dir: (i32, i32),
+    cap_low: bool,
+    light: (f32, f32),
+    vertices: &mut Vec<Vertex>, indices: &mut Vec<u32>,
+) {
+    let along = [dir.0 as f32, dir.1 as f32];
+    let across = [-along[1], along[0]];
+    // A point `t` up the slope (0 the low edge, 1 the high one), `o` across,
+    // `y` above the slope's floor line.
+    let at = |t: f32, o: f32, y: f32| {
+        [
+            bx + 0.5 + along[0] * (t - 0.5) + across[0] * o,
+            by + t + y,
+            bz + 0.5 + along[1] * (t - 0.5) + across[1] * o,
+        ]
+    };
+    for off in [-RAIL_GAP, RAIL_GAP] {
+        emit_bar(
+            bar_section(at(0.0, off, SLEEPER_H), across, TRACK_RAIL_HW, TRACK_RAIL_H, 0.0),
+            bar_section(at(1.0, off, SLEEPER_H), across, TRACK_RAIL_HW, TRACK_RAIL_H, 0.0),
+            (0.0, 1.0),
+            (cap_low, false),
+            RAIL_UV,
+            block::TEX_RAIL_STEEL,
+            light,
+            vertices,
+            indices,
+        );
+    }
+    // Sleepers run across the slope; their width climbs with it (`rise`).
+    for t in SLEEPER_AT {
+        let end = |k: f32| at(t, k, 0.0);
+        emit_bar(
+            bar_section(end(-SLEEPER_HALF_LEN), along, SLEEPER_HALF_W, SLEEPER_H, SLEEPER_HALF_W),
+            bar_section(end(SLEEPER_HALF_LEN), along, SLEEPER_HALF_W, SLEEPER_H, SLEEPER_HALF_W),
+            (0.0, 1.0),
+            (true, true),
+            SLEEPER_UV,
+            block::TEX_RAIL_SLEEPER,
+            light,
+            vertices,
+            indices,
         );
     }
 }
@@ -3164,29 +3443,150 @@ mod tests {
     }
 
     #[test]
-    fn connected_rail_geometry_scales_with_connections() {
-        // Straight (N+S) draws bars; a corner (N+E) draws a curved ribbon
-        // (tessellated finer than a straight bar for a smooth bend); a cross
-        // (N+S+E+W) draws more bar geometry than a straight. All non-empty.
+    fn connected_cable_geometry_scales_with_connections() {
+        // Cables keep the flat wire: a straight (N+S) is two double-sided arm
+        // quads, a bend eight ribbon quads, a cross four arms, a T the through
+        // bar plus two branch ribbons. Pinned so the track's new look never
+        // changes a cable.
         use crate::block_shape::{CONN_E, CONN_N, CONN_S, CONN_W};
         let count = |mask: u8, offsets: &[f32]| {
             let (mut v, mut i) = (Vec::new(), Vec::new());
-            super::emit_connected_rail(0.0, 0.0, 0.0, mask, offsets, 0.045, 0, None, (0.0, 1.0), &mut v, &mut i);
+            super::emit_connected_rail(0.0, 0.0, 0.0, mask, offsets, 0.07, 0, (0.0, 1.0), &mut v, &mut i);
+            assert_eq!(i.len(), v.len() * 3, "every wire quad is double-sided");
+            assert!(v.iter().all(|p| p.position[1] == super::RAIL_Y && p.normal == [0.0, 1.0, 0.0]), "flat at RAIL_Y");
             v.len()
         };
-        let straight = count(CONN_N | CONN_S, &[-0.2, 0.2]);
-        let corner = count(CONN_N | CONN_E, &[-0.2, 0.2]);
-        let cross = count(CONN_N | CONN_S | CONN_E | CONN_W, &[-0.2, 0.2]);
-        assert!(straight > 0 && corner > 0 && cross > 0, "all shapes emit geometry");
-        assert!(corner > straight, "curved corner has more quads than a straight");
-        assert!(cross > straight, "cross draws more bar geometry than a straight");
-        // T-junction (N+S+E) = the straight through-line PLUS two curved branch
-        // arcs, so it has far more geometry than a plain straight.
-        let t_junction = count(CONN_N | CONN_S | CONN_E, &[-0.2, 0.2]);
-        assert!(t_junction > straight, "T-junction adds curved branch arcs");
-        // Cable (single wire) emits fewer verts than track (two rails) for the same shape.
-        let cable_straight = count(CONN_N | CONN_S, &[0.0]);
-        assert!(cable_straight < straight, "one wire < two rails");
+        let wire = &[0.0];
+        assert_eq!(count(CONN_N | CONN_S, wire), 2 * 4, "straight: two arms");
+        assert_eq!(count(CONN_N | CONN_E, wire), 8 * 4, "bend: an 8-quad ribbon");
+        assert_eq!(count(CONN_N | CONN_S | CONN_E | CONN_W, wire), 4 * 4, "cross: four arms");
+        assert_eq!(count(CONN_N | CONN_S | CONN_E, wire), (1 + 2 * 8) * 4, "T: through bar + two ribbons");
+        assert_eq!(count(0, wire), 4, "lone: one full bar");
+        assert_eq!(count(CONN_E, wire), 4, "end: one full bar");
+        // Two offsets draw two wires.
+        assert_eq!(count(CONN_N | CONN_S, &[-0.2, 0.2]), 2 * count(CONN_N | CONN_S, wire));
+    }
+
+    /// The opaque triangles track emits for one cell of `mask`.
+    fn track_tris(mask: u8) -> (Vec<super::Vertex>, Vec<u32>) {
+        let (mut v, mut i) = (Vec::new(), Vec::new());
+        super::emit_track(0.0, 0.0, 0.0, mask, (0.0, 1.0), &mut v, &mut i);
+        (v, i)
+    }
+
+    #[test]
+    fn track_is_rails_on_sleepers_with_no_bed() {
+        use crate::block_shape::{CONN_N, CONN_S};
+        let (v, i) = track_tris(CONN_N | CONN_S);
+        // 3 sleepers x (top + 4 sides) + 2 rails x (top + 2 long sides), single-sided.
+        assert_eq!(i.len() / 3, (3 * 5 + 2 * 3) * 2, "a straight: 42 triangles");
+        assert_eq!(v.len(), (3 * 5 + 2 * 3) * 4);
+        let layers: std::collections::BTreeSet<u32> = v.iter().map(|p| p.tex_layer).collect();
+        assert_eq!(layers, std::collections::BTreeSet::from([block::TEX_RAIL_SLEEPER, block::TEX_RAIL_STEEL]), "no bed layer");
+        let ys = |layer: u32| {
+            let it = v.iter().filter(|p| p.tex_layer == layer).map(|p| p.position[1]);
+            (it.clone().fold(f32::MAX, f32::min), it.fold(f32::MIN, f32::max))
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 1e-5;
+        let (lo, hi) = ys(block::TEX_RAIL_SLEEPER);
+        assert!(close(lo, 0.0) && close(hi, super::SLEEPER_H), "sleepers stand 0.06 from the floor: {lo}..{hi}");
+        let (lo, hi) = ys(block::TEX_RAIL_STEEL);
+        assert!(close(lo, 0.06) && close(hi, 0.13), "rails sit on the sleepers, 0.07 high: {lo}..{hi}");
+        // Rails 0.07 wide at x = 0.5 ± 0.2; sleepers 0.8 long across, 0.16 wide along.
+        let xs: Vec<f32> = v.iter().filter(|p| p.tex_layer == block::TEX_RAIL_STEEL).map(|p| p.position[0]).collect();
+        for want in [0.265, 0.335, 0.665, 0.735] {
+            assert!(xs.iter().any(|&x| close(x, want)), "a rail edge at x = {want}");
+        }
+        assert!(xs.iter().all(|&x| [0.265, 0.335, 0.665, 0.735].iter().any(|&w| close(x, w))));
+        let sl: Vec<[f32; 3]> = v.iter().filter(|p| p.tex_layer == block::TEX_RAIL_SLEEPER).map(|p| p.position).collect();
+        assert!(sl.iter().all(|p| close(p[0], 0.1) || close(p[0], 0.9)), "sleepers run x 0.1..0.9");
+        for c in super::SLEEPER_AT {
+            assert!(sl.iter().any(|p| close(p[2], c - 0.08)) && sl.iter().any(|p| close(p[2], c + 0.08)), "a sleeper at z = {c}");
+        }
+    }
+
+    #[test]
+    fn track_faces_point_outward_for_the_culled_pass() {
+        // The opaque pass culls back faces: every triangle's winding must agree
+        // with its normal, and no face points down (no bottoms).
+        let check = |v: &[super::Vertex], i: &[u32], what: &str| {
+            for t in i.chunks(3) {
+                let p = |k: usize| glam::Vec3::from(v[t[k] as usize].position);
+                let n = glam::Vec3::from(v[t[0] as usize].normal);
+                let w = (p(1) - p(0)).cross(p(2) - p(0));
+                assert!(w.dot(n) > 0.0, "{what}: a triangle is wound against its normal");
+                assert!(n.y > -0.01, "{what}: no bottom faces");
+            }
+        };
+        for mask in 0..16u8 {
+            let (v, i) = track_tris(mask);
+            check(&v, &i, &format!("mask {mask}"));
+        }
+        for dir in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for cap in [false, true] {
+                let (mut v, mut i) = (Vec::new(), Vec::new());
+                super::emit_track_ramp(0.0, 0.0, 0.0, dir, cap, (0.0, 1.0), &mut v, &mut i);
+                check(&v, &i, &format!("ramp {dir:?}"));
+                // The rails meet the flat rail at the low edge and the next step's at the high one.
+                let rail = v.iter().filter(|p| p.tex_layer == block::TEX_RAIL_STEEL);
+                let lo = rail.clone().map(|p| p.position[1]).fold(f32::MAX, f32::min);
+                let hi = rail.map(|p| p.position[1]).fold(f32::MIN, f32::max);
+                assert!((lo - 0.06).abs() < 1e-5 && (hi - 1.13).abs() < 1e-5, "ramp rails {lo}..{hi}");
+            }
+        }
+    }
+
+    #[test]
+    fn track_shapes_join_and_end_where_they_should() {
+        use crate::block_shape::{CONN_E, CONN_N, CONN_S, CONN_W};
+        let tris = |mask: u8| track_tris(mask).1.len() / 3;
+        let sleepers = |mask: u8| {
+            let (v, _) = track_tris(mask);
+            v.iter().filter(|p| p.tex_layer == block::TEX_RAIL_SLEEPER).count() / (5 * 4)
+        };
+        let straight = tris(CONN_N | CONN_S);
+        // A line end caps its rails (two more faces); a lone piece both ends.
+        assert_eq!(tris(CONN_N), straight + 2 * 2);
+        assert_eq!(tris(CONN_E), straight + 2 * 2);
+        assert_eq!(tris(0), straight + 4 * 2);
+        // Bends: 8 segments x 3 faces per rail, three sleepers.
+        for bend in [CONN_N | CONN_E, CONN_N | CONN_W, CONN_S | CONN_E, CONN_S | CONN_W] {
+            assert_eq!(tris(bend), (2 * 8 * 3 + 3 * 5) * 2, "bend {bend}");
+            assert_eq!(sleepers(bend), 3);
+        }
+        // A T: the through line's three sleepers plus the branch's that stay
+        // clear of them; a cross: the N-S line's three only.
+        for t in [CONN_N | CONN_S | CONN_E, CONN_N | CONN_S | CONN_W, CONN_W | CONN_E | CONN_N, CONN_W | CONN_E | CONN_S] {
+            let n = sleepers(t);
+            assert!((4..=6).contains(&n), "T {t}: {n} sleepers");
+            assert!(tris(t) >= straight + 2 * 2 * 8 * 3 * 2, "T {t}: the through line and two branch arcs");
+        }
+        assert_eq!(sleepers(CONN_N | CONN_S | CONN_E | CONN_W), 3);
+        assert_eq!(tris(CONN_N | CONN_S | CONN_E | CONN_W), straight + 2 * 3 * 2, "cross: two more rails");
+        // Bends stay inside the cell, but for the inner ends of the two edge
+        // sleepers, which reach a little over the edge near the inside corner.
+        for bend in [CONN_N | CONN_E, CONN_N | CONN_W, CONN_S | CONN_E, CONN_S | CONN_W] {
+            let (v, _) = track_tris(bend);
+            let inside = |c: f32| (-0.06..=1.06).contains(&c);
+            assert!(v.iter().all(|p| inside(p.position[0]) && inside(p.position[2])), "bend {bend}");
+            let mut rails = v.iter().filter(|p| p.tex_layer == block::TEX_RAIL_STEEL);
+            assert!(rails.all(|p| (-1e-4..=1.0001).contains(&p.position[0]) && (-1e-4..=1.0001).contains(&p.position[2])));
+        }
+    }
+
+    #[test]
+    fn a_straight_run_costs_42_triangles_a_block() {
+        // Sixteen blocks of straight track in a chunk: 42 triangles a block
+        // (the flat look drew 20: a double-sided bed and four double-sided arms),
+        // plus the two capped ends.
+        let reg = BlockRegistry::new();
+        let mut w = World::new();
+        for z in 0..16 {
+            w.set_block(4, 2, z, crate::rail::TRACK);
+        }
+        let m = build_chunk_meshes(0, 0, 0, &w, &reg);
+        let tris = m.opaque.indices.len() / 3 + m.transparent.indices.len() / 3 + m.cutout.indices.len() / 3;
+        assert_eq!(tris, 16 * 42 + 2 * 2 * 2, "16 blocks, the rails capped at both ends");
     }
 
     #[test]

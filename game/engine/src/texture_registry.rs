@@ -317,12 +317,11 @@ const TEXTURE_KEYS: &[&str] = &[
     "blocks/dark_oak_log_side", "blocks/dark_oak_log_top", "blocks/dark_oak_planks",
     // Satoshi the founder-sage (441..=443) — hooded head + glow trim.
     "entity/satoshi/head_front", "entity/satoshi/head_side", "entity/satoshi/trim",
-    // Rail auto-connect (2026-07-02) — east-west rail (444, lock-step with
-    // generate_textures / TEX_TRACK_EW).
-    "blocks/track_ew",
+    // Track sleepers (444, lock-step with generate_textures / TEX_RAIL_SLEEPER).
+    "blocks/rail_sleeper",
     // Rail/cable v2 solid metal layers (445..=447), lock-step with generate_textures.
     "blocks/rail_steel", "blocks/cable_copper", "blocks/cable_copper_lit",
-    // Rail sleeper/ballast bed (448), lock-step with generate_textures.
+    // The old track bed (448, no longer drawn), lock-step with generate_textures.
     "blocks/rail_base",
     // Fire (449), lock-step with generate_textures / TEX_FIRE.
     "blocks/fire",
@@ -1347,6 +1346,7 @@ mod tests {
             ("blocks/chest_top", block::TEX_CHEST_TOP),         // 180
             ("overlay/crack_0", block::TEX_CRACK_BASE),         // 207
             ("blocks/copper_chest_top", block::TEX_COPPER_CHEST_TOP), // 377
+            ("blocks/track", block::TEX_TRACK),                 // 373
             ("blocks/cable", block::TEX_CABLE),                 // 385
             ("blocks/motion_sensor", block::TEX_MOTION_SENSOR), // 399
             // #130 — per-species leaf layers, the new high boundary (421..=425).
@@ -1370,7 +1370,10 @@ mod tests {
             ("blocks/acacia_planks", block::TEX_ACACIA_PLANKS),       // 437
             ("blocks/dark_oak_log_side", block::TEX_DARK_OAK_LOG_SIDE), // 438
             ("blocks/dark_oak_log_top", block::TEX_DARK_OAK_LOG_TOP),   // 439
-            ("blocks/dark_oak_planks", block::TEX_DARK_OAK_PLANKS),   // 440 (high boundary)
+            ("blocks/dark_oak_planks", block::TEX_DARK_OAK_PLANKS),   // 440
+            // Track: sleepers and rails (the meshed track draws these two).
+            ("blocks/rail_sleeper", block::TEX_RAIL_SLEEPER),   // 444
+            ("blocks/rail_steel", block::TEX_RAIL_STEEL),       // 445
         ];
         for (key, idx) in pairs {
             assert_eq!(

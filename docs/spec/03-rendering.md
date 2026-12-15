@@ -576,8 +576,9 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
   and cool shade at the same noon luminance, golden at dawn and dusk (§4.7), and a height
   haze that fades far low ground sooner than far peaks, outdoors only (§5.5).
 - **Judging changes:** the fixed picture set (`game_harness_look_shots`: Millrace start, a
-  gorge stream, a forest edge, a torch-lit cave, a village at dusk, the Railway Station, at
-  Potato and High) is shot before and after every look change.
+  gorge stream, a forest edge, a torch-lit cave, a village at dusk, the Railway Station, a
+  track yard with every track shape, at Potato and High) is shot before and after every look
+  change.
 
 ### 3.4 Animated Textures
 
@@ -1306,6 +1307,52 @@ slabs of different facing stay distinct. First shapes: `STONE_SLAB`, `STONE_STAI
   items show only on the read-on-look HUD. The framed item is read from
   `World::item_frame_at` in the mesh pass. Sign text is likewise HUD-on-look for now (baked
   in-world glyph text is later polish).
+
+#### 5.4.0a Track meshing — steel rails on wooden sleepers (2026-12-15)
+
+Track (block 260) and the two cables (268, 269) are the `Flat` render class: the mesher works
+out each cell's shape from its four same-level neighbours (`rail::neighbour_link_mask`) and
+draws it per cell in `emit_non_solid_blocks`. Nothing is stored: a neighbour's change remeshes
+the cell. The owner asked (2026-12-15) for track that reads as steel on sleepers, with every
+bend, T and crossroads joining. Visual only: rail logic, carts, physics, the raycast slab,
+block ids, meta, save and protocol are unchanged.
+
+- **Cables** keep the flat look (`emit_connected_rail`): double-sided quads 0.07 above the
+  floor, a 0.14-wide wire, an 8-quad ribbon round a bend, a solid copper layer (446, lit 447).
+  A test pins their quad counts so the track's look never changes a cable.
+- **Track** (`emit_track`, `emit_track_ramp` in `mesh.rs`) has no bed: the ground shows
+  between the sleepers. Every piece is a solid bar with its top and long sides (no bottom; an
+  end face only where the piece ends), wound outward for the back-face-culled opaque pass, lit
+  with the cell's `(block, sky)` like the flat rails were.
+  - **Sleepers:** 0.06 high from the floor, 0.80 long across the line, 0.16 wide along it,
+    three a block (centres at 1/6, 1/2 and 5/6 along). Layer 444 `blocks/rail_sleeper`:
+    rows 0-9 on the top (u along the sleeper's length), rows 10-15 on the sides.
+  - **Rails:** on the sleepers (bottom 0.06, 0.07 high, 0.07 wide), centred 0.20 each side of
+    the line. Layer 445 `blocks/rail_steel`: rows 0-5 on the top (u along the rail), rows
+    6-15 on the sides.
+  - **Shapes:** a straight or a line end is a straight line, its rails capped where the line
+    stops (a lone track at both ends). A bend (two perpendicular neighbours) is an 8-segment
+    arc per rail round the shared cell corner, with three sleepers at the same fractions of
+    the arc, each turned to its normal; the middle one sits 0.002 lower so overlapping tops
+    never share a plane. A T keeps its through line whole and curves the branch into both of
+    its ends (the bends' arcs), branch pieces 0.002 lower; a branch sleeper whose centre is
+    within 0.2 of a through sleeper's is dropped, and two branch sleepers that close merge
+    into one between them (their mean direction). A crossroads lays the N-S line's sleepers
+    only and runs the W-E rails over them, 0.002 higher (a level crossing).
+  - **Ramp** (one track one block up and over, `rail::rail_ascend_dir`): the same sizes on a
+    45 degree slope, every piece keeping its upright height (a sheared bar), so its rails meet
+    the flat rail at the low edge and the next step's at the high edge exactly. Three sleepers
+    tilt with the slope. The low end is capped only where no track meets it.
+  - **Cost:** a straight is 42 triangles a block (the flat look drew 20: a double-sided bed
+    and four double-sided arms); a bend is 126.
+- **Tiles:** the built-in look draws `blocks/rail_steel`, `blocks/rail_sleeper` and
+  `blocks/track` (373, the item icon) from `assets/look/blocks/` (§3.3a). The classic look's
+  444 is plain dark-brown wood (`texture_gen::gen_rail_sleeper`) and its 445 a flat steel
+  grey; 373 stays `gen_track`. Layer 448 (`blocks/rail_base`, the old bed) is no longer
+  drawn and stays so later layers keep their indices.
+- **Picture set:** `track-yard` (every shape on a levelled 24 x 24 patch of seed 42, from 10
+  blocks up at 45 degrees) and `track-yard-close` (2.5 blocks up along a line into the
+  crossroads) in `game_harness_look_shots`.
 
 #### 5.4.1 Micro-models — the first concrete LOD consumer (IMPLEMENTED, owner-inbox #18, 2026-06-03)
 
