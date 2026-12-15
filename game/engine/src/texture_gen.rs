@@ -692,6 +692,15 @@ pub fn generate_textures() -> Vec<Vec<u8>> {
     // layer under the 512 floor. The Feast Marker and the sides reuse layers.
     textures.push(gen_feast_table()); // 511: TEX_FEAST_TABLE
 
+    // Layers 48-63 — the ore overlays (`look_art::ORE_OVERLAYS`). Procedurally each is
+    // the whole opaque ore tile, so the classic look draws the plain ore (rotated);
+    // the built-in look replaces them with transparent nuggets over the stone.
+    for &(ore, first) in crate::look_art::ORE_OVERLAYS {
+        for i in 0..crate::look_art::ORE_OVERLAY_COUNT {
+            textures[(first + i) as usize] = textures[ore as usize].clone();
+        }
+    }
+
     textures
 }
 

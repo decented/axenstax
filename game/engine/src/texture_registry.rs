@@ -114,11 +114,13 @@ static TEXTURE_KEYS: &[&str] = &[
     // 41-47 — sheep
     "entity/sheep/head_front", "entity/sheep/head_side", "entity/sheep/head_top",
     "entity/sheep/body_side", "entity/sheep/body_top", "entity/sheep/body_end", "entity/sheep/leg",
-    // 48-66 — retired fillers
-    "_retired/48", "_retired/49", "_retired/50", "_retired/51", "_retired/52", "_retired/53",
-    "_retired/54", "_retired/55", "_retired/56", "_retired/57", "_retired/58", "_retired/59",
-    "_retired/60", "_retired/61", "_retired/62", "_retired/63", "_retired/64", "_retired/65",
-    "_retired/66",
+    // 48-63 — ore overlays, four per ore (`look_art::ORE_OVERLAYS`); 64-66 retired fillers
+    "blocks/coal_ore_overlay_1", "blocks/coal_ore_overlay_2", "blocks/coal_ore_overlay_3",
+    "blocks/coal_ore_overlay_4", "blocks/iron_ore_overlay_1", "blocks/iron_ore_overlay_2",
+    "blocks/iron_ore_overlay_3", "blocks/iron_ore_overlay_4", "blocks/copper_ore_overlay_1",
+    "blocks/copper_ore_overlay_2", "blocks/copper_ore_overlay_3", "blocks/copper_ore_overlay_4",
+    "blocks/diamond_ore_overlay_1", "blocks/diamond_ore_overlay_2", "blocks/diamond_ore_overlay_3",
+    "blocks/diamond_ore_overlay_4", "_retired/64", "_retired/65", "_retired/66",
     // 67-83 — item drops (72, 78 retired)
     "item/stick", "item/leather", "item/feather", "item/wool", "item/bone", "_retired/72",
     "item/raw_beef", "item/raw_porkchop", "item/raw_chicken", "item/raw_mutton", "item/string",

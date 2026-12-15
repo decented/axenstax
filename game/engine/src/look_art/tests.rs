@@ -68,3 +68,26 @@ fn the_built_in_look_replaces_every_tile_and_classic_none() {
     let grass = texture_index("blocks/grass_top").unwrap() as usize;
     assert_ne!(look[grass], procedural[grass]);
 }
+
+#[test]
+fn ore_overlays_are_the_named_keys_and_the_shader_agrees() {
+    let src = include_str!("../shader.wgsl");
+    for (&(ore, first), name) in ORE_OVERLAYS.iter().zip(["coal", "iron", "copper", "diamond"]) {
+        for i in 0..ORE_OVERLAY_COUNT {
+            let key = format!("blocks/{name}_ore_overlay_{}", i + 1);
+            assert_eq!(texture_index(&key), Some(first + i), "{key}");
+        }
+        let line = format!("case {ore}: {{ return {first}; }}");
+        assert!(src.contains(&line), "shader.wgsl is missing `{line}`");
+    }
+}
+
+#[test]
+fn procedural_ore_overlays_copy_the_ore_so_classic_still_shows_ore() {
+    let layers = crate::texture_gen::generate_textures();
+    for &(ore, first) in ORE_OVERLAYS {
+        for i in 0..ORE_OVERLAY_COUNT {
+            assert_eq!(layers[(first + i) as usize], layers[ore as usize]);
+        }
+    }
+}

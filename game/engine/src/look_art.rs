@@ -29,13 +29,25 @@ pub const TILES: &[(&str, &[u8])] = &[
     ("blocks/birch_planks", include_bytes!("../assets/look/blocks/birch_planks.png")),
     ("blocks/buttercup", include_bytes!("../assets/look/blocks/buttercup.png")),
     ("blocks/coal_ore", include_bytes!("../assets/look/blocks/coal_ore.png")),
+    ("blocks/coal_ore_overlay_1", include_bytes!("../assets/look/blocks/coal_ore_overlay_1.png")),
+    ("blocks/coal_ore_overlay_2", include_bytes!("../assets/look/blocks/coal_ore_overlay_2.png")),
+    ("blocks/coal_ore_overlay_3", include_bytes!("../assets/look/blocks/coal_ore_overlay_3.png")),
+    ("blocks/coal_ore_overlay_4", include_bytes!("../assets/look/blocks/coal_ore_overlay_4.png")),
     ("blocks/cobblestone", include_bytes!("../assets/look/blocks/cobblestone.png")),
     ("blocks/copper_ore", include_bytes!("../assets/look/blocks/copper_ore.png")),
+    ("blocks/copper_ore_overlay_1", include_bytes!("../assets/look/blocks/copper_ore_overlay_1.png")),
+    ("blocks/copper_ore_overlay_2", include_bytes!("../assets/look/blocks/copper_ore_overlay_2.png")),
+    ("blocks/copper_ore_overlay_3", include_bytes!("../assets/look/blocks/copper_ore_overlay_3.png")),
+    ("blocks/copper_ore_overlay_4", include_bytes!("../assets/look/blocks/copper_ore_overlay_4.png")),
     ("blocks/cornflower", include_bytes!("../assets/look/blocks/cornflower.png")),
     ("blocks/dark_oak_leaves", include_bytes!("../assets/look/blocks/dark_oak_leaves.png")),
     ("blocks/dark_oak_log_side", include_bytes!("../assets/look/blocks/dark_oak_log_side.png")),
     ("blocks/dark_oak_log_top", include_bytes!("../assets/look/blocks/dark_oak_log_top.png")),
     ("blocks/diamond_ore", include_bytes!("../assets/look/blocks/diamond_ore.png")),
+    ("blocks/diamond_ore_overlay_1", include_bytes!("../assets/look/blocks/diamond_ore_overlay_1.png")),
+    ("blocks/diamond_ore_overlay_2", include_bytes!("../assets/look/blocks/diamond_ore_overlay_2.png")),
+    ("blocks/diamond_ore_overlay_3", include_bytes!("../assets/look/blocks/diamond_ore_overlay_3.png")),
+    ("blocks/diamond_ore_overlay_4", include_bytes!("../assets/look/blocks/diamond_ore_overlay_4.png")),
     ("blocks/dirt", include_bytes!("../assets/look/blocks/dirt.png")),
     ("blocks/dirt_b", include_bytes!("../assets/look/blocks/dirt_b.png")),
     ("blocks/dirt_c", include_bytes!("../assets/look/blocks/dirt_c.png")),
@@ -47,6 +59,10 @@ pub const TILES: &[(&str, &[u8])] = &[
     ("blocks/grass_top_d", include_bytes!("../assets/look/blocks/grass_top_d.png")),
     ("blocks/gravel", include_bytes!("../assets/look/blocks/gravel.png")),
     ("blocks/iron_ore", include_bytes!("../assets/look/blocks/iron_ore.png")),
+    ("blocks/iron_ore_overlay_1", include_bytes!("../assets/look/blocks/iron_ore_overlay_1.png")),
+    ("blocks/iron_ore_overlay_2", include_bytes!("../assets/look/blocks/iron_ore_overlay_2.png")),
+    ("blocks/iron_ore_overlay_3", include_bytes!("../assets/look/blocks/iron_ore_overlay_3.png")),
+    ("blocks/iron_ore_overlay_4", include_bytes!("../assets/look/blocks/iron_ore_overlay_4.png")),
     ("blocks/jungle_leaves", include_bytes!("../assets/look/blocks/jungle_leaves.png")),
     ("blocks/jungle_log_side", include_bytes!("../assets/look/blocks/jungle_log_side.png")),
     ("blocks/jungle_log_top", include_bytes!("../assets/look/blocks/jungle_log_top.png")),
@@ -81,6 +97,19 @@ pub const VARIANTS: &[(u32, &[u32])] = &[
     (crate::block::TEX_DIRT, &[26, 27]),
     (crate::block::TEX_STONE, &[28, 29]),
 ];
+
+/// Ore overlays: (ore layer, first of its four overlay layers). The shader draws the
+/// cell's stone variant, then one of the four overlays (by the cell hash) turned by a
+/// quarter turn (also by the hash). The ore's own layer stays a whole tile for items,
+/// icons and the map. Mirrored in `shader.wgsl` (`ore_overlay_first`).
+pub const ORE_OVERLAYS: &[(u32, u32)] = &[
+    (crate::block::TEX_COAL_ORE, 48),
+    (crate::block::TEX_IRON_ORE, 52),
+    (crate::block::TEX_COPPER_ORE, 56),
+    (crate::block::TEX_DIAMOND_ORE, 60),
+];
+/// Overlays per ore.
+pub const ORE_OVERLAY_COUNT: u32 = 4;
 
 thread_local! {
     static CLASSIC: Cell<bool> = const { Cell::new(false) };
