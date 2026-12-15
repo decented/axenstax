@@ -882,11 +882,11 @@ fn chest_break_drops_all_contents_via_cleanup() {
 }
 
 #[test]
-fn flower_micro_model_survives_save_load() {
-    // Owner-inbox #18 — a flower's block id round-trips through save/load (it's a
-    // normal block; the micro_registry is NOT persisted), and after reload it still
-    // renders as a 3D micro-model once the world re-registers the built-ins (as
-    // world init does). Locks the render-only-override + register-on-load contract.
+fn flower_survives_save_load_as_a_plain_plant() {
+    // A flower's block id round-trips through save/load (it's a normal block; the
+    // micro_registry is NOT persisted). The wild flowers were micro-models from
+    // June to December 2026 and are plain cross plants again: a world saved with
+    // one loads and draws it as a plant billboard, with no model registered.
     let name = "__test_flower_micro_roundtrip__";
     scrub(name);
     let registry = crate::block::BlockRegistry::new();
@@ -908,12 +908,9 @@ fn flower_micro_model_survives_save_load() {
     loaded.load_bundled_micro_models(&registry);
     // (2,64,2) lives in chunk (0,4,0).
     let meshes = crate::mesh::build_chunk_meshes(0, 4, 0, &loaded, &registry);
-    assert_eq!(
-        meshes.micro_instances.len(),
-        1,
-        "reloaded flower must still render as a micro-model"
-    );
-    assert_eq!(meshes.micro_instances[0].0, crate::block::CORNFLOWER);
+    assert!(meshes.micro_instances.is_empty(), "the reloaded flower is no micro-model");
+    assert_eq!(meshes.plants.len(), 1, "the reloaded flower draws as one plant");
+    assert_eq!(meshes.plants[0].tex_layer, crate::block::TEX_CORNFLOWER);
     scrub(name);
 }
 

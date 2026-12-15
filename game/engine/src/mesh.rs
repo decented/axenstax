@@ -3270,16 +3270,15 @@ mod tests {
     }
 
     #[test]
-    fn bundled_flowers_route_to_micro_after_load() {
-        // Phase C — once the built-in flower micro-models are registered at world
-        // init, a placed flower renders as a 3D shell, not a flat billboard.
+    fn bundled_models_leave_the_wild_flowers_as_billboards() {
+        // The built-in micro-models are one-offs (the lantern): a placed wild
+        // flower stays an ordinary swaying cross billboard after world init.
         let (mut world, registry) = empty_world_with_chunk();
         world.load_bundled_micro_models(&registry);
         world.set_block(1, 1, 1, block::CORNFLOWER);
         let meshes = build_chunk_meshes(0, 0, 0, &world, &registry);
-        assert_eq!(meshes.micro_instances.len(), 1, "loaded flower → micro path");
-        assert_eq!(meshes.micro_instances[0].0, block::CORNFLOWER);
-        assert!(meshes.plants.is_empty(), "flower no longer a billboard");
+        assert!(meshes.micro_instances.is_empty(), "no flower model");
+        assert_eq!(meshes.plants.len(), 1, "the flower is a plant billboard");
     }
 
     #[test]

@@ -23,6 +23,10 @@
 //! of every preset LOOK_MIPMAPS=0|1 and LOOK_CONTACT=0|1 (experiments).
 //! LOOK_VIEWS=track-yard,track-yard-close shoots only the named views (world A is
 //! skipped when none of its views is named).
+//!
+//! On world B the run then shoots the galleries at High only (`look_gallery.rs`):
+//! `gallery` (every block, `gallery-1..N`), `crops`, `mobs` and `items` (the item
+//! sheet, `items.png`); LOOK_VIEWS takes those names too, e.g. LOOK_VIEWS=gallery,items.
 use super::torch_diag::{place, pose_eye, set_time, settle};
 use super::*;
 use crate::biome::Generator;
@@ -622,7 +626,11 @@ fn game_harness_look_shots() {
     // LOOK_VIEWS: only the named views (all when unset).
     let only: Option<Vec<String>> =
         std::env::var("LOOK_VIEWS").ok().map(|s| s.split(',').map(|v| v.trim().to_string()).collect());
-    let wanted = |v: &View| only.as_ref().is_none_or(|o| o.iter().any(|n| n == v.name));
+    let named = |n: &str| only.as_ref().is_none_or(|o| o.iter().any(|v| v == n));
+    let wanted = |v: &View| named(v.name);
+    let views_a = ["start", "river", "forest"];
+    let views_b = ["cave", "village", "station", "station-platform", "track-yard", "track-yard-close"];
+    let galleries = ["gallery", "crops", "mobs", "items"];
     let shoot_all = |hg: &mut HeadlessGame, views: &[View]| {
         for preset in presets() {
             use_preset(hg, preset);
@@ -632,7 +640,7 @@ fn game_harness_look_shots() {
         }
     };
     for (world, millrace) in [("look-a-millrace", true), ("look-b-seed42", false)] {
-        if millrace && only.as_ref().is_some_and(|o| !o.iter().any(|n| ["start", "river", "forest"].contains(&n.as_str()))) {
+        if millrace && !views_a.iter().any(|n| named(n)) {
             continue;
         }
         let _ = crate::save::delete_world(world);
@@ -644,14 +652,32 @@ fn game_harness_look_shots() {
             shoot_all(&mut hg, &views);
         } else {
             let spawn = hg.state.players[0].player.pos;
-            let (views, station) = world_b(&mut hg);
-            shoot_all(&mut hg, &views);
-            // The yard goes down after the other views are shot, so none shows it.
-            use_preset(&mut hg, GraphicsPreset::High);
-            go(&mut hg, spawn + Vec3::Y * 2.0, spawn + Vec3::new(0.0, 0.0, -10.0));
-            stream_in(&mut hg);
-            let (yard, close) = build_track_yard(&mut hg, spawn, station);
-            shoot_all(&mut hg, &[yard, close]);
+            if views_b.iter().any(|n| named(n)) {
+                let (views, station) = world_b(&mut hg);
+                shoot_all(&mut hg, &views);
+                // The yard goes down after the other views are shot, so none shows it.
+                use_preset(&mut hg, GraphicsPreset::High);
+                go(&mut hg, spawn + Vec3::Y * 2.0, spawn + Vec3::new(0.0, 0.0, -10.0));
+                stream_in(&mut hg);
+                let (yard, close) = build_track_yard(&mut hg, spawn, station);
+                shoot_all(&mut hg, &[yard, close]);
+            }
+            // The galleries, High only, in open sky over the start.
+            if galleries.iter().any(|n| named(n)) {
+                use_preset(&mut hg, GraphicsPreset::High);
+                if named("gallery") {
+                    super::look_gallery::galleries(&mut hg, &dir, spawn);
+                }
+                if named("crops") {
+                    super::look_gallery::crops(&mut hg, &dir, spawn);
+                }
+                if named("mobs") {
+                    super::look_gallery::mobs(&mut hg, &dir, spawn);
+                }
+                if named("items") {
+                    super::look_gallery::item_sheet(&dir);
+                }
+            }
         }
     }
 }

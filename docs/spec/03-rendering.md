@@ -211,8 +211,8 @@ For each block that has a visible model (air and invisible blocks are skipped), 
 > depth pipeline draw is left alone: it is what keeps water from painting
 > through glass and fancy canopies. Cutout holes: the opaque shader has nothing
 > to discard to, so the mesher sets bit 16 on a fast leaf face's `tex_layer`
-> (`mesh::LEAF_FILL_FLAG`, texture layers are < 512; bits 17 and 18 are the
-> item cutout and the grey blight, §7.5a) and `fs_main` masks it
+> (`mesh::LEAF_FILL_FLAG`, texture layers fit the low 16 bits; bit 17 is the
+> item cutout, §7.5a) and `fs_main` masks it
 > off, then replaces a texel with alpha < 0.5 by 0.6x the texture's smallest
 > mip (the alpha-weighted average leaf colour when mipmaps are on, else the
 > texel's own colour; a near-black result falls back to a dark green). No new
@@ -543,18 +543,47 @@ noise. The owner and the tester chose it on 2026-12-15 from three directions ren
 the engine, taking Sea Glass's cobblestone design (recoloured) and Sunprint's birch bark.
 The style bible (palettes, drawing rules) is kept with the art sources in the private repo.
 
-- **Where:** `assets/look/blocks/<key>.png` (exact 16 x 16 RGBA), compiled in by
-  `look_art::TILES` (include_bytes, so the web build carries them with no fetch; about 20 KB).
+- **Where:** `assets/look/<key>.png` for any texture key (`blocks/`, `item/`, `entity/`,
+  `decor/`, `paint/`; exact 16 x 16 RGBA; plants and items cut out, alpha 0 or 255), compiled
+  in by `look_art::TILES` (include_bytes, so the web build carries them with no fetch). The
+  list is generated, sorted, by `tools/look/list-tiles.py` (run it after adding art; a test
+  fails if a file is not listed or names no layer). A key with no file keeps its
+  procedural tile.
   `look_art::apply` lays them over the procedural set inside `texture_registry::base_textures`
   (native and web), before any texture pack, through the same `apply_pack_layers` a pack uses,
   so a pack still overrides any tile it names.
-- **Variants:** grass top, dirt and stone each have drawn variants in layers 23 to 29
-  (`blocks/grass_top_b..d`, `blocks/dirt_b..c`, `blocks/stone_b..c`; these were retired
-  fillers). `variant_layer` in `shader.wgsl` picks one per block from a hash of the block's
-  own cell (`floor(world_pos - normal * 0.5)`), so a field shows no repeat grid and greedy
-  quads stay whole (no mesh or triangle cost). `look_art::VARIANTS` is the CPU mirror; a
-  test holds the shader to it. Procedurally (classic look) each variant layer is a copy of its
-  base tile, so nothing varies.
+- **Variants:** grass top, dirt, stone, sand, gravel, snow, sandstone, pure deepslate and
+  cobblestone have drawn variants (`blocks/grass_top_b..d`, `dirt_b..c`, `stone_b..c` in
+  layers 23 to 29; `sand_b..c`, `gravel_b..c`, `snow_b`, `sandstone_b`, `pure_deepslate_b..c`,
+  `cobblestone_b` in 546 to 554). Each family's variants are consecutive, so the shader's
+  table is one small switch, `variant_run` (base layer to first variant and count), and
+  `variant_layer` picks the base or one variant per block from a hash of the block's own cell
+  (`floor(world_pos - normal * 0.5)`), so a field shows no repeat grid and greedy quads stay
+  whole (no mesh or triangle cost). `look_art::VARIANTS` is the data; a test holds the
+  shader's cases to it. Procedurally (classic look) each variant layer is a copy of its base
+  tile, so nothing varies.
+- **The full inventory (2026-12-15):** the atlas grew from 512 to 640 layers
+  (`texture_gen::FULL_LAYER_START` 512, `FULL_LAYER_COUNT` 128; the JS pre-flight floor in
+  `webgpu-check.js`, `webgpu-probe.js` and `auth.js` is 640; devices report 2048 on phones,
+  browsers and desktops, and 128 more 16 x 16 layers are about 128 KB). Every block that
+  borrowed another block's tile has its own: limestone, marble, granite and slate (their
+  slabs, stairs and walls share them), hay bale and bone block (top and side), amethyst,
+  obsidian, cobbled deepslate, lava, the worn path's top, sugarcane, sugar beet, beetroot,
+  pumpkin and its stem, the berry bush, the blighted crop, a sapling per tree, the machines
+  that drew planks, logs, furnace or iron (crafting table side, mill, oven, aging rack, bee
+  hive, piston and sticky piston, village bell, hopper, Hearth, Bloomery, Gas Works, Stone
+  Mill, Gate Arch, Commons Stone and Shelf, Keystone, Cornerstone), and per wood a door top,
+  a door bottom and a trapdoor (`block::DOOR_TILES`; a door's upper half draws the top tile
+  on every face, the lower half the bottom tile, `mesh::shaped_tex`). The piston's face is
+  its top, as before. Layers 66, 72, 78, 104, 205 and 206 (retired fillers and the 104
+  placeholder) were reused first, then 512 to 601; 602 to 639 are free (`_free/<n>`, grey
+  fillers). New `TEX_*` constants are taken by key at compile time
+  (`texture_registry::layer_of`), so they cannot drift from the key list. `look_art::CLASSIC`
+  names each new key's old source: procedurally the new layer is that tile (a copy, or baked
+  as the shader used to tint it, see the blight and deepslate in §7.5a), so the classic look
+  is unchanged; in the built-in look a key with no file yet shows its source's drawn tile.
+  The drift classes (§4.7d) keep the four stones and the worn path in the rock class, as
+  when they drew stone and dirt.
 - **Ores as overlays** (owner, 2026-12-15: "the ore has the same pattern"): coal, iron,
   copper, diamond, nitre, magnesium and brimstone are drawn as the cell's own stone variant
   plus one of four transparent nugget overlays, turned by quarter turns, both picked from the
@@ -578,7 +607,12 @@ The style bible (palettes, drawing rules) is kept with the art sources in the pr
 - **Judging changes:** the fixed picture set (`game_harness_look_shots`: Millrace start, a
   gorge stream, a forest edge, a torch-lit cave, a village at dusk, the Railway Station, a
   track yard with every track shape, at Potato and High) is shot before and after every look
-  change.
+  change. The same run (High only) shoots the galleries (`look_gallery.rs`): `gallery-1..N`
+  (every registered block once, in id order, rows of 16 on a stone floor in open sky at
+  noon, plants on soil, doors with both halves, fluids walled in glass), `crops` (every crop
+  family's stages in order, one family a row), `mobs` (every mob still, facing +x, in
+  stepped rows of eight seen from the side) and `items.png` (every `item/` layer at 4x with
+  its key, drawn on the CPU), each with an `-index.txt` naming what stands where.
 
 ### 3.4 Animated Textures
 
@@ -1358,16 +1392,22 @@ block ids, meta, save and protocol are unchanged.
 
 The chunk-mesh LOD table above is still future work, but **micro-models** ship the
 engine's first real LOD. A micro-model is a baked sub-voxel **shell**: a block (e.g.
-a flower) can register a `MicroModelData` (occupied `8³` or `16³` micro-voxels), which
+a statue, an ornament or a special flower) can register a `MicroModelData` (occupied `8³` or `16³` micro-voxels), which
 is baked **once per type** into a greedy-merged, interior-culled `ChunkMesh` (the same
 two-phase merge as §2.3, run over the micro-grid — `micro_model::bake_micro_model`,
 mirrored from `mesh::greedy_face`). Pipeline (full design:
 `docs/foundations/2026-06-03-build-big-micro-models.md`):
 
 - **Bake** (`micro_model.rs`): `MicroModelData → ChunkMesh` shell. A solid interior
-  contributes zero triangles; a flower bakes to a few hundred tris, paid once per type.
-  Colour is "paint-with-blocks" — each micro-voxel's face takes its source block's
-  `tex_side` (so flowers are built from near-solid `WALLPAPER_*` colours).
+  contributes zero triangles; a small model bakes to a few hundred tris, paid once per
+  type. Colour is "paint-with-blocks" — each micro-voxel's face takes its source
+  block's `tex_side` (built from near-solid `WALLPAPER_*` colours).
+- **Built-in models** (`micro_model_assets.rs`) are one-offs only: today the hand
+  lantern's two shells. Common plants are not micro-models: the three wild dye
+  flowers (cornflower, field poppy, buttercup) were from June 2026 and became plain
+  cross plants again on 2026-12-15 (their drawn tiles, the plant sway, instanced
+  like tall grass). Block ids and meta did not change, so saved worlds load as
+  before. Workshop and community models keep the whole path.
 - **Override table** (`micro_model_registry.rs`, a `World` field `micro_registry`):
   `block_id → BakedMicroModel`. A registered block renders its shell instead of its
   default cube/cross — render-only, block id unchanged, so saves/inventory/crafting are
@@ -2003,13 +2043,13 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
 
 - **Carried items.** The first-person viewmodel and third-person avatars draw through `held_art::mesh`. The shader reads a separate 2D sheet at one texel per pixel-art step, with 32 × 32 texels per tile. Shaped blocks use their render cuboids centred in the palm. Panels show their broad faces, panes span two adjoining edges, and fittings shed their placed wall or floor offset. Short shoots sit above the knuckles. Full block faces take their colouring from the active resource pack, with finer grain and softened material boundaries at the stock resolution. The Hearth, Sawmill, Stone Mill, Bloomery, Gate Arch and Signal Lamp have individual miniature models. Materials, foliage and prints extrude the contour of their 32-texel artwork, including inner holes. A local Plan shows its development stage. The avatar wire identifies the Plan and uses the developed design.
 - **Working tools.** The axe, pickaxe, hoe, sword and shovel have bevelled cutting profiles, timber shafts and wrapped grips. The axe and hoe rotate 67 degrees around the shaft. The pickaxe turns 72 degrees, with a longer tapered point towards the target and a shorter heel towards the player. In either hand the working end leads along local −Z. The shovel turns 23 degrees to show the scoop. In third person the forearm lifts 0.42 radians and the shaft crosses the palm, clearing the arm during a swing. Utility equipment, armour and shield boards use UV-mapped hand surfaces for wood, grain, binding, leather, glass or metal. Both camera views locate each tool by its handle. The bow rests on its central wrap with the string towards the player, the shears sit at the finger loops, and the drafting stamp hangs by its knob with its die down. A carried Plan uses the upright paper grip. The fishing line follows the transformed rod tip through the swing. The sighted spyglass and raised shield retain their dedicated poses. A remote tool without a type retains its tier-marker shape.
-- **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) and the Stone Mill (383) draw from existing
-  layers only (the oak log's top and side with the oak planks underneath; the iron block's top with cobblestone
-  round the sides), so `texture_count()` stays 512. Both are plain solid cubes with no model path.
+- **The Works blocks' textures (Tier 3 S3, step C1).** The Sawmill (382) draws the oak log's top and side with the
+  oak planks underneath; the Stone Mill (383) drew the iron block's top with cobblestone round the sides and has its
+  own top and side since the full inventory (§3.3a). Both are plain solid cubes with no model path.
 - **The shield's look and poses (off-hand plan slice 5).** `ToolType::Shield` is a board of four
   planks with a grain texture with an
   iron rim round it and an iron boss on its +Z face, about 0.5 wide and 0.62 tall, centred on the
-  origin: existing layers only, `texture_count()` stays 512 (a test pins it). The board lies in the
+  origin: existing layers only (no layer of its own). The board lies in the
   model's X-Y plane and is symmetric, so both hands hold the same mesh; `shield_pose.rs` puts it
   where each view needs it.
   - *First person, lowered:* the leather grip and brass mounts face the holder, with the iron boss facing away.
@@ -2080,8 +2120,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   0.37 tall; `entity_model::push_item_drop_lantern`: it bobs and spins like the drop cube, its foot as high as the
   cube's), no longer a cube of its full-tile layers (it is out of `FULL_TILE_BLOCKS`); the local and the
   server-broadcast drop share it. A framed one is still the small cube of its yellow side layer (BRIDGE: the frame has
-  no model path yet). The web build's 512 layers are
-  untouched (a test pins `texture_count() == 512`).
+  no model path yet). It adds no layer (a test pins `texture_count()`, 640 since §3.3a's full inventory).
 - **The hand lantern's slot icon (pt1115).** A slot, the hotbar and the off-hand box draw a block's `tex_top` layer
   as its icon, and the lantern's top face is the opaque wallpaper-black lid fill, so its icon was a black square. One
   question now picks every slot's icon, `hud_icons::block_icon`: the lantern is a code-drawn icon
@@ -2174,7 +2213,7 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   avatar (`SkinRenderOpts` carries both). With no eat in progress every mesh is exactly what it was.
 - **The cutout bit.** `mesh::CUTOUT_FLAG` is bit 17 of `Vertex.tex_layer` (bit
   16 is the fast-leaf fill, §2.2; bits 20..23 an avatar's block light, §4.2;
-  texture layers are < 512). Every sprite vertex sets it and nothing else does.
+  texture layers fit the low 16 bits). Every sprite vertex sets it and nothing else does.
   Only the fragment entry **`fs_main_cutout`** reads it: it masks the layer to
   the low 16 bits and discards a texel whose alpha at mip level 0 is below 0.5
   (level 0, so a torch handle two texels wide doesn't average below the cut one
@@ -2226,25 +2265,18 @@ authoritative `PlayerState` on the wire (see Spec 04 §4.2a):
   background to cut away: rubber leaves, carpet, the logic gate and lava
   (which borrows the lit furnace's face). Their items keep the small cube
   (`item_model::FULL_TILE_BLOCKS`).
-- **The grey blight.** A Blighted Crop's plant instance carries
-  `mesh::GREY_FLAG`, bit 18 of its `tex_layer`. `fs_plant` masks the layer and
-  draws the lit colour's Rec. 709 luminance times 0.85 (`BLIGHT_GREY`), so the
-  plant reads ash grey beside healthy crops by day and by torchlight alike (it
-  is greyed after the light, so a torch can't tint it warm). The atlas is full,
-  so it keeps half-grown wheat's texture and its stunted size (0.5 wide, 0.45
-  high). Healthy crops and micro-model billboards never set the bit.
-- **Cobbled Deepslate's shade (pt1124).** Block 385 has no layer of its own
-  (the 512-layer atlas is full): it borrows `TEX_COBBLESTONE`, and every face
-  the greedy mesher emits for it, and its item cube (held, dropped, framed),
-  carries `mesh::DARK_FLAG`, bit 19 of `tex_layer` (`mesh::layer_flags`, the one
-  rule both read). `shade_block` (so `fs_main` and `fs_main_cutout` alike) masks
-  the layer and multiplies the texel by `DEEPSLATE_SHADE` (0.42, 0.42, 0.47)
-  before the light, so it reads as darker, cooler cobble by day and by
-  torchlight. The flag keeps it from merging with cobblestone in a greedy run
-  (the mask is keyed by block id anyway). Its slot icon is the cobblestone layer
-  drawn with the matching egui tint (`hud_icons::BlockIcon::Tinted`,
-  `DEEPSLATE_ICON_TINT`). The far-LOD billboard and the Workshop painter still
-  show plain cobblestone.
+- **The grey blight and Cobbled Deepslate's shade (until 2026-12-15).** The
+  Blighted Crop and Cobbled Deepslate had no layers of their own while the atlas
+  was full at 512, so the shader greyed half-grown wheat (`GREY_FLAG`) and
+  darkened cobblestone (`DARK_FLAG`) for them. Since the full inventory (§3.3a)
+  each has its own tile (`blocks/blighted_crop`, `blocks/cobbled_deepslate`), the
+  two flags, `mesh::layer_flags` and the tinted slot icon are gone, and bits 18
+  and 19 of `tex_layer` are free. Procedurally the two tiles are baked from the
+  old sources the way the shader did it (`look_art::Classic::Blight`: Rec. 709
+  luminance times 0.85; `Classic::Deepslate`: times (0.42, 0.42, 0.47); both in
+  linear light), so the classic look is the same picture, except that the blight
+  is now greyed before the light, so torchlight warms it a little. The crop
+  keeps its stunted size (0.5 wide, 0.45 high).
 - **Tests.** `item_model` (every block id's look against what the mesher
   really emits, sprite depth, the cutout bit only on sprites, edge strips only
   on opaque texels, winding, every sprite icon at least an eighth transparent

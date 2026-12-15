@@ -375,7 +375,13 @@ mod block_icon_tests {
                 VShape::Wall => IconShape::Wall,
             };
             let icon = block_icon(id, &reg);
-            assert_eq!(icon, BlockIcon::Shaped { layer: reg.tex_top(material.base), shape: want }, "{} ({id})", material.key);
+            // Doors and trapdoors draw their own tile (`block::DOOR_TILES`); the rest
+            // their material's.
+            let layer = match crate::block::door_tiles(id) {
+                Some([top, _, lid]) => if shape == VShape::Door { top } else { lid },
+                None => reg.tex_top(material.base),
+            };
+            assert_eq!(icon, BlockIcon::Shaped { layer, shape: want }, "{} ({id})", material.key);
             assert_ne!(icon, block_icon(material.base, &reg), "{} is not its base block's icon", material.key);
         }
         assert_eq!(n, 59, "the 59 slab/stair/door/trapdoor/gate/wall variants");

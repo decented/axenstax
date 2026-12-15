@@ -7,7 +7,7 @@
 //! playtest exercises short of pixels runs for real.
 //!
 //! GPU note: `Renderer::new_headless` needs an adapter whose
-//! `max_texture_array_layers` holds the 506-layer block atlas — a real GPU
+//! `max_texture_array_layers` holds the 640-layer block atlas — a real GPU
 //! (this dev box's Intel iGPU: 2048) or a capable software stack. CI's
 //! llvmpipe caps at 256, so harness tests are `#[ignore]` and run locally:
 //! `cargo test --lib -- --ignored game_harness`.
@@ -365,6 +365,9 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "look_shots.rs"]
     mod look_shots;
+    #[cfg(not(target_arch = "wasm32"))]
+    #[path = "look_gallery.rs"]
+    mod look_gallery;
     #[cfg(not(target_arch = "wasm32"))]
     #[path = "shield_shots.rs"]
     mod shield_shots;

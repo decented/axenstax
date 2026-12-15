@@ -71,7 +71,14 @@ fn every_variant_is_registered_with_its_shape_and_its_materials_textures() {
         let def = reg.get(id);
         let base = reg.get(m.base);
         assert!(def.solid && def.transparent && !def.gravity, "shaped like the originals");
-        assert_eq!((def.tex_top, def.tex_bottom, def.tex_side), (base.tex_top, base.tex_bottom, base.tex_side), "{} reuses its base's layers", def.name);
+        // Doors and trapdoors draw their own tiles (`block::DOOR_TILES`: a door's top
+        // half and bottom half, a trapdoor's lid); every other variant reuses its base's.
+        let want = match (crate::block::door_tiles(id), shape) {
+            (Some([top, bottom, _]), VShape::Door) => (top, bottom, bottom),
+            (Some([_, _, lid]), _) => (lid, lid, lid),
+            (None, _) => (base.tex_top, base.tex_bottom, base.tex_side),
+        };
+        assert_eq!((def.tex_top, def.tex_bottom, def.tex_side), want, "{} draws its layers", def.name);
         assert!(names.insert(def.name), "duplicate registry name {}", def.name);
         assert_eq!(def.name, format!("genesis:{}_{}", m.key, shape.suffix()));
     }
